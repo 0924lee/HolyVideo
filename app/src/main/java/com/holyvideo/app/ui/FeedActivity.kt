@@ -312,6 +312,7 @@ class FeedActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (!userPaused) GSYVideoManager.onResume()
+        model.refresh()
     }
 
     override fun onPause() {
