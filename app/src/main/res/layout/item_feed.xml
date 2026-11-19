@@ -19,6 +19,7 @@
         android:scaleType="centerCrop" />
 
     <View
+        android:id="@+id/bottomScrim"
         android:layout_width="match_parent"
         android:layout_height="280dp"
         android:layout_gravity="bottom"
@@ -134,6 +135,7 @@
     </LinearLayout>
 
     <LinearLayout
+        android:id="@+id/sideRail"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="end|center_vertical"
@@ -143,7 +145,33 @@
         android:orientation="vertical">
 
         <LinearLayout
+            android:id="@+id/orientationButton"
+            android:layout_width="64dp"
+            android:layout_height="wrap_content"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="6dp">
+
+            <ImageView
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:contentDescription="切换横竖屏"
+                android:src="@drawable/ic_rotate" />
+
+            <TextView
+                android:id="@+id/orientationLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="横屏"
+                android:textColor="@color/paper"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <LinearLayout
             android:id="@+id/muteButton"
+            android:layout_marginTop="10dp"
             android:layout_width="64dp"
             android:layout_height="wrap_content"
             android:background="?attr/selectableItemBackgroundBorderless"

@@ -5,8 +5,10 @@ import android.util.AttributeSet
 import android.view.View
 import android.widget.ImageView
 import com.shuyu.gsyvideoplayer.R as GsyR
+import com.shuyu.gsyvideoplayer.utils.GSYVideoType
 import com.shuyu.gsyvideoplayer.video.StandardGSYVideoPlayer
 import com.holyvideo.app.R
+import com.holyvideo.app.catalog.FrameFit
 import java.util.HashMap
 
 /**
@@ -17,6 +19,7 @@ class FeedPlayer @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
 ) : StandardGSYVideoPlayer(context, attrs) {
+    var onFrameKnown: ((width: Int, height: Int, rotation: Int) -> Unit)? = null
 
     override fun getLayoutId(): Int = R.layout.view_feed_player
 
@@ -42,6 +45,12 @@ class FeedPlayer @JvmOverloads constructor(
         isClickable = false
     }
 
+    fun applyFit(fit: FrameFit) {
+        val type = if (fit == FrameFit.COVER) GSYVideoType.SCREEN_TYPE_FULL else GSYVideoType.SCREEN_TYPE_DEFAULT
+        GSYVideoType.setShowType(type)
+        changeTextureViewShowType()
+    }
+
     fun playUrl(url: String, headers: Map<String, String>, title: String, seekMs: Long = 0L): Boolean {
         mSaveChangeViewTIme = 0
         val ready = setUp(url, true, null, HashMap(headers), title)
@@ -54,6 +63,23 @@ class FeedPlayer @JvmOverloads constructor(
 
     override fun showWifiDialog() {
         startPlayLogic()
+    }
+
+    override fun onVideoSizeChanged() {
+        super.onVideoSizeChanged()
+        publishFrame()
+    }
+
+    override fun onInfo(what: Int, extra: Int) {
+        val before = mRotate
+        super.onInfo(what, extra)
+        if (mRotate != before) publishFrame()
+    }
+
+    private fun publishFrame() {
+        val width = currentVideoWidth
+        val height = currentVideoHeight
+        if (width > 0 && height > 0) onFrameKnown?.invoke(width, height, mRotate)
     }
 
     override fun onClickUiToggle(e: android.view.MotionEvent?) = Unit
