@@ -53,7 +53,9 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:ellipsize="end"
             android:gravity="end"
+            android:maxLines="1"
             android:paddingHorizontal="8dp"
             android:textColor="@color/muted"
             android:textSize="13sp" />
@@ -75,6 +77,34 @@
             android:contentDescription="资料库"
             android:padding="8dp"
             android:src="@drawable/ic_library" />
+
+        <LinearLayout
+            android:id="@+id/chromeToggle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="隐藏界面"
+            android:gravity="center"
+            android:minWidth="48dp"
+            android:minHeight="48dp"
+            android:orientation="vertical"
+            android:paddingHorizontal="6dp"
+            android:paddingVertical="2dp">
+
+            <ImageView
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_eye" />
+
+            <TextView
+                android:id="@+id/chromeLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="隐藏"
+                android:textColor="@color/paper"
+                android:textSize="11sp" />
+        </LinearLayout>
     </LinearLayout>
 
     <LinearLayout

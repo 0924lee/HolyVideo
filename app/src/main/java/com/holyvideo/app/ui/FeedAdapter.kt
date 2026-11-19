@@ -2,17 +2,20 @@ package com.holyvideo.app.ui
 
 import android.os.SystemClock
 import android.view.GestureDetector
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.SeekBar
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
 import com.holyvideo.app.catalog.FrameFit
 import com.holyvideo.app.catalog.PlaybackFrame
 import com.holyvideo.app.catalog.PlaybackPlan
+import com.holyvideo.app.catalog.PlayerChrome
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.catalog.SourceVariants
 import com.holyvideo.app.catalog.formatClock
@@ -35,6 +38,8 @@ class FeedAdapter(
     private val onOpenPlaylist: () -> Unit,
     private val onOpenQuality: () -> Unit,
     private val onToggleOrientation: () -> Unit,
+    private val onVideoTap: () -> Boolean,
+    private val onChromeNudged: () -> Unit,
 ) : RecyclerView.Adapter<FeedAdapter.Holder>() {
 
     private val items = mutableListOf<ClipEntity>()
@@ -43,7 +48,9 @@ class FeedAdapter(
     var muted: Boolean = false
     var qualityTier: QualityTier = QualityTier.HIGHEST
     var screenLandscape: Boolean = false
+    var chromeVisible: Boolean = true
     var bottomInset: Int = 0
+    var startInset: Int = 0
     var endInset: Int = 0
 
     fun submit(clips: List<ClipEntity>) {
@@ -90,7 +97,7 @@ class FeedAdapter(
             object : GestureDetector.SimpleOnGestureListener() {
                 override fun onSingleTapConfirmed(event: MotionEvent): Boolean {
                     if (scrubArmed) return true
-                    toggle()
+                    if (onVideoTap()) toggle()
                     return true
                 }
             },
@@ -101,11 +108,24 @@ class FeedAdapter(
                 gesture.onTouchEvent(event)
                 true
             }
-            binding.orientationButton.setOnClickListener { onToggleOrientation() }
-            binding.muteButton.setOnClickListener { onToggleMute() }
-            binding.playlistButton.setOnClickListener { onOpenPlaylist() }
-            binding.qualityButton.setOnClickListener { onOpenQuality() }
+            binding.orientationButton.setOnClickListener {
+                onChromeNudged()
+                onToggleOrientation()
+            }
+            binding.muteButton.setOnClickListener {
+                onChromeNudged()
+                onToggleMute()
+            }
+            binding.playlistButton.setOnClickListener {
+                onChromeNudged()
+                onOpenPlaylist()
+            }
+            binding.qualityButton.setOnClickListener {
+                onChromeNudged()
+                onOpenQuality()
+            }
             binding.openButton.setOnClickListener {
+                onChromeNudged()
                 clip?.postUrl?.takeIf { it.isNotBlank() }?.let(onOpen)
             }
             binding.statusOpen.setOnClickListener {
@@ -114,11 +134,13 @@ class FeedAdapter(
             binding.statusRetry.setOnClickListener { replay(0) }
             binding.statusRematch.setOnClickListener { clip?.let(onRematch) }
             binding.caption.setOnClickListener {
+                onChromeNudged()
                 binding.caption.maxLines = if (binding.caption.maxLines <= 2) 12 else 2
             }
             binding.seek.setOnTouchListener { view, event ->
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
+                        onChromeNudged()
                         view.parent?.requestDisallowInterceptTouchEvent(true)
                         armScrub()
                     }
@@ -188,7 +210,6 @@ class FeedAdapter(
             renderMute(mutedNow)
             refreshQualityLabel()
             updatePresentation()
-            applyInsets(bottomInset, endInset)
             if (!playable) showMissing()
         }
 
@@ -253,31 +274,6 @@ class FeedAdapter(
             replay(attempt, seekMs = plan.seekMs, stayPaused = plan.stayPaused, forcedUrl = plan.url)
         }
 
-        fun applyInsets(bottomPx: Int, endPx: Int) {
-            val params = binding.seekColumn.layoutParams as? FrameLayout.LayoutParams ?: return
-            if (params.bottomMargin != bottomPx) {
-                params.bottomMargin = bottomPx
-                binding.seekColumn.layoutParams = params
-            }
-            val pad = bottomPx + dp(if (screenLandscape) 72 else 108)
-            if (binding.bottomBlock.paddingBottom != pad) {
-                binding.bottomBlock.setPadding(
-                    binding.bottomBlock.paddingLeft,
-                    binding.bottomBlock.paddingTop,
-                    binding.bottomBlock.paddingRight,
-                    pad,
-                )
-            }
-            val rail = binding.sideRail.layoutParams as? FrameLayout.LayoutParams
-            if (rail != null) {
-                val end = endPx + dp(8)
-                if (rail.marginEnd != end) {
-                    rail.marginEnd = end
-                    binding.sideRail.layoutParams = rail
-                }
-            }
-        }
-
         fun updatePresentation() {
             val fit = currentFit()
             binding.cover.scaleType = if (fit == FrameFit.COVER) {
@@ -286,21 +282,88 @@ class FeedAdapter(
                 ImageView.ScaleType.FIT_CENTER
             }
             binding.orientationLabel.text = if (screenLandscape) "竖屏" else "横屏"
+            layoutChrome()
+            if (startedUrl != null) binding.player.applyFit(fit)
+        }
+
+        fun layoutChrome() {
+            val landscape = screenLandscape
+            val rail = binding.sideRail
+            rail.orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            rail.gravity = Gravity.CENTER
+            val railLp = rail.layoutParams as FrameLayout.LayoutParams
+            val seekLp = binding.seekColumn.layoutParams as FrameLayout.LayoutParams
+            seekLp.bottomMargin = bottomInset
+            seekLp.marginStart = startInset
+            seekLp.marginEnd = endInset
+            binding.seekColumn.layoutParams = seekLp
+            val seekClearance = dp(76)
+            val railClearance = dp(56)
+            if (landscape) {
+                railLp.width = FrameLayout.LayoutParams.MATCH_PARENT
+                railLp.height = FrameLayout.LayoutParams.WRAP_CONTENT
+                railLp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                railLp.bottomMargin = bottomInset + seekClearance
+                railLp.marginStart = startInset
+                railLp.marginEnd = endInset
+            } else {
+                railLp.width = FrameLayout.LayoutParams.WRAP_CONTENT
+                railLp.height = FrameLayout.LayoutParams.WRAP_CONTENT
+                railLp.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                railLp.bottomMargin = dp(108)
+                railLp.marginStart = 0
+                railLp.marginEnd = endInset + dp(8)
+            }
+            rail.layoutParams = railLp
+            listOf(
+                binding.orientationButton,
+                binding.muteButton,
+                binding.playlistButton,
+                binding.qualityButton,
+                binding.openButton,
+            ).forEachIndexed { index, view ->
+                val lp = view.layoutParams as LinearLayout.LayoutParams
+                if (landscape) {
+                    lp.width = 0
+                    lp.weight = 1f
+                    lp.topMargin = 0
+                    lp.marginStart = 0
+                } else {
+                    lp.width = dp(64)
+                    lp.weight = 0f
+                    lp.marginStart = 0
+                    lp.topMargin = when {
+                        index == 0 -> 0
+                        view === binding.openButton -> dp(14)
+                        else -> dp(10)
+                    }
+                }
+                view.layoutParams = lp
+            }
+            val bottomPad = if (landscape) {
+                bottomInset + seekClearance + railClearance + dp(8)
+            } else {
+                bottomInset + dp(108)
+            }
+            val endPad = if (landscape) endInset + dp(12) else endInset + dp(72)
+            binding.bottomBlock.setPadding(startInset + dp(16), binding.bottomBlock.paddingTop, endPad, bottomPad)
             val scrim = binding.bottomScrim.layoutParams
-            val scrimHeight = dp(if (screenLandscape) 140 else 280)
+            val scrimHeight = dp(if (landscape) 210 else 280)
             if (scrim.height != scrimHeight) {
                 scrim.height = scrimHeight
                 binding.bottomScrim.layoutParams = scrim
             }
-            val rail = binding.sideRail.layoutParams as? FrameLayout.LayoutParams
-            if (rail != null) {
-                val bottom = dp(if (screenLandscape) 56 else 108)
-                if (rail.bottomMargin != bottom) {
-                    rail.bottomMargin = bottom
-                    binding.sideRail.layoutParams = rail
-                }
-            }
-            if (startedUrl != null) binding.player.applyFit(fit)
+            applyChromeVisibility()
+        }
+
+        fun applyChromeVisibility() {
+            val show = chromeVisible
+            val showSeek = PlayerChrome.seekShown(show, scrubArmed || tracking)
+            binding.bottomBlock.visibility = if (show) View.VISIBLE else View.GONE
+            binding.sideRail.visibility = if (show) View.VISIBLE else View.GONE
+            binding.bottomScrim.visibility = if (show) View.VISIBLE else View.GONE
+            binding.seekColumn.visibility = if (showSeek) View.VISIBLE else View.GONE
+            if (!showSeek) binding.scrubPreview.visibility = View.GONE
         }
 
         fun playbackPosition(): Long = lastPositionMs
@@ -447,6 +510,7 @@ class FeedAdapter(
             resumeAfterScrub = binding.pauseIcon.visibility != View.VISIBLE &&
                 binding.player.currentState != GSYVideoView.CURRENT_STATE_PAUSE
             onScrubbing(true)
+            applyChromeVisibility()
             binding.scrubPreview.visibility = View.VISIBLE
             renderScrubPreview(binding.seek.progress)
         }
@@ -458,6 +522,7 @@ class FeedAdapter(
             scrubArmed = false
             tracking = false
             onScrubbing(false)
+            applyChromeVisibility()
             binding.scrubPreview.visibility = View.GONE
             if (!commit || !binding.seek.isEnabled) return
             val target = SeekMath.positionMs(progress, binding.seek.max, activeDuration())

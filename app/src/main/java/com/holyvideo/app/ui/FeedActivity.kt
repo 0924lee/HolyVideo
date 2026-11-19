@@ -6,6 +6,9 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
@@ -28,6 +31,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.shuyu.gsyvideoplayer.GSYVideoManager
 import com.holyvideo.app.HolyVideoApp
 import com.holyvideo.app.R
+import com.holyvideo.app.catalog.PlayerChrome
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.data.ClipEntity
 import com.holyvideo.app.data.playbackUrl
@@ -41,6 +45,9 @@ class FeedActivity : AppCompatActivity() {
     private var userPaused = false
     private var landscape = false
     private var scrubbing = false
+    private var chromeVisible = true
+    private val chromeHandler = Handler(Looper.getMainLooper())
+    private val hideChrome = Runnable { setChromeVisible(false) }
     private var appliedKey = ""
     private var appliedTier = QualityTier.HIGHEST
     private var restoreSeekMs = -1L
@@ -57,10 +64,13 @@ class FeedActivity : AppCompatActivity() {
             onScrubbing = { active ->
                 scrubbing = active
                 updatePagerInput()
+                scheduleAutoHide()
             },
             onOpenPlaylist = { showPlaylist() },
             onOpenQuality = { showQuality() },
             onToggleOrientation = { setLandscape(!landscape) },
+            onVideoTap = { onVideoSurfaceTap() },
+            onChromeNudged = { touchChrome() },
         )
     }
 
@@ -88,11 +98,14 @@ class FeedActivity : AppCompatActivity() {
             landscape = savedInstanceState.getBoolean(STATE_LANDSCAPE)
         }
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            binding.topBar.updatePadding(top = bars.top + dp(8), left = bars.left + dp(16), right = bars.right + dp(12))
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+            )
+            binding.topBar.updatePadding(top = bars.top + dp(8), left = bars.left + dp(12), right = bars.right + dp(8))
             adapter.bottomInset = bars.bottom
+            adapter.startInset = bars.left
             adapter.endInset = bars.right
-            visibleHolders().forEach { it.applyInsets(bars.bottom, bars.right) }
+            visibleHolders().forEach { it.layoutChrome() }
             insets
         }
         binding.pager.orientation = ViewPager2.ORIENTATION_VERTICAL
@@ -101,6 +114,7 @@ class FeedActivity : AppCompatActivity() {
         binding.pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) {
                 userPaused = false
+                touchChrome()
                 renderCounter(position)
                 model.saveIndex(position)
                 binding.pager.post { playPosition(position) }
@@ -112,16 +126,29 @@ class FeedActivity : AppCompatActivity() {
                 }
             }
         })
-        binding.catalogButton.setOnClickListener { showCatalogs() }
-        binding.accountButton.setOnClickListener { showAccounts() }
-        binding.importButton.setOnClickListener { launchImport() }
+        binding.catalogButton.setOnClickListener {
+            touchChrome()
+            showCatalogs()
+        }
+        binding.accountButton.setOnClickListener {
+            touchChrome()
+            showAccounts()
+        }
+        binding.importButton.setOnClickListener {
+            touchChrome()
+            launchImport()
+        }
         binding.libraryButton.setOnClickListener {
+            touchChrome()
             startActivity(Intent(this, LibraryActivity::class.java))
         }
+        binding.chromeToggle.setOnClickListener { setChromeVisible(!chromeVisible) }
         binding.emptyAction.setOnClickListener {
             if (model.ui.value.account.isNotBlank()) model.setAccount("") else launchImport()
         }
         if (landscape) setLandscape(true) else updatePagerInput()
+        applyTopChipWidths()
+        scheduleAutoHide()
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -348,6 +375,7 @@ class FeedActivity : AppCompatActivity() {
     }
 
     private fun setLandscape(enabled: Boolean) {
+        val entering = enabled && !landscape
         landscape = enabled
         backToPortrait.isEnabled = enabled
         adapter.screenLandscape = enabled
@@ -357,14 +385,59 @@ class FeedActivity : AppCompatActivity() {
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
         applyOrientationUi()
+        if (entering && PlayerChrome.showChromeOnEnterLandscape()) {
+            setChromeVisible(true)
+        } else {
+            scheduleAutoHide()
+        }
     }
 
     private fun applyOrientationUi() {
         updatePagerInput()
-        visibleHolders().forEach {
-            it.updatePresentation()
-            it.applyInsets(adapter.bottomInset, adapter.endInset)
+        applyTopChipWidths()
+        visibleHolders().forEach { it.updatePresentation() }
+    }
+
+    private fun applyTopChipWidths() {
+        binding.catalogButton.maxWidth = dp(if (landscape) 120 else 160)
+        binding.accountButton.maxWidth = dp(if (landscape) 96 else 120)
+    }
+
+    private fun onVideoSurfaceTap(): Boolean {
+        val toggles = PlayerChrome.videoTapTogglesPlayback(chromeVisible, landscape)
+        if (!toggles) {
+            setChromeVisible(true)
+            return false
         }
+        touchChrome()
+        return true
+    }
+
+    private fun touchChrome() {
+        if (!chromeVisible) return
+        scheduleAutoHide()
+    }
+
+    private fun scheduleAutoHide() {
+        chromeHandler.removeCallbacks(hideChrome)
+        val delay = PlayerChrome.autoHideDelayMs(landscape, chromeVisible, scrubbing)
+        if (delay != null) chromeHandler.postDelayed(hideChrome, delay)
+    }
+
+    private fun setChromeVisible(visible: Boolean) {
+        chromeVisible = visible
+        adapter.chromeVisible = visible
+        val show = if (visible) View.VISIBLE else View.GONE
+        binding.catalogButton.visibility = show
+        binding.accountButton.visibility = show
+        binding.counter.visibility = show
+        binding.importButton.visibility = show
+        binding.libraryButton.visibility = show
+        binding.chromeLabel.text = if (visible) "隐藏" else "显示"
+        binding.chromeToggle.contentDescription = if (visible) "隐藏界面" else "显示界面"
+        binding.topBar.gravity = Gravity.CENTER_VERTICAL or if (visible) Gravity.START else Gravity.END
+        visibleHolders().forEach { it.applyChromeVisibility() }
+        scheduleAutoHide()
     }
 
     private fun updatePagerInput() {
@@ -374,12 +447,18 @@ class FeedActivity : AppCompatActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         val now = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val entering = now && !landscape
         if (now != landscape) {
             landscape = now
             backToPortrait.isEnabled = now
             adapter.screenLandscape = now
         }
         applyOrientationUi()
+        if (entering && PlayerChrome.showChromeOnEnterLandscape()) {
+            setChromeVisible(true)
+        } else {
+            scheduleAutoHide()
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -403,6 +482,7 @@ class FeedActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        chromeHandler.removeCallbacks(hideChrome)
         GSYVideoManager.releaseAllVideos()
         super.onDestroy()
     }
