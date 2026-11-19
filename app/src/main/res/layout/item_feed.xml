@@ -150,20 +150,23 @@
             android:layout_height="wrap_content"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:gravity="center"
+            android:minHeight="48dp"
             android:orientation="vertical"
-            android:padding="6dp">
+            android:padding="4dp">
 
             <ImageView
-                android:layout_width="28dp"
-                android:layout_height="28dp"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
                 android:contentDescription="切换横竖屏"
                 android:src="@drawable/ic_rotate" />
 
             <TextView
                 android:id="@+id/orientationLabel"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="1"
                 android:text="横屏"
                 android:textColor="@color/paper"
                 android:textSize="11sp" />
@@ -176,21 +179,24 @@
             android:layout_height="wrap_content"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:gravity="center"
+            android:minHeight="48dp"
             android:orientation="vertical"
-            android:padding="6dp">
+            android:padding="4dp">
 
             <ImageView
                 android:id="@+id/muteIcon"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
                 android:contentDescription="静音"
                 android:src="@drawable/ic_volume_on" />
 
             <TextView
                 android:id="@+id/muteLabel"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="1"
                 android:text="声音"
                 android:textColor="@color/paper"
                 android:textSize="11sp" />
@@ -203,19 +209,22 @@
             android:layout_marginTop="10dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:gravity="center"
+            android:minHeight="48dp"
             android:orientation="vertical"
-            android:padding="6dp">
+            android:padding="4dp">
 
             <ImageView
-                android:layout_width="28dp"
-                android:layout_height="28dp"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
                 android:contentDescription="播放列表"
                 android:src="@drawable/ic_list" />
 
             <TextView
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="1"
                 android:text="列表"
                 android:textColor="@color/paper"
                 android:textSize="11sp" />
@@ -228,23 +237,26 @@
             android:layout_marginTop="10dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:gravity="center"
+            android:minHeight="48dp"
             android:orientation="vertical"
-            android:padding="6dp">
+            android:padding="4dp">
 
             <ImageView
-                android:layout_width="28dp"
-                android:layout_height="28dp"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
                 android:contentDescription="清晰度"
                 android:src="@drawable/ic_quality" />
 
             <TextView
                 android:id="@+id/qualityLabel"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="1"
                 android:text="清晰度"
                 android:textColor="@color/paper"
-                android:textSize="10sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <LinearLayout
@@ -254,19 +266,22 @@
             android:layout_marginTop="14dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:gravity="center"
+            android:minHeight="48dp"
             android:orientation="vertical"
-            android:padding="6dp">
+            android:padding="4dp">
 
             <ImageView
-                android:layout_width="28dp"
-                android:layout_height="28dp"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
                 android:contentDescription="打开原帖"
                 android:src="@drawable/ic_open" />
 
             <TextView
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="1"
                 android:text="原帖"
                 android:textColor="@color/paper"
                 android:textSize="11sp" />
