@@ -5,6 +5,8 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.room.Room
 import androidx.room.withTransaction
+import com.holyvideo.app.catalog.BundledSeed
+import com.holyvideo.app.catalog.CatalogChoice
 import com.holyvideo.app.catalog.CatalogJoiner
 import com.holyvideo.app.catalog.CatalogParsers
 import com.holyvideo.app.catalog.FeedClip
@@ -187,13 +189,20 @@ class LibraryRepository(
 
     suspend fun deleteCatalog(id: String) = withContext(Dispatchers.IO) {
         val catalog = db.catalogs().get(id) ?: return@withContext
-        if (catalog.sourceKind == "bundled") return@withContext
+        if (catalog.sourceKind == "bundled") settings.dismissBundled(catalog.id)
         db.withTransaction {
             db.clips().deleteCatalog(id)
             db.catalogs().delete(id)
         }
         if (catalog.storedPath.isNotBlank()) File(catalog.storedPath).delete()
-        if (settings.current().catalogId == id) settings.setCatalog(SettingsStore.ALL)
+        if (settings.current().catalogId == id) {
+            val next = if (catalog.sourceKind == "bundled") {
+                preferredCatalogId(db.catalogs().all())
+            } else {
+                SettingsStore.ALL
+            }
+            settings.setCatalog(next)
+        }
     }
 
     suspend fun rematchPost(catalogId: String, postId: String): Int = withContext(Dispatchers.IO) {
@@ -256,46 +265,61 @@ class LibraryRepository(
 
     private suspend fun seedBundledIfNeeded() {
         val names = appContext.assets.list("catalogs")?.sorted().orEmpty()
+            .filter { it.endsWith(".json", ignoreCase = true) }
         val signature = names.joinToString("|") { name ->
             val size = appContext.assets.open("catalogs/$name").use { it.readBytes().size }
             "$name:$size"
         }
-        if (signature == settings.seedSignature() && db.catalogs().all().any { it.sourceKind == "bundled" }) {
-            ensureSelection()
-            return
-        }
-        db.withTransaction {
-            val old = db.catalogs().all().filter { it.sourceKind == "bundled" }
-            old.forEach {
-                db.clips().deleteCatalog(it.id)
-                db.catalogs().delete(it.id)
-            }
-            for (name in names) {
-                val text = appContext.assets.open("catalogs/$name").bufferedReader().use { it.readText() }
-                val parsed = CatalogParsers.parseFile(name, text)
-                if (parsed.format == "json") {
-                    db.playables().upsertAll(playableRows(parsed.posts))
+        val shipped = names.associateWith { BundledSeed.idFor(it) }
+        val existing = db.catalogs().all().filter { it.sourceKind == "bundled" }.map { it.id }.toSet()
+        val plan = BundledSeed.plan(
+            shippedIds = shipped.values.toSet(),
+            existingBundledIds = existing,
+            dismissedIds = settings.dismissedBundled(),
+            signatureMatches = signature == settings.seedSignature(),
+        )
+        if (!plan.idle) {
+            db.withTransaction {
+                for (id in plan.removeIds) {
+                    dropBundled(id, purgeUnusedPlayables = id in plan.purgePlayablesFor)
                 }
-                val built = CatalogJoiner.build(parsed.posts, playableIndex())
-                val id = bundledId(name, parsed.posts)
-                val clips = built.clips.map { it.toEntity(id) }
-                db.clips().upsertAll(clips)
-                db.catalogs().upsert(
-                    CatalogEntity(
-                        id = id,
-                        name = parsed.suggestedName,
-                        sourceKind = "bundled",
-                        fileName = name,
-                        storedPath = "",
-                        importedAt = 0L,
-                        clipCount = clips.size,
-                        playableCount = clips.count { it.mp4Url.startsWith("http") },
-                    ),
-                )
+                for ((name, id) in shipped) {
+                    if (id !in plan.upsertIds) continue
+                    val text = appContext.assets.open("catalogs/$name").bufferedReader().use { it.readText() }
+                    val parsed = CatalogParsers.parseFile(name, text)
+                    if (parsed.format == "json") {
+                        db.playables().upsertAll(playableRows(parsed.posts))
+                    }
+                    db.clips().deleteCatalog(id)
+                    val clips = CatalogJoiner.build(parsed.posts, playableIndex()).clips.map { it.toEntity(id) }
+                    db.clips().upsertAll(clips)
+                    db.catalogs().upsert(
+                        CatalogEntity(
+                            id = id,
+                            name = parsed.suggestedName,
+                            sourceKind = "bundled",
+                            fileName = name,
+                            storedPath = "",
+                            importedAt = 0L,
+                            clipCount = clips.size,
+                            playableCount = clips.count { it.mp4Url.startsWith("http") },
+                        ),
+                    )
+                }
             }
         }
-        settings.setSeedSignature(signature)
+        if (signature != settings.seedSignature()) settings.setSeedSignature(signature)
         ensureSelection()
+    }
+
+    private suspend fun dropBundled(id: String, purgeUnusedPlayables: Boolean) {
+        val postIds = db.clips().forCatalog(id).map { it.postId }.toSet()
+        db.clips().deleteCatalog(id)
+        db.catalogs().delete(id)
+        if (!purgeUnusedPlayables) return
+        for (postId in postIds) {
+            if (db.clips().countForPost(postId) == 0) db.playables().deleteForPost(postId)
+        }
     }
 
     private suspend fun ensureSelection() {
@@ -347,17 +371,17 @@ class LibraryRepository(
         return uri.lastPathSegment?.substringAfterLast('/') ?: "import"
     }
 
-    private fun bundledId(fileName: String, posts: List<PostRecord>): String {
-        val group = CatalogParsers.groupName(posts).ifBlank { fileName.substringBeforeLast('.') }
-        return "bundled:" + group.lowercase()
-    }
-
     private fun preferredCatalogId(catalogs: List<CatalogEntity>): String {
-        return catalogs.firstOrNull {
-            it.name.contains("奶咪") || it.fileName.contains("naimi", true) || it.id.contains("奶咪")
-        }?.id
-            ?: catalogs.firstOrNull { it.sourceKind == "bundled" }?.id
-            ?: SettingsStore.ALL
+        return BundledSeed.preferredId(
+            catalogs.map {
+                CatalogChoice(
+                    id = it.id,
+                    name = it.name,
+                    fileName = it.fileName,
+                    bundled = it.sourceKind == "bundled",
+                )
+            },
+        )
     }
 
     private fun dedupe(rows: List<ClipEntity>): List<ClipEntity> {

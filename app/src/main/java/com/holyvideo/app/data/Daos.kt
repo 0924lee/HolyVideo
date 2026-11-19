@@ -52,6 +52,9 @@ interface ClipDao {
 
     @Query("SELECT DISTINCT account FROM clips WHERE account != '' AND (:catalogId = '' OR catalogId = :catalogId) ORDER BY account")
     suspend fun accounts(catalogId: String): List<String>
+
+    @Query("SELECT COUNT(*) FROM clips WHERE postId = :postId")
+    suspend fun countForPost(postId: String): Int
 }
 
 @Dao
@@ -64,4 +67,7 @@ interface PlayableDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(rows: List<PlayableEntity>)
+
+    @Query("DELETE FROM playables WHERE postId = :postId")
+    suspend fun deleteForPost(postId: String)
 }

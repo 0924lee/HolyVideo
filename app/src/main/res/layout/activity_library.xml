@@ -35,7 +35,7 @@
         android:layout_height="wrap_content"
         android:paddingHorizontal="20dp"
         android:paddingBottom="8dp"
-        android:text="导入 Markdown、CSV 或 JSON。表格里如果只有原帖链接，会用已经导入或内置的 JSON 直链补上。同名文件再次导入会覆盖那一份。"
+        android:text="导入 Markdown、CSV 或 JSON。表格里如果只有原帖链接，会用已经导入或内置的 JSON 直链补上。内置目录也可以点「移除」，移除后下次打开不会自动加回来。"
         android:textColor="@color/muted"
         android:textSize="13sp" />
 

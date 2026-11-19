@@ -6,6 +6,7 @@ import com.holyvideo.app.catalog.QualityTier
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -55,6 +56,15 @@ class SettingsStore(context: Context) {
         store.edit { it[KEY_QUALITY] = value }
     }
 
+    suspend fun dismissedBundled(): Set<String> = store.data.first()[KEY_DISMISSED].orEmpty()
+
+    suspend fun dismissBundled(id: String) {
+        if (id.isBlank()) return
+        store.edit { prefs ->
+            prefs[KEY_DISMISSED] = prefs[KEY_DISMISSED].orEmpty() + id
+        }
+    }
+
     suspend fun index(key: String): Int = store.data.first()[intPreferencesKey(indexKey(key))] ?: 0
 
     suspend fun setIndex(key: String, index: Int) {
@@ -76,5 +86,6 @@ class SettingsStore(context: Context) {
         private val KEY_MUTED = booleanPreferencesKey("muted")
         private val KEY_SEED = stringPreferencesKey("seed_signature")
         private val KEY_QUALITY = stringPreferencesKey("quality_tier")
+        private val KEY_DISMISSED = stringSetPreferencesKey("dismissed_bundled")
     }
 }

@@ -91,8 +91,10 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refresh() {
-        val snapshot = _ui.value
-        viewModelScope.launch { reload(snapshot.catalogId, snapshot.account) }
+        viewModelScope.launch {
+            val current = settings.current()
+            reload(current.catalogId, current.account)
+        }
     }
 
     fun saveIndex(index: Int) {

@@ -233,7 +233,6 @@ object CatalogParsers {
         return when {
             accounts.all { it.startsWith("anaimiya") || it.contains("奶咪") || it == "naimi" } -> "奶咪"
             accounts.all { it == "fxhmrw" } -> "FXHMRW"
-            accounts.all { it.startsWith("示例") || it == "sample" } -> "示例"
             else -> ""
         }
     }

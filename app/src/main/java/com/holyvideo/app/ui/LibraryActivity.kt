@@ -95,9 +95,14 @@ class LibraryActivity : AppCompatActivity() {
     }
 
     private fun confirmDelete(catalog: CatalogEntity) {
+        val message = if (catalog.sourceKind == "bundled") {
+            "从这台手机移除「${catalog.name}」。下次打开不会自动加回来。想再看，用原来的 JSON 重新导入。其它已导入的目录还在。"
+        } else {
+            "只从这台手机的 HolyVideo 里删掉这份目录，不会删除原帖。"
+        }
         MaterialAlertDialogBuilder(this)
             .setTitle("移除「${catalog.name}」")
-            .setMessage("只从这台手机的 HolyVideo 里删掉这份目录，不会删除原帖。")
+            .setMessage(message)
             .setNegativeButton("取消", null)
             .setPositiveButton("移除") { _, _ -> model.delete(catalog.id) }
             .show()
@@ -127,7 +132,7 @@ private class CatalogRows(
     inner class Holder(private val binding: ItemCatalogBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind(item: CatalogEntity) {
             binding.name.text = item.name
-            val kind = if (item.sourceKind == "bundled") "内置" else "导入"
+            val kind = if (item.sourceKind == "bundled") "内置 · 可移除" else "导入"
             val missing = (item.clipCount - item.playableCount).coerceAtLeast(0)
             binding.detail.text = if (missing == 0) {
                 "$kind · ${item.clipCount} 条可播放"
@@ -135,7 +140,7 @@ private class CatalogRows(
                 "$kind · ${item.clipCount} 条 · $missing 条暂无直链"
             }
             binding.fileName.text = item.fileName
-            binding.deleteButton.visibility = if (item.sourceKind == "bundled") View.GONE else View.VISIBLE
+            binding.deleteButton.visibility = View.VISIBLE
             binding.playButton.setOnClickListener { onAction(item, false) }
             binding.deleteButton.setOnClickListener { onAction(item, true) }
             binding.root.setOnClickListener { onAction(item, false) }

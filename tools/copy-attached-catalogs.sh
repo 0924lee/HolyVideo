@@ -10,9 +10,6 @@ for dir in /workspace/uploads "$root/uploads" "$HOME/uploads"; do
   [ -d "$dir" ] || continue
   for file in "$dir"/*.json; do
     base="$(basename "$file")"
-    case "$base" in
-      示例.json|sample.json) continue ;;
-    esac
     cp -f "$file" "$dest/$base"
     echo "copied $file"
   done
