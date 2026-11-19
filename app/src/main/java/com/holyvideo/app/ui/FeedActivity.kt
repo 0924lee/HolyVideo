@@ -1,0 +1,279 @@
+package com.holyvideo.app.ui
+
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.recyclerview.widget.RecyclerView
+import androidx.viewpager2.widget.ViewPager2
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.shuyu.gsyvideoplayer.GSYVideoManager
+import com.holyvideo.app.HolyVideoApp
+import com.holyvideo.app.R
+import com.holyvideo.app.data.ClipEntity
+import com.holyvideo.app.databinding.ActivityFeedBinding
+import kotlinx.coroutines.launch
+
+class FeedActivity : AppCompatActivity() {
+    private lateinit var binding: ActivityFeedBinding
+    private val model: FeedViewModel by viewModels()
+    private var userPaused = false
+    private var appliedKey = ""
+    private val preloader by lazy { (application as HolyVideoApp).preloader }
+
+    private val adapter by lazy {
+        FeedAdapter(
+            onOpen = ::openPost,
+            onRematch = ::rematch,
+            onToggleMute = { onMuteClicked() },
+            onUserPaused = { userPaused = it },
+        )
+    }
+
+    private val importPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (!uris.isNullOrEmpty()) model.import(uris)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        binding = ActivityFeedBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+        ViewCompat.setOnApplyWindowInsetsListener(binding.topBar) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.updatePadding(top = bars.top + dp(8), left = dp(16), right = dp(12))
+            insets
+        }
+        binding.pager.orientation = ViewPager2.ORIENTATION_VERTICAL
+        binding.pager.offscreenPageLimit = 1
+        binding.pager.adapter = adapter
+        binding.pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
+            override fun onPageSelected(position: Int) {
+                userPaused = false
+                renderCounter(position)
+                model.saveIndex(position)
+                binding.pager.post { playPosition(position) }
+            }
+
+            override fun onPageScrollStateChanged(state: Int) {
+                if (state == ViewPager2.SCROLL_STATE_IDLE) {
+                    binding.pager.post { playPosition(binding.pager.currentItem) }
+                }
+            }
+        })
+        binding.catalogButton.setOnClickListener { showCatalogs() }
+        binding.accountButton.setOnClickListener { showAccounts() }
+        binding.importButton.setOnClickListener { launchImport() }
+        binding.libraryButton.setOnClickListener {
+            startActivity(Intent(this, LibraryActivity::class.java))
+        }
+        binding.emptyAction.setOnClickListener {
+            if (model.ui.value.account.isNotBlank()) model.setAccount("") else launchImport()
+        }
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    model.ui.collect { state -> render(state) }
+                }
+                launch {
+                    model.toasts.collect { message ->
+                        Toast.makeText(this@FeedActivity, message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun render(state: FeedUi) {
+        binding.loading.visibility = if (state.loading && state.clips.isEmpty()) View.VISIBLE else View.GONE
+        binding.empty.visibility = if (!state.loading && state.clips.isEmpty()) View.VISIBLE else View.GONE
+        binding.emptyText.text = state.emptyHint
+        binding.emptyAction.text = if (state.account.isNotBlank()) "清除筛选" else "导入文件"
+        binding.catalogButton.text = state.title.ifBlank { "HolyVideo" }
+        binding.accountButton.text = state.accountLabel
+        adapter.muted = state.muted
+        GSYVideoManager.instance().setNeedMute(state.muted)
+        val signature = state.clips.joinToString("|") { "${it.catalogId}:${it.itemKey}:${it.mp4Url}" }
+        val listChanged = signature != adapter.signature
+        val keep = binding.pager.currentItem
+        if (listChanged) adapter.submit(state.clips)
+        if (state.selectionKey != appliedKey && state.clips.isNotEmpty()) {
+            appliedKey = state.selectionKey
+            val index = state.anchorIndex.coerceIn(0, state.clips.lastIndex)
+            binding.pager.setCurrentItem(index, false)
+            binding.pager.post { playPosition(index) }
+        } else if (listChanged) {
+            val index = keep.coerceIn(0, state.clips.lastIndex)
+            binding.pager.setCurrentItem(index, false)
+            binding.pager.post { playPosition(index) }
+        } else {
+            visibleHolders().forEach { it.renderMute(state.muted) }
+        }
+        renderCounter(binding.pager.currentItem)
+    }
+
+    private fun renderCounter(position: Int) {
+        val total = adapter.itemCount
+        binding.counter.text = if (total == 0) "" else "${position + 1} / $total"
+    }
+
+    private fun playPosition(position: Int) {
+        if (position !in 0 until adapter.itemCount) return
+        val state = model.ui.value
+        val clip = state.clips.getOrNull(position) ?: return
+        val muted = state.muted
+        GSYVideoManager.instance().setNeedMute(muted)
+        val holders = visibleHolders()
+        val current = holders.firstOrNull { it.bindingAdapterPosition == position }
+        if (current == null) {
+            binding.pager.postDelayed({
+                if (!isFinishing && binding.pager.currentItem == position) {
+                    val retryHolders = visibleHolders()
+                    if (retryHolders.any { it.bindingAdapterPosition == position }) {
+                        playPosition(position)
+                    }
+                }
+            }, 48)
+            return
+        }
+        if (clip.mp4Url.startsWith("http") && current.isSettled(clip.mp4Url)) {
+            current.renderMute(muted)
+            return
+        }
+        holders.filter { it.bindingAdapterPosition != position }.forEach { it.idle() }
+        GSYVideoManager.releaseAllVideos()
+        current.play(muted)
+        val neighbors = listOfNotNull(
+            state.clips.getOrNull(position + 1),
+            state.clips.getOrNull(position - 1),
+        ).map { it.mp4Url }
+        preloader.preload(neighbors, com.holyvideo.app.player.MediaHeaders.forAttempt(0))
+    }
+
+    private fun visibleHolders(): List<FeedAdapter.Holder> {
+        val recycler = binding.pager.getChildAt(0) as? RecyclerView ?: return emptyList()
+        return buildList {
+            for (index in 0 until recycler.childCount) {
+                val holder = recycler.getChildViewHolder(recycler.getChildAt(index))
+                if (holder is FeedAdapter.Holder) add(holder)
+            }
+        }
+    }
+
+    private fun showCatalogs() {
+        lifecycleScope.launch {
+            val choices = model.catalogChoices()
+            showSheet("选择目录", choices) { id -> model.setCatalog(id) }
+        }
+    }
+
+    private fun showAccounts() {
+        val state = model.ui.value
+        val rows = listOf("" to "全部账号") + state.accounts.map { it to "@$it" }
+        showSheet("筛选账号", rows) { account -> model.setAccount(account) }
+    }
+
+    private fun showSheet(title: String, rows: List<Pair<String, String>>, onPick: (String) -> Unit) {
+        val dialog = BottomSheetDialog(this)
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(18), dp(20), dp(28))
+            setBackgroundColor(getColor(R.color.ink))
+        }
+        column.addView(TextView(this).apply {
+            text = title
+            setTextColor(getColor(R.color.paper))
+            textSize = 18f
+            setPadding(0, 0, 0, dp(12))
+        })
+        rows.forEach { (id, label) ->
+            column.addView(TextView(this).apply {
+                text = label
+                setTextColor(getColor(R.color.paper))
+                textSize = 16f
+                setPadding(0, dp(14), 0, dp(14))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                )
+                setOnClickListener {
+                    onPick(id)
+                    dialog.dismiss()
+                }
+            })
+        }
+        dialog.setContentView(column)
+        dialog.show()
+    }
+
+    private fun launchImport() {
+        importPicker.launch(
+            arrayOf(
+                "application/json",
+                "text/csv",
+                "text/comma-separated-values",
+                "text/markdown",
+                "text/plain",
+                "application/octet-stream",
+                "*/*",
+            ),
+        )
+    }
+
+    private fun openPost(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, "没有可打开链接的应用", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun rematch(clip: ClipEntity) {
+        lifecycleScope.launch {
+            val count = (application as HolyVideoApp).repository.rematchPost(clip.catalogId, clip.postId)
+            val message = if (count > 0) "匹配到 $count 条直链" else "还是没有直链"
+            Toast.makeText(this@FeedActivity, message, Toast.LENGTH_SHORT).show()
+            model.refresh()
+        }
+    }
+
+    private fun onMuteClicked() {
+        val next = !model.ui.value.muted
+        model.toggleMute()
+        GSYVideoManager.instance().setNeedMute(next)
+        visibleHolders().forEach { it.renderMute(next) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!userPaused) GSYVideoManager.onResume()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        GSYVideoManager.onPause()
+    }
+
+    override fun onDestroy() {
+        GSYVideoManager.releaseAllVideos()
+        super.onDestroy()
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+}

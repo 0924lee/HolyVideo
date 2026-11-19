@@ -1,0 +1,463 @@
+package com.holyvideo.app.data
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.room.Room
+import androidx.room.withTransaction
+import com.holyvideo.app.catalog.CatalogJoiner
+import com.holyvideo.app.catalog.CatalogParsers
+import com.holyvideo.app.catalog.FeedClip
+import com.holyvideo.app.catalog.PostRecord
+import com.holyvideo.app.catalog.VideoAsset
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
+
+data class ImportFile(
+    val displayName: String,
+    val bytes: ByteArray,
+)
+
+data class ImportSummary(
+    val files: Int,
+    val added: Int,
+    val playable: Int,
+    val missing: Int,
+    val duplicatesSkipped: Int,
+    val rematched: Int,
+    val catalogIds: List<String>,
+    val errors: List<String>,
+) {
+    fun message(): String {
+        if (files == 0 && errors.isNotEmpty()) return errors.joinToString("\n")
+        val parts = mutableListOf("已导入 $files 个文件，写入 $added 条，其中 $playable 条可播放，$missing 条暂无直链")
+        if (duplicatesSkipped > 0) parts += "跳过重复 $duplicatesSkipped 条"
+        if (rematched > 0) parts += "并为已有目录补上 $rematched 条直链"
+        val head = parts.joinToString("，") + "。"
+        return if (errors.isEmpty()) head else head + "\n" + errors.joinToString("\n")
+    }
+}
+
+class LibraryRepository(
+    context: Context,
+    private val settings: SettingsStore,
+) {
+    private val appContext = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val ready = CompletableDeferred<Unit>()
+    private val db = Room.databaseBuilder(appContext, HolyVideoDatabase::class.java, "holyvideo.db")
+        .fallbackToDestructiveMigration()
+        .build()
+
+    val catalogs: Flow<List<CatalogEntity>> = db.catalogs().observe()
+
+    fun start() {
+        scope.launch {
+            try {
+                seedBundledIfNeeded()
+            } finally {
+                ready.complete(Unit)
+            }
+        }
+    }
+
+    suspend fun awaitReady() = ready.await()
+
+    suspend fun clips(catalogId: String, account: String): List<ClipEntity> = withContext(Dispatchers.IO) {
+        awaitReady()
+        val rows = if (catalogId.isBlank() || catalogId == SettingsStore.ALL) {
+            dedupe(db.clips().all())
+        } else {
+            db.clips().forCatalog(catalogId)
+        }
+        if (account.isBlank()) rows else rows.filter { it.account == account }
+    }
+
+    suspend fun accounts(catalogId: String): List<String> = withContext(Dispatchers.IO) {
+        awaitReady()
+        val id = if (catalogId == SettingsStore.ALL) "" else catalogId
+        db.clips().accounts(id)
+    }
+
+    suspend fun describe(catalogId: String): String = withContext(Dispatchers.IO) {
+        awaitReady()
+        when {
+            catalogId.isBlank() || catalogId == SettingsStore.ALL -> "全部"
+            else -> db.catalogs().get(catalogId)?.name ?: "HolyVideo"
+        }
+    }
+
+    suspend fun catalogList(): List<CatalogEntity> = withContext(Dispatchers.IO) {
+        awaitReady()
+        db.catalogs().all()
+    }
+
+    suspend fun readUri(uri: Uri): ImportFile = withContext(Dispatchers.IO) {
+        val name = displayName(uri)
+        val bytes = appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: error("读不到文件")
+        if (bytes.size > MAX_BYTES) error("文件超过 32MB")
+        ImportFile(name, bytes)
+    }
+
+    suspend fun import(files: List<ImportFile>): ImportSummary = withContext(Dispatchers.IO) {
+        awaitReady()
+        if (files.isEmpty()) {
+            return@withContext ImportSummary(0, 0, 0, 0, 0, 0, emptyList(), listOf("没有选择文件"))
+        }
+        val parsed = files.map { file ->
+            val text = decode(file.bytes)
+            file to CatalogParsers.parseFile(file.displayName, text)
+        }
+        var added = 0
+        var playable = 0
+        var missing = 0
+        var skipped = 0
+        val ids = mutableListOf<String>()
+        val errors = mutableListOf<String>()
+        db.withTransaction {
+            val jsonFirst = parsed.sortedByDescending { (_, parsedFile) -> if (parsedFile.format == "json") 1 else 0 }
+            for ((file, parsedFile) in jsonFirst) {
+                if (parsedFile.posts.isEmpty()) {
+                    val reason = parsedFile.warnings.firstOrNull() ?: "没有读到条目"
+                    errors += "${file.displayName}：$reason"
+                    continue
+                }
+                if (parsedFile.format == "json") {
+                    db.playables().upsertAll(playableRows(parsedFile.posts))
+                }
+                val index = playableIndex()
+                val built = CatalogJoiner.build(parsedFile.posts, index)
+                val (name, existing) = allocate(parsedFile.suggestedName, file.displayName)
+                val id = existing?.id ?: "import:${System.currentTimeMillis().toString(16)}-${file.bytes.contentHashCode().toUInt().toString(16)}"
+                if (existing != null) {
+                    db.clips().deleteCatalog(existing.id)
+                    if (existing.storedPath.isNotBlank()) File(existing.storedPath).delete()
+                }
+                val stored = storeCopy(id, file)
+                val clips = built.clips.map { it.toEntity(id) }
+                db.clips().upsertAll(clips)
+                val playableCount = clips.count { it.mp4Url.startsWith("http") }
+                db.catalogs().upsert(
+                    CatalogEntity(
+                        id = id,
+                        name = name,
+                        sourceKind = "imported",
+                        fileName = file.displayName,
+                        storedPath = stored,
+                        importedAt = System.currentTimeMillis(),
+                        clipCount = clips.size,
+                        playableCount = playableCount,
+                    ),
+                )
+                added += clips.size
+                playable += playableCount
+                missing += clips.size - playableCount
+                skipped += built.duplicatesSkipped
+                ids += id
+                if (parsedFile.warnings.isNotEmpty()) {
+                    errors += "${file.displayName}：${parsedFile.warnings.take(3).joinToString("；")}"
+                }
+            }
+        }
+        val rematched = rematchUnresolved()
+        refreshCounts()
+        ImportSummary(
+            files = ids.size,
+            added = added,
+            playable = playable,
+            missing = missing,
+            duplicatesSkipped = skipped,
+            rematched = rematched,
+            catalogIds = ids,
+            errors = errors,
+        )
+    }
+
+    suspend fun deleteCatalog(id: String) = withContext(Dispatchers.IO) {
+        val catalog = db.catalogs().get(id) ?: return@withContext
+        if (catalog.sourceKind == "bundled") return@withContext
+        db.withTransaction {
+            db.clips().deleteCatalog(id)
+            db.catalogs().delete(id)
+        }
+        if (catalog.storedPath.isNotBlank()) File(catalog.storedPath).delete()
+        if (settings.current().catalogId == id) settings.setCatalog(SettingsStore.ALL)
+    }
+
+    suspend fun rematchPost(catalogId: String, postId: String): Int = withContext(Dispatchers.IO) {
+        val assets = db.playables().forPost(postId).map { it.toAsset() }
+        if (assets.isEmpty()) return@withContext 0
+        val anchor = db.clips().forCatalog(catalogId).firstOrNull { it.postId == postId } ?: return@withContext 0
+        val post = PostRecord(
+            account = anchor.account,
+            postId = postId,
+            postUrl = anchor.postUrl,
+            caption = anchor.caption,
+            createdAtShanghai = anchor.createdAtShanghai,
+            durationLabel = anchor.durationLabel,
+            possiblySensitive = anchor.possiblySensitive,
+        )
+        val built = CatalogJoiner.build(listOf(post), mapOf(postId to assets))
+        db.withTransaction {
+            db.clips().deleteUnresolved(catalogId, postId)
+            db.clips().upsertAll(built.clips.map { it.toEntity(catalogId) })
+        }
+        refreshCounts()
+        built.clips.count { it.playable }
+    }
+
+    private suspend fun rematchUnresolved(): Int {
+        val unresolved = db.clips().unresolved()
+        if (unresolved.isEmpty()) return 0
+        var filled = 0
+        for (clip in unresolved) {
+            val assets = db.playables().forPost(clip.postId).map { it.toAsset() }
+            if (assets.isEmpty()) continue
+            val post = PostRecord(
+                account = clip.account,
+                postId = clip.postId,
+                postUrl = clip.postUrl,
+                caption = clip.caption,
+                createdAtShanghai = clip.createdAtShanghai,
+                durationLabel = clip.durationLabel,
+                possiblySensitive = clip.possiblySensitive,
+            )
+            val built = CatalogJoiner.build(listOf(post), mapOf(clip.postId to assets))
+            db.clips().deleteUnresolved(clip.catalogId, clip.postId)
+            db.clips().upsertAll(built.clips.map { it.toEntity(clip.catalogId) })
+            filled += built.clips.count { it.playable }
+        }
+        return filled
+    }
+
+    private suspend fun refreshCounts() {
+        for (catalog in db.catalogs().all()) {
+            val clips = db.clips().forCatalog(catalog.id)
+            db.catalogs().upsert(
+                catalog.copy(
+                    clipCount = clips.size,
+                    playableCount = clips.count { it.mp4Url.startsWith("http") },
+                ),
+            )
+        }
+    }
+
+    private suspend fun seedBundledIfNeeded() {
+        val names = appContext.assets.list("catalogs")?.sorted().orEmpty()
+        val signature = names.joinToString("|") { name ->
+            val size = appContext.assets.open("catalogs/$name").use { it.readBytes().size }
+            "$name:$size"
+        }
+        if (signature == settings.seedSignature() && db.catalogs().all().any { it.sourceKind == "bundled" }) {
+            ensureSelection()
+            return
+        }
+        db.withTransaction {
+            val old = db.catalogs().all().filter { it.sourceKind == "bundled" }
+            old.forEach {
+                db.clips().deleteCatalog(it.id)
+                db.catalogs().delete(it.id)
+            }
+            for (name in names) {
+                val text = appContext.assets.open("catalogs/$name").bufferedReader().use { it.readText() }
+                val parsed = CatalogParsers.parseFile(name, text)
+                if (parsed.format == "json") {
+                    db.playables().upsertAll(playableRows(parsed.posts))
+                }
+                val built = CatalogJoiner.build(parsed.posts, playableIndex())
+                val id = bundledId(name, parsed.posts)
+                val clips = built.clips.map { it.toEntity(id) }
+                db.clips().upsertAll(clips)
+                db.catalogs().upsert(
+                    CatalogEntity(
+                        id = id,
+                        name = parsed.suggestedName,
+                        sourceKind = "bundled",
+                        fileName = name,
+                        storedPath = "",
+                        importedAt = 0L,
+                        clipCount = clips.size,
+                        playableCount = clips.count { it.mp4Url.startsWith("http") },
+                    ),
+                )
+            }
+        }
+        settings.setSeedSignature(signature)
+        ensureSelection()
+    }
+
+    private suspend fun ensureSelection() {
+        val current = settings.current()
+        if (current.catalogId.isNotBlank()) {
+            if (current.catalogId == SettingsStore.ALL || db.catalogs().get(current.catalogId) != null) return
+        }
+        settings.setCatalog(preferredCatalogId(db.catalogs().all()))
+    }
+
+    private suspend fun playableIndex(): Map<String, List<VideoAsset>> {
+        val grouped = linkedMapOf<String, MutableList<VideoAsset>>()
+        db.playables().all().forEach { row ->
+            grouped.getOrPut(row.postId) { mutableListOf() } += row.toAsset()
+        }
+        return grouped
+    }
+
+    private suspend fun allocate(desired: String, fileName: String): Pair<String, CatalogEntity?> {
+        val catalogs = db.catalogs().all()
+        val sameName = catalogs.firstOrNull { it.sourceKind == "imported" && it.name == desired }
+        if (sameName != null) return sameName.name to sameName
+        var name = desired.ifBlank { fileName.substringBeforeLast('.') }
+        var suffix = 2
+        val taken = catalogs.map { it.name }.toMutableSet()
+        while (name in taken) {
+            name = "$desired ($suffix)"
+            suffix++
+        }
+        return name to null
+    }
+
+    private fun storeCopy(id: String, file: ImportFile): String {
+        val dir = File(appContext.filesDir, "imports").apply { mkdirs() }
+        val safe = file.displayName.replace(Regex("""[^\w.\-\u4e00-\u9fff]+"""), "_").take(80)
+        val dest = File(dir, "$id-$safe")
+        dest.writeBytes(file.bytes)
+        return dest.absolutePath
+    }
+
+    private fun displayName(uri: Uri): String {
+        val resolver = appContext.contentResolver
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0) return cursor.getString(index) ?: "import"
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/') ?: "import"
+    }
+
+    private fun bundledId(fileName: String, posts: List<PostRecord>): String {
+        val group = CatalogParsers.groupName(posts).ifBlank { fileName.substringBeforeLast('.') }
+        return "bundled:" + group.lowercase()
+    }
+
+    private fun preferredCatalogId(catalogs: List<CatalogEntity>): String {
+        return catalogs.firstOrNull {
+            it.name.contains("奶咪") || it.fileName.contains("naimi", true) || it.id.contains("奶咪")
+        }?.id
+            ?: catalogs.firstOrNull { it.sourceKind == "bundled" }?.id
+            ?: SettingsStore.ALL
+    }
+
+    private fun dedupe(rows: List<ClipEntity>): List<ClipEntity> {
+        val best = linkedMapOf<String, ClipEntity>()
+        val ordered = rows.sortedWith(
+            compareByDescending<ClipEntity> { it.mp4Url.startsWith("http") }
+                .thenByDescending { it.createdAtEpochMs },
+        )
+        for (row in ordered) {
+            if (row.itemKey !in best) best[row.itemKey] = row
+        }
+        return best.values.sortedWith(
+            compareByDescending<ClipEntity> { it.createdAtEpochMs }.thenBy { it.sortIndex },
+        )
+    }
+
+    companion object {
+        private const val MAX_BYTES = 32 * 1024 * 1024
+
+        fun decode(bytes: ByteArray): String {
+            val offset = if (
+                bytes.size >= 3 &&
+                bytes[0] == 0xEF.toByte() &&
+                bytes[1] == 0xBB.toByte() &&
+                bytes[2] == 0xBF.toByte()
+            ) 3 else 0
+            val slice = if (offset == 0) bytes else bytes.copyOfRange(offset, bytes.size)
+            return try {
+                val decoder = Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                decoder.decode(ByteBuffer.wrap(slice)).toString()
+            } catch (_: CharacterCodingException) {
+                slice.toString(Charset.forName("GB18030"))
+            }
+        }
+    }
+}
+
+private fun playableRows(posts: List<PostRecord>): List<PlayableEntity> {
+    val now = System.currentTimeMillis()
+    val index = CatalogJoiner.indexOf(posts)
+    return index.flatMap { (postId, assets) ->
+        assets.map { asset ->
+            PlayableEntity(
+                postId = postId,
+                mediaKey = asset.mediaKey.ifBlank { asset.mp4Url },
+                account = asset.account,
+                postUrl = asset.postUrl,
+                caption = asset.caption,
+                createdAtShanghai = asset.createdAtShanghai,
+                possiblySensitive = asset.possiblySensitive,
+                mediaType = asset.mediaType,
+                durationMs = asset.durationMs,
+                durationLabel = asset.durationLabel,
+                width = asset.width,
+                height = asset.height,
+                previewImageUrl = asset.previewImageUrl,
+                mp4Url = asset.mp4Url,
+                bitRate = asset.bitRate,
+                updatedAt = now,
+            )
+        }
+    }
+}
+
+private fun PlayableEntity.toAsset(): VideoAsset = VideoAsset(
+    mediaKey = mediaKey,
+    mediaType = mediaType,
+    durationMs = durationMs,
+    durationLabel = durationLabel,
+    width = width,
+    height = height,
+    previewImageUrl = previewImageUrl,
+    mp4Url = mp4Url,
+    bitRate = bitRate,
+    account = account,
+    postUrl = postUrl,
+    caption = caption,
+    createdAtShanghai = createdAtShanghai,
+    possiblySensitive = possiblySensitive,
+)
+
+private fun FeedClip.toEntity(catalogId: String): ClipEntity = ClipEntity(
+    catalogId = catalogId,
+    itemKey = itemKey,
+    postId = postId,
+    mediaKey = mediaKey,
+    account = account,
+    postUrl = postUrl,
+    caption = caption,
+    createdAtShanghai = createdAtShanghai,
+    createdAtEpochMs = createdAtEpochMs,
+    possiblySensitive = possiblySensitive,
+    mediaType = mediaType,
+    durationMs = durationMs,
+    durationLabel = durationLabel,
+    width = width,
+    height = height,
+    previewImageUrl = previewImageUrl,
+    mp4Url = mp4Url,
+    bitRate = bitRate,
+    sortIndex = sortIndex,
+)

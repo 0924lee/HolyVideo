@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.HolyVideo" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/brass</item>
+        <item name="colorOnPrimary">@color/black</item>
+        <item name="colorSecondary">@color/brass</item>
+        <item name="android:colorBackground">@color/black</item>
+        <item name="colorSurface">@color/ink</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowBackground">@color/black</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+</resources>

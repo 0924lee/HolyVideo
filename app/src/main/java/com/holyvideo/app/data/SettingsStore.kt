@@ -1,0 +1,70 @@
+package com.holyvideo.app.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.settingsDataStore by preferencesDataStore(name = "holyvideo")
+
+data class PlaybackSelection(
+    val catalogId: String = "",
+    val account: String = "",
+    val muted: Boolean = false,
+)
+
+class SettingsStore(context: Context) {
+    private val store = context.applicationContext.settingsDataStore
+
+    val selection: Flow<PlaybackSelection> = store.data.map { prefs ->
+        PlaybackSelection(
+            catalogId = prefs[KEY_CATALOG].orEmpty(),
+            account = prefs[KEY_ACCOUNT].orEmpty(),
+            muted = prefs[KEY_MUTED] ?: false,
+        )
+    }
+
+    suspend fun current(): PlaybackSelection = selection.first()
+
+    suspend fun setCatalog(id: String) {
+        store.edit {
+            it[KEY_CATALOG] = id
+            it[KEY_ACCOUNT] = ""
+        }
+    }
+
+    suspend fun setAccount(account: String) {
+        store.edit { it[KEY_ACCOUNT] = account }
+    }
+
+    suspend fun setMuted(muted: Boolean) {
+        store.edit { it[KEY_MUTED] = muted }
+    }
+
+    suspend fun index(key: String): Int = store.data.first()[intPreferencesKey(indexKey(key))] ?: 0
+
+    suspend fun setIndex(key: String, index: Int) {
+        store.edit { it[intPreferencesKey(indexKey(key))] = index }
+    }
+
+    suspend fun seedSignature(): String = store.data.first()[KEY_SEED].orEmpty()
+
+    suspend fun setSeedSignature(value: String) {
+        store.edit { it[KEY_SEED] = value }
+    }
+
+    private fun indexKey(key: String) = "index_$key"
+
+    companion object {
+        const val ALL = "all"
+        private val KEY_CATALOG = stringPreferencesKey("catalog")
+        private val KEY_ACCOUNT = stringPreferencesKey("account")
+        private val KEY_MUTED = booleanPreferencesKey("muted")
+        private val KEY_SEED = stringPreferencesKey("seed_signature")
+    }
+}

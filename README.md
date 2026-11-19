@@ -1,0 +1,143 @@
+# HolyVideo
+
+本地竖屏短视频播放器。用来播放你已经整理好的公开 X 原帖目录，交互接近抖音 / Reels：一屏一条、上下滑切换、当前条循环。界面是简体中文。安装后的应用名是 **HolyVideo**（`com.holyvideo.app`）。
+
+这是个人目录播放器。它不抓取 X，不含 API 密钥，也不在仓库里放 mp4。播放用的是目录里的远程 `http(s)` 直链。应用和 TikTok、X 或视频作者都没有隶属关系。
+
+## 播放器
+
+选用 [GSYVideoPlayer](https://github.com/CarGuo/GSYVideoPlayer) **14.1.0**（Apache-2.0，2026-11-11 仍在维护）：
+
+- 专门的 Android 播放框架，星标高，近期仍有发布。
+- 通过 `gsyvideoplayer-exo2` 使用 **Media3（ExoPlayer）** 内核，而不是自写播放器。
+- 支持列表连续播放、循环、自定义请求头，以及边播边缓存。
+- 没有打进 IJK 的 native so。内核固定为 Media3，安装包更小。
+
+没有用 JiaoZiVideoPlayer（已归档）或 DKVideoPlayer（2024 年中之后基本停更）做主框架。
+
+`video.twimg.com` / `pbs.twimg.com` 的链接会过期或返回 403。播放时带一个常见的手机浏览器 User-Agent，并先尝试 `Referer: https://x.com/`。失败后会去掉 Referer 再试一次。仍然失败时，这一条显示重试和「打开原帖」，滑动到下一条不受影响。
+
+## 用 Android Studio 打开
+
+1. 安装 Android Studio（带 Android SDK 36）。
+2. 用 **Open** 打开本目录，等 Gradle 同步完成。
+3. 如果提示找不到 SDK，在本机 `local.properties` 里写上：
+
+```properties
+sdk.dir=/你的/Android/Sdk
+```
+
+`local.properties` 不要提交。
+
+4. 选一个模拟器或真机，运行 `app`。
+
+最低系统是 Android 8.0（API 26），目标是 API 36。竖屏、深色、全屏。
+
+## 打 debug APK
+
+```bash
+export ANDROID_HOME="$HOME/Android/Sdk"
+./gradlew :app:assembleDebug :app:testDebugUnitTest
+```
+
+产物：
+
+```text
+app/build/outputs/apk/debug/app-debug.apk
+```
+
+本仓库这次构建的副本也在 `artifacts/app-debug.apk`（不提交进 git）。
+
+单元测试覆盖 Markdown / CSV / JSON 解析、按帖子 id 和 `media_key` 去重，以及表格和 JSON 直链的对接。
+
+## 第一次打开
+
+应用里已经带了两份真实目录，第一次打开会进入**奶咪**：
+
+| 文件 | 名称 | 内容 |
+| --- | --- | --- |
+| `app/src/main/assets/catalogs/naimi.json` | 奶咪 | 197 条帖子、200 个画面，账号是 Anaimiya 和 Anaimiya2 |
+| `app/src/main/assets/catalogs/fxhmrw.json` | FXHMRW | 666 条视频帖 |
+
+名称里带「奶咪」的目录会优先打开。库里可以再切到 FXHMRW，或切到「全部」。另外还留着 `示例.json`（Google 的公开样片，不是这些作者的作品），用来在没有直链时看「暂无直链」。
+
+这些 JSON 只保存远程播放地址，仓库里没有 mp4。直链过期后，这一条会显示重试和「打开原帖」，其余视频照常滑。
+
+之后仍然可以用系统文件选择器继续导入 Markdown、CSV 或 JSON，和内置目录放在一起。表格没有 mp4 时，会按帖子 id 去对接内置或后来导入的 JSON。
+
+## 导入
+
+HolyVideo 里可以导入多个创作者、多个文件。系统文件选择器（SAF）可多选。支持 UTF-8 和带 BOM 的 UTF-8；如果不是合法 UTF-8，会再按 GB18030 试一次。
+
+导入后的原文件会复制到应用私有目录，解析结果记在本机 Room 数据库里。没有账号、没有服务器。
+
+### JSON（可直接播放）
+
+`videos.json` 这种：
+
+```json
+{
+  "meta": {},
+  "posts": [
+    {
+      "account": "Anaimiya",
+      "id": "123",
+      "url": "https://x.com/Anaimiya/status/123",
+      "caption": "文案",
+      "created_at_shanghai": "2026-02-01 12:00:00",
+      "possibly_sensitive": true,
+      "videos": [
+        {
+          "media_key": "7_1",
+          "media_type": "video",
+          "duration_ms": 15000,
+          "duration": "0:15",
+          "preview_image_url": "https://pbs.twimg.com/...",
+          "best_mp4_url": "https://video.twimg.com/....mp4"
+        }
+      ]
+    }
+  ]
+}
+```
+
+播放 `best_mp4_url`。封面用 `preview_image_url`，直到画面出来。一条帖子里的多段视频会拆成多条竖屏项，动图（`animated_gif`）也播。
+
+库里的 **导入 JSON 并播放** 会在导入后直接进入这份目录。播放页右上角的导入按钮也会在导入后切到最后一份。
+
+### Markdown
+
+按年份拆开或合并成一张表都可以，表头需要能认出「账号」和「帖子 / 标题 / 原帖链接」：
+
+```markdown
+| 账号 | 发帖时间（上海时区） | 时长 | 帖子 |
+| --- | --- | --- | --- |
+| Anaimiya | 2026-02-01 12:00:00 | 0:15 | [文案](https://x.com/Anaimiya/status/123) |
+```
+
+也支持「标题」和「原帖链接」分成两列。最后一列可以是 `[文案](https://x.com/用户/status/数字)`，`twitter.com` 也可以。
+
+### CSV
+
+表头：`账号, 发帖时间（上海时区）, 时长, 标题, 原帖链接`。标题里可以有逗号和引号。
+
+Markdown 和 CSV **本身没有 mp4**。导入时会按帖子 id 去对接：
+
+1. 这次一起选中的 JSON
+2. 以前导入过的 JSON
+3. 内置在 assets 里的 JSON
+
+对上之后，一条帖子有几段视频就展开成几条。对不上的行会留下来，显示「暂无直链」，可以打开原帖，也可以在稍后导入 JSON 之后点「重新匹配」。同一条帖子加 `media_key` 只保留一份，优先留有直链的那份。列表按上海时间从新到旧排。
+
+同名文件再次导入会更新那一份，不会无限叠加。两个都叫 `videos.json`、但账号不同的文件会分成「奶咪」和「FXHMRW」。
+
+## 播放页
+
+- 上下滑一页一条，停稳后自动播，滑走的释放掉。
+- 当前条循环。相邻一条会预取大约 768KB 到 Media3 缓存，方便下一条起播，不会把整段视频下载进仓库。
+- 点画面暂停 / 继续。底部进度条可以拖。
+- 右侧：静音、打开原帖。
+- 顶部：切换目录、按账号筛选（例如 Anaimiya / Anaimiya2）、导入、进入资料库。
+- 文案默认两行，点一下展开。时间是目录里的上海时间。
+
+直链失效时只影响这一条。
