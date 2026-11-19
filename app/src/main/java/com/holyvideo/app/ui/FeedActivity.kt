@@ -2,6 +2,8 @@ package com.holyvideo.app.ui
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
@@ -9,6 +11,7 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -36,8 +39,13 @@ class FeedActivity : AppCompatActivity() {
     private lateinit var binding: ActivityFeedBinding
     private val model: FeedViewModel by viewModels()
     private var userPaused = false
+    private var landscape = false
+    private var scrubbing = false
     private var appliedKey = ""
     private var appliedTier = QualityTier.HIGHEST
+    private var restoreSeekMs = -1L
+    private var restorePaused = false
+    private var restoreIndex = -1
     private val preloader by lazy { (application as HolyVideoApp).preloader }
 
     private val adapter by lazy {
@@ -46,10 +54,20 @@ class FeedActivity : AppCompatActivity() {
             onRematch = ::rematch,
             onToggleMute = { onMuteClicked() },
             onUserPaused = { userPaused = it },
-            onScrubbing = { active -> binding.pager.isUserInputEnabled = !active },
+            onScrubbing = { active ->
+                scrubbing = active
+                updatePagerInput()
+            },
             onOpenPlaylist = { showPlaylist() },
             onOpenQuality = { showQuality() },
+            onToggleOrientation = { setLandscape(!landscape) },
         )
+    }
+
+    private val backToPortrait = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            setLandscape(false)
+        }
     }
 
     private val importPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -61,11 +79,20 @@ class FeedActivity : AppCompatActivity() {
         enableEdgeToEdge()
         binding = ActivityFeedBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        onBackPressedDispatcher.addCallback(this, backToPortrait)
+        if (savedInstanceState != null) {
+            userPaused = savedInstanceState.getBoolean(STATE_PAUSED)
+            restorePaused = userPaused
+            restoreSeekMs = savedInstanceState.getLong(STATE_POSITION, -1L)
+            restoreIndex = savedInstanceState.getInt(STATE_INDEX, -1)
+            landscape = savedInstanceState.getBoolean(STATE_LANDSCAPE)
+        }
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            binding.topBar.updatePadding(top = bars.top + dp(8), left = dp(16), right = dp(12))
+            binding.topBar.updatePadding(top = bars.top + dp(8), left = bars.left + dp(16), right = bars.right + dp(12))
             adapter.bottomInset = bars.bottom
-            visibleHolders().forEach { it.applyBottomInset(bars.bottom) }
+            adapter.endInset = bars.right
+            visibleHolders().forEach { it.applyInsets(bars.bottom, bars.right) }
             insets
         }
         binding.pager.orientation = ViewPager2.ORIENTATION_VERTICAL
@@ -94,6 +121,7 @@ class FeedActivity : AppCompatActivity() {
         binding.emptyAction.setOnClickListener {
             if (model.ui.value.account.isNotBlank()) model.setAccount("") else launchImport()
         }
+        if (landscape) setLandscape(true) else updatePagerInput()
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -127,7 +155,9 @@ class FeedActivity : AppCompatActivity() {
         if (listChanged) adapter.submit(state.clips)
         if (state.selectionKey != appliedKey && state.clips.isNotEmpty()) {
             appliedKey = state.selectionKey
-            val index = state.anchorIndex.coerceIn(0, state.clips.lastIndex)
+            val restored = restoreIndex
+            restoreIndex = -1
+            val index = (if (restored >= 0) restored else state.anchorIndex).coerceIn(0, state.clips.lastIndex)
             binding.pager.setCurrentItem(index, false)
             binding.pager.post { playPosition(index) }
         } else if (listChanged) {
@@ -167,13 +197,21 @@ class FeedActivity : AppCompatActivity() {
             }, 48)
             return
         }
-        if (clip.mp4Url.startsWith("http") && current.isActiveItem(clip.itemKey)) {
+        if (clip.mp4Url.startsWith("http") && current.isActiveItem(clip.itemKey) && restoreSeekMs < 0L) {
             current.renderMute(muted)
+            current.updatePresentation()
             return
+        }
+        val seek = restoreSeekMs
+        val paused = seek >= 0L && (userPaused || restorePaused)
+        if (seek >= 0L) {
+            restoreSeekMs = -1L
+            restorePaused = false
+            if (paused) userPaused = true
         }
         holders.filter { it.bindingAdapterPosition != position }.forEach { it.idle() }
         GSYVideoManager.releaseAllVideos()
-        current.play(muted)
+        if (seek >= 0L) current.play(muted, seekMs = seek, stayPaused = paused) else current.play(muted)
         val neighbors = listOfNotNull(
             state.clips.getOrNull(position + 1),
             state.clips.getOrNull(position - 1),
@@ -309,6 +347,50 @@ class FeedActivity : AppCompatActivity() {
         visibleHolders().forEach { it.renderMute(next) }
     }
 
+    private fun setLandscape(enabled: Boolean) {
+        landscape = enabled
+        backToPortrait.isEnabled = enabled
+        adapter.screenLandscape = enabled
+        requestedOrientation = if (enabled) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+        applyOrientationUi()
+    }
+
+    private fun applyOrientationUi() {
+        updatePagerInput()
+        visibleHolders().forEach {
+            it.updatePresentation()
+            it.applyInsets(adapter.bottomInset, adapter.endInset)
+        }
+    }
+
+    private fun updatePagerInput() {
+        binding.pager.isUserInputEnabled = !landscape && !scrubbing
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val now = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (now != landscape) {
+            landscape = now
+            backToPortrait.isEnabled = now
+            adapter.screenLandscape = now
+        }
+        applyOrientationUi()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        val holder = visibleHolders().firstOrNull { it.bindingAdapterPosition == binding.pager.currentItem }
+        outState.putLong(STATE_POSITION, holder?.playbackPosition() ?: 0L)
+        outState.putBoolean(STATE_PAUSED, userPaused)
+        outState.putBoolean(STATE_LANDSCAPE, landscape)
+        outState.putInt(STATE_INDEX, binding.pager.currentItem)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onResume() {
         super.onResume()
         if (!userPaused) GSYVideoManager.onResume()
@@ -326,4 +408,11 @@ class FeedActivity : AppCompatActivity() {
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    companion object {
+        private const val STATE_POSITION = "playback_position"
+        private const val STATE_PAUSED = "playback_paused"
+        private const val STATE_LANDSCAPE = "playback_landscape"
+        private const val STATE_INDEX = "playback_index"
+    }
 }

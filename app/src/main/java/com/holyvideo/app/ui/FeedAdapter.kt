@@ -5,9 +5,13 @@ import android.view.GestureDetector
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.SeekBar
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
+import com.holyvideo.app.catalog.FrameFit
+import com.holyvideo.app.catalog.PlaybackFrame
 import com.holyvideo.app.catalog.PlaybackPlan
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.catalog.SourceVariants
@@ -30,6 +34,7 @@ class FeedAdapter(
     private val onScrubbing: (Boolean) -> Unit,
     private val onOpenPlaylist: () -> Unit,
     private val onOpenQuality: () -> Unit,
+    private val onToggleOrientation: () -> Unit,
 ) : RecyclerView.Adapter<FeedAdapter.Holder>() {
 
     private val items = mutableListOf<ClipEntity>()
@@ -37,7 +42,9 @@ class FeedAdapter(
         private set
     var muted: Boolean = false
     var qualityTier: QualityTier = QualityTier.HIGHEST
+    var screenLandscape: Boolean = false
     var bottomInset: Int = 0
+    var endInset: Int = 0
 
     fun submit(clips: List<ClipEntity>) {
         items.clear()
@@ -74,6 +81,10 @@ class FeedAdapter(
         private var pausingForHold = false
         private var pendingSeekMs = -1L
         private var pendingSeekAt = 0L
+        private var lastPositionMs = 0L
+        private var reportedW = 0
+        private var reportedH = 0
+        private var reportedRot = 0
         private val gesture = GestureDetector(
             binding.root.context,
             object : GestureDetector.SimpleOnGestureListener() {
@@ -90,6 +101,7 @@ class FeedAdapter(
                 gesture.onTouchEvent(event)
                 true
             }
+            binding.orientationButton.setOnClickListener { onToggleOrientation() }
             binding.muteButton.setOnClickListener { onToggleMute() }
             binding.playlistButton.setOnClickListener { onOpenPlaylist() }
             binding.qualityButton.setOnClickListener { onOpenQuality() }
@@ -142,6 +154,10 @@ class FeedAdapter(
             startedUrl = null
             wantsPause = false
             pendingSeekMs = -1L
+            lastPositionMs = 0L
+            reportedW = 0
+            reportedH = 0
+            reportedRot = 0
             scrubArmed = false
             tracking = false
             muted = mutedNow
@@ -171,7 +187,8 @@ class FeedAdapter(
             binding.positionText.text = if (playable) clock(0L, item.durationMs) else ""
             renderMute(mutedNow)
             refreshQualityLabel()
-            applyBottomInset(bottomInset)
+            updatePresentation()
+            applyInsets(bottomInset, endInset)
             if (!playable) showMissing()
         }
 
@@ -188,7 +205,7 @@ class FeedAdapter(
                 binding.player.currentState in FeedViewModel.playingStates
         }
 
-        fun play(mutedNow: Boolean) {
+        fun play(mutedNow: Boolean, seekMs: Long = -1L, stayPaused: Boolean = false) {
             val item = clip ?: return
             renderMute(mutedNow)
             refreshQualityLabel()
@@ -197,8 +214,17 @@ class FeedAdapter(
                 return
             }
             val url = item.playbackUrl(qualityTier)
-            if (startedUrl == url && binding.player.currentState in FeedViewModel.playingStates) return
-            replay(0)
+            val anchored = seekMs >= 0L
+            val busy = startedUrl == url && binding.player.currentState !in setOf(
+                GSYVideoView.CURRENT_STATE_NORMAL,
+                GSYVideoView.CURRENT_STATE_ERROR,
+                GSYVideoView.CURRENT_STATE_AUTO_COMPLETE,
+            )
+            if (!anchored && !stayPaused && busy) {
+                updatePresentation()
+                return
+            }
+            replay(0, seekMs = if (anchored) seekMs else 0L, stayPaused = stayPaused)
         }
 
         fun playFromUser() {
@@ -227,13 +253,13 @@ class FeedAdapter(
             replay(attempt, seekMs = plan.seekMs, stayPaused = plan.stayPaused, forcedUrl = plan.url)
         }
 
-        fun applyBottomInset(px: Int) {
-            val params = binding.seekColumn.layoutParams as? android.widget.FrameLayout.LayoutParams ?: return
-            if (params.bottomMargin != px) {
-                params.bottomMargin = px
+        fun applyInsets(bottomPx: Int, endPx: Int) {
+            val params = binding.seekColumn.layoutParams as? FrameLayout.LayoutParams ?: return
+            if (params.bottomMargin != bottomPx) {
+                params.bottomMargin = bottomPx
                 binding.seekColumn.layoutParams = params
             }
-            val pad = px + (108 * binding.root.resources.displayMetrics.density).toInt()
+            val pad = bottomPx + dp(if (screenLandscape) 72 else 108)
             if (binding.bottomBlock.paddingBottom != pad) {
                 binding.bottomBlock.setPadding(
                     binding.bottomBlock.paddingLeft,
@@ -242,7 +268,42 @@ class FeedAdapter(
                     pad,
                 )
             }
+            val rail = binding.sideRail.layoutParams as? FrameLayout.LayoutParams
+            if (rail != null) {
+                val end = endPx + dp(8)
+                if (rail.marginEnd != end) {
+                    rail.marginEnd = end
+                    binding.sideRail.layoutParams = rail
+                }
+            }
         }
+
+        fun updatePresentation() {
+            val fit = currentFit()
+            binding.cover.scaleType = if (fit == FrameFit.COVER) {
+                ImageView.ScaleType.CENTER_CROP
+            } else {
+                ImageView.ScaleType.FIT_CENTER
+            }
+            binding.orientationLabel.text = if (screenLandscape) "竖屏" else "横屏"
+            val scrim = binding.bottomScrim.layoutParams
+            val scrimHeight = dp(if (screenLandscape) 140 else 280)
+            if (scrim.height != scrimHeight) {
+                scrim.height = scrimHeight
+                binding.bottomScrim.layoutParams = scrim
+            }
+            val rail = binding.sideRail.layoutParams as? FrameLayout.LayoutParams
+            if (rail != null) {
+                val bottom = dp(if (screenLandscape) 56 else 108)
+                if (rail.bottomMargin != bottom) {
+                    rail.bottomMargin = bottom
+                    binding.sideRail.layoutParams = rail
+                }
+            }
+            if (startedUrl != null) binding.player.applyFit(fit)
+        }
+
+        fun playbackPosition(): Long = lastPositionMs
 
         fun idle() {
             if (scrubArmed || tracking) {
@@ -253,6 +314,7 @@ class FeedAdapter(
             session++
             startedUrl = null
             wantsPause = false
+            binding.player.onFrameKnown = null
             binding.buffering.visibility = View.GONE
             binding.pauseIcon.visibility = View.GONE
             binding.scrubPreview.visibility = View.GONE
@@ -275,6 +337,17 @@ class FeedAdapter(
             val token = ++session
             startedUrl = url
             wantsPause = stayPaused
+            if (seekMs > 0L) lastPositionMs = seekMs
+            updatePresentation()
+            binding.player.onFrameKnown = { width, height, rotation ->
+                val changed = width != reportedW || height != reportedH || rotation != reportedRot
+                if (token == session && width > 0 && height > 0 && changed) {
+                    reportedW = width
+                    reportedH = height
+                    reportedRot = rotation
+                    updatePresentation()
+                }
+            }
             hideStatus()
             showCover(item.previewImageUrl)
             binding.buffering.visibility = View.VISIBLE
@@ -396,6 +469,7 @@ class FeedAdapter(
             if (!item.mp4Url.startsWith("http")) return
             pendingSeekMs = target
             pendingSeekAt = SystemClock.elapsedRealtime()
+            lastPositionMs = target
             wantsPause = !resume
             val state = binding.player.currentState
             val ready = state == GSYVideoView.CURRENT_STATE_PLAYING ||
@@ -431,6 +505,7 @@ class FeedAdapter(
             if (binding.seek.max != max) binding.seek.max = max
             binding.seek.progress = SeekMath.progressFor(current, max, duration)
             binding.positionText.text = clock(current, duration)
+            lastPositionMs = current
         }
 
         private fun renderScrubPreview(progress: Int) {
@@ -451,6 +526,28 @@ class FeedAdapter(
             val total = if (duration > 0L) formatClock(duration) else "--:--"
             return formatClock(position.coerceAtLeast(0L)) + " / " + total
         }
+
+        private fun currentFit(): FrameFit {
+            val (width, height) = if (reportedW > 0 && reportedH > 0) {
+                PlaybackFrame.displaySize(reportedW, reportedH, reportedRot)
+            } else {
+                metadataSize()
+            }
+            return PlaybackFrame.fit(width, height, screenLandscape)
+        }
+
+        private fun metadataSize(): Pair<Int, Int> {
+            val item = clip ?: return 0 to 0
+            val selected = SourceVariants.select(item.playbackVariants(), qualityTier)
+            return PlaybackFrame.resolveSize(
+                item.width,
+                item.height,
+                selected?.width ?: 0,
+                selected?.height ?: 0,
+            )
+        }
+
+        private fun dp(value: Int): Int = (value * binding.root.resources.displayMetrics.density).toInt()
 
         private fun refreshQualityLabel() {
             val item = clip
