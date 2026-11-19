@@ -49,6 +49,7 @@ class FeedAdapter(
     var qualityTier: QualityTier = QualityTier.HIGHEST
     var screenLandscape: Boolean = false
     var chromeVisible: Boolean = true
+    var topInset: Int = 0
     var bottomInset: Int = 0
     var startInset: Int = 0
     var endInset: Int = 0
@@ -289,66 +290,77 @@ class FeedAdapter(
         fun layoutChrome() {
             val landscape = screenLandscape
             val rail = binding.sideRail
-            rail.orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-            rail.gravity = Gravity.CENTER
-            val railLp = rail.layoutParams as FrameLayout.LayoutParams
+            rail.orientation = LinearLayout.VERTICAL
+            rail.gravity = Gravity.CENTER_HORIZONTAL
+            val scroller = binding.sideScroller
+            val scrollerLp = scroller.layoutParams as FrameLayout.LayoutParams
             val seekLp = binding.seekColumn.layoutParams as FrameLayout.LayoutParams
             seekLp.bottomMargin = bottomInset
             seekLp.marginStart = startInset
             seekLp.marginEnd = endInset
             binding.seekColumn.layoutParams = seekLp
-            val seekClearance = dp(76)
-            val railClearance = dp(56)
-            if (landscape) {
-                railLp.width = FrameLayout.LayoutParams.MATCH_PARENT
-                railLp.height = FrameLayout.LayoutParams.WRAP_CONTENT
-                railLp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                railLp.bottomMargin = bottomInset + seekClearance
-                railLp.marginStart = startInset
-                railLp.marginEnd = endInset
-            } else {
-                railLp.width = FrameLayout.LayoutParams.WRAP_CONTENT
-                railLp.height = FrameLayout.LayoutParams.WRAP_CONTENT
-                railLp.gravity = Gravity.END or Gravity.CENTER_VERTICAL
-                railLp.bottomMargin = dp(108)
-                railLp.marginStart = 0
-                railLp.marginEnd = endInset + dp(8)
-            }
-            rail.layoutParams = railLp
-            listOf(
+            val buttons = listOf(
                 binding.orientationButton,
                 binding.muteButton,
                 binding.playlistButton,
                 binding.qualityButton,
                 binding.openButton,
-            ).forEachIndexed { index, view ->
+            )
+            buttons.forEachIndexed { index, view ->
                 val lp = view.layoutParams as LinearLayout.LayoutParams
-                if (landscape) {
-                    lp.width = 0
-                    lp.weight = 1f
-                    lp.topMargin = 0
-                    lp.marginStart = 0
-                } else {
-                    lp.width = dp(64)
-                    lp.weight = 0f
-                    lp.marginStart = 0
-                    lp.topMargin = when {
-                        index == 0 -> 0
-                        view === binding.openButton -> dp(14)
-                        else -> dp(10)
-                    }
+                lp.width = dp(64)
+                lp.weight = 0f
+                lp.marginStart = 0
+                lp.topMargin = when {
+                    index == 0 -> 0
+                    landscape -> dp(PlayerChrome.LANDSCAPE_GAP_DP)
+                    view === binding.openButton -> dp(14)
+                    else -> dp(PlayerChrome.PORTRAIT_GAP_DP)
                 }
                 view.layoutParams = lp
             }
-            val bottomPad = if (landscape) {
-                bottomInset + seekClearance + railClearance + dp(8)
+            val seekClearance = dp(76)
+            if (landscape) {
+                val parentH = binding.root.height.takeIf { it > 0 }
+                    ?: binding.root.resources.displayMetrics.heightPixels
+                val minBox = dp(PlayerChrome.MIN_BUTTON_DP).coerceAtMost(parentH.coerceAtLeast(0))
+                var topClear = topInset + dp(60)
+                var bottomClear = bottomInset + seekClearance
+                if (topClear + bottomClear + minBox > parentH) {
+                    val overflow = topClear + bottomClear + minBox - parentH
+                    val fromTop = minOf(overflow, (topClear - topInset).coerceAtLeast(0))
+                    topClear -= fromTop
+                    bottomClear = (bottomClear - (overflow - fromTop)).coerceAtLeast(0)
+                }
+                val available = (parentH - topClear - bottomClear).coerceAtLeast(0)
+                val visible = buttons.count { it.visibility != View.GONE }
+                val content = dp(PlayerChrome.sideContentHeightDp(visible, landscape = true))
+                val scrolls = content > available && available > 0
+                scrollerLp.width = FrameLayout.LayoutParams.WRAP_CONTENT
+                scrollerLp.height = if (scrolls) available else FrameLayout.LayoutParams.WRAP_CONTENT
+                scrollerLp.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                scrollerLp.topMargin = topClear
+                scrollerLp.bottomMargin = bottomClear
+                scrollerLp.marginStart = 0
+                scrollerLp.marginEnd = endInset + dp(4)
+                scroller.isVerticalScrollBarEnabled = scrolls
+                scroller.isScrollbarFadingEnabled = false
             } else {
-                bottomInset + dp(108)
+                scrollerLp.width = FrameLayout.LayoutParams.WRAP_CONTENT
+                scrollerLp.height = FrameLayout.LayoutParams.WRAP_CONTENT
+                scrollerLp.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                scrollerLp.topMargin = 0
+                scrollerLp.bottomMargin = dp(108)
+                scrollerLp.marginStart = 0
+                scrollerLp.marginEnd = endInset + dp(8)
+                scroller.isVerticalScrollBarEnabled = false
             }
-            val endPad = if (landscape) endInset + dp(12) else endInset + dp(72)
+            scroller.layoutParams = scrollerLp
+            val bottomPad = if (landscape) bottomInset + seekClearance else bottomInset + dp(108)
+            val endPad = endInset + dp(if (landscape) 76 else 72)
             binding.bottomBlock.setPadding(startInset + dp(16), binding.bottomBlock.paddingTop, endPad, bottomPad)
             val scrim = binding.bottomScrim.layoutParams
-            val scrimHeight = dp(if (landscape) 210 else 280)
+            val scrimHeight = dp(if (landscape) 180 else 280)
             if (scrim.height != scrimHeight) {
                 scrim.height = scrimHeight
                 binding.bottomScrim.layoutParams = scrim
@@ -360,7 +372,7 @@ class FeedAdapter(
             val show = chromeVisible
             val showSeek = PlayerChrome.seekShown(show, scrubArmed || tracking)
             binding.bottomBlock.visibility = if (show) View.VISIBLE else View.GONE
-            binding.sideRail.visibility = if (show) View.VISIBLE else View.GONE
+            binding.sideScroller.visibility = if (show) View.VISIBLE else View.GONE
             binding.bottomScrim.visibility = if (show) View.VISIBLE else View.GONE
             binding.seekColumn.visibility = if (showSeek) View.VISIBLE else View.GONE
             if (!showSeek) binding.scrubPreview.visibility = View.GONE

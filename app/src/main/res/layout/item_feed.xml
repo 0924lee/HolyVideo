@@ -134,13 +134,22 @@
             android:thumb="@drawable/seek_thumb" />
     </LinearLayout>
 
-    <LinearLayout
-        android:id="@+id/sideRail"
+    <ScrollView
+        android:id="@+id/sideScroller"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="end|center_vertical"
         android:layout_marginEnd="8dp"
         android:layout_marginBottom="108dp"
+        android:fadeScrollbars="true"
+        android:fillViewport="false"
+        android:overScrollMode="ifContentScrolls"
+        android:scrollbars="vertical">
+
+    <LinearLayout
+        android:id="@+id/sideRail"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
         android:gravity="center_horizontal"
         android:orientation="vertical">
 
@@ -287,6 +296,7 @@
                 android:textSize="11sp" />
         </LinearLayout>
     </LinearLayout>
+    </ScrollView>
 
     <ImageView
         android:id="@+id/pauseIcon"

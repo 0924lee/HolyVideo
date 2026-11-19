@@ -1,5 +1,6 @@
 package com.holyvideo.app.ui
 
+import android.app.Dialog
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -15,8 +16,14 @@ import com.holyvideo.app.databinding.DialogPlaylistBinding
 import com.holyvideo.app.databinding.ItemPlaylistBinding
 
 object PlaylistSheet {
-    fun show(activity: AppCompatActivity, clips: List<ClipEntity>, currentIndex: Int, onJump: (Int) -> Unit) {
-        if (clips.isEmpty()) return
+    fun show(
+        activity: AppCompatActivity,
+        clips: List<ClipEntity>,
+        currentIndex: Int,
+        onJump: (Int) -> Unit,
+        onDismiss: () -> Unit = {},
+    ): Dialog? {
+        if (clips.isEmpty()) return null
         val entries = PlaylistNavigation.entries(clips, currentIndex)
         val dialog = BottomSheetDialog(activity)
         val binding = DialogPlaylistBinding.inflate(activity.layoutInflater)
@@ -30,6 +37,7 @@ object PlaylistSheet {
             onJump(index)
         }
         dialog.setContentView(binding.root)
+        dialog.setOnDismissListener { onDismiss() }
         dialog.setOnShowListener {
             val sheet = dialog.findViewById<FrameLayout>(com.google.android.material.R.id.design_bottom_sheet) ?: return@setOnShowListener
             val height = (activity.resources.displayMetrics.heightPixels * 0.82f).toInt()
@@ -44,6 +52,7 @@ object PlaylistSheet {
             }
         }
         dialog.show()
+        return dialog
     }
 
     private class Rows(

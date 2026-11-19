@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.app.Dialog
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -46,6 +47,8 @@ class FeedActivity : AppCompatActivity() {
     private var landscape = false
     private var scrubbing = false
     private var chromeVisible = true
+    private var menuOpen = 0
+    private var openDialog: Dialog? = null
     private val chromeHandler = Handler(Looper.getMainLooper())
     private val hideChrome = Runnable { setChromeVisible(false) }
     private var appliedKey = ""
@@ -102,6 +105,7 @@ class FeedActivity : AppCompatActivity() {
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
             )
             binding.topBar.updatePadding(top = bars.top + dp(8), left = bars.left + dp(12), right = bars.right + dp(8))
+            adapter.topInset = bars.top
             adapter.bottomInset = bars.bottom
             adapter.startInset = bars.left
             adapter.endInset = bars.right
@@ -259,14 +263,36 @@ class FeedActivity : AppCompatActivity() {
     private fun showPlaylist() {
         val clips = model.ui.value.clips
         if (clips.isEmpty()) return
-        PlaylistSheet.show(this, clips, binding.pager.currentItem, ::jumpTo)
+        beginMenu()
+        openDialog = PlaylistSheet.show(this, clips, binding.pager.currentItem, ::jumpTo, ::endMenu)
     }
 
     private fun showQuality() {
         val clip = model.ui.value.clips.getOrNull(binding.pager.currentItem) ?: return
-        QualitySheet.show(this, clip.playbackVariants(), model.ui.value.qualityTier) { tier ->
-            model.setQualityTier(tier)
-        }
+        beginMenu()
+        openDialog = QualitySheet.show(
+            activity = this,
+            variants = clip.playbackVariants(),
+            tier = model.ui.value.qualityTier,
+            landscape = landscape,
+            topInsetPx = adapter.topInset,
+            bottomInsetPx = adapter.bottomInset,
+            startInsetPx = adapter.startInset,
+            endInsetPx = adapter.endInset,
+            onPick = { model.setQualityTier(it) },
+            onDismiss = ::endMenu,
+        )
+    }
+
+    private fun beginMenu() {
+        menuOpen += 1
+        scheduleAutoHide()
+    }
+
+    private fun endMenu() {
+        openDialog = null
+        menuOpen = (menuOpen - 1).coerceAtLeast(0)
+        scheduleAutoHide()
     }
 
     private fun jumpTo(index: Int) {
@@ -420,7 +446,7 @@ class FeedActivity : AppCompatActivity() {
 
     private fun scheduleAutoHide() {
         chromeHandler.removeCallbacks(hideChrome)
-        val delay = PlayerChrome.autoHideDelayMs(landscape, chromeVisible, scrubbing)
+        val delay = PlayerChrome.autoHideDelayMs(landscape, chromeVisible, scrubbing, menuOpen > 0)
         if (delay != null) chromeHandler.postDelayed(hideChrome, delay)
     }
 
@@ -446,6 +472,9 @@ class FeedActivity : AppCompatActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        openDialog?.let { dialog ->
+            if (dialog.isShowing) dialog.dismiss() else endMenu()
+        }
         val now = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
         val entering = now && !landscape
         if (now != landscape) {

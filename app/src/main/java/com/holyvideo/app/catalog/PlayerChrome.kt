@@ -1,17 +1,29 @@
 package com.holyvideo.app.catalog
 
 /**
- * When the feed chrome is shown, and how the action buttons are arranged.
- * Landscape uses one horizontal row because a vertical stack is taller than the screen.
+ * Feed chrome timing and how landscape menus and side controls fit on a short screen.
+ * Action icons stay in a vertical rail on the side. The seek bar stays at the bottom.
  */
 object PlayerChrome {
     const val AUTO_HIDE_MS = 4_000L
     const val MIN_BUTTON_DP = 48
-    const val PORTRAIT_BUTTON_DP = 48
+    const val BUTTON_BLOCK_DP = 56
+    const val LANDSCAPE_GAP_DP = 4
     const val PORTRAIT_GAP_DP = 10
 
-    fun autoHideDelayMs(landscape: Boolean, chromeVisible: Boolean, scrubbing: Boolean): Long? {
-        if (!landscape || !chromeVisible || scrubbing) return null
+    data class PanelFrame(
+        val widthDp: Int,
+        val heightDp: Int,
+        val anchorEnd: Boolean,
+    )
+
+    fun autoHideDelayMs(
+        landscape: Boolean,
+        chromeVisible: Boolean,
+        scrubbing: Boolean,
+        menuOpen: Boolean = false,
+    ): Long? {
+        if (!landscape || !chromeVisible || scrubbing || menuOpen) return null
         return AUTO_HIDE_MS
     }
 
@@ -27,26 +39,43 @@ object PlayerChrome {
 
     fun showChromeOnEnterLandscape(): Boolean = true
 
-    fun minLandscapeRowWidthDp(buttonCount: Int): Int {
+    fun sideContentHeightDp(buttonCount: Int, landscape: Boolean): Int {
         if (buttonCount <= 0) return 0
-        return buttonCount * MIN_BUTTON_DP
+        val gap = if (landscape) LANDSCAPE_GAP_DP else PORTRAIT_GAP_DP
+        return buttonCount * BUTTON_BLOCK_DP + (buttonCount - 1) * gap
     }
 
-    fun portraitRailHeightDp(buttonCount: Int): Int {
-        if (buttonCount <= 0) return 0
-        return buttonCount * PORTRAIT_BUTTON_DP + (buttonCount - 1) * PORTRAIT_GAP_DP
+    fun sideViewportHeightDp(availableHeightDp: Int, contentHeightDp: Int): Int {
+        if (contentHeightDp <= 0) return 0
+        if (availableHeightDp <= 0) return contentHeightDp
+        return minOf(availableHeightDp, contentHeightDp)
     }
 
-    fun railFits(
+    fun sideRailScrolls(availableHeightDp: Int, contentHeightDp: Int): Boolean {
+        return availableHeightDp > 0 && contentHeightDp > availableHeightDp
+    }
+
+    /**
+     * Landscape opens a side panel as tall as the safe area, so every option is on screen or scrollable.
+     * Portrait uses a bottom-aligned panel no taller than the safe area.
+     */
+    fun qualityPanel(
         landscape: Boolean,
-        availableWidthDp: Int,
-        availableHeightDp: Int,
-        buttonCount: Int,
-    ): Boolean {
+        screenWidthDp: Int,
+        screenHeightDp: Int,
+        topInsetDp: Int,
+        bottomInsetDp: Int,
+        startInsetDp: Int,
+        endInsetDp: Int,
+    ): PanelFrame {
+        val safeW = (screenWidthDp - startInsetDp - endInsetDp - 16).coerceAtLeast(160)
+        val safeH = (screenHeightDp - topInsetDp - bottomInsetDp - 8).coerceAtLeast(120)
         return if (landscape) {
-            availableWidthDp >= minLandscapeRowWidthDp(buttonCount)
+            val width = minOf(340, (safeW * 0.46f).toInt()).coerceIn(200, safeW)
+            PanelFrame(widthDp = width, heightDp = safeH, anchorEnd = true)
         } else {
-            availableHeightDp >= portraitRailHeightDp(buttonCount)
+            val height = minOf((safeH * 0.75f).toInt(), safeH).coerceAtLeast(minOf(180, safeH))
+            PanelFrame(widthDp = safeW, heightDp = height, anchorEnd = false)
         }
     }
 }
