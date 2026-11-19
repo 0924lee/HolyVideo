@@ -2,7 +2,9 @@ package com.holyvideo.app.data
 
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.catalog.QualityTier
+import com.holyvideo.app.catalog.ScaleMode
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -56,6 +58,60 @@ class SettingsStore(context: Context) {
         store.edit { it[KEY_QUALITY] = value }
     }
 
+    suspend fun readQuality(): String = store.data.first()[KEY_QUALITY].orEmpty().ifBlank { QualityTier.MAX }
+
+    suspend fun cacheLimitMb(): Int {
+        return PlayerSettings.coerceCacheMb(store.data.first()[KEY_CACHE_MB] ?: PlayerSettings.DEFAULT_CACHE_MB)
+    }
+
+    suspend fun readPlayer(): PlayerSettings {
+        val prefs = store.data.first()
+        return PlayerSettings(
+            speed = PlayerSettings.coerceSpeed((prefs[KEY_SPEED_MILLI] ?: 1000) / 1000f),
+            loop = prefs[KEY_LOOP] ?: true,
+            longPressSpeed = prefs[KEY_LONG_PRESS] ?: false,
+            autoplay = prefs[KEY_AUTOPLAY] ?: true,
+            resumePosition = prefs[KEY_RESUME] ?: false,
+            prefetch = prefs[KEY_PREFETCH] ?: true,
+            releaseOnAudioFocusLoss = prefs[KEY_FOCUS_RELEASE] ?: true,
+            scale = ScaleMode.decode(prefs[KEY_SCALE]),
+            landscapeHideMs = PlayerSettings.coerceHideMs((prefs[KEY_HIDE_SECONDS] ?: 4) * 1000L),
+            followSensor = prefs[KEY_FOLLOW_SENSOR] ?: false,
+            keepScreenOn = prefs[KEY_KEEP_SCREEN] ?: false,
+            rememberQuality = prefs[KEY_REMEMBER_QUALITY] ?: true,
+            cacheLimitMb = PlayerSettings.coerceCacheMb(prefs[KEY_CACHE_MB] ?: PlayerSettings.DEFAULT_CACHE_MB),
+            confirmMobileData = prefs[KEY_CONFIRM_MOBILE] ?: false,
+        )
+    }
+
+    suspend fun writePlayer(settings: PlayerSettings) {
+        val value = settings.normalized()
+        store.edit { prefs ->
+            prefs[KEY_SPEED_MILLI] = (value.speed * 1000f).toInt()
+            prefs[KEY_LOOP] = value.loop
+            prefs[KEY_LONG_PRESS] = value.longPressSpeed
+            prefs[KEY_AUTOPLAY] = value.autoplay
+            prefs[KEY_RESUME] = value.resumePosition
+            prefs[KEY_PREFETCH] = value.prefetch
+            prefs[KEY_FOCUS_RELEASE] = value.releaseOnAudioFocusLoss
+            prefs[KEY_SCALE] = value.scale.encode()
+            prefs[KEY_HIDE_SECONDS] = (value.landscapeHideMs / 1000L).toInt()
+            prefs[KEY_FOLLOW_SENSOR] = value.followSensor
+            prefs[KEY_KEEP_SCREEN] = value.keepScreenOn
+            prefs[KEY_REMEMBER_QUALITY] = value.rememberQuality
+            prefs[KEY_CACHE_MB] = value.cacheLimitMb
+            prefs[KEY_CONFIRM_MOBILE] = value.confirmMobileData
+        }
+    }
+
+    suspend fun readResumeMap(): Map<String, Long> {
+        return PlayerSettings.decodeResumeMap(store.data.first()[KEY_RESUME_MAP])
+    }
+
+    suspend fun writeResumeMap(entries: Map<String, Long>) {
+        store.edit { it[KEY_RESUME_MAP] = PlayerSettings.encodeResumeMap(entries) }
+    }
+
     suspend fun dismissedBundled(): Set<String> = store.data.first()[KEY_DISMISSED].orEmpty()
 
     suspend fun dismissBundled(id: String) {
@@ -87,5 +143,20 @@ class SettingsStore(context: Context) {
         private val KEY_SEED = stringPreferencesKey("seed_signature")
         private val KEY_QUALITY = stringPreferencesKey("quality_tier")
         private val KEY_DISMISSED = stringSetPreferencesKey("dismissed_bundled")
+        private val KEY_SPEED_MILLI = intPreferencesKey("player_speed_milli")
+        private val KEY_LOOP = booleanPreferencesKey("player_loop")
+        private val KEY_LONG_PRESS = booleanPreferencesKey("player_long_press_speed")
+        private val KEY_AUTOPLAY = booleanPreferencesKey("player_autoplay")
+        private val KEY_RESUME = booleanPreferencesKey("player_resume_position")
+        private val KEY_PREFETCH = booleanPreferencesKey("player_prefetch")
+        private val KEY_FOCUS_RELEASE = booleanPreferencesKey("player_release_on_focus_loss")
+        private val KEY_SCALE = stringPreferencesKey("player_scale")
+        private val KEY_HIDE_SECONDS = intPreferencesKey("player_landscape_hide_seconds")
+        private val KEY_FOLLOW_SENSOR = booleanPreferencesKey("player_follow_sensor")
+        private val KEY_KEEP_SCREEN = booleanPreferencesKey("player_keep_screen")
+        private val KEY_REMEMBER_QUALITY = booleanPreferencesKey("player_remember_quality")
+        private val KEY_CACHE_MB = intPreferencesKey("player_cache_mb")
+        private val KEY_CONFIRM_MOBILE = booleanPreferencesKey("player_confirm_mobile")
+        private val KEY_RESUME_MAP = stringPreferencesKey("player_resume_map")
     }
 }

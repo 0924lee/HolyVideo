@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.shuyu.gsyvideoplayer.video.base.GSYVideoView
 import com.holyvideo.app.HolyVideoApp
+import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.data.ClipEntity
 import com.holyvideo.app.data.PlaybackSelection
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class FeedUi(
     val loading: Boolean = true,
@@ -33,6 +35,8 @@ data class FeedUi(
     val selectionKey: String = "",
     val muted: Boolean = false,
     val qualityTier: QualityTier = QualityTier.HIGHEST,
+    val player: PlayerSettings = PlayerSettings(),
+    val playerReady: Boolean = false,
     val emptyHint: String = "",
 )
 
@@ -45,6 +49,7 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
     private val _toasts = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val toasts: SharedFlow<String> = _toasts.asSharedFlow()
     private var lastKey = ""
+    private var resumeMap: Map<String, Long> = emptyMap()
 
     init {
         viewModelScope.launch {
@@ -60,7 +65,19 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
                 .collect { muted -> _ui.update { it.copy(muted = muted) } }
         }
         viewModelScope.launch {
+            val player = try {
+                withTimeoutOrNull(2_000) { settings.readPlayer() } ?: PlayerSettings()
+            } catch (_: Exception) {
+                PlayerSettings()
+            }
+            resumeMap = try {
+                withTimeoutOrNull(2_000) { settings.readResumeMap() } ?: emptyMap()
+            } catch (_: Exception) {
+                emptyMap()
+            }
+            _ui.update { it.copy(player = player, playerReady = true) }
             settings.qualityTier.collect { raw ->
+                if (!_ui.value.player.rememberQuality) return@collect
                 val tier = QualityTier.decode(raw)
                 _ui.update { current ->
                     if (current.qualityTier == tier) current else current.copy(qualityTier = tier)
@@ -73,7 +90,38 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { current ->
             if (current.qualityTier == tier) current else current.copy(qualityTier = tier)
         }
-        viewModelScope.launch { settings.setQualityTier(tier.encode()) }
+        viewModelScope.launch {
+            if (_ui.value.player.rememberQuality) settings.setQualityTier(tier.encode())
+        }
+    }
+
+    fun updatePlayer(transform: (PlayerSettings) -> PlayerSettings) {
+        val next = transform(_ui.value.player).normalized()
+        _ui.update { it.copy(player = next) }
+        viewModelScope.launch {
+            settings.writePlayer(next)
+            if (next.rememberQuality) settings.setQualityTier(_ui.value.qualityTier.encode())
+        }
+    }
+
+    fun setMuted(muted: Boolean) {
+        if (_ui.value.muted == muted) return
+        _ui.update { it.copy(muted = muted) }
+        viewModelScope.launch { settings.setMuted(muted) }
+    }
+
+    fun resumeMs(clip: ClipEntity): Long {
+        val saved = resumeMap[PlayerSettings.memoryKey(clip.catalogId, clip.itemKey)] ?: return 0L
+        return PlayerSettings.resumeSeek(saved, clip.durationMs, _ui.value.player.resumePosition)
+    }
+
+    fun notePosition(catalogId: String, itemKey: String, positionMs: Long) {
+        if (!_ui.value.player.resumePosition) return
+        val key = PlayerSettings.memoryKey(catalogId, itemKey)
+        val next = PlayerSettings.rememberPosition(resumeMap, key, positionMs)
+        if (next == resumeMap) return
+        resumeMap = next
+        viewModelScope.launch { settings.writeResumeMap(next) }
     }
 
     fun setCatalog(id: String) {
@@ -85,9 +133,7 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleMute() {
-        val next = !_ui.value.muted
-        _ui.update { it.copy(muted = next) }
-        viewModelScope.launch { settings.setMuted(next) }
+        setMuted(!_ui.value.muted)
     }
 
     fun refresh() {
