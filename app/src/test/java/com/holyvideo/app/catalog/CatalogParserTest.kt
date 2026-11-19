@@ -15,6 +15,10 @@ class CatalogParserTest {
         assertEquals(197, naimi.posts.size)
         assertEquals(200, naimiClips.size)
         assertEquals(200, naimiClips.count { it.playable })
+        assertTrue(naimiClips.all { clip ->
+            if (clip.playable) clip.variants.size == 1 && clip.variants[0].url == clip.mp4Url
+            else clip.variants.isEmpty()
+        })
         assertEquals(setOf("Anaimiya", "Anaimiya2"), naimi.posts.map { it.account }.toSet())
 
         val fx = CatalogParsers.parseFile("fxhmrw.json", asset("fxhmrw.json"))
@@ -22,6 +26,9 @@ class CatalogParserTest {
         assertEquals("FXHMRW", fx.suggestedName)
         assertEquals(666, fx.posts.size)
         assertEquals(666, fxClips.count { it.playable })
+        assertTrue(fxClips.all { clip ->
+            clip.playable && clip.variants.size == 1 && clip.variants[0].url == clip.mp4Url
+        })
         assertTrue(fxClips.all { it.account.equals("FXHMRW", ignoreCase = true) })
     }
 

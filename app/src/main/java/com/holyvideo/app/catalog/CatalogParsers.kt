@@ -98,21 +98,34 @@ object CatalogParsers {
                     val durationLabel = video.string("duration").orEmpty()
                     val durationMs = video.long("duration_ms", "durationMs").takeIf { it > 0 }
                         ?: durationLabelToMillis(durationLabel)
+                    val width = video.long("width").toInt().coerceAtLeast(0)
+                    val height = video.long("height").toInt().coerceAtLeast(0)
+                    val bitRate = video.long("best_mp4_bit_rate", "bitrate", "bit_rate").toInt().coerceAtLeast(0)
+                    val rawVariants = video.variantArrays().flatMap { array ->
+                        array.mapNotNull { element -> (element as? JsonObject)?.let(::readVariant) }
+                    }
+                    val variants = SourceVariants.normalize(rawVariants, mp4, width, height, bitRate)
+                    val playback = if (mp4.startsWith("http://") || mp4.startsWith("https://")) {
+                        mp4
+                    } else {
+                        variants.firstOrNull()?.url.orEmpty()
+                    }
                     VideoAsset(
                         mediaKey = video.string("media_key", "key").orEmpty(),
                         mediaType = video.string("media_type", "type").orEmpty().ifBlank { "video" },
                         durationMs = durationMs,
                         durationLabel = durationLabel.ifBlank { formatClock(durationMs) }.takeIf { durationMs > 0 || durationLabel.isNotBlank() }.orEmpty(),
-                        width = video.long("width").toInt(),
-                        height = video.long("height").toInt(),
+                        width = width,
+                        height = height,
                         previewImageUrl = video.string("preview_image_url", "preview", "poster", "thumb").orEmpty(),
-                        mp4Url = mp4,
-                        bitRate = video.long("best_mp4_bit_rate", "bitrate", "bit_rate").toInt(),
+                        mp4Url = playback,
+                        bitRate = bitRate,
                         account = account,
                         postUrl = canonicalPostUrl(account, postId, url),
                         caption = caption,
                         createdAtShanghai = created,
                         possiblySensitive = sensitive,
+                        variants = variants,
                     ).takeUnless { videoIndex < 0 }
                 }
             posts += PostRecord(
@@ -404,6 +417,37 @@ object CatalogParsers {
             rows += row.toList()
         }
         return rows.filterNot { it.all { cellText -> cellText.isBlank() } }
+    }
+
+    private fun JsonObject.variantArrays(): List<JsonArray> = listOfNotNull(
+        array("variants"),
+        array("mp4_variants"),
+        array("sources"),
+        obj("video_info")?.array("variants"),
+    )
+
+    private fun readVariant(video: JsonObject): SourceVariant? {
+        val url = video.string("url", "mp4_url", "src", "playback_url").orEmpty()
+        if (url.isBlank()) return null
+        var width = video.long("width").toInt().coerceAtLeast(0)
+        var height = video.long("height").toInt().coerceAtLeast(0)
+        if (width == 0 || height == 0) {
+            val resolution = video.string("resolution", "size", "dimensions").orEmpty()
+            val match = Regex("""(\d{2,5})\s*[xX×]\s*(\d{2,5})""").find(resolution)
+            if (match != null) {
+                if (width == 0) width = match.groupValues[1].toIntOrNull() ?: 0
+                if (height == 0) height = match.groupValues[2].toIntOrNull() ?: 0
+            }
+        }
+        val rawType = video.string("content_type", "contentType", "mime_type", "mime").orEmpty()
+        return SourceVariant(
+            url = url,
+            width = width,
+            height = height,
+            bitRate = video.long("bit_rate", "bitrate", "bitRate").toInt().coerceAtLeast(0),
+            contentType = rawType.takeIf { '/' in it }.orEmpty(),
+            label = SourceVariants.cleanLabel(video.string("label", "name", "quality_label").orEmpty()),
+        )
     }
 
     private fun String.cleanHeader(): String =

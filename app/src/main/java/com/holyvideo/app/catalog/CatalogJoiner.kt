@@ -73,6 +73,11 @@ object CatalogJoiner {
             asset != null && asset.durationMs > 0 -> asset.durationMs
             else -> durationLabelToMillis(durationLabel)
         }
+        val variants = if (asset == null) {
+            emptyList()
+        } else {
+            SourceVariants.normalize(asset.variants, asset.mp4Url, asset.width, asset.height, asset.bitRate)
+        }
         return FeedClip(
             itemKey = "${post.postId}#$keyPart",
             postId = post.postId,
@@ -91,6 +96,7 @@ object CatalogJoiner {
             previewImageUrl = asset?.previewImageUrl.orEmpty(),
             mp4Url = asset?.mp4Url.orEmpty(),
             bitRate = asset?.bitRate ?: 0,
+            variants = variants,
         )
     }
 

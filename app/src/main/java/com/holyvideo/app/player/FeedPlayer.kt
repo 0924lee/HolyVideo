@@ -42,9 +42,10 @@ class FeedPlayer @JvmOverloads constructor(
         isClickable = false
     }
 
-    fun playUrl(url: String, headers: Map<String, String>, title: String): Boolean {
+    fun playUrl(url: String, headers: Map<String, String>, title: String, seekMs: Long = 0L): Boolean {
         mSaveChangeViewTIme = 0
         val ready = setUp(url, true, null, HashMap(headers), title)
+        setSeekOnStart(seekMs.coerceAtLeast(0L))
         setLooping(true)
         setNeedShowWifiTip(false)
         if (ready) startPlayLogic()

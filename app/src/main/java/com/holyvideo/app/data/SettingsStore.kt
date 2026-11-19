@@ -2,6 +2,7 @@ package com.holyvideo.app.data
 
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import com.holyvideo.app.catalog.QualityTier
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -20,6 +21,10 @@ data class PlaybackSelection(
 
 class SettingsStore(context: Context) {
     private val store = context.applicationContext.settingsDataStore
+
+    val qualityTier: Flow<String> = store.data.map { prefs ->
+        prefs[KEY_QUALITY].orEmpty().ifBlank { QualityTier.MAX }
+    }
 
     val selection: Flow<PlaybackSelection> = store.data.map { prefs ->
         PlaybackSelection(
@@ -46,6 +51,10 @@ class SettingsStore(context: Context) {
         store.edit { it[KEY_MUTED] = muted }
     }
 
+    suspend fun setQualityTier(value: String) {
+        store.edit { it[KEY_QUALITY] = value }
+    }
+
     suspend fun index(key: String): Int = store.data.first()[intPreferencesKey(indexKey(key))] ?: 0
 
     suspend fun setIndex(key: String, index: Int) {
@@ -66,5 +75,6 @@ class SettingsStore(context: Context) {
         private val KEY_ACCOUNT = stringPreferencesKey("account")
         private val KEY_MUTED = booleanPreferencesKey("muted")
         private val KEY_SEED = stringPreferencesKey("seed_signature")
+        private val KEY_QUALITY = stringPreferencesKey("quality_tier")
     }
 }

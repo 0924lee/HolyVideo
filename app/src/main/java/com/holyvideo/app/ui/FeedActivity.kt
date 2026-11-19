@@ -25,7 +25,10 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.shuyu.gsyvideoplayer.GSYVideoManager
 import com.holyvideo.app.HolyVideoApp
 import com.holyvideo.app.R
+import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.data.ClipEntity
+import com.holyvideo.app.data.playbackUrl
+import com.holyvideo.app.data.playbackVariants
 import com.holyvideo.app.databinding.ActivityFeedBinding
 import kotlinx.coroutines.launch
 
@@ -34,6 +37,7 @@ class FeedActivity : AppCompatActivity() {
     private val model: FeedViewModel by viewModels()
     private var userPaused = false
     private var appliedKey = ""
+    private var appliedTier = QualityTier.HIGHEST
     private val preloader by lazy { (application as HolyVideoApp).preloader }
 
     private val adapter by lazy {
@@ -42,6 +46,9 @@ class FeedActivity : AppCompatActivity() {
             onRematch = ::rematch,
             onToggleMute = { onMuteClicked() },
             onUserPaused = { userPaused = it },
+            onScrubbing = { active -> binding.pager.isUserInputEnabled = !active },
+            onOpenPlaylist = { showPlaylist() },
+            onOpenQuality = { showQuality() },
         )
     }
 
@@ -54,9 +61,11 @@ class FeedActivity : AppCompatActivity() {
         enableEdgeToEdge()
         binding = ActivityFeedBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        ViewCompat.setOnApplyWindowInsetsListener(binding.topBar) { view, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            view.updatePadding(top = bars.top + dp(8), left = dp(16), right = dp(12))
+            binding.topBar.updatePadding(top = bars.top + dp(8), left = dp(16), right = dp(12))
+            adapter.bottomInset = bars.bottom
+            visibleHolders().forEach { it.applyBottomInset(bars.bottom) }
             insets
         }
         binding.pager.orientation = ViewPager2.ORIENTATION_VERTICAL
@@ -108,6 +117,9 @@ class FeedActivity : AppCompatActivity() {
         binding.catalogButton.text = state.title.ifBlank { "HolyVideo" }
         binding.accountButton.text = state.accountLabel
         adapter.muted = state.muted
+        val tierChanged = state.qualityTier != appliedTier
+        appliedTier = state.qualityTier
+        adapter.qualityTier = state.qualityTier
         GSYVideoManager.instance().setNeedMute(state.muted)
         val signature = state.clips.joinToString("|") { "${it.catalogId}:${it.itemKey}:${it.mp4Url}" }
         val listChanged = signature != adapter.signature
@@ -124,6 +136,9 @@ class FeedActivity : AppCompatActivity() {
             binding.pager.post { playPosition(index) }
         } else {
             visibleHolders().forEach { it.renderMute(state.muted) }
+            if (tierChanged) {
+                visibleHolders().firstOrNull { it.bindingAdapterPosition == binding.pager.currentItem }?.applyTier()
+            }
         }
         renderCounter(binding.pager.currentItem)
     }
@@ -152,7 +167,7 @@ class FeedActivity : AppCompatActivity() {
             }, 48)
             return
         }
-        if (clip.mp4Url.startsWith("http") && current.isSettled(clip.mp4Url)) {
+        if (clip.mp4Url.startsWith("http") && current.isActiveItem(clip.itemKey)) {
             current.renderMute(muted)
             return
         }
@@ -162,7 +177,7 @@ class FeedActivity : AppCompatActivity() {
         val neighbors = listOfNotNull(
             state.clips.getOrNull(position + 1),
             state.clips.getOrNull(position - 1),
-        ).map { it.mp4Url }
+        ).map { it.playbackUrl(adapter.qualityTier) }
         preloader.preload(neighbors, com.holyvideo.app.player.MediaHeaders.forAttempt(0))
     }
 
@@ -172,6 +187,40 @@ class FeedActivity : AppCompatActivity() {
             for (index in 0 until recycler.childCount) {
                 val holder = recycler.getChildViewHolder(recycler.getChildAt(index))
                 if (holder is FeedAdapter.Holder) add(holder)
+            }
+        }
+    }
+
+    private fun showPlaylist() {
+        val clips = model.ui.value.clips
+        if (clips.isEmpty()) return
+        PlaylistSheet.show(this, clips, binding.pager.currentItem, ::jumpTo)
+    }
+
+    private fun showQuality() {
+        val clip = model.ui.value.clips.getOrNull(binding.pager.currentItem) ?: return
+        QualitySheet.show(this, clip.playbackVariants(), model.ui.value.qualityTier) { tier ->
+            model.setQualityTier(tier)
+        }
+    }
+
+    private fun jumpTo(index: Int) {
+        val count = adapter.itemCount
+        if (count <= 0) return
+        val target = PlaylistNavigation.coerceIndex(count, index)
+        userPaused = false
+        val same = binding.pager.currentItem == target
+        if (!same) {
+            binding.pager.setCurrentItem(target, false)
+            model.saveIndex(target)
+        }
+        renderCounter(target)
+        binding.pager.post {
+            if (same) {
+                visibleHolders().firstOrNull { it.bindingAdapterPosition == target }?.playFromUser()
+                    ?: playPosition(target)
+            } else {
+                playPosition(target)
             }
         }
     }

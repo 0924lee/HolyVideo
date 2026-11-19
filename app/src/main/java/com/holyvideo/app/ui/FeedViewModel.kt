@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.shuyu.gsyvideoplayer.video.base.GSYVideoView
 import com.holyvideo.app.HolyVideoApp
+import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.data.ClipEntity
 import com.holyvideo.app.data.PlaybackSelection
 import com.holyvideo.app.data.SettingsStore
@@ -31,6 +32,7 @@ data class FeedUi(
     val anchorIndex: Int = 0,
     val selectionKey: String = "",
     val muted: Boolean = false,
+    val qualityTier: QualityTier = QualityTier.HIGHEST,
     val emptyHint: String = "",
 )
 
@@ -57,6 +59,21 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
                 .distinctUntilChanged()
                 .collect { muted -> _ui.update { it.copy(muted = muted) } }
         }
+        viewModelScope.launch {
+            settings.qualityTier.collect { raw ->
+                val tier = QualityTier.decode(raw)
+                _ui.update { current ->
+                    if (current.qualityTier == tier) current else current.copy(qualityTier = tier)
+                }
+            }
+        }
+    }
+
+    fun setQualityTier(tier: QualityTier) {
+        _ui.update { current ->
+            if (current.qualityTier == tier) current else current.copy(qualityTier = tier)
+        }
+        viewModelScope.launch { settings.setQualityTier(tier.encode()) }
     }
 
     fun setCatalog(id: String) {
