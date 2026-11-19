@@ -1,11 +1,16 @@
 package com.holyvideo.app.ui
 
+import android.app.Dialog
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
 import android.view.ViewGroup
+import android.view.Window
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.holyvideo.app.R
+import com.holyvideo.app.catalog.PlayerChrome
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.catalog.SourceVariant
 import com.holyvideo.app.catalog.SourceVariants
@@ -15,22 +20,32 @@ object QualitySheet {
         activity: AppCompatActivity,
         variants: List<SourceVariant>,
         tier: QualityTier,
+        landscape: Boolean,
+        topInsetPx: Int,
+        bottomInsetPx: Int,
+        startInsetPx: Int,
+        endInsetPx: Int,
         onPick: (QualityTier) -> Unit,
-    ) {
-        val dialog = BottomSheetDialog(activity)
+        onDismiss: () -> Unit = {},
+    ): Dialog {
         val density = activity.resources.displayMetrics.density
         val dp = { value: Int -> (value * density).toInt() }
+        val metrics = activity.resources.displayMetrics
+        val frame = PlayerChrome.qualityPanel(
+            landscape = landscape,
+            screenWidthDp = (metrics.widthPixels / density).toInt(),
+            screenHeightDp = (metrics.heightPixels / density).toInt(),
+            topInsetDp = (topInsetPx / density).toInt(),
+            bottomInsetDp = (bottomInsetPx / density).toInt(),
+            startInsetDp = (startInsetPx / density).toInt(),
+            endInsetDp = (endInsetPx / density).toInt(),
+        )
+        val dialog = Dialog(activity, com.google.android.material.R.style.Theme_Material3_Dark_Dialog)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val column = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(18), dp(20), dp(28))
-            setBackgroundColor(activity.getColor(R.color.ink))
+            setPadding(dp(16), dp(8), dp(16), dp(12))
         }
-        column.addView(TextView(activity).apply {
-            text = "清晰度"
-            setTextColor(activity.getColor(R.color.paper))
-            textSize = 18f
-            setPadding(0, 0, 0, dp(8))
-        })
         val resolved = SourceVariants.select(variants, tier)
         val showHighest = variants.size > 1 || tier.kind != QualityTier.MAX
         if (showHighest) {
@@ -51,14 +66,53 @@ object QualitySheet {
             text = SourceVariants.limitation(variants, tier)
             setTextColor(activity.getColor(R.color.muted))
             textSize = 13f
-            setPadding(0, dp(12), 0, 0)
+            setPadding(0, dp(8), 0, dp(4))
             setLineSpacing(0f, 1.2f)
         })
-        val scroll = android.widget.ScrollView(activity).apply {
+        val scroll = ScrollView(activity).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = true
             addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        dialog.setContentView(scroll)
+        val panel = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(activity).apply {
+                text = "清晰度"
+                setTextColor(activity.getColor(R.color.paper))
+                textSize = 18f
+                setPadding(dp(16), dp(16), dp(16), dp(4))
+            })
+            addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        }
+        dialog.setContentView(panel, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        dialog.setOnDismissListener { onDismiss() }
         dialog.show()
+        dialog.window?.apply {
+            setBackgroundDrawable(GradientDrawable().apply {
+                setColor(activity.getColor(R.color.ink))
+                cornerRadius = dp(16).toFloat()
+            })
+            decorView.setPadding(0, 0, 0, 0)
+            val anchor = if (frame.anchorEnd) {
+                Gravity.TOP or Gravity.END
+            } else {
+                Gravity.BOTTOM or Gravity.START
+            }
+            setGravity(anchor)
+            val attr = attributes
+            attr.width = dp(frame.widthDp)
+            attr.height = dp(frame.heightDp)
+            if (frame.anchorEnd) {
+                attr.x = endInsetPx + dp(8)
+                attr.y = topInsetPx + dp(4)
+            } else {
+                attr.x = startInsetPx + dp(8)
+                attr.y = bottomInsetPx
+            }
+            attributes = attr
+            setDimAmount(0.35f)
+        }
+        return dialog
     }
 
     private fun row(
@@ -71,7 +125,9 @@ object QualitySheet {
         text = label
         setTextColor(activity.getColor(if (selected) R.color.brass else R.color.paper))
         textSize = 16f
-        setPadding(0, dp(14), 0, dp(14))
+        minHeight = dp(48)
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(4), dp(10), dp(4), dp(10))
         layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
