@@ -1,5 +1,6 @@
 package com.holyvideo.app.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -45,6 +46,8 @@ data class ClipEntity(
     val mp4Url: String,
     val bitRate: Int,
     val sortIndex: Int,
+    @ColumnInfo(defaultValue = "''")
+    val variantsJson: String = "",
 )
 
 @Entity(
@@ -68,4 +71,6 @@ data class PlayableEntity(
     val mp4Url: String,
     val bitRate: Int,
     val updatedAt: Long,
+    @ColumnInfo(defaultValue = "''")
+    val variantsJson: String = "",
 )

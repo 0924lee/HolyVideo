@@ -15,6 +15,7 @@ data class VideoAsset(
     val caption: String = "",
     val createdAtShanghai: String = "",
     val possiblySensitive: Boolean = false,
+    val variants: List<SourceVariant> = emptyList(),
 )
 
 data class PostRecord(
@@ -46,6 +47,7 @@ data class FeedClip(
     val previewImageUrl: String,
     val mp4Url: String,
     val bitRate: Int,
+    val variants: List<SourceVariant> = emptyList(),
     val sortIndex: Int = 0,
 ) {
     val playable: Boolean get() = mp4Url.startsWith("http://") || mp4Url.startsWith("https://")

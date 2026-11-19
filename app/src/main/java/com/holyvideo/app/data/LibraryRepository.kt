@@ -9,6 +9,7 @@ import com.holyvideo.app.catalog.CatalogJoiner
 import com.holyvideo.app.catalog.CatalogParsers
 import com.holyvideo.app.catalog.FeedClip
 import com.holyvideo.app.catalog.PostRecord
+import com.holyvideo.app.catalog.SourceVariants
 import com.holyvideo.app.catalog.VideoAsset
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -56,7 +57,7 @@ class LibraryRepository(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val ready = CompletableDeferred<Unit>()
     private val db = Room.databaseBuilder(appContext, HolyVideoDatabase::class.java, "holyvideo.db")
-        .fallbackToDestructiveMigration()
+        .addMigrations(HolyVideoDatabase.MIGRATION_1_2)
         .build()
 
     val catalogs: Flow<List<CatalogEntity>> = db.catalogs().observe()
@@ -418,6 +419,7 @@ private fun playableRows(posts: List<PostRecord>): List<PlayableEntity> {
                 mp4Url = asset.mp4Url,
                 bitRate = asset.bitRate,
                 updatedAt = now,
+                variantsJson = SourceVariants.encode(asset.variants),
             )
         }
     }
@@ -438,6 +440,7 @@ private fun PlayableEntity.toAsset(): VideoAsset = VideoAsset(
     caption = caption,
     createdAtShanghai = createdAtShanghai,
     possiblySensitive = possiblySensitive,
+    variants = SourceVariants.decode(variantsJson),
 )
 
 private fun FeedClip.toEntity(catalogId: String): ClipEntity = ClipEntity(
@@ -460,4 +463,5 @@ private fun FeedClip.toEntity(catalogId: String): ClipEntity = ClipEntity(
     mp4Url = mp4Url,
     bitRate = bitRate,
     sortIndex = sortIndex,
+    variantsJson = SourceVariants.encode(variants),
 )
