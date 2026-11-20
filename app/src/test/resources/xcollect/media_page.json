@@ -1,0 +1,212 @@
+{
+  "data": {
+    "user": {
+      "result": {
+        "__typename": "User",
+        "rest_id": "111",
+        "timeline_v2": {
+          "timeline": {
+            "instructions": [
+              {
+                "type": "TimelineAddEntries",
+                "entries": [
+                  {
+                    "entryId": "tweet-1880000000000000001",
+                    "content": {
+                      "itemContent": {
+                        "tweet_results": {
+                          "result": {
+                            "__typename": "Tweet",
+                            "rest_id": "1880000000000000001",
+                            "legacy": {
+                              "id_str": "1880000000000000001",
+                              "full_text": "白天的河",
+                              "created_at": "Sun Feb 01 04:00:00 +0000 2026",
+                              "entities": {"hashtags": []},
+                              "extended_entities": {
+                                "media": [
+                                  {
+                                    "type": "video",
+                                    "id_str": "7_1",
+                                    "media_url_https": "https://pbs.twimg.com/ext_tw_video_thumb/1/pu/img/demo.jpg",
+                                    "original_info": {"width": 1920, "height": 1080},
+                                    "video_info": {
+                                      "duration_millis": 15000,
+                                      "variants": [
+                                        {"bitrate": 256000, "content_type": "video/mp4", "url": "https://video.twimg.com/ext_tw_video/1/pu/vid/640x360/low.mp4"},
+                                        {"bitrate": 2176000, "content_type": "video/mp4", "url": "https://video.twimg.com/ext_tw_video/1/pu/vid/1280x720/mid.mp4"},
+                                        {"bitrate": 1000000, "content_type": "video/mp4", "url": "https://video.twimg.com/ext_tw_video/1/pu/vid/1920x1080/high.mp4", "label": "https://evil.example/not-a-label"},
+                                        {"content_type": "application/x-mpegURL", "url": "https://video.twimg.com/ext_tw_video/1/pu/pl/demo.m3u8"},
+                                        {"bitrate": 64000, "content_type": "audio/mp4", "url": "https://video.twimg.com/ext_tw_video/1/pu/aud/demo.mp4"}
+                                      ]
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "entryId": "tweet-1880000000000000002",
+                    "content": {
+                      "itemContent": {
+                        "tweet_results": {
+                          "result": {
+                            "__typename": "Tweet",
+                            "rest_id": "1880000000000000002",
+                            "legacy": {
+                              "full_text": "别人的片子",
+                              "created_at": "Mon Feb 02 00:00:00 +0000 2026",
+                              "retweeted_status_id_str": "50",
+                              "extended_entities": {
+                                "media": [
+                                  {
+                                    "type": "video",
+                                    "source_user_id_str": "999",
+                                    "original_info": {"width": 640, "height": 360},
+                                    "video_info": {
+                                      "duration_millis": 3000,
+                                      "variants": [
+                                        {"bitrate": 256000, "content_type": "video/mp4", "url": "https://video.twimg.com/ext_tw_video/2/pu/vid/640x360/rt.mp4"}
+                                      ]
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "entryId": "tweet-1880000000000000003",
+                    "content": {
+                      "itemContent": {
+                        "tweet_results": {
+                          "result": {
+                            "__typename": "Tweet",
+                            "rest_id": "1880000000000000003",
+                            "legacy": {
+                              "full_text": "只有文字",
+                              "created_at": "Tue Feb 03 00:00:00 +0000 2026"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "entryId": "tweet-1880000000000000004",
+                    "content": {
+                      "itemContent": {
+                        "tweet_results": {
+                          "result": {
+                            "__typename": "Tweet",
+                            "rest_id": "1880000000000000004",
+                            "legacy": {
+                              "full_text": "loli dance",
+                              "created_at": "Wed Feb 04 00:00:00 +0000 2026",
+                              "extended_entities": {
+                                "media": [
+                                  {
+                                    "type": "video",
+                                    "original_info": {"width": 640, "height": 360},
+                                    "video_info": {
+                                      "duration_millis": 1000,
+                                      "variants": [
+                                        {"content_type": "video/mp4", "url": "https://video.twimg.com/ext_tw_video/4/pu/vid/640x360/skip.mp4"}
+                                      ]
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "entryId": "tweet-1880000000000000005",
+                    "content": {
+                      "itemContent": {
+                        "tweet_results": {
+                          "result": {
+                            "__typename": "Tweet",
+                            "rest_id": "1880000000000000005",
+                            "legacy": {
+                              "full_text": "今天带孩子去博物馆",
+                              "created_at": "Sat Jun 01 02:00:00 +0000 2024",
+                              "extended_entities": {
+                                "media": [
+                                  {
+                                    "type": "video",
+                                    "original_info": {"width": 1280, "height": 720},
+                                    "video_info": {
+                                      "duration_millis": 8000,
+                                      "variants": [
+                                        {"bitrate": 832000, "content_type": "video/mp4", "url": "https://video.twimg.com/ext_tw_video/5/pu/vid/1280x720/museum.mp4"}
+                                      ]
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "entryId": "tweet-1880000000000000009",
+                    "content": {
+                      "itemContent": {
+                        "tweet_results": {
+                          "result": {
+                            "__typename": "Tweet",
+                            "rest_id": "1880000000000000009",
+                            "legacy": {
+                              "full_text": "嵌了别人的视频",
+                              "created_at": "Thu Jan 15 00:00:00 +0000 2026",
+                              "extended_entities": {
+                                "media": [
+                                  {
+                                    "type": "video",
+                                    "source_user_id_str": "999",
+                                    "original_info": {"width": 640, "height": 360},
+                                    "video_info": {
+                                      "duration_millis": 2000,
+                                      "variants": [
+                                        {"content_type": "video/mp4", "url": "https://video.twimg.com/ext_tw_video/9/pu/vid/640x360/foreign.mp4"}
+                                      ]
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "entryId": "cursor-bottom-0",
+                    "content": {
+                      "entryType": "TimelineTimelineCursor",
+                      "cursorType": "Bottom",
+                      "value": "cursor-1"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
