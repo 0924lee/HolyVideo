@@ -39,6 +39,14 @@
             android:textColor="@color/muted"
             android:textSize="12sp" />
 
+        <TextView
+            android:id="@+id/sourceLine"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:textColor="@color/muted"
+            android:textSize="12sp" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -46,28 +54,51 @@
             android:orientation="horizontal">
 
             <com.google.android.material.button.MaterialButton
+                android:id="@+id/updateButton"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minWidth="40dp"
+                android:minHeight="40dp"
+                android:paddingHorizontal="6dp"
+                android:text="更新"
+                android:textColor="@color/brass"
+                android:textSize="14sp" />
+
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/renameButton"
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:minWidth="48dp"
+                android:minWidth="40dp"
+                android:minHeight="40dp"
+                android:paddingHorizontal="6dp"
                 android:text="改名"
-                android:textColor="@color/muted" />
+                android:textColor="@color/muted"
+                android:textSize="14sp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/deleteButton"
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:minWidth="40dp"
+                android:minHeight="40dp"
+                android:paddingHorizontal="6dp"
                 android:text="移除"
-                android:textColor="@color/danger" />
+                android:textColor="@color/danger"
+                android:textSize="14sp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/playButton"
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="播放" />
+                android:minWidth="40dp"
+                android:minHeight="40dp"
+                android:paddingHorizontal="6dp"
+                android:text="播放"
+                android:textSize="14sp" />
         </LinearLayout>
     </LinearLayout>
 </com.google.android.material.card.MaterialCardView>

@@ -7,7 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [CatalogEntity::class, ClipEntity::class, PlayableEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class HolyVideoDatabase : RoomDatabase() {
@@ -26,6 +26,14 @@ abstract class HolyVideoDatabase : RoomDatabase() {
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE catalogs ADD COLUMN customName TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE catalogs ADD COLUMN sourcePlatform TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE catalogs ADD COLUMN sourceAccounts TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE catalogs ADD COLUMN refreshedAt INTEGER NOT NULL DEFAULT 0")
             }
         }
     }

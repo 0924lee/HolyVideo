@@ -155,7 +155,12 @@ class XCollector(
     private val transport: XTransport,
     private val now: () -> Instant = { Instant.now() },
 ) {
-    fun collect(request: XCollectRequest, onProgress: (String) -> Unit = {}): XCollectOutcome {
+    fun collect(
+        request: XCollectRequest,
+        shouldContinue: () -> Boolean = { true },
+        onProgress: (String) -> Unit = {},
+    ): XCollectOutcome {
+        if (!shouldContinue()) throw XCollectException("已取消。", cancelled = true)
         val handle = normalizeHandle(request.handle)
         val userId = request.userId.trim()
         if (userId.isNotEmpty() && userId.any { !it.isDigit() }) {
@@ -178,6 +183,7 @@ class XCollector(
         var emptyPages = 0
         var pageNumber = 0
         while (pageNumber < MAX_PAGES) {
+            if (!shouldContinue()) throw XCollectException("已取消。", cancelled = true)
             if (request.limit > 0 && raw.count { it.videos.isNotEmpty() } >= request.limit) break
             pageNumber++
             onProgress("正在读取第 $pageNumber 页")
