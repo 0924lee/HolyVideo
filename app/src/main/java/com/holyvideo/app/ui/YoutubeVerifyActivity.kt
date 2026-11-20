@@ -9,24 +9,24 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import com.holyvideo.app.databinding.ActivityYoutubeVerifyBinding
-import com.holyvideo.app.youtube.YoutubeChallenge
 import com.holyvideo.app.youtube.YoutubeHeaders
 import com.holyvideo.app.youtube.YoutubeLinks
 import com.holyvideo.app.youtube.YoutubeMint
 import com.holyvideo.app.youtube.YoutubeSession
+import com.holyvideo.app.youtube.YoutubeSessionStore
 import com.holyvideo.app.youtube.YoutubeTokenPage
 
 class YoutubeVerifyActivity : AppCompatActivity() {
     private lateinit var binding: ActivityYoutubeVerifyBinding
     private var tokenPage: YoutubeTokenPage? = null
     private var mint: YoutubeMint? = null
-    private var pageFailed = false
     private var finished = false
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -40,7 +40,7 @@ class YoutubeVerifyActivity : AppCompatActivity() {
             view.updatePadding(top = bars.top, bottom = bars.bottom)
             insets
         }
-        val pageUrl = intent.getStringExtra(EXTRA_URL).orEmpty()
+        val pageUrl = YoutubeLinks.verificationPage(intent.getStringExtra(EXTRA_URL).orEmpty())
         if (!pageUrl.startsWith("http")) {
             setResult(RESULT_CANCELED)
             finish()
@@ -48,6 +48,9 @@ class YoutubeVerifyActivity : AppCompatActivity() {
         }
         val videoId = intent.getStringExtra(EXTRA_VIDEO_ID).orEmpty()
             .ifBlank { YoutubeLinks.videoIdOf(pageUrl).orEmpty() }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = cancel()
+        })
         binding.backButton.setOnClickListener { cancel() }
         binding.cancel.setOnClickListener { cancel() }
         binding.done.setOnClickListener { complete() }
@@ -58,7 +61,8 @@ class YoutubeVerifyActivity : AppCompatActivity() {
         binding.page.settings.userAgentString = YoutubeHeaders.USER_AGENT
         binding.page.webViewClient = object : WebViewClient() {
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame) pageFailed = true
+                if (!request.isForMainFrame || finished) return
+                binding.status.text = "这个页面有一次加载错误。如果已经看完确认，点「完成」会继续读取。取消不会改目录。"
             }
         }
         binding.page.loadUrl(pageUrl)
@@ -77,11 +81,13 @@ class YoutubeVerifyActivity : AppCompatActivity() {
     private fun complete() {
         if (finished) return
         val raw = runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com") }.getOrNull()
-        if (YoutubeChallenge.completion(pageFailed, mint != null, raw) != YoutubeChallenge.Completion.Ready) {
-            binding.status.text = YoutubeChallenge.NOT_COMPLETED
-            return
-        }
+        // 「完成」 is the confirmation. pageFailed and a missing token used to refuse this
+        // and leave the read cancelled; the resumed read reports a session that cannot be used.
         YoutubeSession.commit(raw, mint)
+        runCatching {
+            YoutubeSessionStore(applicationContext).save(YoutubeSession.cookie())
+            CookieManager.getInstance().flush()
+        }
         finished = true
         setResult(
             RESULT_OK,

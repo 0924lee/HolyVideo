@@ -5,8 +5,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.holyvideo.app.HolyVideoApp
 import com.holyvideo.app.data.ImportFile
+import com.holyvideo.app.youtube.YoutubeChallenge
 import com.holyvideo.app.youtube.YoutubeEngine
 import com.holyvideo.app.youtube.YoutubeException
+import com.holyvideo.app.youtube.YoutubeLinks
+import com.holyvideo.app.youtube.YoutubeVerifyFlow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -14,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -31,21 +35,34 @@ class YoutubeCollectViewModel(app: Application) : AndroidViewModel(app) {
     private var job: Job? = null
     private var catalogId: String? = null
     private var offeredVerification = false
+    private var resumeStarted = false
     private var pendingRaw: String = ""
 
     fun start(raw: String) {
         offeredVerification = false
+        resumeStarted = false
         begin(raw, afterVerification = false)
     }
 
     fun retryAfterVerification() {
         if (pendingRaw.isBlank()) return
+        resumeStarted = true
         begin(pendingRaw, afterVerification = true)
     }
 
     fun verificationCancelled() {
+        if (resumeStarted) return
         job?.cancel()
-        _ui.update { it.copy(running = false, verifyUrl = null, status = com.holyvideo.app.youtube.YoutubeChallenge.CANCELLED) }
+        _ui.update { it.copy(running = false, verifyUrl = null, status = YoutubeChallenge.CANCELLED) }
+    }
+
+    fun noteVerificationLaunched() {
+        _ui.update { it.copy(verifyUrl = null) }
+    }
+
+    fun noteYoutubeForgotten() {
+        if (_ui.value.running) return
+        _ui.update { it.copy(status = "已忘记这台手机上保存的 YouTube 登录。目录没有改。") }
     }
 
     private fun begin(raw: String, afterVerification: Boolean) {
@@ -53,11 +70,12 @@ class YoutubeCollectViewModel(app: Application) : AndroidViewModel(app) {
         pendingRaw = raw
         job?.cancel()
         job = viewModelScope.launch {
+            val attempt = coroutineContext.job
             catalogId = null
             _ui.update { it.copy(running = true, done = false, verifyUrl = null, status = "开始读取") }
             try {
                 val outcome = withContext(Dispatchers.IO) {
-                    YoutubeEngine.collect(raw, shouldContinue = { job?.isActive != false }) { line ->
+                    YoutubeEngine.collect(raw, shouldContinue = { YoutubeVerifyFlow.shouldContinue(attempt.isActive) }) { line ->
                         _ui.update { it.copy(status = line) }
                     }
                 }
@@ -90,15 +108,23 @@ class YoutubeCollectViewModel(app: Application) : AndroidViewModel(app) {
             } catch (error: YoutubeException) {
                 if (error.needsVerification && !afterVerification && !offeredVerification) {
                     offeredVerification = true
-                    _ui.update { it.copy(running = false, verifyUrl = raw, status = error.message ?: "需要验证") }
+                    val page = YoutubeLinks.verificationPage(raw)
+                    _ui.update {
+                        it.copy(
+                            running = false,
+                            verifyUrl = page.ifBlank { null },
+                            status = error.message ?: "需要验证",
+                        )
+                    }
                     return@launch
                 }
-                val message = if (error.needsVerification) {
-                    com.holyvideo.app.youtube.YoutubeChallenge.STILL_BLOCKED
-                } else {
-                    error.message ?: "没有生成"
+                _ui.update {
+                    it.copy(
+                        running = false,
+                        verifyUrl = null,
+                        status = YoutubeVerifyFlow.statusAfterAttempt(afterVerification, error),
+                    )
                 }
-                _ui.update { it.copy(running = false, verifyUrl = null, status = message) }
             } catch (error: Exception) {
                 _ui.update { it.copy(running = false, status = "没有生成：${YoutubeEngine.redact(error.message ?: "未知错误")}") }
             }

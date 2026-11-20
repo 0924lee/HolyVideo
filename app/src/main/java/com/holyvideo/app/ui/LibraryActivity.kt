@@ -28,6 +28,7 @@ import com.holyvideo.app.catalog.CatalogNames
 import com.holyvideo.app.catalog.CatalogSource
 import com.holyvideo.app.data.CatalogEntity
 import com.holyvideo.app.xcollect.XCollectCopy
+import com.holyvideo.app.youtube.YoutubeVerifyFlow
 import com.holyvideo.app.data.SettingsStore
 import com.holyvideo.app.databinding.ActivityLibraryBinding
 import com.holyvideo.app.databinding.ItemCatalogBinding
@@ -53,9 +54,17 @@ class LibraryActivity : AppCompatActivity() {
     private val collectFromYoutube = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         // The new catalog is already saved. The list updates from the repository.
     }
+    private var youtubeResumeStarted = false
     private val youtubeVerify = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val id = result.data?.getStringExtra(YoutubeVerifyActivity.EXTRA_CATALOG_ID).orEmpty()
-        if (result.resultCode == RESULT_OK && id.isNotBlank()) model.retryAfterYoutubeVerification(id)
+        when (YoutubeVerifyFlow.onResult(result.resultCode == RESULT_OK && id.isNotBlank(), youtubeResumeStarted)) {
+            YoutubeVerifyFlow.Step.Resume -> {
+                youtubeResumeStarted = true
+                model.retryAfterYoutubeVerification(id)
+            }
+            YoutubeVerifyFlow.Step.Cancel -> Unit
+            YoutubeVerifyFlow.Step.Ignore -> Unit
+        }
     }
     private val collectFromX = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val id = result.data?.getStringExtra(XCollectActivity.EXTRA_CATALOG_ID)
@@ -136,9 +145,12 @@ class LibraryActivity : AppCompatActivity() {
                                 .setMessage(prompt.message)
                                 .setPositiveButton("知道了", null)
                                 .show()
-                            is LibraryPrompt.YoutubeVerify -> youtubeVerify.launch(
-                                YoutubeVerifyActivity.intent(this@LibraryActivity, prompt.url, "", prompt.id),
-                            )
+                            is LibraryPrompt.YoutubeVerify -> {
+                                youtubeResumeStarted = false
+                                youtubeVerify.launch(
+                                    YoutubeVerifyActivity.intent(this@LibraryActivity, prompt.url, "", prompt.id),
+                                )
+                            }
                         }
                     }
                 }

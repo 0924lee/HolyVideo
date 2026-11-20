@@ -52,7 +52,15 @@ object YoutubeChallenge {
         return headers
     }
 
-    fun completion(pageFailed: Boolean, minted: Boolean, rawCookie: String?): Completion {
+    fun completion(
+        pageFailed: Boolean,
+        minted: Boolean,
+        rawCookie: String?,
+        userConfirmed: Boolean = false,
+    ): Completion {
+        // 「完成」 means the user finished the official page. A load error or a missing
+        // token must not turn that into a cancel; the resumed read reports its own result.
+        if (userConfirmed) return Completion.Ready
         if (minted || (youtubeCookieHeader(rawCookie).isNotBlank() && !pageFailed)) return Completion.Ready
         return Completion.NotReady
     }

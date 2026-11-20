@@ -4,7 +4,8 @@ import org.schabi.newpipe.extractor.services.youtube.PoTokenProvider
 import org.schabi.newpipe.extractor.services.youtube.PoTokenResult
 
 /**
- * In-memory YouTube session. It is never written to the X cookie store and never logged.
+ * YouTube session for this process. The cookie header may also be kept in YoutubeSessionStore.
+ * It is never written to the X cookie store and never logged.
  */
 object YoutubeSession : PoTokenProvider {
     private val lock = Any()
@@ -37,9 +38,23 @@ object YoutubeSession : PoTokenProvider {
         }
     }
 
+    fun restore(rawCookie: String?) {
+        if (rawCookie.isNullOrBlank()) return
+        commit(rawCookie, null)
+    }
+
     fun cookie(): String = synchronized(lock) { cookie }
 
     fun hasPlayerToken(videoId: String): Boolean = synchronized(lock) { playerPots.containsKey(videoId) }
+
+    fun clear() {
+        synchronized(lock) {
+            cookie = ""
+            visitorData = null
+            streamingPot = null
+            playerPots.clear()
+        }
+    }
 }
 
 data class YoutubeMint(

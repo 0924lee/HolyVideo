@@ -43,6 +43,7 @@ import com.holyvideo.app.data.playbackVariants
 import com.holyvideo.app.databinding.ActivityFeedBinding
 import com.holyvideo.app.catalog.SourceVariants
 import com.holyvideo.app.youtube.YoutubeChallenge
+import com.holyvideo.app.youtube.YoutubeVerifyFlow
 import com.holyvideo.app.youtube.YoutubeEngine
 import com.holyvideo.app.youtube.YoutubeException
 import com.holyvideo.app.youtube.YoutubeHeaders
@@ -80,15 +81,21 @@ class FeedActivity : AppCompatActivity() {
     private var youtubeAutoOffered = ""
     private var youtubeRefreshOffered = ""
     private var pendingYoutube: YoutubeRequest? = null
+    private var youtubeResumeStarted = false
     private val youtubeVerify = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val pending = pendingYoutube
-        pendingYoutube = null
-        if (pending == null) return@registerForActivityResult
-        if (result.resultCode != RESULT_OK) {
-            showYoutubeFailure(pending.clip.itemKey, YoutubeChallenge.CANCELLED)
-            return@registerForActivityResult
+        when (YoutubeVerifyFlow.onResult(result.resultCode == RESULT_OK, youtubeResumeStarted)) {
+            YoutubeVerifyFlow.Step.Resume -> {
+                val pending = pendingYoutube ?: return@registerForActivityResult
+                pendingYoutube = null
+                youtubeResumeStarted = true
+                resolveYoutube(pending.clip, pending.tier, pending.seekMs, pending.stayPaused, refresh = true)
+            }
+            YoutubeVerifyFlow.Step.Cancel -> {
+                val pending = pendingYoutube
+                if (pending != null) showYoutubeFailure(pending.clip.itemKey, YoutubeChallenge.CANCELLED)
+            }
+            YoutubeVerifyFlow.Step.Ignore -> Unit
         }
-        resolveYoutube(pending.clip, pending.tier, pending.seekMs, pending.stayPaused, refresh = true)
     }
 
     private val adapter by lazy {
@@ -360,6 +367,7 @@ class FeedActivity : AppCompatActivity() {
             if (ready == null) {
                 if (prepared.needsVerification && offerYoutubeVerification(clip, refresh)) {
                     pendingYoutube = YoutubeRequest(clip, tier, seekMs, stayPaused)
+                    youtubeResumeStarted = false
                     holder.showReadFailure(prepared.message ?: "需要你在 YouTube 页面完成确认。取消不会改这条。")
                     youtubeVerify.launch(
                         YoutubeVerifyActivity.intent(

@@ -18,8 +18,24 @@ object YoutubeLinks {
         "youtu.be",
     )
 
-    fun parse(raw: String): YoutubeTarget? {
+    fun normalizeInput(raw: String): String {
         val text = raw.trim()
+        if (text.startsWith("//")) {
+            val rest = text.removePrefix("//")
+            if (looksLikeYoutubeHost(rest)) return "https://$rest"
+            return text
+        }
+        if (text.startsWith("/")) {
+            val rest = text.trimStart('/')
+            if (looksLikeYoutubeHost(rest)) return "https://$rest"
+        }
+        return text
+    }
+
+    fun verificationPage(raw: String): String = parse(raw)?.url.orEmpty()
+
+    fun parse(raw: String): YoutubeTarget? {
+        val text = normalizeInput(raw)
         if (text.isBlank()) return null
         val withScheme = if (text.startsWith("http://") || text.startsWith("https://")) text else "https://$text"
         val uri = runCatching { java.net.URI(withScheme) }.getOrNull() ?: return null
@@ -70,6 +86,13 @@ object YoutubeLinks {
     fun watchUrl(videoId: String): String = "https://www.youtube.com/watch?v=$videoId"
 
     fun canonicalWatch(raw: String): String? = videoIdOf(raw)?.let(::watchUrl)
+
+    private fun looksLikeYoutubeHost(value: String): Boolean {
+        val host = value.substringBefore('/').substringBefore('?').lowercase().removePrefix("www.")
+        return host == "youtu.be" || host.endsWith(".youtu.be") ||
+            host == "youtube.com" || host.endsWith(".youtube.com") ||
+            host == "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com")
+    }
 
     private fun query(raw: String?): Map<String, String> {
         if (raw.isNullOrBlank()) return emptyMap()

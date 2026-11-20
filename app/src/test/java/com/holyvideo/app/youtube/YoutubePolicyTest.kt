@@ -25,6 +25,9 @@ class YoutubePolicyTest {
         assertEquals(YoutubeTarget.Kind.Playlist, YoutubeLinks.parse("https://www.youtube.com/playlist?list=PLabc")?.kind)
         assertEquals(YoutubeTarget.Kind.Channel, YoutubeLinks.parse("https://www.youtube.com/@Demo")?.kind)
         assertEquals(YoutubeTarget.Kind.Live, YoutubeLinks.parse("https://www.youtube.com/live/jNQXAC9IVRw")?.kind)
+        assertEquals("jNQXAC9IVRw", YoutubeLinks.parse("/youtu.be/jNQXAC9IVRw?si=test")?.id)
+        assertEquals("https://youtu.be/jNQXAC9IVRw?si=test", YoutubeLinks.normalizeInput("/youtu.be/jNQXAC9IVRw?si=test"))
+        assertEquals("https://www.youtube.com/watch?v=jNQXAC9IVRw", YoutubeLinks.parse("https://www.youtube.com/watch?v=jNQXAC9IVRw")?.url)
         assertNull(YoutubeLinks.parse("https://x.com/demo/status/1"))
     }
 
