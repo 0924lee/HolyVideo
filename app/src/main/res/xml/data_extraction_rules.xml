@@ -2,8 +2,10 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="holyvideo_x_cookies.xml" />
+        <exclude domain="sharedpref" path="holyvideo_telegram.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="holyvideo_x_cookies.xml" />
+        <exclude domain="sharedpref" path="holyvideo_telegram.xml" />
     </device-transfer>
 </data-extraction-rules>

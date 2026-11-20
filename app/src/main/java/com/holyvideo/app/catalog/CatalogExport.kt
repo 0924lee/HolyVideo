@@ -37,6 +37,11 @@ object CatalogExport {
 
     fun document(catalog: CatalogEntity, posts: List<PostRecord>): String {
         val handles = if (catalog.sourcePlatform == "x") catalog.sourceHandles() else emptyList()
+        val telegramAccount = if (catalog.sourcePlatform == "telegram") {
+            catalog.sourceAccounts.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
+        } else {
+            ""
+        }
         val root = buildJsonObject {
             put(
                 "meta",
@@ -44,10 +49,14 @@ object CatalogExport {
                     put("name", catalog.displayTitle())
                     put("post_count", posts.size)
                     if (handles.size == 1) put("account", handles.single())
+                    if (telegramAccount.isNotBlank()) put("account", telegramAccount)
                     if (handles.isNotEmpty()) {
                         put("accounts", JsonArray(handles.map { JsonPrimitive(it) }))
                     }
                     if (catalog.sourcePlatform.isNotBlank()) put("source", catalog.sourcePlatform)
+                    if (catalog.sourcePlatform == "telegram") {
+                        put("note", "换一台设备需要用能看这个频道的 Telegram 账号重新登录。")
+                    }
                 },
             )
             put("posts", postsJson(posts))
@@ -154,7 +163,18 @@ object CatalogExport {
         if (video.previewImageUrl.startsWith("http://") || video.previewImageUrl.startsWith("https://")) {
             put("preview_image_url", video.previewImageUrl)
         }
-        if (video.mp4Url.startsWith("http://") || video.mp4Url.startsWith("https://")) {
+        if (video.mediaType == "telegram") {
+            val ref = com.holyvideo.app.telegram.TelegramRef.parseMediaKey(video.mediaKey)
+            if (ref != null) {
+                put(
+                    "telegram",
+                    buildJsonObject {
+                        put("chat_id", ref.first)
+                        put("message_id", ref.second)
+                    },
+                )
+            }
+        } else if (video.mp4Url.startsWith("http://") || video.mp4Url.startsWith("https://")) {
             put("best_mp4_url", video.mp4Url)
         }
         put("best_mp4_bit_rate", video.bitRate)

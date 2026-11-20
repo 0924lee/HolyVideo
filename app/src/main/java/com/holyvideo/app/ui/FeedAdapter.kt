@@ -22,10 +22,12 @@ import com.holyvideo.app.catalog.ScaleMode
 import com.holyvideo.app.catalog.SourceVariants
 import com.holyvideo.app.catalog.formatClock
 import com.holyvideo.app.data.ClipEntity
+import com.holyvideo.app.data.canPlay
 import com.holyvideo.app.data.playbackUrl
 import com.holyvideo.app.data.playbackVariants
 import com.holyvideo.app.databinding.ItemFeedBinding
 import com.holyvideo.app.player.MediaHeaders
+import com.holyvideo.app.telegram.TelegramPlayback
 import com.holyvideo.app.player.SeekMath
 import com.shuyu.gsyvideoplayer.listener.GSYStateUiListener
 import com.shuyu.gsyvideoplayer.video.base.GSYVideoView
@@ -62,6 +64,7 @@ class FeedAdapter(
     var bottomInset: Int = 0
     var startInset: Int = 0
     var endInset: Int = 0
+    var onTelegram: ((ClipEntity, Long, Boolean) -> Unit)? = null
 
     fun submit(clips: List<ClipEntity>) {
         items.clear()
@@ -163,7 +166,14 @@ class FeedAdapter(
             binding.statusOpen.setOnClickListener {
                 clip?.postUrl?.takeIf { it.isNotBlank() }?.let(onOpen)
             }
-            binding.statusRetry.setOnClickListener { replay(0) }
+            binding.statusRetry.setOnClickListener {
+                val item = clip
+                if (item != null && item.mediaType == "telegram" && !item.mp4Url.startsWith("http")) {
+                    onTelegram?.invoke(item, pendingSeekMs.coerceAtLeast(0L), wantsPause)
+                } else {
+                    replay(0)
+                }
+            }
             binding.statusRematch.setOnClickListener { clip?.let(onRematch) }
             binding.caption.setOnClickListener {
                 onChromeNudged()
@@ -233,7 +243,7 @@ class FeedAdapter(
             binding.pauseIcon.visibility = View.GONE
             binding.buffering.visibility = View.GONE
             binding.scrubPreview.visibility = View.GONE
-            val playable = item.mp4Url.startsWith("http")
+            val playable = item.canPlay()
             binding.seek.isEnabled = playable
             binding.seek.alpha = if (playable) 1f else 0.35f
             binding.seek.max = SeekMath.barMax(item.durationMs)
@@ -262,6 +272,12 @@ class FeedAdapter(
             val item = clip ?: return
             renderMute(mutedNow)
             refreshQualityLabel()
+            if (item.mediaType == "telegram" && !item.mp4Url.startsWith("http")) {
+                binding.buffering.visibility = View.VISIBLE
+                hideStatus()
+                onTelegram?.invoke(item, if (seekMs >= 0L) seekMs else 0L, stayPaused)
+                return
+            }
             if (!item.mp4Url.startsWith("http")) {
                 showMissing()
                 return
@@ -466,10 +482,12 @@ class FeedAdapter(
             seekMs: Long = 0L,
             stayPaused: Boolean = false,
             forcedUrl: String? = null,
+            cache: Boolean = true,
         ) {
             val item = clip ?: return
-            val url = forcedUrl?.takeIf { it.startsWith("http") } ?: item.playbackUrl(qualityTier)
-            if (!url.startsWith("http")) {
+            val local = TelegramPlayback.localPlaybackUrl(forcedUrl.orEmpty())
+            val url = local ?: item.playbackUrl(qualityTier)
+            if (local == null && !url.startsWith("http")) {
                 showMissing()
                 return
             }
@@ -547,19 +565,31 @@ class FeedAdapter(
             })
             val started = binding.player.playUrl(
                 url = url,
-                headers = MediaHeaders.forAttempt(attempt),
+                headers = if (cache && local == null) MediaHeaders.forAttempt(attempt) else emptyMap(),
                 title = item.caption,
                 seekMs = seekMs,
                 loop = loopPlayback,
                 speed = playbackSpeed,
                 releaseOnFocusLoss = releaseOnAudioFocusLoss,
                 confirmMobile = confirmMobileData,
+                cache = cache && local == null,
             )
             if (!started) onFailed(token)
         }
 
         private fun onFailed(token: Int) {
             if (token != session) return
+            if (TelegramPlayback.localPlaybackUrl(startedUrl.orEmpty()) != null) {
+                binding.buffering.visibility = View.GONE
+                binding.cover.visibility = View.VISIBLE
+                showStatus(
+                    title = "没能播出来",
+                    body = "这一条的缓存没有播出来。可以重试。",
+                    retry = true,
+                    rematch = false,
+                )
+                return
+            }
             if (attempt == 0) {
                 replay(
                     nextAttempt = 1,
@@ -628,7 +658,11 @@ class FeedAdapter(
 
         private fun commitSeek(target: Long, resume: Boolean) {
             val item = clip ?: return
-            if (!item.mp4Url.startsWith("http")) return
+            if (!item.canPlay()) return
+            if (item.mediaType == "telegram" && startedUrl == null) {
+                onTelegram?.invoke(item, target, !resume)
+                return
+            }
             pendingSeekMs = target
             pendingSeekAt = SystemClock.elapsedRealtime()
             lastPositionMs = target
@@ -715,10 +749,26 @@ class FeedAdapter(
             val item = clip
             val chosen = item?.playbackVariants()?.let { SourceVariants.select(it, qualityTier) }
             binding.qualityLabel.text = when {
+                item?.mediaType == "telegram" -> "原文件"
                 item == null || !item.mp4Url.startsWith("http") -> "清晰度"
                 chosen == null -> "清晰度"
                 else -> SourceVariants.compact(chosen)
             }
+        }
+
+        fun showBufferNote(message: String) {
+            binding.buffering.visibility = View.VISIBLE
+            showStatus("正在缓存", message, retry = false, rematch = false)
+        }
+
+        fun showReadFailure(message: String) {
+            binding.buffering.visibility = View.GONE
+            showCover(clip?.previewImageUrl)
+            showStatus("没能播出来", message, retry = true, rematch = false)
+        }
+
+        fun playFile(path: String, seekMs: Long, stayPaused: Boolean) {
+            replay(0, seekMs = seekMs.coerceAtLeast(0L), stayPaused = stayPaused, forcedUrl = path, cache = false)
         }
 
         private fun showMissing() {

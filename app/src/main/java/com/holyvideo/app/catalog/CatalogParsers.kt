@@ -1,5 +1,6 @@
 package com.holyvideo.app.catalog
 
+import com.holyvideo.app.telegram.TelegramRef
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -104,15 +105,23 @@ object CatalogParsers {
                     val rawVariants = video.variantArrays().flatMap { array ->
                         array.mapNotNull { element -> (element as? JsonObject)?.let(::readVariant) }
                     }
+                    val telegram = telegramRef(video.obj("telegram"))
+                    val declared = video.string("media_type", "type").orEmpty()
+                    val telegramItem = telegram != null || declared.equals("telegram", true)
                     val variants = SourceVariants.normalize(rawVariants, mp4, width, height, bitRate)
-                    val playback = if (mp4.startsWith("http://") || mp4.startsWith("https://")) {
+                    val playback = if (telegramItem) {
+                        ""
+                    } else if (mp4.startsWith("http://") || mp4.startsWith("https://")) {
                         mp4
                     } else {
                         variants.firstOrNull()?.url.orEmpty()
                     }
+                    val mediaKey = video.string("media_key", "key").orEmpty().ifBlank {
+                        telegram?.let { (chat, message) -> TelegramRef.mediaKey(chat, message) }.orEmpty()
+                    }
                     VideoAsset(
-                        mediaKey = video.string("media_key", "key").orEmpty(),
-                        mediaType = video.string("media_type", "type").orEmpty().ifBlank { "video" },
+                        mediaKey = mediaKey,
+                        mediaType = if (telegramItem) "telegram" else declared.ifBlank { "video" },
                         durationMs = durationMs,
                         durationLabel = durationLabel.ifBlank { formatClock(durationMs) }.takeIf { durationMs > 0 || durationLabel.isNotBlank() }.orEmpty(),
                         width = width,
@@ -498,6 +507,14 @@ object CatalogParsers {
     private fun JsonObject.array(key: String): JsonArray? = this[key] as? JsonArray
 
     private fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
+
+    private fun telegramRef(node: JsonObject?): Pair<Long, Long>? {
+        if (node == null) return null
+        val chat = node.long("chat_id", "chatId")
+        val message = node.long("message_id", "messageId")
+        if (message <= 0L) return null
+        return chat to message
+    }
 
     private fun JsonElement.asText(): String = when (this) {
         is JsonNull -> ""
