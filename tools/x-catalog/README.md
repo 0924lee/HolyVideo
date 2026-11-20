@@ -2,7 +2,7 @@
 
 这是仓库里的配套命令行，用来把一个 **公开 X 账号自己发的视频** 写成 HolyVideo 能导入的 JSON，并附一份中文 Markdown 目录。
 
-它 **不在 Android APK 里**，不改应用版本，不把目录打进安装包，也不下载视频文件。应用本身仍然不抓取 X。Telegram 不在这个工具里。
+应用里的目录页也可以「从 X 生成」，规则和这里一样，登录状态由你在手机上填写。这个命令行仍然可以在电脑上跑。两边都不下载视频文件，也不把 cookie 写进仓库。Telegram 不在这个工具里。
 
 ## 安装
 
@@ -30,7 +30,7 @@ auth_token=你的值
 ct0=你的值
 ```
 
-也可以把浏览器扩展导出的 Netscape `cookies.txt`，或 `[{"name":"auth_token","value":"..."}]` 这种 JSON，交给 `--cookies`。文件名 `cookies.txt`、`*.cookies` 和 `accounts.db` 已在 gitignore 里。不要把 cookie、账号库或样例账号提交进仓库。
+也可以把浏览器请求头里的整段 `name=value; name=value`、Netscape `cookies.txt`，或 `[{"name":"auth_token","value":"..."}]` 这种 JSON，交给 `--cookies`。工具从里面取出 `auth_token` 和 `ct0`。文件名 `cookies.txt`、`*.cookies` 和 `accounts.db` 已在 gitignore 里。不要把 cookie、账号库或样例账号提交进仓库。
 
 也可以临时放在环境变量 `X_AUTH_TOKEN` 和 `X_CT0` 里。写进 shell 历史不太合适，文件更稳妥。不要把 token 放在命令行参数里，这个工具也不提供这种参数。
 

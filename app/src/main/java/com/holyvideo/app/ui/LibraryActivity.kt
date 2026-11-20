@@ -1,5 +1,6 @@
 package com.holyvideo.app.ui
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -35,6 +36,10 @@ class LibraryActivity : AppCompatActivity() {
     private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (!uris.isNullOrEmpty()) model.import(uris, playAfterImport)
     }
+    private val collectFromX = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val id = result.data?.getStringExtra(XCollectActivity.EXTRA_CATALOG_ID)
+        if (result.resultCode == RESULT_OK && !id.isNullOrBlank()) model.play(id)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,6 +54,9 @@ class LibraryActivity : AppCompatActivity() {
         binding.list.layoutManager = LinearLayoutManager(this)
         binding.list.adapter = rows
         binding.backButton.setOnClickListener { finish() }
+        binding.collectFromX.setOnClickListener {
+            collectFromX.launch(Intent(this, XCollectActivity::class.java))
+        }
         binding.importFiles.setOnClickListener {
             playAfterImport = false
             launchPicker()
@@ -66,6 +74,7 @@ class LibraryActivity : AppCompatActivity() {
                         binding.progress.visibility = if (state.loading || state.importing) View.VISIBLE else View.GONE
                         binding.importFiles.isEnabled = !state.importing
                         binding.importJson.isEnabled = !state.importing
+                        binding.collectFromX.isEnabled = !state.importing
                         rows.submit(state.catalogs)
                         binding.empty.visibility = if (!state.loading && state.catalogs.isEmpty()) View.VISIBLE else View.GONE
                     }

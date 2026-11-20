@@ -240,9 +240,14 @@ class CookieTests(unittest.TestCase):
         self.assertEqual(pairs["ct0"], "ct0-value")
         header = parse_cookie_text("auth_token=token-value; ct0=ct0-value")
         self.assertEqual(header["ct0"], "ct0-value")
-        as_json = parse_cookie_text('[{"name":"auth_token","value":"token-value"},{"name":"ct0","value":"ct0-value"}]')
+        as_json = parse_cookie_text('[{"name":"auth_token","value":"token-value"},{"name":"ct0","value":"ct0-value"},{"name":"guest_id","value":"guest-secret"}]')
         self.assertEqual(as_json["auth_token"], "token-value")
+        self.assertNotIn("guest_id", as_json)
+        encoded = parse_cookie_text("auth_token=token%2Dvalue; ct0=ct0-value")
+        self.assertEqual(encoded["auth_token"], "token-value")
         self.assertNotIn("token-value", redact("token-value leaked", ["token-value"]))
+        with self.assertRaises(CookieError):
+            parse_cookie_text(".x.com\tTRUE\t/\tTRUE\t1\tauth_token\ttoken-value\n.x.com\tTRUE\t/\tTRUE\t0\tct0\tct0-value")
 
     def test_missing_file(self):
         with self.assertRaises(CookieError):

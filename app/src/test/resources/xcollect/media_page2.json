@@ -1,0 +1,205 @@
+{
+  "data": {
+    "user": {
+      "result": {
+        "timeline_v2": {
+          "timeline": {
+            "instructions": [
+              {
+                "entries": [
+                  {
+                    "entryId": "tweet-1880000000000000006",
+                    "content": {
+                      "itemContent": {
+                        "tweet_results": {
+                          "result": {
+                            "__typename": "Tweet",
+                            "rest_id": "1880000000000000006",
+                            "legacy": {
+                              "full_text": "只有播放列表",
+                              "created_at": "Wed Jan 01 00:00:00 +0000 2025",
+                              "extended_entities": {
+                                "media": [
+                                  {
+                                    "type": "video",
+                                    "original_info": {
+                                      "width": 0,
+                                      "height": 0
+                                    },
+                                    "video_info": {
+                                      "duration_millis": 4000,
+                                      "variants": [
+                                        {
+                                          "content_type": "application/x-mpegURL",
+                                          "url": "https://video.twimg.com/ext_tw_video/6/pu/pl/only.m3u8"
+                                        }
+                                      ]
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "entryId": "tweet-1880000000000000007",
+                    "content": {
+                      "itemContent": {
+                        "tweet_results": {
+                          "result": {
+                            "__typename": "Tweet",
+                            "rest_id": "1880000000000000007",
+                            "legacy": {
+                              "full_text": "单条直链",
+                              "created_at": "Sun Jan 01 00:00:00 +0000 2023",
+                              "extended_entities": {
+                                "media": [
+                                  {
+                                    "type": "video",
+                                    "original_info": {
+                                      "width": 720,
+                                      "height": 1280
+                                    },
+                                    "video_info": {
+                                      "duration_millis": 90000,
+                                      "variants": [
+                                        {
+                                          "bitrate": 500000,
+                                          "content_type": "video/mp4",
+                                          "url": "https://video.twimg.com/amplify_video/7/vid/only.mp4"
+                                        }
+                                      ]
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "entryId": "tweet-1880000000000000008",
+                    "content": {
+                      "itemContent": {
+                        "tweet_results": {
+                          "result": {
+                            "__typename": "Tweet",
+                            "rest_id": "1880000000000000008",
+                            "legacy": {
+                              "full_text": "自己的回复",
+                              "created_at": "Sun Mar 01 01:00:00 +0000 2026",
+                              "in_reply_to_status_id_str": "1",
+                              "extended_entities": {
+                                "media": [
+                                  {
+                                    "type": "video",
+                                    "original_info": {
+                                      "width": 640,
+                                      "height": 360
+                                    },
+                                    "video_info": {
+                                      "duration_millis": 2000,
+                                      "variants": [
+                                        {
+                                          "content_type": "video/mp4",
+                                          "url": "https://video.twimg.com/ext_tw_video/8/pu/vid/640x360/reply.mp4"
+                                        }
+                                      ]
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "entryId": "tweet-1880000000000000010",
+                    "content": {
+                      "itemContent": {
+                        "tweet_results": {
+                          "result": {
+                            "__typename": "Tweet",
+                            "rest_id": "1880000000000000010",
+                            "legacy": {
+                              "full_text": "20岁 色情",
+                              "created_at": "Fri Jan 02 00:00:00 +0000 2026",
+                              "extended_entities": {
+                                "media": [
+                                  {
+                                    "type": "video",
+                                    "original_info": {
+                                      "width": 640,
+                                      "height": 360
+                                    },
+                                    "video_info": {
+                                      "duration_millis": 2000,
+                                      "variants": [
+                                        {
+                                          "content_type": "video/mp4",
+                                          "url": "https://video.twimg.com/ext_tw_video/10/pu/vid/640x360/age.mp4"
+                                        }
+                                      ]
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "entryId": "tweet-1880000000000000011",
+                    "content": {
+                      "itemContent": {
+                        "tweet_results": {
+                          "result": {
+                            "__typename": "Tweet",
+                            "rest_id": "1880000000000000011",
+                            "legacy": {
+                              "full_text": "21岁 色情",
+                              "created_at": "Sat Jan 01 00:00:00 +0000 2022",
+                              "extended_entities": {
+                                "media": [
+                                  {
+                                    "type": "video",
+                                    "original_info": {
+                                      "width": 640,
+                                      "height": 360
+                                    },
+                                    "video_info": {
+                                      "duration_millis": 2000,
+                                      "variants": [
+                                        {
+                                          "content_type": "video/mp4",
+                                          "url": "https://video.twimg.com/ext_tw_video/11/pu/vid/640x360/adult.mp4"
+                                        }
+                                      ]
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

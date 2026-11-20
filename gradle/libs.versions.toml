@@ -16,6 +16,7 @@ serialization = "1.7.3"
 coil = "2.7.0"
 gsy = "14.1.0"
 junit = "4.13.2"
+security = "1.1.0-alpha06"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "core" }
@@ -36,6 +37,7 @@ coil = { module = "io.coil-kt:coil", version.ref = "coil" }
 gsy-java = { module = "io.github.carguo:gsyvideoplayer-java", version.ref = "gsy" }
 gsy-exo2 = { module = "io.github.carguo:gsyvideoplayer-exo2", version.ref = "gsy" }
 junit = { module = "junit:junit", version.ref = "junit" }
+androidx-security = { module = "androidx.security:security-crypto", version.ref = "security" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

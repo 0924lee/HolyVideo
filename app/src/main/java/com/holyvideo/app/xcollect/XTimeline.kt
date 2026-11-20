@@ -1,0 +1,201 @@
+package com.holyvideo.app.xcollect
+
+import com.holyvideo.app.catalog.SourceVariant
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+
+internal data class XRawVideo(
+    val mediaType: String,
+    val mediaKey: String,
+    val durationMs: Long,
+    val width: Int,
+    val height: Int,
+    val preview: String,
+    val sourceUserId: String,
+    val variants: List<SourceVariant>,
+)
+
+internal data class XRawPost(
+    val id: String,
+    val caption: String,
+    val createdAt: String,
+    val isRetweet: Boolean,
+    val isReply: Boolean,
+    val possiblySensitive: Boolean,
+    val hashtags: List<String>,
+    val videos: List<XRawVideo>,
+)
+
+internal data class XUserProfile(
+    val id: String,
+    val screenName: String,
+    val protectedAccount: Boolean,
+)
+
+internal data class XTimelinePage(
+    val posts: List<XRawPost>,
+    val cursor: String?,
+)
+
+internal object XTimeline {
+    fun user(root: JsonObject): XUserProfile? {
+        val result = root.obj("data")?.obj("user")?.obj("result") ?: return null
+        if (result.str("__typename") == "UserUnavailable") return null
+        val legacy = result.obj("legacy")
+        val id = result.str("rest_id").ifBlank { legacy?.str("id_str").orEmpty() }
+        val name = result.obj("core")?.str("screen_name").orEmpty().ifBlank { legacy?.str("screen_name").orEmpty() }
+        if (id.isBlank() || name.isBlank()) return null
+        val locked = result.obj("privacy")?.bool("protected")
+            ?: legacy?.bool("protected")
+            ?: false
+        return XUserProfile(id, name.removePrefix("@"), locked)
+    }
+
+    fun page(root: JsonElement): XTimelinePage {
+        val posts = mutableListOf<XRawPost>()
+        var cursor: String? = null
+        fun walk(element: JsonElement, insideQuote: Boolean) {
+            when (element) {
+                is JsonArray -> element.forEach { walk(it, insideQuote) }
+                is JsonObject -> {
+                    val cursorType = element.str("cursorType")
+                    val entryId = element.str("entryId")
+                    if (cursorType.equals("Bottom", true) || entryId.startsWith("cursor-bottom")) {
+                        val value = element.str("value")
+                        if (value.isNotBlank()) cursor = value
+                    }
+                    if (!insideQuote && looksLikeTweet(element)) {
+                        parseTweet(element)?.let { posts += it }
+                        return
+                    }
+                    element.forEach { (key, child) ->
+                        val quoted = insideQuote || key == "quoted_status_result" || key == "quoted_status"
+                        walk(child, quoted)
+                    }
+                }
+                else -> Unit
+            }
+        }
+        walk(root, false)
+        return XTimelinePage(posts.distinctBy { it.id }, cursor)
+    }
+
+    private fun looksLikeTweet(obj: JsonObject): Boolean {
+        val type = obj.str("__typename")
+        if (type == "User") return false
+        if (type == "TweetWithVisibilityResults") return obj.obj("tweet") != null
+        val id = obj.str("rest_id")
+        if (id.isBlank() || id.any { !it.isDigit() }) return false
+        if (type == "Tweet") return true
+        val legacy = obj.obj("legacy")
+        val text = obj.str("full_text").ifBlank { legacy?.str("full_text").orEmpty() }
+        val media = obj["extended_entities"] is JsonObject || legacy?.get("extended_entities") is JsonObject
+        return text.isNotBlank() || media
+    }
+
+    private fun parseTweet(raw: JsonObject): XRawPost? {
+        val tweet = if (raw.str("__typename") == "TweetWithVisibilityResults") raw.obj("tweet") ?: return null else raw
+        val legacy = tweet.obj("legacy")
+        val id = tweet.str("rest_id").ifBlank { legacy?.str("id_str").orEmpty() }
+        if (id.isBlank()) return null
+        val note = tweet.obj("note_tweet")
+            ?.obj("note_tweet_results")
+            ?.obj("result")
+            ?.str("text")
+            .orEmpty()
+        val caption = note.ifBlank { legacy?.str("full_text").orEmpty() }.ifBlank { tweet.str("full_text") }
+        val created = legacy?.str("created_at").orEmpty().ifBlank { tweet.str("created_at") }
+        val retweetId = legacy?.str("retweeted_status_id_str").orEmpty().ifBlank { tweet.str("retweeted_status_id_str") }
+        val replyId = legacy?.str("in_reply_to_status_id_str").orEmpty().ifBlank { tweet.str("in_reply_to_status_id_str") }
+        val hashtags = hashtagsOf(legacy?.obj("entities")) + hashtagsOf(tweet.obj("entities"))
+        val own = videosOf(tweet)
+        val videos = if (own.isNotEmpty()) {
+            own
+        } else if (retweetId.isNotBlank()) {
+            val inner = tweet.obj("retweeted_status_result")?.obj("result")
+                ?: legacy?.obj("retweeted_status_result")?.obj("result")
+            if (inner == null) emptyList() else videosOf(inner)
+        } else {
+            emptyList()
+        }
+        return XRawPost(
+            id = id,
+            caption = caption,
+            createdAt = created,
+            isRetweet = retweetId.isNotBlank() || tweet["retweeted_status_result"] is JsonObject,
+            isReply = replyId.isNotBlank(),
+            possiblySensitive = legacy?.bool("possibly_sensitive") ?: tweet.bool("possibly_sensitive"),
+            hashtags = hashtags.distinct(),
+            videos = videos,
+        )
+    }
+
+    private fun videosOf(tweet: JsonObject): List<XRawVideo> {
+        val source = if (tweet.str("__typename") == "TweetWithVisibilityResults") tweet.obj("tweet") ?: tweet else tweet
+        val legacy = source.obj("legacy")
+        val media = legacy?.obj("extended_entities")?.arr("media")
+            ?: source.obj("extended_entities")?.arr("media")
+            ?: legacy?.obj("entities")?.arr("media")
+            ?: return emptyList()
+        return media.mapNotNull { element ->
+            val item = element as? JsonObject ?: return@mapNotNull null
+            val type = item.str("type")
+            if (type != "video" && type != "animated_gif") return@mapNotNull null
+            val info = item.obj("video_info") ?: return@mapNotNull null
+            val variants = info.arr("variants").orEmpty().mapNotNull { variantElement ->
+                val variant = variantElement as? JsonObject ?: return@mapNotNull null
+                val url = variant.str("url")
+                if (!url.startsWith("http://") && !url.startsWith("https://")) return@mapNotNull null
+                SourceVariant(
+                    url = url,
+                    bitRate = variant.longNumber("bitrate"),
+                    contentType = variant.str("content_type"),
+                )
+            }
+            if (variants.isEmpty()) return@mapNotNull null
+            val original = item.obj("original_info")
+            XRawVideo(
+                mediaType = type,
+                mediaKey = item.str("id_str"),
+                durationMs = info.longNumber("duration_millis").toLong(),
+                width = original?.longNumber("width") ?: 0,
+                height = original?.longNumber("height") ?: 0,
+                preview = item.str("media_url_https"),
+                sourceUserId = item.str("source_user_id_str"),
+                variants = variants,
+            )
+        }
+    }
+
+    private fun hashtagsOf(entities: JsonObject?): List<String> {
+        return entities?.arr("hashtags").orEmpty().mapNotNull { element ->
+            (element as? JsonObject)?.str("text")?.takeIf { it.isNotBlank() }
+        }
+    }
+}
+
+internal fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
+
+internal fun JsonObject.arr(key: String): JsonArray? = this[key] as? JsonArray
+
+internal fun JsonObject.str(key: String): String {
+    val primitive = this[key]?.jsonPrimitive ?: return ""
+    return primitive.contentOrNull.orEmpty()
+}
+
+internal fun JsonObject.bool(key: String): Boolean {
+    val primitive = this[key]?.jsonPrimitive ?: return false
+    return primitive.booleanOrNull ?: (primitive.contentOrNull == "true")
+}
+
+internal fun JsonObject.longNumber(key: String): Int {
+    val primitive = this[key]?.jsonPrimitive ?: return 0
+    return primitive.longOrNull?.toInt() ?: primitive.contentOrNull?.toIntOrNull() ?: 0
+}
