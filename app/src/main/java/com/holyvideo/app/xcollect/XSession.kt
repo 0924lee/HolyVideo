@@ -32,4 +32,5 @@ private val Char.isHeaderUnsafe: Boolean
 class XCollectException(
     message: String,
     val invalidatesLogin: Boolean = false,
+    val cancelled: Boolean = false,
 ) : Exception(message)

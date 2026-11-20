@@ -4,6 +4,7 @@ import com.holyvideo.app.data.CatalogEntity
 import com.holyvideo.app.data.ClipEntity
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -25,7 +26,7 @@ object CatalogExport {
             for (item in listed) {
                 val title = item.catalog.displayTitle()
                 val name = entryName(title, item.catalog.fileName, used)
-                val json = document(title, postsOf(item.clips))
+                val json = document(item.catalog, postsOf(item.clips))
                 zip.putNextEntry(ZipEntry(name))
                 zip.write(json.toByteArray(Charsets.UTF_8))
                 zip.closeEntry()
@@ -34,13 +35,19 @@ object CatalogExport {
         return buffer.toByteArray()
     }
 
-    fun document(title: String, posts: List<PostRecord>): String {
+    fun document(catalog: CatalogEntity, posts: List<PostRecord>): String {
+        val handles = if (catalog.sourcePlatform == "x") catalog.sourceHandles() else emptyList()
         val root = buildJsonObject {
             put(
                 "meta",
                 buildJsonObject {
-                    put("name", title)
+                    put("name", catalog.displayTitle())
                     put("post_count", posts.size)
+                    if (handles.size == 1) put("account", handles.single())
+                    if (handles.isNotEmpty()) {
+                        put("accounts", JsonArray(handles.map { JsonPrimitive(it) }))
+                    }
+                    if (catalog.sourcePlatform.isNotBlank()) put("source", catalog.sourcePlatform)
                 },
             )
             put("posts", postsJson(posts))

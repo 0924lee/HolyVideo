@@ -4,6 +4,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.holyvideo.app.catalog.CatalogSource
 
 @Entity(tableName = "catalogs")
 data class CatalogEntity(
@@ -17,8 +18,16 @@ data class CatalogEntity(
     val playableCount: Int,
     @ColumnInfo(defaultValue = "''")
     val customName: String = "",
+    @ColumnInfo(defaultValue = "''")
+    val sourcePlatform: String = "",
+    @ColumnInfo(defaultValue = "''")
+    val sourceAccounts: String = "",
+    @ColumnInfo(defaultValue = "0")
+    val refreshedAt: Long = 0L,
 ) {
     fun displayTitle(): String = customName.trim().ifBlank { name }
+
+    fun sourceHandles(): List<String> = CatalogSource.decodeAccounts(sourceAccounts)
 }
 
 @Entity(

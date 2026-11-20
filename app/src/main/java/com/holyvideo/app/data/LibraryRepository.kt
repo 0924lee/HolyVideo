@@ -8,14 +8,26 @@ import androidx.room.withTransaction
 import com.holyvideo.app.catalog.BundledSeed
 import com.holyvideo.app.catalog.CatalogExport
 import com.holyvideo.app.catalog.CatalogNames
+import com.holyvideo.app.catalog.CatalogRefresh
+import com.holyvideo.app.catalog.CatalogSource
 import com.holyvideo.app.catalog.ListedCatalog
 import com.holyvideo.app.catalog.CatalogChoice
 import com.holyvideo.app.catalog.CatalogJoiner
 import com.holyvideo.app.catalog.CatalogParsers
 import com.holyvideo.app.catalog.FeedClip
 import com.holyvideo.app.catalog.PostRecord
+import com.holyvideo.app.catalog.RefreshItemResult
+import com.holyvideo.app.catalog.RefreshKind
+import com.holyvideo.app.catalog.ResolvedSource
+import com.holyvideo.app.catalog.SourceDocument
+import com.holyvideo.app.catalog.SourceKind
 import com.holyvideo.app.catalog.SourceVariants
 import com.holyvideo.app.catalog.VideoAsset
+import com.holyvideo.app.xcollect.XCollectException
+import com.holyvideo.app.xcollect.XCollectRequest
+import com.holyvideo.app.xcollect.XCollector
+import com.holyvideo.app.xcollect.XSession
+import com.holyvideo.app.xcollect.XTransport
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,7 +74,11 @@ class LibraryRepository(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val ready = CompletableDeferred<Unit>()
     private val db = Room.databaseBuilder(appContext, HolyVideoDatabase::class.java, "holyvideo.db")
-        .addMigrations(HolyVideoDatabase.MIGRATION_1_2, HolyVideoDatabase.MIGRATION_2_3)
+        .addMigrations(
+            HolyVideoDatabase.MIGRATION_1_2,
+            HolyVideoDatabase.MIGRATION_2_3,
+            HolyVideoDatabase.MIGRATION_3_4,
+        )
         .build()
 
     val catalogs: Flow<List<CatalogEntity>> = db.catalogs().observe()
@@ -71,6 +87,7 @@ class LibraryRepository(
         scope.launch {
             try {
                 seedBundledIfNeeded()
+                rememberResolvedSources()
             } finally {
                 ready.complete(Unit)
             }
@@ -123,7 +140,7 @@ class LibraryRepository(
         }
         val parsed = files.map { file ->
             val text = decode(file.bytes)
-            file to CatalogParsers.parseFile(file.displayName, text)
+            Triple(file, text, CatalogParsers.parseFile(file.displayName, text))
         }
         var added = 0
         var playable = 0
@@ -132,8 +149,8 @@ class LibraryRepository(
         val ids = mutableListOf<String>()
         val errors = mutableListOf<String>()
         db.withTransaction {
-            val jsonFirst = parsed.sortedByDescending { (_, parsedFile) -> if (parsedFile.format == "json") 1 else 0 }
-            for ((file, parsedFile) in jsonFirst) {
+            val jsonFirst = parsed.sortedByDescending { (_, _, parsedFile) -> if (parsedFile.format == "json") 1 else 0 }
+            for ((file, text, parsedFile) in jsonFirst) {
                 if (parsedFile.posts.isEmpty()) {
                     val reason = parsedFile.warnings.firstOrNull() ?: "没有读到条目"
                     errors += "${file.displayName}：$reason"
@@ -154,6 +171,17 @@ class LibraryRepository(
                 val clips = built.clips.map { it.toEntity(id) }
                 db.clips().upsertAll(clips)
                 val playableCount = clips.count { it.mp4Url.startsWith("http") }
+                val resolved = CatalogSource.resolve(
+                    SourceDocument(
+                        rawText = text,
+                        posts = parsedFile.posts,
+                        displayTitle = existing?.displayTitle() ?: name,
+                        catalogName = name,
+                        storedPlatform = existing?.sourcePlatform.orEmpty(),
+                        storedAccounts = existing?.sourceAccounts.orEmpty(),
+                    ),
+                    preferStored = false,
+                )
                 db.catalogs().upsert(
                     CatalogEntity(
                         id = id,
@@ -165,6 +193,8 @@ class LibraryRepository(
                         clipCount = clips.size,
                         playableCount = playableCount,
                         customName = existing?.customName.orEmpty(),
+                        sourcePlatform = resolved.platform,
+                        sourceAccounts = CatalogSource.encodeAccounts(resolved.handles),
                     ),
                 )
                 added += clips.size
@@ -189,6 +219,171 @@ class LibraryRepository(
             catalogIds = ids,
             errors = errors,
         )
+    }
+
+    suspend fun inspectSource(id: String): ResolvedSource = withContext(Dispatchers.IO) {
+        awaitReady()
+        val catalog = db.catalogs().get(id) ?: return@withContext ResolvedSource(
+            SourceKind.NeedsConfig,
+            emptyList(),
+            "这份目录已经不在了。",
+        )
+        sourceOf(catalog)
+    }
+
+    suspend fun rememberSource(id: String, raw: String) = withContext(Dispatchers.IO) {
+        awaitReady()
+        val catalog = db.catalogs().get(id) ?: return@withContext
+        val resolved = CatalogSource.configure(raw)
+        db.catalogs().upsert(
+            catalog.copy(
+                sourcePlatform = resolved.platform,
+                sourceAccounts = CatalogSource.encodeAccounts(resolved.handles),
+            ),
+        )
+    }
+
+    suspend fun refreshCatalog(
+        id: String,
+        session: XSession,
+        transport: XTransport,
+        shouldContinue: () -> Boolean = { true },
+        onProgress: (String) -> Unit = {},
+        sleeper: suspend (Long) -> Unit = {},
+    ): RefreshItemResult = withContext(Dispatchers.IO) {
+        awaitReady()
+        if (!shouldContinue()) return@withContext RefreshItemResult(RefreshKind.Cancelled, "已取消，这份目录没有改。")
+        val catalog = db.catalogs().get(id)
+            ?: return@withContext RefreshItemResult(RefreshKind.Skipped, "这份目录已经不在了。")
+        val resolved = sourceOf(catalog)
+        when (resolved.kind) {
+            SourceKind.Unsupported -> return@withContext RefreshItemResult(RefreshKind.Skipped, resolved.message)
+            SourceKind.NeedsConfig -> return@withContext RefreshItemResult(RefreshKind.Skipped, resolved.message)
+            SourceKind.X -> Unit
+        }
+        val existing = db.clips().forCatalog(catalog.id)
+        val incoming = mutableListOf<ClipEntity>()
+        val problems = mutableListOf<String>()
+        val collector = XCollector(transport)
+        resolved.handles.forEachIndexed { index, handle ->
+            if (!shouldContinue()) return@withContext RefreshItemResult(RefreshKind.Cancelled, "已取消，这份目录没有改。")
+            if (index > 0) sleeper(CatalogRefresh.BETWEEN_ACCOUNTS_MS)
+            onProgress("@$handle")
+            when (val fetched = fetchAccount(collector, session, handle, shouldContinue, onProgress, sleeper)) {
+                is AccountFetch.Ok -> incoming += clipsFromJson(catalog.id, fetched.json)
+                is AccountFetch.Empty -> Unit
+                is AccountFetch.Auth -> return@withContext RefreshItemResult(RefreshKind.Auth, fetched.message)
+                is AccountFetch.Cancelled -> return@withContext RefreshItemResult(RefreshKind.Cancelled, "已取消，这份目录没有改。")
+                is AccountFetch.Failed -> problems += "@$handle：${fetched.message}"
+            }
+        }
+        if (!shouldContinue()) return@withContext RefreshItemResult(RefreshKind.Cancelled, "已取消，这份目录没有改。")
+        if (incoming.isEmpty()) {
+            val message = if (problems.isEmpty()) {
+                "没有读到新视频，原来的 ${existing.size} 条还在。"
+            } else {
+                "没有写入。原来的 ${existing.size} 条还在。\n" + problems.joinToString("\n")
+            }
+            val kind = if (problems.isEmpty()) RefreshKind.Retained else RefreshKind.Failed
+            return@withContext RefreshItemResult(kind, message)
+        }
+        val merged = CatalogRefresh.merge(existing, incoming)
+        val stored = CatalogRefresh.clipsToStore(existing, incoming, RefreshKind.Updated) ?: existing
+        val posts = CatalogExport.postsOf(incoming)
+        db.withTransaction {
+            db.clips().upsertAll(stored)
+            val playable = playableRows(posts)
+            if (playable.isNotEmpty()) db.playables().upsertAll(playable)
+            db.catalogs().upsert(
+                catalog.copy(
+                    clipCount = merged.clips.size,
+                    playableCount = merged.clips.count { it.mp4Url.startsWith("http") },
+                    sourcePlatform = "x",
+                    sourceAccounts = CatalogSource.encodeAccounts(resolved.handles),
+                    refreshedAt = System.currentTimeMillis(),
+                ),
+            )
+        }
+        val problem = if (problems.isEmpty()) "" else "\n" + problems.joinToString("\n")
+        RefreshItemResult(
+            RefreshKind.Updated,
+            "新增 ${merged.added} 条，更新 ${merged.refreshed} 条，保留 ${merged.kept} 条。$problem".trim(),
+        )
+    }
+
+    private suspend fun rememberResolvedSources() {
+        for (catalog in db.catalogs().all()) {
+            if (catalog.sourcePlatform.isNotBlank()) continue
+            val resolved = sourceOf(catalog)
+            if (resolved.kind == SourceKind.NeedsConfig) continue
+            db.catalogs().upsert(
+                catalog.copy(
+                    sourcePlatform = resolved.platform,
+                    sourceAccounts = CatalogSource.encodeAccounts(resolved.handles),
+                ),
+            )
+        }
+    }
+
+    private suspend fun sourceOf(catalog: CatalogEntity): ResolvedSource {
+        val clips = db.clips().forCatalog(catalog.id)
+        val posts = CatalogExport.postsOf(clips)
+        return CatalogSource.resolve(
+            SourceDocument(
+                posts = posts,
+                displayTitle = catalog.displayTitle(),
+                catalogName = catalog.name,
+                storedPlatform = catalog.sourcePlatform,
+                storedAccounts = catalog.sourceAccounts,
+            ),
+            preferStored = true,
+        )
+    }
+
+    private suspend fun fetchAccount(
+        collector: XCollector,
+        session: XSession,
+        handle: String,
+        shouldContinue: () -> Boolean,
+        onProgress: (String) -> Unit,
+        sleeper: suspend (Long) -> Unit,
+    ): AccountFetch {
+        var attempt = 0
+        while (true) {
+            if (!shouldContinue()) return AccountFetch.Cancelled
+            try {
+                val outcome = collector.collect(
+                    request = XCollectRequest(
+                        handle = handle,
+                        session = session,
+                        includeRetweets = false,
+                        skipReplies = false,
+                        limit = 0,
+                    ),
+                    shouldContinue = shouldContinue,
+                    onProgress = onProgress,
+                )
+                return if (outcome.kept == 0 || outcome.json.isBlank()) AccountFetch.Empty else AccountFetch.Ok(outcome.json)
+            } catch (error: XCollectException) {
+                if (error.cancelled) return AccountFetch.Cancelled
+                if (error.invalidatesLogin) return AccountFetch.Auth(error.message ?: "登录已失效。请再贴一次新的 cookie。")
+                val limited = error.message?.contains("限流") == true
+                if (limited && attempt < CatalogRefresh.RATE_LIMIT_RETRIES) {
+                    attempt++
+                    onProgress("X 限流，稍后再试 @$handle")
+                    sleeper(CatalogRefresh.RATE_LIMIT_BACKOFF_MS)
+                    continue
+                }
+                return AccountFetch.Failed(error.message ?: "更新失败")
+            } catch (error: Exception) {
+                return AccountFetch.Failed(error.message ?: "更新失败")
+            }
+        }
+    }
+
+    private fun clipsFromJson(catalogId: String, json: String): List<ClipEntity> {
+        val parsed = CatalogParsers.parseJson("refresh.json", json)
+        return CatalogJoiner.build(parsed.posts).clips.map { it.toEntity(catalogId) }
     }
 
     suspend fun renameCatalog(id: String, raw: String) = withContext(Dispatchers.IO) {
@@ -303,6 +498,8 @@ class LibraryRepository(
                 }
                 for ((name, id) in shipped) {
                     if (id !in plan.upsertIds) continue
+                    val previous = db.catalogs().get(id)
+                    if (previous != null && CatalogRefresh.bundledContentStays(previous.refreshedAt)) continue
                     val text = appContext.assets.open("catalogs/$name").bufferedReader().use { it.readText() }
                     val parsed = CatalogParsers.parseFile(name, text)
                     if (parsed.format == "json") {
@@ -311,7 +508,17 @@ class LibraryRepository(
                     db.clips().deleteCatalog(id)
                     val clips = CatalogJoiner.build(parsed.posts, playableIndex()).clips.map { it.toEntity(id) }
                     db.clips().upsertAll(clips)
-                    val previous = db.catalogs().get(id)
+                    val resolved = CatalogSource.resolve(
+                        SourceDocument(
+                            rawText = text,
+                            posts = parsed.posts,
+                            displayTitle = previous?.displayTitle() ?: parsed.suggestedName,
+                            catalogName = parsed.suggestedName,
+                            storedPlatform = previous?.sourcePlatform.orEmpty(),
+                            storedAccounts = previous?.sourceAccounts.orEmpty(),
+                        ),
+                        preferStored = true,
+                    )
                     db.catalogs().upsert(
                         CatalogEntity(
                             id = id,
@@ -323,6 +530,9 @@ class LibraryRepository(
                             clipCount = clips.size,
                             playableCount = clips.count { it.mp4Url.startsWith("http") },
                             customName = previous?.customName.orEmpty(),
+                            sourcePlatform = resolved.platform,
+                            sourceAccounts = CatalogSource.encodeAccounts(resolved.handles),
+                            refreshedAt = previous?.refreshedAt ?: 0L,
                         ),
                     )
                 }
@@ -439,6 +649,14 @@ class LibraryRepository(
             }
         }
     }
+}
+
+private sealed class AccountFetch {
+    data class Ok(val json: String) : AccountFetch()
+    data object Empty : AccountFetch()
+    data class Failed(val message: String) : AccountFetch()
+    data class Auth(val message: String) : AccountFetch()
+    data object Cancelled : AccountFetch()
 }
 
 private fun playableRows(posts: List<PostRecord>): List<PlayableEntity> {
