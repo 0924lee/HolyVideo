@@ -45,6 +45,52 @@ class YoutubePlaybackRequestTest {
     }
 
     @Test
+    fun aSavedLoginWithoutAPlayerTokenKeepsTheExtractorClient() {
+        assertNull(
+            YoutubePlaybackRequest.rewrite(
+                url = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false",
+                method = "POST",
+                body = """{"context":{"client":{"clientName":"VISIONOS","visitorData":"anon"}},"videoId":"jNQXAC9IVRw"}""",
+                cookie = "LOGIN_INFO=1; SAPISID=abc",
+                visitorData = null,
+                playerPoToken = null,
+                webClientVersion = "2.20260805.01.00",
+                nowEpochSeconds = 1_700_000_000L,
+                userAgent = "TestAgent",
+            ),
+        )
+    }
+
+    @Test
+    fun pageReloadIsOneFallbackThenAChineseExplanation() {
+        val english = """Got error UNPLAYABLE: "The page needs to be reloaded.""""
+        assertEquals(
+            YoutubePlaybackRequest.ReloadRecovery.UseOriginalOnce,
+            YoutubePlaybackRequest.reloadRecovery(english, alreadyUsedOriginal = false),
+        )
+        assertEquals(
+            YoutubePlaybackRequest.ReloadRecovery.Keep,
+            YoutubePlaybackRequest.reloadRecovery(english, alreadyUsedOriginal = true),
+        )
+        assertEquals(
+            YoutubePlaybackRequest.ReloadRecovery.Keep,
+            YoutubePlaybackRequest.reloadRecovery("This video is a paid video", alreadyUsedOriginal = false),
+        )
+        val status = YoutubeVerifyFlow.statusAfterAttempt(
+            afterConfirmation = true,
+            error = YoutubeException(english, needsVerification = true, needsPageReload = true),
+        )
+        assertEquals(YoutubeChallenge.PAGE_RELOAD, status)
+        assertFalse(status.contains("UNPLAYABLE"))
+        assertFalse(status.contains("needs to be reloaded"))
+        assertTrue(YoutubeLinks.normalizeInput("https://youtu.be/jNQXAC9IVRw?si=abc").startsWith("https://"))
+        assertEquals(
+            "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            YoutubeLinks.normalizeInput("https://www.youtube.com/watch?v=jNQXAC9IVRw"),
+        )
+    }
+
+    @Test
     fun aVisitorCookieAloneDoesNotReplaceTheAnonymousPlayerCall() {
         assertNull(
             YoutubePlaybackRequest.rewrite(

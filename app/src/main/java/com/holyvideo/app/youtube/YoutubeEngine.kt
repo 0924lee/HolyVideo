@@ -26,6 +26,7 @@ class YoutubeException(
     message: String,
     val cancelled: Boolean = false,
     val needsVerification: Boolean = false,
+    val needsPageReload: Boolean = false,
 ) : Exception(message)
 
 data class YoutubeCollectResult(
@@ -347,6 +348,11 @@ object YoutubeEngine {
             name.contains("Geographic") -> YoutubeException("这条在当前地区不能看。这里不会换地区绕过。")
             name.contains("Paid") || name.contains("Premium") -> YoutubeException("这条是付费内容。这里不会绕过。")
             name.contains("Private") -> YoutubeException("这条不是公开视频。")
+            YoutubeChallenge.isPageReload(text) -> YoutubeException(
+                YoutubeChallenge.PAGE_RELOAD,
+                needsVerification = true,
+                needsPageReload = true,
+            )
             YoutubeChallenge.needsUserVerification(error) -> YoutubeException(
                 "YouTube 要求确认不是机器人。可以在应用里打开它的页面，由你自己完成。取消不会改目录。",
                 needsVerification = true,
@@ -396,21 +402,33 @@ private class YoutubeDownloader : Downloader() {
             null
         }
         if (rewritten != null) {
-            return post(
+            val headers = linkedMapOf(
+                "Origin" to YoutubePlaybackRequest.WEB_ORIGIN,
+                "Referer" to "https://www.youtube.com/",
+                "Content-Type" to "application/json",
+            )
+            rewritten.visitorData?.takeIf { it.isNotBlank() }?.let { headers["X-Goog-Visitor-Id"] = it }
+            val web = post(
                 url = rewritten.url,
                 method = "POST",
                 userAgent = rewritten.userAgent,
                 cookie = rewritten.cookie,
                 authorization = rewritten.authorization,
-                extraHeaders = mapOf(
-                    "Origin" to YoutubePlaybackRequest.WEB_ORIGIN,
-                    "Referer" to "https://www.youtube.com/",
-                    "Content-Type" to "application/json",
-                ),
+                extraHeaders = headers,
                 body = rewritten.body.toByteArray(Charsets.UTF_8),
                 fallbackUrl = rewritten.url,
             )
+            if (YoutubePlaybackRequest.reloadRecovery(web.responseBody(), alreadyUsedOriginal = false) ==
+                YoutubePlaybackRequest.ReloadRecovery.UseOriginalOnce
+            ) {
+                return postOriginal(request, original)
+            }
+            return web
         }
+        return postOriginal(request, original)
+    }
+
+    private fun postOriginal(request: Request, body: ByteArray?): Response {
         val headers = linkedMapOf<String, String>()
         request.headers().forEach { (name, values) ->
             if (!name.equals("User-Agent", true) && !name.equals("Cookie", true)) {
@@ -424,7 +442,7 @@ private class YoutubeDownloader : Downloader() {
             cookie = YoutubeChallenge.requestCookie(request.url(), YoutubeSession.cookie()),
             authorization = null,
             extraHeaders = headers,
-            body = original,
+            body = body,
             fallbackUrl = request.url(),
         )
     }

@@ -17,7 +17,19 @@ object YoutubePlaybackRequest {
         val cookie: String,
         val authorization: String?,
         val userAgent: String,
+        val visitorData: String?,
     )
+
+    enum class ReloadRecovery { Keep, UseOriginalOnce }
+
+    /**
+     * A web player answer of UNPLAYABLE "The page needs to be reloaded" means that
+     * request was not usable. Fall back to the extractor's own player call once.
+     */
+    fun reloadRecovery(responseText: String?, alreadyUsedOriginal: Boolean): ReloadRecovery {
+        if (alreadyUsedOriginal || !YoutubeChallenge.isPageReload(responseText)) return ReloadRecovery.Keep
+        return ReloadRecovery.UseOriginalOnce
+    }
 
     fun rewrite(
         url: String,
@@ -33,7 +45,10 @@ object YoutubePlaybackRequest {
         if (!method.equals("POST", true)) return null
         if (!url.contains("/youtubei/v1/player")) return null
         if (body.isNullOrBlank()) return null
-        if (!YoutubeChallenge.hasYoutubeLogin(cookie) && playerPoToken.isNullOrBlank()) return null
+        // A login cookie alone must not replace the extractor client. The web client
+        // answers UNPLAYABLE "The page needs to be reloaded" unless this session has
+        // a visitor and a player poToken from the same confirmation.
+        if (playerPoToken.isNullOrBlank() || visitorData.isNullOrBlank()) return null
         val videoId = stringField(body, "videoId") ?: return null
         val visitor = visitorData?.takeIf { it.isNotBlank() } ?: stringField(body, "visitorData").orEmpty()
         val hl = stringField(body, "hl") ?: "en"
@@ -41,7 +56,7 @@ object YoutubePlaybackRequest {
         val version = webClientVersion.ifBlank { "2.20260805.01.00" }
         val cpn = stringField(body, "cpn")
         val encoded = buildString {
-            append("""{"context":{"client":{"hl":${jsonString(hl)},"gl":${jsonString(gl)},"clientName":"WEB","clientVersion":${jsonString(version)}""")
+            append("""{"context":{"client":{"hl":${jsonString(hl)},"gl":${jsonString(gl)},"clientName":"WEB","clientVersion":${jsonString(version)},"clientScreen":"WATCH","platform":"DESKTOP","originalUrl":${jsonString("https://www.youtube.com/watch?v=$videoId")}""")
             if (visitor.isNotBlank()) append(""","visitorData":${jsonString(visitor)}""")
             append("}},\"videoId\":${jsonString(videoId)}")
             if (!cpn.isNullOrBlank()) append(""","cpn":${jsonString(cpn)}""")
@@ -58,6 +73,7 @@ object YoutubePlaybackRequest {
             cookie = sessionCookie,
             authorization = sapisidHash(sessionCookie, WEB_ORIGIN, nowEpochSeconds),
             userAgent = userAgent,
+            visitorData = visitor.takeIf { it.isNotBlank() },
         )
     }
 

@@ -29,6 +29,7 @@ object YoutubeVerifyFlow {
         sessionAttached: Boolean = true,
     ): String {
         if (afterConfirmation && error.cancelled) return INTERRUPTED
+        if (error.needsPageReload) return YoutubeChallenge.PAGE_RELOAD
         if (error.needsVerification) return statusAfterSessionHandoff(sessionAttached, stillRequiresConfirmation = true)
         return error.message ?: "没有生成"
     }

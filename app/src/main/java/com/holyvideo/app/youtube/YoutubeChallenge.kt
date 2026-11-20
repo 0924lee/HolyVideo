@@ -8,6 +8,7 @@ object YoutubeChallenge {
     const val CANCELLED = "已取消。目录没有改。"
     const val NOT_COMPLETED = "验证没有完成，没有继续。原来的目录还在。"
     const val STILL_BLOCKED = "验证之后 YouTube 仍然要求确认。没有反复重试，也没有绕过年龄、地区、付费或 DRM。可以再点「开始」完成一次确认。"
+    const val PAGE_RELOAD = "YouTube 要求重新打开这个页面。可以再点「开始」完成一次确认。没有反复重试，也没有绕过年龄、地区、付费或 DRM。"
 
     private val xCookieNames = setOf("auth_token", "ct0")
     private val loginCookieNames = setOf(
@@ -63,6 +64,12 @@ object YoutubeChallenge {
             "https://m.youtube.com/",
         )
         return mergeCookieHeaders(urls.map(reader))
+    }
+
+    fun isPageReload(text: String?): Boolean {
+        if (text.isNullOrBlank()) return false
+        return text.contains("UNPLAYABLE", ignoreCase = true) &&
+            text.contains("needs to be reloaded", ignoreCase = true)
     }
 
     fun hasYoutubeLogin(cookieHeader: String): Boolean {
