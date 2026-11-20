@@ -125,7 +125,7 @@ class CatalogRefreshTest {
     }
 
     @Test
-    fun mergeRefreshesUrlsKeepsMissingPostsAndAddsNewOnes() {
+    fun successfulRefreshReplacesOldPostsAndKeepsIdentity() {
         val existing = listOf(
             clip("100#13_1", "100", "13_1", "https://video.twimg.com/old.mp4", "old-variants"),
             clip("200#13_2", "200", "13_2", "https://video.twimg.com/keep.mp4", "keep-variants"),
@@ -134,42 +134,72 @@ class CatalogRefreshTest {
             clip("100#13_1", "100", "13_1", "https://video.twimg.com/new.mp4", "new-variants"),
             clip("300#13_3", "300", "13_3", "https://video.twimg.com/added.mp4", "added-variants"),
         )
-        val merged = CatalogRefresh.merge(existing, incoming)
-        assertEquals(3, merged.clips.size)
-        assertEquals(1, merged.added)
-        assertEquals(1, merged.refreshed)
-        assertEquals(1, merged.kept)
-        val updated = merged.clips.first { it.postId == "100" }
-        assertEquals("https://video.twimg.com/new.mp4", updated.mp4Url)
-        assertEquals("new-variants", updated.variantsJson)
-        val kept = merged.clips.first { it.postId == "200" }
-        assertEquals("https://video.twimg.com/keep.mp4", kept.mp4Url)
-        assertEquals("keep-variants", kept.variantsJson)
-        assertTrue(merged.clips.any { it.postId == "300" && it.mp4Url.endsWith("added.mp4") })
-    }
+        val write = CatalogRefresh.writeFor(existing, incoming, complete = true, kind = RefreshKind.Updated)
+        val stored = write.clips!!
+        assertEquals(listOf("300", "100"), stored.map { it.postId })
+        assertEquals("https://video.twimg.com/new.mp4", stored.first { it.postId == "100" }.mp4Url)
+        assertEquals("new-variants", stored.first { it.postId == "100" }.variantsJson)
+        assertFalse(stored.any { it.postId == "200" })
+        assertEquals(1, write.removed)
 
-    @Test
-    fun emptyFailureAndCancelDoNotReplaceTheCatalog() {
-        val existing = listOf(clip("100#13_1", "100", "13_1", "https://video.twimg.com/old.mp4", "old-variants"))
-        assertNull(CatalogRefresh.clipsToStore(existing, emptyList(), RefreshKind.Retained))
-        assertNull(CatalogRefresh.clipsToStore(existing, emptyList(), RefreshKind.Failed))
-        assertNull(CatalogRefresh.clipsToStore(existing, existing, RefreshKind.Cancelled))
-        assertNull(CatalogRefresh.clipsToStore(existing, emptyList(), RefreshKind.Updated))
-        val stored = CatalogRefresh.clipsToStore(
-            existing,
-            listOf(clip("100#13_1", "100", "13_1", "https://video.twimg.com/new.mp4", "new-variants")),
-            RefreshKind.Updated,
+        val before = CatalogEntity(
+            id = "import:qiquwai1",
+            name = "qiquwai1",
+            sourceKind = "imported",
+            fileName = "qiquwai1.json",
+            storedPath = "/data/imports/qiquwai1.json",
+            importedAt = 5L,
+            clipCount = 2,
+            playableCount = 2,
+            customName = "幻想坊",
+            sourcePlatform = "x",
+            sourceAccounts = "qiquwai1",
         )
-        assertEquals("https://video.twimg.com/new.mp4", stored?.single()?.mp4Url)
+        val after = CatalogRefresh.rowAfter(before, stored, 99L)
+        assertEquals(before.id, after.id)
+        assertEquals(before.name, after.name)
+        assertEquals("幻想坊", after.customName)
+        assertEquals("qiquwai1", after.sourceAccounts)
+        assertEquals("x", after.sourcePlatform)
+        assertEquals(before.fileName, after.fileName)
+        assertEquals(before.storedPath, after.storedPath)
+        assertEquals(99L, after.refreshedAt)
+        assertEquals(2, after.clipCount)
     }
 
     @Test
-    fun blankIncomingUrlDoesNotEraseAPlayableUrl() {
+    fun failureCancelAndIncompleteDoNotReplaceTheCatalog() {
         val existing = listOf(clip("100#13_1", "100", "13_1", "https://video.twimg.com/old.mp4", "old-variants"))
-        val incoming = listOf(clip("100#13_1", "100", "13_1", "", ""))
-        val merged = CatalogRefresh.merge(existing, incoming)
-        assertEquals("https://video.twimg.com/old.mp4", merged.clips.single().mp4Url)
-        assertEquals("old-variants", merged.clips.single().variantsJson)
+        val incoming = listOf(clip("300#13_3", "300", "13_3", "https://video.twimg.com/new.mp4", "new-variants"))
+        assertNull(CatalogRefresh.writeFor(existing, incoming, complete = true, RefreshKind.Failed).clips)
+        assertNull(CatalogRefresh.writeFor(existing, incoming, complete = true, RefreshKind.Cancelled).clips)
+        assertNull(CatalogRefresh.writeFor(existing, incoming, complete = true, RefreshKind.Retained).clips)
+        assertNull(CatalogRefresh.writeFor(existing, incoming, complete = false, RefreshKind.Updated).clips)
+        assertNull(CatalogRefresh.writeFor(existing, emptyList(), complete = false, RefreshKind.Updated).clips)
+    }
+
+    @Test
+    fun aCompleteEmptyFetchReplacesWithNothing() {
+        val existing = listOf(clip("100#13_1", "100", "13_1", "https://video.twimg.com/old.mp4", "old-variants"))
+        val write = CatalogRefresh.writeFor(existing, emptyList(), complete = true, RefreshKind.Updated)
+        assertEquals(emptyList<ClipEntity>(), write.clips)
+        assertEquals(1, write.removed)
+    }
+
+    @Test
+    fun batchKeepsAFailedCatalogAndReplacesOnlyTheSuccessfulOne() {
+        val failedOld = listOf(clip("100#13_1", "100", "13_1", "https://video.twimg.com/old.mp4", "old-variants"))
+        val otherOld = listOf(clip("9#13_9", "9", "13_9", "https://video.twimg.com/geek-old.mp4", "old"))
+        val otherNew = listOf(clip("8#13_8", "8", "13_8", "https://video.twimg.com/geek-new.mp4", "new"))
+        assertNull(CatalogRefresh.writeFor(failedOld, otherNew, complete = false, RefreshKind.Failed).clips)
+        val replaced = CatalogRefresh.writeFor(otherOld, otherNew, complete = true, RefreshKind.Updated)
+        assertEquals(listOf("8"), replaced.clips!!.map { it.postId })
+        assertFalse(replaced.clips!!.any { it.postId == "100" || it.postId == "9" })
+        var progress = CatalogRefresh.note(BatchProgress(), RefreshKind.Failed)
+        progress = CatalogRefresh.note(progress, RefreshKind.Updated)
+        assertEquals(1, progress.failed)
+        assertEquals(1, progress.succeeded)
+        assertNull(progress.stop)
     }
 
     @Test
