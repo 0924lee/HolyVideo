@@ -274,7 +274,7 @@ class XCollector(
             val result = transport.get(urlFor(extras), headers(session))
             if (result.code == 429) throw XCollectException("X 限流了。已拿到的帖子会保存。过一会儿可以再生成一次。")
             if (result.code == 401 || result.code == 403 || result.code in 300..399) {
-                throw XCollectException("登录已失效。请重新填写 auth_token 和 ct0。")
+                throw XCollectException("登录已失效。请再贴一次新的 cookie。", invalidatesLogin = true)
             }
             if (result.code == 404) {
                 throw XCollectException("X 的时间线接口变了，这一版读不到。可以改用电脑上的 tools/x-catalog。")
@@ -293,7 +293,7 @@ class XCollector(
                     throw XCollectException("X 限流了。已拿到的帖子会保存。过一会儿可以再生成一次。")
                 }
                 if (codes.any { it == 32 || it == 63 || it == 215 || it == 401 }) {
-                    throw XCollectException("登录已失效。请重新填写 auth_token 和 ct0。")
+                    throw XCollectException("登录已失效。请再贴一次新的 cookie。", invalidatesLogin = true)
                 }
                 throw XCollectException("X 没有返回时间线。可以稍后重试，或改用电脑上的 tools/x-catalog。")
             }

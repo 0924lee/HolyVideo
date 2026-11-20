@@ -47,7 +47,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:paddingBottom="12dp"
-                android:text="用你自己的登录 cookie 读取一个公开账号的原视频，写成目录。不下载视频。应用不会读取浏览器，也不会把 cookie 写进目录。"
+                android:text="贴上你自己的整段 cookie，读取一个公开账号的原视频，写成目录。不下载视频。应用不会读取浏览器，也不会把 cookie 写进目录。登录没失效之前不用再贴。"
                 android:textColor="@color/muted"
                 android:textSize="13sp" />
 
@@ -74,10 +74,23 @@
                 android:textColorHint="@color/muted" />
 
             <EditText
+                android:id="@+id/cookiePaste"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="top"
+                android:hint="贴上整段 cookie（请求头、cookies.txt 或 JSON）"
+                android:importantForAutofill="no"
+                android:inputType="textMultiLine|textNoSuggestions"
+                android:minLines="3"
+                android:textColor="@color/paper"
+                android:textColorHint="@color/muted" />
+
+            <EditText
                 android:id="@+id/authTokenInput"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:hint="auth_token"
+                android:hint="或只填 auth_token"
                 android:importantForAutofill="no"
                 android:inputType="textPassword"
                 android:maxLines="1"
@@ -88,7 +101,7 @@
                 android:id="@+id/ct0Input"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:hint="ct0"
+                android:hint="或只填 ct0"
                 android:importantForAutofill="no"
                 android:inputType="textPassword"
                 android:maxLines="1"
@@ -109,7 +122,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:checked="true"
-                android:text="记住登录状态（加密存在这台手机）"
+                android:text="记住登录状态。失效前不用再贴（加密存在这台手机）"
                 android:textColor="@color/paper" />
 
             <CheckBox

@@ -29,4 +29,7 @@ data class XSession(
 private val Char.isHeaderUnsafe: Boolean
     get() = this == '\n' || this == '\r' || this == ';'
 
-class XCollectException(message: String) : Exception(message)
+class XCollectException(
+    message: String,
+    val invalidatesLogin: Boolean = false,
+) : Exception(message)

@@ -153,6 +153,7 @@ class XCollectTest {
         } catch (error: XCollectException) {
             assertFalse(error.message.orEmpty().contains("token-value"))
             assertTrue(error.message.orEmpty().contains("登录"))
+            assertTrue(error.invalidatesLogin)
         }
     }
 

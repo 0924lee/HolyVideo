@@ -2,6 +2,7 @@ package com.holyvideo.app.ui
 
 import android.content.Intent
 import android.os.Bundle
+import android.text.method.PasswordTransformationMethod
 import android.view.View
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
@@ -21,6 +22,7 @@ class XCollectActivity : AppCompatActivity() {
     private lateinit var binding: ActivityXCollectBinding
     private val model: XCollectViewModel by viewModels()
     private var pendingExport: String? = null
+    private var seenClear = 0
     private val createDocument = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val text = pendingExport
         pendingExport = null
@@ -41,16 +43,14 @@ class XCollectActivity : AppCompatActivity() {
             view.updatePadding(top = bars.top, bottom = bars.bottom)
             insets
         }
+        binding.cookiePaste.transformationMethod = PasswordTransformationMethod.getInstance()
         binding.backButton.setOnClickListener { finish() }
         model.savedHint()?.let { hint ->
             binding.savedHint.visibility = View.VISIBLE
             binding.savedHint.text = hint
         }
         binding.forgetButton.setOnClickListener {
-            binding.authTokenInput.text?.clear()
-            binding.ct0Input.text?.clear()
             model.forget()
-            binding.savedHint.visibility = View.GONE
         }
         binding.startButton.setOnClickListener { start() }
         binding.playButton.setOnClickListener {
@@ -76,6 +76,19 @@ class XCollectActivity : AppCompatActivity() {
                     binding.statusText.text = state.status
                     binding.playButton.visibility = if (state.canPlay) View.VISIBLE else View.GONE
                     binding.exportRow.visibility = if (state.canExport) View.VISIBLE else View.GONE
+                    if (state.hasSavedLogin) {
+                        binding.savedHint.visibility = View.VISIBLE
+                        if (binding.savedHint.text.isNullOrBlank()) {
+                            binding.savedHint.text = "已加密保存登录状态。输入框留空就会用它，失效前不用再贴。"
+                        }
+                    }
+                    if (state.clearPaste != seenClear) {
+                        seenClear = state.clearPaste
+                        binding.cookiePaste.text?.clear()
+                        binding.authTokenInput.text?.clear()
+                        binding.ct0Input.text?.clear()
+                        if (!state.hasSavedLogin) binding.savedHint.visibility = View.GONE
+                    }
                 }
             }
         }
@@ -86,6 +99,7 @@ class XCollectActivity : AppCompatActivity() {
         model.start(
             handle = binding.handleInput.text?.toString().orEmpty(),
             userId = binding.userIdInput.text?.toString().orEmpty(),
+            cookiePaste = binding.cookiePaste.text?.toString().orEmpty(),
             authToken = binding.authTokenInput.text?.toString().orEmpty(),
             ct0 = binding.ct0Input.text?.toString().orEmpty(),
             remember = binding.rememberCookies.isChecked,

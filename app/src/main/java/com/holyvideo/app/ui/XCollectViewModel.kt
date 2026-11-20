@@ -9,8 +9,8 @@ import com.holyvideo.app.xcollect.AndroidXTransport
 import com.holyvideo.app.xcollect.XCollectException
 import com.holyvideo.app.xcollect.XCollectRequest
 import com.holyvideo.app.xcollect.XCollector
+import com.holyvideo.app.xcollect.XCookiePaste
 import com.holyvideo.app.xcollect.XCookieStore
-import com.holyvideo.app.xcollect.XSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -26,6 +26,8 @@ data class XCollectUi(
     val status: String = "",
     val canExport: Boolean = false,
     val canPlay: Boolean = false,
+    val hasSavedLogin: Boolean = false,
+    val clearPaste: Int = 0,
 )
 
 class XCollectViewModel(app: Application) : AndroidViewModel(app) {
@@ -39,8 +41,17 @@ class XCollectViewModel(app: Application) : AndroidViewModel(app) {
     private var account: String = ""
     private var job: Job? = null
 
+    init {
+        val saved = try {
+            cookies.hasSaved()
+        } catch (_: XCollectException) {
+            false
+        }
+        if (saved) _ui.value = _ui.value.copy(hasSavedLogin = true)
+    }
+
     fun savedHint(): String? = try {
-        if (cookies.hasSaved()) "这台手机上有已加密保存的登录状态。两个输入框留空就会用它。" else null
+        if (cookies.hasSaved()) "已加密保存登录状态。输入框留空就会用它，失效前不用再贴。" else null
     } catch (error: XCollectException) {
         error.message
     }
@@ -48,7 +59,13 @@ class XCollectViewModel(app: Application) : AndroidViewModel(app) {
     fun forget() {
         try {
             cookies.forget()
-            _ui.update { it.copy(status = "已忘记这台手机上的登录状态。") }
+            _ui.update {
+                it.copy(
+                    status = "已忘记这台手机上的登录状态。",
+                    hasSavedLogin = false,
+                    clearPaste = it.clearPaste + 1,
+                )
+            }
         } catch (error: XCollectException) {
             _ui.update { it.copy(status = error.message ?: "无法清除登录状态。") }
         }
@@ -57,6 +74,7 @@ class XCollectViewModel(app: Application) : AndroidViewModel(app) {
     fun start(
         handle: String,
         userId: String,
+        cookiePaste: String,
         authToken: String,
         ct0: String,
         remember: Boolean,
@@ -72,7 +90,7 @@ class XCollectViewModel(app: Application) : AndroidViewModel(app) {
             catalogId = null
             _ui.update { it.copy(running = true, status = "开始读取", canExport = false, canPlay = false) }
             try {
-                val session = resolveSession(authToken, ct0, remember)
+                val session = resolveSession(cookiePaste, authToken, ct0, remember)
                 val outcome = withContext(Dispatchers.IO) {
                     XCollector(AndroidXTransport()).collect(
                         XCollectRequest(
@@ -110,7 +128,23 @@ class XCollectViewModel(app: Application) : AndroidViewModel(app) {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: XCollectException) {
-                _ui.update { it.copy(running = false, status = error.message ?: "生成失败") }
+                if (error.invalidatesLogin) {
+                    try {
+                        cookies.forget()
+                    } catch (_: XCollectException) {
+                        // The message below already asks for a new cookie.
+                    }
+                    _ui.update {
+                        it.copy(
+                            running = false,
+                            status = error.message ?: "登录已失效。请再贴一次新的 cookie。",
+                            hasSavedLogin = false,
+                            clearPaste = it.clearPaste + 1,
+                        )
+                    }
+                } else {
+                    _ui.update { it.copy(running = false, status = error.message ?: "生成失败") }
+                }
             } catch (error: Exception) {
                 _ui.update { it.copy(running = false, status = "生成失败：${error.message ?: "未知错误"}") }
             }
@@ -123,24 +157,30 @@ class XCollectViewModel(app: Application) : AndroidViewModel(app) {
 
     fun catalogId(): String? = catalogId
 
-    private fun resolveSession(authToken: String, ct0: String, remember: Boolean): XSession {
-        val typedToken = authToken.trim()
-        val typedCt0 = ct0.trim()
-        val session = if (typedToken.isNotEmpty() && typedCt0.isNotEmpty()) {
-            XSession(typedToken, typedCt0)
-        } else if (typedToken.isEmpty() && typedCt0.isEmpty()) {
-            cookies.load() ?: throw XCollectException("需要 auth_token 和 ct0。应用不会读取浏览器。")
-        } else {
-            throw XCollectException("auth_token 和 ct0 需要一起填写。留空两个框才会用已保存的登录状态。")
+    private fun resolveSession(paste: String, authToken: String, ct0: String, remember: Boolean): com.holyvideo.app.xcollect.XSession {
+        val saved = try {
+            cookies.load()
+        } catch (error: XCollectException) {
+            if (paste.isBlank() && authToken.isBlank() && ct0.isBlank()) throw error
+            null
         }
-        session.validate()
-        if (remember && typedToken.isNotEmpty() && typedCt0.isNotEmpty()) {
+        val choice = XCookiePaste.choose(
+            paste = paste,
+            authToken = authToken,
+            ct0 = ct0,
+            saved = saved,
+            remember = remember,
+            now = java.time.Instant.now(),
+        )
+        choice.session.validate()
+        if (choice.save) {
             try {
-                cookies.save(session)
+                cookies.save(choice.session, choice.expiresAtMillis)
+                _ui.update { it.copy(hasSavedLogin = true, clearPaste = it.clearPaste + 1) }
             } catch (error: XCollectException) {
                 _ui.update { it.copy(status = error.message ?: it.status) }
             }
         }
-        return session
+        return choice.session
     }
 }

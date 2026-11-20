@@ -30,7 +30,7 @@ auth_token=你的值
 ct0=你的值
 ```
 
-也可以把浏览器扩展导出的 Netscape `cookies.txt`，或 `[{"name":"auth_token","value":"..."}]` 这种 JSON，交给 `--cookies`。文件名 `cookies.txt`、`*.cookies` 和 `accounts.db` 已在 gitignore 里。不要把 cookie、账号库或样例账号提交进仓库。
+也可以把浏览器请求头里的整段 `name=value; name=value`、Netscape `cookies.txt`，或 `[{"name":"auth_token","value":"..."}]` 这种 JSON，交给 `--cookies`。工具从里面取出 `auth_token` 和 `ct0`。文件名 `cookies.txt`、`*.cookies` 和 `accounts.db` 已在 gitignore 里。不要把 cookie、账号库或样例账号提交进仓库。
 
 也可以临时放在环境变量 `X_AUTH_TOKEN` 和 `X_CT0` 里。写进 shell 历史不太合适，文件更稳妥。不要把 token 放在命令行参数里，这个工具也不提供这种参数。
 
