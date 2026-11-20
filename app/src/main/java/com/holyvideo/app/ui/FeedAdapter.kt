@@ -16,7 +16,9 @@ import com.holyvideo.app.catalog.FrameFit
 import com.holyvideo.app.catalog.PlaybackFrame
 import com.holyvideo.app.catalog.PlaybackPlan
 import com.holyvideo.app.catalog.PlayerChrome
+import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.catalog.QualityTier
+import com.holyvideo.app.catalog.ScaleMode
 import com.holyvideo.app.catalog.SourceVariants
 import com.holyvideo.app.catalog.formatClock
 import com.holyvideo.app.data.ClipEntity
@@ -37,6 +39,7 @@ class FeedAdapter(
     private val onScrubbing: (Boolean) -> Unit,
     private val onOpenPlaylist: () -> Unit,
     private val onOpenQuality: () -> Unit,
+    private val onOpenSettings: () -> Unit,
     private val onToggleOrientation: () -> Unit,
     private val onVideoTap: () -> Boolean,
     private val onChromeNudged: () -> Unit,
@@ -47,6 +50,12 @@ class FeedAdapter(
         private set
     var muted: Boolean = false
     var qualityTier: QualityTier = QualityTier.HIGHEST
+    var playbackSpeed: Float = 1f
+    var loopPlayback: Boolean = true
+    var longPressBoost: Boolean = true
+    var scaleMode: ScaleMode = ScaleMode.AUTO
+    var releaseOnAudioFocusLoss: Boolean = true
+    var confirmMobileData: Boolean = false
     var screenLandscape: Boolean = false
     var chromeVisible: Boolean = true
     var topInset: Int = 0
@@ -93,13 +102,28 @@ class FeedAdapter(
         private var reportedW = 0
         private var reportedH = 0
         private var reportedRot = 0
+        private var boosting = false
         private val gesture = GestureDetector(
             binding.root.context,
             object : GestureDetector.SimpleOnGestureListener() {
                 override fun onSingleTapConfirmed(event: MotionEvent): Boolean {
-                    if (scrubArmed) return true
+                    if (scrubArmed || boosting) return true
                     if (onVideoTap()) toggle()
                     return true
+                }
+
+                override fun onLongPress(event: MotionEvent) {
+                    if (!longPressBoost || scrubArmed || boosting) return
+                    val state = binding.player.currentState
+                    if (state != GSYVideoView.CURRENT_STATE_PLAYING &&
+                        state != GSYVideoView.CURRENT_STATE_PLAYING_BUFFERING_START
+                    ) {
+                        return
+                    }
+                    boosting = true
+                    binding.root.parent?.requestDisallowInterceptTouchEvent(true)
+                    binding.player.previewSpeed(PlayerSettings.LONG_PRESS_SPEED)
+                    binding.speedBoost.visibility = View.VISIBLE
                 }
             },
         )
@@ -107,6 +131,9 @@ class FeedAdapter(
         init {
             binding.tapShield.setOnTouchListener { _, event ->
                 gesture.onTouchEvent(event)
+                if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    endBoost()
+                }
                 true
             }
             binding.orientationButton.setOnClickListener {
@@ -124,6 +151,10 @@ class FeedAdapter(
             binding.qualityButton.setOnClickListener {
                 onChromeNudged()
                 onOpenQuality()
+            }
+            binding.settingsButton.setOnClickListener {
+                onChromeNudged()
+                onOpenSettings()
             }
             binding.openButton.setOnClickListener {
                 onChromeNudged()
@@ -304,6 +335,7 @@ class FeedAdapter(
                 binding.muteButton,
                 binding.playlistButton,
                 binding.qualityButton,
+                binding.settingsButton,
                 binding.openButton,
             )
             buttons.forEachIndexed { index, view ->
@@ -346,14 +378,23 @@ class FeedAdapter(
                 scroller.isVerticalScrollBarEnabled = scrolls
                 scroller.isScrollbarFadingEnabled = false
             } else {
+                val parentH = binding.root.height.takeIf { it > 0 }
+                    ?: binding.root.resources.displayMetrics.heightPixels
+                val topClear = topInset + dp(8)
+                val bottomClear = bottomInset + dp(108)
+                val available = (parentH - topClear - bottomClear).coerceAtLeast(0)
+                val visible = buttons.count { it.visibility != View.GONE }
+                val content = dp(PlayerChrome.sideContentHeightDp(visible, landscape = false))
+                val scrolls = content > available && available > 0
                 scrollerLp.width = FrameLayout.LayoutParams.WRAP_CONTENT
-                scrollerLp.height = FrameLayout.LayoutParams.WRAP_CONTENT
+                scrollerLp.height = if (scrolls) available else FrameLayout.LayoutParams.WRAP_CONTENT
                 scrollerLp.gravity = Gravity.END or Gravity.CENTER_VERTICAL
-                scrollerLp.topMargin = 0
-                scrollerLp.bottomMargin = dp(108)
+                scrollerLp.topMargin = if (scrolls) topClear else 0
+                scrollerLp.bottomMargin = if (scrolls) bottomClear else dp(108)
                 scrollerLp.marginStart = 0
                 scrollerLp.marginEnd = endInset + dp(8)
-                scroller.isVerticalScrollBarEnabled = false
+                scroller.isVerticalScrollBarEnabled = scrolls
+                scroller.isScrollbarFadingEnabled = false
             }
             scroller.layoutParams = scrollerLp
             val bottomPad = if (landscape) bottomInset + seekClearance else bottomInset + dp(108)
@@ -380,6 +421,28 @@ class FeedAdapter(
 
         fun playbackPosition(): Long = lastPositionMs
 
+        fun boundClip(): ClipEntity? = clip
+
+        fun applyPlayerSettings() {
+            binding.player.applyPlayback(
+                speed = playbackSpeed,
+                loop = loopPlayback,
+                releaseOnFocusLoss = releaseOnAudioFocusLoss,
+                confirmMobile = confirmMobileData,
+                live = startedUrl != null,
+            )
+            if (boosting) binding.player.previewSpeed(PlayerSettings.LONG_PRESS_SPEED)
+            updatePresentation()
+        }
+
+        private fun endBoost() {
+            if (!boosting) return
+            boosting = false
+            binding.root.parent?.requestDisallowInterceptTouchEvent(false)
+            binding.player.previewSpeed(playbackSpeed)
+            binding.speedBoost.visibility = View.GONE
+        }
+
         fun idle() {
             if (scrubArmed || tracking) {
                 scrubArmed = false
@@ -389,6 +452,8 @@ class FeedAdapter(
             session++
             startedUrl = null
             wantsPause = false
+            boosting = false
+            binding.speedBoost.visibility = View.GONE
             binding.player.onFrameKnown = null
             binding.buffering.visibility = View.GONE
             binding.pauseIcon.visibility = View.GONE
@@ -469,10 +534,27 @@ class FeedAdapter(
                         binding.pauseIcon.visibility = View.VISIBLE
                     }
 
+                    GSYVideoView.CURRENT_STATE_AUTO_COMPLETE -> {
+                        binding.buffering.visibility = View.GONE
+                        binding.cover.visibility = View.VISIBLE
+                        binding.pauseIcon.visibility = View.VISIBLE
+                        wantsPause = true
+                        onUserPaused(true)
+                    }
+
                     GSYVideoView.CURRENT_STATE_ERROR -> onFailed(token)
                 }
             })
-            val started = binding.player.playUrl(url, MediaHeaders.forAttempt(attempt), item.caption, seekMs)
+            val started = binding.player.playUrl(
+                url = url,
+                headers = MediaHeaders.forAttempt(attempt),
+                title = item.caption,
+                seekMs = seekMs,
+                loop = loopPlayback,
+                speed = playbackSpeed,
+                releaseOnFocusLoss = releaseOnAudioFocusLoss,
+                confirmMobile = confirmMobileData,
+            )
             if (!started) onFailed(token)
         }
 
@@ -512,6 +594,9 @@ class FeedAdapter(
                     binding.pauseIcon.visibility = View.GONE
                     onUserPaused(false)
                 }
+                GSYVideoView.CURRENT_STATE_AUTO_COMPLETE,
+                GSYVideoView.CURRENT_STATE_NORMAL,
+                -> replay(0)
             }
         }
 
@@ -610,7 +695,7 @@ class FeedAdapter(
             } else {
                 metadataSize()
             }
-            return PlaybackFrame.fit(width, height, screenLandscape)
+            return PlaybackFrame.fit(width, height, screenLandscape, scaleMode)
         }
 
         private fun metadataSize(): Pair<Int, Int> {

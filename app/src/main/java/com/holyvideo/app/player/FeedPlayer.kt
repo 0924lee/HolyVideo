@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.AttributeSet
 import android.view.View
 import android.widget.ImageView
+import com.shuyu.gsyvideoplayer.GSYVideoManager
 import com.shuyu.gsyvideoplayer.R as GsyR
 import com.shuyu.gsyvideoplayer.utils.GSYVideoType
 import com.shuyu.gsyvideoplayer.video.StandardGSYVideoPlayer
@@ -20,6 +21,7 @@ class FeedPlayer @JvmOverloads constructor(
     attrs: AttributeSet? = null,
 ) : StandardGSYVideoPlayer(context, attrs) {
     var onFrameKnown: ((width: Int, height: Int, rotation: Int) -> Unit)? = null
+    private var confirmMobileData = false
 
     override fun getLayoutId(): Int = R.layout.view_feed_player
 
@@ -51,18 +53,59 @@ class FeedPlayer @JvmOverloads constructor(
         changeTextureViewShowType()
     }
 
-    fun playUrl(url: String, headers: Map<String, String>, title: String, seekMs: Long = 0L): Boolean {
+    fun playUrl(
+        url: String,
+        headers: Map<String, String>,
+        title: String,
+        seekMs: Long = 0L,
+        loop: Boolean = true,
+        speed: Float = 1f,
+        releaseOnFocusLoss: Boolean = true,
+        confirmMobile: Boolean = false,
+    ): Boolean {
         mSaveChangeViewTIme = 0
+        applyPlayback(speed, loop, releaseOnFocusLoss, confirmMobile, live = false)
         val ready = setUp(url, true, null, HashMap(headers), title)
         setSeekOnStart(seekMs.coerceAtLeast(0L))
-        setLooping(true)
-        setNeedShowWifiTip(false)
         if (ready) startPlayLogic()
         return ready
     }
 
+    fun applyPlayback(
+        speed: Float,
+        loop: Boolean,
+        releaseOnFocusLoss: Boolean,
+        confirmMobile: Boolean,
+        live: Boolean,
+    ) {
+        setSpeed(speed, true)
+        setLooping(loop)
+        setReleaseWhenLossAudio(releaseOnFocusLoss)
+        confirmMobileData = confirmMobile
+        setNeedShowWifiTip(confirmMobile)
+        if (!live) return
+        try {
+            setSpeedPlaying(speed, true)
+        } catch (_: Exception) {
+            // The player is between clips.
+        }
+        try {
+            GSYVideoManager.instance().player?.mediaPlayer?.setLooping(loop)
+        } catch (_: Exception) {
+            // Looping is stored and applied again on the next prepare.
+        }
+    }
+
+    fun previewSpeed(speed: Float) {
+        try {
+            GSYVideoManager.instance().setSpeedPlaying(speed, true)
+        } catch (_: Exception) {
+            // Nothing is playing.
+        }
+    }
+
     override fun showWifiDialog() {
-        startPlayLogic()
+        if (confirmMobileData) super.showWifiDialog() else startPlayLogic()
     }
 
     override fun onVideoSizeChanged() {

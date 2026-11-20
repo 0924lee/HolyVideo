@@ -9,6 +9,24 @@ enum class FrameFit {
     CONTAIN,
 }
 
+/**
+ * Auto keeps the historical rule. Contain and cover are explicit overrides.
+ */
+enum class ScaleMode {
+    AUTO,
+    CONTAIN,
+    COVER,
+    ;
+
+    fun encode(): String = name.lowercase()
+
+    companion object {
+        fun decode(raw: String?): ScaleMode {
+            return entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: AUTO
+        }
+    }
+}
+
 object PlaybackFrame {
     fun resolveSize(clipWidth: Int, clipHeight: Int, variantWidth: Int, variantHeight: Int): Pair<Int, Int> {
         if (variantWidth > 0 && variantHeight > 0) return variantWidth to variantHeight
@@ -29,7 +47,17 @@ object PlaybackFrame {
      * Landscape UI always contains the frame so neither 16:9 nor a vertical clip is cropped.
      * Missing dimensions use cover in portrait until the player reports a real size.
      */
-    fun fit(displayWidth: Int, displayHeight: Int, screenLandscape: Boolean): FrameFit {
+    fun fit(
+        displayWidth: Int,
+        displayHeight: Int,
+        screenLandscape: Boolean,
+        scale: ScaleMode = ScaleMode.AUTO,
+    ): FrameFit {
+        when (scale) {
+            ScaleMode.CONTAIN -> return FrameFit.CONTAIN
+            ScaleMode.COVER -> return FrameFit.COVER
+            ScaleMode.AUTO -> Unit
+        }
         if (screenLandscape) return FrameFit.CONTAIN
         if (displayWidth <= 0 || displayHeight <= 0) return FrameFit.COVER
         return if (isWidescreen(displayWidth, displayHeight)) FrameFit.CONTAIN else FrameFit.COVER
