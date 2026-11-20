@@ -2,9 +2,12 @@ package com.holyvideo.app.ui
 
 import android.content.Intent
 import android.os.Bundle
+import android.text.InputFilter
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -19,6 +22,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.holyvideo.app.catalog.CatalogNames
 import com.holyvideo.app.data.CatalogEntity
 import com.holyvideo.app.data.SettingsStore
 import com.holyvideo.app.databinding.ActivityLibraryBinding
@@ -29,12 +33,17 @@ class LibraryActivity : AppCompatActivity() {
     private lateinit var binding: ActivityLibraryBinding
     private val model: LibraryViewModel by viewModels()
     private var playAfterImport = false
-    private val rows = CatalogRows { catalog, delete ->
-        if (delete) confirmDelete(catalog) else model.play(catalog.id)
-    }
+    private val rows = CatalogRows(
+        onPlay = { model.play(it.id) },
+        onDelete = { confirmDelete(it) },
+        onRename = { promptRename(it) },
+    )
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (!uris.isNullOrEmpty()) model.import(uris, playAfterImport)
+    }
+    private val exportAll = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) model.exportAll(uri)
     }
     private val collectFromX = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val id = result.data?.getStringExtra(XCollectActivity.EXTRA_CATALOG_ID)
@@ -66,6 +75,13 @@ class LibraryActivity : AppCompatActivity() {
             launchPicker()
         }
         binding.playAll.setOnClickListener { model.play(SettingsStore.ALL) }
+        binding.exportAll.setOnClickListener {
+            if (model.ui.value.catalogs.isEmpty()) {
+                Toast.makeText(this, "还没有可导出的目录", Toast.LENGTH_SHORT).show()
+            } else {
+                exportAll.launch("HolyVideo目录.zip")
+            }
+        }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -75,6 +91,7 @@ class LibraryActivity : AppCompatActivity() {
                         binding.importFiles.isEnabled = !state.importing
                         binding.importJson.isEnabled = !state.importing
                         binding.collectFromX.isEnabled = !state.importing
+                        binding.exportAll.isEnabled = !state.importing && state.catalogs.isNotEmpty()
                         rows.submit(state.catalogs)
                         binding.empty.visibility = if (!state.loading && state.catalogs.isEmpty()) View.VISIBLE else View.GONE
                     }
@@ -105,21 +122,47 @@ class LibraryActivity : AppCompatActivity() {
 
     private fun confirmDelete(catalog: CatalogEntity) {
         val message = if (catalog.sourceKind == "bundled") {
-            "从这台手机移除「${catalog.name}」。下次打开不会自动加回来。想再看，用原来的 JSON 重新导入。其它已导入的目录还在。"
+            "从这台手机移除「${catalog.displayTitle()}」。下次打开不会自动加回来。想再看，用原来的 JSON 重新导入。其它已导入的目录还在。"
         } else {
             "只从这台手机的 HolyVideo 里删掉这份目录，不会删除原帖。"
         }
         MaterialAlertDialogBuilder(this)
-            .setTitle("移除「${catalog.name}」")
+            .setTitle("移除「${catalog.displayTitle()}」")
             .setMessage(message)
             .setNegativeButton("取消", null)
             .setPositiveButton("移除") { _, _ -> model.delete(catalog.id) }
             .show()
     }
+
+    private fun promptRename(catalog: CatalogEntity) {
+        val input = EditText(this).apply {
+            setText(catalog.displayTitle())
+            setSelection(text?.length ?: 0)
+            isSingleLine = true
+            filters = arrayOf(InputFilter.LengthFilter(CatalogNames.MAX))
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            hint = "显示名称"
+            setHintTextColor(getColor(com.holyvideo.app.R.color.muted))
+            setTextColor(getColor(com.holyvideo.app.R.color.paper))
+        }
+        val wrap = FrameLayout(this).apply {
+            val pad = (20 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, 0)
+            addView(input)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("改名")
+            .setView(wrap)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("保存") { _, _ -> model.rename(catalog.id, input.text?.toString().orEmpty()) }
+            .show()
+    }
 }
 
 private class CatalogRows(
-    private val onAction: (CatalogEntity, Boolean) -> Unit,
+    private val onPlay: (CatalogEntity) -> Unit,
+    private val onDelete: (CatalogEntity) -> Unit,
+    private val onRename: (CatalogEntity) -> Unit,
 ) : RecyclerView.Adapter<CatalogRows.Holder>() {
     private val items = mutableListOf<CatalogEntity>()
 
@@ -140,7 +183,7 @@ private class CatalogRows(
 
     inner class Holder(private val binding: ItemCatalogBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind(item: CatalogEntity) {
-            binding.name.text = item.name
+            binding.name.text = item.displayTitle()
             val kind = if (item.sourceKind == "bundled") "内置 · 可移除" else "导入"
             val missing = (item.clipCount - item.playableCount).coerceAtLeast(0)
             binding.detail.text = if (missing == 0) {
@@ -150,9 +193,10 @@ private class CatalogRows(
             }
             binding.fileName.text = item.fileName
             binding.deleteButton.visibility = View.VISIBLE
-            binding.playButton.setOnClickListener { onAction(item, false) }
-            binding.deleteButton.setOnClickListener { onAction(item, true) }
-            binding.root.setOnClickListener { onAction(item, false) }
+            binding.renameButton.setOnClickListener { onRename(item) }
+            binding.playButton.setOnClickListener { onPlay(item) }
+            binding.deleteButton.setOnClickListener { onDelete(item) }
+            binding.root.setOnClickListener { onPlay(item) }
         }
     }
 }

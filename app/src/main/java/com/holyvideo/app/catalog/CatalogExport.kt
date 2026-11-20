@@ -1,0 +1,173 @@
+package com.holyvideo.app.catalog
+
+import com.holyvideo.app.data.CatalogEntity
+import com.holyvideo.app.data.ClipEntity
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+data class ListedCatalog(
+    val catalog: CatalogEntity,
+    val clips: List<ClipEntity>,
+)
+
+object CatalogExport {
+    fun zip(listed: List<ListedCatalog>): ByteArray {
+        if (listed.isEmpty()) throw IllegalArgumentException("还没有可导出的目录。")
+        val used = mutableSetOf<String>()
+        val buffer = ByteArrayOutputStream()
+        ZipOutputStream(buffer).use { zip ->
+            for (item in listed) {
+                val title = item.catalog.displayTitle()
+                val name = entryName(title, item.catalog.fileName, used)
+                val json = document(title, postsOf(item.clips))
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(json.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+        }
+        return buffer.toByteArray()
+    }
+
+    fun document(title: String, posts: List<PostRecord>): String {
+        val root = buildJsonObject {
+            put(
+                "meta",
+                buildJsonObject {
+                    put("name", title)
+                    put("post_count", posts.size)
+                },
+            )
+            put("posts", postsJson(posts))
+        }
+        return root.toString() + "\n"
+    }
+
+    fun postsOf(clips: List<ClipEntity>): List<PostRecord> {
+        val groups = linkedMapOf<String, MutableList<ClipEntity>>()
+        clips.sortedWith(compareByDescending<ClipEntity> { it.createdAtEpochMs }.thenBy { it.sortIndex })
+            .forEach { clip -> groups.getOrPut(clip.postId) { mutableListOf() }.add(clip) }
+        return groups.map { (postId, rows) ->
+            val head = rows.first()
+            PostRecord(
+                account = head.account,
+                postId = postId,
+                postUrl = head.postUrl,
+                caption = head.caption,
+                createdAtShanghai = head.createdAtShanghai,
+                durationLabel = head.durationLabel,
+                possiblySensitive = head.possiblySensitive,
+                videos = rows.sortedBy { it.sortIndex }.map(::videoOf),
+            )
+        }
+    }
+
+    fun entryName(title: String, fileName: String, used: MutableSet<String>): String {
+        val fromTitle = title.replace(Regex("""[^\w.\-\u4e00-\u9fff]+"""), "_").trim('_').take(40)
+        val fromFile = fileName.substringBeforeLast('.').ifBlank { "catalog" }
+            .replace(Regex("""[^\w.\-\u4e00-\u9fff]+"""), "_").trim('_').take(40)
+        val base = fromTitle.ifBlank { fromFile }.ifBlank { "catalog" }
+        var name = "$base.json"
+        var suffix = 2
+        while (!used.add(name)) {
+            name = "$base-$suffix.json"
+            suffix++
+        }
+        return name
+    }
+
+    private fun videoOf(clip: ClipEntity): VideoAsset {
+        val stored = SourceVariants.decode(clip.variantsJson)
+        val variants = if (stored.isNotEmpty()) {
+            stored
+        } else if (clip.mp4Url.startsWith("http://") || clip.mp4Url.startsWith("https://")) {
+            listOf(
+                SourceVariant(
+                    url = clip.mp4Url,
+                    width = clip.width,
+                    height = clip.height,
+                    bitRate = clip.bitRate,
+                ),
+            )
+        } else {
+            emptyList()
+        }
+        return VideoAsset(
+            mediaKey = clip.mediaKey,
+            mediaType = clip.mediaType.ifBlank { "video" },
+            durationMs = clip.durationMs,
+            durationLabel = clip.durationLabel,
+            width = clip.width,
+            height = clip.height,
+            previewImageUrl = clip.previewImageUrl,
+            mp4Url = clip.mp4Url,
+            bitRate = clip.bitRate,
+            account = clip.account,
+            postUrl = clip.postUrl,
+            caption = clip.caption,
+            createdAtShanghai = clip.createdAtShanghai,
+            possiblySensitive = clip.possiblySensitive,
+            variants = variants,
+        )
+    }
+
+    private fun postsJson(posts: List<PostRecord>): JsonArray = buildJsonArray {
+        posts.forEach { post ->
+            add(
+                buildJsonObject {
+                    put("account", post.account)
+                    put("id", post.postId)
+                    put("url", post.postUrl)
+                    put("caption", post.caption)
+                    put("created_at_shanghai", post.createdAtShanghai)
+                    if (post.possiblySensitive) put("possibly_sensitive", true)
+                    put(
+                        "videos",
+                        buildJsonArray {
+                            post.videos.forEach { video -> add(videoJson(video)) }
+                        },
+                    )
+                },
+            )
+        }
+    }
+
+    private fun videoJson(video: VideoAsset): JsonObject = buildJsonObject {
+        if (video.mediaKey.isNotBlank()) put("media_key", video.mediaKey)
+        put("media_type", video.mediaType.ifBlank { "video" })
+        put("duration_ms", video.durationMs)
+        if (video.durationLabel.isNotBlank()) put("duration", video.durationLabel)
+        put("width", video.width)
+        put("height", video.height)
+        if (video.previewImageUrl.startsWith("http://") || video.previewImageUrl.startsWith("https://")) {
+            put("preview_image_url", video.previewImageUrl)
+        }
+        if (video.mp4Url.startsWith("http://") || video.mp4Url.startsWith("https://")) {
+            put("best_mp4_url", video.mp4Url)
+        }
+        put("best_mp4_bit_rate", video.bitRate)
+        put(
+            "variants",
+            buildJsonArray {
+                video.variants.forEach { variant ->
+                    if (!variant.url.startsWith("http://") && !variant.url.startsWith("https://")) return@forEach
+                    add(
+                        buildJsonObject {
+                            put("url", variant.url)
+                            put("width", variant.width)
+                            put("height", variant.height)
+                            put("bitRate", variant.bitRate)
+                            if (variant.contentType.isNotBlank()) put("contentType", variant.contentType)
+                            if (variant.label.isNotBlank()) put("label", variant.label)
+                        },
+                    )
+                }
+            },
+        )
+    }
+}

@@ -39,13 +39,27 @@
         android:textColor="@color/muted"
         android:textSize="13sp" />
 
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/playAll"
-        style="@style/Widget.Material3.Button.TextButton"
-        android:layout_width="wrap_content"
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginStart="12dp"
-        android:text="播放全部" />
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="12dp">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/playAll"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="播放全部" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/exportAll"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="导出全部" />
+    </LinearLayout>
 
     <FrameLayout
         android:layout_width="match_parent"
