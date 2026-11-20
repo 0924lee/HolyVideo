@@ -12,6 +12,8 @@ object YoutubeSession : PoTokenProvider {
     private var cookie: String = ""
     private var visitorData: String? = null
     private var streamingPot: String? = null
+    private var webClientVersion: String? = null
+    private var signatureTimestamp: String? = null
     private val playerPots = HashMap<String, String>()
 
     override fun getWebClientPoToken(videoId: String): PoTokenResult? {
@@ -49,13 +51,30 @@ object YoutubeSession : PoTokenProvider {
             if (cleaned.isNotBlank()) cookie = cleaned
             visitorData = null
             streamingPot = null
+            webClientVersion = null
+            signatureTimestamp = null
             playerPots.clear()
+        }
+    }
+
+    fun noteWatchPage(clientVersion: String?, signatureTimestamp: String?) {
+        synchronized(lock) {
+            webClientVersion = clientVersion?.takeIf { it.isNotBlank() }
+            this.signatureTimestamp = signatureTimestamp?.takeIf { stamp ->
+                stamp.isNotBlank() && stamp.all { it.isDigit() }
+            }
         }
     }
 
     fun cookie(): String = synchronized(lock) { cookie }
 
     fun visitorData(): String? = synchronized(lock) { visitorData }
+
+    fun streamingPot(): String? = synchronized(lock) { streamingPot }
+
+    fun webClientVersion(): String? = synchronized(lock) { webClientVersion }
+
+    fun signatureTimestamp(): String? = synchronized(lock) { signatureTimestamp }
 
     fun playerPot(videoId: String): String? = synchronized(lock) {
         if (videoId.isBlank()) null else playerPots[videoId]
@@ -72,6 +91,8 @@ object YoutubeSession : PoTokenProvider {
             cookie = ""
             visitorData = null
             streamingPot = null
+            webClientVersion = null
+            signatureTimestamp = null
             playerPots.clear()
         }
     }

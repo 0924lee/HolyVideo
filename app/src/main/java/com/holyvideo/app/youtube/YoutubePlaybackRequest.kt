@@ -20,6 +20,8 @@ object YoutubePlaybackRequest {
         val authorization: String?,
         val userAgent: String,
         val visitorData: String?,
+        val clientName: String,
+        val clientVersion: String,
     )
 
     enum class ReloadRecovery { Keep, UseOriginalOnce }
@@ -42,6 +44,7 @@ object YoutubePlaybackRequest {
         playerPoToken: String?,
         webClientVersion: String,
         nowEpochSeconds: Long,
+        signatureTimestamp: String? = null,
     ): Call? {
         if (!method.equals("POST", true)) return null
         if (!url.contains("/youtubei/v1/player")) return null
@@ -56,11 +59,15 @@ object YoutubePlaybackRequest {
         val gl = stringField(body, "gl") ?: "US"
         val version = webClientVersion.ifBlank { "2.20260805.01.00" }
         val cpn = stringField(body, "cpn")
+        val sts = signatureTimestamp?.takeIf { it.isNotEmpty() && it.all { char -> char.isDigit() } }
         val encoded = buildString {
-            append("""{"context":{"client":{"hl":${jsonString(hl)},"gl":${jsonString(gl)},"clientName":"WEB","clientVersion":${jsonString(version)},"clientScreen":"WATCH","platform":"DESKTOP","originalUrl":${jsonString("https://www.youtube.com/watch?v=$videoId")}""")
+            append("""{"context":{"client":{"hl":${jsonString(hl)},"gl":${jsonString(gl)},"clientName":"WEB","clientVersion":${jsonString(version)},"clientScreen":"WATCH","platform":"DESKTOP","clientFormFactor":"UNKNOWN_FORM_FACTOR","osName":"Windows","osVersion":"10.0","browserName":"Chrome","browserVersion":"131.0.0.0","userAgent":${jsonString("$WEB_USER_AGENT,gzip(gfe)")},"originalUrl":${jsonString("https://www.youtube.com/watch?v=$videoId")},"utcOffsetMinutes":0""")
             if (visitor.isNotBlank()) append(""","visitorData":${jsonString(visitor)}""")
-            append("}},\"videoId\":${jsonString(videoId)}")
+            append("""},"request":{"useSsl":true},"user":{"lockedSafetyMode":false}},"videoId":${jsonString(videoId)}""")
             if (!cpn.isNullOrBlank()) append(""","cpn":${jsonString(cpn)}""")
+            if (sts != null) {
+                append(""","playbackContext":{"contentPlaybackContext":{"signatureTimestamp":$sts}}""")
+            }
             append(""","contentCheckOk":true,"racyCheckOk":true""")
             if (!playerPoToken.isNullOrBlank()) {
                 append(""","serviceIntegrityDimensions":{"poToken":${jsonString(playerPoToken)}}""")
@@ -75,6 +82,8 @@ object YoutubePlaybackRequest {
             authorization = sapisidHash(sessionCookie, WEB_ORIGIN, nowEpochSeconds),
             userAgent = WEB_USER_AGENT,
             visitorData = visitor.takeIf { it.isNotBlank() },
+            clientName = "1",
+            clientVersion = version,
         )
     }
 
@@ -86,6 +95,13 @@ object YoutubePlaybackRequest {
         if (sapisid.isBlank()) return null
         val digest = sha1Hex("$nowEpochSeconds $sapisid $origin")
         return "SAPISIDHASH ${nowEpochSeconds}_$digest"
+    }
+
+    fun withStreamingToken(url: String, streamingToken: String?): String {
+        if (streamingToken.isNullOrBlank() || !url.contains("googlevideo.com", ignoreCase = true)) return url
+        if (url.contains("pot=")) return url
+        val joiner = if (url.contains("?")) "&" else "?"
+        return url + joiner + "pot=" + java.net.URLEncoder.encode(streamingToken, Charsets.UTF_8.name())
     }
 
     fun videoId(body: String?): String? {

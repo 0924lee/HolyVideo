@@ -14,7 +14,7 @@ class YoutubeChallengeTest {
     fun botCheckOffersVerificationAndHardWallsDoNot() {
         assertTrue(YoutubeChallenge.needsUserVerification(SignInConfirmNotBotException("LOGIN_REQUIRED")))
         assertTrue(YoutubeChallenge.needsUserVerification(ReCaptchaException("bot")))
-        assertTrue(YoutubeChallenge.needsUserVerification(Exception("missing poToken")))
+        assertFalse(YoutubeChallenge.needsUserVerification(Exception("missing poToken")))
         assertFalse(YoutubeChallenge.needsUserVerification(AgeRestrictedContentException("年龄")))
         assertFalse(YoutubeChallenge.needsUserVerification(GeographicRestrictionException("地区")))
         assertFalse(YoutubeChallenge.needsUserVerification(PaidContentException("付费")))

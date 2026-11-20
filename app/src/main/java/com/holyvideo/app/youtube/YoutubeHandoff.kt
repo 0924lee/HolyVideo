@@ -39,8 +39,34 @@ object YoutubeHandoff {
         return html.replaceRange(index, index + close.length, "\n$jsInterface.downloadAndRunBotguard()$close")
     }
 
-    const val VISITOR_JS =
-        "(function(){try{if(window.ytcfg&&ytcfg.get){return ytcfg.get('VISITOR_DATA')||'';}return '';}catch(e){return '';}})()"
+    const val PAGE_JS =
+        "(function(){try{var g=(window.ytcfg&&ytcfg.get)?function(k){return ytcfg.get(k);}:function(){return '';};return JSON.stringify({visitor:g('VISITOR_DATA')||'',version:g('INNERTUBE_CLIENT_VERSION')||'',sts:g('STS')||''});}catch(e){return '';}})()"
+
+    data class PageContext(val visitor: String, val clientVersion: String, val signatureTimestamp: String)
+
+    fun pageContext(raw: String?): PageContext {
+        var text = raw?.trim().orEmpty()
+        if (text.equals("null", ignoreCase = true)) return PageContext("", "", "")
+        if (text.length >= 2 && text.startsWith("\"") && text.endsWith("\"")) {
+            text = text.substring(1, text.length - 1)
+                .replace("\\\"", "\"")
+                .replace("\\\\", "\\")
+                .replace("\\/", "/")
+                .replace("\\u003d", "=")
+        }
+        if (!text.startsWith("{")) return PageContext(visitorFromPage(text), "", "")
+        return PageContext(
+            visitorFromPage(jsonField(text, "visitor")),
+            jsonField(text, "version").takeIf { it.contains('.') }.orEmpty(),
+            jsonField(text, "sts").takeIf { value -> value.isNotEmpty() && value.all { it.isDigit() } }.orEmpty(),
+        )
+    }
+
+    private fun jsonField(json: String, name: String): String {
+        val quoted = Regex(""""${Regex.escape(name)}"\s*:\s*"([^"\\]*)"""").find(json)
+        if (quoted != null) return quoted.groupValues[1]
+        return Regex(""""${Regex.escape(name)}"\s*:\s*(\d+)""").find(json)?.groupValues?.getOrNull(1).orEmpty()
+    }
 
     fun watchToOpen(currentUrl: String?, targetVideoId: String): String? {
         if (targetVideoId.isBlank()) return null

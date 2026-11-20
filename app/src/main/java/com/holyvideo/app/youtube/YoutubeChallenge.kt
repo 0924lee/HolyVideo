@@ -7,8 +7,9 @@ package com.holyvideo.app.youtube
 object YoutubeChallenge {
     const val CANCELLED = "已取消。目录没有改。"
     const val NOT_COMPLETED = "验证没有完成，没有继续。原来的目录还在。"
-    const val STILL_BLOCKED = "验证之后 YouTube 仍然要求确认。没有反复重试，也没有绕过年龄、地区、付费或 DRM。可以再点「开始」完成一次确认。"
+    const val STILL_BLOCKED = "网页令牌已经交给读取，但 YouTube 的播放请求仍要求确认不是机器人。没有反复重试，也没有绕过年龄、地区、付费或 DRM。可以再点「开始」再试一次。没有改目录。"
     const val PAGE_RELOAD = "YouTube 要求重新打开这个页面。可以再点「开始」完成一次确认。没有反复重试，也没有绕过年龄、地区、付费或 DRM。"
+    const val PLAYER_REFUSED = "YouTube 的播放请求没有返回可读取的内容。没有改目录。可以再点「开始」再试一次。"
 
     private val xCookieNames = setOf("auth_token", "ct0")
     private val loginCookieNames = setOf(
@@ -31,12 +32,28 @@ object YoutubeChallenge {
         val name = generateSequence(error) { it.cause }.joinToString(" ") { it.javaClass.simpleName }
         val text = generateSequence(error) { it.cause }.mapNotNull { it.message }.joinToString(" ")
         if (isHardWall(name, text)) return false
-        return name.contains("SignIn") ||
-            name.contains("Bot") ||
-            name.contains("ReCaptcha") ||
-            text.contains("poToken", ignoreCase = true) ||
-            text.contains("LOGIN_REQUIRED") ||
-            text.contains("不是机器人")
+        return isBotConfirmation(name, text)
+    }
+
+    /**
+     * Only the official "confirm you are not a bot" answer offers the confirmation page.
+     * A mention of a token, or some other LOGIN_REQUIRED reason, is a different failure.
+     */
+    fun isBotConfirmation(name: String, text: String): Boolean {
+        if (name.contains("ReCaptcha")) return true
+        if (name.contains("SignIn") && name.contains("Bot")) return true
+        if (text.contains("不是机器人")) return true
+        val botReason = text.contains("a bot", ignoreCase = true) ||
+            text.contains("not a bot", ignoreCase = true)
+        return botReason && (text.contains("LOGIN_REQUIRED", ignoreCase = true) || name.contains("SignIn"))
+    }
+
+    fun isOtherPlayerRefusal(text: String?): Boolean {
+        if (text.isNullOrBlank() || isPageReload(text)) return false
+        if (isBotConfirmation("", text)) return false
+        return text.contains("UNPLAYABLE", ignoreCase = true) ||
+            text.contains("LOGIN_REQUIRED", ignoreCase = true) ||
+            text.contains("Got error", ignoreCase = true)
     }
 
     fun allowAnotherVerification(offers: Int): Boolean = offers < 1

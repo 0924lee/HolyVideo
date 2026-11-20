@@ -22,8 +22,9 @@ class YoutubePlaybackRequestTest {
             cookie = "VISITOR_INFO1_LIVE=abc; LOGIN_INFO=1; SAPISID=abc; auth_token=secret; ct0=secret",
             visitorData = "visitor-from-webview",
             playerPoToken = "pot-from-webview",
-            webClientVersion = "2.20260805.01.00",
+            webClientVersion = "2.20261119.01.00",
             nowEpochSeconds = 1_700_000_000L,
+            signatureTimestamp = "20774",
         )
         assertNotNull(call)
         val ready = call!!
@@ -35,6 +36,15 @@ class YoutubePlaybackRequestTest {
         assertFalse(ready.cookie.contains("auth_token"))
         assertFalse(ready.cookie.contains("ct0"))
         assertTrue(ready.userAgent.contains("Chrome/131"))
+        assertTrue(ready.body.contains("browserName\":\"Chrome"))
+        assertTrue(ready.body.contains("UNKNOWN_FORM_FACTOR"))
+        assertTrue(ready.body.contains("\"signatureTimestamp\":20774"))
+        assertEquals("1", ready.clientName)
+        assertEquals("2.20261119.01.00", ready.clientVersion)
+        assertEquals(
+            "https://rr.googlevideo.com/videoplayback?id=1&pot=stream-token",
+            YoutubePlaybackRequest.withStreamingToken("https://rr.googlevideo.com/videoplayback?id=1", "stream-token"),
+        )
         val digest = sha1Hex("1700000000 abc https://www.youtube.com")
         assertEquals("SAPISIDHASH 1700000000_$digest", ready.authorization)
         assertNotEquals(
@@ -88,6 +98,33 @@ class YoutubePlaybackRequestTest {
         assertTrue(challenge.contains("网页令牌"))
         assertFalse(YoutubeHandoff.canExtract("LOGIN_INFO=1", "visitor", "jNQXAC9IVRw", null))
         assertTrue(YoutubeHandoff.canExtract("LOGIN_INFO=1", "visitor", "jNQXAC9IVRw", "pot"))
+        val page = YoutubeHandoff.pageContext(
+            """"{\"visitor\":\"visitor-from-page\",\"version\":\"2.20261119.01.00\",\"sts\":20774}"""",
+        )
+        assertEquals("visitor-from-page", page.visitor)
+        assertEquals("2.20261119.01.00", page.clientVersion)
+        assertEquals("20774", page.signatureTimestamp)
+        val bot = """Got error LOGIN_REQUIRED: "Sign in to confirm you're not a bot""""
+        val other = """Got error UNPLAYABLE: "Video unavailable""""
+        assertTrue(YoutubeChallenge.isBotConfirmation("ContentNotAvailableException", bot))
+        assertFalse(YoutubeChallenge.needsUserVerification(Exception("missing poToken")))
+        assertFalse(YoutubeChallenge.isBotConfirmation("ContentNotAvailableException", other))
+        val mintedThenRefused = YoutubeVerifyFlow.statusAfterAttempt(
+            afterConfirmation = true,
+            error = YoutubeException(YoutubeChallenge.PLAYER_REFUSED),
+            sessionAttached = true,
+        )
+        assertEquals(YoutubeChallenge.PLAYER_REFUSED, mintedThenRefused)
+        assertNotEquals(YoutubeChallenge.STILL_BLOCKED, mintedThenRefused)
+        assertFalse(mintedThenRefused.contains("UNPLAYABLE"))
+        val mintedThenBot = YoutubeVerifyFlow.statusAfterAttempt(
+            afterConfirmation = true,
+            error = YoutubeException("需要验证", needsVerification = true),
+            sessionAttached = true,
+        )
+        assertNotEquals("已取消。", mintedThenBot)
+        assertTrue(mintedThenBot.contains("播放请求"))
+        assertFalse(mintedThenBot.contains("已取消"))
     }
 
     @Test

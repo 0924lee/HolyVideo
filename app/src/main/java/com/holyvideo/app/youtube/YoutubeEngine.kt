@@ -310,9 +310,11 @@ object YoutubeEngine {
         } else {
             info.audioStreams.orEmpty()
         }
-        return streams.firstOrNull { it.itagItem?.id == itag || (it as? VideoStream)?.itag == itag || (it as? AudioStream)?.itag == itag }
+        val url = streams.firstOrNull { it.itagItem?.id == itag || (it as? VideoStream)?.itag == itag || (it as? AudioStream)?.itag == itag }
             ?.takeIf { it.isUrl }
             ?.url
+            ?: return null
+        return YoutubePlaybackRequest.withStreamingToken(url, YoutubeSession.streamingPot())
     }
 
     private fun document(title: String, sourceUrl: String, uploader: String, items: List<Item>): String {
@@ -353,6 +355,7 @@ object YoutubeEngine {
                 needsVerification = true,
                 needsPageReload = true,
             )
+            YoutubeChallenge.isOtherPlayerRefusal(text) -> YoutubeException(YoutubeChallenge.PLAYER_REFUSED)
             YoutubeChallenge.needsUserVerification(error) -> YoutubeException(
                 "YouTube 要求确认不是机器人。可以在应用里打开它的页面，由你自己完成。取消不会改目录。",
                 needsVerification = true,
@@ -394,8 +397,9 @@ private class YoutubeDownloader : Downloader() {
                 cookie = YoutubeSession.cookie(),
                 visitorData = YoutubeSession.visitorData(),
                 playerPoToken = videoId?.let { YoutubeSession.playerPot(it) },
-                webClientVersion = webClientVersion(),
+                webClientVersion = YoutubeSession.webClientVersion().orEmpty().ifBlank { webClientVersion() },
                 nowEpochSeconds = System.currentTimeMillis() / 1000L,
+                signatureTimestamp = YoutubeSession.signatureTimestamp(),
             )
         } else {
             null
@@ -407,6 +411,8 @@ private class YoutubeDownloader : Downloader() {
                 "Content-Type" to "application/json",
             )
             rewritten.visitorData?.takeIf { it.isNotBlank() }?.let { headers["X-Goog-Visitor-Id"] = it }
+            headers["X-YouTube-Client-Name"] = rewritten.clientName
+            headers["X-YouTube-Client-Version"] = rewritten.clientVersion
             val web = post(
                 url = rewritten.url,
                 method = "POST",

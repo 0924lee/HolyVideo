@@ -18,7 +18,6 @@ import androidx.core.view.updatePadding
 import com.holyvideo.app.databinding.ActivityYoutubeVerifyBinding
 import com.holyvideo.app.youtube.YoutubeChallenge
 import com.holyvideo.app.youtube.YoutubeHandoff
-import com.holyvideo.app.youtube.YoutubeHeaders
 import com.holyvideo.app.youtube.YoutubeLinks
 import com.holyvideo.app.youtube.YoutubeSession
 import com.holyvideo.app.youtube.YoutubeSessionStore
@@ -60,7 +59,7 @@ class YoutubeVerifyActivity : AppCompatActivity() {
         CookieManager.getInstance().setAcceptThirdPartyCookies(binding.page, true)
         binding.page.settings.javaScriptEnabled = true
         binding.page.settings.domStorageEnabled = true
-        binding.page.settings.userAgentString = YoutubeHeaders.USER_AGENT
+        binding.page.settings.userAgentString = com.holyvideo.app.youtube.YoutubePlaybackRequest.WEB_USER_AGENT
         binding.page.webViewClient = object : WebViewClient() {
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (!request.isForMainFrame || finished) return
@@ -112,9 +111,10 @@ class YoutubeVerifyActivity : AppCompatActivity() {
     private fun captureAndMint(videoId: String, attempt: Int = 0) {
         if (finished) return
         binding.status.text = "正在把这次登录交给读取。"
-        binding.page.evaluateJavascript(YoutubeHandoff.VISITOR_JS) { raw ->
+        binding.page.evaluateJavascript(YoutubeHandoff.PAGE_JS) { raw ->
             if (finished) return@evaluateJavascript
-            val visitor = YoutubeHandoff.visitorFromPage(raw)
+            val page = YoutubeHandoff.pageContext(raw)
+            val visitor = page.visitor
             if (visitor.isBlank() && attempt < 1) {
                 binding.page.postDelayed({ captureAndMint(videoId, attempt + 1) }, 800L)
                 return@evaluateJavascript
@@ -125,6 +125,7 @@ class YoutubeVerifyActivity : AppCompatActivity() {
                 runCatching { manager.getCookie(url) }.getOrNull()
             }
             YoutubeSession.beginConfirmedSession(cookies)
+            YoutubeSession.noteWatchPage(page.clientVersion, page.signatureTimestamp)
             runCatching { YoutubeSessionStore(applicationContext).save(YoutubeSession.cookie()) }
             tokenPage?.close()
             tokenPage = null
