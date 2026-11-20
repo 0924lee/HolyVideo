@@ -9,6 +9,7 @@ import com.holyvideo.app.xcollect.AndroidXTransport
 import com.holyvideo.app.xcollect.XCollectException
 import com.holyvideo.app.xcollect.XCollectRequest
 import com.holyvideo.app.xcollect.XCollector
+import com.holyvideo.app.xcollect.XCollectCopy
 import com.holyvideo.app.xcollect.XCookiePaste
 import com.holyvideo.app.xcollect.XCookieStore
 import kotlinx.coroutines.CancellationException
@@ -51,7 +52,7 @@ class XCollectViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun savedHint(): String? = try {
-        if (cookies.hasSaved()) "已加密保存登录状态。输入框留空就会用它，失效前不用再贴。" else null
+        if (cookies.hasSaved()) XCollectCopy.saved else null
     } catch (error: XCollectException) {
         error.message
     }

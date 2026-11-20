@@ -16,6 +16,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.holyvideo.app.databinding.ActivityXCollectBinding
+import com.holyvideo.app.xcollect.XCollectCopy
 import kotlinx.coroutines.launch
 
 class XCollectActivity : AppCompatActivity() {
@@ -43,6 +44,20 @@ class XCollectActivity : AppCompatActivity() {
             view.updatePadding(top = bars.top, bottom = bars.bottom)
             insets
         }
+        binding.introText.text = XCollectCopy.intro
+        binding.cookieHelp.text = XCollectCopy.cookieHelp
+        binding.cookiePaste.hint = XCollectCopy.cookieHint
+        binding.authTokenInput.hint = XCollectCopy.tokenHint
+        binding.ct0Input.hint = XCollectCopy.ct0Hint
+        binding.rememberCookies.text = XCollectCopy.remember
+        binding.rememberDetail.text = XCollectCopy.rememberDetail
+        binding.skipReplies.text = XCollectCopy.skipReplies
+        binding.includeRetweets.text = XCollectCopy.includeRetweets
+        binding.includeDetail.text = XCollectCopy.includeDetail
+        binding.limitLabel.text = XCollectCopy.limitLabel
+        binding.limitHelp.text = XCollectCopy.limitHelp
+        binding.limitInput.hint = XCollectCopy.limitHint
+        binding.notesText.text = XCollectCopy.notes
         binding.cookiePaste.transformationMethod = PasswordTransformationMethod.getInstance()
         binding.backButton.setOnClickListener { finish() }
         model.savedHint()?.let { hint ->
@@ -79,7 +94,7 @@ class XCollectActivity : AppCompatActivity() {
                     if (state.hasSavedLogin) {
                         binding.savedHint.visibility = View.VISIBLE
                         if (binding.savedHint.text.isNullOrBlank()) {
-                            binding.savedHint.text = "已加密保存登录状态。输入框留空就会用它，失效前不用再贴。"
+                            binding.savedHint.text = XCollectCopy.saved
                         }
                     }
                     if (state.clearPaste != seenClear) {

@@ -11,7 +11,8 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="8dp"
-        android:paddingTop="8dp">
+        android:paddingTop="8dp"
+        android:paddingBottom="4dp">
 
         <ImageButton
             android:id="@+id/backButton"
@@ -34,33 +35,44 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:fillViewport="true">
+        android:clipToPadding="false"
+        android:fillViewport="true"
+        android:overScrollMode="ifContentScrolls"
+        android:scrollbars="vertical">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
             android:paddingHorizontal="20dp"
-            android:paddingBottom="24dp">
+            android:paddingTop="8dp"
+            android:paddingBottom="32dp">
 
             <TextView
+                android:id="@+id/introText"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:paddingBottom="12dp"
-                android:text="贴上你自己的整段 cookie，读取一个公开账号的原视频，写成目录。不下载视频。应用不会读取浏览器，也不会把 cookie 写进目录。登录没失效之前不用再贴。"
+                android:breakStrategy="simple"
+                android:hyphenationFrequency="none"
+                android:lineSpacingExtra="4dp"
                 android:textColor="@color/muted"
-                android:textSize="13sp" />
+                android:textSize="15sp" />
 
             <EditText
                 android:id="@+id/handleInput"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="18dp"
                 android:hint="用户名"
                 android:importantForAutofill="no"
                 android:inputType="text"
                 android:maxLines="1"
+                android:minHeight="48dp"
+                android:paddingTop="12dp"
+                android:paddingBottom="12dp"
                 android:textColor="@color/paper"
-                android:textColorHint="@color/muted" />
+                android:textColorHint="@color/muted"
+                android:textSize="16sp" />
 
             <EditText
                 android:id="@+id/userIdInput"
@@ -70,32 +82,55 @@
                 android:importantForAutofill="no"
                 android:inputType="number"
                 android:maxLines="1"
+                android:minHeight="48dp"
+                android:paddingTop="12dp"
+                android:paddingBottom="12dp"
                 android:textColor="@color/paper"
-                android:textColorHint="@color/muted" />
+                android:textColorHint="@color/muted"
+                android:textSize="16sp" />
+
+            <TextView
+                android:id="@+id/cookieHelp"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:breakStrategy="simple"
+                android:hyphenationFrequency="none"
+                android:lineSpacingExtra="3dp"
+                android:textColor="@color/paper"
+                android:textSize="15sp" />
 
             <EditText
                 android:id="@+id/cookiePaste"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="4dp"
                 android:gravity="top"
-                android:hint="贴上整段 cookie（请求头、cookies.txt 或 JSON）"
+                android:hint="贴在这里"
                 android:importantForAutofill="no"
                 android:inputType="textMultiLine|textNoSuggestions"
-                android:minLines="3"
+                android:minLines="4"
+                android:paddingTop="12dp"
+                android:paddingBottom="12dp"
                 android:textColor="@color/paper"
-                android:textColorHint="@color/muted" />
+                android:textColorHint="@color/muted"
+                android:textSize="16sp" />
 
             <EditText
                 android:id="@+id/authTokenInput"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
                 android:hint="或只填 auth_token"
                 android:importantForAutofill="no"
                 android:inputType="textPassword"
                 android:maxLines="1"
+                android:minHeight="48dp"
+                android:paddingTop="12dp"
+                android:paddingBottom="12dp"
                 android:textColor="@color/paper"
-                android:textColorHint="@color/muted" />
+                android:textColorHint="@color/muted"
+                android:textSize="16sp" />
 
             <EditText
                 android:id="@+id/ct0Input"
@@ -105,78 +140,145 @@
                 android:importantForAutofill="no"
                 android:inputType="textPassword"
                 android:maxLines="1"
+                android:minHeight="48dp"
+                android:paddingTop="12dp"
+                android:paddingBottom="12dp"
                 android:textColor="@color/paper"
-                android:textColorHint="@color/muted" />
+                android:textColorHint="@color/muted"
+                android:textSize="16sp" />
 
             <TextView
                 android:id="@+id/savedHint"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:paddingTop="8dp"
+                android:layout_marginTop="12dp"
+                android:breakStrategy="simple"
+                android:hyphenationFrequency="none"
+                android:lineSpacingExtra="3dp"
                 android:textColor="@color/muted"
-                android:textSize="13sp"
+                android:textSize="14sp"
                 android:visibility="gone" />
 
             <CheckBox
                 android:id="@+id/rememberCookies"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
                 android:checked="true"
-                android:text="记住登录状态。失效前不用再贴（加密存在这台手机）"
-                android:textColor="@color/paper" />
+                android:minHeight="48dp"
+                android:paddingTop="8dp"
+                android:paddingBottom="4dp"
+                android:textColor="@color/paper"
+                android:textSize="16sp" />
+
+            <TextView
+                android:id="@+id/rememberDetail"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="40dp"
+                android:layout_marginBottom="4dp"
+                android:breakStrategy="simple"
+                android:hyphenationFrequency="none"
+                android:lineSpacingExtra="2dp"
+                android:textColor="@color/muted"
+                android:textSize="14sp" />
 
             <CheckBox
                 android:id="@+id/skipReplies"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="跳过回复"
-                android:textColor="@color/paper" />
+                android:minHeight="48dp"
+                android:textColor="@color/paper"
+                android:textSize="16sp" />
 
             <CheckBox
                 android:id="@+id/includeRetweets"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="包含转帖（默认不要）"
-                android:textColor="@color/paper" />
+                android:minHeight="48dp"
+                android:paddingBottom="2dp"
+                android:textColor="@color/paper"
+                android:textSize="16sp" />
+
+            <TextView
+                android:id="@+id/includeDetail"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="40dp"
+                android:breakStrategy="simple"
+                android:hyphenationFrequency="none"
+                android:textColor="@color/muted"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/limitLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:textColor="@color/paper"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/limitHelp"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:breakStrategy="simple"
+                android:hyphenationFrequency="none"
+                android:textColor="@color/muted"
+                android:textSize="14sp" />
 
             <EditText
                 android:id="@+id/limitInput"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:hint="最多读取多少条带视频的帖，留空表示直到接口停"
+                android:hint="条数"
                 android:importantForAutofill="no"
                 android:inputType="number"
                 android:maxLines="1"
+                android:minHeight="48dp"
+                android:paddingTop="12dp"
+                android:paddingBottom="12dp"
                 android:textColor="@color/paper"
-                android:textColorHint="@color/muted" />
+                android:textColorHint="@color/muted"
+                android:textSize="16sp" />
 
             <TextView
+                android:id="@+id/notesText"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:paddingTop="8dp"
-                android:text="需要登录。受保护账号不采集。X 会限流，媒体时间线也会分页，用户推文接口大约到 3200 条就停。直链会过期或 403，可以再生成一次。原帖链接可以长期打开。"
+                android:layout_marginTop="12dp"
+                android:breakStrategy="simple"
+                android:hyphenationFrequency="none"
+                android:lineSpacingExtra="4dp"
                 android:textColor="@color/muted"
-                android:textSize="13sp" />
+                android:textSize="14sp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/startButton"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:text="开始生成" />
+                android:layout_marginTop="16dp"
+                android:minHeight="52dp"
+                android:text="开始生成"
+                android:textSize="16sp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/forgetButton"
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="忘记已保存的登录状态" />
+                android:layout_marginTop="4dp"
+                android:minHeight="48dp"
+                android:text="忘记已保存的登录状态"
+                android:textSize="15sp" />
 
             <ProgressBar
                 android:id="@+id/progress"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="center_horizontal"
+                android:layout_marginTop="8dp"
                 android:indeterminateTint="@color/brass"
                 android:visibility="gone" />
 
@@ -184,15 +286,19 @@
                 android:id="@+id/statusText"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:breakStrategy="simple"
+                android:hyphenationFrequency="none"
+                android:lineSpacingExtra="3dp"
                 android:paddingTop="8dp"
                 android:textColor="@color/paper"
-                android:textSize="14sp" />
+                android:textSize="15sp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/playButton"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
+                android:minHeight="48dp"
                 android:text="播放这份目录"
                 android:visibility="gone" />
 
@@ -210,6 +316,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="8dp"
                     android:layout_weight="1"
+                    android:minHeight="48dp"
                     android:text="导出 JSON" />
 
                 <com.google.android.material.button.MaterialButton
@@ -218,6 +325,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:minHeight="48dp"
                     android:text="导出 Markdown" />
             </LinearLayout>
         </LinearLayout>
