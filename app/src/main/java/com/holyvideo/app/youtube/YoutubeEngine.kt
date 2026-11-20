@@ -14,13 +14,18 @@ import org.schabi.newpipe.extractor.stream.Stream
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.StreamType
+import org.schabi.newpipe.extractor.services.youtube.extractors.YoutubeStreamExtractor
 import org.schabi.newpipe.extractor.stream.VideoStream
 import java.io.ByteArrayInputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.zip.GZIPInputStream
 
-class YoutubeException(message: String, val cancelled: Boolean = false) : Exception(message)
+class YoutubeException(
+    message: String,
+    val cancelled: Boolean = false,
+    val needsVerification: Boolean = false,
+) : Exception(message)
 
 data class YoutubeCollectResult(
     val json: String,
@@ -63,6 +68,7 @@ object YoutubeEngine {
         synchronized(this) {
             if (ready) return
             NewPipe.init(YoutubeDownloader(), Localization.DEFAULT, ContentCountry.DEFAULT)
+            YoutubeStreamExtractor.setPoTokenProvider(YoutubeSession)
             ready = true
         }
     }
@@ -89,7 +95,7 @@ object YoutubeEngine {
         } catch (error: YoutubeException) {
             throw error
         } catch (error: Exception) {
-            throw YoutubeException(explain(error))
+            throw explain(error)
         }
     }
 
@@ -100,7 +106,7 @@ object YoutubeEngine {
         } catch (error: YoutubeException) {
             throw error
         } catch (error: Exception) {
-            throw YoutubeException(explain(error))
+            throw explain(error)
         }
     }
 
@@ -331,17 +337,20 @@ object YoutubeEngine {
         append('"')
     }
 
-    private fun explain(error: Throwable): String {
+    private fun explain(error: Throwable): YoutubeException {
+        if (error is YoutubeException) return error
         val name = generateSequence(error) { it.cause }.map { it.javaClass.simpleName }.joinToString(" ")
         val text = generateSequence(error) { it.cause }.mapNotNull { it.message }.joinToString(" ")
         return when {
-            name.contains("AgeRestricted") -> "这条有年龄限制。这里不会绕过，也没有登录去打开它。"
-            name.contains("Geographic") -> "这条在当前地区不能看。这里不会换地区绕过。"
-            name.contains("Paid") || name.contains("Premium") -> "这条是付费内容。这里不会绕过。"
-            name.contains("Private") -> "这条不是公开视频。"
-            name.contains("SignIn") || name.contains("Bot") || name.contains("ReCaptcha") ->
-                "YouTube 要求验证。这次没有继续，也没有绕过。"
-            else -> "没有读成：${redact(text.ifBlank { "未知错误" })}"
+            name.contains("AgeRestricted") -> YoutubeException("这条有年龄限制。这里不会绕过，也没有登录去打开它。")
+            name.contains("Geographic") -> YoutubeException("这条在当前地区不能看。这里不会换地区绕过。")
+            name.contains("Paid") || name.contains("Premium") -> YoutubeException("这条是付费内容。这里不会绕过。")
+            name.contains("Private") -> YoutubeException("这条不是公开视频。")
+            YoutubeChallenge.needsUserVerification(error) -> YoutubeException(
+                "YouTube 要求确认不是机器人。可以在应用里打开它的页面，由你自己完成。取消不会改目录。",
+                needsVerification = true,
+            )
+            else -> YoutubeException("没有读成：${redact(text.ifBlank { "未知错误" })}")
         }
     }
 
@@ -383,8 +392,11 @@ private class YoutubeDownloader : Downloader() {
         connection.setRequestProperty(
             "User-Agent",
             request.headers()["User-Agent"]?.firstOrNull()
-                ?: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0",
+                ?: YoutubeHeaders.USER_AGENT,
         )
+        YoutubeChallenge.requestCookie(request.url(), YoutubeSession.cookie())?.let { cookie ->
+            connection.setRequestProperty("Cookie", cookie)
+        }
         val body = request.dataToSend()
         if (body != null) {
             connection.doOutput = true

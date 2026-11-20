@@ -3,6 +3,7 @@ package com.holyvideo.app.ui
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -18,6 +19,10 @@ import kotlinx.coroutines.launch
 class YoutubeCollectActivity : AppCompatActivity() {
     private lateinit var binding: ActivityYoutubeCollectBinding
     private val model: YoutubeCollectViewModel by viewModels()
+    private var launchedVerify = false
+    private val youtubeVerify = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK) model.retryAfterVerification() else model.verificationCancelled()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -40,6 +45,12 @@ class YoutubeCollectActivity : AppCompatActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 model.ui.collect { state ->
                     binding.status.text = state.status
+                    if (state.running) launchedVerify = false
+                    val verifyUrl = state.verifyUrl
+                    if (!state.running && !verifyUrl.isNullOrBlank() && !launchedVerify) {
+                        launchedVerify = true
+                        youtubeVerify.launch(YoutubeVerifyActivity.intent(this@YoutubeCollectActivity, verifyUrl, ""))
+                    }
                     binding.start.isEnabled = !state.running
                     binding.cancel.isEnabled = state.running
                     binding.urlInput.isEnabled = !state.running
@@ -57,7 +68,7 @@ class YoutubeCollectActivity : AppCompatActivity() {
             .setMessage(
                 "可以贴公开视频、Shorts、播放列表或频道链接。只保存视频编号和观看页地址，不保存会过期的播放地址。\n\n" +
                     "播放列表和频道会分页读取，可以取消。取消不会写入。读不完时只保存已经拿到的，并说明没有读完。\n\n" +
-                    "直播、需要登录、年龄限制、地区限制、会员或付费的内容不会假装已经能播，也不会绕过。",
+                    "直播、年龄限制、地区限制、会员或付费的内容不会假装已经能播，也不会绕过。如果 YouTube 要求确认不是机器人，会打开它自己的页面，由你完成。取消不会写入。",
             )
             .setPositiveButton("知道了", null)
             .show()

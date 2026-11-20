@@ -341,6 +341,14 @@ class LibraryRepository(
             if (error.cancelled || !shouldContinue()) {
                 return@withContext RefreshItemResult(RefreshKind.Cancelled, "已取消，这份目录没有改。")
             }
+            if (error.needsVerification) {
+                return@withContext RefreshItemResult(
+                    RefreshKind.Retained,
+                    "没有替换。原来的目录还在。\n${error.message}",
+                    needsVerification = true,
+                    verifyUrl = url,
+                )
+            }
             return@withContext RefreshItemResult(RefreshKind.Failed, "没有替换。原来的目录还在。\n${error.message}")
         }
         val existing = db.clips().forCatalog(catalog.id)

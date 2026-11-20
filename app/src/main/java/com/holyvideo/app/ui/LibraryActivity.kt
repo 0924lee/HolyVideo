@@ -53,6 +53,10 @@ class LibraryActivity : AppCompatActivity() {
     private val collectFromYoutube = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         // The new catalog is already saved. The list updates from the repository.
     }
+    private val youtubeVerify = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val id = result.data?.getStringExtra(YoutubeVerifyActivity.EXTRA_CATALOG_ID).orEmpty()
+        if (result.resultCode == RESULT_OK && id.isNotBlank()) model.retryAfterYoutubeVerification(id)
+    }
     private val collectFromX = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val id = result.data?.getStringExtra(XCollectActivity.EXTRA_CATALOG_ID)
         if (result.resultCode == RESULT_OK && !id.isNullOrBlank()) model.play(id)
@@ -132,6 +136,9 @@ class LibraryActivity : AppCompatActivity() {
                                 .setMessage(prompt.message)
                                 .setPositiveButton("知道了", null)
                                 .show()
+                            is LibraryPrompt.YoutubeVerify -> youtubeVerify.launch(
+                                YoutubeVerifyActivity.intent(this@LibraryActivity, prompt.url, "", prompt.id),
+                            )
                         }
                     }
                 }

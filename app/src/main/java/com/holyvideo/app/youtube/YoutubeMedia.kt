@@ -37,7 +37,8 @@ object YoutubeHeaders {
     const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0"
 
-    fun playback(): HashMap<String, String> = hashMapOf("User-Agent" to USER_AGENT)
+    fun playback(): HashMap<String, String> =
+        HashMap(YoutubeChallenge.playbackHeaders(USER_AGENT, YoutubeSession.cookie()))
 }
 
 object YoutubeStage {

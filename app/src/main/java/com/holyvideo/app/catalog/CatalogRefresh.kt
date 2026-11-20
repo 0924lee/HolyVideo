@@ -7,6 +7,8 @@ import com.holyvideo.app.data.canPlay
 data class RefreshItemResult(
     val kind: RefreshKind,
     val message: String,
+    val needsVerification: Boolean = false,
+    val verifyUrl: String = "",
 )
 
 enum class RefreshKind {

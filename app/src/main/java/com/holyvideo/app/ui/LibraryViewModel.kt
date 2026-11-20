@@ -40,6 +40,7 @@ sealed class LibraryPrompt {
     data class Login(val message: String) : LibraryPrompt()
     data class Configure(val id: String, val title: String, val message: String) : LibraryPrompt()
     data class Notice(val title: String, val message: String) : LibraryPrompt()
+    data class YoutubeVerify(val id: String, val url: String, val message: String) : LibraryPrompt()
 }
 
 class LibraryViewModel(app: Application) : AndroidViewModel(app) {
@@ -59,6 +60,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private var refreshJob: Job? = null
     @Volatile private var refreshAlive = false
     private var pendingIds: List<String> = emptyList()
+    private val youtubeVerified = mutableSetOf<String>()
 
     init {
         viewModelScope.launch {
@@ -123,9 +125,18 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun refreshOne(catalogId: String) = begin(listOf(catalogId))
+    fun refreshOne(catalogId: String) {
+        youtubeVerified.remove(catalogId)
+        begin(listOf(catalogId))
+    }
+
+    fun retryAfterYoutubeVerification(catalogId: String) {
+        youtubeVerified.add(catalogId)
+        begin(listOf(catalogId))
+    }
 
     fun refreshAll() {
+        youtubeVerified.clear()
         val ids = _ui.value.catalogs.map { it.id }
         if (ids.isEmpty()) {
             viewModelScope.launch { _toasts.emit("还没有可更新的目录") }
@@ -249,7 +260,16 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     },
                 )
                 progress = CatalogRefresh.note(progress, result.kind)
-                notes += "$title：${result.message}"
+                val shown = if (result.needsVerification && id in youtubeVerified) {
+                    com.holyvideo.app.youtube.YoutubeChallenge.STILL_BLOCKED
+                } else {
+                    result.message
+                }
+                notes += "$title：$shown"
+                if (result.needsVerification && id !in youtubeVerified) {
+                    _prompts.emit(LibraryPrompt.YoutubeVerify(id, result.verifyUrl, shown))
+                    return
+                }
                 if (result.kind == RefreshKind.Cancelled) {
                     refreshAlive = false
                     return

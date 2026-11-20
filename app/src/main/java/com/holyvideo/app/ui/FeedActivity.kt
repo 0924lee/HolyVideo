@@ -42,6 +42,7 @@ import com.holyvideo.app.data.canPlay
 import com.holyvideo.app.data.playbackVariants
 import com.holyvideo.app.databinding.ActivityFeedBinding
 import com.holyvideo.app.catalog.SourceVariants
+import com.holyvideo.app.youtube.YoutubeChallenge
 import com.holyvideo.app.youtube.YoutubeEngine
 import com.holyvideo.app.youtube.YoutubeException
 import com.holyvideo.app.youtube.YoutubeHeaders
@@ -76,6 +77,19 @@ class FeedActivity : AppCompatActivity() {
     private val preloader by lazy { (application as HolyVideoApp).preloader }
     private val youtubeWarm by lazy { YoutubeWarm(applicationContext) }
     private var youtubeJob: Job? = null
+    private var youtubeAutoOffered = ""
+    private var youtubeRefreshOffered = ""
+    private var pendingYoutube: YoutubeRequest? = null
+    private val youtubeVerify = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val pending = pendingYoutube
+        pendingYoutube = null
+        if (pending == null) return@registerForActivityResult
+        if (result.resultCode != RESULT_OK) {
+            showYoutubeFailure(pending.clip.itemKey, YoutubeChallenge.CANCELLED)
+            return@registerForActivityResult
+        }
+        resolveYoutube(pending.clip, pending.tier, pending.seekMs, pending.stayPaused, refresh = true)
+    }
 
     private val adapter by lazy {
         FeedAdapter(
@@ -331,20 +345,34 @@ class FeedActivity : AppCompatActivity() {
                         height = resolved.height,
                     )
                     YoutubeStage.put(ready)
-                    ready to null as String?
+                    YoutubeRead(ready, null, false)
                 } catch (error: YoutubeException) {
-                    null to (error.message ?: "没有读成")
+                    YoutubeRead(null, error.message ?: "没有读成", error.needsVerification)
                 } catch (error: Exception) {
-                    null to YoutubeEngine.redact(error.message ?: "没有读成")
+                    YoutubeRead(null, YoutubeEngine.redact(error.message ?: "没有读成"), YoutubeChallenge.needsUserVerification(error))
                 }
             }
             val current = model.ui.value.clips.getOrNull(binding.pager.currentItem)
             if (current?.itemKey != clip.itemKey) return@launch
             val holder = visibleHolders().firstOrNull { it.bindingAdapterPosition == binding.pager.currentItem }
                 ?: return@launch
-            val ready = prepared.first
+            val ready = prepared.ready
             if (ready == null) {
-                holder.showReadFailure(prepared.second ?: "没有读成")
+                if (prepared.needsVerification && offerYoutubeVerification(clip, refresh)) {
+                    pendingYoutube = YoutubeRequest(clip, tier, seekMs, stayPaused)
+                    holder.showReadFailure(prepared.message ?: "需要你在 YouTube 页面完成确认。取消不会改这条。")
+                    youtubeVerify.launch(
+                        YoutubeVerifyActivity.intent(
+                            this@FeedActivity,
+                            clip.postUrl.ifBlank { com.holyvideo.app.youtube.YoutubeLinks.watchUrl(clip.postId) },
+                            clip.postId,
+                        ),
+                    )
+                    return@launch
+                }
+                holder.showReadFailure(
+                    if (prepared.needsVerification) YoutubeChallenge.STILL_BLOCKED else prepared.message ?: "没有读成",
+                )
                 return@launch
             }
             val encoded = SourceVariants.encode(
@@ -370,6 +398,28 @@ class FeedActivity : AppCompatActivity() {
             graph().repository.rememberYoutubeLadder(clip.catalogId, clip.itemKey, ready.rungs, ready.width, ready.height)
             holder.playResolved(ready.token, seekMs, stayPaused)
         }
+    }
+
+    private fun offerYoutubeVerification(clip: ClipEntity, refresh: Boolean): Boolean {
+        val key = clip.itemKey
+        return if (refresh) {
+            if (youtubeRefreshOffered == key) false else {
+                youtubeRefreshOffered = key
+                true
+            }
+        } else if (youtubeAutoOffered == key) {
+            false
+        } else {
+            youtubeAutoOffered = key
+            true
+        }
+    }
+
+    private fun showYoutubeFailure(itemKey: String, message: String) {
+        val current = model.ui.value.clips.getOrNull(binding.pager.currentItem)
+        if (current?.itemKey != itemKey) return
+        visibleHolders().firstOrNull { it.bindingAdapterPosition == binding.pager.currentItem }
+            ?.showReadFailure(message)
     }
 
     private fun graph(): HolyVideoApp = application as HolyVideoApp
@@ -721,6 +771,19 @@ class FeedActivity : AppCompatActivity() {
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private data class YoutubeRead(
+        val ready: YoutubePrepared?,
+        val message: String?,
+        val needsVerification: Boolean,
+    )
+
+    private data class YoutubeRequest(
+        val clip: ClipEntity,
+        val tier: QualityTier,
+        val seekMs: Long,
+        val stayPaused: Boolean,
+    )
 
     companion object {
         private const val STATE_POSITION = "playback_position"

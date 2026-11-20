@@ -1,0 +1,86 @@
+package com.holyvideo.app.youtube
+
+/**
+ * Decides when the user may complete YouTube's own check, and which cookies may leave this phone.
+ * Age, region, paid, and DRM walls are never offered this page.
+ */
+object YoutubeChallenge {
+    const val CANCELLED = "已取消。目录没有改。"
+    const val NOT_COMPLETED = "验证没有完成，没有继续。原来的目录还在。"
+    const val STILL_BLOCKED = "验证之后 YouTube 仍然要求确认。没有反复重试，也没有绕过年龄、地区、付费或 DRM。"
+
+    private val xCookieNames = setOf("auth_token", "ct0")
+
+    fun needsUserVerification(error: Throwable): Boolean {
+        if (error is YoutubeException) {
+            if (error.cancelled) return false
+            if (error.needsVerification) return true
+        }
+        val name = generateSequence(error) { it.cause }.joinToString(" ") { it.javaClass.simpleName }
+        val text = generateSequence(error) { it.cause }.mapNotNull { it.message }.joinToString(" ")
+        if (isHardWall(name, text)) return false
+        return name.contains("SignIn") ||
+            name.contains("Bot") ||
+            name.contains("ReCaptcha") ||
+            text.contains("poToken", ignoreCase = true) ||
+            text.contains("LOGIN_REQUIRED") ||
+            text.contains("不是机器人")
+    }
+
+    fun allowAnotherVerification(offers: Int): Boolean = offers < 1
+
+    fun youtubeCookieHeader(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        return raw.split(';')
+            .map { it.trim() }
+            .filter { part ->
+                val name = part.substringBefore('=').trim()
+                name.isNotEmpty() && name.lowercase() !in xCookieNames
+            }
+            .joinToString("; ")
+    }
+
+    fun requestCookie(url: String, youtubeCookie: String): String? {
+        val cookie = youtubeCookieHeader(youtubeCookie)
+        if (cookie.isBlank() || !isYoutubeHost(url)) return null
+        return cookie
+    }
+
+    fun playbackHeaders(userAgent: String, youtubeCookie: String): Map<String, String> {
+        val headers = linkedMapOf("User-Agent" to userAgent)
+        requestCookie("https://www.youtube.com/", youtubeCookie)?.let { headers["Cookie"] = it }
+        return headers
+    }
+
+    fun completion(pageFailed: Boolean, minted: Boolean, rawCookie: String?): Completion {
+        if (minted || (youtubeCookieHeader(rawCookie).isNotBlank() && !pageFailed)) return Completion.Ready
+        return Completion.NotReady
+    }
+
+    private fun isHardWall(name: String, text: String): Boolean {
+        return name.contains("Age") ||
+            name.contains("Geographic") ||
+            name.contains("Paid") ||
+            name.contains("Premium") ||
+            name.contains("Private") ||
+            text.contains("年龄") ||
+            text.contains("地区") ||
+            text.contains("付费") ||
+            text.contains("会员") ||
+            text.contains("DRM")
+    }
+
+    private fun isYoutubeHost(url: String): Boolean {
+        val host = runCatching { java.net.URI(url).host.orEmpty() }.getOrDefault("").lowercase()
+        if (host.isBlank()) return false
+        val bare = host.removePrefix("www.")
+        return bare == "youtube.com" || bare.endsWith(".youtube.com") ||
+            bare == "youtu.be" || bare.endsWith(".youtu.be") ||
+            bare == "googlevideo.com" || bare.endsWith(".googlevideo.com") ||
+            bare == "ytimg.com" || bare.endsWith(".ytimg.com") ||
+            bare.endsWith(".googleapis.com") ||
+            bare == "google.com" || bare.endsWith(".google.com")
+    }
+
+    enum class Completion { Ready, NotReady }
+}
