@@ -38,9 +38,22 @@ import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.data.ClipEntity
 import com.holyvideo.app.data.playbackUrl
+import com.holyvideo.app.data.canPlay
 import com.holyvideo.app.data.playbackVariants
 import com.holyvideo.app.databinding.ActivityFeedBinding
+import com.holyvideo.app.catalog.SourceVariants
+import com.holyvideo.app.youtube.YoutubeEngine
+import com.holyvideo.app.youtube.YoutubeException
+import com.holyvideo.app.youtube.YoutubeHeaders
+import com.holyvideo.app.youtube.YoutubeLadder
+import com.holyvideo.app.youtube.YoutubePiece
+import com.holyvideo.app.youtube.YoutubePrepared
+import com.holyvideo.app.youtube.YoutubeStage
+import com.holyvideo.app.youtube.YoutubeWarm
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class FeedActivity : AppCompatActivity() {
     private lateinit var binding: ActivityFeedBinding
@@ -61,6 +74,8 @@ class FeedActivity : AppCompatActivity() {
     private var shownPlayer = PlayerSettings()
     private var playerApplied = false
     private val preloader by lazy { (application as HolyVideoApp).preloader }
+    private val youtubeWarm by lazy { YoutubeWarm(applicationContext) }
+    private var youtubeJob: Job? = null
 
     private val adapter by lazy {
         FeedAdapter(
@@ -119,6 +134,9 @@ class FeedActivity : AppCompatActivity() {
         }
         binding.pager.orientation = ViewPager2.ORIENTATION_VERTICAL
         binding.pager.offscreenPageLimit = 1
+        adapter.onYoutube = { clip, tier, seek, paused, refresh ->
+            resolveYoutube(clip, tier, seek, paused, refresh)
+        }
         binding.pager.adapter = adapter
         binding.pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) {
@@ -239,7 +257,7 @@ class FeedActivity : AppCompatActivity() {
             }, 48)
             return
         }
-        if (clip.mp4Url.startsWith("http") && current.isActiveItem(clip.itemKey) && restoreSeekMs < 0L) {
+        if (clip.canPlay() && current.isActiveItem(clip.itemKey) && restoreSeekMs < 0L) {
             current.renderMute(muted)
             current.updatePresentation()
             return
@@ -257,6 +275,7 @@ class FeedActivity : AppCompatActivity() {
             }
             holder.idle()
         }
+        youtubeJob?.cancel()
         GSYVideoManager.releaseAllVideos()
         val resume = if (seek >= 0L) seek else model.resumeMs(clip)
         val stayPaused = if (seek >= 0L) paused else !state.player.autoplay
@@ -269,10 +288,91 @@ class FeedActivity : AppCompatActivity() {
             val neighbors = listOfNotNull(
                 state.clips.getOrNull(position + 1),
                 state.clips.getOrNull(position - 1),
-            ).map { it.playbackUrl(adapter.qualityTier) }
-            preloader.preload(neighbors, com.holyvideo.app.player.MediaHeaders.forAttempt(0))
+            )
+            preloader.preload(
+                neighbors.filter { it.mp4Url.startsWith("http") }.map { it.playbackUrl(adapter.qualityTier) },
+                com.holyvideo.app.player.MediaHeaders.forAttempt(0),
+            )
+            val upcoming = neighbors.firstOrNull { it.mediaType == "youtube" && !it.mp4Url.startsWith("http") }
+            if (upcoming != null) youtubeWarm.warm(upcoming.postId, adapter.qualityTier)
         }
     }
+
+    private fun resolveYoutube(
+        clip: ClipEntity,
+        tier: QualityTier,
+        seekMs: Long,
+        stayPaused: Boolean,
+        refresh: Boolean,
+    ) {
+        youtubeJob?.cancel()
+        youtubeJob = lifecycleScope.launch {
+            val prepared = withContext(Dispatchers.IO) {
+                try {
+                    val resolved = YoutubeEngine.resolve(clip.postId, tier, refresh)
+                    val audio = resolved.pair.audio
+                    val ready = YoutubePrepared(
+                        token = resolved.pair.token(clip.postId),
+                        video = YoutubePiece(
+                            resolved.videoUrl,
+                            YoutubeLadder.mediaCacheKey(clip.postId, resolved.pair.video.itag, resolved.pair.video.codec),
+                        ),
+                        audio = if (audio == null || resolved.audioUrl == null) {
+                            null
+                        } else {
+                            YoutubePiece(
+                                resolved.audioUrl,
+                                YoutubeLadder.mediaCacheKey(clip.postId, audio.itag, audio.codec),
+                            )
+                        },
+                        headers = YoutubeHeaders.playback(),
+                        rungs = resolved.rungs,
+                        width = resolved.width,
+                        height = resolved.height,
+                    )
+                    YoutubeStage.put(ready)
+                    ready to null as String?
+                } catch (error: YoutubeException) {
+                    null to (error.message ?: "没有读成")
+                } catch (error: Exception) {
+                    null to YoutubeEngine.redact(error.message ?: "没有读成")
+                }
+            }
+            val current = model.ui.value.clips.getOrNull(binding.pager.currentItem)
+            if (current?.itemKey != clip.itemKey) return@launch
+            val holder = visibleHolders().firstOrNull { it.bindingAdapterPosition == binding.pager.currentItem }
+                ?: return@launch
+            val ready = prepared.first
+            if (ready == null) {
+                holder.showReadFailure(prepared.second ?: "没有读成")
+                return@launch
+            }
+            val encoded = SourceVariants.encode(
+                ready.rungs.map { rung ->
+                    com.holyvideo.app.catalog.SourceVariant(
+                        url = "",
+                        width = rung.width,
+                        height = rung.height,
+                        bitRate = rung.bitrate,
+                        contentType = "youtube",
+                        itag = rung.itag,
+                        fps = rung.fps,
+                        codec = rung.codec,
+                        videoOnly = rung.videoOnly,
+                        audioItag = rung.audioItag,
+                    )
+                },
+            )
+            model.noteLadder(clip.itemKey, encoded, ready.width, ready.height)
+            holder.rememberRungs(encoded, ready.width, ready.height)
+            val plan = YoutubeLadder.switch(ready.token, holder.playbackToken(), seekMs, stayPaused)
+            if (plan == null && holder.playbackToken() == ready.token) return@launch
+            graph().repository.rememberYoutubeLadder(clip.catalogId, clip.itemKey, ready.rungs, ready.width, ready.height)
+            holder.playResolved(ready.token, seekMs, stayPaused)
+        }
+    }
+
+    private fun graph(): HolyVideoApp = application as HolyVideoApp
 
     private fun visibleHolders(): List<FeedAdapter.Holder> {
         val recycler = binding.pager.getChildAt(0) as? RecyclerView ?: return emptyList()
@@ -613,6 +713,8 @@ class FeedActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        youtubeJob?.cancel()
+        youtubeWarm.cancel()
         chromeHandler.removeCallbacks(hideChrome)
         GSYVideoManager.releaseAllVideos()
         super.onDestroy()

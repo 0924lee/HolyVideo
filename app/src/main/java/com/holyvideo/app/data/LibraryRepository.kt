@@ -21,8 +21,12 @@ import com.holyvideo.app.catalog.RefreshKind
 import com.holyvideo.app.catalog.ResolvedSource
 import com.holyvideo.app.catalog.SourceDocument
 import com.holyvideo.app.catalog.SourceKind
+import com.holyvideo.app.catalog.SourceVariant
 import com.holyvideo.app.catalog.SourceVariants
 import com.holyvideo.app.catalog.VideoAsset
+import com.holyvideo.app.youtube.YoutubeEngine
+import com.holyvideo.app.youtube.YoutubeException
+import com.holyvideo.app.youtube.YoutubeRung
 import com.holyvideo.app.xcollect.XCollectException
 import com.holyvideo.app.xcollect.XCollectRequest
 import com.holyvideo.app.xcollect.XCollector
@@ -170,7 +174,7 @@ class LibraryRepository(
                 val stored = storeCopy(id, file)
                 val clips = built.clips.map { it.toEntity(id) }
                 db.clips().upsertAll(clips)
-                val playableCount = clips.count { it.mp4Url.startsWith("http") }
+                val playableCount = clips.count { it.canPlay() }
                 val resolved = CatalogSource.resolve(
                     SourceDocument(
                         rawText = text,
@@ -259,6 +263,7 @@ class LibraryRepository(
         when (resolved.kind) {
             SourceKind.Unsupported -> return@withContext RefreshItemResult(RefreshKind.Skipped, resolved.message)
             SourceKind.NeedsConfig -> return@withContext RefreshItemResult(RefreshKind.Skipped, resolved.message)
+            SourceKind.Youtube -> return@withContext RefreshItemResult(RefreshKind.Skipped, "这是 YouTube 目录，请用 YouTube 更新。")
             SourceKind.X -> Unit
         }
         val existing = db.clips().forCatalog(catalog.id)
@@ -313,6 +318,92 @@ class LibraryRepository(
             "已换成这次读到的 ${replacement.size} 条，原来不在这次结果里的已删除。"
         }
         RefreshItemResult(RefreshKind.Updated, message)
+    }
+
+    suspend fun refreshYoutube(
+        id: String,
+        shouldContinue: () -> Boolean = { true },
+        onProgress: (String) -> Unit = {},
+    ): RefreshItemResult = withContext(Dispatchers.IO) {
+        awaitReady()
+        if (!shouldContinue()) return@withContext RefreshItemResult(RefreshKind.Cancelled, "已取消，这份目录没有改。")
+        val catalog = db.catalogs().get(id)
+            ?: return@withContext RefreshItemResult(RefreshKind.Skipped, "这份目录已经不在了。")
+        val resolved = sourceOf(catalog)
+        if (resolved.kind != SourceKind.Youtube) {
+            return@withContext RefreshItemResult(RefreshKind.Skipped, resolved.message)
+        }
+        val url = resolved.handles.firstOrNull { it.startsWith("http") }.orEmpty()
+        if (url.isBlank()) return@withContext RefreshItemResult(RefreshKind.Skipped, resolved.message)
+        val outcome = try {
+            YoutubeEngine.collect(url, shouldContinue, onProgress)
+        } catch (error: YoutubeException) {
+            if (error.cancelled || !shouldContinue()) {
+                return@withContext RefreshItemResult(RefreshKind.Cancelled, "已取消，这份目录没有改。")
+            }
+            return@withContext RefreshItemResult(RefreshKind.Failed, "没有替换。原来的目录还在。\n${error.message}")
+        }
+        val existing = db.clips().forCatalog(catalog.id)
+        if (!outcome.complete) {
+            return@withContext RefreshItemResult(
+                RefreshKind.Retained,
+                "没有替换。原来的 ${existing.size} 条还在。\n${outcome.message}",
+            )
+        }
+        val parsed = CatalogParsers.parseJson("youtube.json", outcome.json)
+        val clips = CatalogJoiner.build(parsed.posts).clips.map { it.toEntity(catalog.id) }
+        val write = CatalogRefresh.writeFor(existing, clips, complete = true, kind = RefreshKind.Updated)
+        val replacement = write.clips ?: existing
+        val removedPosts = existing.map { it.postId }.toSet() - replacement.map { it.postId }.toSet()
+        db.withTransaction {
+            db.clips().deleteCatalog(catalog.id)
+            if (replacement.isNotEmpty()) db.clips().upsertAll(replacement)
+            for (postId in removedPosts) {
+                if (db.clips().countForPost(postId) == 0) db.playables().deleteForPost(postId)
+            }
+            db.catalogs().upsert(CatalogRefresh.rowAfter(catalog, replacement, System.currentTimeMillis()))
+        }
+        val message = if (replacement.isEmpty()) {
+            "这次已完整读完，没有公开视频。原来的 ${existing.size} 条已删除。"
+        } else {
+            "已换成这次读到的 ${replacement.size} 条。${outcome.message}"
+        }
+        RefreshItemResult(RefreshKind.Updated, message)
+    }
+
+    suspend fun rememberYoutubeLadder(
+        catalogId: String,
+        itemKey: String,
+        rungs: List<YoutubeRung>,
+        width: Int,
+        height: Int,
+    ) = withContext(Dispatchers.IO) {
+        awaitReady()
+        val clips = db.clips().forCatalog(catalogId)
+        val clip = clips.firstOrNull { it.itemKey == itemKey } ?: return@withContext
+        val variants = rungs.map { rung ->
+            SourceVariant(
+                url = "",
+                width = rung.width,
+                height = rung.height,
+                bitRate = rung.bitrate,
+                contentType = "youtube",
+                itag = rung.itag,
+                fps = rung.fps,
+                codec = rung.codec,
+                videoOnly = rung.videoOnly,
+                audioItag = rung.audioItag,
+            )
+        }
+        db.clips().upsertAll(
+            listOf(
+                clip.copy(
+                    width = width.takeIf { it > 0 } ?: clip.width,
+                    height = height.takeIf { it > 0 } ?: clip.height,
+                    variantsJson = SourceVariants.encode(variants),
+                ),
+            ),
+        )
     }
 
     private suspend fun rememberResolvedSources() {
@@ -489,7 +580,7 @@ class LibraryRepository(
             db.catalogs().upsert(
                 catalog.copy(
                     clipCount = clips.size,
-                    playableCount = clips.count { it.mp4Url.startsWith("http") },
+                    playableCount = clips.count { it.canPlay() },
                 ),
             )
         }
@@ -547,7 +638,7 @@ class LibraryRepository(
                             storedPath = "",
                             importedAt = previous?.importedAt ?: 0L,
                             clipCount = clips.size,
-                            playableCount = clips.count { it.mp4Url.startsWith("http") },
+                            playableCount = clips.count { it.canPlay() },
                             customName = previous?.customName.orEmpty(),
                             sourcePlatform = resolved.platform,
                             sourceAccounts = CatalogSource.encodeAccounts(resolved.handles),

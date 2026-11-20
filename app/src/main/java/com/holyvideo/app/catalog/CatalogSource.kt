@@ -1,5 +1,7 @@
 package com.holyvideo.app.catalog
 
+import com.holyvideo.app.youtube.YoutubeLinks
+import com.holyvideo.app.youtube.YoutubeTarget
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -8,6 +10,7 @@ import kotlinx.serialization.json.contentOrNull
 
 enum class SourceKind {
     X,
+    Youtube,
     Unsupported,
     NeedsConfig,
 }
@@ -20,6 +23,7 @@ data class ResolvedSource(
     val platform: String
         get() = when (kind) {
             SourceKind.X -> "x"
+            SourceKind.Youtube -> "youtube"
             SourceKind.Unsupported -> "unsupported"
             SourceKind.NeedsConfig -> ""
         }
@@ -69,6 +73,7 @@ object CatalogSource {
 
     fun label(platform: String, handles: List<String>): String = when {
         platform == "unsupported" -> "不是 X 目录，无法更新"
+        platform == "youtube" -> "来源 YouTube"
         platform == "x" && handles.isNotEmpty() -> {
             val shown = handles.take(3).joinToString(" ") { "@$it" }
             val extra = if (handles.size > 3) " 等${handles.size}个" else ""
@@ -77,13 +82,27 @@ object CatalogSource {
         else -> "未识别来源"
     }
 
-    fun encodeAccounts(handles: List<String>): String = handles.joinToString("\n")
+    fun encodeAccounts(handles: List<String>): String = handles.map { it.trim() }
+        .filter { value ->
+            value.startsWith("http://") || value.startsWith("https://") ||
+                value.removePrefix("@").matches(handlePattern)
+        }
+        .distinct()
+        .joinToString("\n")
 
     fun decodeAccounts(raw: String): List<String> =
         raw.split('\n', ',', ' ', '，').map { it.trim().removePrefix("@") }.filter { it.matches(handlePattern) }
             .distinctBy { it.lowercase() }
 
     private fun storedSource(platform: String, accounts: String): ResolvedSource? {
+        if (platform == "youtube") {
+            val url = accounts.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("http") }.orEmpty()
+            return if (url.isBlank()) {
+                ResolvedSource(SourceKind.Youtube, emptyList(), "这份 YouTube 目录没有保存来源地址，不能更新。")
+            } else {
+                ResolvedSource(SourceKind.Youtube, listOf(url), "")
+            }
+        }
         val handles = decodeAccounts(accounts)
         if (platform == "x" && handles.isNotEmpty()) {
             return ResolvedSource(SourceKind.X, handles, "")
@@ -92,6 +111,7 @@ object CatalogSource {
     }
 
     private fun infer(document: SourceDocument): ResolvedSource {
+        youtubeCatalog(document)?.let { return it }
         val urls = linkedSetOf<String>()
         urlPattern.findAll(document.rawText).forEach { urls += it.value.trimEnd('.', ',', ';') }
         document.posts.forEach { post ->
@@ -141,6 +161,39 @@ object CatalogSource {
             )
         }
         return ResolvedSource(SourceKind.X, handles.values.toList(), "")
+    }
+
+    private fun youtubeCatalog(document: SourceDocument): ResolvedSource? {
+        val meta = metaObject(document.rawText)
+        val source = (meta?.get("source") as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val account = (meta?.get("account") as? JsonPrimitive)?.contentOrNull.orEmpty()
+        if (source == "youtube") {
+            val url = account.takeIf { it.startsWith("http") }
+                ?: document.posts.firstNotNullOfOrNull { YoutubeLinks.canonicalWatch(it.postUrl) }
+                ?: ""
+            return if (url.isBlank()) {
+                ResolvedSource(SourceKind.Youtube, emptyList(), "这份 YouTube 目录没有保存来源地址，不能更新。")
+            } else {
+                ResolvedSource(SourceKind.Youtube, listOf(url), "")
+            }
+        }
+        val pages = document.posts.map { it.postUrl }.filter { it.startsWith("http") }
+        if (pages.isEmpty() || pages.any { YoutubeLinks.parse(it)?.kind != YoutubeTarget.Kind.Video }) {
+            return null
+        }
+        val hasDirect = document.posts.any { post -> post.videos.any { it.mp4Url.startsWith("http") } }
+        if (hasDirect) return null
+        return ResolvedSource(SourceKind.Youtube, listOf(pages.first()), "")
+    }
+
+    private fun metaObject(rawText: String): JsonObject? {
+        if (rawText.isBlank() || !rawText.trimStart().startsWith("{")) return null
+        val root = try {
+            json.parseToJsonElement(rawText) as? JsonObject
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        return root["meta"] as? JsonObject
     }
 
     private fun unsupported(sample: String): ResolvedSource {

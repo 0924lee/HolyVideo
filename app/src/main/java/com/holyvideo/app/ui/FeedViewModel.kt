@@ -143,6 +143,20 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun noteLadder(itemKey: String, variantsJson: String, width: Int, height: Int) {
+        _ui.update { state ->
+            state.copy(
+                clips = state.clips.map { clip ->
+                    if (clip.itemKey != itemKey) clip else clip.copy(
+                        variantsJson = variantsJson,
+                        width = width.takeIf { it > 0 } ?: clip.width,
+                        height = height.takeIf { it > 0 } ?: clip.height,
+                    )
+                },
+            )
+        }
+    }
+
     fun saveIndex(index: Int) {
         val snapshot = _ui.value
         if (snapshot.selectionKey.isBlank() || snapshot.clips.isEmpty()) return

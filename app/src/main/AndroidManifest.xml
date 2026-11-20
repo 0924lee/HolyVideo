@@ -48,5 +48,12 @@
             android:screenOrientation="portrait"
             android:theme="@style/Theme.HolyVideo"
             android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".ui.YoutubeCollectActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.HolyVideo"
+            android:windowSoftInputMode="adjustResize" />
     </application>
 </manifest>

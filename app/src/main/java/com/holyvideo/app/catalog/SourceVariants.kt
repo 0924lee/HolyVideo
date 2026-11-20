@@ -21,6 +21,11 @@ data class SourceVariant(
     val bitRate: Int = 0,
     val contentType: String = "",
     val label: String = "",
+    val itag: Int = 0,
+    val fps: Int = 0,
+    val codec: String = "",
+    val videoOnly: Boolean = false,
+    val audioItag: Int = 0,
 ) {
     val shortSide: Int
         get() = when {
@@ -111,12 +116,15 @@ object SourceVariants {
         val merged = linkedMapOf<String, SourceVariant>()
         fun add(variant: SourceVariant) {
             val enriched = enrich(variant)
-            if (!enriched.url.startsWith("http://") && !enriched.url.startsWith("https://")) return
-            val previous = merged[enriched.url]
-            merged[enriched.url] = if (previous == null) enriched else richer(previous, enriched)
+            val direct = enriched.url.startsWith("http://") || enriched.url.startsWith("https://")
+            if (!direct && enriched.itag <= 0) return
+            val key = if (direct) enriched.url else "itag:${enriched.itag}:${enriched.audioItag}"
+            val previous = merged[key]
+            merged[key] = if (previous == null) enriched else richer(previous, enriched)
         }
         raw.forEach(::add)
-        if ((bestUrl.startsWith("http://") || bestUrl.startsWith("https://")) && bestUrl !in merged) {
+        val bestIsDirect = bestUrl.startsWith("http://") || bestUrl.startsWith("https://")
+        if (bestIsDirect && bestUrl !in merged) {
             add(SourceVariant(bestUrl, width, height, bitRate, "video/mp4", ""))
         }
         val best = bestUrl.takeIf { it in merged }
@@ -130,15 +138,23 @@ object SourceVariants {
             )
         }
         val values = merged.values
-        val progressive = values.filter { !it.playlist && !it.audioOnly }
+        val progressive = values.filter { !it.playlist && !it.audioOnly && (it.url.startsWith("http") || it.itag > 0) }
         val chosen = if (progressive.isNotEmpty()) progressive else values.filter { !it.audioOnly }
         return chosen.sortedWith(rank)
     }
 
     fun select(variants: List<SourceVariant>, tier: QualityTier): SourceVariant? {
-        val ranked = variants
-            .filter { it.url.startsWith("http://") || it.url.startsWith("https://") }
-            .sortedWith(rank)
+        val pool = variants.filter { it.url.startsWith("http://") || it.url.startsWith("https://") || it.itag > 0 }
+        val ranked = if (pool.isNotEmpty() && pool.all { it.itag > 0 && it.url.isBlank() }) {
+            pool.sortedWith(
+                compareByDescending<SourceVariant> { it.shortSide }
+                    .thenBy { codecOrder(it.codec) }
+                    .thenByDescending { it.fps }
+                    .thenByDescending { it.bitRate },
+            )
+        } else {
+            pool.sortedWith(rank)
+        }
         if (ranked.isEmpty()) return null
         if (tier.kind == QualityTier.MAX || tier.value <= 0) return ranked.first()
         if (tier.kind == QualityTier.SIDE) {
@@ -172,6 +188,11 @@ object SourceVariants {
                     "bitRate" to JsonPrimitive(variant.bitRate),
                     "contentType" to JsonPrimitive(variant.contentType),
                     "label" to JsonPrimitive(variant.label),
+                    "itag" to JsonPrimitive(variant.itag),
+                    "fps" to JsonPrimitive(variant.fps),
+                    "codec" to JsonPrimitive(variant.codec),
+                    "videoOnly" to JsonPrimitive(variant.videoOnly),
+                    "audioItag" to JsonPrimitive(variant.audioItag),
                 ),
             )
         })
@@ -185,7 +206,8 @@ object SourceVariants {
             json.parseToJsonElement(text).jsonArray.mapNotNull { element ->
                 val obj = element as? JsonObject ?: return@mapNotNull null
                 val url = obj.primitive("url")
-                if (url.isBlank()) return@mapNotNull null
+                val itag = obj.int("itag")
+                if (url.isBlank() && itag <= 0) return@mapNotNull null
                 SourceVariant(
                     url = url,
                     width = obj.int("width"),
@@ -193,6 +215,11 @@ object SourceVariants {
                     bitRate = obj.int("bitRate"),
                     contentType = obj.primitive("contentType"),
                     label = cleanLabel(obj.primitive("label")),
+                    itag = itag,
+                    fps = obj.int("fps"),
+                    codec = obj.primitive("codec"),
+                    videoOnly = obj.bool("videoOnly"),
+                    audioItag = obj.int("audioItag"),
                 )
             }
         } catch (_: Exception) {
@@ -209,6 +236,9 @@ object SourceVariants {
         }
         val rate = formatBitrate(variant.bitRate)
         if (rate.isNotBlank()) parts += rate
+        if (variant.fps > 0) parts += "${variant.fps}fps"
+        if (variant.codec.isNotBlank()) parts += variant.codec.substringBefore('.')
+        if (variant.videoOnly) parts += "画面和音轨分开"
         if (variant.label.isNotBlank()) parts += variant.label
         if (variant.playlist && parts.none { it.contains("HLS") || it.contains("DASH") }) {
             parts += if (variant.contentType.contains("dash", true) || variant.url.contains(".mpd", true)) {
@@ -245,6 +275,9 @@ object SourceVariants {
      * they can switch to a lower rung that was never stored.
      */
     fun limitation(variants: List<SourceVariant>, tier: QualityTier): String {
+        if (variants.isNotEmpty() && variants.all { it.itag > 0 && it.url.isBlank() }) {
+            return "这些档是这次读到的公开流，没有编造更高分辨率。切换会重新准备，并停在当前进度和暂停状态。地址会过期，播放时再取。"
+        }
         if (variants.isEmpty()) {
             return "这条没有可播放的地址，所以没有清晰度可以选。"
         }
@@ -272,6 +305,16 @@ object SourceVariants {
         }
     }
 
+    private fun codecOrder(codec: String): Int {
+        val text = codec.lowercase()
+        return when {
+            text.startsWith("avc1") || text.contains("h264") -> 0
+            text.startsWith("vp9") || text.startsWith("vp09") -> 1
+            text.startsWith("av01") || text.contains("av1") -> 2
+            else -> 3
+        }
+    }
+
     private fun enrich(variant: SourceVariant): SourceVariant {
         if (variant.width > 0 && variant.height > 0) return variant
         val match = sizeInUrl.find(variant.url) ?: return variant
@@ -280,17 +323,24 @@ object SourceVariants {
         return variant.copy(width = width, height = height)
     }
 
-    private fun richer(first: SourceVariant, second: SourceVariant): SourceVariant = SourceVariant(
-        url = first.url,
+    private fun richer(first: SourceVariant, second: SourceVariant): SourceVariant = first.copy(
         width = maxOf(first.width, second.width),
         height = maxOf(first.height, second.height),
         bitRate = maxOf(first.bitRate, second.bitRate),
         contentType = first.contentType.ifBlank { second.contentType },
         label = first.label.ifBlank { second.label },
+        itag = first.itag.takeIf { it > 0 } ?: second.itag,
+        fps = maxOf(first.fps, second.fps),
+        codec = first.codec.ifBlank { second.codec },
+        videoOnly = first.videoOnly || second.videoOnly,
+        audioItag = first.audioItag.takeIf { it > 0 } ?: second.audioItag,
     )
 
     private fun JsonObject.primitive(key: String): String =
         (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
+
+    private fun JsonObject.bool(key: String): Boolean =
+        (this[key] as? JsonPrimitive)?.contentOrNull.equals("true", true)
 
     private fun JsonObject.int(key: String): Int =
         (this[key] as? JsonPrimitive)?.intOrNull

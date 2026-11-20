@@ -37,12 +37,18 @@ object CatalogExport {
 
     fun document(catalog: CatalogEntity, posts: List<PostRecord>): String {
         val handles = if (catalog.sourcePlatform == "x") catalog.sourceHandles() else emptyList()
+        val youtubeAccount = if (catalog.sourcePlatform == "youtube") {
+            catalog.sourceAccounts.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("http") }
+        } else {
+            null
+        }
         val root = buildJsonObject {
             put(
                 "meta",
                 buildJsonObject {
                     put("name", catalog.displayTitle())
                     put("post_count", posts.size)
+                    if (youtubeAccount != null) put("account", youtubeAccount)
                     if (handles.size == 1) put("account", handles.single())
                     if (handles.isNotEmpty()) {
                         put("accounts", JsonArray(handles.map { JsonPrimitive(it) }))
@@ -162,15 +168,21 @@ object CatalogExport {
             "variants",
             buildJsonArray {
                 video.variants.forEach { variant ->
-                    if (!variant.url.startsWith("http://") && !variant.url.startsWith("https://")) return@forEach
+                    val direct = variant.url.startsWith("http://") || variant.url.startsWith("https://")
+                    if (!direct && variant.itag <= 0) return@forEach
                     add(
                         buildJsonObject {
-                            put("url", variant.url)
+                            if (direct) put("url", variant.url)
                             put("width", variant.width)
                             put("height", variant.height)
                             put("bitRate", variant.bitRate)
                             if (variant.contentType.isNotBlank()) put("contentType", variant.contentType)
                             if (variant.label.isNotBlank()) put("label", variant.label)
+                            if (variant.itag > 0) put("itag", variant.itag)
+                            if (variant.fps > 0) put("fps", variant.fps)
+                            if (variant.codec.isNotBlank()) put("codec", variant.codec)
+                            if (variant.videoOnly) put("videoOnly", true)
+                            if (variant.audioItag > 0) put("audioItag", variant.audioItag)
                         },
                     )
                 }

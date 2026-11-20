@@ -22,8 +22,11 @@ import com.holyvideo.app.catalog.ScaleMode
 import com.holyvideo.app.catalog.SourceVariants
 import com.holyvideo.app.catalog.formatClock
 import com.holyvideo.app.data.ClipEntity
+import com.holyvideo.app.data.canPlay
 import com.holyvideo.app.data.playbackUrl
 import com.holyvideo.app.data.playbackVariants
+import com.holyvideo.app.youtube.YoutubeHeaders
+import com.holyvideo.app.youtube.YoutubeLadder
 import com.holyvideo.app.databinding.ItemFeedBinding
 import com.holyvideo.app.player.MediaHeaders
 import com.holyvideo.app.player.SeekMath
@@ -50,6 +53,7 @@ class FeedAdapter(
         private set
     var muted: Boolean = false
     var qualityTier: QualityTier = QualityTier.HIGHEST
+    var onYoutube: ((ClipEntity, QualityTier, Long, Boolean, Boolean) -> Unit)? = null
     var playbackSpeed: Float = 1f
     var loopPlayback: Boolean = true
     var longPressBoost: Boolean = true
@@ -163,7 +167,15 @@ class FeedAdapter(
             binding.statusOpen.setOnClickListener {
                 clip?.postUrl?.takeIf { it.isNotBlank() }?.let(onOpen)
             }
-            binding.statusRetry.setOnClickListener { replay(0) }
+            binding.statusRetry.setOnClickListener {
+                val item = clip
+                if (item != null && item.mediaType == "youtube" && !item.mp4Url.startsWith("http")) {
+                    attempt = 0
+                    onYoutube?.invoke(item, qualityTier, pendingSeekMs.coerceAtLeast(0L), wantsPause, true)
+                } else {
+                    replay(0)
+                }
+            }
             binding.statusRematch.setOnClickListener { clip?.let(onRematch) }
             binding.caption.setOnClickListener {
                 onChromeNudged()
@@ -233,7 +245,7 @@ class FeedAdapter(
             binding.pauseIcon.visibility = View.GONE
             binding.buffering.visibility = View.GONE
             binding.scrubPreview.visibility = View.GONE
-            val playable = item.mp4Url.startsWith("http")
+            val playable = item.canPlay()
             binding.seek.isEnabled = playable
             binding.seek.alpha = if (playable) 1f else 0.35f
             binding.seek.max = SeekMath.barMax(item.durationMs)
@@ -262,12 +274,18 @@ class FeedAdapter(
             val item = clip ?: return
             renderMute(mutedNow)
             refreshQualityLabel()
-            if (!item.mp4Url.startsWith("http")) {
+            if (!item.canPlay()) {
                 showMissing()
                 return
             }
-            val url = item.playbackUrl(qualityTier)
             val anchored = seekMs >= 0L
+            if (item.mediaType == "youtube" && !item.mp4Url.startsWith("http")) {
+                binding.buffering.visibility = View.VISIBLE
+                hideStatus()
+                onYoutube?.invoke(item, qualityTier, if (anchored) seekMs else 0L, stayPaused, false)
+                return
+            }
+            val url = item.playbackUrl(qualityTier)
             val busy = startedUrl == url && binding.player.currentState !in setOf(
                 GSYVideoView.CURRENT_STATE_NORMAL,
                 GSYVideoView.CURRENT_STATE_ERROR,
@@ -298,6 +316,12 @@ class FeedAdapter(
         fun applyTier() {
             val item = clip ?: return
             refreshQualityLabel()
+            if (item.mediaType == "youtube" && !item.mp4Url.startsWith("http")) {
+                val paused = wantsPause || binding.player.currentState == GSYVideoView.CURRENT_STATE_PAUSE
+                val position = binding.player.currentPositionWhenPlaying.toLong().coerceAtLeast(0L)
+                onYoutube?.invoke(item, qualityTier, position, paused, false)
+                return
+            }
             if (!item.mp4Url.startsWith("http")) return
             val paused = wantsPause || binding.player.currentState == GSYVideoView.CURRENT_STATE_PAUSE
             val position = binding.player.currentPositionWhenPlaying.toLong().coerceAtLeast(0L)
@@ -468,7 +492,8 @@ class FeedAdapter(
             forcedUrl: String? = null,
         ) {
             val item = clip ?: return
-            val url = forcedUrl?.takeIf { it.startsWith("http") } ?: item.playbackUrl(qualityTier)
+            val url = forcedUrl?.takeIf { it.startsWith("http") || it.startsWith("holyvideo-yt://") }
+                ?: item.playbackUrl(qualityTier)
             if (!url.startsWith("http")) {
                 showMissing()
                 return
@@ -545,9 +570,14 @@ class FeedAdapter(
                     GSYVideoView.CURRENT_STATE_ERROR -> onFailed(token)
                 }
             })
+            val headers = if (url.startsWith("holyvideo-yt://")) {
+                YoutubeHeaders.playback()
+            } else {
+                MediaHeaders.forAttempt(attempt)
+            }
             val started = binding.player.playUrl(
                 url = url,
-                headers = MediaHeaders.forAttempt(attempt),
+                headers = headers,
                 title = item.caption,
                 seekMs = seekMs,
                 loop = loopPlayback,
@@ -558,8 +588,47 @@ class FeedAdapter(
             if (!started) onFailed(token)
         }
 
+        fun playbackToken(): String? = startedUrl
+
+        fun playResolved(token: String, seekMs: Long, stayPaused: Boolean) {
+            wantsPause = stayPaused
+            replay(nextAttempt = 0, seekMs = seekMs.coerceAtLeast(0L), stayPaused = stayPaused, forcedUrl = token)
+        }
+
+        fun showReadFailure(message: String) {
+            binding.buffering.visibility = View.GONE
+            binding.cover.visibility = View.VISIBLE
+            showStatus("没能读出来", message, retry = true, rematch = false)
+        }
+
+        fun rememberRungs(variantsJson: String, width: Int, height: Int) {
+            clip = clip?.copy(
+                variantsJson = variantsJson,
+                width = width.takeIf { it > 0 } ?: clip?.width ?: 0,
+                height = height.takeIf { it > 0 } ?: clip?.height ?: 0,
+            )
+            refreshQualityLabel()
+        }
+
         private fun onFailed(token: Int) {
             if (token != session) return
+            val item = clip
+            if (item != null && item.mediaType == "youtube" && !item.mp4Url.startsWith("http")) {
+                if (YoutubeLadder.allowAnotherResolve(attempt)) {
+                    attempt = 1
+                    onYoutube?.invoke(item, qualityTier, pendingSeekMs.coerceAtLeast(0L), wantsPause, true)
+                    return
+                }
+                binding.buffering.visibility = View.GONE
+                binding.cover.visibility = View.VISIBLE
+                showStatus(
+                    title = "没能播出来",
+                    body = "已重新取过一次地址，还是不能播。可能是地区、年龄或登录限制，这里不会绕过。",
+                    retry = true,
+                    rematch = false,
+                )
+                return
+            }
             if (attempt == 0) {
                 replay(
                     nextAttempt = 1,
@@ -628,7 +697,7 @@ class FeedAdapter(
 
         private fun commitSeek(target: Long, resume: Boolean) {
             val item = clip ?: return
-            if (!item.mp4Url.startsWith("http")) return
+            if (!item.canPlay()) return
             pendingSeekMs = target
             pendingSeekAt = SystemClock.elapsedRealtime()
             lastPositionMs = target
@@ -650,6 +719,10 @@ class FeedAdapter(
                     binding.pauseIcon.visibility = View.VISIBLE
                     onUserPaused(true)
                 }
+                return
+            }
+            if (item.mediaType == "youtube" && !item.mp4Url.startsWith("http")) {
+                onYoutube?.invoke(item, qualityTier, target, !resume, false)
                 return
             }
             replay(attempt, seekMs = target, stayPaused = !resume, forcedUrl = startedUrl)
@@ -715,7 +788,7 @@ class FeedAdapter(
             val item = clip
             val chosen = item?.playbackVariants()?.let { SourceVariants.select(it, qualityTier) }
             binding.qualityLabel.text = when {
-                item == null || !item.mp4Url.startsWith("http") -> "清晰度"
+                item == null || !item.canPlay() -> "清晰度"
                 chosen == null -> "清晰度"
                 else -> SourceVariants.compact(chosen)
             }

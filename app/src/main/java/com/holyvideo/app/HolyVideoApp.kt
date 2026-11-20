@@ -10,6 +10,8 @@ import com.holyvideo.app.data.LibraryRepository
 import com.holyvideo.app.data.SettingsStore
 import com.holyvideo.app.player.NeighborPreloader
 import com.holyvideo.app.player.TwimgHttpFactory
+import com.holyvideo.app.youtube.YoutubeEngine
+import com.holyvideo.app.youtube.YoutubeMedia
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import tv.danmaku.ijk.media.exo2.Exo2PlayerManager
@@ -40,6 +42,12 @@ class HolyVideoApp : Application() {
         ExoSourceManager.setHttpConnectTimeout(12_000)
         ExoSourceManager.setHttpReadTimeout(20_000)
         ExoSourceManager.setExoMediaSourceInterceptListener(TwimgHttpFactory)
+        YoutubeMedia.install(this)
+        try {
+            YoutubeEngine.ensure()
+        } catch (_: Exception) {
+            // Playback reports a failed read instead of crashing the process.
+        }
         repository = LibraryRepository(this, settings)
         preloader = NeighborPreloader(this)
         repository.start()

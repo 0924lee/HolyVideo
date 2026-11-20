@@ -50,7 +50,8 @@ data class FeedClip(
     val variants: List<SourceVariant> = emptyList(),
     val sortIndex: Int = 0,
 ) {
-    val playable: Boolean get() = mp4Url.startsWith("http://") || mp4Url.startsWith("https://")
+    val playable: Boolean
+        get() = mp4Url.startsWith("http://") || mp4Url.startsWith("https://") || mediaType == "youtube"
 }
 
 data class ParsedFile(

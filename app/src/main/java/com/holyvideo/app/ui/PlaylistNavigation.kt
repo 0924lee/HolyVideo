@@ -2,6 +2,7 @@ package com.holyvideo.app.ui
 
 import com.holyvideo.app.catalog.formatClock
 import com.holyvideo.app.data.ClipEntity
+import com.holyvideo.app.data.canPlay
 
 data class PlaylistEntry(
     val index: Int,
@@ -24,7 +25,7 @@ object PlaylistNavigation {
         if (clips.isEmpty()) return emptyList()
         val current = currentIndex.coerceIn(0, clips.lastIndex)
         return clips.mapIndexed { index, clip ->
-            val playable = clip.mp4Url.startsWith("http://") || clip.mp4Url.startsWith("https://")
+            val playable = clip.canPlay()
             val duration = clip.durationLabel.ifBlank {
                 formatClock(clip.durationMs).takeIf { clip.durationMs > 0 }.orEmpty()
             }

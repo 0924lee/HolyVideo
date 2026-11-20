@@ -191,9 +191,18 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                             _prompts.emit(LibraryPrompt.Notice(title, source.message))
                             return@launch
                         }
+                        SourceKind.Youtube -> {
+                            if (source.handles.none { it.startsWith("http") }) {
+                                _ui.update { it.copy(refreshStatus = "") }
+                                _prompts.emit(LibraryPrompt.Notice(title, source.message))
+                            } else {
+                                runYoutube(listOf(id))
+                            }
+                            return@launch
+                        }
                         SourceKind.X -> Unit
                     }
-                } else if (prepared.none { it.second.kind == SourceKind.X }) {
+                } else if (prepared.none { it.second.kind == SourceKind.X || it.second.kind == SourceKind.Youtube }) {
                     val message = prepared.joinToString("\n") { (id, source) ->
                         "${titleOf(id)}：${source.message}"
                     }
@@ -202,15 +211,62 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     return@launch
                 }
                 pendingIds = ids
+                val youtubeIds = prepared.filter { it.second.kind == SourceKind.Youtube && it.second.handles.any { handle -> handle.startsWith("http") } }
+                    .map { it.first }
+                if (youtubeIds.isNotEmpty()) runYoutube(youtubeIds)
+                val xIds = prepared.filter { it.second.kind == SourceKind.X }.map { it.first }
+                if (xIds.isEmpty()) return@launch
+                pendingIds = xIds
                 if (savedSession() == null) {
                     _ui.update { it.copy(refreshStatus = "需要 X 登录后才能更新。") }
                     _prompts.emit(LibraryPrompt.Login("更新需要 X 登录。贴上 cookie 后继续，cookie 不会写进目录。"))
                     return@launch
                 }
-                runRefresh(ids)
+                runRefresh(xIds)
             } finally {
                 _ui.update { it.copy(refreshing = false) }
             }
+        }
+    }
+
+    private suspend fun runYoutube(ids: List<String>) {
+        refreshAlive = true
+        var progress = BatchProgress()
+        val notes = mutableListOf<String>()
+        try {
+            ids.forEachIndexed { index, id ->
+                if (!refreshAlive) {
+                    progress = CatalogRefresh.note(progress, RefreshKind.Cancelled)
+                    return@forEachIndexed
+                }
+                val title = titleOf(id)
+                _ui.update { it.copy(refreshStatus = "${index + 1}/${ids.size} $title") }
+                val result = repository.refreshYoutube(
+                    id = id,
+                    shouldContinue = { refreshAlive },
+                    onProgress = { line ->
+                        _ui.update { it.copy(refreshStatus = "${index + 1}/${ids.size} $title · $line") }
+                    },
+                )
+                progress = CatalogRefresh.note(progress, result.kind)
+                notes += "$title：${result.message}"
+                if (result.kind == RefreshKind.Cancelled) {
+                    refreshAlive = false
+                    return
+                }
+                if (refreshAlive && index < ids.lastIndex) {
+                    kotlinx.coroutines.delay(CatalogRefresh.BETWEEN_CATALOGS_MS)
+                }
+            }
+        } catch (error: CancellationException) {
+            progress = CatalogRefresh.note(progress, RefreshKind.Cancelled)
+            throw error
+        } finally {
+            val tail = if (progress.stop == BatchProgress.Stop.Cancel) "已取消，没写完的目录保持原样。" else ""
+            val status = listOf(progress.summary(), tail, notes.takeLast(4).joinToString("\n"))
+                .filter { it.isNotBlank() }
+                .joinToString("\n")
+            _ui.update { it.copy(refreshStatus = status) }
         }
     }
 
@@ -228,6 +284,10 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 val title = titleOf(id)
                 val source = repository.inspectSource(id)
                 _ui.update { it.copy(refreshStatus = "${index + 1}/${ids.size} $title") }
+                if (source.kind == SourceKind.Youtube) {
+                    progress = CatalogRefresh.note(progress, RefreshKind.Skipped)
+                    return@forEachIndexed
+                }
                 if (source.kind != SourceKind.X) {
                     progress = CatalogRefresh.note(progress, RefreshKind.Skipped)
                     notes += "$title：${source.message}"

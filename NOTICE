@@ -1,0 +1,31 @@
+HolyVideo
+Copyright (c) 2026 0924lee
+
+The original HolyVideo source files are available under the MIT license in LICENSE.
+The distributed application links NewPipe Extractor and is offered under the
+GNU General Public License, version 3 or any later version. See COPYING.
+
+NewPipe Extractor
+Copyright (C) 2017-2026 Team NewPipe and contributors
+https://github.com/TeamNewPipe/NewPipeExtractor
+GNU General Public License, version 3 or any later version
+
+GSYVideoPlayer
+Copyright guoshuyu
+Apache License, Version 2.0
+https://github.com/CarGuo/GSYVideoPlayer
+
+AndroidX Media3
+Apache License, Version 2.0
+https://github.com/androidx/media
+
+This archive is the corresponding source for the HolyVideo debug APK built from
+the same commit. Build with JDK 21 and Android SDK 36:
+
+    ./gradlew :app:assembleDebug
+
+NewPipe Extractor v0.27.1 is fetched from JitPack during the build:
+com.github.TeamNewPipe:NewPipeExtractor:v0.27.1
+Java 17 and core library desugaring (desugar_jdk_libs_nio 2.1.5) are required
+because the app minSdk is 26. No submodules. Do not add cookies, API keys, or
+downloaded videos to the source archive.

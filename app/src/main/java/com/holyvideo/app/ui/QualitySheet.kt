@@ -55,7 +55,11 @@ object QualitySheet {
             })
         }
         variants.forEach { variant ->
-            val playing = variant.url == resolved?.url
+            val playing = if (variant.itag > 0 && variant.url.isBlank()) {
+                variant.itag == resolved?.itag && variant.audioItag == resolved.audioItag
+            } else {
+                variant.url.isNotBlank() && variant.url == resolved?.url
+            }
             val title = SourceVariants.menuTitle(variant) + if (playing) "    正在播放" else ""
             column.addView(row(activity, dp, title, playing) {
                 onPick(if (variants.size == 1) QualityTier.HIGHEST else QualityTier.forVariant(variant))

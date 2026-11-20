@@ -1,5 +1,6 @@
 package com.holyvideo.app.catalog
 
+import com.holyvideo.app.youtube.YoutubeLinks
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -65,6 +66,7 @@ object CatalogParsers {
         if (postsElement.isEmpty()) {
             warnings += "JSON 里没有 posts。"
         }
+        val youtubeDocument = (root as? JsonObject)?.obj("meta")?.string("source") == "youtube"
         val metaName = (root as? JsonObject)?.obj("meta")?.let { meta ->
             meta.string("name")
                 ?: meta.string("title")
@@ -80,7 +82,10 @@ object CatalogParsers {
             }
             val url = obj.string("url", "post_url", "link").orEmpty()
             val status = parseStatus(url)
-            val postId = obj.string("id", "post_id", "status_id").orEmpty().ifBlank { status?.second.orEmpty() }
+            val youtubeId = YoutubeLinks.videoIdOf(url)
+            val postId = obj.string("id", "post_id", "status_id").orEmpty()
+                .ifBlank { youtubeId.orEmpty() }
+                .ifBlank { status?.second.orEmpty() }
             if (postId.isBlank()) {
                 warnings += "第 ${index + 1} 条没有帖子 id，已跳过。"
                 return@forEachIndexed
@@ -105,14 +110,17 @@ object CatalogParsers {
                         array.mapNotNull { element -> (element as? JsonObject)?.let(::readVariant) }
                     }
                     val variants = SourceVariants.normalize(rawVariants, mp4, width, height, bitRate)
+                    val declared = video.string("media_type", "type").orEmpty()
+                    val youtube = youtubeDocument || declared.equals("youtube", true) || youtubeId != null
                     val playback = if (mp4.startsWith("http://") || mp4.startsWith("https://")) {
                         mp4
                     } else {
-                        variants.firstOrNull()?.url.orEmpty()
+                        variants.firstOrNull { it.url.startsWith("http") }?.url.orEmpty()
                     }
+                    val mediaType = if (youtube && playback.isBlank()) "youtube" else declared.ifBlank { "video" }
                     VideoAsset(
-                        mediaKey = video.string("media_key", "key").orEmpty(),
-                        mediaType = video.string("media_type", "type").orEmpty().ifBlank { "video" },
+                        mediaKey = video.string("media_key", "key").orEmpty().ifBlank { if (mediaType == "youtube") postId else "" },
+                        mediaType = mediaType,
                         durationMs = durationMs,
                         durationLabel = durationLabel.ifBlank { formatClock(durationMs) }.takeIf { durationMs > 0 || durationLabel.isNotBlank() }.orEmpty(),
                         width = width,
@@ -121,7 +129,7 @@ object CatalogParsers {
                         mp4Url = playback,
                         bitRate = bitRate,
                         account = account,
-                        postUrl = canonicalPostUrl(account, postId, url),
+                        postUrl = postUrlOf(account, postId, url, youtubeId),
                         caption = caption,
                         createdAtShanghai = created,
                         possiblySensitive = sensitive,
@@ -131,7 +139,7 @@ object CatalogParsers {
             posts += PostRecord(
                 account = account,
                 postId = postId,
-                postUrl = canonicalPostUrl(account, postId, url),
+                postUrl = postUrlOf(account, postId, url, youtubeId),
                 caption = caption,
                 createdAtShanghai = created,
                 possiblySensitive = sensitive,
@@ -235,6 +243,11 @@ object CatalogParsers {
             accounts.all { it == "fxhmrw" } -> "FXHMRW"
             else -> ""
         }
+    }
+
+    fun postUrlOf(account: String, postId: String, raw: String, youtubeId: String?): String {
+        if (youtubeId != null) return YoutubeLinks.watchUrl(youtubeId)
+        return canonicalPostUrl(account, postId, raw)
     }
 
     fun canonicalPostUrl(account: String, postId: String, raw: String): String {

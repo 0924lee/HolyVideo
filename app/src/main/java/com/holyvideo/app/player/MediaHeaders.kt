@@ -7,6 +7,8 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.source.MediaSource
+import com.holyvideo.app.youtube.YoutubeMedia
+import com.holyvideo.app.youtube.YoutubeStage
 import tv.danmaku.ijk.media.exo2.ExoMediaSourceInterceptListener
 import java.io.File
 
@@ -32,7 +34,10 @@ object TwimgHttpFactory : ExoMediaSourceInterceptListener {
         cacheEnable: Boolean,
         isLooping: Boolean,
         cacheDir: File?,
-    ): MediaSource? = null
+    ): MediaSource? {
+        val token = YoutubeStage.tokenFor(dataSource) ?: return null
+        return YoutubeMedia.source(token)
+    }
 
     override fun getHttpDataSourceFactory(
         userAgent: String?,

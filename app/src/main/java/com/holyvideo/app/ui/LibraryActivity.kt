@@ -50,6 +50,9 @@ class LibraryActivity : AppCompatActivity() {
     private val exportAll = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) model.exportAll(uri)
     }
+    private val collectFromYoutube = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        // The new catalog is already saved. The list updates from the repository.
+    }
     private val collectFromX = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val id = result.data?.getStringExtra(XCollectActivity.EXTRA_CATALOG_ID)
         if (result.resultCode == RESULT_OK && !id.isNullOrBlank()) model.play(id)
@@ -71,6 +74,10 @@ class LibraryActivity : AppCompatActivity() {
         binding.collectFromX.setOnClickListener {
             collectFromX.launch(Intent(this, XCollectActivity::class.java))
         }
+        binding.collectFromYoutube.setOnClickListener {
+            collectFromYoutube.launch(Intent(this, YoutubeCollectActivity::class.java))
+        }
+        binding.license.setOnClickListener { showLicense() }
         binding.importFiles.setOnClickListener {
             playAfterImport = false
             launchPicker()
@@ -98,6 +105,7 @@ class LibraryActivity : AppCompatActivity() {
                         binding.importFiles.isEnabled = !state.importing
                         binding.importJson.isEnabled = !state.importing
                         binding.collectFromX.isEnabled = !state.importing
+                        binding.collectFromYoutube.isEnabled = !state.importing
                         binding.exportAll.isEnabled = !state.importing && !state.refreshing && state.catalogs.isNotEmpty()
                         binding.updateAll.isEnabled = !state.importing && !state.refreshing && state.catalogs.isNotEmpty()
                         binding.playAll.isEnabled = !state.refreshing
@@ -245,6 +253,14 @@ class LibraryActivity : AppCompatActivity() {
             .setView(wrap)
             .setNegativeButton("取消", null)
             .setPositiveButton("保存并更新") { _, _ -> model.submitSource(id, input.text?.toString().orEmpty()) }
+            .show()
+    }
+
+    private fun showLicense() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("许可")
+            .setMessage(com.holyvideo.app.AppLicense.summary)
+            .setPositiveButton("知道了", null)
             .show()
     }
 }

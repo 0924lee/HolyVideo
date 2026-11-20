@@ -11,6 +11,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.appcompat.widget.SwitchCompat
 import com.holyvideo.app.R
 import com.holyvideo.app.catalog.PlayerChrome
@@ -78,6 +79,20 @@ object SettingsSheet {
         })
         column.addView(toggle(activity, dp, "预取下一条", "提前缓存相邻一条大约 768KB，不会把整段视频下载下来", current.prefetch) {
             push(current.copy(prefetch = it))
+        })
+        column.addView(TextView(activity).apply {
+            text = "许可"
+            setTextColor(activity.getColor(R.color.brass))
+            textSize = 16f
+            minHeight = dp(48)
+            gravity = Gravity.CENTER_VERTICAL
+            setOnClickListener {
+                MaterialAlertDialogBuilder(activity)
+                    .setTitle("许可")
+                    .setMessage(com.holyvideo.app.AppLicense.summary)
+                    .setPositiveButton("知道了", null)
+                    .show()
+            }
         })
 
         column.addView(section(activity, dp, "声音"))

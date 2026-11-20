@@ -35,7 +35,7 @@
         android:layout_height="wrap_content"
         android:paddingHorizontal="20dp"
         android:paddingBottom="8dp"
-        android:text="导入 Markdown、CSV 或 JSON，或从 X 生成一份公开账号的原视频目录。内置目录也可以点「移除」，移除后下次打开不会自动加回来。"
+        android:text="导入 Markdown、CSV 或 JSON，或从 X、YouTube 生成公开目录。内置目录也可以点「移除」，移除后下次打开不会自动加回来。"
         android:textColor="@color/muted"
         android:textSize="13sp" />
 
@@ -74,6 +74,16 @@
             android:minWidth="0dp"
             android:paddingHorizontal="8dp"
             android:text="更新全部"
+            android:textSize="14sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/license"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="0dp"
+            android:paddingHorizontal="8dp"
+            android:text="许可"
             android:textSize="14sp" />
     </LinearLayout>
 
@@ -136,13 +146,29 @@
             android:visibility="gone" />
     </FrameLayout>
 
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/collectFromX"
-        style="@style/Widget.Material3.Button.OutlinedButton"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginHorizontal="16dp"
-        android:text="从 X 生成" />
+        android:orientation="horizontal"
+        android:paddingHorizontal="16dp">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/collectFromX"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:layout_weight="1"
+            android:text="从 X 生成" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/collectFromYoutube"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="从 YouTube 生成" />
+    </LinearLayout>
 
     <LinearLayout
         android:layout_width="match_parent"
