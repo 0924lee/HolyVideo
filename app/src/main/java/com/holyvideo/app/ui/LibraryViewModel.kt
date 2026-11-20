@@ -72,6 +72,30 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun rename(catalogId: String, raw: String) {
+        viewModelScope.launch {
+            try {
+                repository.renameCatalog(catalogId, raw)
+            } catch (error: IllegalArgumentException) {
+                _toasts.emit(error.message ?: "名称太长")
+            }
+        }
+    }
+
+    fun exportAll(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val bytes = repository.exportListedZip()
+                val stream = getApplication<Application>().contentResolver.openOutputStream(uri)
+                    ?: error("写不了这个位置")
+                stream.use { it.write(bytes) }
+                _toasts.emit("已导出全部目录")
+            } catch (error: Exception) {
+                _toasts.emit(error.message ?: "导出失败")
+            }
+        }
+    }
+
     fun delete(catalogId: String) {
         viewModelScope.launch {
             repository.deleteCatalog(catalogId)

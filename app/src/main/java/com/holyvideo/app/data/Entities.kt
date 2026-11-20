@@ -15,7 +15,11 @@ data class CatalogEntity(
     val importedAt: Long,
     val clipCount: Int,
     val playableCount: Int,
-)
+    @ColumnInfo(defaultValue = "''")
+    val customName: String = "",
+) {
+    fun displayTitle(): String = customName.trim().ifBlank { name }
+}
 
 @Entity(
     tableName = "clips",

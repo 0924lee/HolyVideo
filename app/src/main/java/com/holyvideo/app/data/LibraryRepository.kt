@@ -6,6 +6,9 @@ import android.provider.OpenableColumns
 import androidx.room.Room
 import androidx.room.withTransaction
 import com.holyvideo.app.catalog.BundledSeed
+import com.holyvideo.app.catalog.CatalogExport
+import com.holyvideo.app.catalog.CatalogNames
+import com.holyvideo.app.catalog.ListedCatalog
 import com.holyvideo.app.catalog.CatalogChoice
 import com.holyvideo.app.catalog.CatalogJoiner
 import com.holyvideo.app.catalog.CatalogParsers
@@ -59,7 +62,7 @@ class LibraryRepository(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val ready = CompletableDeferred<Unit>()
     private val db = Room.databaseBuilder(appContext, HolyVideoDatabase::class.java, "holyvideo.db")
-        .addMigrations(HolyVideoDatabase.MIGRATION_1_2)
+        .addMigrations(HolyVideoDatabase.MIGRATION_1_2, HolyVideoDatabase.MIGRATION_2_3)
         .build()
 
     val catalogs: Flow<List<CatalogEntity>> = db.catalogs().observe()
@@ -96,7 +99,7 @@ class LibraryRepository(
         awaitReady()
         when {
             catalogId.isBlank() || catalogId == SettingsStore.ALL -> "全部"
-            else -> db.catalogs().get(catalogId)?.name ?: "HolyVideo"
+            else -> db.catalogs().get(catalogId)?.displayTitle() ?: "HolyVideo"
         }
     }
 
@@ -161,6 +164,7 @@ class LibraryRepository(
                         importedAt = System.currentTimeMillis(),
                         clipCount = clips.size,
                         playableCount = playableCount,
+                        customName = existing?.customName.orEmpty(),
                     ),
                 )
                 added += clips.size
@@ -185,6 +189,20 @@ class LibraryRepository(
             catalogIds = ids,
             errors = errors,
         )
+    }
+
+    suspend fun renameCatalog(id: String, raw: String) = withContext(Dispatchers.IO) {
+        awaitReady()
+        val catalog = db.catalogs().get(id) ?: return@withContext
+        db.catalogs().upsert(CatalogNames.apply(catalog, raw))
+    }
+
+    suspend fun exportListedZip(): ByteArray = withContext(Dispatchers.IO) {
+        awaitReady()
+        val listed = db.catalogs().all()
+            .sortedWith(compareBy<CatalogEntity> { if (it.sourceKind == "bundled") 0 else 1 }.thenByDescending { it.importedAt })
+            .map { catalog -> ListedCatalog(catalog, db.clips().forCatalog(catalog.id)) }
+        CatalogExport.zip(listed)
     }
 
     suspend fun deleteCatalog(id: String) = withContext(Dispatchers.IO) {
@@ -293,6 +311,7 @@ class LibraryRepository(
                     db.clips().deleteCatalog(id)
                     val clips = CatalogJoiner.build(parsed.posts, playableIndex()).clips.map { it.toEntity(id) }
                     db.clips().upsertAll(clips)
+                    val previous = db.catalogs().get(id)
                     db.catalogs().upsert(
                         CatalogEntity(
                             id = id,
@@ -300,9 +319,10 @@ class LibraryRepository(
                             sourceKind = "bundled",
                             fileName = name,
                             storedPath = "",
-                            importedAt = 0L,
+                            importedAt = previous?.importedAt ?: 0L,
                             clipCount = clips.size,
                             playableCount = clips.count { it.mp4Url.startsWith("http") },
+                            customName = previous?.customName.orEmpty(),
                         ),
                     )
                 }

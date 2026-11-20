@@ -164,7 +164,7 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun catalogChoices(): List<Pair<String, String>> {
-        val rows = repository.catalogList().map { it.id to catalogLine(it.name, it.clipCount, it.playableCount) }
+        val rows = repository.catalogList().map { it.id to catalogLine(it.displayTitle(), it.clipCount, it.playableCount) }
         return listOf(SettingsStore.ALL to "全部") + rows
     }
 
