@@ -23,12 +23,23 @@
             android:src="@drawable/ic_back" />
 
         <TextView
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_weight="1"
             android:text="从 X 生成"
             android:textColor="@color/paper"
             android:textSize="22sp"
             android:textStyle="bold" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/helpButton"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="64dp"
+            android:minHeight="44dp"
+            android:text="说明"
+            android:textSize="16sp" />
     </LinearLayout>
 
     <ScrollView
@@ -48,21 +59,10 @@
             android:paddingTop="8dp"
             android:paddingBottom="32dp">
 
-            <TextView
-                android:id="@+id/introText"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:breakStrategy="simple"
-                android:hyphenationFrequency="none"
-                android:lineSpacingExtra="4dp"
-                android:textColor="@color/muted"
-                android:textSize="15sp" />
-
             <EditText
                 android:id="@+id/handleInput"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="18dp"
                 android:hint="用户名"
                 android:importantForAutofill="no"
                 android:inputType="text"
@@ -89,24 +89,13 @@
                 android:textColorHint="@color/muted"
                 android:textSize="16sp" />
 
-            <TextView
-                android:id="@+id/cookieHelp"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:breakStrategy="simple"
-                android:hyphenationFrequency="none"
-                android:lineSpacingExtra="3dp"
-                android:textColor="@color/paper"
-                android:textSize="15sp" />
-
             <EditText
                 android:id="@+id/cookiePaste"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="8dp"
                 android:gravity="top"
-                android:hint="贴在这里"
+                android:hint="整段 cookie"
                 android:importantForAutofill="no"
                 android:inputType="textMultiLine|textNoSuggestions"
                 android:minLines="4"
@@ -151,10 +140,7 @@
                 android:id="@+id/savedHint"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:breakStrategy="simple"
-                android:hyphenationFrequency="none"
-                android:lineSpacingExtra="3dp"
+                android:layout_marginTop="8dp"
                 android:textColor="@color/muted"
                 android:textSize="14sp"
                 android:visibility="gone" />
@@ -163,31 +149,19 @@
                 android:id="@+id/rememberCookies"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="8dp"
                 android:checked="true"
                 android:minHeight="48dp"
-                android:paddingTop="8dp"
-                android:paddingBottom="4dp"
+                android:text="记住登录状态"
                 android:textColor="@color/paper"
                 android:textSize="16sp" />
-
-            <TextView
-                android:id="@+id/rememberDetail"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="40dp"
-                android:layout_marginBottom="4dp"
-                android:breakStrategy="simple"
-                android:hyphenationFrequency="none"
-                android:lineSpacingExtra="2dp"
-                android:textColor="@color/muted"
-                android:textSize="14sp" />
 
             <CheckBox
                 android:id="@+id/skipReplies"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:minHeight="48dp"
+                android:text="跳过回复"
                 android:textColor="@color/paper"
                 android:textSize="16sp" />
 
@@ -196,43 +170,16 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:minHeight="48dp"
-                android:paddingBottom="2dp"
+                android:text="包含转帖"
                 android:textColor="@color/paper"
                 android:textSize="16sp" />
-
-            <TextView
-                android:id="@+id/includeDetail"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="40dp"
-                android:breakStrategy="simple"
-                android:hyphenationFrequency="none"
-                android:textColor="@color/muted"
-                android:textSize="14sp" />
-
-            <TextView
-                android:id="@+id/limitLabel"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:textColor="@color/paper"
-                android:textSize="15sp" />
-
-            <TextView
-                android:id="@+id/limitHelp"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:breakStrategy="simple"
-                android:hyphenationFrequency="none"
-                android:textColor="@color/muted"
-                android:textSize="14sp" />
 
             <EditText
                 android:id="@+id/limitInput"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:hint="条数"
+                android:layout_marginTop="4dp"
+                android:hint="条数，可留空"
                 android:importantForAutofill="no"
                 android:inputType="number"
                 android:maxLines="1"
@@ -242,17 +189,6 @@
                 android:textColor="@color/paper"
                 android:textColorHint="@color/muted"
                 android:textSize="16sp" />
-
-            <TextView
-                android:id="@+id/notesText"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:breakStrategy="simple"
-                android:hyphenationFrequency="none"
-                android:lineSpacingExtra="4dp"
-                android:textColor="@color/muted"
-                android:textSize="14sp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/startButton"

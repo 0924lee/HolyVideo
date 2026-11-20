@@ -6,66 +6,53 @@ import org.junit.Test
 
 class XCollectCopyTest {
     @Test
-    fun everyLineStopsAtAPhraseAndFitsANarrowPhone() {
-        val blocks = listOf(
-            XCollectCopy.intro,
-            XCollectCopy.cookieHelp,
-            XCollectCopy.rememberDetail,
-            XCollectCopy.includeDetail,
-            XCollectCopy.limitHelp,
-            XCollectCopy.notes,
-            XCollectCopy.saved,
-        )
-        for (block in blocks) {
-            for (line in XCollectCopy.lines(block)) {
-                assertTrue(line, XCollectCopy.widthUnits(line) <= 16.0)
-                assertFalse(line, line.endsWith("接"))
-            }
-        }
+    fun theFormKeepsShortLabelsAndHidesTheLongNotes() {
         listOf(
+            XCollectCopy.helpButton,
             XCollectCopy.cookieHint,
             XCollectCopy.tokenHint,
             XCollectCopy.ct0Hint,
-            XCollectCopy.limitHint,
             XCollectCopy.remember,
             XCollectCopy.skipReplies,
             XCollectCopy.includeRetweets,
-            XCollectCopy.limitLabel,
+            XCollectCopy.limitHint,
+            XCollectCopy.saved,
         ).forEach { line ->
             assertFalse(line.contains("\n"))
             assertTrue(line, XCollectCopy.widthUnits(line) <= 12.0)
         }
+        val visible = listOf(
+            XCollectCopy.cookieHint,
+            XCollectCopy.remember,
+            XCollectCopy.includeRetweets,
+            XCollectCopy.limitHint,
+            XCollectCopy.saved,
+        ).joinToString("\n")
+        assertFalse(visible.contains("不下载视频"))
+        assertFalse(visible.contains("3200"))
+        assertFalse(visible.contains("cookies.txt"))
+        assertFalse(visible.contains("接口停止"))
     }
 
     @Test
-    fun theShortenedLabelsKeepTheOriginalMeaning() {
-        val all = listOf(
-            XCollectCopy.intro,
-            XCollectCopy.cookieHelp,
-            XCollectCopy.remember,
-            XCollectCopy.rememberDetail,
-            XCollectCopy.includeRetweets,
-            XCollectCopy.includeDetail,
-            XCollectCopy.limitLabel,
-            XCollectCopy.limitHelp,
-            XCollectCopy.notes,
-            XCollectCopy.saved,
-        ).joinToString("\n")
-        assertTrue(all.contains("不下载视频"))
-        assertTrue(all.contains("不会读取浏览器"))
-        assertTrue(all.contains("写进目录"))
-        assertTrue(all.contains("不用再贴"))
-        assertTrue(all.contains("cookies.txt"))
-        assertTrue(all.contains("JSON"))
-        assertTrue(all.contains("记住登录状态"))
-        assertTrue(all.contains("加密存在这台手机"))
-        assertTrue(all.contains("包含转帖"))
-        assertTrue(all.contains("默认不要"))
-        assertTrue(all.contains("留空"))
-        assertTrue(all.contains("接口停止"))
-        assertTrue(all.contains("3200"))
-        assertTrue(all.contains("403"))
-        assertTrue(all.contains("原帖链接可以长期打开"))
-        assertFalse(XCollectCopy.limitHint.contains("直到"))
+    fun openedHelpKeepsTheFullExplanation() {
+        val help = XCollectCopy.help
+        assertFalse(help.contains("…"))
+        assertFalse(help.contains("..."))
+        assertTrue(help.contains("不下载视频"))
+        assertTrue(help.contains("不会读取浏览器"))
+        assertTrue(help.contains("写进目录"))
+        assertTrue(help.contains("不用再贴"))
+        assertTrue(help.contains("cookies.txt"))
+        assertTrue(help.contains("JSON"))
+        assertTrue(help.contains("auth_token"))
+        assertTrue(help.contains("ct0"))
+        assertTrue(help.contains("加密存在这台手机"))
+        assertTrue(help.contains("包含转帖默认不要"))
+        assertTrue(help.contains("直到接口停止"))
+        assertTrue(help.contains("3200"))
+        assertTrue(help.contains("403"))
+        assertTrue(help.contains("原帖链接可以长期打开"))
+        assertTrue(help.length > 80)
     }
 }

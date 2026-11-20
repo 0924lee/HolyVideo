@@ -3,8 +3,12 @@ package com.holyvideo.app.ui
 import android.content.Intent
 import android.os.Bundle
 import android.text.method.PasswordTransformationMethod
+import android.util.TypedValue
 import android.view.View
+import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -44,21 +48,16 @@ class XCollectActivity : AppCompatActivity() {
             view.updatePadding(top = bars.top, bottom = bars.bottom)
             insets
         }
-        binding.introText.text = XCollectCopy.intro
-        binding.cookieHelp.text = XCollectCopy.cookieHelp
+        binding.helpButton.text = XCollectCopy.helpButton
         binding.cookiePaste.hint = XCollectCopy.cookieHint
         binding.authTokenInput.hint = XCollectCopy.tokenHint
         binding.ct0Input.hint = XCollectCopy.ct0Hint
         binding.rememberCookies.text = XCollectCopy.remember
-        binding.rememberDetail.text = XCollectCopy.rememberDetail
         binding.skipReplies.text = XCollectCopy.skipReplies
         binding.includeRetweets.text = XCollectCopy.includeRetweets
-        binding.includeDetail.text = XCollectCopy.includeDetail
-        binding.limitLabel.text = XCollectCopy.limitLabel
-        binding.limitHelp.text = XCollectCopy.limitHelp
         binding.limitInput.hint = XCollectCopy.limitHint
-        binding.notesText.text = XCollectCopy.notes
         binding.cookiePaste.transformationMethod = PasswordTransformationMethod.getInstance()
+        binding.helpButton.setOnClickListener { showHelp() }
         binding.backButton.setOnClickListener { finish() }
         model.savedHint()?.let { hint ->
             binding.savedHint.visibility = View.VISIBLE
@@ -107,6 +106,26 @@ class XCollectActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun showHelp() {
+        val body = TextView(this).apply {
+            text = XCollectCopy.help
+            setTextColor(getColor(com.holyvideo.app.R.color.paper))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setLineSpacing(0f, 1.35f)
+            val pad = (20 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, pad)
+        }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = false
+            addView(body)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(XCollectCopy.helpTitle)
+            .setView(scroll)
+            .setPositiveButton("知道了", null)
+            .show()
     }
 
     private fun start() {
