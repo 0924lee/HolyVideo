@@ -3,6 +3,7 @@ package com.holyvideo.app.data
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.catalog.SourceVariant
 import com.holyvideo.app.catalog.SourceVariants
+import com.holyvideo.app.catalog.directlyPlayable
 
 fun ClipEntity.playbackVariants(): List<SourceVariant> = SourceVariants.normalize(
     SourceVariants.decode(variantsJson),
@@ -11,6 +12,8 @@ fun ClipEntity.playbackVariants(): List<SourceVariant> = SourceVariants.normaliz
     height,
     bitRate,
 )
+
+fun ClipEntity.canPlay(): Boolean = directlyPlayable(mediaType, mp4Url)
 
 fun ClipEntity.playbackUrl(tier: QualityTier): String {
     val selected = SourceVariants.select(playbackVariants(), tier)?.url.orEmpty()

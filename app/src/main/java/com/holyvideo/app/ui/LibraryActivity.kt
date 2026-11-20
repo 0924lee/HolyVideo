@@ -71,6 +71,9 @@ class LibraryActivity : AppCompatActivity() {
         binding.collectFromX.setOnClickListener {
             collectFromX.launch(Intent(this, XCollectActivity::class.java))
         }
+        binding.collectFromTelegram.setOnClickListener {
+            collectFromX.launch(Intent(this, TelegramCollectActivity::class.java))
+        }
         binding.importFiles.setOnClickListener {
             playAfterImport = false
             launchPicker()

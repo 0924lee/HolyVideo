@@ -2,6 +2,7 @@ package com.holyvideo.app.catalog
 
 import com.holyvideo.app.data.CatalogEntity
 import com.holyvideo.app.data.ClipEntity
+import com.holyvideo.app.data.canPlay
 
 data class RefreshItemResult(
     val kind: RefreshKind,
@@ -64,7 +65,7 @@ object CatalogRefresh {
     fun rowAfter(catalog: CatalogEntity, clips: List<ClipEntity>, now: Long): CatalogEntity {
         return catalog.copy(
             clipCount = clips.size,
-            playableCount = clips.count { it.mp4Url.startsWith("http") },
+            playableCount = clips.count { it.canPlay() },
             refreshedAt = now,
         )
     }

@@ -62,10 +62,11 @@ class FeedPlayer @JvmOverloads constructor(
         speed: Float = 1f,
         releaseOnFocusLoss: Boolean = true,
         confirmMobile: Boolean = false,
+        cache: Boolean = true,
     ): Boolean {
         mSaveChangeViewTIme = 0
         applyPlayback(speed, loop, releaseOnFocusLoss, confirmMobile, live = false)
-        val ready = setUp(url, true, null, HashMap(headers), title)
+        val ready = setUp(url, cache, null, HashMap(headers), title)
         setSeekOnStart(seekMs.coerceAtLeast(0L))
         if (ready) startPlayLogic()
         return ready

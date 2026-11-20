@@ -8,6 +8,7 @@ import kotlinx.serialization.json.contentOrNull
 
 enum class SourceKind {
     X,
+    Telegram,
     Unsupported,
     NeedsConfig,
 }
@@ -20,6 +21,7 @@ data class ResolvedSource(
     val platform: String
         get() = when (kind) {
             SourceKind.X -> "x"
+            SourceKind.Telegram -> "telegram"
             SourceKind.Unsupported -> "unsupported"
             SourceKind.NeedsConfig -> ""
         }
@@ -51,7 +53,7 @@ object CatalogSource {
         if (preferStored && stored != null) return stored
         val inferred = infer(document)
         if (!preferStored && inferred.kind != SourceKind.NeedsConfig) return inferred
-        if (stored != null && stored.kind == SourceKind.X) return stored
+        if (stored != null && (stored.kind == SourceKind.X || stored.kind == SourceKind.Telegram)) return stored
         if (preferStored && document.storedPlatform == "unsupported") {
             return unsupported(document.rawText)
         }
@@ -69,6 +71,7 @@ object CatalogSource {
 
     fun label(platform: String, handles: List<String>): String = when {
         platform == "unsupported" -> "不是 X 目录，无法更新"
+        platform == "telegram" && handles.isNotEmpty() -> "来源 Telegram ${handles.first()}"
         platform == "x" && handles.isNotEmpty() -> {
             val shown = handles.take(3).joinToString(" ") { "@$it" }
             val extra = if (handles.size > 3) " 等${handles.size}个" else ""
@@ -88,10 +91,14 @@ object CatalogSource {
         if (platform == "x" && handles.isNotEmpty()) {
             return ResolvedSource(SourceKind.X, handles, "")
         }
+        if (platform == "telegram" && accounts.isNotBlank()) {
+            return ResolvedSource(SourceKind.Telegram, listOf(accounts.trim()), "")
+        }
         return null
     }
 
     private fun infer(document: SourceDocument): ResolvedSource {
+        telegramSource(document)?.let { return it }
         val urls = linkedSetOf<String>()
         urlPattern.findAll(document.rawText).forEach { urls += it.value.trimEnd('.', ',', ';') }
         document.posts.forEach { post ->
@@ -154,6 +161,27 @@ object CatalogSource {
             "这份目录的地址不是 X，不能用 X 更新。显示名不会被当成用户名。"
         }
         return ResolvedSource(SourceKind.Unsupported, emptyList(), message)
+    }
+
+    private fun telegramSource(document: SourceDocument): ResolvedSource? {
+        val declared = metaField(document.rawText, "source")
+        val telegramPosts = document.posts.any { post -> post.videos.any { it.mediaType.equals("telegram", true) } }
+        if (declared != "telegram" && !telegramPosts) return null
+        val account = metaField(document.rawText, "account").ifBlank {
+            document.posts.firstOrNull { it.account.isNotBlank() }?.account.orEmpty()
+        }.ifBlank { "telegram" }
+        return ResolvedSource(SourceKind.Telegram, listOf(account), "")
+    }
+
+    private fun metaField(rawText: String, key: String): String {
+        if (rawText.isBlank() || !rawText.trimStart().startsWith("{")) return ""
+        val root = try {
+            json.parseToJsonElement(rawText) as? JsonObject
+        } catch (_: Exception) {
+            null
+        } ?: return ""
+        val meta = root["meta"] as? JsonObject ?: return ""
+        return (meta[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
     }
 
     private fun metaHandles(rawText: String): List<String> {

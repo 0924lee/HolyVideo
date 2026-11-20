@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
     <exclude domain="sharedpref" path="holyvideo_x_cookies.xml" />
+    <exclude domain="sharedpref" path="holyvideo_telegram.xml" />
 </full-backup-content>

@@ -11,6 +11,8 @@ import com.holyvideo.app.catalog.RefreshKind
 import com.holyvideo.app.catalog.SourceKind
 import com.holyvideo.app.data.CatalogEntity
 import com.holyvideo.app.data.SettingsStore
+import com.holyvideo.app.telegram.TelegramClient
+import com.holyvideo.app.telegram.TelegramCredentialStore
 import com.holyvideo.app.xcollect.AndroidXTransport
 import com.holyvideo.app.xcollect.XCollectException
 import com.holyvideo.app.xcollect.XCookiePaste
@@ -191,9 +193,16 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                             _prompts.emit(LibraryPrompt.Notice(title, source.message))
                             return@launch
                         }
+                        SourceKind.Telegram -> {
+                            if (!TelegramCredentialStore(getApplication()).isReady()) {
+                                _ui.update { it.copy(refreshStatus = "") }
+                                _prompts.emit(LibraryPrompt.Notice(title, "请先打开「从 Telegram 生成」登录，再更新。没有改这份目录。"))
+                                return@launch
+                            }
+                        }
                         SourceKind.X -> Unit
                     }
-                } else if (prepared.none { it.second.kind == SourceKind.X }) {
+                } else if (prepared.none { it.second.kind == SourceKind.X || it.second.kind == SourceKind.Telegram }) {
                     val message = prepared.joinToString("\n") { (id, source) ->
                         "${titleOf(id)}：${source.message}"
                     }
@@ -202,7 +211,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     return@launch
                 }
                 pendingIds = ids
-                if (savedSession() == null) {
+                val needsX = prepared.any { it.second.kind == SourceKind.X }
+                val needsTelegram = prepared.any { it.second.kind == SourceKind.Telegram }
+                if (needsX && savedSession() == null && !needsTelegram) {
                     _ui.update { it.copy(refreshStatus = "需要 X 登录后才能更新。") }
                     _prompts.emit(LibraryPrompt.Login("更新需要 X 登录。贴上 cookie 后继续，cookie 不会写进目录。"))
                     return@launch
@@ -215,7 +226,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun runRefresh(ids: List<String>) {
-        val session = savedSession() ?: return
+        val session = savedSession()
         refreshAlive = true
         var progress = BatchProgress()
         val notes = mutableListOf<String>()
@@ -228,9 +239,39 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 val title = titleOf(id)
                 val source = repository.inspectSource(id)
                 _ui.update { it.copy(refreshStatus = "${index + 1}/${ids.size} $title") }
+                if (source.kind == SourceKind.Telegram) {
+                    if (!TelegramCredentialStore(getApplication()).isReady()) {
+                        progress = CatalogRefresh.note(progress, RefreshKind.Skipped)
+                        notes += "$title：还没有 Telegram 登录，没有改。"
+                        return@forEachIndexed
+                    }
+                    val result = repository.refreshTelegram(
+                        id = id,
+                        fetch = { target, line, cont ->
+                            TelegramClient.get(getApplication()).collect(target, allowJoin = false, onProgress = line, shouldContinue = cont)
+                        },
+                        shouldContinue = { refreshAlive },
+                        onProgress = { line ->
+                            _ui.update { it.copy(refreshStatus = "${index + 1}/${ids.size} $title · $line") }
+                        },
+                    )
+                    progress = CatalogRefresh.note(progress, result.kind)
+                    notes += "$title：${result.message}"
+                    if (result.kind == RefreshKind.Cancelled) {
+                        refreshAlive = false
+                        return
+                    }
+                    if (refreshAlive && index < ids.lastIndex) kotlinx.coroutines.delay(CatalogRefresh.BETWEEN_CATALOGS_MS)
+                    return@forEachIndexed
+                }
                 if (source.kind != SourceKind.X) {
                     progress = CatalogRefresh.note(progress, RefreshKind.Skipped)
                     notes += "$title：${source.message}"
+                    return@forEachIndexed
+                }
+                if (session == null) {
+                    progress = CatalogRefresh.note(progress, RefreshKind.Skipped)
+                    notes += "$title：需要 X 登录，没有改。"
                     return@forEachIndexed
                 }
                 val result = repository.refreshCatalog(

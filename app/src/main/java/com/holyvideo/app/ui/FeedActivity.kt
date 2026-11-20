@@ -38,9 +38,13 @@ import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.data.ClipEntity
 import com.holyvideo.app.data.playbackUrl
+import com.holyvideo.app.telegram.TelegramClient
+import com.holyvideo.app.telegram.TelegramException
+import com.holyvideo.app.telegram.TelegramPlayback
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import com.holyvideo.app.data.playbackVariants
 import com.holyvideo.app.databinding.ActivityFeedBinding
-import kotlinx.coroutines.launch
 
 class FeedActivity : AppCompatActivity() {
     private lateinit var binding: ActivityFeedBinding
@@ -61,6 +65,7 @@ class FeedActivity : AppCompatActivity() {
     private var shownPlayer = PlayerSettings()
     private var playerApplied = false
     private val preloader by lazy { (application as HolyVideoApp).preloader }
+    private var telegramJob: Job? = null
 
     private val adapter by lazy {
         FeedAdapter(
@@ -97,6 +102,7 @@ class FeedActivity : AppCompatActivity() {
         enableEdgeToEdge()
         binding = ActivityFeedBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        adapter.onTelegram = { clip, seek, paused -> resolveTelegram(clip, seek, paused) }
         onBackPressedDispatcher.addCallback(this, backToPortrait)
         if (savedInstanceState != null) {
             userPaused = savedInstanceState.getBoolean(STATE_PAUSED)
@@ -239,6 +245,7 @@ class FeedActivity : AppCompatActivity() {
             }, 48)
             return
         }
+        if (clip.mediaType != "telegram") telegramJob?.cancel()
         if (clip.mp4Url.startsWith("http") && current.isActiveItem(clip.itemKey) && restoreSeekMs < 0L) {
             current.renderMute(muted)
             current.updatePresentation()
@@ -269,8 +276,34 @@ class FeedActivity : AppCompatActivity() {
             val neighbors = listOfNotNull(
                 state.clips.getOrNull(position + 1),
                 state.clips.getOrNull(position - 1),
-            ).map { it.playbackUrl(adapter.qualityTier) }
+            ).map { it.playbackUrl(adapter.qualityTier) }.filter { it.startsWith("http") }
             preloader.preload(neighbors, com.holyvideo.app.player.MediaHeaders.forAttempt(0))
+        }
+    }
+
+    private fun resolveTelegram(clip: ClipEntity, seekMs: Long, stayPaused: Boolean) {
+        telegramJob?.cancel()
+        telegramJob = lifecycleScope.launch {
+            val holder = visibleHolders().firstOrNull { it.boundClip()?.itemKey == clip.itemKey }
+            holder?.showBufferNote(TelegramPlayback.BUFFER_NOTE)
+            try {
+                val file = TelegramClient.get(this@FeedActivity).cacheVideo(
+                    mediaKey = clip.mediaKey,
+                    onProgress = { line ->
+                        if (holder?.boundClip()?.itemKey == clip.itemKey) holder.showBufferNote(line)
+                    },
+                    shouldContinue = {
+                        !isFinishing && model.ui.value.clips.getOrNull(binding.pager.currentItem)?.itemKey == clip.itemKey
+                    },
+                )
+                val current = model.ui.value.clips.getOrNull(binding.pager.currentItem)
+                if (current?.itemKey != clip.itemKey) return@launch
+                holder?.playFile(file.absolutePath, TelegramPlayback.seekAfterBuffer(seekMs), stayPaused)
+            } catch (error: TelegramException) {
+                holder?.showReadFailure(error.message ?: "没有播出来。")
+            } catch (_: Exception) {
+                holder?.showReadFailure("没有播出来。没有改目录。")
+            }
         }
     }
 
