@@ -38,17 +38,18 @@ class YoutubeTokenPage(
     private var streamingPot: String? = null
     private var playerVideoId: String = ""
 
-    fun start(videoId: String) {
+    fun start(videoId: String, knownVisitor: String? = null) {
         playerVideoId = videoId
         YoutubeEngine.ensure()
         val settings = webView.settings
         settings.javaScriptEnabled = true
         settings.blockNetworkLoads = true
-        settings.userAgentString = TOKEN_USER_AGENT
+        settings.userAgentString = YoutubeHeaders.USER_AGENT
         webView.addJavascriptInterface(Bridge(), JS_INTERFACE)
         main.postDelayed({ finish(null) }, 25_000L)
         worker.execute {
-            visitorData = runCatching { fetchVisitorData() }.getOrNull()
+            visitorData = knownVisitor?.takeIf { it.isNotBlank() }
+                ?: runCatching { fetchVisitorData() }.getOrNull()
             val html = runCatching {
                 appContext.assets.open("po_token.html").bufferedReader().use { it.readText() }
             }.getOrNull()
@@ -206,7 +207,7 @@ class YoutubeTokenPage(
             readTimeout = 20_000
             requestMethod = "POST"
             doOutput = true
-            setRequestProperty("User-Agent", TOKEN_USER_AGENT)
+            setRequestProperty("User-Agent", YoutubeHeaders.USER_AGENT)
             setRequestProperty("Accept", "application/json")
             setRequestProperty("Content-Type", "application/json+protobuf")
             setRequestProperty("x-goog-api-key", GOOGLE_API_KEY)
@@ -229,8 +230,6 @@ class YoutubeTokenPage(
         private const val REQUEST_KEY = "O43z0dpjhgX20SCx4KAo"
         private const val CREATE_URL = "https://www.youtube.com/api/jnn/v1/Create"
         private const val GENERATE_URL = "https://www.youtube.com/api/jnn/v1/GenerateIT"
-        private const val TOKEN_USER_AGENT =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     }
 }
 

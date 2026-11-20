@@ -45,6 +45,35 @@ class YoutubePlaybackRequestTest {
     }
 
     @Test
+    fun completedLoginWithoutThisVideosTokenIsNotStillRequiresConfirmation() {
+        val otherPage = "https://www.youtube.com/watch?v=aaaaaaaaaaa"
+        val target = "jNQXAC9IVRw"
+        assertEquals("https://www.youtube.com/watch?v=$target", YoutubeHandoff.watchToOpen(otherPage, target))
+        assertNull(YoutubeHandoff.watchToOpen("https://www.youtube.com/watch?v=$target", target))
+        assertEquals("visitor-from-page", YoutubeHandoff.visitorFromPage("\"visitor-from-page\""))
+        assertEquals("", YoutubeHandoff.visitorFromPage("null"))
+        val ready = YoutubeHandoff.canExtract("LOGIN_INFO=1", "visitor-from-page", target, "pot-from-page")
+        val omitted = YoutubeHandoff.canExtract("LOGIN_INFO=1", null, target, null)
+        assertTrue(ready)
+        assertFalse(omitted)
+        val status = YoutubeVerifyFlow.statusAfterAttempt(
+            afterConfirmation = true,
+            error = YoutubeException("需要验证", needsVerification = true),
+            sessionAttached = omitted,
+        )
+        assertNotEquals(YoutubeChallenge.STILL_BLOCKED, status)
+        assertTrue(status.contains("网页令牌"))
+        assertTrue(status.contains("开始"))
+        val kept = CatalogRefresh.writeFor(
+            listOf(clip("old")),
+            listOf(clip("new")),
+            complete = false,
+            kind = RefreshKind.Cancelled,
+        )
+        assertNull(kept.clips)
+    }
+
+    @Test
     fun aSavedLoginWithoutAPlayerTokenKeepsTheExtractorClient() {
         assertNull(
             YoutubePlaybackRequest.rewrite(

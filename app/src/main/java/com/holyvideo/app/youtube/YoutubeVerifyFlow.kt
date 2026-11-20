@@ -35,7 +35,7 @@ object YoutubeVerifyFlow {
     }
 
     fun statusAfterSessionHandoff(sessionAttached: Boolean, stillRequiresConfirmation: Boolean): String {
-        if (!sessionAttached) return "登录已经完成，但这次读取没有带上 YouTube 登录。请再点「开始」。"
+        if (!sessionAttached) return YoutubeHandoff.TOKEN_MISSING
         if (stillRequiresConfirmation) return YoutubeChallenge.STILL_BLOCKED
         return ""
     }

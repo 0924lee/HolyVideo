@@ -17,6 +17,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import com.holyvideo.app.databinding.ActivityYoutubeVerifyBinding
 import com.holyvideo.app.youtube.YoutubeChallenge
+import com.holyvideo.app.youtube.YoutubeHandoff
 import com.holyvideo.app.youtube.YoutubeHeaders
 import com.holyvideo.app.youtube.YoutubeLinks
 import com.holyvideo.app.youtube.YoutubeSession
@@ -28,6 +29,7 @@ class YoutubeVerifyActivity : AppCompatActivity() {
     private var tokenPage: YoutubeTokenPage? = null
     private var finished = false
     private var completing = false
+    private var openingTarget = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,26 +84,59 @@ class YoutubeVerifyActivity : AppCompatActivity() {
         if (finished || completing) return
         completing = true
         binding.done.isEnabled = false
-        binding.status.text = "正在把这次登录交给读取。"
-        val manager = CookieManager.getInstance()
-        runCatching { manager.flush() }
-        val raw = YoutubeChallenge.cookiesForSession { url ->
-            runCatching { manager.getCookie(url) }.getOrNull()
-        }
-        YoutubeSession.beginConfirmedSession(raw)
-        runCatching { YoutubeSessionStore(applicationContext).save(YoutubeSession.cookie()) }
-        tokenPage?.close()
-        tokenPage = null
         val videoId = intent.getStringExtra(EXTRA_VIDEO_ID).orEmpty()
             .ifBlank { YoutubeLinks.videoIdOf(intent.getStringExtra(EXTRA_URL).orEmpty()).orEmpty() }
-        if (videoId.isBlank()) {
-            succeed()
+        val target = YoutubeHandoff.watchToOpen(binding.page.url, videoId)
+        if (target != null) {
+            openingTarget = true
+            binding.status.text = "正在打开这条视频，再把登录交给读取。"
+            binding.page.webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String) {
+                    if (!openingTarget || finished) return
+                    if (YoutubeLinks.videoIdOf(url) != videoId && YoutubeLinks.videoIdOf(view.url.orEmpty()) != videoId) return
+                    openingTarget = false
+                    captureAndMint(videoId)
+                }
+            }
+            binding.page.postDelayed({
+                if (!openingTarget || finished) return@postDelayed
+                openingTarget = false
+                captureAndMint(videoId)
+            }, 12_000L)
+            binding.page.loadUrl(target)
             return
         }
-        tokenPage = YoutubeTokenPage(this) { mint ->
-            if (!finished && mint != null) YoutubeSession.commit(null, mint)
-            succeed()
-        }.also { it.start(videoId) }
+        captureAndMint(videoId)
+    }
+
+    private fun captureAndMint(videoId: String, attempt: Int = 0) {
+        if (finished) return
+        binding.status.text = "正在把这次登录交给读取。"
+        binding.page.evaluateJavascript(YoutubeHandoff.VISITOR_JS) { raw ->
+            if (finished) return@evaluateJavascript
+            val visitor = YoutubeHandoff.visitorFromPage(raw)
+            if (visitor.isBlank() && attempt < 1) {
+                binding.page.postDelayed({ captureAndMint(videoId, attempt + 1) }, 800L)
+                return@evaluateJavascript
+            }
+            val manager = CookieManager.getInstance()
+            runCatching { manager.flush() }
+            val cookies = YoutubeChallenge.cookiesForSession { url ->
+                runCatching { manager.getCookie(url) }.getOrNull()
+            }
+            YoutubeSession.beginConfirmedSession(cookies)
+            runCatching { YoutubeSessionStore(applicationContext).save(YoutubeSession.cookie()) }
+            tokenPage?.close()
+            tokenPage = null
+            if (videoId.isBlank()) {
+                succeed()
+                return@evaluateJavascript
+            }
+            tokenPage = YoutubeTokenPage(this) { mint ->
+                if (!finished && mint != null) YoutubeSession.commit(null, mint)
+                succeed()
+            }.also { it.start(videoId, visitor) }
+        }
     }
 
     private fun succeed() {

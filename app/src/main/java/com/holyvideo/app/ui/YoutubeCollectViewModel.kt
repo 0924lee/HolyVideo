@@ -7,6 +7,7 @@ import com.holyvideo.app.HolyVideoApp
 import com.holyvideo.app.data.ImportFile
 import com.holyvideo.app.youtube.YoutubeChallenge
 import com.holyvideo.app.youtube.YoutubeEngine
+import com.holyvideo.app.youtube.YoutubeHandoff
 import com.holyvideo.app.youtube.YoutubeException
 import com.holyvideo.app.youtube.YoutubeLinks
 import com.holyvideo.app.youtube.YoutubeSession
@@ -48,6 +49,17 @@ class YoutubeCollectViewModel(app: Application) : AndroidViewModel(app) {
     fun retryAfterVerification() {
         if (pendingRaw.isBlank()) return
         resumeStarted = true
+        val videoId = YoutubeLinks.videoIdOf(pendingRaw).orEmpty()
+        if (!YoutubeHandoff.canExtract(
+                YoutubeSession.cookie(),
+                YoutubeSession.visitorData(),
+                videoId,
+                YoutubeSession.playerPot(videoId),
+            )
+        ) {
+            _ui.update { it.copy(running = false, verifyUrl = null, status = YoutubeHandoff.TOKEN_MISSING) }
+            return
+        }
         begin(pendingRaw, afterVerification = true)
     }
 
@@ -126,7 +138,12 @@ class YoutubeCollectViewModel(app: Application) : AndroidViewModel(app) {
                         status = YoutubeVerifyFlow.statusAfterAttempt(
                             afterVerification,
                             error,
-                            sessionAttached = YoutubeSession.hasLoginCookie() || YoutubeSession.hasAnyPlayerToken(),
+                            sessionAttached = YoutubeHandoff.canExtract(
+                                YoutubeSession.cookie(),
+                                YoutubeSession.visitorData(),
+                                YoutubeLinks.videoIdOf(pendingRaw).orEmpty(),
+                                YoutubeSession.playerPot(YoutubeLinks.videoIdOf(pendingRaw).orEmpty()),
+                            ),
                         ),
                     )
                 }
