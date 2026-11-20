@@ -45,7 +45,11 @@ class HolyVideoApp : Application() {
         ExoSourceManager.setHttpReadTimeout(20_000)
         ExoSourceManager.setExoMediaSourceInterceptListener(TwimgHttpFactory)
         YoutubeMedia.install(this)
-        runCatching { YoutubeSession.restore(YoutubeSessionStore(this).load()) }
+        runCatching {
+            val store = YoutubeSessionStore(this)
+            YoutubeSession.restore(store.load())
+            YoutubeSession.restoreVisitor(store.loadVisitor())
+        }
         try {
             YoutubeEngine.ensure()
         } catch (_: Exception) {

@@ -45,6 +45,13 @@ object YoutubeSession : PoTokenProvider {
         commit(rawCookie, null)
     }
 
+    fun restoreVisitor(value: String?) {
+        if (value.isNullOrBlank()) return
+        synchronized(lock) {
+            if (visitorData.isNullOrBlank()) visitorData = value
+        }
+    }
+
     fun beginConfirmedSession(rawCookie: String?) {
         synchronized(lock) {
             val cleaned = YoutubeChallenge.youtubeCookieHeader(rawCookie)

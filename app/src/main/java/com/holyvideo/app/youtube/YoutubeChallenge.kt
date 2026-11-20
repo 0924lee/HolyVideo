@@ -10,6 +10,8 @@ object YoutubeChallenge {
     const val STILL_BLOCKED = "网页令牌已经交给读取，但 YouTube 的播放请求仍要求确认不是机器人。没有反复重试，也没有绕过年龄、地区、付费或 DRM。可以再点「开始」再试一次。没有改目录。"
     const val PAGE_RELOAD = "YouTube 要求重新打开这个页面。可以再点「开始」完成一次确认。没有反复重试，也没有绕过年龄、地区、付费或 DRM。"
     const val PLAYER_REFUSED = "YouTube 的播放请求没有返回可读取的内容。没有改目录。可以再点「开始」再试一次。"
+    const val NO_PLAYABLE_STREAM = "播放数据里没有可播放的公开地址。没有改目录。"
+    const val NEEDS_VIDEO_TOKEN = "这条还没有这支视频的网页播放令牌，所以没有拿到可播放的地址。可以打开确认页完成一次。没有改目录。"
 
     private val xCookieNames = setOf("auth_token", "ct0")
     private val loginCookieNames = setOf(
@@ -148,4 +150,21 @@ object YoutubeChallenge {
     }
 
     enum class Completion { Ready, NotReady }
+}
+
+object YoutubePlaybackFailure {
+    data class Outcome(val message: String, val needsVerification: Boolean)
+
+    fun classify(text: String, hasPlayerToken: Boolean): Outcome? {
+        val empty = text.contains("Could not get any stream", ignoreCase = true) ||
+            text.contains("Couldn't get video", ignoreCase = true) ||
+            text.contains("Couldn't get audio", ignoreCase = true) ||
+            text.contains("error variable", ignoreCase = true)
+        if (!empty) return null
+        return if (hasPlayerToken) {
+            Outcome(YoutubeChallenge.NO_PLAYABLE_STREAM, false)
+        } else {
+            Outcome(YoutubeChallenge.NEEDS_VIDEO_TOKEN, true)
+        }
+    }
 }

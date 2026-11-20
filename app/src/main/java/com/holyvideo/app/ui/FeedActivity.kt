@@ -46,7 +46,11 @@ import com.holyvideo.app.youtube.YoutubeChallenge
 import com.holyvideo.app.youtube.YoutubeVerifyFlow
 import com.holyvideo.app.youtube.YoutubeEngine
 import com.holyvideo.app.youtube.YoutubeException
+import com.holyvideo.app.youtube.YoutubeHandoff
 import com.holyvideo.app.youtube.YoutubeHeaders
+import com.holyvideo.app.youtube.YoutubeSession
+import com.holyvideo.app.youtube.YoutubeSessionStore
+import com.holyvideo.app.youtube.YoutubeTokenPage
 import com.holyvideo.app.youtube.YoutubeLadder
 import com.holyvideo.app.youtube.YoutubePiece
 import com.holyvideo.app.youtube.YoutubePrepared
@@ -55,7 +59,9 @@ import com.holyvideo.app.youtube.YoutubeWarm
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 
 class FeedActivity : AppCompatActivity() {
     private lateinit var binding: ActivityFeedBinding
@@ -328,6 +334,14 @@ class FeedActivity : AppCompatActivity() {
     ) {
         youtubeJob?.cancel()
         youtubeJob = lifecycleScope.launch {
+            if (YoutubeHandoff.playbackNeedsMint(
+                    YoutubeSession.visitorData(),
+                    clip.postId,
+                    YoutubeSession.playerPot(clip.postId),
+                )
+            ) {
+                mintPlayerToken(clip.postId)
+            }
             val prepared = withContext(Dispatchers.IO) {
                 try {
                     val resolved = YoutubeEngine.resolve(clip.postId, tier, refresh)
@@ -406,6 +420,28 @@ class FeedActivity : AppCompatActivity() {
             graph().repository.rememberYoutubeLadder(clip.catalogId, clip.itemKey, ready.rungs, ready.width, ready.height)
             holder.playResolved(ready.token, seekMs, stayPaused)
         }
+    }
+
+    private suspend fun mintPlayerToken(videoId: String): Boolean = suspendCancellableCoroutine { cont ->
+        val visitor = YoutubeSession.visitorData().orEmpty()
+        if (visitor.isBlank() || videoId.isBlank()) {
+            cont.resume(false)
+            return@suspendCancellableCoroutine
+        }
+        var page: YoutubeTokenPage? = null
+        page = YoutubeTokenPage(this) { mint ->
+            if (mint != null) YoutubeSession.commit(null, mint)
+            runCatching {
+                YoutubeSessionStore(applicationContext).save(
+                    YoutubeSession.cookie(),
+                    YoutubeSession.visitorData(),
+                )
+            }
+            page?.close()
+            if (cont.isActive) cont.resume(YoutubeSession.hasPlayerToken(videoId))
+        }
+        cont.invokeOnCancellation { page?.close() }
+        page?.start(videoId, visitor)
     }
 
     private fun offerYoutubeVerification(clip: ClipEntity, refresh: Boolean): Boolean {

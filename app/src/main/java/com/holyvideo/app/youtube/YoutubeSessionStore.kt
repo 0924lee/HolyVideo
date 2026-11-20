@@ -21,11 +21,16 @@ class YoutubeSessionStore(context: Context) {
         return YoutubeChallenge.youtubeCookieHeader(file.getString(KEY_COOKIE, ""))
     }
 
-    fun save(cookieHeader: String) {
+    fun loadVisitor(): String = open()?.getString(KEY_VISITOR, "").orEmpty()
+
+    fun save(cookieHeader: String, visitor: String? = null) {
         val cleaned = YoutubeChallenge.youtubeCookieHeader(cookieHeader)
-        if (cleaned.isBlank()) return
+        if (cleaned.isBlank() && visitor.isNullOrBlank()) return
         val file = open() ?: return
-        file.edit().putString(KEY_COOKIE, cleaned).apply()
+        val edit = file.edit()
+        if (cleaned.isNotBlank()) edit.putString(KEY_COOKIE, cleaned)
+        if (!visitor.isNullOrBlank()) edit.putString(KEY_VISITOR, visitor)
+        edit.apply()
     }
 
     fun forget() {
@@ -67,6 +72,7 @@ class YoutubeSessionStore(context: Context) {
     companion object {
         const val FILE = "holyvideo_youtube_session"
         private const val KEY_COOKIE = "cookie"
+        private const val KEY_VISITOR = "visitor"
         private val YOUTUBE_ORIGINS = listOf(
             "https://www.youtube.com",
             "https://m.youtube.com",

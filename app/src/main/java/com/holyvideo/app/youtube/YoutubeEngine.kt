@@ -97,7 +97,7 @@ object YoutubeEngine {
         } catch (error: YoutubeException) {
             throw error
         } catch (error: Exception) {
-            throw explain(error)
+            throw explain(error, "")
         }
     }
 
@@ -108,7 +108,7 @@ object YoutubeEngine {
         } catch (error: YoutubeException) {
             throw error
         } catch (error: Exception) {
-            throw explain(error)
+            throw explain(error, videoId)
         }
     }
 
@@ -341,7 +341,7 @@ object YoutubeEngine {
         append('"')
     }
 
-    private fun explain(error: Throwable): YoutubeException {
+    private fun explain(error: Throwable, videoId: String): YoutubeException {
         if (error is YoutubeException) return error
         val name = generateSequence(error) { it.cause }.map { it.javaClass.simpleName }.joinToString(" ")
         val text = generateSequence(error) { it.cause }.mapNotNull { it.message }.joinToString(" ")
@@ -360,7 +360,17 @@ object YoutubeEngine {
                 "YouTube 要求确认不是机器人。可以在应用里打开它的页面，由你自己完成。取消不会改目录。",
                 needsVerification = true,
             )
-            else -> YoutubeException("没有读成：${redact(text.ifBlank { "未知错误" })}")
+            else -> {
+                val empty = YoutubePlaybackFailure.classify(
+                    text,
+                    hasPlayerToken = videoId.isNotBlank() && YoutubeSession.hasPlayerToken(videoId),
+                )
+                if (empty != null) {
+                    YoutubeException(empty.message, needsVerification = empty.needsVerification)
+                } else {
+                    YoutubeException("没有读成：${redact(text.ifBlank { "未知错误" })}")
+                }
+            }
         }
     }
 

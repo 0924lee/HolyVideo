@@ -86,6 +86,15 @@ object YoutubeHandoff {
         return text
     }
 
+    /**
+     * A channel import does not mint a player token for every video.
+     * Playback of one saved video still needs a player token for that id,
+     * using the visitor from the confirmation the user already finished.
+     */
+    fun playbackNeedsMint(visitor: String?, videoId: String, playerPot: String?): Boolean {
+        return videoId.isNotBlank() && !visitor.isNullOrBlank() && playerPot.isNullOrBlank()
+    }
+
     fun canExtract(cookie: String, visitor: String?, videoId: String, playerPot: String?): Boolean {
         if (!YoutubeChallenge.hasYoutubeLogin(cookie)) return false
         if (videoId.isBlank()) return true

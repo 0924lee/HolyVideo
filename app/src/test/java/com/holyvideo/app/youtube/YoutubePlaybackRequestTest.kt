@@ -1,5 +1,6 @@
 package com.holyvideo.app.youtube
 
+import com.holyvideo.app.catalog.CatalogParsers
 import com.holyvideo.app.catalog.CatalogRefresh
 import com.holyvideo.app.catalog.RefreshKind
 import com.holyvideo.app.data.ClipEntity
@@ -218,6 +219,44 @@ class YoutubePlaybackRequestTest {
         assertEquals("VISITOR_INFO1_LIVE=abc; LOGIN_INFO=1", merged)
         assertTrue(YoutubeChallenge.hasYoutubeLogin(merged))
         assertFalse(YoutubeChallenge.hasYoutubeLogin("VISITOR_INFO1_LIVE=abc"))
+    }
+
+    @Test
+    fun importedChannelItemResolvesByVideoIdAndEmptyStreamsAreNotTheEnglishCatchAll() {
+        val parsed = CatalogParsers.parseJson(
+            "videos.json",
+            """{"meta":{"name":"videos","source":"youtube","account":"https://www.youtube.com/@8KClarity"},"posts":[{"account":"8K Clarity","id":"sk-CCMrgysw","url":"https://www.youtube.com/watch?v=sk-CCMrgysw","caption":"Colors Beyond Imagination | 8K HDR Dolby Vision Demo (60FPS)","videos":[{"media_type":"youtube","media_key":"sk-CCMrgysw","duration_ms":577000}]}]}""",
+        )
+        val item = parsed.posts.single()
+        assertEquals("sk-CCMrgysw", item.postId)
+        assertEquals("youtube", item.videos.single().mediaType)
+        assertEquals("", item.videos.single().mp4Url)
+        assertEquals("https://www.youtube.com/watch?v=sk-CCMrgysw", item.postUrl)
+        YoutubeSession.clear()
+        YoutubeSession.beginConfirmedSession("LOGIN_INFO=1")
+        YoutubeSession.commit(null, YoutubeMint("visitor-from-page", "stream-token", "", ""))
+        assertTrue(YoutubeHandoff.playbackNeedsMint(YoutubeSession.visitorData(), item.postId, YoutubeSession.playerPot(item.postId)))
+        val english = """Could not get any stream. See error variable to get further details."""
+        val missing = YoutubePlaybackFailure.classify(english, hasPlayerToken = false)
+        assertEquals(YoutubeChallenge.NEEDS_VIDEO_TOKEN, missing?.message)
+        assertEquals(true, missing?.needsVerification)
+        assertFalse(missing?.message.orEmpty().contains("Could not get any stream"))
+        assertFalse(missing?.message.orEmpty().contains("error variable"))
+        assertNotEquals(YoutubeChallenge.STILL_BLOCKED, missing?.message)
+        YoutubeSession.commit(null, YoutubeMint("visitor-from-page", "stream-token", item.postId, "player-token"))
+        assertFalse(YoutubeHandoff.playbackNeedsMint(YoutubeSession.visitorData(), item.postId, YoutubeSession.playerPot(item.postId)))
+        val refused = YoutubePlaybackFailure.classify(english, hasPlayerToken = true)
+        assertEquals(YoutubeChallenge.NO_PLAYABLE_STREAM, refused?.message)
+        assertEquals(false, refused?.needsVerification)
+        assertNotEquals(YoutubeChallenge.STILL_BLOCKED, refused?.message)
+        val kept = CatalogRefresh.writeFor(
+            listOf(clip("old")),
+            listOf(clip("new")),
+            complete = false,
+            kind = RefreshKind.Failed,
+        )
+        assertNull(kept.clips)
+        YoutubeSession.clear()
     }
 
     private fun sha1Hex(value: String): String {

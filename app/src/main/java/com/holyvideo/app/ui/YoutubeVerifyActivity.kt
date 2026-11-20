@@ -126,15 +126,16 @@ class YoutubeVerifyActivity : AppCompatActivity() {
             }
             YoutubeSession.beginConfirmedSession(cookies)
             YoutubeSession.noteWatchPage(page.clientVersion, page.signatureTimestamp)
-            runCatching { YoutubeSessionStore(applicationContext).save(YoutubeSession.cookie()) }
             tokenPage?.close()
             tokenPage = null
-            if (videoId.isBlank()) {
-                succeed()
-                return@evaluateJavascript
-            }
             tokenPage = YoutubeTokenPage(this) { mint ->
                 if (!finished && mint != null) YoutubeSession.commit(null, mint)
+                runCatching {
+                    YoutubeSessionStore(applicationContext).save(
+                        YoutubeSession.cookie(),
+                        YoutubeSession.visitorData(),
+                    )
+                }
                 succeed()
             }.also { it.start(videoId, visitor) }
         }
