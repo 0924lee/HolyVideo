@@ -264,6 +264,7 @@ class LibraryRepository(
         val existing = db.clips().forCatalog(catalog.id)
         val incoming = mutableListOf<ClipEntity>()
         val problems = mutableListOf<String>()
+        var complete = true
         val collector = XCollector(transport)
         resolved.handles.forEachIndexed { index, handle ->
             if (!shouldContinue()) return@withContext RefreshItemResult(RefreshKind.Cancelled, "已取消，这份目录没有改。")
@@ -272,43 +273,46 @@ class LibraryRepository(
             when (val fetched = fetchAccount(collector, session, handle, shouldContinue, onProgress, sleeper)) {
                 is AccountFetch.Ok -> incoming += clipsFromJson(catalog.id, fetched.json)
                 is AccountFetch.Empty -> Unit
+                is AccountFetch.Incomplete -> {
+                    complete = false
+                    problems += "@$handle：${fetched.message}"
+                }
                 is AccountFetch.Auth -> return@withContext RefreshItemResult(RefreshKind.Auth, fetched.message)
                 is AccountFetch.Cancelled -> return@withContext RefreshItemResult(RefreshKind.Cancelled, "已取消，这份目录没有改。")
-                is AccountFetch.Failed -> problems += "@$handle：${fetched.message}"
+                is AccountFetch.Failed -> {
+                    complete = false
+                    problems += "@$handle：${fetched.message}"
+                }
             }
         }
         if (!shouldContinue()) return@withContext RefreshItemResult(RefreshKind.Cancelled, "已取消，这份目录没有改。")
-        if (incoming.isEmpty()) {
-            val message = if (problems.isEmpty()) {
-                "没有读到新视频，原来的 ${existing.size} 条还在。"
-            } else {
-                "没有写入。原来的 ${existing.size} 条还在。\n" + problems.joinToString("\n")
-            }
-            val kind = if (problems.isEmpty()) RefreshKind.Retained else RefreshKind.Failed
-            return@withContext RefreshItemResult(kind, message)
-        }
-        val merged = CatalogRefresh.merge(existing, incoming)
-        val stored = CatalogRefresh.clipsToStore(existing, incoming, RefreshKind.Updated) ?: existing
-        val posts = CatalogExport.postsOf(incoming)
-        db.withTransaction {
-            db.clips().upsertAll(stored)
-            val playable = playableRows(posts)
-            if (playable.isNotEmpty()) db.playables().upsertAll(playable)
-            db.catalogs().upsert(
-                catalog.copy(
-                    clipCount = merged.clips.size,
-                    playableCount = merged.clips.count { it.mp4Url.startsWith("http") },
-                    sourcePlatform = "x",
-                    sourceAccounts = CatalogSource.encodeAccounts(resolved.handles),
-                    refreshedAt = System.currentTimeMillis(),
-                ),
+        val kind = if (complete) RefreshKind.Updated else if (problems.isEmpty()) RefreshKind.Retained else RefreshKind.Failed
+        val write = CatalogRefresh.writeFor(existing, incoming, complete, kind)
+        val replacement = write.clips
+        if (replacement == null) {
+            return@withContext RefreshItemResult(
+                kind,
+                "没有替换。原来的 ${existing.size} 条还在。\n" + problems.joinToString("\n"),
             )
         }
-        val problem = if (problems.isEmpty()) "" else "\n" + problems.joinToString("\n")
-        RefreshItemResult(
-            RefreshKind.Updated,
-            "新增 ${merged.added} 条，更新 ${merged.refreshed} 条，保留 ${merged.kept} 条。$problem".trim(),
-        )
+        val posts = CatalogExport.postsOf(replacement)
+        val removedPosts = existing.map { it.postId }.toSet() - replacement.map { it.postId }.toSet()
+        db.withTransaction {
+            db.clips().deleteCatalog(catalog.id)
+            if (replacement.isNotEmpty()) db.clips().upsertAll(replacement)
+            val playable = playableRows(posts)
+            if (playable.isNotEmpty()) db.playables().upsertAll(playable)
+            for (postId in removedPosts) {
+                if (db.clips().countForPost(postId) == 0) db.playables().deleteForPost(postId)
+            }
+            db.catalogs().upsert(CatalogRefresh.rowAfter(catalog, replacement, System.currentTimeMillis()))
+        }
+        val message = if (replacement.isEmpty()) {
+            "这次已完整读完，没有可播放的视频。原来的 ${existing.size} 条已删除。"
+        } else {
+            "已换成这次读到的 ${replacement.size} 条，原来不在这次结果里的已删除。"
+        }
+        RefreshItemResult(RefreshKind.Updated, message)
     }
 
     private suspend fun rememberResolvedSources() {
@@ -363,7 +367,22 @@ class LibraryRepository(
                     shouldContinue = shouldContinue,
                     onProgress = onProgress,
                 )
-                return if (outcome.kept == 0 || outcome.json.isBlank()) AccountFetch.Empty else AccountFetch.Ok(outcome.json)
+                val limited = !outcome.complete && outcome.warnings.any { it.contains("限流") }
+                if (limited && attempt < CatalogRefresh.RATE_LIMIT_RETRIES) {
+                    attempt++
+                    onProgress("X 限流，稍后再试 @$handle")
+                    sleeper(CatalogRefresh.RATE_LIMIT_BACKOFF_MS)
+                    continue
+                }
+                return when {
+                    !outcome.complete -> AccountFetch.Incomplete(
+                        outcome.warnings.firstOrNull { it.contains("限流") || it.contains("上限") }
+                            ?: "时间线没有读完，不能确认这是全部视频。",
+                    )
+                    outcome.kept > 0 && outcome.json.isBlank() -> AccountFetch.Incomplete("结果是空的，不能确认已经读完。")
+                    outcome.kept == 0 -> AccountFetch.Empty
+                    else -> AccountFetch.Ok(outcome.json)
+                }
             } catch (error: XCollectException) {
                 if (error.cancelled) return AccountFetch.Cancelled
                 if (error.invalidatesLogin) return AccountFetch.Auth(error.message ?: "登录已失效。请再贴一次新的 cookie。")
@@ -654,6 +673,7 @@ class LibraryRepository(
 private sealed class AccountFetch {
     data class Ok(val json: String) : AccountFetch()
     data object Empty : AccountFetch()
+    data class Incomplete(val message: String) : AccountFetch()
     data class Failed(val message: String) : AccountFetch()
     data class Auth(val message: String) : AccountFetch()
     data object Cancelled : AccountFetch()

@@ -40,6 +40,7 @@ data class XCollectOutcome(
     val skippedSafety: Int,
     val safetyIds: List<String>,
     val warnings: List<String>,
+    val complete: Boolean = false,
 ) {
     fun summary(): String {
         val parts = mutableListOf(
@@ -182,9 +183,13 @@ class XCollector(
         var previousCursor: String? = null
         var emptyPages = 0
         var pageNumber = 0
+        var stop = TimelineStop.PageCap
         while (pageNumber < MAX_PAGES) {
             if (!shouldContinue()) throw XCollectException("已取消。", cancelled = true)
-            if (request.limit > 0 && raw.count { it.videos.isNotEmpty() } >= request.limit) break
+            if (request.limit > 0 && raw.count { it.videos.isNotEmpty() } >= request.limit) {
+                stop = TimelineStop.RequestLimit
+                break
+            }
             pageNumber++
             onProgress("正在读取第 $pageNumber 页")
             val body = try {
@@ -199,6 +204,7 @@ class XCollector(
             } catch (error: XCollectException) {
                 if (raw.isNotEmpty() && error.message?.contains("限流") == true) {
                     warnings += error.message.orEmpty()
+                    stop = TimelineStop.RateLimited
                     break
                 }
                 throw error
@@ -206,17 +212,23 @@ class XCollector(
             val page = XTimeline.page(body)
             if (page.posts.isEmpty()) {
                 emptyPages++
-                if (page.cursor.isNullOrBlank() || emptyPages >= 3) break
+                if (page.cursor.isNullOrBlank() || emptyPages >= 3) {
+                    stop = TimelineStop.TimelineEnded
+                    break
+                }
             } else {
                 emptyPages = 0
                 raw += page.posts
             }
             val next = page.cursor
-            if (next.isNullOrBlank() || next == previousCursor || next == cursor) break
+            if (next.isNullOrBlank() || next == previousCursor || next == cursor) {
+                stop = TimelineStop.TimelineEnded
+                break
+            }
             previousCursor = cursor
             cursor = next
         }
-        if (pageNumber >= MAX_PAGES) {
+        if (stop == TimelineStop.PageCap) {
             warnings += "已到本机读取上限。X 的时间线还会分页，部分接口大约到 3200 条就停。"
         }
         val limited = limitPosts(raw, request.limit)
@@ -242,6 +254,7 @@ class XCollector(
             skippedSafety = draft.skippedSafety,
             safetyIds = draft.safetyIds,
             warnings = warnings,
+            complete = stop == TimelineStop.TimelineEnded || stop == TimelineStop.RequestLimit,
         )
     }
 
@@ -344,6 +357,13 @@ class XCollector(
 
     companion object {
         const val MAX_PAGES = 80
+
+        private enum class TimelineStop {
+            TimelineEnded,
+            RequestLimit,
+            RateLimited,
+            PageCap,
+        }
         private val json = Json { ignoreUnknownKeys = true }
         private val missingFeature = Regex("features cannot be null: ([^\"]+)")
 

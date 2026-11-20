@@ -42,6 +42,7 @@ class XCollectTest {
     fun fixtureBecomesImportableCatalog() {
         val outcome = collect()
         assertEquals("DemoUser", outcome.account)
+        assertTrue(outcome.complete)
         assertFalse(outcome.json.contains("token-value"))
         assertFalse(outcome.json.contains("ct0-value"))
         assertFalse(outcome.json.contains("loli dance"))
@@ -155,6 +156,27 @@ class XCollectTest {
             assertTrue(error.message.orEmpty().contains("登录"))
             assertTrue(error.invalidatesLogin)
         }
+    }
+
+    @Test
+    fun rateLimitAfterTheFirstPageIsNotACompleteRefresh() {
+        var mediaCalls = 0
+        val transport = XTransport { url, _ ->
+            when {
+                "UserByScreenName" in url -> XHttpResult(200, text("xcollect/user.json"))
+                else -> {
+                    mediaCalls++
+                    if (mediaCalls == 1) XHttpResult(200, text("xcollect/media_page.json"))
+                    else XHttpResult(429, """{"errors":[{"code":88,"message":"Rate limit exceeded."}]}""")
+                }
+            }
+        }
+        val outcome = XCollector(transport) { Instant.parse("2026-11-20T00:00:00Z") }.collect(
+            XCollectRequest(handle = "DemoUser", session = session),
+        )
+        assertFalse(outcome.complete)
+        assertTrue(outcome.kept > 0)
+        assertTrue(outcome.warnings.any { it.contains("限流") })
     }
 
     private fun collect(
