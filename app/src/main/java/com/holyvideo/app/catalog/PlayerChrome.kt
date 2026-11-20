@@ -22,9 +22,11 @@ object PlayerChrome {
         chromeVisible: Boolean,
         scrubbing: Boolean,
         menuOpen: Boolean = false,
+        hideAfterMs: Long = AUTO_HIDE_MS,
     ): Long? {
         if (!landscape || !chromeVisible || scrubbing || menuOpen) return null
-        return AUTO_HIDE_MS
+        if (hideAfterMs <= 0L) return null
+        return hideAfterMs
     }
 
     /**
@@ -76,6 +78,29 @@ object PlayerChrome {
         } else {
             val height = minOf((safeH * 0.75f).toInt(), safeH).coerceAtLeast(minOf(180, safeH))
             PanelFrame(widthDp = safeW, heightDp = height, anchorEnd = false)
+        }
+    }
+
+    /**
+     * Settings uses the full safe height so the groups scroll inside the screen
+     * instead of opening as a sheet that peeks below the fold.
+     */
+    fun settingsPanel(
+        landscape: Boolean,
+        screenWidthDp: Int,
+        screenHeightDp: Int,
+        topInsetDp: Int,
+        bottomInsetDp: Int,
+        startInsetDp: Int,
+        endInsetDp: Int,
+    ): PanelFrame {
+        val safeW = (screenWidthDp - startInsetDp - endInsetDp - 16).coerceAtLeast(160)
+        val safeH = (screenHeightDp - topInsetDp - bottomInsetDp - 8).coerceAtLeast(120)
+        return if (landscape) {
+            val width = minOf(420, (safeW * 0.54f).toInt()).coerceIn(260, safeW)
+            PanelFrame(widthDp = width, heightDp = safeH, anchorEnd = true)
+        } else {
+            PanelFrame(widthDp = safeW, heightDp = safeH, anchorEnd = false)
         }
     }
 }

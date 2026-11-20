@@ -1,5 +1,6 @@
 package com.holyvideo.app.ui
 
+import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -8,10 +9,10 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.app.Dialog
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -33,6 +34,7 @@ import com.shuyu.gsyvideoplayer.GSYVideoManager
 import com.holyvideo.app.HolyVideoApp
 import com.holyvideo.app.R
 import com.holyvideo.app.catalog.PlayerChrome
+import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.data.ClipEntity
 import com.holyvideo.app.data.playbackUrl
@@ -56,6 +58,8 @@ class FeedActivity : AppCompatActivity() {
     private var restoreSeekMs = -1L
     private var restorePaused = false
     private var restoreIndex = -1
+    private var shownPlayer = PlayerSettings()
+    private var playerApplied = false
     private val preloader by lazy { (application as HolyVideoApp).preloader }
 
     private val adapter by lazy {
@@ -71,7 +75,8 @@ class FeedActivity : AppCompatActivity() {
             },
             onOpenPlaylist = { showPlaylist() },
             onOpenQuality = { showQuality() },
-            onToggleOrientation = { setLandscape(!landscape) },
+            onOpenSettings = { showSettings() },
+            onToggleOrientation = { lockOrientation(!landscape) },
             onVideoTap = { onVideoSurfaceTap() },
             onChromeNudged = { touchChrome() },
         )
@@ -79,7 +84,7 @@ class FeedActivity : AppCompatActivity() {
 
     private val backToPortrait = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
-            setLandscape(false)
+            lockOrientation(false)
         }
     }
 
@@ -176,6 +181,7 @@ class FeedActivity : AppCompatActivity() {
         binding.catalogButton.text = state.title.ifBlank { "HolyVideo" }
         binding.accountButton.text = state.accountLabel
         adapter.muted = state.muted
+        applyPlayerChrome(state)
         val tierChanged = state.qualityTier != appliedTier
         appliedTier = state.qualityTier
         adapter.qualityTier = state.qualityTier
@@ -184,6 +190,10 @@ class FeedActivity : AppCompatActivity() {
         val listChanged = signature != adapter.signature
         val keep = binding.pager.currentItem
         if (listChanged) adapter.submit(state.clips)
+        if (!state.playerReady) {
+            renderCounter(binding.pager.currentItem)
+            return
+        }
         if (state.selectionKey != appliedKey && state.clips.isNotEmpty()) {
             appliedKey = state.selectionKey
             val restored = restoreIndex
@@ -210,6 +220,7 @@ class FeedActivity : AppCompatActivity() {
     }
 
     private fun playPosition(position: Int) {
+        if (!model.ui.value.playerReady) return
         if (position !in 0 until adapter.itemCount) return
         val state = model.ui.value
         val clip = state.clips.getOrNull(position) ?: return
@@ -240,14 +251,27 @@ class FeedActivity : AppCompatActivity() {
             restorePaused = false
             if (paused) userPaused = true
         }
-        holders.filter { it.bindingAdapterPosition != position }.forEach { it.idle() }
+        holders.filter { it.bindingAdapterPosition != position }.forEach { holder ->
+            holder.boundClip()?.let { leaving ->
+                model.notePosition(leaving.catalogId, leaving.itemKey, holder.playbackPosition())
+            }
+            holder.idle()
+        }
         GSYVideoManager.releaseAllVideos()
-        if (seek >= 0L) current.play(muted, seekMs = seek, stayPaused = paused) else current.play(muted)
-        val neighbors = listOfNotNull(
-            state.clips.getOrNull(position + 1),
-            state.clips.getOrNull(position - 1),
-        ).map { it.playbackUrl(adapter.qualityTier) }
-        preloader.preload(neighbors, com.holyvideo.app.player.MediaHeaders.forAttempt(0))
+        val resume = if (seek >= 0L) seek else model.resumeMs(clip)
+        val stayPaused = if (seek >= 0L) paused else !state.player.autoplay
+        if (resume > 0L || stayPaused) {
+            current.play(muted, seekMs = resume.coerceAtLeast(0L), stayPaused = stayPaused)
+        } else {
+            current.play(muted)
+        }
+        if (state.player.prefetch) {
+            val neighbors = listOfNotNull(
+                state.clips.getOrNull(position + 1),
+                state.clips.getOrNull(position - 1),
+            ).map { it.playbackUrl(adapter.qualityTier) }
+            preloader.preload(neighbors, com.holyvideo.app.player.MediaHeaders.forAttempt(0))
+        }
     }
 
     private fun visibleHolders(): List<FeedAdapter.Holder> {
@@ -265,6 +289,37 @@ class FeedActivity : AppCompatActivity() {
         if (clips.isEmpty()) return
         beginMenu()
         openDialog = PlaylistSheet.show(this, clips, binding.pager.currentItem, ::jumpTo, ::endMenu)
+    }
+
+    private fun showSettings() {
+        beginMenu()
+        openDialog = SettingsSheet.show(
+            activity = this,
+            settings = model.ui.value.player,
+            muted = model.ui.value.muted,
+            landscape = landscape,
+            topInsetPx = adapter.topInset,
+            bottomInsetPx = adapter.bottomInset,
+            startInsetPx = adapter.startInset,
+            endInsetPx = adapter.endInset,
+            onSettings = { model.updatePlayer { _ -> it } },
+            onMuted = { muted ->
+                model.setMuted(muted)
+                GSYVideoManager.instance().setNeedMute(muted)
+                visibleHolders().forEach { holder -> holder.renderMute(muted) }
+            },
+            onClearCache = {
+                val cleared = try {
+                    GSYVideoManager.instance().clearAllDefaultCache(applicationContext)
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+                val message = if (cleared) "已清除播放缓存" else "没能清除缓存"
+                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = ::endMenu,
+        )
     }
 
     private fun showQuality() {
@@ -400,22 +455,56 @@ class FeedActivity : AppCompatActivity() {
         visibleHolders().forEach { it.renderMute(next) }
     }
 
+    private fun lockOrientation(enabled: Boolean) {
+        if (model.ui.value.player.followSensor) {
+            model.updatePlayer { it.copy(followSensor = false) }
+            Toast.makeText(this, "已改回手动控制方向", Toast.LENGTH_SHORT).show()
+        }
+        setLandscape(enabled)
+    }
+
     private fun setLandscape(enabled: Boolean) {
         val entering = enabled && !landscape
         landscape = enabled
         backToPortrait.isEnabled = enabled
         adapter.screenLandscape = enabled
-        requestedOrientation = if (enabled) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        }
+        applyRequestedOrientation()
         applyOrientationUi()
         if (entering && PlayerChrome.showChromeOnEnterLandscape()) {
             setChromeVisible(true)
         } else {
             scheduleAutoHide()
         }
+    }
+
+    private fun applyRequestedOrientation() {
+        requestedOrientation = when {
+            model.ui.value.player.followSensor -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+            landscape -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
+
+    private fun applyPlayerChrome(state: FeedUi) {
+        val player = state.player
+        adapter.playbackSpeed = player.speed
+        adapter.loopPlayback = player.loop
+        adapter.longPressBoost = player.longPressSpeed
+        adapter.scaleMode = player.scale
+        adapter.releaseOnAudioFocusLoss = player.releaseOnAudioFocusLoss
+        adapter.confirmMobileData = player.confirmMobileData
+        if (player.keepScreenOn) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        val changed = !playerApplied || shownPlayer != player
+        shownPlayer = player
+        playerApplied = true
+        if (!changed) return
+        applyRequestedOrientation()
+        visibleHolders().forEach { it.applyPlayerSettings() }
+        scheduleAutoHide()
     }
 
     private fun applyOrientationUi() {
@@ -446,7 +535,13 @@ class FeedActivity : AppCompatActivity() {
 
     private fun scheduleAutoHide() {
         chromeHandler.removeCallbacks(hideChrome)
-        val delay = PlayerChrome.autoHideDelayMs(landscape, chromeVisible, scrubbing, menuOpen > 0)
+        val delay = PlayerChrome.autoHideDelayMs(
+            landscape = landscape,
+            chromeVisible = chromeVisible,
+            scrubbing = scrubbing,
+            menuOpen = menuOpen > 0,
+            hideAfterMs = model.ui.value.player.landscapeHideMs,
+        )
         if (delay != null) chromeHandler.postDelayed(hideChrome, delay)
     }
 
@@ -506,8 +601,15 @@ class FeedActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        rememberCurrentPosition()
         super.onPause()
         GSYVideoManager.onPause()
+    }
+
+    private fun rememberCurrentPosition() {
+        val holder = visibleHolders().firstOrNull { it.bindingAdapterPosition == binding.pager.currentItem } ?: return
+        val clip = holder.boundClip() ?: return
+        model.notePosition(clip.catalogId, clip.itemKey, holder.playbackPosition())
     }
 
     override fun onDestroy() {
