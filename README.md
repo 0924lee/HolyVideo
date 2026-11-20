@@ -4,6 +4,8 @@
 
 这是个人目录播放器。它不抓取 X，不含 API 密钥，也不在仓库里放 mp4。播放用的是目录里的远程 `http(s)` 直链。应用和 TikTok、X 或视频作者都没有隶属关系。
 
+给某个公开的 X 账号生成可导入的目录，用配套命令行 `tools/x-catalog/`。它不打进 APK，登录态由你自己在本机提供。用法见该目录的 README。
+
 ## 播放器
 
 选用 [GSYVideoPlayer](https://github.com/CarGuo/GSYVideoPlayer) **14.1.0**（Apache-2.0，2026-11-11 仍在维护）：

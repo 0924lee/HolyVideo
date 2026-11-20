@@ -1,0 +1,274 @@
+[
+  {
+    "id": "1880000000000000001",
+    "caption": "白天的河",
+    "created_at": "2026-02-01T04:00:00Z",
+    "is_retweet": false,
+    "is_reply": false,
+    "videos": [
+      {
+        "media_type": "video",
+        "media_key": "7_1",
+        "duration_ms": 15000,
+        "width": 1920,
+        "height": 1080,
+        "preview_image_url": "https://pbs.twimg.com/ext_tw_video_thumb/1/pu/img/demo.jpg",
+        "variants": [
+          {
+            "url": "https://video.twimg.com/ext_tw_video/1/pu/vid/640x360/low.mp4",
+            "bit_rate": 256000,
+            "content_type": "video/mp4"
+          },
+          {
+            "url": "https://video.twimg.com/ext_tw_video/1/pu/vid/1280x720/mid.mp4",
+            "bit_rate": 2176000,
+            "content_type": "video/mp4"
+          },
+          {
+            "url": "https://video.twimg.com/ext_tw_video/1/pu/vid/1920x1080/high.mp4",
+            "bit_rate": 1000000,
+            "content_type": "video/mp4",
+            "label": "https://evil.example/not-a-label"
+          },
+          {
+            "url": "https://video.twimg.com/ext_tw_video/1/pu/pl/demo.m3u8",
+            "content_type": "application/x-mpegURL"
+          },
+          {
+            "url": "https://video.twimg.com/ext_tw_video/1/pu/aud/demo.mp4",
+            "bit_rate": 64000,
+            "content_type": "audio/mp4"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "1880000000000000002",
+    "caption": "别人的片子",
+    "created_at": "2026-02-02T00:00:00Z",
+    "is_retweet": true,
+    "url": "https://x.com/DemoUser/status/1880000000000000002",
+    "videos": [
+      {
+        "media_type": "video",
+        "duration_ms": 3000,
+        "variants": [
+          {
+            "url": "https://video.twimg.com/ext_tw_video/2/pu/vid/640x360/rt.mp4",
+            "bit_rate": 256000,
+            "content_type": "video/mp4"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "1880000000000000003",
+    "caption": "只有文字",
+    "created_at": "2026-02-03T00:00:00Z",
+    "videos": []
+  },
+  {
+    "id": "1880000000000000004",
+    "caption": "loli dance",
+    "created_at": "2026-02-04T00:00:00Z",
+    "videos": [
+      {
+        "duration_ms": 1000,
+        "variants": [
+          {
+            "url": "https://video.twimg.com/ext_tw_video/4/pu/vid/640x360/skip.mp4",
+            "content_type": "video/mp4"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "1880000000000000005",
+    "caption": "今天带孩子去博物馆",
+    "created_at": "2024-06-01T02:00:00Z",
+    "videos": [
+      {
+        "duration_ms": 8000,
+        "width": 1280,
+        "height": 720,
+        "variants": [
+          {
+            "url": "https://video.twimg.com/ext_tw_video/5/pu/vid/1280x720/museum.mp4",
+            "bit_rate": 832000,
+            "content_type": "video/mp4"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "1880000000000000006",
+    "caption": "只有播放列表",
+    "created_at": "2025-01-01T00:00:00Z",
+    "videos": [
+      {
+        "duration_ms": 4000,
+        "variants": [
+          {
+            "url": "https://video.twimg.com/ext_tw_video/6/pu/pl/only.m3u8",
+            "content_type": "application/x-mpegURL"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "1880000000000000007",
+    "caption": "单条直链",
+    "created_at": "2023-01-01T00:00:00Z",
+    "videos": [
+      {
+        "duration_ms": 90000,
+        "width": 720,
+        "height": 1280,
+        "variants": [
+          {
+            "url": "https://video.twimg.com/amplify_video/7/vid/only.mp4",
+            "bit_rate": 500000,
+            "content_type": "video/mp4"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "1880000000000000008",
+    "caption": "自己的回复",
+    "created_at": "2026-03-01T01:00:00Z",
+    "is_reply": true,
+    "videos": [
+      {
+        "duration_ms": 3661000,
+        "variants": [
+          {
+            "url": "https://video.twimg.com/ext_tw_video/8/pu/vid/640x360/reply.mp4",
+            "content_type": "video/mp4"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "1880000000000000009",
+    "caption": "嵌了别人的视频",
+    "created_at": "2026-01-15T00:00:00Z",
+    "videos": [
+      {
+        "duration_ms": 2000,
+        "source_user_id": "999",
+        "source_username": "Other",
+        "variants": [
+          {
+            "url": "https://video.twimg.com/ext_tw_video/9/pu/vid/640x360/foreign.mp4",
+            "content_type": "video/mp4"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "1880000000000000010",
+    "caption": "20岁 色情",
+    "created_at": "2026-01-02T00:00:00Z",
+    "videos": [
+      {
+        "duration_ms": 2000,
+        "variants": [
+          {
+            "url": "https://video.twimg.com/ext_tw_video/10/pu/vid/640x360/age.mp4",
+            "content_type": "video/mp4"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "1880000000000000011",
+    "caption": "21岁 色情",
+    "created_at": "2022-01-01T00:00:00Z",
+    "videos": [
+      {
+        "duration_ms": 2000,
+        "variants": [
+          {
+            "url": "https://video.twimg.com/ext_tw_video/11/pu/vid/640x360/adult.mp4",
+            "content_type": "video/mp4"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "1880000000000000012",
+    "caption": "8 years old science fair",
+    "created_at": "2021-05-01T00:00:00Z",
+    "videos": [
+      {
+        "duration_ms": 2000,
+        "variants": [
+          {
+            "url": "https://video.twimg.com/ext_tw_video/12/pu/vid/640x360/fair.mp4",
+            "content_type": "video/mp4"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "1880000000000000013",
+    "caption": "标记过",
+    "created_at": "2020-01-01T00:00:00Z",
+    "possibly_sensitive": true,
+    "videos": [
+      {
+        "duration_ms": 2000,
+        "variants": [
+          {
+            "url": "https://video.twimg.com/ext_tw_video/13/pu/vid/640x360/flag.mp4",
+            "content_type": "video/mp4"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "1880000000000000014",
+    "caption": "wearing lolita fashion",
+    "created_at": "2019-01-01T00:00:00Z",
+    "videos": [
+      {
+        "duration_ms": 2000,
+        "variants": [
+          {
+            "url": "https://video.twimg.com/ext_tw_video/14/pu/vid/640x360/fashion.mp4",
+            "content_type": "video/mp4"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "1880000000000000015",
+    "caption": "lolita nude",
+    "created_at": "2019-02-01T00:00:00Z",
+    "videos": [
+      {
+        "duration_ms": 2000,
+        "variants": [
+          {
+            "url": "https://video.twimg.com/ext_tw_video/15/pu/vid/640x360/blocked.mp4",
+            "content_type": "video/mp4"
+          }
+        ]
+      }
+    ]
+  }
+]
