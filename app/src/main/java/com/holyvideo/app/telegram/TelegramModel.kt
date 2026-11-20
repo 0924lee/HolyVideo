@@ -191,15 +191,108 @@ object TelegramHistory {
     }
 }
 
-object TelegramPlayback {
-    const val BUFFER_NOTE = "这一条会先完整缓存到本机再播放，不会下载整个频道。拖动要等这一条缓存完。"
+enum class TelegramSlot {
+    Current,
+    Next,
+    Previous,
+}
 
-    fun ready(path: String, complete: Boolean): Boolean = complete && localPlaybackUrl(path) != null
+data class TelegramFileSnapshot(
+    val fileId: Int = 0,
+    val path: String = "",
+    val downloadOffset: Long = 0,
+    val prefix: Long = 0,
+    val expected: Long = 0,
+    val complete: Boolean = false,
+)
+
+object TelegramPlayback {
+    const val START_PREFIX = 512L * 1024L
+    const val NEIGHBOR_PREFIX = 2L * 1024L * 1024L
+    const val PRIORITY_CURRENT = 32
+    const val PRIORITY_NEXT = 24
+    const val PRIORITY_PREVIOUS = 16
+    private const val SCHEME = "holyvideo-tg"
+
+    fun streamUrl(fileId: Int): String = "$SCHEME://$fileId"
+
+    fun fileIdOfStream(url: String): Int? {
+        val text = url.trim()
+        if (!text.startsWith("$SCHEME://")) return null
+        return text.removePrefix("$SCHEME://").substringBefore('/').toIntOrNull()?.takeIf { it > 0 }
+    }
+
+    fun isStreamUrl(url: String): Boolean = fileIdOfStream(url) != null
 
     fun localPlaybackUrl(path: String): String? {
         val file = path.trim()
         if (file.startsWith("/") || file.startsWith("file://")) return file
         return null
+    }
+
+    fun priority(slot: TelegramSlot): Int = when (slot) {
+        TelegramSlot.Current -> PRIORITY_CURRENT
+        TelegramSlot.Next -> PRIORITY_NEXT
+        TelegramSlot.Previous -> PRIORITY_PREVIOUS
+    }
+
+    /** 0 means TDLib keeps downloading. Neighbors stop after a short prefix. */
+    fun downloadLimit(slot: TelegramSlot, expected: Long): Long = when (slot) {
+        TelegramSlot.Current -> 0L
+        TelegramSlot.Next, TelegramSlot.Previous -> neighborLimit(expected)
+    }
+
+    fun neighborLimit(expected: Long): Long {
+        if (expected <= 0L) return NEIGHBOR_PREFIX
+        return minOf(NEIGHBOR_PREFIX, expected)
+    }
+
+    fun startPrefix(expected: Long): Long {
+        if (expected <= 0L) return START_PREFIX
+        return minOf(START_PREFIX, expected)
+    }
+
+    fun canStart(snapshot: TelegramFileSnapshot, allowPartial: Boolean = true): Boolean {
+        if (snapshot.path.isBlank()) return false
+        if (snapshot.complete) return true
+        if (snapshot.expected > 0L && snapshot.prefix >= snapshot.expected) return true
+        if (!allowPartial) return false
+        return snapshot.prefix >= startPrefix(snapshot.expected) && snapshot.prefix > 0L
+    }
+
+    fun knownLength(snapshot: TelegramFileSnapshot): Long {
+        if (snapshot.expected > 0L) return snapshot.expected
+        if (snapshot.complete) return snapshot.downloadOffset + snapshot.prefix
+        return -1L
+    }
+
+    fun readableBytes(snapshot: TelegramFileSnapshot, position: Long): Long {
+        if (position < snapshot.downloadOffset) return 0L
+        val end = when {
+            snapshot.complete -> snapshot.downloadOffset + snapshot.prefix
+            snapshot.expected > 0L && snapshot.prefix >= snapshot.expected -> knownLength(snapshot)
+            else -> snapshot.downloadOffset + snapshot.prefix
+        }
+        return (end - position).coerceAtLeast(0L)
+    }
+
+    fun isExhausted(snapshot: TelegramFileSnapshot, position: Long): Boolean {
+        if (snapshot.prefix <= 0L) return false
+        val realEnd = snapshot.downloadOffset + snapshot.prefix
+        if (snapshot.complete && position >= realEnd) return true
+        if (snapshot.expected > 0L && snapshot.prefix >= snapshot.expected && position >= snapshot.expected) return true
+        return false
+    }
+
+    fun bufferLabel(prefix: Long, expected: Long, strict: Boolean): String {
+        val pct = if (expected > 0L) (prefix * 100 / expected).toInt().coerceIn(0, 99) else null
+        val head = if (strict) "正在缓冲完再播" else "正在缓冲"
+        return if (pct == null) head else "$head $pct%"
+    }
+
+    fun neighborIndexes(count: Int, current: Int): List<Int> {
+        if (count <= 0 || current !in 0 until count) return emptyList()
+        return listOf(current - 1, current + 1).filter { it in 0 until count }
     }
 
     fun seekAfterBuffer(seekMs: Long): Long = seekMs.coerceAtLeast(0L)

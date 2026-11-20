@@ -65,6 +65,7 @@ class FeedAdapter(
     var startInset: Int = 0
     var endInset: Int = 0
     var onTelegram: ((ClipEntity, Long, Boolean) -> Unit)? = null
+    var onTelegramFull: ((ClipEntity, Long, Boolean) -> Unit)? = null
 
     fun submit(clips: List<ClipEntity>) {
         items.clear()
@@ -98,6 +99,8 @@ class FeedAdapter(
         private var resumeAfterScrub = true
         private var startedUrl: String? = null
         private var wantsPause = false
+        private var telegramFullTried = false
+        private var sawFrame = false
         private var pausingForHold = false
         private var pendingSeekMs = -1L
         private var pendingSeekAt = 0L
@@ -169,6 +172,8 @@ class FeedAdapter(
             binding.statusRetry.setOnClickListener {
                 val item = clip
                 if (item != null && item.mediaType == "telegram" && !item.mp4Url.startsWith("http")) {
+                    telegramFullTried = false
+                    sawFrame = false
                     onTelegram?.invoke(item, pendingSeekMs.coerceAtLeast(0L), wantsPause)
                 } else {
                     replay(0)
@@ -217,6 +222,8 @@ class FeedAdapter(
             attempt = 0
             startedUrl = null
             wantsPause = false
+            telegramFullTried = false
+            sawFrame = false
             pendingSeekMs = -1L
             lastPositionMs = 0L
             reportedW = 0
@@ -273,6 +280,8 @@ class FeedAdapter(
             renderMute(mutedNow)
             refreshQualityLabel()
             if (item.mediaType == "telegram" && !item.mp4Url.startsWith("http")) {
+                telegramFullTried = false
+                sawFrame = false
                 binding.buffering.visibility = View.VISIBLE
                 hideStatus()
                 onTelegram?.invoke(item, if (seekMs >= 0L) seekMs else 0L, stayPaused)
@@ -468,6 +477,8 @@ class FeedAdapter(
             session++
             startedUrl = null
             wantsPause = false
+            telegramFullTried = false
+            sawFrame = false
             boosting = false
             binding.speedBoost.visibility = View.GONE
             binding.player.onFrameKnown = null
@@ -485,9 +496,10 @@ class FeedAdapter(
             cache: Boolean = true,
         ) {
             val item = clip ?: return
-            val local = TelegramPlayback.localPlaybackUrl(forcedUrl.orEmpty())
-            val url = local ?: item.playbackUrl(qualityTier)
-            if (local == null && !url.startsWith("http")) {
+            val forced = forcedUrl.orEmpty()
+            val direct = TelegramPlayback.localPlaybackUrl(forced) ?: forced.takeIf { TelegramPlayback.isStreamUrl(it) }
+            val url = direct ?: item.playbackUrl(qualityTier)
+            if (direct == null && !url.startsWith("http")) {
                 showMissing()
                 return
             }
@@ -498,6 +510,7 @@ class FeedAdapter(
             if (seekMs > 0L) lastPositionMs = seekMs
             updatePresentation()
             binding.player.onFrameKnown = { width, height, rotation ->
+                if (token == session && width > 0 && height > 0) sawFrame = true
                 val changed = width != reportedW || height != reportedH || rotation != reportedRot
                 if (token == session && width > 0 && height > 0 && changed) {
                     reportedW = width
@@ -531,6 +544,7 @@ class FeedAdapter(
                     -> binding.buffering.visibility = View.VISIBLE
 
                     GSYVideoView.CURRENT_STATE_PLAYING -> {
+                        sawFrame = true
                         binding.buffering.visibility = View.GONE
                         binding.cover.visibility = View.GONE
                         hideStatus()
@@ -565,21 +579,39 @@ class FeedAdapter(
             })
             val started = binding.player.playUrl(
                 url = url,
-                headers = if (cache && local == null) MediaHeaders.forAttempt(attempt) else emptyMap(),
+                headers = if (cache && direct == null) MediaHeaders.forAttempt(attempt) else emptyMap(),
                 title = item.caption,
                 seekMs = seekMs,
                 loop = loopPlayback,
                 speed = playbackSpeed,
                 releaseOnFocusLoss = releaseOnAudioFocusLoss,
                 confirmMobile = confirmMobileData,
-                cache = cache && local == null,
+                cache = cache && direct == null,
             )
             if (!started) onFailed(token)
         }
 
         private fun onFailed(token: Int) {
             if (token != session) return
-            if (TelegramPlayback.localPlaybackUrl(startedUrl.orEmpty()) != null) {
+            val playing = startedUrl.orEmpty()
+            if (TelegramPlayback.isStreamUrl(playing)) {
+                val item = clip
+                if (!telegramFullTried && !sawFrame && item != null) {
+                    telegramFullTried = true
+                    onTelegramFull?.invoke(item, pendingSeekMs.coerceAtLeast(0L), wantsPause)
+                    return
+                }
+                binding.buffering.visibility = View.GONE
+                binding.cover.visibility = View.VISIBLE
+                showStatus(
+                    title = "没能播出来",
+                    body = "这一条没有播出来。可以重试。",
+                    retry = true,
+                    rematch = false,
+                )
+                return
+            }
+            if (TelegramPlayback.localPlaybackUrl(playing) != null) {
                 binding.buffering.visibility = View.GONE
                 binding.cover.visibility = View.VISIBLE
                 showStatus(
@@ -758,7 +790,7 @@ class FeedAdapter(
 
         fun showBufferNote(message: String) {
             binding.buffering.visibility = View.VISIBLE
-            showStatus("正在缓存", message, retry = false, rematch = false)
+            showStatus("正在缓冲", message, retry = false, rematch = false)
         }
 
         fun showReadFailure(message: String) {

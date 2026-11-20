@@ -2,8 +2,10 @@ package com.holyvideo.app.telegram
 
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -34,9 +36,9 @@ class TelegramClient private constructor(context: Context) {
     private val phaseFlow = MutableStateFlow(initialPhase())
     private var client: Client? = null
     private var pumping = false
-    private var liveFileId = 0
-    private var lastCachedFileId = 0
-    private var progress: ((String) -> Unit)? = null
+    private val playbackLock = Any()
+    private val window = LinkedHashMap<String, TelegramSlot>()
+    private val tracked = HashMap<String, Int>()
 
     val phase: StateFlow<TelegramPhase> = phaseFlow
 
@@ -98,6 +100,11 @@ class TelegramClient private constructor(context: Context) {
             withTimeoutOrNull(15_000) { phaseFlow.first { it == TelegramPhase.Closed } }
         }
         client = null
+        synchronized(playbackLock) {
+            window.clear()
+            tracked.clear()
+        }
+        TelegramFiles.clear()
         deleteFiles()
         store.clearSession()
         phaseFlow.value = if (store.hasApi()) TelegramPhase.NeedPhone else TelegramPhase.NeedCredentials
@@ -184,45 +191,85 @@ class TelegramClient private constructor(context: Context) {
         )
     }
 
-    suspend fun cacheVideo(
+    /**
+     * Current, next, and previous media keys for this swipe. Anything else is
+     * cancelled. A key that is still a neighbor is demoted instead of deleted.
+     * This does not write a catalog.
+     */
+    fun setPlaybackWindow(current: String?, next: String?, previous: String?) {
+        val drop = mutableListOf<Int>()
+        synchronized(playbackLock) {
+            window.clear()
+            if (!current.isNullOrBlank()) window[current] = TelegramSlot.Current
+            if (!next.isNullOrBlank() && next != current) window[next] = TelegramSlot.Next
+            if (!previous.isNullOrBlank() && previous != current && previous != next) window[previous] = TelegramSlot.Previous
+            val keep = window.keys.toSet()
+            val gone = tracked.keys.filter { it !in keep }
+            gone.forEach { key -> tracked.remove(key)?.let { drop += it } }
+        }
+        drop.forEach { cancelFile(it) }
+    }
+
+    /**
+     * Starts an offset-0 download and returns a session stream url once the
+     * readable prefix can play. The download keeps going after this returns.
+     */
+    suspend fun playWhenReady(
         mediaKey: String,
+        strict: Boolean,
         onProgress: (String) -> Unit,
         shouldContinue: () -> Boolean,
-    ): File {
+    ): String {
         awaitReady()
-        val (chatId, messageId) = TelegramRef.parseMediaKey(mediaKey)
-            ?: throw TelegramException("这条没有频道和消息编号，没法播放。")
-        onProgress("正在确认这条视频")
-        val message = send(TdApi.GetMessage(chatId, messageId))
-        if (message is TdApi.Error) {
-            throw TelegramException("这条在当前登录里读不到。换设备需要用能看这个频道的账号登录。没有改目录。")
-        }
-        val found = message as? TdApi.Message ?: throw TelegramException("这条没有视频。")
-        if (found.content is TdApi.MessagePaidMedia || !found.canBeSaved) {
-            throw TelegramException("这条开了内容保护或是付费内容。这里不会绕过。")
-        }
-        val fileId = fileIdOf(found) ?: throw TelegramException("这条没有可播放的视频文件。")
-        onProgress(TelegramPlayback.BUFFER_NOTE)
-        progress = onProgress
-        liveFileId = fileId
+        if (!shouldContinue()) throw TelegramException("已取消。")
+        var fileId = 0
         try {
+            val opened = openMedia(mediaKey)
+            fileId = opened.fileId
             if (!shouldContinue()) throw TelegramException("已取消。")
-            val downloaded = downloadFile(fileId)
-            if (!shouldContinue()) {
-                runCatching { send(TdApi.CancelDownloadFile(fileId, false)) }
-                throw TelegramException("已取消。")
+            remember(mediaKey, opened.fileId)
+            val file = requestDownload(opened.fileId, TelegramPlayback.PRIORITY_CURRENT, 0L)
+            TelegramFiles.update(toSnapshot(file))
+            var lastPrefix = -1L
+            var movedAt = SystemClock.elapsedRealtime()
+            while (shouldContinue()) {
+                val snapshot = TelegramFiles.peek(opened.fileId)
+                if (TelegramPlayback.canStart(snapshot, allowPartial = !strict)) {
+                    return TelegramPlayback.streamUrl(opened.fileId)
+                }
+                onProgress(TelegramPlayback.bufferLabel(snapshot.prefix, snapshot.expected, strict))
+                if (snapshot.prefix != lastPrefix || snapshot.complete) {
+                    lastPrefix = snapshot.prefix
+                    movedAt = SystemClock.elapsedRealtime()
+                } else if (SystemClock.elapsedRealtime() - movedAt > STALL_MS) {
+                    throw TelegramException("这一条缓冲停住了。没有改目录。")
+                }
+                withContext(Dispatchers.IO) { TelegramFiles.awaitChange(opened.fileId, 400) }
             }
-            if (downloaded is TdApi.Error) throw explain(downloaded)
-            val file = downloaded as? TdApi.File ?: throw TelegramException("没有拿到视频文件。")
-            if (!file.local.isDownloadingCompleted || file.local.path.isNullOrBlank()) {
-                throw TelegramException("这一条没有缓存完。")
-            }
-            forgetOtherFiles(file.id)
-            liveFileId = file.id
-            return File(file.local.path)
+            throw TelegramException("已取消。")
         } finally {
-            progress = null
+            if (fileId != 0 && slotOf(mediaKey) != TelegramSlot.Current) {
+                releaseIfOutside(mediaKey, fileId)
+            }
         }
+    }
+
+    /** Warms a neighbor prefix. A cancelled or unwanted key does not replace a catalog. */
+    suspend fun preload(mediaKey: String) {
+        if (slotOf(mediaKey) == null || slotOf(mediaKey) == TelegramSlot.Current) return
+        awaitReady()
+        val slot = slotOf(mediaKey) ?: return
+        if (slot == TelegramSlot.Current) return
+        val opened = openMedia(mediaKey)
+        val now = slotOf(mediaKey) ?: return
+        if (now == TelegramSlot.Current) return
+        remember(mediaKey, opened.fileId)
+        val file = requestDownload(
+            opened.fileId,
+            TelegramPlayback.priority(now),
+            TelegramPlayback.downloadLimit(now, opened.expected),
+        )
+        TelegramFiles.update(toSnapshot(file))
     }
 
     private suspend fun openChat(target: TelegramTarget, allowJoin: Boolean): TdApi.Chat {
@@ -312,36 +359,94 @@ class TelegramClient private constructor(context: Context) {
         )
     }
 
-    private fun fileIdOf(message: TdApi.Message): Int? = when (val content = message.content) {
-        is TdApi.MessageVideo -> content.video?.video?.id
-        is TdApi.MessageDocument -> content.document?.document?.id?.takeIf {
+    private suspend fun openMedia(mediaKey: String): OpenedMedia {
+        val (chatId, messageId) = TelegramRef.parseMediaKey(mediaKey)
+            ?: throw TelegramException("这条没有频道和消息编号，没法播放。")
+        val message = send(TdApi.GetMessage(chatId, messageId))
+        if (message is TdApi.Error) {
+            throw TelegramException("这条在当前登录里读不到。换设备需要用能看这个频道的账号登录。没有改目录。")
+        }
+        val found = message as? TdApi.Message ?: throw TelegramException("这条没有视频。")
+        if (found.content is TdApi.MessagePaidMedia || !found.canBeSaved) {
+            throw TelegramException("这条开了内容保护或是付费内容。这里不会绕过。")
+        }
+        val remote = remoteFile(found) ?: throw TelegramException("这条没有可播放的视频文件。")
+        TelegramFiles.update(toSnapshot(remote))
+        val expected = when {
+            remote.size > 0L -> remote.size
+            remote.expectedSize > 0L -> remote.expectedSize
+            else -> 0L
+        }
+        return OpenedMedia(remote.id, expected)
+    }
+
+    private fun remoteFile(message: TdApi.Message): TdApi.File? = when (val content = message.content) {
+        is TdApi.MessageVideo -> content.video?.video
+        is TdApi.MessageDocument -> content.document?.document?.takeIf {
             content.document?.mimeType.orEmpty().startsWith("video/")
         }
         else -> null
     }
 
-    private suspend fun forgetOtherFiles(keep: Int) {
-        val previous = lastCachedFileId
-        lastCachedFileId = keep
-        if (previous != 0 && previous != keep) {
-            runCatching { send(TdApi.DeleteFile(previous)) }
+    private fun slotOf(mediaKey: String): TelegramSlot? = synchronized(playbackLock) { window[mediaKey] }
+
+    private fun remember(mediaKey: String, fileId: Int) {
+        synchronized(playbackLock) {
+            if (mediaKey in window) tracked[mediaKey] = fileId
         }
     }
 
-    private suspend fun downloadFile(fileId: Int): TdApi.Object {
-        val current = client ?: throw TelegramException("Telegram 还没有启动。")
-        return suspendCancellableCoroutine { continuation ->
-            current.send(
-                TdApi.DownloadFile(fileId, 32, 0, 0, true),
-                { result -> if (continuation.isActive) continuation.resume(result) },
-                { _ ->
-                    if (continuation.isActive) continuation.resumeWithException(TelegramException("这一条没有缓存完。"))
-                },
-            )
-            continuation.invokeOnCancellation {
-                current.send(TdApi.CancelDownloadFile(fileId, false), { _ -> }, { _ -> })
-            }
+    private fun releaseIfOutside(mediaKey: String, fileId: Int) {
+        val slot = synchronized(playbackLock) {
+            val current = window[mediaKey]
+            if (current == null && tracked[mediaKey] == fileId) tracked.remove(mediaKey)
+            current
         }
+        when (slot) {
+            TelegramSlot.Current -> Unit
+            TelegramSlot.Next, TelegramSlot.Previous -> {
+                val expected = TelegramFiles.peek(fileId).expected
+                requestDownloadAsync(fileId, TelegramPlayback.priority(slot), TelegramPlayback.downloadLimit(slot, expected))
+            }
+            null -> cancelFile(fileId)
+        }
+    }
+
+    private suspend fun requestDownload(fileId: Int, priority: Int, limit: Long): TdApi.File {
+        val result = send(TdApi.DownloadFile(fileId, priority, 0L, limit, false))
+        if (result is TdApi.Error) throw explain(result)
+        return result as? TdApi.File ?: throw TelegramException("没有拿到视频文件。")
+    }
+
+    private fun requestDownloadAsync(fileId: Int, priority: Int, limit: Long) {
+        val current = client ?: return
+        current.send(TdApi.DownloadFile(fileId, priority, 0L, limit, false), { result ->
+            if (result is TdApi.File) TelegramFiles.update(toSnapshot(result))
+        }, { _ -> })
+    }
+
+    private fun cancelFile(fileId: Int) {
+        val current = client ?: return
+        current.send(TdApi.CancelDownloadFile(fileId, false), { _ ->
+            current.send(TdApi.DeleteFile(fileId), { _ -> }, { _ -> })
+        }, { _ -> })
+    }
+
+    private fun toSnapshot(file: TdApi.File): TelegramFileSnapshot {
+        val local = file.local
+        val expected = when {
+            file.size > 0L -> file.size
+            file.expectedSize > 0L -> file.expectedSize
+            else -> 0L
+        }
+        return TelegramFileSnapshot(
+            fileId = file.id,
+            path = local?.path.orEmpty(),
+            downloadOffset = local?.downloadOffset ?: 0L,
+            prefix = local?.downloadedPrefixSize ?: 0L,
+            expected = expected,
+            complete = local?.isDownloadingCompleted == true,
+        )
     }
 
     private suspend fun awaitReady() {
@@ -380,10 +485,7 @@ class TelegramClient private constructor(context: Context) {
             if (update is TdApi.UpdateAuthorizationState) onAuthorization(update.authorizationState)
             if (update is TdApi.UpdateFile) {
                 val file = update.file ?: continue
-                if (file.id == liveFileId && file.expectedSize > 0) {
-                    val done = file.local?.downloadedSize ?: 0
-                    progress?.invoke("正在缓存 ${(done * 100 / file.expectedSize).coerceIn(0, 100)}%")
-                }
+                TelegramFiles.update(toSnapshot(file))
             }
         }
     }
@@ -432,7 +534,7 @@ class TelegramClient private constructor(context: Context) {
             "zh-CN",
             Build.MODEL.orEmpty().ifBlank { "Android" },
             Build.VERSION.RELEASE.orEmpty().ifBlank { "Android" },
-            "1.7.0",
+            "1.7.1",
         )
     }
 
@@ -468,7 +570,10 @@ class TelegramClient private constructor(context: Context) {
         }
     }
 
+    private data class OpenedMedia(val fileId: Int, val expected: Long)
+
     companion object {
+        private const val STALL_MS = 25_000L
         @Volatile private var instance: TelegramClient? = null
 
         fun get(context: Context): TelegramClient {
