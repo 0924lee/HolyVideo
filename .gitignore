@@ -13,3 +13,9 @@ build/
 .cxx/
 *.hprof
 app/schemas/
+
+# X catalog tool. Cookies and session databases stay on the machine that runs it.
+cookies.txt
+*.cookies
+accounts.db
+tools/x-catalog/.venv/

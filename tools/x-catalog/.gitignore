@@ -1,0 +1,8 @@
+.venv/
+out/
+cookies.txt
+*.cookies
+accounts.db
+*.db
+__pycache__/
+*.pyc

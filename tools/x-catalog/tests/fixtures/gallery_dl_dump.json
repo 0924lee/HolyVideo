@@ -1,0 +1,89 @@
+[
+  [
+    2,
+    {
+      "tweet_id": 100,
+      "content": "一条视频"
+    }
+  ],
+  [
+    3,
+    "https://video.twimg.com/ext_tw_video/100/pu/vid/720x1280/own.mp4",
+    {
+      "tweet_id": 100,
+      "content": "一条视频",
+      "date": "2026-02-01 04:00:00+00:00",
+      "author": {"name": "DemoUser", "id": 111},
+      "type": "video",
+      "duration": 15.0,
+      "bitrate": 2176000,
+      "width": 720,
+      "height": 1280,
+      "retweet_id": 0,
+      "reply_id": 0,
+      "source_id": 0,
+      "num": 1
+    }
+  ],
+  [
+    3,
+    "https://pbs.twimg.com/media/photo.jpg",
+    {
+      "tweet_id": 100,
+      "content": "一条视频",
+      "type": "photo",
+      "extension": "jpg"
+    }
+  ],
+  [
+    3,
+    "ytdl:https://x.com/i/web/status/100",
+    {
+      "tweet_id": 101,
+      "type": "video",
+      "content": "交给别的工具"
+    }
+  ],
+  [
+    6,
+    "https://x.com/DemoUser/media",
+    {}
+  ],
+  [
+    3,
+    "https://video.twimg.com/ext_tw_video/200/pu/vid/640x360/rt.mp4",
+    {
+      "tweet_id": 200,
+      "content": "RT @other: hi",
+      "date": "2026-01-01 00:00:00+00:00",
+      "author": {"name": "DemoUser"},
+      "type": "video",
+      "duration": 3,
+      "bitrate": 256000,
+      "width": 640,
+      "height": 360,
+      "retweet_id": 50,
+      "reply_id": 0,
+      "source_id": 0
+    }
+  ],
+  [
+    3,
+    "https://video.twimg.com/ext_tw_video/300/pu/vid/640x360/borrowed.mp4",
+    {
+      "tweet_id": 300,
+      "content": "引用了别人的文件",
+      "date": "2025-05-01 00:00:00+00:00",
+      "author": {"name": "DemoUser"},
+      "type": "video",
+      "duration": 2,
+      "bitrate": 128000,
+      "width": 640,
+      "height": 360,
+      "retweet_id": 0,
+      "reply_id": 0,
+      "source_id": 9,
+      "source_user": {"name": "Other", "id": 999}
+    }
+  ]
+]
