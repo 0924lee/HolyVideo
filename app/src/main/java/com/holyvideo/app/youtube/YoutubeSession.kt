@@ -43,7 +43,27 @@ object YoutubeSession : PoTokenProvider {
         commit(rawCookie, null)
     }
 
+    fun beginConfirmedSession(rawCookie: String?) {
+        synchronized(lock) {
+            val cleaned = YoutubeChallenge.youtubeCookieHeader(rawCookie)
+            if (cleaned.isNotBlank()) cookie = cleaned
+            visitorData = null
+            streamingPot = null
+            playerPots.clear()
+        }
+    }
+
     fun cookie(): String = synchronized(lock) { cookie }
+
+    fun visitorData(): String? = synchronized(lock) { visitorData }
+
+    fun playerPot(videoId: String): String? = synchronized(lock) {
+        if (videoId.isBlank()) null else playerPots[videoId]
+    }
+
+    fun hasLoginCookie(): Boolean = YoutubeChallenge.hasYoutubeLogin(cookie())
+
+    fun hasAnyPlayerToken(): Boolean = synchronized(lock) { playerPots.isNotEmpty() }
 
     fun hasPlayerToken(videoId: String): Boolean = synchronized(lock) { playerPots.containsKey(videoId) }
 

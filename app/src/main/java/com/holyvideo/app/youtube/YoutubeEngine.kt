@@ -14,6 +14,7 @@ import org.schabi.newpipe.extractor.stream.Stream
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.StreamType
+import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 import org.schabi.newpipe.extractor.services.youtube.extractors.YoutubeStreamExtractor
 import org.schabi.newpipe.extractor.stream.VideoStream
 import java.io.ByteArrayInputStream
@@ -377,33 +378,84 @@ object YoutubeEngine {
 
 private class YoutubeDownloader : Downloader() {
     override fun execute(request: Request): Response {
-        val connection = (URL(request.url()).openConnection() as HttpURLConnection).apply {
+        val original = request.dataToSend()
+        val videoId = YoutubePlaybackRequest.videoId(original?.toString(Charsets.UTF_8))
+        val rewritten = if (request.url().contains("/youtubei/v1/player")) {
+            YoutubePlaybackRequest.rewrite(
+                url = request.url(),
+                method = request.httpMethod(),
+                body = original?.toString(Charsets.UTF_8),
+                cookie = YoutubeSession.cookie(),
+                visitorData = YoutubeSession.visitorData(),
+                playerPoToken = videoId?.let { YoutubeSession.playerPot(it) },
+                webClientVersion = webClientVersion(),
+                nowEpochSeconds = System.currentTimeMillis() / 1000L,
+                userAgent = YoutubeHeaders.USER_AGENT,
+            )
+        } else {
+            null
+        }
+        if (rewritten != null) {
+            return post(
+                url = rewritten.url,
+                method = "POST",
+                userAgent = rewritten.userAgent,
+                cookie = rewritten.cookie,
+                authorization = rewritten.authorization,
+                extraHeaders = mapOf(
+                    "Origin" to YoutubePlaybackRequest.WEB_ORIGIN,
+                    "Referer" to "https://www.youtube.com/",
+                    "Content-Type" to "application/json",
+                ),
+                body = rewritten.body.toByteArray(Charsets.UTF_8),
+                fallbackUrl = rewritten.url,
+            )
+        }
+        val headers = linkedMapOf<String, String>()
+        request.headers().forEach { (name, values) ->
+            if (!name.equals("User-Agent", true) && !name.equals("Cookie", true)) {
+                headers[name] = values.joinToString(",")
+            }
+        }
+        return post(
+            url = request.url(),
+            method = request.httpMethod(),
+            userAgent = request.headers()["User-Agent"]?.firstOrNull() ?: YoutubeHeaders.USER_AGENT,
+            cookie = YoutubeChallenge.requestCookie(request.url(), YoutubeSession.cookie()),
+            authorization = null,
+            extraHeaders = headers,
+            body = original,
+            fallbackUrl = request.url(),
+        )
+    }
+
+    private fun post(
+        url: String,
+        method: String,
+        userAgent: String,
+        cookie: String?,
+        authorization: String?,
+        extraHeaders: Map<String, String>,
+        body: ByteArray?,
+        fallbackUrl: String,
+    ): Response {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = true
             connectTimeout = 15_000
             readTimeout = 20_000
-            requestMethod = request.httpMethod()
+            requestMethod = method
             setRequestProperty("Accept", "*/*")
+            setRequestProperty("User-Agent", userAgent)
         }
-        request.headers().forEach { (name, values) ->
-            if (!name.equals("User-Agent", true) && !name.equals("Cookie", true)) {
-                connection.setRequestProperty(name, values.joinToString(","))
-            }
-        }
-        connection.setRequestProperty(
-            "User-Agent",
-            request.headers()["User-Agent"]?.firstOrNull()
-                ?: YoutubeHeaders.USER_AGENT,
-        )
-        YoutubeChallenge.requestCookie(request.url(), YoutubeSession.cookie())?.let { cookie ->
-            connection.setRequestProperty("Cookie", cookie)
-        }
-        val body = request.dataToSend()
+        extraHeaders.forEach { (name, value) -> connection.setRequestProperty(name, value) }
+        if (!cookie.isNullOrBlank()) connection.setRequestProperty("Cookie", cookie)
+        if (!authorization.isNullOrBlank()) connection.setRequestProperty("Authorization", authorization)
         if (body != null) {
             connection.doOutput = true
             connection.outputStream.use { it.write(body) }
         }
         val code = connection.responseCode
-        if (code == 429) throw ReCaptchaException("YouTube 要求验证。", request.url())
+        if (code == 429) throw ReCaptchaException("YouTube 要求验证。", url)
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
         val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
         val text = decode(bytes, connection.contentEncoding)
@@ -415,7 +467,7 @@ private class YoutubeDownloader : Downloader() {
             connection.responseMessage,
             headers,
             text,
-            connection.url?.toString() ?: request.url(),
+            connection.url?.toString() ?: fallbackUrl,
         )
     }
 
@@ -426,5 +478,23 @@ private class YoutubeDownloader : Downloader() {
             bytes
         }
         return inflated.toString(Charsets.UTF_8)
+    }
+
+    private fun webClientVersion(): String {
+        cachedWebClientVersion?.let { return it }
+        if (!fetchingVersion.compareAndSet(false, true)) return ""
+        return try {
+            val resolved = runCatching { YoutubeParsingHelper.getClientVersion() }.getOrNull().orEmpty()
+            if (resolved.isNotBlank()) cachedWebClientVersion = resolved
+            resolved
+        } finally {
+            fetchingVersion.set(false)
+        }
+    }
+
+    companion object {
+        @Volatile
+        private var cachedWebClientVersion: String? = null
+        private val fetchingVersion = java.util.concurrent.atomic.AtomicBoolean(false)
     }
 }

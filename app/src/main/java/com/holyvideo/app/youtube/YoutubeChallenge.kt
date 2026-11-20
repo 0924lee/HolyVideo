@@ -7,9 +7,20 @@ package com.holyvideo.app.youtube
 object YoutubeChallenge {
     const val CANCELLED = "已取消。目录没有改。"
     const val NOT_COMPLETED = "验证没有完成，没有继续。原来的目录还在。"
-    const val STILL_BLOCKED = "验证之后 YouTube 仍然要求确认。没有反复重试，也没有绕过年龄、地区、付费或 DRM。"
+    const val STILL_BLOCKED = "验证之后 YouTube 仍然要求确认。没有反复重试，也没有绕过年龄、地区、付费或 DRM。可以再点「开始」完成一次确认。"
 
     private val xCookieNames = setOf("auth_token", "ct0")
+    private val loginCookieNames = setOf(
+        "login_info",
+        "sapisid",
+        "__secure-1papisid",
+        "__secure-3papisid",
+        "__secure-1psid",
+        "__secure-3psid",
+        "sid",
+        "hsid",
+        "ssid",
+    )
 
     fun needsUserVerification(error: Throwable): Boolean {
         if (error is YoutubeException) {
@@ -29,15 +40,37 @@ object YoutubeChallenge {
 
     fun allowAnotherVerification(offers: Int): Boolean = offers < 1
 
-    fun youtubeCookieHeader(raw: String?): String {
-        if (raw.isNullOrBlank()) return ""
-        return raw.split(';')
-            .map { it.trim() }
-            .filter { part ->
-                val name = part.substringBefore('=').trim()
-                name.isNotEmpty() && name.lowercase() !in xCookieNames
+    fun youtubeCookieHeader(raw: String?): String = mergeCookieHeaders(listOf(raw))
+
+    fun mergeCookieHeaders(rawHeaders: List<String?>): String {
+        val byName = linkedMapOf<String, String>()
+        for (raw in rawHeaders) {
+            if (raw.isNullOrBlank()) continue
+            for (part in raw.split(';')) {
+                val trimmed = part.trim()
+                val name = trimmed.substringBefore('=').trim()
+                if (name.isEmpty() || !trimmed.contains('=') || name.lowercase() in xCookieNames) continue
+                byName[name] = trimmed
             }
-            .joinToString("; ")
+        }
+        return byName.values.joinToString("; ")
+    }
+
+    fun cookiesForSession(reader: (String) -> String?): String {
+        val urls = listOf(
+            "https://www.youtube.com/",
+            "https://youtube.com/",
+            "https://m.youtube.com/",
+        )
+        return mergeCookieHeaders(urls.map(reader))
+    }
+
+    fun hasYoutubeLogin(cookieHeader: String): Boolean {
+        val names = cookieHeader.split(';')
+            .map { it.substringBefore('=').trim().lowercase() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        return names.any { it in loginCookieNames }
     }
 
     fun requestCookie(url: String, youtubeCookie: String): String? {

@@ -16,9 +16,9 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import com.holyvideo.app.databinding.ActivityYoutubeVerifyBinding
+import com.holyvideo.app.youtube.YoutubeChallenge
 import com.holyvideo.app.youtube.YoutubeHeaders
 import com.holyvideo.app.youtube.YoutubeLinks
-import com.holyvideo.app.youtube.YoutubeMint
 import com.holyvideo.app.youtube.YoutubeSession
 import com.holyvideo.app.youtube.YoutubeSessionStore
 import com.holyvideo.app.youtube.YoutubeTokenPage
@@ -26,8 +26,8 @@ import com.holyvideo.app.youtube.YoutubeTokenPage
 class YoutubeVerifyActivity : AppCompatActivity() {
     private lateinit var binding: ActivityYoutubeVerifyBinding
     private var tokenPage: YoutubeTokenPage? = null
-    private var mint: YoutubeMint? = null
     private var finished = false
+    private var completing = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -67,8 +67,8 @@ class YoutubeVerifyActivity : AppCompatActivity() {
         }
         binding.page.loadUrl(pageUrl)
         tokenPage = YoutubeTokenPage(this) { result ->
-            mint = result
-            if (!finished) {
+            if (!finished && !completing && result != null) YoutubeSession.commit(null, result)
+            if (!finished && !completing) {
                 binding.status.text = if (result == null) {
                     "自动的网页令牌没有生成。如果页面里还有 YouTube 的确认，完成后点「完成」。取消不会改目录。"
                 } else {
@@ -79,15 +79,33 @@ class YoutubeVerifyActivity : AppCompatActivity() {
     }
 
     private fun complete() {
-        if (finished) return
-        val raw = runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com") }.getOrNull()
-        // 「完成」 is the confirmation. pageFailed and a missing token used to refuse this
-        // and leave the read cancelled; the resumed read reports a session that cannot be used.
-        YoutubeSession.commit(raw, mint)
-        runCatching {
-            YoutubeSessionStore(applicationContext).save(YoutubeSession.cookie())
-            CookieManager.getInstance().flush()
+        if (finished || completing) return
+        completing = true
+        binding.done.isEnabled = false
+        binding.status.text = "正在把这次登录交给读取。"
+        val manager = CookieManager.getInstance()
+        runCatching { manager.flush() }
+        val raw = YoutubeChallenge.cookiesForSession { url ->
+            runCatching { manager.getCookie(url) }.getOrNull()
         }
+        YoutubeSession.beginConfirmedSession(raw)
+        runCatching { YoutubeSessionStore(applicationContext).save(YoutubeSession.cookie()) }
+        tokenPage?.close()
+        tokenPage = null
+        val videoId = intent.getStringExtra(EXTRA_VIDEO_ID).orEmpty()
+            .ifBlank { YoutubeLinks.videoIdOf(intent.getStringExtra(EXTRA_URL).orEmpty()).orEmpty() }
+        if (videoId.isBlank()) {
+            succeed()
+            return
+        }
+        tokenPage = YoutubeTokenPage(this) { mint ->
+            if (!finished && mint != null) YoutubeSession.commit(null, mint)
+            succeed()
+        }.also { it.start(videoId) }
+    }
+
+    private fun succeed() {
+        if (finished) return
         finished = true
         setResult(
             RESULT_OK,

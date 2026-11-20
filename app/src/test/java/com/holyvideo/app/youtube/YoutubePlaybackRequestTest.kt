@@ -1,0 +1,122 @@
+package com.holyvideo.app.youtube
+
+import com.holyvideo.app.catalog.CatalogRefresh
+import com.holyvideo.app.catalog.RefreshKind
+import com.holyvideo.app.data.ClipEntity
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.security.MessageDigest
+
+class YoutubePlaybackRequestTest {
+    @Test
+    fun completedLoginIsSentOnTheWebPlayerRequest() {
+        val call = YoutubePlaybackRequest.rewrite(
+            url = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false",
+            method = "POST",
+            body = """{"context":{"client":{"clientName":"VISIONOS","hl":"zh","gl":"JP","visitorData":"anon"}},"videoId":"jNQXAC9IVRw"}""",
+            cookie = "VISITOR_INFO1_LIVE=abc; LOGIN_INFO=1; SAPISID=abc; auth_token=secret; ct0=secret",
+            visitorData = "visitor-from-webview",
+            playerPoToken = "pot-from-webview",
+            webClientVersion = "2.20260805.01.00",
+            nowEpochSeconds = 1_700_000_000L,
+            userAgent = "TestAgent",
+        )
+        assertNotNull(call)
+        val ready = call!!
+        assertEquals(YoutubePlaybackRequest.WEB_PLAYER_URL, ready.url)
+        assertTrue(ready.body.contains("WEB"))
+        assertTrue(ready.body.contains("visitor-from-webview"))
+        assertTrue(ready.body.contains("pot-from-webview"))
+        assertTrue(ready.cookie.contains("LOGIN_INFO=1"))
+        assertFalse(ready.cookie.contains("auth_token"))
+        assertFalse(ready.cookie.contains("ct0"))
+        assertEquals("TestAgent", ready.userAgent)
+        val digest = sha1Hex("1700000000 abc https://www.youtube.com")
+        assertEquals("SAPISIDHASH 1700000000_$digest", ready.authorization)
+        assertNotEquals(
+            YoutubeChallenge.STILL_BLOCKED,
+            YoutubeVerifyFlow.statusAfterSessionHandoff(sessionAttached = false, stillRequiresConfirmation = true),
+        )
+    }
+
+    @Test
+    fun aVisitorCookieAloneDoesNotReplaceTheAnonymousPlayerCall() {
+        assertNull(
+            YoutubePlaybackRequest.rewrite(
+                url = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false",
+                method = "POST",
+                body = """{"context":{"client":{"clientName":"VISIONOS"}},"videoId":"jNQXAC9IVRw"}""",
+                cookie = "VISITOR_INFO1_LIVE=abc",
+                visitorData = null,
+                playerPoToken = null,
+                webClientVersion = "2.20260805.01.00",
+                nowEpochSeconds = 1_700_000_000L,
+                userAgent = "TestAgent",
+            ),
+        )
+    }
+
+    @Test
+    fun confirmationWithoutASessionIsNotReportedAsStillBlocked() {
+        val status = YoutubeVerifyFlow.statusAfterAttempt(
+            afterConfirmation = true,
+            error = YoutubeException("需要验证", needsVerification = true),
+            sessionAttached = false,
+        )
+        assertNotEquals("验证之后 YouTube 仍然要求确认。没有反复重试，也没有绕过年龄、地区、付费或 DRM。", status)
+        assertNotEquals(YoutubeChallenge.STILL_BLOCKED, status)
+        assertTrue(status.contains("开始"))
+        val kept = CatalogRefresh.writeFor(
+            listOf(clip("old")),
+            listOf(clip("new")),
+            complete = false,
+            kind = RefreshKind.Cancelled,
+        )
+        assertNull(kept.clips)
+    }
+
+    @Test
+    fun mergedYoutubeCookiesDropXNames() {
+        val merged = YoutubeChallenge.mergeCookieHeaders(
+            listOf(
+                "VISITOR_INFO1_LIVE=abc; auth_token=secret",
+                "LOGIN_INFO=1; ct0=secret",
+            ),
+        )
+        assertEquals("VISITOR_INFO1_LIVE=abc; LOGIN_INFO=1", merged)
+        assertTrue(YoutubeChallenge.hasYoutubeLogin(merged))
+        assertFalse(YoutubeChallenge.hasYoutubeLogin("VISITOR_INFO1_LIVE=abc"))
+    }
+
+    private fun sha1Hex(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-1").digest(value.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+    }
+
+    private fun clip(id: String) = ClipEntity(
+        catalogId = "c",
+        itemKey = "$id#m",
+        postId = id,
+        mediaKey = "m",
+        account = "",
+        postUrl = "",
+        caption = "",
+        createdAtShanghai = "",
+        createdAtEpochMs = 0L,
+        possiblySensitive = false,
+        mediaType = "youtube",
+        durationMs = 0L,
+        durationLabel = "",
+        width = 0,
+        height = 0,
+        previewImageUrl = "",
+        mp4Url = "",
+        bitRate = 0,
+        sortIndex = 0,
+    )
+}

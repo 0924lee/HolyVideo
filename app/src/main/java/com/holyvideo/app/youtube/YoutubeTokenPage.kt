@@ -211,6 +211,9 @@ class YoutubeTokenPage(
             setRequestProperty("Content-Type", "application/json+protobuf")
             setRequestProperty("x-goog-api-key", GOOGLE_API_KEY)
             setRequestProperty("x-user-agent", "grpc-web-javascript/0.1")
+            YoutubeChallenge.requestCookie(url, YoutubeSession.cookie())?.let { cookie ->
+                setRequestProperty("Cookie", cookie)
+            }
         }
         connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
         val code = connection.responseCode

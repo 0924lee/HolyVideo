@@ -9,6 +9,7 @@ import com.holyvideo.app.youtube.YoutubeChallenge
 import com.holyvideo.app.youtube.YoutubeEngine
 import com.holyvideo.app.youtube.YoutubeException
 import com.holyvideo.app.youtube.YoutubeLinks
+import com.holyvideo.app.youtube.YoutubeSession
 import com.holyvideo.app.youtube.YoutubeVerifyFlow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -122,7 +123,11 @@ class YoutubeCollectViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(
                         running = false,
                         verifyUrl = null,
-                        status = YoutubeVerifyFlow.statusAfterAttempt(afterVerification, error),
+                        status = YoutubeVerifyFlow.statusAfterAttempt(
+                            afterVerification,
+                            error,
+                            sessionAttached = YoutubeSession.hasLoginCookie() || YoutubeSession.hasAnyPlayerToken(),
+                        ),
                     )
                 }
             } catch (error: Exception) {

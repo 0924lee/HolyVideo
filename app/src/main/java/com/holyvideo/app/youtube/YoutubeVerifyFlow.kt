@@ -23,9 +23,19 @@ object YoutubeVerifyFlow {
      */
     fun shouldContinue(thisAttemptActive: Boolean): Boolean = thisAttemptActive
 
-    fun statusAfterAttempt(afterConfirmation: Boolean, error: YoutubeException): String {
+    fun statusAfterAttempt(
+        afterConfirmation: Boolean,
+        error: YoutubeException,
+        sessionAttached: Boolean = true,
+    ): String {
         if (afterConfirmation && error.cancelled) return INTERRUPTED
-        if (error.needsVerification) return YoutubeChallenge.STILL_BLOCKED
+        if (error.needsVerification) return statusAfterSessionHandoff(sessionAttached, stillRequiresConfirmation = true)
         return error.message ?: "没有生成"
+    }
+
+    fun statusAfterSessionHandoff(sessionAttached: Boolean, stillRequiresConfirmation: Boolean): String {
+        if (!sessionAttached) return "登录已经完成，但这次读取没有带上 YouTube 登录。请再点「开始」。"
+        if (stillRequiresConfirmation) return YoutubeChallenge.STILL_BLOCKED
+        return ""
     }
 }
