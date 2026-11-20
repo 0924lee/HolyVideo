@@ -8,6 +8,36 @@ package com.holyvideo.app.youtube
 object YoutubeHandoff {
     const val TOKEN_MISSING =
         "登录已经记下，但这条视频的网页令牌没有生成，所以没有开始读取。请再点「开始」打开确认页。没有改目录。"
+    const val SCRIPT_DID_NOT_RUN =
+        "官方的网页令牌脚本没有跑起来，所以没有开始读取。请再点「开始」打开确认页。没有改目录。"
+    const val CHALLENGE_FAILED =
+        "YouTube 的网页令牌这次没有生成，所以没有开始读取。请再点「开始」再试一次。没有改目录。"
+
+    enum class MintOutcome { Ready, ScriptDidNotRun, ChallengeFailed }
+
+    @Volatile
+    var lastOutcome: MintOutcome = MintOutcome.ChallengeFailed
+
+    fun remember(outcome: MintOutcome) {
+        lastOutcome = outcome
+    }
+
+    fun statusAfterMint(outcome: MintOutcome): String = when (outcome) {
+        MintOutcome.Ready -> ""
+        MintOutcome.ScriptDidNotRun -> SCRIPT_DID_NOT_RUN
+        MintOutcome.ChallengeFailed -> CHALLENGE_FAILED
+    }
+
+    /**
+     * NewPipe starts BotGuard by inserting the call before the first closing script tag,
+     * after the page functions exist. Inserting it before the opening script tag never runs.
+     */
+    fun withStartCall(html: String, jsInterface: String): String {
+        val close = "</script>"
+        val index = html.indexOf(close)
+        if (index < 0) return html
+        return html.replaceRange(index, index + close.length, "\n$jsInterface.downloadAndRunBotguard()$close")
+    }
 
     const val VISITOR_JS =
         "(function(){try{if(window.ytcfg&&ytcfg.get){return ytcfg.get('VISITOR_DATA')||'';}return '';}catch(e){return '';}})()"

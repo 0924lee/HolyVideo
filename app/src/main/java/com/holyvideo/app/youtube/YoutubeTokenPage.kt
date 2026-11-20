@@ -1,10 +1,15 @@
 package com.holyvideo.app.youtube
 
+import android.app.Activity
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.view.ViewGroup
+import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
 import android.webkit.WebView
+import android.widget.FrameLayout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.schabi.newpipe.extractor.NewPipe
@@ -27,10 +32,12 @@ class YoutubeTokenPage(
     private val onReady: (YoutubeMint?) -> Unit,
 ) {
     private val appContext = context.applicationContext
+    private val host = context as? Activity
     private val main = Handler(Looper.getMainLooper())
     private val webView = WebView(context)
     private val delivered = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
+    private val scriptStarted = AtomicBoolean(false)
     private val worker = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "holyvideo-youtube-token").apply { isDaemon = true }
     }
@@ -41,27 +48,44 @@ class YoutubeTokenPage(
     fun start(videoId: String, knownVisitor: String? = null) {
         playerVideoId = videoId
         YoutubeEngine.ensure()
+        attach()
         val settings = webView.settings
         settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
         settings.blockNetworkLoads = true
-        settings.userAgentString = YoutubeHeaders.USER_AGENT
+        settings.safeBrowsingEnabled = false
+        settings.userAgentString = YoutubePlaybackRequest.WEB_USER_AGENT
         webView.addJavascriptInterface(Bridge(), JS_INTERFACE)
-        main.postDelayed({ finish(null) }, 25_000L)
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                if (message.message().contains("Uncaught")) {
+                    finish(null, YoutubeHandoff.MintOutcome.ChallengeFailed)
+                }
+                return true
+            }
+        }
+        main.postDelayed({
+            finish(null, if (scriptStarted.get()) YoutubeHandoff.MintOutcome.ChallengeFailed else YoutubeHandoff.MintOutcome.ScriptDidNotRun)
+        }, 25_000L)
         worker.execute {
             visitorData = knownVisitor?.takeIf { it.isNotBlank() }
                 ?: runCatching { fetchVisitorData() }.getOrNull()
             val html = runCatching {
                 appContext.assets.open("po_token.html").bufferedReader().use { it.readText() }
             }.getOrNull()
-            if (html.isNullOrBlank() || visitorData.isNullOrBlank()) {
-                finish(null)
+            if (html.isNullOrBlank()) {
+                finish(null, YoutubeHandoff.MintOutcome.ScriptDidNotRun)
+                return@execute
+            }
+            if (visitorData.isNullOrBlank()) {
+                finish(null, YoutubeHandoff.MintOutcome.ChallengeFailed)
                 return@execute
             }
             main.post {
                 if (closed.get()) return@post
                 webView.loadDataWithBaseURL(
                     "https://www.youtube.com",
-                    html.replaceFirst("<script>", "\n$JS_INTERFACE.downloadAndRunBotguard()</script><script>"),
+                    YoutubeHandoff.withStartCall(html, JS_INTERFACE),
                     "text/html",
                     "utf-8",
                     null,
@@ -75,10 +99,25 @@ class YoutubeTokenPage(
         delivered.set(true)
         worker.shutdownNow()
         main.post {
+            detach()
             webView.loadUrl("about:blank")
             webView.removeJavascriptInterface(JS_INTERFACE)
             webView.destroy()
         }
+    }
+
+    private fun attach() {
+        val content = host?.findViewById<ViewGroup>(android.R.id.content) ?: return
+        if (webView.parent != null) return
+        webView.layoutParams = FrameLayout.LayoutParams(1, 1)
+        webView.alpha = 0f
+        webView.isClickable = false
+        webView.isFocusable = false
+        content.addView(webView)
+    }
+
+    private fun detach() {
+        (webView.parent as? ViewGroup)?.removeView(webView)
     }
 
     private fun fetchVisitorData(): String {
@@ -95,19 +134,21 @@ class YoutubeTokenPage(
         )
     }
 
-    private fun finish(mint: YoutubeMint?) {
+    private fun finish(mint: YoutubeMint?, outcome: YoutubeHandoff.MintOutcome) {
         if (!delivered.compareAndSet(false, true)) return
+        YoutubeHandoff.remember(if (mint == null) outcome else YoutubeHandoff.MintOutcome.Ready)
         main.post { if (!closed.get()) onReady(mint) }
     }
 
     private inner class Bridge {
         @JavascriptInterface
         fun downloadAndRunBotguard() {
+            scriptStarted.set(true)
             worker.execute {
                 val body = runCatching { postJson(CREATE_URL, "[ \"$REQUEST_KEY\" ]") }.getOrNull()
                 val parsed = body?.let { runCatching { parseChallengeData(it) }.getOrNull() }
                 if (parsed == null) {
-                    finish(null)
+                    finish(null, YoutubeHandoff.MintOutcome.ChallengeFailed)
                     return@execute
                 }
                 main.post {
@@ -137,7 +178,7 @@ class YoutubeTokenPage(
                 }.getOrNull()
                 val parsed = body?.let { runCatching { parseIntegrityTokenData(it) }.getOrNull() }
                 if (parsed == null) {
-                    finish(null)
+                    finish(null, YoutubeHandoff.MintOutcome.ChallengeFailed)
                     return@execute
                 }
                 main.post {
@@ -152,14 +193,14 @@ class YoutubeTokenPage(
         fun onObtainPoTokenResult(identifier: String, poTokenU8: String) {
             val token = runCatching { u8ToBase64(poTokenU8) }.getOrNull()
             if (token.isNullOrBlank()) {
-                finish(null)
+                finish(null, YoutubeHandoff.MintOutcome.ChallengeFailed)
                 return
             }
             val visitor = visitorData
             if (visitor != null && identifier == visitor && streamingPot == null) {
                 streamingPot = token
                 if (playerVideoId.isBlank()) {
-                    finish(YoutubeMint(visitor, token, "", ""))
+                    finish(YoutubeMint(visitor, token, "", ""), YoutubeHandoff.MintOutcome.Ready)
                 } else {
                     main.post { requestToken(playerVideoId) }
                 }
@@ -167,21 +208,21 @@ class YoutubeTokenPage(
             }
             val streaming = streamingPot
             if (visitor != null && streaming != null && identifier == playerVideoId) {
-                finish(YoutubeMint(visitor, streaming, playerVideoId, token))
+                finish(YoutubeMint(visitor, streaming, playerVideoId, token), YoutubeHandoff.MintOutcome.Ready)
             } else {
-                finish(null)
+                finish(null, YoutubeHandoff.MintOutcome.ChallengeFailed)
             }
         }
 
         @JavascriptInterface
         fun onFailed() {
-            finish(null)
+            finish(null, YoutubeHandoff.MintOutcome.ChallengeFailed)
         }
     }
 
     private fun requestToken(identifier: String) {
         if (closed.get() || identifier.isBlank()) {
-            finish(null)
+            finish(null, YoutubeHandoff.MintOutcome.ChallengeFailed)
             return
         }
         val u8 = stringToU8(identifier)
@@ -207,7 +248,7 @@ class YoutubeTokenPage(
             readTimeout = 20_000
             requestMethod = "POST"
             doOutput = true
-            setRequestProperty("User-Agent", YoutubeHeaders.USER_AGENT)
+            setRequestProperty("User-Agent", YoutubePlaybackRequest.WEB_USER_AGENT)
             setRequestProperty("Accept", "application/json")
             setRequestProperty("Content-Type", "application/json+protobuf")
             setRequestProperty("x-goog-api-key", GOOGLE_API_KEY)

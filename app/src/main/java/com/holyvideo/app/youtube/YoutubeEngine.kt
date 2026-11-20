@@ -396,7 +396,6 @@ private class YoutubeDownloader : Downloader() {
                 playerPoToken = videoId?.let { YoutubeSession.playerPot(it) },
                 webClientVersion = webClientVersion(),
                 nowEpochSeconds = System.currentTimeMillis() / 1000L,
-                userAgent = YoutubeHeaders.USER_AGENT,
             )
         } else {
             null

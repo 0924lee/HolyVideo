@@ -10,6 +10,8 @@ import java.security.MessageDigest
 object YoutubePlaybackRequest {
     const val WEB_PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
     const val WEB_ORIGIN = "https://www.youtube.com"
+    const val WEB_USER_AGENT =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.3"
 
     data class Call(
         val url: String,
@@ -40,7 +42,6 @@ object YoutubePlaybackRequest {
         playerPoToken: String?,
         webClientVersion: String,
         nowEpochSeconds: Long,
-        userAgent: String,
     ): Call? {
         if (!method.equals("POST", true)) return null
         if (!url.contains("/youtubei/v1/player")) return null
@@ -72,7 +73,7 @@ object YoutubePlaybackRequest {
             body = encoded,
             cookie = sessionCookie,
             authorization = sapisidHash(sessionCookie, WEB_ORIGIN, nowEpochSeconds),
-            userAgent = userAgent,
+            userAgent = WEB_USER_AGENT,
             visitorData = visitor.takeIf { it.isNotBlank() },
         )
     }

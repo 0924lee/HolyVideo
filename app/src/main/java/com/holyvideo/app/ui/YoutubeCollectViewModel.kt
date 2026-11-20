@@ -57,7 +57,9 @@ class YoutubeCollectViewModel(app: Application) : AndroidViewModel(app) {
                 YoutubeSession.playerPot(videoId),
             )
         ) {
-            _ui.update { it.copy(running = false, verifyUrl = null, status = YoutubeHandoff.TOKEN_MISSING) }
+            val note = YoutubeHandoff.statusAfterMint(YoutubeHandoff.lastOutcome)
+                .ifBlank { YoutubeHandoff.TOKEN_MISSING }
+            _ui.update { it.copy(running = false, verifyUrl = null, status = note) }
             return
         }
         begin(pendingRaw, afterVerification = true)

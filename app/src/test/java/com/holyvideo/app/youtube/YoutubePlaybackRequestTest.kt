@@ -24,7 +24,6 @@ class YoutubePlaybackRequestTest {
             playerPoToken = "pot-from-webview",
             webClientVersion = "2.20260805.01.00",
             nowEpochSeconds = 1_700_000_000L,
-            userAgent = "TestAgent",
         )
         assertNotNull(call)
         val ready = call!!
@@ -35,7 +34,7 @@ class YoutubePlaybackRequestTest {
         assertTrue(ready.cookie.contains("LOGIN_INFO=1"))
         assertFalse(ready.cookie.contains("auth_token"))
         assertFalse(ready.cookie.contains("ct0"))
-        assertEquals("TestAgent", ready.userAgent)
+        assertTrue(ready.userAgent.contains("Chrome/131"))
         val digest = sha1Hex("1700000000 abc https://www.youtube.com")
         assertEquals("SAPISIDHASH 1700000000_$digest", ready.authorization)
         assertNotEquals(
@@ -74,6 +73,24 @@ class YoutubePlaybackRequestTest {
     }
 
     @Test
+    fun tokenScriptStartsInsideThePageAndAMissIsNotConfirmation() {
+        val html = "<html><head><title></title><script>\nfunction obtainPoToken(){}\n</script></head><body></body></html>"
+        val started = YoutubeHandoff.withStartCall(html, "HolyVideoPoToken")
+        val functionAt = started.indexOf("function obtainPoToken(){}")
+        val callAt = started.indexOf("HolyVideoPoToken.downloadAndRunBotguard()</script>")
+        assertTrue(functionAt >= 0 && callAt > functionAt)
+        assertFalse(started.contains("downloadAndRunBotguard()</script><script>"))
+        val script = YoutubeHandoff.statusAfterMint(YoutubeHandoff.MintOutcome.ScriptDidNotRun)
+        val challenge = YoutubeHandoff.statusAfterMint(YoutubeHandoff.MintOutcome.ChallengeFailed)
+        assertNotEquals(YoutubeChallenge.STILL_BLOCKED, script)
+        assertNotEquals(YoutubeChallenge.STILL_BLOCKED, challenge)
+        assertTrue(script.contains("脚本"))
+        assertTrue(challenge.contains("网页令牌"))
+        assertFalse(YoutubeHandoff.canExtract("LOGIN_INFO=1", "visitor", "jNQXAC9IVRw", null))
+        assertTrue(YoutubeHandoff.canExtract("LOGIN_INFO=1", "visitor", "jNQXAC9IVRw", "pot"))
+    }
+
+    @Test
     fun aSavedLoginWithoutAPlayerTokenKeepsTheExtractorClient() {
         assertNull(
             YoutubePlaybackRequest.rewrite(
@@ -85,7 +102,6 @@ class YoutubePlaybackRequestTest {
                 playerPoToken = null,
                 webClientVersion = "2.20260805.01.00",
                 nowEpochSeconds = 1_700_000_000L,
-                userAgent = "TestAgent",
             ),
         )
     }
@@ -131,7 +147,6 @@ class YoutubePlaybackRequestTest {
                 playerPoToken = null,
                 webClientVersion = "2.20260805.01.00",
                 nowEpochSeconds = 1_700_000_000L,
-                userAgent = "TestAgent",
             ),
         )
     }
