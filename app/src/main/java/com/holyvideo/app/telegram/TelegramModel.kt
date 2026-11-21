@@ -191,15 +191,154 @@ object TelegramHistory {
     }
 }
 
-object TelegramPlayback {
-    const val BUFFER_NOTE = "这一条会先完整缓存到本机再播放，不会下载整个频道。拖动要等这一条缓存完。"
+enum class TelegramSlot {
+    Current,
+    Next,
+    Previous,
+    Ahead,
+}
 
-    fun ready(path: String, complete: Boolean): Boolean = complete && localPlaybackUrl(path) != null
+data class TelegramFileSnapshot(
+    val fileId: Int = 0,
+    val path: String = "",
+    val downloadOffset: Long = 0,
+    val prefix: Long = 0,
+    val expected: Long = 0,
+    val complete: Boolean = false,
+)
+
+object TelegramPlayback {
+    const val START_PREFIX = 512L * 1024L
+    const val PLAY_AHEAD = 3L * 1024L * 1024L
+    const val NEIGHBOR_READY = 4L * 1024L * 1024L
+    const val NEIGHBOR_PREFIX = 8L * 1024L * 1024L
+    const val PRIORITY_CURRENT = 32
+    const val PRIORITY_YIELD = 12
+    private const val SCHEME = "holyvideo-tg"
+
+    fun streamUrl(fileId: Int): String = "$SCHEME://$fileId"
+
+    fun fileIdOfStream(url: String): Int? {
+        val text = url.trim()
+        if (!text.startsWith("$SCHEME://")) return null
+        return text.removePrefix("$SCHEME://").substringBefore('/').toIntOrNull()?.takeIf { it > 0 }
+    }
+
+    fun isStreamUrl(url: String): Boolean = fileIdOfStream(url) != null
 
     fun localPlaybackUrl(path: String): String? {
         val file = path.trim()
         if (file.startsWith("/") || file.startsWith("file://")) return file
         return null
+    }
+
+    /**
+     * While the current item is still filling its play-ahead, it stays above
+     * the neighbors. After that, neighbors move ahead until the next item has
+     * a startable prefix, so a swipe is not a cold download.
+     */
+    fun priority(slot: TelegramSlot, yielding: Boolean = false): Int = when (slot) {
+        TelegramSlot.Current -> if (yielding) PRIORITY_YIELD else PRIORITY_CURRENT
+        TelegramSlot.Next -> if (yielding) PRIORITY_CURRENT else 30
+        TelegramSlot.Previous -> if (yielding) 29 else 27
+        TelegramSlot.Ahead -> if (yielding) 28 else 26
+    }
+
+    fun shouldYield(prefix: Long, expected: Long, nextReady: Boolean): Boolean {
+        if (nextReady) return false
+        if (expected in 1..prefix) return false
+        val ahead = if (expected > 0L) minOf(PLAY_AHEAD, expected) else PLAY_AHEAD
+        return prefix >= ahead
+    }
+
+    fun neighborWarmed(prefix: Long, expected: Long, complete: Boolean): Boolean {
+        if (complete) return true
+        val need = if (expected > 0L) minOf(NEIGHBOR_READY, expected) else NEIGHBOR_READY
+        return prefix >= need
+    }
+
+    fun keepCurrentPlayback(
+        sameClip: Boolean,
+        playerStarted: Boolean,
+        resolving: Boolean,
+        restoreSeek: Boolean,
+    ): Boolean {
+        if (restoreSeek || !sameClip) return false
+        return playerStarted || resolving
+    }
+
+    /** 0 means TDLib keeps downloading. Neighbors stop after a short prefix. */
+    fun downloadLimit(slot: TelegramSlot, expected: Long): Long = when (slot) {
+        TelegramSlot.Current -> 0L
+        TelegramSlot.Next, TelegramSlot.Previous, TelegramSlot.Ahead -> neighborLimit(expected)
+    }
+
+    fun neighborLimit(expected: Long): Long {
+        if (expected <= 0L) return NEIGHBOR_PREFIX
+        return minOf(NEIGHBOR_PREFIX, expected)
+    }
+
+    fun startPrefix(expected: Long): Long {
+        if (expected <= 0L) return START_PREFIX
+        return minOf(START_PREFIX, expected)
+    }
+
+    fun canStart(snapshot: TelegramFileSnapshot, allowPartial: Boolean = true): Boolean {
+        if (snapshot.path.isBlank()) return false
+        if (snapshot.complete) return true
+        if (snapshot.expected > 0L && snapshot.prefix >= snapshot.expected) return true
+        if (!allowPartial) return false
+        return snapshot.prefix >= startPrefix(snapshot.expected) && snapshot.prefix > 0L
+    }
+
+    fun knownLength(snapshot: TelegramFileSnapshot): Long {
+        if (snapshot.expected > 0L) return snapshot.expected
+        if (snapshot.complete) return snapshot.downloadOffset + snapshot.prefix
+        return -1L
+    }
+
+    fun readableBytes(snapshot: TelegramFileSnapshot, position: Long): Long {
+        if (position < snapshot.downloadOffset) return 0L
+        val end = when {
+            snapshot.complete -> snapshot.downloadOffset + snapshot.prefix
+            snapshot.expected > 0L && snapshot.prefix >= snapshot.expected -> knownLength(snapshot)
+            else -> snapshot.downloadOffset + snapshot.prefix
+        }
+        return (end - position).coerceAtLeast(0L)
+    }
+
+    fun isExhausted(snapshot: TelegramFileSnapshot, position: Long): Boolean {
+        if (snapshot.prefix <= 0L) return false
+        val realEnd = snapshot.downloadOffset + snapshot.prefix
+        if (snapshot.complete && position >= realEnd) return true
+        if (snapshot.expected > 0L && snapshot.prefix >= snapshot.expected && position >= snapshot.expected) return true
+        return false
+    }
+
+    fun bufferLabel(prefix: Long, expected: Long, strict: Boolean): String {
+        val pct = if (expected > 0L) (prefix * 100 / expected).toInt().coerceIn(0, 99) else null
+        val head = if (strict) "正在缓冲完再播" else "正在缓冲"
+        return if (pct == null) head else "$head $pct%"
+    }
+
+    fun neighborIndexes(count: Int, current: Int): List<Int> {
+        if (count <= 0 || current !in 0 until count) return emptyList()
+        return listOf(current - 1, current + 1, current + 2).filter { it in 0 until count }
+    }
+
+    /** Visible playlist rows plus a small margin. Never the whole catalog. */
+    fun previewRows(count: Int, firstVisible: Int, lastVisible: Int, extra: Int = 4): List<Int> {
+        if (count <= 0 || extra < 0) return emptyList()
+        val first = firstVisible.coerceIn(0, count - 1)
+        val last = lastVisible.coerceIn(first, count - 1)
+        val start = (first - extra).coerceAtLeast(0)
+        val end = (last + extra).coerceAtMost(count - 1)
+        return (start..end).toList()
+    }
+
+    fun previewSource(catalogUrl: String, cachedPath: String?): String? {
+        if (catalogUrl.startsWith("http://") || catalogUrl.startsWith("https://")) return catalogUrl
+        return cachedPath?.takeIf { it.isNotBlank() }
     }
 
     fun seekAfterBuffer(seekMs: Long): Long = seekMs.coerceAtLeast(0L)

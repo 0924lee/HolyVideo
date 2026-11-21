@@ -1,12 +1,18 @@
 package com.holyvideo.app.player
 
+import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSink
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.extractor.DefaultExtractorsFactory
+import com.holyvideo.app.telegram.TelegramPlayback
+import com.holyvideo.app.telegram.TelegramStreamSource
 import tv.danmaku.ijk.media.exo2.ExoMediaSourceInterceptListener
 import java.io.File
 
@@ -32,7 +38,13 @@ object TwimgHttpFactory : ExoMediaSourceInterceptListener {
         cacheEnable: Boolean,
         isLooping: Boolean,
         cacheDir: File?,
-    ): MediaSource? = null
+    ): MediaSource? {
+        val url = dataSource ?: return null
+        if (!TelegramPlayback.isStreamUrl(url)) return null
+        val item = MediaItem.fromUri(Uri.parse(url))
+        return ProgressiveMediaSource.Factory(TelegramStreamSource.Factory(), DefaultExtractorsFactory())
+            .createMediaSource(item)
+    }
 
     override fun getHttpDataSourceFactory(
         userAgent: String?,

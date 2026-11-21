@@ -1,6 +1,6 @@
 # TDLib for HolyVideo
 
-HolyVideo 1.7.0 links the official [TDLib](https://github.com/tdlib/td) Java JNI library. It is not a stub.
+HolyVideo 1.7.2 keeps the official [TDLib](https://github.com/tdlib/td) Java JNI library built for 1.7.0. It is not a stub.
 
 - Source: https://github.com/tdlib/td
 - Commit: `03220f6b3043c6fd7785fbf0901d63f19ad19974`
@@ -30,4 +30,4 @@ cd example/android
 
 The host needs a C++ compiler that can link `libstdc++`, CMake, gperf, PHP, Perl, JDK, and Android SDK platform 34 plus NDK 28.2.13676358 and CMake 3.22.1. Do not use the NDK 28.0 beta. Pass real paths to the scripts; an empty argument replaces the default. After `libtdjni.so` is produced, run `llvm-strip --strip-debug` from that NDK. Copy `tdlib/java/org/drinkless/tdlib/*.java` into `app/src/main/java/org/drinkless/tdlib/` and the stripped libraries into `app/src/main/jniLibs/<abi>/`.
 
-The libraries packaged with 1.7.0 were built from that commit. Both are ELF shared objects with `JNI_OnLoad`, depend only on Android system libraries (`liblog`, `libdl`, `libz`, `libm`, `libc`; OpenSSL is linked statically), and their `LOAD` segments are aligned to 16 KB (`0x4000`). `armeabi-v7a` and `x86` are not included.
+The libraries packaged with 1.7.2 were built from that commit for 1.7.0 and are unchanged. Both are ELF shared objects with `JNI_OnLoad`, depend only on Android system libraries (`liblog`, `libdl`, `libz`, `libm`, `libc`; OpenSSL is linked statically), and their `LOAD` segments are aligned to 16 KB (`0x4000`). `armeabi-v7a` and `x86` are not included.
