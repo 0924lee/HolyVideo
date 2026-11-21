@@ -68,6 +68,7 @@ class FeedActivity : AppCompatActivity() {
     private val preloader by lazy { (application as HolyVideoApp).preloader }
     private var telegramJob: Job? = null
     private var telegramPreload: Job? = null
+    private var telegramBooted = false
     private var resolvingKey: String? = null
     private var warmKey: String = ""
 
@@ -114,6 +115,7 @@ class FeedActivity : AppCompatActivity() {
                 if (!isFinishing) runOnUiThread { onReady(path) }
             }
         }
+        adapter.telegramQualities = { key -> TelegramClient.get(this).qualities(key) }
         onBackPressedDispatcher.addCallback(this, backToPortrait)
         if (savedInstanceState != null) {
             userPaused = savedInstanceState.getBoolean(STATE_PAUSED)
@@ -191,6 +193,7 @@ class FeedActivity : AppCompatActivity() {
     }
 
     private fun render(state: FeedUi) {
+        bootTelegram(state.clips)
         binding.loading.visibility = if (state.loading && state.clips.isEmpty()) View.VISIBLE else View.GONE
         binding.empty.visibility = if (!state.loading && state.clips.isEmpty()) View.VISIBLE else View.GONE
         binding.emptyText.text = state.emptyHint
@@ -314,7 +317,8 @@ class FeedActivity : AppCompatActivity() {
         val next = if (prefetch) clips.getOrNull(position + 1)?.takeIf { it.mediaType == "telegram" }?.mediaKey else null
         val previous = if (prefetch) clips.getOrNull(position - 1)?.takeIf { it.mediaType == "telegram" }?.mediaKey else null
         val ahead = if (prefetch) clips.getOrNull(position + 2)?.takeIf { it.mediaType == "telegram" }?.mediaKey else null
-        val signature = listOf(clip.mediaKey, next.orEmpty(), previous.orEmpty(), ahead.orEmpty()).joinToString("|")
+        val tier = model.ui.value.qualityTier
+        val signature = listOf(tier.encode(), clip.mediaKey, next.orEmpty(), previous.orEmpty(), ahead.orEmpty()).joinToString("|")
         if (signature == warmKey) return
         warmKey = signature
         client.setPlaybackWindow(clip.mediaKey, next, previous, ahead)
@@ -322,9 +326,9 @@ class FeedActivity : AppCompatActivity() {
         telegramPreload?.cancel()
         if (next == null && previous == null && ahead == null) return
         telegramPreload = lifecycleScope.launch {
-            if (next != null) runCatching { client.preload(next) }
-            if (ahead != null) runCatching { client.preload(ahead) }
-            if (previous != null) runCatching { client.preload(previous) }
+            listOfNotNull(next, ahead, previous).forEach { key ->
+                launch { runCatching { client.preload(key, tier) } }
+            }
         }
     }
 
@@ -333,7 +337,7 @@ class FeedActivity : AppCompatActivity() {
         telegramJob?.cancel()
         val client = TelegramClient.get(this)
         val holder = visibleHolders().firstOrNull { it.boundClip()?.itemKey == clip.itemKey }
-        val promoted = if (strict) null else client.promoteIfReady(clip.mediaKey)
+        val promoted = if (strict) null else client.promoteIfReady(clip.mediaKey, model.ui.value.qualityTier)
         if (promoted != null) {
             holder?.playFile(promoted, TelegramPlayback.seekAfterBuffer(seekMs), stayPaused)
             return
@@ -343,6 +347,7 @@ class FeedActivity : AppCompatActivity() {
             try {
                 val url = client.playWhenReady(
                     mediaKey = clip.mediaKey,
+                    tier = model.ui.value.qualityTier,
                     strict = strict,
                     onProgress = { line ->
                         if (holder?.boundClip()?.itemKey == clip.itemKey) holder.showBufferNote(line)
@@ -423,8 +428,40 @@ class FeedActivity : AppCompatActivity() {
         )
     }
 
+    private fun bootTelegram(clips: List<ClipEntity>) {
+        if (telegramBooted || clips.none { it.mediaType == "telegram" }) return
+        telegramBooted = true
+        lifecycleScope.launch {
+            runCatching { TelegramClient.get(this@FeedActivity).start() }
+        }
+    }
+
     private fun showQuality() {
         val clip = model.ui.value.clips.getOrNull(binding.pager.currentItem) ?: return
+        if (clip.mediaType == "telegram" && !clip.mp4Url.startsWith("http")) {
+            beginMenu()
+            lifecycleScope.launch {
+                val options = runCatching {
+                    TelegramClient.get(this@FeedActivity).loadQualities(clip.mediaKey)
+                }.getOrDefault(TelegramClient.get(this@FeedActivity).qualities(clip.mediaKey))
+                if (isFinishing) return@launch
+                visibleHolders().forEach { it.refreshQuality() }
+                openDialog = QualitySheet.show(
+                    activity = this@FeedActivity,
+                    variants = com.holyvideo.app.telegram.TelegramQualities.asVariants(options),
+                    tier = model.ui.value.qualityTier,
+                    landscape = landscape,
+                    topInsetPx = adapter.topInset,
+                    bottomInsetPx = adapter.bottomInset,
+                    startInsetPx = adapter.startInset,
+                    endInsetPx = adapter.endInset,
+                    onPick = { model.setQualityTier(it) },
+                    onDismiss = ::endMenu,
+                    telegram = true,
+                )
+            }
+            return
+        }
         beginMenu()
         openDialog = QualitySheet.show(
             activity = this,

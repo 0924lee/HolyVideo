@@ -79,7 +79,7 @@ object SettingsSheet {
         column.addView(toggle(activity, dp, "记住每条的进度", "再次滑回这条时从上次继续。默认关闭，所以现在仍是从头播", current.resumePosition) {
             push(current.copy(resumePosition = it))
         })
-        column.addView(toggle(activity, dp, "预取下一条", "提前缓存相邻一条的开头。X 大约 768KB，Telegram 大约 8MB，不会整段下载", current.prefetch) {
+        column.addView(toggle(activity, dp, "预取下一条", "提前缓存相邻一条的开头。X 大约 768KB。Telegram 先把正在播的这条缓冲到大约 8MB，再给下一条大约 1MB，最多大约 8MB，不会整段下载", current.prefetch) {
             push(current.copy(prefetch = it))
         })
 
@@ -123,7 +123,7 @@ object SettingsSheet {
         })
 
         column.addView(section(activity, dp, "清晰度"))
-        column.addView(toggle(activity, dp, "记住清晰度", "只使用目录里真实存在的档，默认最高。关掉后，下次打开仍从最高开始", current.rememberQuality) {
+        column.addView(toggle(activity, dp, "记住清晰度", "只使用实际存在的档，默认最高。X 用目录里的地址，Telegram 用这条消息里的原文件和它提供的其它清晰度。关掉后，下次打开仍从最高开始", current.rememberQuality) {
             push(current.copy(rememberQuality = it))
         })
 

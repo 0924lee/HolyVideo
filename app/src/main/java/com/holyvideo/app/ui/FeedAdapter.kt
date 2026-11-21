@@ -28,6 +28,8 @@ import com.holyvideo.app.data.playbackVariants
 import com.holyvideo.app.databinding.ItemFeedBinding
 import com.holyvideo.app.player.MediaHeaders
 import com.holyvideo.app.telegram.TelegramPlayback
+import com.holyvideo.app.telegram.TelegramQualities
+import com.holyvideo.app.telegram.TelegramQualityOption
 import com.holyvideo.app.player.SeekMath
 import com.shuyu.gsyvideoplayer.listener.GSYStateUiListener
 import com.shuyu.gsyvideoplayer.video.base.GSYVideoView
@@ -68,6 +70,7 @@ class FeedAdapter(
     var onTelegramFull: ((ClipEntity, Long, Boolean) -> Unit)? = null
     var previewOf: ((String) -> String?)? = null
     var requestPreview: ((String, (String) -> Unit) -> Unit)? = null
+    var telegramQualities: ((String) -> List<TelegramQualityOption>)? = null
 
     fun submit(clips: List<ClipEntity>) {
         items.clear()
@@ -328,9 +331,26 @@ class FeedAdapter(
             }
         }
 
+        fun refreshQuality() {
+            refreshQualityLabel()
+        }
+
         fun applyTier() {
             val item = clip ?: return
             refreshQualityLabel()
+            if (item.mediaType == "telegram" && !item.mp4Url.startsWith("http")) {
+                val chosen = TelegramQualities.select(
+                    telegramQualities?.invoke(item.mediaKey).orEmpty(),
+                    qualityTier,
+                )
+                val url = chosen?.let { TelegramPlayback.streamUrl(it.fileId) }
+                val playing = binding.player.currentState in FeedViewModel.playingStates
+                if (url != null && url == startedUrl && playing) return
+                val paused = wantsPause || binding.player.currentState == GSYVideoView.CURRENT_STATE_PAUSE
+                val position = binding.player.currentPositionWhenPlaying.toLong().coerceAtLeast(lastPositionMs)
+                onTelegram?.invoke(item, position.coerceAtLeast(0L), paused)
+                return
+            }
             if (!item.mp4Url.startsWith("http")) return
             val paused = wantsPause || binding.player.currentState == GSYVideoView.CURRENT_STATE_PAUSE
             val position = binding.player.currentPositionWhenPlaying.toLong().coerceAtLeast(0L)
@@ -796,7 +816,13 @@ class FeedAdapter(
             val item = clip
             val chosen = item?.playbackVariants()?.let { SourceVariants.select(it, qualityTier) }
             binding.qualityLabel.text = when {
-                item?.mediaType == "telegram" -> "原文件"
+                item?.mediaType == "telegram" && !item.mp4Url.startsWith("http") -> {
+                    val option = TelegramQualities.select(
+                        telegramQualities?.invoke(item.mediaKey).orEmpty(),
+                        qualityTier,
+                    )
+                    if (option == null) "清晰度" else TelegramQualities.compact(option)
+                }
                 item == null || !item.mp4Url.startsWith("http") -> "清晰度"
                 chosen == null -> "清晰度"
                 else -> SourceVariants.compact(chosen)
@@ -816,6 +842,7 @@ class FeedAdapter(
 
         fun playFile(path: String, seekMs: Long, stayPaused: Boolean) {
             replay(0, seekMs = seekMs.coerceAtLeast(0L), stayPaused = stayPaused, forcedUrl = path, cache = false)
+            refreshQualityLabel()
         }
 
         private fun showMissing() {

@@ -208,9 +208,9 @@ data class TelegramFileSnapshot(
 )
 
 object TelegramPlayback {
-    const val START_PREFIX = 512L * 1024L
-    const val PLAY_AHEAD = 3L * 1024L * 1024L
-    const val NEIGHBOR_READY = 4L * 1024L * 1024L
+    const val START_PREFIX = 256L * 1024L
+    const val PLAY_AHEAD = 8L * 1024L * 1024L
+    const val NEIGHBOR_READY = 1L * 1024L * 1024L
     const val NEIGHBOR_PREFIX = 8L * 1024L * 1024L
     const val PRIORITY_CURRENT = 32
     const val PRIORITY_YIELD = 12
@@ -233,9 +233,9 @@ object TelegramPlayback {
     }
 
     /**
-     * While the current item is still filling its play-ahead, it stays above
-     * the neighbors. After that, neighbors move ahead until the next item has
-     * a startable prefix, so a swipe is not a cold download.
+     * The current item keeps the download until it has a comfortable prefix.
+     * Only then does the next item borrow priority, and only until that next
+     * item can start. A short loan avoids stalling the video that is playing.
      */
     fun priority(slot: TelegramSlot, yielding: Boolean = false): Int = when (slot) {
         TelegramSlot.Current -> if (yielding) PRIORITY_YIELD else PRIORITY_CURRENT

@@ -136,8 +136,16 @@ object SourceVariants {
     }
 
     fun select(variants: List<SourceVariant>, tier: QualityTier): SourceVariant? {
+        return choose(variants.filter { it.url.startsWith("http://") || it.url.startsWith("https://") }, tier)
+    }
+
+    /**
+     * Same ranking as [select], and also accepts a session Telegram file url.
+     * Those urls are not catalog addresses and are never written by [normalize].
+     */
+    fun choose(variants: List<SourceVariant>, tier: QualityTier): SourceVariant? {
         val ranked = variants
-            .filter { it.url.startsWith("http://") || it.url.startsWith("https://") }
+            .filter { playableReference(it.url) }
             .sortedWith(rank)
         if (ranked.isEmpty()) return null
         if (tier.kind == QualityTier.MAX || tier.value <= 0) return ranked.first()
@@ -159,6 +167,12 @@ object SourceVariants {
             )
         }
         return ranked.first()
+    }
+
+    private fun playableReference(url: String): Boolean {
+        if (url.startsWith("http://") || url.startsWith("https://")) return true
+        if (!url.startsWith("holyvideo-tg://")) return false
+        return url.removePrefix("holyvideo-tg://").substringBefore('/').toIntOrNull()?.let { it > 0 } == true
     }
 
     fun encode(variants: List<SourceVariant>): String {
@@ -244,7 +258,10 @@ object SourceVariants {
      * Shown in the quality sheet. Single-source catalogs must not sound like
      * they can switch to a lower rung that was never stored.
      */
-    fun limitation(variants: List<SourceVariant>, tier: QualityTier): String {
+    fun limitation(variants: List<SourceVariant>, tier: QualityTier, telegram: Boolean = false): String {
+        if (telegram || (variants.isNotEmpty() && variants.all { playableReference(it.url) && !it.url.startsWith("http") })) {
+            return telegramLimitation(variants, tier)
+        }
         if (variants.isEmpty()) {
             return "这条没有可播放的地址，所以没有清晰度可以选。"
         }
@@ -268,6 +285,24 @@ object SourceVariants {
                 if (!exact) {
                     append("记住的档位在这条里没有对应源，所以改播现有最接近的一档。")
                 }
+            }
+        }
+    }
+
+    private fun telegramLimitation(variants: List<SourceVariant>, tier: QualityTier): String {
+        if (variants.isEmpty()) {
+            return "Telegram 没有返回这条的清晰度。这里不会编造档位。"
+        }
+        if (variants.size == 1) {
+            val only = menuTitle(variants.first())
+            return "Telegram 这条只有一个视频文件：$only。没有其它清晰度，这里不会编造档位。"
+        }
+        val resolved = choose(variants, tier)
+        return buildString {
+            append("这些是这条 Telegram 消息里实际存在的原文件和其它清晰度。默认播放像素最高的一档。")
+            append("切换时保留当前进度。没有的档不会编造。")
+            if (tier.kind == QualityTier.SIDE && resolved != null && resolved.shortSide != tier.value) {
+                append("记住的档位在这条里没有对应文件，所以改播现有最接近的一档。")
             }
         }
     }
