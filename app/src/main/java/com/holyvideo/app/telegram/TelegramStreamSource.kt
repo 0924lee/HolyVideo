@@ -15,6 +15,7 @@ import java.io.IOException
  */
 @OptIn(UnstableApi::class)
 class TelegramStreamSource : BaseDataSource(false) {
+    private val traceGen = TelegramTapTrace.current()
     private var fileId: Int = 0
     private var uri: Uri? = null
     private var bytesRemaining: Long = 0
@@ -62,7 +63,7 @@ class TelegramStreamSource : BaseDataSource(false) {
         if (want <= 0) return C.RESULT_END_OF_INPUT
         val n = stream.read(buffer, offset, want, READ_WAIT_MS)
         if (n < 0) return C.RESULT_END_OF_INPUT
-        TelegramTapTrace.mark("byte")
+        TelegramTapTrace.mark(TelegramTapTrace.BYTE, traceGen)
         if (bytesRemaining != C.LENGTH_UNSET.toLong()) bytesRemaining -= n
         bytesTransferred(n)
         return n

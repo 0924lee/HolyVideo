@@ -516,6 +516,7 @@ class FeedAdapter(
             boosting = false
             binding.speedBoost.visibility = View.GONE
             binding.player.onFrameKnown = null
+            TelegramTapTrace.onChanged = null
             binding.buffering.visibility = View.GONE
             binding.tapTrace.visibility = View.GONE
             binding.pauseIcon.visibility = View.GONE
@@ -555,7 +556,16 @@ class FeedAdapter(
                 }
             }
             val stream = TelegramPlayback.isStreamUrl(url)
-            if (stream) showTapTrace() else hideStatus()
+            if (stream) {
+                TelegramTapTrace.onChanged = {
+                    binding.tapTrace.post {
+                        if (token == session) showTapTrace()
+                    }
+                }
+                showTapTrace()
+            } else {
+                hideStatus()
+            }
             val cover = item.previewImageUrl.ifBlank { previewOf?.invoke(item.mediaKey).orEmpty() }
             keepCover = stream && cover.isNotBlank()
             showCover(cover)
@@ -588,10 +598,7 @@ class FeedAdapter(
 
                     GSYVideoView.CURRENT_STATE_PLAYING -> {
                         sawFrame = true
-                        if (stream) {
-                            TelegramTapTrace.mark("frame")
-                            showTapTrace()
-                        }
+                        if (stream) showTapTrace()
                         binding.buffering.visibility = View.GONE
                         binding.cover.visibility = View.GONE
                         hideStatus()

@@ -109,18 +109,27 @@ class TelegramTapNetworkTest {
     }
 
     @Test
-    fun tapTraceIsLocalStagesOnly() {
-        TelegramTapTrace.begin(1_000L)
-        TelegramTapTrace.mark("ready", 1_012L)
-        TelegramTapTrace.mark("ready", 9_000L)
-        TelegramTapTrace.mark("message", 1_040L)
-        TelegramTapTrace.mark("request", 1_090L)
-        TelegramTapTrace.mark("byte", 1_400L)
+    fun tapTraceShowsStageDurationsAndASeparateTotal() {
+        val tap = TelegramTapTrace.begin(1_000L)
+        TelegramTapTrace.mark(TelegramTapTrace.PREPARE, tap, 1_180L)
+        TelegramTapTrace.mark(TelegramTapTrace.PREPARE, tap, 9_000L)
+        TelegramTapTrace.mark(TelegramTapTrace.BYTE, tap, 1_900L)
+        TelegramTapTrace.mark(TelegramTapTrace.BUFFER, tap, 6_000L)
         val waiting = TelegramTapTrace.line()
-        assertEquals("会话 12ms · 消息 40ms · 请求 90ms · 首字节 400ms · 首帧 …", waiting)
-        TelegramTapTrace.mark("frame", 1_900L)
+        assertEquals(
+            "准备 180ms · 等数据 720ms · 缓冲 4100ms · 解码 … · 首帧 … · 总计 …",
+            waiting,
+        )
+        TelegramTapTrace.mark("playing", tap, 6_000L)
+        TelegramTapTrace.mark(TelegramTapTrace.DECODE, tap, 6_040L)
+        TelegramTapTrace.mark(TelegramTapTrace.FRAME, tap, 6_080L)
         val done = TelegramTapTrace.line()
-        assertEquals("会话 12ms · 消息 40ms · 请求 90ms · 首字节 400ms · 首帧 900ms", done)
+        assertEquals(
+            "准备 180ms · 等数据 720ms · 缓冲 4100ms · 解码 40ms · 首帧 40ms · 总计 5080ms",
+            done,
+        )
+        assertFalse(done.contains("首帧 5080"))
+        assertFalse(done.contains("首帧 5000"))
         assertFalse(done.contains("api"))
         assertFalse(done.contains("session"))
         assertFalse(done.contains("http"))

@@ -366,6 +366,7 @@
         android:layout_marginHorizontal="24dp"
         android:layout_marginBottom="88dp"
         android:gravity="center"
+        android:maxLines="4"
         android:textColor="@color/muted"
         android:textSize="12sp"
         android:visibility="gone" />

@@ -61,8 +61,11 @@ class TelegramClient private constructor(context: Context) {
     private val playbackGate = TelegramPlaybackGate()
     private var currentFileId = 0
     private val streamCursor = HashMap<Int, Long>()
+    private val tailDecided = HashSet<Int>()
+    private val tailSeen = HashMap<Int, Long>()
     @Volatile private var neighborsArmed = false
     @Volatile private var playbackOpening = false
+    @Volatile private var playbackTrace = 0L
 
     init {
         TelegramFiles.onGap = { fileId, position -> ensureStream(fileId, position) }
@@ -326,25 +329,27 @@ class TelegramClient private constructor(context: Context) {
         tier: QualityTier = QualityTier.HIGHEST,
     ): String {
         awaitReady()
-        TelegramTapTrace.mark("ready")
+        val trace = TelegramTapTrace.current()
+        playbackTrace = trace
         if (!stillPlaying(generation, shouldContinue)) throw TelegramException("已取消。")
         var fileId = 0
         try {
             val opened = openMedia(mediaKey, tier)
-            TelegramTapTrace.mark("message")
             fileId = opened.fileId
             if (!stillPlaying(generation, shouldContinue)) throw TelegramException("已取消。")
             synchronized(playbackLock) {
                 currentFileId = opened.fileId
                 streamCursor[opened.fileId] = 0L
+                tailDecided.remove(opened.fileId)
+                tailSeen.remove(opened.fileId)
             }
             preempt(opened.fileId)
             remember(mediaKey, opened.fileId)
             val file = requestDownload(opened.fileId, TelegramPlayback.PRIORITY_CURRENT, 0L, 0L)
-            TelegramTapTrace.mark("request")
             val snapshot = toSnapshot(file)
             TelegramFiles.update(snapshot)
-            if (snapshot.complete || snapshot.prefix > 0L) TelegramTapTrace.mark("byte")
+            if (snapshot.complete || snapshot.prefix > 0L) TelegramTapTrace.mark(TelegramTapTrace.BYTE, trace)
+            considerTail(opened.fileId)
             if (!strict && snapshot.path.isNotBlank()) {
                 scheduleBalance(mediaKey, opened.fileId)
                 return TelegramPlayback.streamUrl(opened.fileId)
@@ -663,6 +668,75 @@ class TelegramClient private constructor(context: Context) {
         val snapshot = TelegramFiles.peek(fileId)
         if (snapshot.complete) return true
         return TelegramFiles.localBytes(fileId, 0L) >= TelegramPlayback.startPrefix(snapshot.expected)
+    }
+
+    /**
+     * If the bytes already saved show mdat before moov, move the one cursor
+     * to the tail while it is still at the start. The check and the move
+     * share the playback lock, so a seek the player already made is kept.
+     */
+    private fun considerTail(fileId: Int) {
+        if (fileId <= 0) return
+        val cursor = synchronized(playbackLock) { streamCursor[fileId] ?: 0L }
+        if (cursor != 0L || synchronized(playbackLock) { fileId in tailDecided }) return
+        val snapshot = TelegramFiles.peek(fileId)
+        if (snapshot.complete) return
+        val size = snapshot.expected
+        if (size <= TelegramStreamPlan.TAIL || snapshot.path.isBlank()) return
+        val have = TelegramFiles.localBytes(fileId, 0L)
+        if (have < 16L) return
+        val grown = synchronized(playbackLock) {
+            val seen = tailSeen[fileId] ?: 0L
+            if (have <= seen) {
+                false
+            } else {
+                tailSeen[fileId] = have
+                true
+            }
+        }
+        if (!grown) return
+        val bytes = readHead(snapshot.path, minOf(have, TelegramMoovHint.SNIFF_MAX.toLong()).toInt()) ?: return
+        val place = TelegramMoovHint.place(bytes)
+        val next = TelegramStreamPlan.tailWarm(
+            place,
+            size,
+            synchronized(playbackLock) { streamCursor[fileId] ?: 0L },
+        )
+        if (next == null) {
+            if (place != TelegramMoovHint.Place.UNKNOWN || bytes.size >= TelegramMoovHint.SNIFF_MAX) {
+                synchronized(playbackLock) { tailDecided += fileId }
+            }
+            return
+        }
+        val moved = synchronized(playbackLock) {
+            tailDecided += fileId
+            if (currentFileId != fileId || (streamCursor[fileId] ?: 0L) != 0L) {
+                false
+            } else {
+                streamCursor[fileId] = next
+                true
+            }
+        }
+        if (!moved) return
+        requestDownloadAsync(fileId, TelegramPlayback.PRIORITY_CURRENT, 0L, next)
+    }
+
+    private fun readHead(path: String, want: Int): ByteArray? {
+        if (want < 16) return null
+        return try {
+            File(path).inputStream().use { input ->
+                val buffer = ByteArray(want)
+                var filled = 0
+                while (filled < want) {
+                    val count = input.read(buffer, filled, want - filled)
+                    if (count < 0) break
+                    filled += count
+                }
+                if (filled < 16) null else buffer.copyOf(filled)
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun ensureStream(fileId: Int, position: Long) {
@@ -1065,9 +1139,11 @@ class TelegramClient private constructor(context: Context) {
                 val snapshot = toSnapshot(file)
                 TelegramFiles.update(snapshot)
                 val playing = synchronized(playbackLock) { currentFileId }
+                val trace = playbackTrace
                 if (file.id == playing && (snapshot.complete || snapshot.prefix > 0L || TelegramFiles.localBytes(playing, 0L) > 0L)) {
-                    TelegramTapTrace.mark("byte")
+                    TelegramTapTrace.mark(TelegramTapTrace.BYTE, trace)
                 }
+                if (file.id == playing) considerTail(playing)
             }
         }
     }
@@ -1119,7 +1195,7 @@ class TelegramClient private constructor(context: Context) {
             "zh-CN",
             Build.MODEL.orEmpty().ifBlank { "Android" },
             Build.VERSION.RELEASE.orEmpty().ifBlank { "Android" },
-            "1.7.8",
+            "1.7.9",
         )
     }
 

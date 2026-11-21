@@ -12,7 +12,7 @@ import com.holyvideo.app.player.NeighborPreloader
 import com.holyvideo.app.player.TwimgHttpFactory
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
-import tv.danmaku.ijk.media.exo2.Exo2PlayerManager
+import com.holyvideo.app.player.HolyPlayerManager
 import tv.danmaku.ijk.media.exo2.ExoPlayerCacheManager
 import tv.danmaku.ijk.media.exo2.ExoSourceManager
 
@@ -27,7 +27,7 @@ class HolyVideoApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Debuger.disable()
-        PlayerFactory.setPlayManager(Exo2PlayerManager::class.java)
+        PlayerFactory.setPlayManager(HolyPlayerManager::class.java)
         CacheFactory.setCacheManager(ExoPlayerCacheManager::class.java)
         GSYVideoType.setShowType(GSYVideoType.SCREEN_TYPE_FULL)
         GSYVideoType.setRenderType(GSYVideoType.TEXTURE)
