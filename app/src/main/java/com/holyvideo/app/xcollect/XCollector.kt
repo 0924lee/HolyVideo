@@ -163,10 +163,7 @@ class XCollector(
     ): XCollectOutcome {
         if (!shouldContinue()) throw XCollectException("已取消。", cancelled = true)
         val handle = normalizeHandle(request.handle)
-        val userId = request.userId.trim()
-        if (userId.isNotEmpty() && userId.any { !it.isDigit() }) {
-            throw XCollectException("用户 id 必须是数字。")
-        }
+        val userId = XHandles.userId(request.userId)
         request.session.validate()
         onProgress("正在确认账号")
         val profile = if (userId.isNotEmpty()) lookupById(request.session, userId) else lookupByHandle(request.session, handle)
@@ -367,13 +364,7 @@ class XCollector(
         private val json = Json { ignoreUnknownKeys = true }
         private val missingFeature = Regex("features cannot be null: ([^\"]+)")
 
-        fun normalizeHandle(raw: String): String {
-            val handle = raw.trim().removePrefix("@")
-            if (!handle.matches(Regex("[A-Za-z0-9_]{1,15}"))) {
-                throw XCollectException("用户名不符合 X 账号格式。")
-            }
-            return handle
-        }
+        fun normalizeHandle(raw: String): String = XHandles.normalize(raw)
 
         private fun parseBody(text: String): JsonObject {
             if (text.isBlank()) throw XCollectException("X 返回了空内容。")

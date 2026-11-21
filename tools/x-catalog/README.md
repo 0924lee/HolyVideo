@@ -42,6 +42,8 @@ ct0=你的值
 python -m holyvideo_xcatalog x 用户名 --cookies ./cookies.txt --out ./out
 ```
 
+也可以把主页链接交给同一个参数，例如 `https://x.com/用户名` 或 `https://twitter.com/用户名`。分享参数会被忽略。帖子链接不会被当成账号。
+
 可选数字用户 id。id 和用户名对不上就会停，避免下错人：
 
 ```bash

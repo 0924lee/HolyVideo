@@ -11,6 +11,7 @@ from pathlib import Path
 
 from holyvideo_xcatalog.cookies import CookieError, load_pairs, require_session
 from holyvideo_xcatalog.convert import build_catalog
+from holyvideo_xcatalog.handles import HandleError, normalize_handle, user_id
 from holyvideo_xcatalog.markdown import write_catalog
 from holyvideo_xcatalog.timeutil import parse_time
 
@@ -31,7 +32,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     live = sub.add_parser("x", help="从 X 收集一个账号的公开原视频")
-    live.add_argument("handle", help="账号，可以带 @")
+    live.add_argument("handle", help="用户名、@用户名，或 x.com / twitter.com 主页链接")
     live.add_argument("--out", required=True, help="输出目录，不要写进 app assets")
     live.add_argument("--cookies", help="Netscape、JSON，或 auth_token= / ct0= 文本。不自动读浏览器")
     live.add_argument("--user-id", help="可选，数字用户 id。和用户名不一致就停止")
@@ -206,21 +207,17 @@ def _backend(requested: str, pairs: dict[str, str]) -> str:
 
 
 def _handle(raw: str) -> str:
-    handle = raw.strip()
-    if handle.startswith("@"):
-        handle = handle[1:]
-    if not _HANDLE.fullmatch(handle):
-        raise ValueError(f"用户名不符合 X 账号格式：{raw}")
-    return handle
+    try:
+        return normalize_handle(raw)
+    except HandleError as exc:
+        raise ValueError(str(exc)) from exc
 
 
 def _user_id(raw: str | None) -> str:
-    if not raw:
-        return ""
-    text = raw.strip()
-    if not text.isdigit():
-        raise ValueError("--user-id 必须是数字")
-    return text
+    try:
+        return user_id(raw)
+    except HandleError as exc:
+        raise ValueError("--user-id 必须是数字") from exc
 
 
 def _out_dir(raw: str) -> Path:

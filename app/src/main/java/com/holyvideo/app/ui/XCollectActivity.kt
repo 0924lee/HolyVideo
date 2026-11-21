@@ -49,6 +49,7 @@ class XCollectActivity : AppCompatActivity() {
             insets
         }
         binding.helpButton.text = XCollectCopy.helpButton
+        binding.handleInput.hint = XCollectCopy.handleHint
         binding.cookiePaste.hint = XCollectCopy.cookieHint
         binding.authTokenInput.hint = XCollectCopy.tokenHint
         binding.ct0Input.hint = XCollectCopy.ct0Hint

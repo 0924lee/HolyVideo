@@ -16,6 +16,7 @@ class XCollectCopyTest {
             XCollectCopy.skipReplies,
             XCollectCopy.includeRetweets,
             XCollectCopy.limitHint,
+            XCollectCopy.handleHint,
             XCollectCopy.saved,
         ).forEach { line ->
             assertFalse(line.contains("\n"))
@@ -53,6 +54,9 @@ class XCollectCopyTest {
         assertTrue(help.contains("3200"))
         assertTrue(help.contains("403"))
         assertTrue(help.contains("原帖链接可以长期打开"))
+        assertTrue(help.contains("主页链接"))
+        assertTrue(help.contains("https://x.com/用户名"))
+        assertFalse(help.contains("…"))
         assertTrue(help.length > 80)
     }
 }
