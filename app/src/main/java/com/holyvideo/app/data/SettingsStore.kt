@@ -61,7 +61,7 @@ class SettingsStore(context: Context) {
     suspend fun readQuality(): String = store.data.first()[KEY_QUALITY].orEmpty().ifBlank { QualityTier.MAX }
 
     suspend fun cacheLimitMb(): Int {
-        return PlayerSettings.coerceCacheMb(store.data.first()[KEY_CACHE_MB] ?: PlayerSettings.DEFAULT_CACHE_MB)
+        return PlayerSettings.readCacheMb(store.data.first()[KEY_CACHE_MB])
     }
 
     suspend fun readPlayer(): PlayerSettings {
@@ -79,7 +79,7 @@ class SettingsStore(context: Context) {
             followSensor = prefs[KEY_FOLLOW_SENSOR] ?: false,
             keepScreenOn = prefs[KEY_KEEP_SCREEN] ?: false,
             rememberQuality = prefs[KEY_REMEMBER_QUALITY] ?: true,
-            cacheLimitMb = PlayerSettings.coerceCacheMb(prefs[KEY_CACHE_MB] ?: PlayerSettings.DEFAULT_CACHE_MB),
+            cacheLimitMb = PlayerSettings.readCacheMb(prefs[KEY_CACHE_MB]),
             confirmMobileData = prefs[KEY_CONFIRM_MOBILE] ?: false,
         )
     }

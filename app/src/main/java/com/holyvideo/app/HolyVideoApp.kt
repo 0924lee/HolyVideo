@@ -53,6 +53,6 @@ class HolyVideoApp : Application() {
         } catch (_: Exception) {
             PlayerSettings.DEFAULT_CACHE_MB
         }
-        return mb.toLong() * 1024L * 1024L
+        return PlayerSettings.cacheBytes(mb)
     }
 }

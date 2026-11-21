@@ -1,6 +1,7 @@
 package com.holyvideo.app.ui
 
 import android.app.Dialog
+import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
@@ -9,7 +10,9 @@ import android.view.Window
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
+import androidx.appcompat.widget.AppCompatSeekBar
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import com.holyvideo.app.R
@@ -126,12 +129,8 @@ object SettingsSheet {
 
         column.addView(section(activity, dp, "缓存"))
         column.addView(note(activity, dp, "缓存上限在下次启动应用时生效。正在播放的地址不会被改掉。"))
-        column.addView(choiceLine(activity, dp, "缓存上限", null) {
-            PlayerSettings.CACHE_OPTIONS_MB.map { mb ->
-                chip(activity, dp, "$mb MB", current.cacheLimitMb == mb) {
-                    push(current.copy(cacheLimitMb = mb))
-                }
-            }
+        column.addView(cacheLimit(activity, dp, current.cacheLimitMb) { mb ->
+            push(current.copy(cacheLimitMb = mb))
         })
         column.addView(action(activity, dp, "清除播放缓存") {
             onClearCache()
@@ -322,6 +321,61 @@ object SettingsSheet {
             val on = child === selected
             child.setTextColor(activity.getColor(if (on) R.color.black else R.color.paper))
             (child.background as? GradientDrawable)?.setColor(activity.getColor(if (on) R.color.brass else R.color.chip))
+        }
+    }
+
+    private fun cacheLimit(
+        activity: AppCompatActivity,
+        dp: (Int) -> Int,
+        initialMb: Int,
+        onChange: (Int) -> Unit,
+    ): LinearLayout {
+        val value = TextView(activity).apply {
+            text = PlayerSettings.cacheLabel(initialMb)
+            setTextColor(activity.getColor(R.color.brass))
+            textSize = 16f
+            gravity = Gravity.END
+        }
+        val header = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(activity).apply {
+                text = "缓存上限"
+                setTextColor(activity.getColor(R.color.paper))
+                textSize = 16f
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            addView(value)
+        }
+        val slider = AppCompatSeekBar(activity).apply {
+            max = PlayerSettings.CACHE_STEP_COUNT - 1
+            progress = PlayerSettings.cacheStepIndex(initialMb)
+            minimumHeight = dp(48)
+            progressTintList = ColorStateList.valueOf(activity.getColor(R.color.brass))
+            thumbTintList = ColorStateList.valueOf(activity.getColor(R.color.brass))
+            progressBackgroundTintList = ColorStateList.valueOf(activity.getColor(R.color.chip))
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val mb = PlayerSettings.cacheMbForStep(progress)
+                    value.text = PlayerSettings.cacheLabel(mb)
+                    if (fromUser) onChange(mb)
+                }
+
+                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                    val mb = PlayerSettings.cacheMbForStep(seekBar?.progress ?: return)
+                    value.text = PlayerSettings.cacheLabel(mb)
+                    onChange(mb)
+                }
+            })
+        }
+        return LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(6), 0, dp(6))
+            addView(header)
+            addView(slider)
+            addView(note(activity, dp, "从 128 MB 到 10 GB，每档 128 MB。"))
         }
     }
 
