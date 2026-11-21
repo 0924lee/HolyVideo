@@ -8,6 +8,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
+import com.holyvideo.app.telegram.TelegramPlayback
+import java.io.File
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.holyvideo.app.R
@@ -22,6 +24,7 @@ object PlaylistSheet {
         currentIndex: Int,
         onJump: (Int) -> Unit,
         onDismiss: () -> Unit = {},
+        requestPreview: (String, (String) -> Unit) -> Unit = { _, _ -> },
     ): Dialog? {
         if (clips.isEmpty()) return null
         val entries = PlaylistNavigation.entries(clips, currentIndex)
@@ -32,7 +35,7 @@ object PlaylistSheet {
         binding.list.layoutManager = LinearLayoutManager(activity)
         binding.list.setHasFixedSize(true)
         binding.list.setItemViewCacheSize(8)
-        binding.list.adapter = Rows(entries) { index ->
+        binding.list.adapter = Rows(entries, requestPreview) { index ->
             dialog.dismiss()
             onJump(index)
         }
@@ -57,6 +60,7 @@ object PlaylistSheet {
 
     private class Rows(
         private val entries: List<PlaylistEntry>,
+        private val requestPreview: (String, (String) -> Unit) -> Unit,
         private val onPick: (Int) -> Unit,
     ) : RecyclerView.Adapter<Rows.Holder>() {
         override fun getItemCount(): Int = entries.size
@@ -85,17 +89,33 @@ object PlaylistSheet {
                 binding.root.setBackgroundColor(
                     if (entry.current) binding.root.context.getColor(R.color.row) else 0x00000000,
                 )
-                if (entry.thumbnailUrl.isBlank()) {
-                    binding.thumb.setImageDrawable(null)
-                } else {
-                    binding.thumb.load(entry.thumbnailUrl) {
-                        crossfade(false)
-                        size(240)
-                        placeholder(R.drawable.bg_thumb)
-                        error(R.drawable.bg_thumb)
+                val catalog = entry.thumbnailUrl
+                val shown = TelegramPlayback.previewSource(catalog, null)
+                if (!shown.isNullOrBlank()) {
+                    loadThumb(shown)
+                } else if (entry.mediaType == "telegram" && entry.mediaKey.isNotBlank()) {
+                    binding.thumb.setImageResource(R.drawable.bg_thumb)
+                    requestPreview(entry.mediaKey) { path ->
+                        if (bindingAdapterPosition == entry.index) loadThumb(path)
                     }
+                } else {
+                    binding.thumb.setImageResource(R.drawable.bg_thumb)
                 }
                 binding.root.setOnClickListener { onPick(entry.index) }
+            }
+
+            private fun loadThumb(url: String) {
+                val data: Any = when {
+                    url.startsWith("/") -> File(url)
+                    url.startsWith("file://") -> File(url.removePrefix("file://"))
+                    else -> url
+                }
+                binding.thumb.load(data) {
+                    crossfade(false)
+                    size(240)
+                    placeholder(R.drawable.bg_thumb)
+                    error(R.drawable.bg_thumb)
+                }
             }
         }
     }

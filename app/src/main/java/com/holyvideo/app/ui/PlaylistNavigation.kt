@@ -7,6 +7,8 @@ import com.holyvideo.app.data.canPlay
 data class PlaylistEntry(
     val index: Int,
     val itemKey: String,
+    val mediaKey: String,
+    val mediaType: String,
     val caption: String,
     val durationLabel: String,
     val thumbnailUrl: String,
@@ -32,6 +34,8 @@ object PlaylistNavigation {
             PlaylistEntry(
                 index = index,
                 itemKey = clip.itemKey,
+                mediaKey = clip.mediaKey,
+                mediaType = clip.mediaType,
                 caption = clip.caption.ifBlank { "（无文案）" },
                 durationLabel = if (playable) {
                     duration

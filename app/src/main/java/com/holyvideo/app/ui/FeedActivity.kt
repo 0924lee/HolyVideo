@@ -68,6 +68,8 @@ class FeedActivity : AppCompatActivity() {
     private val preloader by lazy { (application as HolyVideoApp).preloader }
     private var telegramJob: Job? = null
     private var telegramPreload: Job? = null
+    private var resolvingKey: String? = null
+    private var warmKey: String = ""
 
     private val adapter by lazy {
         FeedAdapter(
@@ -106,6 +108,12 @@ class FeedActivity : AppCompatActivity() {
         setContentView(binding.root)
         adapter.onTelegram = { clip, seek, paused -> resolveTelegram(clip, seek, paused, strict = false) }
         adapter.onTelegramFull = { clip, seek, paused -> resolveTelegram(clip, seek, paused, strict = true) }
+        adapter.previewOf = { key -> TelegramClient.get(this).cachedPreview(key) }
+        adapter.requestPreview = { key, onReady ->
+            TelegramClient.get(this).requestPreview(key) { path ->
+                if (!isFinishing) runOnUiThread { onReady(path) }
+            }
+        }
         onBackPressedDispatcher.addCallback(this, backToPortrait)
         if (savedInstanceState != null) {
             userPaused = savedInstanceState.getBoolean(STATE_PAUSED)
@@ -249,6 +257,13 @@ class FeedActivity : AppCompatActivity() {
             return
         }
         warmTelegram(position, clip, state.player.prefetch)
+        val keepTelegram = clip.mediaType == "telegram" && TelegramPlayback.keepCurrentPlayback(
+            sameClip = current.boundClip()?.itemKey == clip.itemKey,
+            playerStarted = current.isActiveItem(clip.itemKey),
+            resolving = resolvingKey == clip.itemKey,
+            restoreSeek = restoreSeekMs >= 0L,
+        )
+        if (keepTelegram) return
         if (clip.mediaType != "telegram") telegramJob?.cancel()
         if (clip.mp4Url.startsWith("http") && current.isActiveItem(clip.itemKey) && restoreSeekMs < 0L) {
             current.renderMute(muted)
@@ -288,29 +303,45 @@ class FeedActivity : AppCompatActivity() {
     private fun warmTelegram(position: Int, clip: ClipEntity, prefetch: Boolean) {
         val client = TelegramClient.get(this)
         if (clip.mediaType != "telegram") {
-            client.setPlaybackWindow(null, null, null)
-            telegramPreload?.cancel()
+            if (warmKey.isNotEmpty()) {
+                warmKey = ""
+                client.setPlaybackWindow(null, null, null, null)
+                telegramPreload?.cancel()
+            }
             return
         }
         val clips = model.ui.value.clips
         val next = if (prefetch) clips.getOrNull(position + 1)?.takeIf { it.mediaType == "telegram" }?.mediaKey else null
         val previous = if (prefetch) clips.getOrNull(position - 1)?.takeIf { it.mediaType == "telegram" }?.mediaKey else null
-        client.setPlaybackWindow(clip.mediaKey, next, previous)
+        val ahead = if (prefetch) clips.getOrNull(position + 2)?.takeIf { it.mediaType == "telegram" }?.mediaKey else null
+        val signature = listOf(clip.mediaKey, next.orEmpty(), previous.orEmpty(), ahead.orEmpty()).joinToString("|")
+        if (signature == warmKey) return
+        warmKey = signature
+        client.setPlaybackWindow(clip.mediaKey, next, previous, ahead)
+        listOfNotNull(clip.mediaKey, next, previous).forEach { key -> client.requestPreview(key) { } }
         telegramPreload?.cancel()
-        if (next == null && previous == null) return
+        if (next == null && previous == null && ahead == null) return
         telegramPreload = lifecycleScope.launch {
             if (next != null) runCatching { client.preload(next) }
+            if (ahead != null) runCatching { client.preload(ahead) }
             if (previous != null) runCatching { client.preload(previous) }
         }
     }
 
     private fun resolveTelegram(clip: ClipEntity, seekMs: Long, stayPaused: Boolean, strict: Boolean) {
+        resolvingKey = clip.itemKey
         telegramJob?.cancel()
+        val client = TelegramClient.get(this)
+        val holder = visibleHolders().firstOrNull { it.boundClip()?.itemKey == clip.itemKey }
+        val promoted = if (strict) null else client.promoteIfReady(clip.mediaKey)
+        if (promoted != null) {
+            holder?.playFile(promoted, TelegramPlayback.seekAfterBuffer(seekMs), stayPaused)
+            return
+        }
         telegramJob = lifecycleScope.launch {
-            val holder = visibleHolders().firstOrNull { it.boundClip()?.itemKey == clip.itemKey }
             holder?.showBufferNote(TelegramPlayback.bufferLabel(0, 0, strict))
             try {
-                val url = TelegramClient.get(this@FeedActivity).playWhenReady(
+                val url = client.playWhenReady(
                     mediaKey = clip.mediaKey,
                     strict = strict,
                     onProgress = { line ->
@@ -326,11 +357,13 @@ class FeedActivity : AppCompatActivity() {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: TelegramException) {
+                if (resolvingKey == clip.itemKey) resolvingKey = null
                 if (error.message == "已取消。") return@launch
                 if (holder?.boundClip()?.itemKey == clip.itemKey) {
                     holder.showReadFailure(error.message ?: "没有播出来。")
                 }
             } catch (_: Exception) {
+                if (resolvingKey == clip.itemKey) resolvingKey = null
                 if (holder?.boundClip()?.itemKey == clip.itemKey) {
                     holder.showReadFailure("没有播出来。没有改目录。")
                 }
@@ -352,7 +385,11 @@ class FeedActivity : AppCompatActivity() {
         val clips = model.ui.value.clips
         if (clips.isEmpty()) return
         beginMenu()
-        openDialog = PlaylistSheet.show(this, clips, binding.pager.currentItem, ::jumpTo, ::endMenu)
+        openDialog = PlaylistSheet.show(this, clips, binding.pager.currentItem, ::jumpTo, ::endMenu) { key, onReady ->
+            TelegramClient.get(this).requestPreview(key) { path ->
+                if (!isFinishing) runOnUiThread { onReady(path) }
+            }
+        }
     }
 
     private fun showSettings() {

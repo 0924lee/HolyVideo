@@ -142,11 +142,19 @@ class TelegramCatalogTest {
         assertEquals(0L, TelegramPlayback.downloadLimit(TelegramSlot.Current, fileSize))
         assertEquals(TelegramPlayback.NEIGHBOR_PREFIX, TelegramPlayback.downloadLimit(TelegramSlot.Next, fileSize))
         assertEquals(1_000_000L, TelegramPlayback.downloadLimit(TelegramSlot.Previous, 1_000_000L))
-        assertTrue(TelegramPlayback.priority(TelegramSlot.Current) > TelegramPlayback.priority(TelegramSlot.Next))
-        assertTrue(TelegramPlayback.priority(TelegramSlot.Next) > TelegramPlayback.priority(TelegramSlot.Previous))
-        assertEquals(listOf(1), TelegramPlayback.neighborIndexes(5, 0))
-        assertEquals(listOf(1, 3), TelegramPlayback.neighborIndexes(5, 2))
+        assertTrue(TelegramPlayback.priority(TelegramSlot.Current, yielding = false) > TelegramPlayback.priority(TelegramSlot.Next, yielding = false))
+        assertTrue(TelegramPlayback.priority(TelegramSlot.Next, yielding = true) > TelegramPlayback.priority(TelegramSlot.Current, yielding = true))
+        assertFalse(TelegramPlayback.shouldYield(512L * 1024L, fileSize, nextReady = false))
+        assertTrue(TelegramPlayback.shouldYield(TelegramPlayback.PLAY_AHEAD, fileSize, nextReady = false))
+        assertFalse(TelegramPlayback.shouldYield(TelegramPlayback.PLAY_AHEAD, fileSize, nextReady = true))
+        assertFalse(TelegramPlayback.neighborWarmed(512L * 1024L, fileSize, complete = false))
+        assertTrue(TelegramPlayback.neighborWarmed(TelegramPlayback.NEIGHBOR_READY, fileSize, complete = false))
+        assertEquals(listOf(1, 2), TelegramPlayback.neighborIndexes(5, 0))
+        assertEquals(listOf(1, 3, 4), TelegramPlayback.neighborIndexes(5, 2))
         assertEquals(listOf(3), TelegramPlayback.neighborIndexes(5, 4))
+        assertTrue(TelegramPlayback.keepCurrentPlayback(sameClip = true, playerStarted = false, resolving = true, restoreSeek = false))
+        assertFalse(TelegramPlayback.keepCurrentPlayback(sameClip = true, playerStarted = true, resolving = true, restoreSeek = true))
+        assertFalse(TelegramPlayback.keepCurrentPlayback(sameClip = false, playerStarted = true, resolving = true, restoreSeek = false))
 
         assertTrue(TelegramPlayback.readableBytes(atSixtySix, 200_000) > 0)
         assertEquals(0L, TelegramPlayback.readableBytes(atSixtySix, atSixtySix.prefix))
@@ -181,6 +189,38 @@ class TelegramCatalogTest {
         assertEquals(1_000L, ready.prefix)
         assertTrue(TelegramPlayback.readableBytes(ready, 10) > 0)
         TelegramFiles.clear()
+    }
+
+    @Test
+    fun swipePreloadAndThumbnailsStayOffTheCatalog() {
+        val rows = TelegramPlayback.previewRows(529, firstVisible = 10, lastVisible = 16)
+        assertEquals((6..20).toList(), rows)
+        assertTrue(rows.size < 30)
+        assertEquals("https://pbs.twimg.com/a.jpg", TelegramPlayback.previewSource("https://pbs.twimg.com/a.jpg", null))
+        assertEquals("/cache/thumb.jpg", TelegramPlayback.previewSource("", "/cache/thumb.jpg"))
+        assertNull(TelegramPlayback.previewSource("", null))
+
+        val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte())
+        assertTrue(TelegramThumbs.isJpeg(jpeg))
+        assertFalse(TelegramThumbs.isJpeg(byteArrayOf(0, 1, 2, 3)))
+        assertTrue(TelegramThumbs.isStillImage("jpeg"))
+        assertTrue(TelegramThumbs.isStillImage("webp"))
+        assertFalse(TelegramThumbs.isStillImage("mpeg4"))
+        val dir = java.nio.file.Files.createTempDirectory("tg-thumbs").toFile()
+        try {
+            val dest = TelegramThumbs.destination(dir, "-1005:42", "jpg")
+            dest.writeBytes(jpeg + ByteArray(40))
+            assertEquals(dest.absolutePath, TelegramThumbs.existing(dir, "-1005:42"))
+            assertNull(TelegramThumbs.existing(dir, "-1005:43"))
+        } finally {
+            dir.deleteRecursively()
+        }
+
+        val json = TelegramCatalog.document("演示", "demo", -1005L, listOf(video(9)))
+        assertFalse(json.contains("preview_image_url"))
+        assertFalse(json.contains("api_hash"))
+        assertTrue(json.contains("\"chat_id\":-1001234567890"))
+        assertTrue(json.contains("\"message_id\":9"))
     }
 
     private fun video(id: Long, caption: String = "v$id") = TelegramVideoMessage(

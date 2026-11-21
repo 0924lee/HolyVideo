@@ -66,6 +66,8 @@ class FeedAdapter(
     var endInset: Int = 0
     var onTelegram: ((ClipEntity, Long, Boolean) -> Unit)? = null
     var onTelegramFull: ((ClipEntity, Long, Boolean) -> Unit)? = null
+    var previewOf: ((String) -> String?)? = null
+    var requestPreview: ((String, (String) -> Unit) -> Unit)? = null
 
     fun submit(clips: List<ClipEntity>) {
         items.clear()
@@ -246,6 +248,12 @@ class FeedAdapter(
             binding.openButton.visibility = if (hasPost) View.VISIBLE else View.GONE
             binding.statusOpen.visibility = if (hasPost) View.VISIBLE else View.GONE
             showCover(item.previewImageUrl)
+            if (item.mediaType == "telegram" && item.previewImageUrl.isBlank() && item.mediaKey.isNotBlank()) {
+                previewOf?.invoke(item.mediaKey)?.let { showCover(it) }
+                requestPreview?.invoke(item.mediaKey) { path ->
+                    if (clip?.itemKey == item.itemKey && binding.cover.visibility == View.VISIBLE) showCover(path)
+                }
+            }
             hideStatus()
             binding.pauseIcon.visibility = View.GONE
             binding.buffering.visibility = View.GONE
@@ -519,8 +527,10 @@ class FeedAdapter(
                     updatePresentation()
                 }
             }
-            hideStatus()
-            showCover(item.previewImageUrl)
+            val stream = TelegramPlayback.isStreamUrl(url)
+            if (!stream) hideStatus()
+            val cover = item.previewImageUrl.ifBlank { previewOf?.invoke(item.mediaKey).orEmpty() }
+            showCover(cover)
             binding.buffering.visibility = View.VISIBLE
             binding.seek.isEnabled = true
             if (seekMs > 0L) {
@@ -541,7 +551,12 @@ class FeedAdapter(
                 when (state) {
                     GSYVideoView.CURRENT_STATE_PREPAREING,
                     GSYVideoView.CURRENT_STATE_PLAYING_BUFFERING_START,
-                    -> binding.buffering.visibility = View.VISIBLE
+                    -> {
+                        binding.buffering.visibility = View.VISIBLE
+                        if (stream && !sawFrame) {
+                            showStatus("正在缓冲", "开头到了就播放", retry = false, rematch = false)
+                        }
+                    }
 
                     GSYVideoView.CURRENT_STATE_PLAYING -> {
                         sawFrame = true
@@ -830,12 +845,11 @@ class FeedAdapter(
 
         private fun showCover(url: String?) {
             binding.cover.visibility = View.VISIBLE
-            if (url.isNullOrBlank()) {
-                binding.cover.setImageDrawable(null)
-            } else {
-                binding.cover.load(url) {
-                    crossfade(true)
-                }
+            when {
+                url.isNullOrBlank() -> binding.cover.setImageDrawable(null)
+                url.startsWith("/") -> binding.cover.load(java.io.File(url)) { crossfade(true) }
+                url.startsWith("file://") -> binding.cover.load(java.io.File(url.removePrefix("file://"))) { crossfade(true) }
+                else -> binding.cover.load(url) { crossfade(true) }
             }
         }
     }

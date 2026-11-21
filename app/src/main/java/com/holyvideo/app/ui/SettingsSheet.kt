@@ -76,7 +76,7 @@ object SettingsSheet {
         column.addView(toggle(activity, dp, "记住每条的进度", "再次滑回这条时从上次继续。默认关闭，所以现在仍是从头播", current.resumePosition) {
             push(current.copy(resumePosition = it))
         })
-        column.addView(toggle(activity, dp, "预取下一条", "提前缓存相邻一条的开头。X 大约 768KB，Telegram 大约 2MB，不会整段下载", current.prefetch) {
+        column.addView(toggle(activity, dp, "预取下一条", "提前缓存相邻一条的开头。X 大约 768KB，Telegram 大约 8MB，不会整段下载", current.prefetch) {
             push(current.copy(prefetch = it))
         })
 
