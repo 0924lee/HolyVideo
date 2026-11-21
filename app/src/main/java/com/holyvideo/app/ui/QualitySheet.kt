@@ -27,6 +27,7 @@ object QualitySheet {
         endInsetPx: Int,
         onPick: (QualityTier) -> Unit,
         onDismiss: () -> Unit = {},
+        telegram: Boolean = false,
     ): Dialog {
         val density = activity.resources.displayMetrics.density
         val dp = { value: Int -> (value * density).toInt() }
@@ -46,7 +47,7 @@ object QualitySheet {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(12))
         }
-        val resolved = SourceVariants.select(variants, tier)
+        val resolved = SourceVariants.choose(variants, tier)
         val showHighest = variants.size > 1 || tier.kind != QualityTier.MAX
         if (showHighest) {
             column.addView(row(activity, dp, "始终最高可用", tier.kind == QualityTier.MAX) {
@@ -63,7 +64,7 @@ object QualitySheet {
             })
         }
         column.addView(TextView(activity).apply {
-            text = SourceVariants.limitation(variants, tier)
+            text = SourceVariants.limitation(variants, tier, telegram)
             setTextColor(activity.getColor(R.color.muted))
             textSize = 13f
             setPadding(0, dp(8), 0, dp(4))

@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import com.holyvideo.app.catalog.QualityTier
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import java.io.File
@@ -36,11 +37,14 @@ class TelegramClient private constructor(context: Context) {
     private val gate = Mutex()
     private val updates = Channel<TdApi.Object>(Channel.UNLIMITED)
     private val phaseFlow = MutableStateFlow(initialPhase())
+    private val liveReady = MutableStateFlow(false)
     private var client: Client? = null
     private var pumping = false
     private val playbackLock = Any()
     private val window = LinkedHashMap<String, TelegramSlot>()
     private val tracked = HashMap<String, Int>()
+    private val qualities = HashMap<String, List<TelegramQualityOption>>()
+    private val openedChats = HashSet<Long>()
     private val previewWaiters = HashMap<String, MutableList<(String) -> Unit>>()
     private val previewSlots = Semaphore(3)
     private var balanceJob: Job? = null
@@ -59,9 +63,8 @@ class TelegramClient private constructor(context: Context) {
             return
         }
         ensureClient()
-        withTimeoutOrNull(20_000) {
-            phaseFlow.first { it != TelegramPhase.NeedCredentials && it != TelegramPhase.LoggingOut }
-        }
+        if (liveReady.value) return
+        withTimeoutOrNull(20_000) { liveReady.first { it } }
     }
 
     suspend fun saveCredentials(apiId: Int, apiHash: String) {
@@ -111,6 +114,8 @@ class TelegramClient private constructor(context: Context) {
         synchronized(playbackLock) {
             window.clear()
             tracked.clear()
+            qualities.clear()
+            openedChats.clear()
         }
         synchronized(previewWaiters) { previewWaiters.clear() }
         TelegramFiles.clear()
@@ -228,8 +233,10 @@ class TelegramClient private constructor(context: Context) {
      * If this swipe's file already has a readable prefix, return its stream
      * url immediately and keep the download going. No catalog write.
      */
-    fun promoteIfReady(mediaKey: String): String? {
+    fun promoteIfReady(mediaKey: String, tier: QualityTier = QualityTier.HIGHEST): String? {
+        val chosen = TelegramQualities.select(qualities(mediaKey), tier)
         val fileId = synchronized(playbackLock) { tracked[mediaKey] } ?: return null
+        if (chosen != null && chosen.fileId != fileId) return null
         val snapshot = TelegramFiles.peek(fileId)
         if (!TelegramPlayback.canStart(snapshot)) return null
         requestDownloadAsync(fileId, TelegramPlayback.PRIORITY_CURRENT, 0L)
@@ -241,17 +248,32 @@ class TelegramClient private constructor(context: Context) {
      * Starts an offset-0 download and returns a session stream url once the
      * readable prefix can play. The download keeps going after this returns.
      */
+    fun qualities(mediaKey: String): List<TelegramQualityOption> {
+        return synchronized(playbackLock) { qualities[mediaKey].orEmpty() }
+    }
+
+    /** Reads the message's real files. Does not download video and does not write a catalog. */
+    suspend fun loadQualities(mediaKey: String): List<TelegramQualityOption> {
+        qualities(mediaKey).takeIf { it.isNotEmpty() }?.let { return it }
+        val found = fetchMessage(mediaKey)
+        if (found.content is TdApi.MessagePaidMedia || !found.canBeSaved) return emptyList()
+        val options = qualitiesOf(found)
+        synchronized(playbackLock) { qualities[mediaKey] = options }
+        return options
+    }
+
     suspend fun playWhenReady(
         mediaKey: String,
         strict: Boolean,
         onProgress: (String) -> Unit,
         shouldContinue: () -> Boolean,
+        tier: QualityTier = QualityTier.HIGHEST,
     ): String {
         awaitReady()
         if (!shouldContinue()) throw TelegramException("已取消。")
         var fileId = 0
         try {
-            val opened = openMedia(mediaKey)
+            val opened = openMedia(mediaKey, tier)
             fileId = opened.fileId
             if (!shouldContinue()) throw TelegramException("已取消。")
             remember(mediaKey, opened.fileId)
@@ -283,12 +305,12 @@ class TelegramClient private constructor(context: Context) {
     }
 
     /** Warms a neighbor prefix. A cancelled or unwanted key does not replace a catalog. */
-    suspend fun preload(mediaKey: String) {
+    suspend fun preload(mediaKey: String, tier: QualityTier = QualityTier.HIGHEST) {
         if (slotOf(mediaKey) == null || slotOf(mediaKey) == TelegramSlot.Current) return
         awaitReady()
         val slot = slotOf(mediaKey) ?: return
         if (slot == TelegramSlot.Current) return
-        val opened = openMedia(mediaKey)
+        val opened = openMedia(mediaKey, tier)
         val now = slotOf(mediaKey) ?: return
         if (now == TelegramSlot.Current) return
         remember(mediaKey, opened.fileId)
@@ -388,25 +410,103 @@ class TelegramClient private constructor(context: Context) {
         )
     }
 
-    private suspend fun openMedia(mediaKey: String): OpenedMedia {
-        val (chatId, messageId) = TelegramRef.parseMediaKey(mediaKey)
-            ?: throw TelegramException("这条没有频道和消息编号，没法播放。")
-        val message = send(TdApi.GetMessage(chatId, messageId))
-        if (message is TdApi.Error) {
-            throw TelegramException("这条在当前登录里读不到。换设备需要用能看这个频道的账号登录。没有改目录。")
-        }
-        val found = message as? TdApi.Message ?: throw TelegramException("这条没有视频。")
+    private suspend fun openMedia(mediaKey: String, tier: QualityTier): OpenedMedia {
+        val found = fetchMessage(mediaKey)
         if (found.content is TdApi.MessagePaidMedia || !found.canBeSaved) {
             throw TelegramException("这条开了内容保护或是付费内容。这里不会绕过。")
         }
-        val remote = remoteFile(found) ?: throw TelegramException("这条没有可播放的视频文件。")
+        val options = qualitiesOf(found)
+        synchronized(playbackLock) { qualities[mediaKey] = options }
+        val chosen = TelegramQualities.select(options, tier)
+            ?: throw TelegramException("这条没有可播放的视频文件。")
+        val remote = fileById(found, chosen.fileId) ?: throw TelegramException("这条没有可播放的视频文件。")
         TelegramFiles.update(toSnapshot(remote))
-        val expected = when {
-            remote.size > 0L -> remote.size
-            remote.expectedSize > 0L -> remote.expectedSize
-            else -> 0L
+        return OpenedMedia(remote.id, chosen.expected)
+    }
+
+    private suspend fun fetchMessage(mediaKey: String): TdApi.Message {
+        val (chatId, messageId) = TelegramRef.parseMediaKey(mediaKey)
+            ?: throw TelegramException("这条没有频道和消息编号，没法播放。")
+        awaitReady()
+        ensureChat(chatId)
+        var message = send(TdApi.GetMessage(chatId, messageId))
+        if (message is TdApi.Error && TelegramRead.sessionNotReady(message.code, message.message.orEmpty())) {
+            awaitReady()
+            message = send(TdApi.GetMessage(chatId, messageId))
         }
-        return OpenedMedia(remote.id, expected)
+        if (message is TdApi.Error && TelegramRead.missingMessage(message.code, message.message.orEmpty())) {
+            reopenChat(chatId)
+            message = send(TdApi.GetMessage(chatId, messageId))
+        }
+        if (message is TdApi.Error) {
+            val text = message.message.orEmpty()
+            if (TelegramRead.missingMessage(message.code, text) || text.contains("CHANNEL_PRIVATE")) {
+                throw TelegramException(TelegramRead.UNREADABLE)
+            }
+            throw explain(message)
+        }
+        return message as? TdApi.Message ?: throw TelegramException("这条没有视频。")
+    }
+
+    private suspend fun ensureChat(chatId: Long) {
+        if (synchronized(playbackLock) { chatId in openedChats }) return
+        val result = send(TdApi.OpenChat(chatId))
+        if (result !is TdApi.Error) synchronized(playbackLock) { openedChats += chatId }
+    }
+
+    private suspend fun reopenChat(chatId: Long) {
+        synchronized(playbackLock) { openedChats.remove(chatId) }
+        ensureChat(chatId)
+    }
+
+    private fun qualitiesOf(message: TdApi.Message): List<TelegramQualityOption> {
+        val content = message.content
+        val video = (content as? TdApi.MessageVideo)?.video
+        val document = (content as? TdApi.MessageDocument)?.document
+        val inputs = mutableListOf<TelegramQualityInput>()
+        val original = video?.video ?: document?.document?.takeIf {
+            document.mimeType.orEmpty().startsWith("video/")
+        }
+        if (original != null && original.id > 0) {
+            inputs += TelegramQualityInput(
+                fileId = original.id,
+                width = video?.width ?: 0,
+                height = video?.height ?: 0,
+                original = true,
+                expected = fileExpected(original),
+            )
+        }
+        val alternatives = (content as? TdApi.MessageVideo)?.alternativeVideos.orEmpty()
+        for (alternative in alternatives) {
+            val file = alternative?.video ?: continue
+            if (file.id <= 0) continue
+            inputs += TelegramQualityInput(
+                fileId = file.id,
+                width = alternative.width,
+                height = alternative.height,
+                original = false,
+                expected = fileExpected(file),
+            )
+        }
+        return TelegramQualities.build(inputs)
+    }
+
+    private fun fileById(message: TdApi.Message, fileId: Int): TdApi.File? {
+        val content = message.content
+        val video = content as? TdApi.MessageVideo
+        if (video?.video?.video?.id == fileId) return video.video.video
+        video?.alternativeVideos?.forEach { alternative ->
+            if (alternative?.video?.id == fileId) return alternative.video
+        }
+        val document = (content as? TdApi.MessageDocument)?.document?.document
+        if (document?.id == fileId) return document
+        return null
+    }
+
+    private fun fileExpected(file: TdApi.File): Long = when {
+        file.size > 0L -> file.size
+        file.expectedSize > 0L -> file.expectedSize
+        else -> 0L
     }
 
     private fun remoteFile(message: TdApi.Message): TdApi.File? = when (val content = message.content) {
@@ -627,7 +727,7 @@ class TelegramClient private constructor(context: Context) {
 
     private suspend fun awaitReady() {
         start()
-        if (phaseFlow.value != TelegramPhase.Ready) {
+        if (!TelegramRead.requestsAllowed(store.isReady(), liveReady.value)) {
             throw TelegramException("还没有登录 Telegram。")
         }
     }
@@ -641,6 +741,7 @@ class TelegramClient private constructor(context: Context) {
     private suspend fun ensureClient() {
         gate.withLock {
             if (client != null) return
+            liveReady.value = false
             TelegramNative.requireLoaded()
             runCatching { Client.execute(TdApi.SetLogVerbosityLevel(0)) }
             val created = Client.create(
@@ -667,6 +768,7 @@ class TelegramClient private constructor(context: Context) {
     }
 
     private fun onAuthorization(state: TdApi.AuthorizationState) {
+        if (state !is TdApi.AuthorizationStateReady) liveReady.value = false
         when (state) {
             is TdApi.AuthorizationStateWaitTdlibParameters -> client?.send(parameters(), { result ->
                 if (result is TdApi.Error) phaseFlow.value = TelegramPhase.Unsupported
@@ -680,6 +782,7 @@ class TelegramClient private constructor(context: Context) {
             is TdApi.AuthorizationStateWaitRegistration -> phaseFlow.value = TelegramPhase.NeedRegistration
             is TdApi.AuthorizationStateReady -> {
                 store.markReady(true)
+                liveReady.value = true
                 phaseFlow.value = TelegramPhase.Ready
             }
             is TdApi.AuthorizationStateLoggingOut,
@@ -687,6 +790,7 @@ class TelegramClient private constructor(context: Context) {
             -> phaseFlow.value = TelegramPhase.LoggingOut
             is TdApi.AuthorizationStateClosed -> {
                 client = null
+                liveReady.value = false
                 phaseFlow.value = TelegramPhase.Closed
             }
             else -> phaseFlow.value = TelegramPhase.Unsupported
@@ -710,7 +814,7 @@ class TelegramClient private constructor(context: Context) {
             "zh-CN",
             Build.MODEL.orEmpty().ifBlank { "Android" },
             Build.VERSION.RELEASE.orEmpty().ifBlank { "Android" },
-            "1.7.4",
+            "1.7.5",
         )
     }
 
