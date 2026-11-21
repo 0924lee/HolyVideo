@@ -29,6 +29,7 @@ import com.holyvideo.app.databinding.ItemFeedBinding
 import com.holyvideo.app.player.MediaHeaders
 import com.holyvideo.app.telegram.TelegramPlayback
 import com.holyvideo.app.telegram.TelegramQualities
+import com.holyvideo.app.telegram.TelegramTapTrace
 import com.holyvideo.app.telegram.TelegramQualityOption
 import com.holyvideo.app.player.SeekMath
 import com.shuyu.gsyvideoplayer.listener.GSYStateUiListener
@@ -516,6 +517,7 @@ class FeedAdapter(
             binding.speedBoost.visibility = View.GONE
             binding.player.onFrameKnown = null
             binding.buffering.visibility = View.GONE
+            binding.tapTrace.visibility = View.GONE
             binding.pauseIcon.visibility = View.GONE
             binding.scrubPreview.visibility = View.GONE
             clip?.let { showCover(it.previewImageUrl) }
@@ -553,7 +555,7 @@ class FeedAdapter(
                 }
             }
             val stream = TelegramPlayback.isStreamUrl(url)
-            if (!stream) hideStatus()
+            if (stream) showTapTrace() else hideStatus()
             val cover = item.previewImageUrl.ifBlank { previewOf?.invoke(item.mediaKey).orEmpty() }
             keepCover = stream && cover.isNotBlank()
             showCover(cover)
@@ -586,6 +588,10 @@ class FeedAdapter(
 
                     GSYVideoView.CURRENT_STATE_PLAYING -> {
                         sawFrame = true
+                        if (stream) {
+                            TelegramTapTrace.mark("frame")
+                            showTapTrace()
+                        }
                         binding.buffering.visibility = View.GONE
                         binding.cover.visibility = View.GONE
                         hideStatus()
@@ -835,7 +841,14 @@ class FeedAdapter(
             }
         }
 
+        fun showTapTrace() {
+            val line = TelegramTapTrace.line()
+            binding.tapTrace.text = line
+            binding.tapTrace.visibility = if (line.isBlank()) View.GONE else View.VISIBLE
+        }
+
         fun showBufferNote(message: String) {
+            showTapTrace()
             binding.buffering.visibility = View.VISIBLE
             val item = clip
             val cover = item?.previewImageUrl.orEmpty().ifBlank {

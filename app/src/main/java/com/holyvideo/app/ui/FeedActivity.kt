@@ -41,6 +41,7 @@ import com.holyvideo.app.data.playbackUrl
 import com.holyvideo.app.telegram.TelegramClient
 import com.holyvideo.app.telegram.TelegramException
 import com.holyvideo.app.telegram.TelegramPlayback
+import com.holyvideo.app.telegram.TelegramTapTrace
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -259,16 +260,19 @@ class FeedActivity : AppCompatActivity() {
             }, 48)
             return
         }
-        warmTelegram(position, clip, state.player.prefetch)
         val keepTelegram = clip.mediaType == "telegram" && TelegramPlayback.keepCurrentPlayback(
             sameClip = current.boundClip()?.itemKey == clip.itemKey,
             playerStarted = current.isActiveItem(clip.itemKey),
             resolving = resolvingKey == clip.itemKey,
             restoreSeek = restoreSeekMs >= 0L,
         )
-        if (keepTelegram) return
+        if (keepTelegram) {
+            warmTelegram(position, clip, state.player.prefetch)
+            return
+        }
         if (clip.mediaType != "telegram") telegramJob?.cancel()
         if (clip.mp4Url.startsWith("http") && current.isActiveItem(clip.itemKey) && restoreSeekMs < 0L) {
+            warmTelegram(position, clip, state.player.prefetch)
             current.renderMute(muted)
             current.updatePresentation()
             return
@@ -294,6 +298,7 @@ class FeedActivity : AppCompatActivity() {
         } else {
             current.play(muted)
         }
+        warmTelegram(position, clip, state.player.prefetch)
         if (state.player.prefetch) {
             val neighbors = listOfNotNull(
                 state.clips.getOrNull(position + 1),
@@ -338,43 +343,55 @@ class FeedActivity : AppCompatActivity() {
         val client = TelegramClient.get(this)
         val generation = client.bumpPlayback()
         telegramJob?.cancel()
+        TelegramTapTrace.begin()
         val holder = visibleHolders().firstOrNull { it.boundClip()?.itemKey == clip.itemKey }
         val promoted = if (strict) null else client.promoteIfReady(clip.mediaKey, model.ui.value.qualityTier)
         if (promoted != null) {
+            TelegramTapTrace.mark("ready")
+            TelegramTapTrace.mark("message")
+            TelegramTapTrace.mark("request")
+            TelegramTapTrace.mark("byte")
+            holder?.showTapTrace()
             holder?.playFile(promoted, TelegramPlayback.seekAfterBuffer(seekMs), stayPaused)
             return
         }
+        client.holdSideLoads()
         telegramJob = lifecycleScope.launch {
-            holder?.showBufferNote(TelegramPlayback.bufferLabel(0, 0, strict))
             try {
-                val url = client.playWhenReady(
-                    mediaKey = clip.mediaKey,
-                    tier = model.ui.value.qualityTier,
-                    strict = strict,
-                    onProgress = { line ->
-                        if (holder?.boundClip()?.itemKey == clip.itemKey) holder.showBufferNote(line)
-                    },
-                    shouldContinue = {
-                        !isFinishing && model.ui.value.clips.getOrNull(binding.pager.currentItem)?.itemKey == clip.itemKey
-                    },
-                    generation = generation,
-                )
-                val current = model.ui.value.clips.getOrNull(binding.pager.currentItem)
-                if (current?.itemKey != clip.itemKey) return@launch
-                holder?.playFile(url, TelegramPlayback.seekAfterBuffer(seekMs), stayPaused)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: TelegramException) {
-                if (resolvingKey == clip.itemKey) resolvingKey = null
-                if (error.message == "已取消。") return@launch
-                if (holder?.boundClip()?.itemKey == clip.itemKey) {
-                    holder.showReadFailure(error.message ?: "没有播出来。")
+                holder?.showBufferNote(TelegramPlayback.bufferLabel(0, 0, strict))
+                try {
+                    val url = client.playWhenReady(
+                        mediaKey = clip.mediaKey,
+                        tier = model.ui.value.qualityTier,
+                        strict = strict,
+                        onProgress = { line ->
+                            if (holder?.boundClip()?.itemKey == clip.itemKey) holder.showBufferNote(line)
+                        },
+                        shouldContinue = {
+                            !isFinishing && model.ui.value.clips.getOrNull(binding.pager.currentItem)?.itemKey == clip.itemKey
+                        },
+                        generation = generation,
+                    )
+                    val current = model.ui.value.clips.getOrNull(binding.pager.currentItem)
+                    if (current?.itemKey != clip.itemKey) return@launch
+                    holder?.playFile(url, TelegramPlayback.seekAfterBuffer(seekMs), stayPaused)
+                    holder?.showTapTrace()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: TelegramException) {
+                    if (resolvingKey == clip.itemKey) resolvingKey = null
+                    if (error.message == "已取消。") return@launch
+                    if (holder?.boundClip()?.itemKey == clip.itemKey) {
+                        holder.showReadFailure(error.message ?: "没有播出来。")
+                    }
+                } catch (_: Exception) {
+                    if (resolvingKey == clip.itemKey) resolvingKey = null
+                    if (holder?.boundClip()?.itemKey == clip.itemKey) {
+                        holder.showReadFailure("没有播出来。没有改目录。")
+                    }
                 }
-            } catch (_: Exception) {
-                if (resolvingKey == clip.itemKey) resolvingKey = null
-                if (holder?.boundClip()?.itemKey == clip.itemKey) {
-                    holder.showReadFailure("没有播出来。没有改目录。")
-                }
+            } finally {
+                client.releaseSideLoads()
             }
         }
     }

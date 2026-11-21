@@ -62,6 +62,7 @@ class TelegramClient private constructor(context: Context) {
     private var currentFileId = 0
     private val streamCursor = HashMap<Int, Long>()
     @Volatile private var neighborsArmed = false
+    @Volatile private var playbackOpening = false
 
     init {
         TelegramFiles.onGap = { fileId, position -> ensureStream(fileId, position) }
@@ -71,6 +72,15 @@ class TelegramClient private constructor(context: Context) {
 
     /** The newest tap. Older playback work must stop before it moves a download. */
     fun bumpPlayback(): Long = playbackGate.bump()
+
+    /** Thumbnails and neighbor messages wait until this tap has asked for its file. */
+    fun holdSideLoads() {
+        playbackOpening = true
+    }
+
+    fun releaseSideLoads() {
+        playbackOpening = false
+    }
 
     fun hasCredentials(): Boolean = store.hasApi()
 
@@ -255,7 +265,7 @@ class TelegramClient private constructor(context: Context) {
             val keep = window.keys.toSet()
             val gone = tracked.keys.filter { it !in keep }
             gone.forEach { key -> tracked.remove(key)?.let { drop += it } }
-            currentFileId = 0
+            currentFileId = if (current.isNullOrBlank()) 0 else tracked[current] ?: 0
             neighborsArmed = false
         }
         yielding = false
@@ -316,10 +326,12 @@ class TelegramClient private constructor(context: Context) {
         tier: QualityTier = QualityTier.HIGHEST,
     ): String {
         awaitReady()
+        TelegramTapTrace.mark("ready")
         if (!stillPlaying(generation, shouldContinue)) throw TelegramException("已取消。")
         var fileId = 0
         try {
             val opened = openMedia(mediaKey, tier)
+            TelegramTapTrace.mark("message")
             fileId = opened.fileId
             if (!stillPlaying(generation, shouldContinue)) throw TelegramException("已取消。")
             synchronized(playbackLock) {
@@ -329,8 +341,11 @@ class TelegramClient private constructor(context: Context) {
             preempt(opened.fileId)
             remember(mediaKey, opened.fileId)
             val file = requestDownload(opened.fileId, TelegramPlayback.PRIORITY_CURRENT, 0L, 0L)
-            TelegramFiles.update(toSnapshot(file))
-            if (!strict && toSnapshot(file).path.isNotBlank()) {
+            TelegramTapTrace.mark("request")
+            val snapshot = toSnapshot(file)
+            TelegramFiles.update(snapshot)
+            if (snapshot.complete || snapshot.prefix > 0L) TelegramTapTrace.mark("byte")
+            if (!strict && snapshot.path.isNotBlank()) {
                 scheduleBalance(mediaKey, opened.fileId)
                 return TelegramPlayback.streamUrl(opened.fileId)
             }
@@ -358,6 +373,7 @@ class TelegramClient private constructor(context: Context) {
             }
             throw TelegramException("已取消。")
         } finally {
+            playbackOpening = false
             if (fileId != 0 && slotOf(mediaKey) != TelegramSlot.Current) {
                 releaseIfOutside(mediaKey, fileId)
             }
@@ -371,6 +387,17 @@ class TelegramClient private constructor(context: Context) {
     /** Warms a neighbor prefix. A cancelled or unwanted key does not replace a catalog. */
     suspend fun preload(mediaKey: String, tier: QualityTier = QualityTier.HIGHEST) {
         if (slotOf(mediaKey) == null || slotOf(mediaKey) == TelegramSlot.Current) return
+        var idle = 0
+        while (!playbackHeadReady()) {
+            if (slotOf(mediaKey) == null || slotOf(mediaKey) == TelegramSlot.Current) return
+            delay(200)
+            if (playbackOpening) {
+                idle = 0
+            } else {
+                idle++
+                if (idle >= 40) return
+            }
+        }
         awaitReady()
         val slot = slotOf(mediaKey) ?: return
         if (slot == TelegramSlot.Current) return
@@ -641,12 +668,6 @@ class TelegramClient private constructor(context: Context) {
     private fun ensureStream(fileId: Int, position: Long) {
         val active = synchronized(playbackLock) { currentFileId }
         if (!TelegramStreamPlan.allowsSeek(active, fileId)) return
-        if (TelegramFiles.localBytes(fileId, position) > 0L) return
-        val probed = prefixSize(fileId, position)
-        if (probed > 0L) {
-            TelegramFiles.notePrefix(fileId, position, probed)
-            return
-        }
         val snapshot = TelegramFiles.peek(fileId)
         if (snapshot.complete) return
         val cursor = synchronized(playbackLock) { streamCursor[fileId] ?: 0L }
@@ -662,18 +683,6 @@ class TelegramClient private constructor(context: Context) {
         }
         if (!changed) return
         requestDownloadAsync(fileId, TelegramPlayback.PRIORITY_CURRENT, 0L, next)
-    }
-
-    private fun prefixSize(fileId: Int, offset: Long): Long {
-        val current = client ?: return 0L
-        val latch = java.util.concurrent.CountDownLatch(1)
-        var size = 0L
-        current.send(TdApi.GetFileDownloadedPrefixSize(fileId, offset), { result ->
-            if (result is TdApi.FileDownloadedPrefixSize) size = result.size
-            latch.countDown()
-        }, { _ -> latch.countDown() })
-        latch.await(1_500, java.util.concurrent.TimeUnit.MILLISECONDS)
-        return size
     }
 
     private fun preempt(exceptFileId: Int) {
@@ -802,6 +811,8 @@ class TelegramClient private constructor(context: Context) {
 
     private suspend fun runPreview(mediaKey: String) {
         if (!previewWanted(mediaKey)) return
+        waitForPlaybackTurn()
+        if (!previewWanted(mediaKey)) return
         if (client == null || !liveReady.value) runCatching { start() }
         if (client == null || !TelegramRead.requestsAllowed(store.isReady(), liveReady.value)) return
         if (!previewWanted(mediaKey)) return
@@ -843,7 +854,31 @@ class TelegramClient private constructor(context: Context) {
             val visible = !gridOn || mediaKey in gridVisible || mediaKey in pinnedPreviews
             visible to gridHolding
         }
-        return TelegramMediaGrid.thumbPriority(onScreen, held)
+        return TelegramMediaGrid.thumbPriority(onScreen, held, playbackHungry())
+    }
+
+    private fun playbackHungry(): Boolean {
+        val (fileId, cursor, opening) = synchronized(playbackLock) {
+            Triple(currentFileId, streamCursor[currentFileId] ?: 0L, playbackOpening)
+        }
+        val readable = if (fileId > 0) TelegramFiles.localBytes(fileId, cursor) else 0L
+        val complete = fileId > 0 && TelegramFiles.peek(fileId).complete
+        return TelegramSideLoad.shouldWait(fileId, complete, readable, opening)
+    }
+
+    private suspend fun waitForPlaybackTurn() {
+        val deadline = SystemClock.elapsedRealtime() + TelegramSideLoad.WAIT_MS
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (!playbackHungry()) return
+            val (fileId, cursor, opening) = synchronized(playbackLock) {
+                Triple(currentFileId, streamCursor[currentFileId] ?: 0L, playbackOpening)
+            }
+            if (fileId > 0 && !opening) {
+                withContext(Dispatchers.IO) { TelegramFiles.awaitLocal(fileId, cursor, 200) }
+            } else {
+                delay(40)
+            }
+        }
     }
 
     private fun deliverPreview(mediaKey: String, path: String) {
@@ -1027,7 +1062,12 @@ class TelegramClient private constructor(context: Context) {
             if (update is TdApi.UpdateAuthorizationState) onAuthorization(update.authorizationState)
             if (update is TdApi.UpdateFile) {
                 val file = update.file ?: continue
-                TelegramFiles.update(toSnapshot(file))
+                val snapshot = toSnapshot(file)
+                TelegramFiles.update(snapshot)
+                val playing = synchronized(playbackLock) { currentFileId }
+                if (file.id == playing && (snapshot.complete || snapshot.prefix > 0L || TelegramFiles.localBytes(playing, 0L) > 0L)) {
+                    TelegramTapTrace.mark("byte")
+                }
             }
         }
     }
@@ -1079,7 +1119,7 @@ class TelegramClient private constructor(context: Context) {
             "zh-CN",
             Build.MODEL.orEmpty().ifBlank { "Android" },
             Build.VERSION.RELEASE.orEmpty().ifBlank { "Android" },
-            "1.7.7",
+            "1.7.8",
         )
     }
 

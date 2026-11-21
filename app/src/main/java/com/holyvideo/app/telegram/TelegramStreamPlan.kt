@@ -6,6 +6,8 @@ package com.holyvideo.app.telegram
  * jumps there. A read just ahead of the active cursor waits.
  * This is not Telegram Android's range bitmap; TDLib allows one
  * downloadFile request per file, and earlier pieces stay readable.
+ * The player thread does not call getFileDownloadedPrefixSize. updateFile
+ * already reports the prefix at the cursor.
  */
 object TelegramStreamPlan {
     const val ALIGN = 128L * 1024L
@@ -19,25 +21,45 @@ object TelegramStreamPlan {
 
     /**
      * Null means the download already running will reach [need].
-     * [haveAtActive] is how many bytes are already readable from [activeOffset].
+     * Only the bytes from [activeOffset] count. A byte behind that cursor,
+     * including the video body after a tail read, is not covered.
      */
     fun retarget(need: Long, fileSize: Long, activeOffset: Long, haveAtActive: Long): Long? {
         if (need < 0L) return null
         val have = haveAtActive.coerceAtLeast(0L)
-        if (need < activeOffset + have) return null
+        val coveredEnd = activeOffset + have
+        if (need >= activeOffset && need < coveredEnd) return null
+        if (need >= activeOffset && need - coveredEnd <= FORWARD_GAP) return null
         if (fileSize > TAIL && need >= fileSize - TAIL) {
             val tailStart = fileSize - TAIL
             if (activeOffset >= tailStart && activeOffset <= need) return null
             return tailStart
         }
-        val availableEnd = activeOffset + have
-        if (activeOffset <= need && need - availableEnd <= FORWARD_GAP) return null
         return alignDown(need)
     }
 
     /** A player that is no longer current must not move the download. */
     fun allowsSeek(activeFileId: Int, requestFileId: Int): Boolean {
         return activeFileId > 0 && activeFileId == requestFileId
+    }
+}
+
+/**
+ * Thumbnail and neighbor reads stay off the wire while the tapped file
+ * is still opening or has no readable byte at its cursor.
+ */
+object TelegramSideLoad {
+    const val WAIT_MS = 1_500L
+
+    fun shouldWait(
+        playbackFileId: Int,
+        complete: Boolean,
+        readableAtCursor: Long,
+        opening: Boolean,
+    ): Boolean {
+        if (opening) return true
+        if (playbackFileId <= 0 || complete) return false
+        return readableAtCursor <= 0L
     }
 }
 

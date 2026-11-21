@@ -28,9 +28,9 @@ class TelegramStreamReader(private val supply: TelegramByteSupply) {
         if (length <= 0) return 0
         val size = supply.length()
         if (size > 0L && position >= size) return -1
+        supply.onGap(position)
         var ready = supply.localBytes(position)
         if (ready <= 0L) {
-            supply.onGap(position)
             ready = supply.awaitBytes(position, waitMs)
         }
         if (ready <= 0L) {

@@ -62,6 +62,7 @@ class TelegramStreamSource : BaseDataSource(false) {
         if (want <= 0) return C.RESULT_END_OF_INPUT
         val n = stream.read(buffer, offset, want, READ_WAIT_MS)
         if (n < 0) return C.RESULT_END_OF_INPUT
+        TelegramTapTrace.mark("byte")
         if (bytesRemaining != C.LENGTH_UNSET.toLong()) bytesRemaining -= n
         bytesTransferred(n)
         return n
