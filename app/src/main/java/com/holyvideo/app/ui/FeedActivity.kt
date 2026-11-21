@@ -335,8 +335,9 @@ class FeedActivity : AppCompatActivity() {
 
     private fun resolveTelegram(clip: ClipEntity, seekMs: Long, stayPaused: Boolean, strict: Boolean) {
         resolvingKey = clip.itemKey
-        telegramJob?.cancel()
         val client = TelegramClient.get(this)
+        val generation = client.bumpPlayback()
+        telegramJob?.cancel()
         val holder = visibleHolders().firstOrNull { it.boundClip()?.itemKey == clip.itemKey }
         val promoted = if (strict) null else client.promoteIfReady(clip.mediaKey, model.ui.value.qualityTier)
         if (promoted != null) {
@@ -356,6 +357,7 @@ class FeedActivity : AppCompatActivity() {
                     shouldContinue = {
                         !isFinishing && model.ui.value.clips.getOrNull(binding.pager.currentItem)?.itemKey == clip.itemKey
                     },
+                    generation = generation,
                 )
                 val current = model.ui.value.clips.getOrNull(binding.pager.currentItem)
                 if (current?.itemKey != clip.itemKey) return@launch

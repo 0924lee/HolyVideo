@@ -11,6 +11,11 @@ object TelegramFiles {
     private val lock = ReentrantLock()
     private val changed = lock.newCondition()
     private val slots = HashMap<Int, TelegramFileSnapshot>()
+    private val parts = HashMap<Int, TelegramParts>()
+
+    /** Player thread asks the active download to cover this byte. */
+    @Volatile
+    var onGap: ((fileId: Int, position: Long) -> Unit)? = null
 
     fun update(snapshot: TelegramFileSnapshot) {
         if (snapshot.fileId <= 0) return
@@ -22,15 +27,34 @@ object TelegramFiles {
                 previous?.expected ?: 0L > 0L -> previous?.expected ?: 0L
                 else -> 0L
             }
-            val prefix = maxOf(snapshot.prefix, previous?.prefix ?: 0L)
+            val sameCursor = previous == null || previous.downloadOffset == snapshot.downloadOffset
+            val prefix = if (sameCursor) maxOf(snapshot.prefix, previous?.prefix ?: 0L) else snapshot.prefix
             val complete = snapshot.complete || previous?.complete == true
+            val known = parts.getOrPut(snapshot.fileId) { TelegramParts() }
+            known.add(snapshot.downloadOffset, prefix)
+            if (complete && expected > 0L) known.add(0L, expected)
             slots[snapshot.fileId] = snapshot.copy(
                 path = path,
+                downloadOffset = snapshot.downloadOffset,
                 expected = expected,
                 prefix = prefix,
                 complete = complete,
             )
             changed.signalAll()
+        }
+    }
+
+    fun notePrefix(fileId: Int, offset: Long, size: Long) {
+        if (fileId <= 0 || size <= 0L) return
+        lock.withLock {
+            parts.getOrPut(fileId) { TelegramParts() }.add(offset, size)
+            changed.signalAll()
+        }
+    }
+
+    fun localBytes(fileId: Int, position: Long): Long {
+        lock.withLock {
+            return parts[fileId]?.available(position) ?: 0L
         }
     }
 
@@ -51,6 +75,21 @@ object TelegramFiles {
      * Returns when [position] can be read, the file is exhausted, or the wait ends.
      * Caller is the player loader thread.
      */
+    fun awaitLocal(fileId: Int, position: Long, waitMs: Long): Long {
+        val deadline = System.nanoTime() + waitMs.coerceAtLeast(1L) * 1_000_000L
+        lock.withLock {
+            while (true) {
+                val ready = parts[fileId]?.available(position) ?: 0L
+                if (ready > 0L) return ready
+                val snapshot = slots[fileId]
+                if (snapshot != null && snapshot.expected > 0L && position >= snapshot.expected) return 0L
+                val left = deadline - System.nanoTime()
+                if (left <= 0L) return parts[fileId]?.available(position) ?: 0L
+                changed.await(left, java.util.concurrent.TimeUnit.NANOSECONDS)
+            }
+        }
+    }
+
     fun awaitReadable(fileId: Int, position: Long, waitMs: Long): TelegramFileSnapshot {
         val deadline = System.nanoTime() + waitMs.coerceAtLeast(1L) * 1_000_000L
         lock.withLock {
@@ -69,6 +108,7 @@ object TelegramFiles {
     fun clear() {
         lock.withLock {
             slots.clear()
+            parts.clear()
             changed.signalAll()
         }
     }

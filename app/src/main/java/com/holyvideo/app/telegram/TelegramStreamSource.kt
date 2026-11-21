@@ -8,24 +8,17 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.channels.FileChannel
-import java.nio.file.Paths
-import java.nio.file.StandardOpenOption
 
 /**
- * Reads a TDLib file while it is still downloading from offset 0.
- * The player sees the full length when TDLib knows it, and each read
- * waits only until that byte is in the downloaded prefix.
+ * Serves the byte ExoPlayer asked for. TDLib keeps one download cursor per
+ * file, so a miss moves that cursor; bytes already on disk stay readable.
  */
 @OptIn(UnstableApi::class)
 class TelegramStreamSource : BaseDataSource(false) {
     private var fileId: Int = 0
     private var uri: Uri? = null
-    private var position: Long = 0
     private var bytesRemaining: Long = 0
-    private var channel: FileChannel? = null
-    private var openPath: String = ""
+    private var reader: TelegramStreamReader? = null
     private var opened = false
 
     override fun open(dataSpec: DataSpec): Long {
@@ -34,16 +27,22 @@ class TelegramStreamSource : BaseDataSource(false) {
             ?: throw IOException("这一条没有可播放的文件。")
         fileId = id
         uri = dataSpec.uri
-        position = dataSpec.position.coerceAtLeast(0L)
-        val snapshot = TelegramFiles.awaitReadable(id, 0L, OPEN_WAIT_MS)
-        if (snapshot.path.isBlank() || (TelegramPlayback.readableBytes(snapshot, 0L) <= 0L && !snapshot.complete)) {
-            throw IOException("这一条还没有可播放的数据。")
+        val supply = TelegramFileSupply(id)
+        val stream = TelegramStreamReader(supply)
+        stream.position = dataSpec.position.coerceAtLeast(0L)
+        reader = stream
+        val snapshot = TelegramFiles.peek(id)
+        if (supply.localBytes(stream.position) <= 0L && !snapshot.complete) {
+            supply.onGap(stream.position)
+            val ready = supply.awaitBytes(stream.position, OPEN_WAIT_MS)
+            if (ready <= 0L && supply.path().isBlank()) {
+                throw IOException("这一条还没有可播放的数据。")
+            }
         }
-        reopen(snapshot.path)
         val length = TelegramPlayback.knownLength(snapshot)
         bytesRemaining = when {
             dataSpec.length != C.LENGTH_UNSET.toLong() && dataSpec.length >= 0L -> dataSpec.length
-            length > position -> length - position
+            length > stream.position -> length - stream.position
             else -> C.LENGTH_UNSET.toLong()
         }
         transferStarted(dataSpec)
@@ -54,25 +53,15 @@ class TelegramStreamSource : BaseDataSource(false) {
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
         if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
+        val stream = reader ?: throw IOException("这一条还没有可播放的数据。")
         val want = if (bytesRemaining == C.LENGTH_UNSET.toLong()) {
             length
         } else {
             minOf(length.toLong(), bytesRemaining).toInt()
         }
         if (want <= 0) return C.RESULT_END_OF_INPUT
-        val snapshot = TelegramFiles.awaitReadable(fileId, position, READ_WAIT_MS)
-        if (snapshot.path.isNotBlank() && snapshot.path != openPath) reopen(snapshot.path)
-        val available = TelegramPlayback.readableBytes(snapshot, position)
-        if (available <= 0L) {
-            if (TelegramPlayback.isExhausted(snapshot, position)) return C.RESULT_END_OF_INPUT
-            throw IOException("这一条的缓冲停了。")
-        }
-        val n = readAt(buffer, offset, minOf(want, available.toInt()))
-        if (n <= 0) {
-            if (TelegramPlayback.isExhausted(snapshot, position)) return C.RESULT_END_OF_INPUT
-            throw IOException("这一条的缓冲停了。")
-        }
-        position += n
+        val n = stream.read(buffer, offset, want, READ_WAIT_MS)
+        if (n < 0) return C.RESULT_END_OF_INPUT
         if (bytesRemaining != C.LENGTH_UNSET.toLong()) bytesRemaining -= n
         bytesTransferred(n)
         return n
@@ -84,32 +73,12 @@ class TelegramStreamSource : BaseDataSource(false) {
         uri = null
         fileId = 0
         bytesRemaining = 0
-        openPath = ""
-        channel?.close()
-        channel = null
+        reader?.close()
+        reader = null
         if (opened) {
             opened = false
             transferEnded()
         }
-    }
-
-    private fun reopen(path: String) {
-        channel?.close()
-        channel = FileChannel.open(Paths.get(path), StandardOpenOption.READ)
-        openPath = path
-    }
-
-    private fun readAt(buffer: ByteArray, offset: Int, length: Int): Int {
-        val current = channel ?: return -1
-        val bytes = ByteBuffer.wrap(buffer, offset, length)
-        var total = 0
-        while (bytes.hasRemaining()) {
-            val n = current.read(bytes, position + total)
-            if (n < 0) break
-            if (n == 0) break
-            total += n
-        }
-        return total
     }
 
     class Factory : DataSource.Factory {
@@ -120,4 +89,20 @@ class TelegramStreamSource : BaseDataSource(false) {
         const val OPEN_WAIT_MS = 20_000L
         const val READ_WAIT_MS = 15_000L
     }
+}
+
+class TelegramFileSupply(private val fileId: Int) : TelegramByteSupply {
+    override fun localBytes(position: Long): Long = TelegramFiles.localBytes(fileId, position)
+
+    override fun path(): String = TelegramFiles.peek(fileId).path
+
+    override fun length(): Long = TelegramFiles.peek(fileId).expected
+
+    override fun complete(): Boolean = TelegramFiles.peek(fileId).complete
+
+    override fun onGap(position: Long) {
+        TelegramFiles.onGap?.invoke(fileId, position)
+    }
+
+    override fun awaitBytes(position: Long, waitMs: Long): Long = TelegramFiles.awaitLocal(fileId, position, waitMs)
 }
