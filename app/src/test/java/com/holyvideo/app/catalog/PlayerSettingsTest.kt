@@ -33,7 +33,50 @@ class PlayerSettingsTest {
         assertEquals(0L, PlayerSettings.coerceHideMs(100L))
         assertEquals(6_000L, PlayerSettings.coerceHideMs(6_400L))
         assertEquals(256, PlayerSettings.coerceCacheMb(200))
-        assertEquals(512, PlayerSettings.coerceCacheMb(9_999))
+        assertEquals(9_984, PlayerSettings.coerceCacheMb(9_999))
+    }
+
+    @Test
+    fun cacheSliderUsesEightyStepsFrom128MbTo10Gb() {
+        assertEquals(80, PlayerSettings.CACHE_STEP_COUNT)
+        assertEquals(128, PlayerSettings.cacheMbForStep(0))
+        assertEquals(10_240, PlayerSettings.cacheMbForStep(79))
+        assertEquals(10_240, PlayerSettings.cacheMbForStep(200))
+        assertEquals(128, PlayerSettings.cacheMbForStep(-4))
+        val steps = (0 until PlayerSettings.CACHE_STEP_COUNT).map { PlayerSettings.cacheMbForStep(it) }
+        assertEquals(80, steps.toSet().size)
+        steps.zipWithNext().forEach { (lower, upper) -> assertEquals(128, upper - lower) }
+        assertEquals(0, PlayerSettings.cacheStepIndex(128))
+        assertEquals(1, PlayerSettings.cacheStepIndex(256))
+        assertEquals(3, PlayerSettings.cacheStepIndex(512))
+        assertEquals(79, PlayerSettings.cacheStepIndex(10_240))
+        assertEquals("128 MB", PlayerSettings.cacheLabel(128))
+        assertEquals("512 MB", PlayerSettings.cacheLabel(512))
+        assertEquals("1 GB", PlayerSettings.cacheLabel(1_024))
+        assertEquals("1152 MB", PlayerSettings.cacheLabel(1_152))
+        assertEquals("10 GB", PlayerSettings.cacheLabel(10_240))
+    }
+
+    @Test
+    fun oldCacheChoicesStayAndTenGigabytesDoesNotOverflow() {
+        listOf(128, 256, 512).forEach { legacy ->
+            assertEquals(legacy, PlayerSettings.coerceCacheMb(legacy))
+            assertEquals(legacy, PlayerSettings.readCacheMb(legacy))
+        }
+        assertEquals(256, PlayerSettings.readCacheMb(null))
+        assertEquals(128, PlayerSettings.coerceCacheMb(0))
+        assertEquals(128, PlayerSettings.coerceCacheMb(-20))
+        assertEquals(256, PlayerSettings.coerceCacheMb(192))
+        assertEquals(10_240, PlayerSettings.coerceCacheMb(10_240))
+        assertEquals(10_240, PlayerSettings.coerceCacheMb(Int.MAX_VALUE))
+        val stored = PlayerSettings.coerceCacheMb(10_240)
+        assertEquals(stored, PlayerSettings.readCacheMb(stored))
+        val bytes = PlayerSettings.cacheBytes(10_240)
+        assertEquals(10_240L * 1024L * 1024L, bytes)
+        assertEquals(10L * 1024L * 1024L * 1024L, bytes)
+        assertTrue(bytes > Int.MAX_VALUE.toLong())
+        assertTrue(10_240 * 1024 * 1024 < 0)
+        assertEquals(bytes, PlayerSettings.cacheBytes(Int.MAX_VALUE))
     }
 
     @Test

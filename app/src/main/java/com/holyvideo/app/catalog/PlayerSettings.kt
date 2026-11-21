@@ -28,6 +28,10 @@ data class PlayerSettings(
 
     companion object {
         const val DEFAULT_CACHE_MB = 256
+        const val CACHE_STEP_MB = 128
+        const val CACHE_MIN_MB = 128
+        const val CACHE_MAX_MB = 10 * 1024
+        const val CACHE_STEP_COUNT = (CACHE_MAX_MB - CACHE_MIN_MB) / CACHE_STEP_MB + 1
         const val LONG_PRESS_SPEED = 2f
         const val RESUME_MIN_MS = 3_000L
         const val RESUME_END_MARGIN_MS = 2_000L
@@ -35,13 +39,41 @@ data class PlayerSettings(
 
         val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
         val HIDE_OPTIONS_MS = listOf(3_000L, 4_000L, 6_000L, 8_000L, 0L)
-        val CACHE_OPTIONS_MB = listOf(128, 256, 512)
 
         fun coerceSpeed(value: Float): Float = SPEEDS.minBy { kotlin.math.abs(it - value) }
 
         fun coerceHideMs(value: Long): Long = HIDE_OPTIONS_MS.minBy { kotlin.math.abs(it - value) }
 
-        fun coerceCacheMb(value: Int): Int = CACHE_OPTIONS_MB.minBy { kotlin.math.abs(it - value) }
+        /**
+         * Snaps to a 128MB step from 128MB through 10GB. The old 128/256/512 choices
+         * are already on that grid, so a stored value from the button row stays put.
+         * Values at or below the minimum become 128. Values at or above 10GB become 10GB.
+         * A tie between two steps rounds up. The comparison happens before any addition,
+         * so [Int.MAX_VALUE] cannot overflow the step math.
+         */
+        fun coerceCacheMb(value: Int): Int {
+            if (value <= CACHE_MIN_MB) return CACHE_MIN_MB
+            if (value >= CACHE_MAX_MB) return CACHE_MAX_MB
+            val steps = (value + CACHE_STEP_MB / 2) / CACHE_STEP_MB
+            return steps * CACHE_STEP_MB
+        }
+
+        fun readCacheMb(stored: Int?): Int = coerceCacheMb(stored ?: DEFAULT_CACHE_MB)
+
+        fun cacheStepIndex(mb: Int): Int = (coerceCacheMb(mb) - CACHE_MIN_MB) / CACHE_STEP_MB
+
+        fun cacheMbForStep(index: Int): Int {
+            val clamped = index.coerceIn(0, CACHE_STEP_COUNT - 1)
+            return CACHE_MIN_MB + clamped * CACHE_STEP_MB
+        }
+
+        fun cacheLabel(mb: Int): String {
+            val safe = coerceCacheMb(mb)
+            return if (safe % 1024 == 0) "${safe / 1024} GB" else "$safe MB"
+        }
+
+        /** Bytes passed to Media3. Multiplication stays in [Long] so 10GB does not wrap. */
+        fun cacheBytes(mb: Int): Long = coerceCacheMb(mb).toLong() * 1024L * 1024L
 
         fun memoryKey(catalogId: String, itemKey: String): String = "$catalogId\u001f$itemKey"
 
