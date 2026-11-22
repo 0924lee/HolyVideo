@@ -343,11 +343,14 @@ class FeedActivity : AppCompatActivity() {
         val client = TelegramClient.get(this)
         val generation = client.bumpPlayback()
         telegramJob?.cancel()
-        val trace = TelegramTapTrace.begin()
+        TelegramTapTrace.begin()
         val holder = visibleHolders().firstOrNull { it.boundClip()?.itemKey == clip.itemKey }
         val promoted = if (strict) null else client.promoteIfReady(clip.mediaKey, model.ui.value.qualityTier)
         if (promoted != null) {
-            TelegramTapTrace.mark(TelegramTapTrace.BYTE, trace)
+            TelegramTapTrace.mark("ready")
+            TelegramTapTrace.mark("message")
+            TelegramTapTrace.mark("request")
+            TelegramTapTrace.mark("byte")
             holder?.showTapTrace()
             holder?.playFile(promoted, TelegramPlayback.seekAfterBuffer(seekMs), stayPaused)
             return

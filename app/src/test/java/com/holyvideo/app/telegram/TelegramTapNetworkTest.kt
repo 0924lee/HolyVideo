@@ -109,27 +109,46 @@ class TelegramTapNetworkTest {
     }
 
     @Test
-    fun tapTraceShowsStageDurationsAndASeparateTotal() {
-        val tap = TelegramTapTrace.begin(1_000L)
-        TelegramTapTrace.mark(TelegramTapTrace.PREPARE, tap, 1_180L)
-        TelegramTapTrace.mark(TelegramTapTrace.PREPARE, tap, 9_000L)
-        TelegramTapTrace.mark(TelegramTapTrace.BYTE, tap, 1_900L)
-        TelegramTapTrace.mark(TelegramTapTrace.BUFFER, tap, 6_000L)
+    fun aLocalReadStillReportsItsPosition() {
+        val file = java.nio.file.Files.createTempFile("tg-local", ".bin").toFile()
+        try {
+            file.writeBytes(ByteArray(4 * 1024) { 4 })
+            val gaps = mutableListOf<Long>()
+            val supply = object : TelegramByteSupply {
+                override fun localBytes(position: Long): Long = (file.length() - position).coerceAtLeast(0L)
+                override fun path(): String = file.absolutePath
+                override fun length(): Long = file.length()
+                override fun complete(): Boolean = false
+                override fun onGap(position: Long) {
+                    gaps += position
+                }
+                override fun awaitBytes(position: Long, waitMs: Long): Long = localBytes(position)
+            }
+            val reader = TelegramStreamReader(supply)
+            val buffer = ByteArray(16)
+            assertEquals(16, reader.read(buffer, 0, 16, 1_000))
+            reader.position = 200L
+            assertEquals(16, reader.read(buffer, 0, 16, 1_000))
+            reader.close()
+            assertEquals(listOf(0L, 200L), gaps)
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun tapTraceIsLocalStagesOnly() {
+        TelegramTapTrace.begin(1_000L)
+        TelegramTapTrace.mark("ready", 1_012L)
+        TelegramTapTrace.mark("ready", 9_000L)
+        TelegramTapTrace.mark("message", 1_040L)
+        TelegramTapTrace.mark("request", 1_090L)
+        TelegramTapTrace.mark("byte", 1_400L)
         val waiting = TelegramTapTrace.line()
-        assertEquals(
-            "准备 180ms · 等数据 720ms · 缓冲 4100ms · 解码 … · 首帧 … · 总计 …",
-            waiting,
-        )
-        TelegramTapTrace.mark("playing", tap, 6_000L)
-        TelegramTapTrace.mark(TelegramTapTrace.DECODE, tap, 6_040L)
-        TelegramTapTrace.mark(TelegramTapTrace.FRAME, tap, 6_080L)
+        assertEquals("会话 12ms · 消息 40ms · 请求 90ms · 首字节 400ms · 首帧 …", waiting)
+        TelegramTapTrace.mark("frame", 1_900L)
         val done = TelegramTapTrace.line()
-        assertEquals(
-            "准备 180ms · 等数据 720ms · 缓冲 4100ms · 解码 40ms · 首帧 40ms · 总计 5080ms",
-            done,
-        )
-        assertFalse(done.contains("首帧 5080"))
-        assertFalse(done.contains("首帧 5000"))
+        assertEquals("会话 12ms · 消息 40ms · 请求 90ms · 首字节 400ms · 首帧 900ms", done)
         assertFalse(done.contains("api"))
         assertFalse(done.contains("session"))
         assertFalse(done.contains("http"))

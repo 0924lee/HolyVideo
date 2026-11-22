@@ -10,8 +10,6 @@ import com.shuyu.gsyvideoplayer.utils.GSYVideoType
 import com.shuyu.gsyvideoplayer.video.StandardGSYVideoPlayer
 import com.holyvideo.app.R
 import com.holyvideo.app.catalog.FrameFit
-import com.holyvideo.app.telegram.TelegramPlayback
-import com.holyvideo.app.telegram.TelegramTapTrace
 import java.util.HashMap
 
 /**
@@ -24,8 +22,6 @@ class FeedPlayer @JvmOverloads constructor(
 ) : StandardGSYVideoPlayer(context, attrs) {
     var onFrameKnown: ((width: Int, height: Int, rotation: Int) -> Unit)? = null
     private var confirmMobileData = false
-    private var traceGen = 0L
-    private var traceUrl = ""
 
     override fun getLayoutId(): Int = R.layout.view_feed_player
 
@@ -70,9 +66,6 @@ class FeedPlayer @JvmOverloads constructor(
     ): Boolean {
         mSaveChangeViewTIme = 0
         applyPlayback(speed, loop, releaseOnFocusLoss, confirmMobile, live = false)
-        traceUrl = url
-        traceGen = if (TelegramPlayback.isStreamUrl(url)) TelegramTapTrace.current() else 0L
-        if (traceGen != 0L) TelegramTapTrace.mark(TelegramTapTrace.PREPARE, traceGen)
         val ready = setUp(url, cache, null, HashMap(headers), title)
         setSeekOnStart(seekMs.coerceAtLeast(0L))
         if (ready) startPlayLogic()
@@ -114,14 +107,6 @@ class FeedPlayer @JvmOverloads constructor(
 
     override fun showWifiDialog() {
         if (confirmMobileData) super.showWifiDialog() else startPlayLogic()
-    }
-
-    override fun onPrepared() {
-        val url = mOriginUrl.orEmpty()
-        if (traceGen != 0L && url == traceUrl && TelegramPlayback.isStreamUrl(url)) {
-            TelegramTapTrace.mark(TelegramTapTrace.BUFFER, traceGen)
-        }
-        super.onPrepared()
     }
 
     override fun onVideoSizeChanged() {
