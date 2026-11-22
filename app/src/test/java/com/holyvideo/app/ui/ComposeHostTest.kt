@@ -1,0 +1,104 @@
+package com.holyvideo.app.ui
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class ComposeHostTest {
+    @Test
+    fun fourScreensAreHostedWithMiuixAndTheRestStayView() {
+        val library = source("LibraryActivity.kt")
+        val x = source("XCollectActivity.kt")
+        val telegram = source("TelegramCollectActivity.kt")
+        val settings = source("SettingsSheet.kt")
+        val feed = source("FeedActivity.kt")
+        listOf(library, x, telegram).forEach { host ->
+            assertTrue(host.contains("setContent"))
+            assertTrue(host.contains("HolyTheme"))
+        }
+        assertTrue(settings.contains("ComposeView"))
+        assertTrue(settings.contains("HolyTheme"))
+        assertTrue(settings.contains("setViewTreeLifecycleOwner"))
+        assertTrue(library.contains("CreateDocument(DocumentSave.PLAYLIST_MIME)"))
+        assertTrue(library.contains("DocumentSave.PLAYLIST_NAME"))
+        assertTrue(feed.contains("SettingsSheet.show"))
+        assertFalse(feed.contains("androidx.activity.compose.setContent"))
+        assertFalse(source("FeedAdapter.kt").contains("MiuixTheme"))
+    }
+
+    @Test
+    fun settingsKeepEveryCurrentItem() {
+        val screen = source("SettingsScreen.kt")
+        listOf(
+            "倍速",
+            "循环当前",
+            "长按二倍速",
+            "滑到新的一条就播放",
+            "记住每条的进度",
+            "预取下一条",
+            "X 播放器预热",
+            "静音",
+            "其他应用占用音频时停止",
+            "移动网络播放前提示",
+            "比例",
+            "横屏自动隐藏",
+            "跟随传感器旋转",
+            "播放页保持屏幕常亮",
+            "记住清晰度",
+            "缓存上限",
+            "清除播放缓存",
+            "调试日志",
+            "导出调试日志",
+        ).forEach { title -> assertTrue(title, screen.contains(title)) }
+    }
+
+    @Test
+    fun libraryAndCollectorsKeepTheirActions() {
+        val library = source("LibraryScreen.kt")
+        listOf("播放全部", "导出全部", "更新全部", "更新", "改名", "移除", "播放", "从 X 生成", "从 Telegram 生成", "导入文件", "导入 JSON 并播放").forEach {
+            assertTrue(it, library.contains(it))
+        }
+        val x = source("XCollectScreen.kt")
+        listOf("开始生成", "忘记已保存的登录状态", "播放这份目录", "导出 JSON", "导出 Markdown", "用户 id，可选").forEach {
+            assertTrue(it, x.contains(it))
+        }
+        val telegram = source("TelegramCollectScreen.kt")
+        listOf("已加入", "退出登录", "清除密钥", "取消", "加入并读取", "api_id", "api_hash").forEach {
+            assertTrue(it, telegram.contains(it))
+        }
+    }
+
+    @Test
+    fun sdkFloorAndMiuixStayWithinTheRequestedBounds() {
+        val gradle = repoFile("app/build.gradle.kts")
+        val catalog = repoFile("gradle/libs.versions.toml")
+        assertTrue(gradle.contains("minSdk = 26"))
+        assertTrue(gradle.contains("applicationId = \"com.holyvideo.app\""))
+        assertTrue(gradle.contains("versionName = \"1.7.19\""))
+        assertTrue(catalog.contains("miuix = \"0.9.1\""))
+        assertFalse(catalog.contains("miuix-blur"))
+        val compose = File(repoRoot(), "app/src/main/java/com/holyvideo/app/ui/compose")
+        compose.walkTopDown().filter { it.isFile }.forEach { file ->
+            assertFalse(file.name, file.readText().contains("blur", ignoreCase = true))
+        }
+    }
+
+    private fun source(name: String): String {
+        val root = File(repoRoot(), "app/src/main/java")
+        val found = root.walkTopDown().firstOrNull { it.isFile && it.name == name }
+        return found?.readText() ?: error("$name not found")
+    }
+
+    private fun repoFile(path: String): String = File(repoRoot(), path).readText()
+
+    private fun repoRoot(): File {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        repeat(6) {
+            val current = dir ?: return@repeat
+            if (File(current, "settings.gradle.kts").isFile && File(current, "app").isDirectory) return current
+            dir = current.parentFile
+        }
+        error("repo root not found from ${System.getProperty("user.dir")}")
+    }
+}
