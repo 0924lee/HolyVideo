@@ -10,6 +10,8 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
+import coil.request.CachePolicy
+import com.holyvideo.app.telegram.TelegramThumbPlan
 import com.holyvideo.app.telegram.TelegramMediaGrid
 import com.holyvideo.app.telegram.TelegramPlayback
 import java.io.File
@@ -176,11 +178,14 @@ object PlaylistSheet {
                     }
                     return
                 }
+                val shown = binding.thumb.drawable
                 binding.thumb.load(file) {
                     crossfade(false)
                     size(360)
-                    memoryCacheKey(mediaKey + ":" + file.length() + ":" + file.lastModified())
-                    placeholder(R.drawable.bg_thumb)
+                    val key = TelegramThumbPlan.coilKey(file.absolutePath, file.length(), file.lastModified())
+                    memoryCacheKey(key)
+                    diskCachePolicy(CachePolicy.DISABLED)
+                    placeholder(shown ?: binding.root.context.getDrawable(R.drawable.bg_thumb))
                     error(R.drawable.bg_thumb)
                 }
             }
@@ -239,10 +244,16 @@ object PlaylistSheet {
                     url.startsWith("file://") -> File(url.removePrefix("file://"))
                     else -> url
                 }
+                val shown = binding.thumb.drawable
                 binding.thumb.load(data) {
                     crossfade(false)
                     size(240)
-                    placeholder(R.drawable.bg_thumb)
+                    if (data is File) {
+                        val key = TelegramThumbPlan.coilKey(data.absolutePath, data.length(), data.lastModified())
+                        memoryCacheKey(key)
+                        diskCachePolicy(CachePolicy.DISABLED)
+                    }
+                    placeholder(shown ?: binding.root.context.getDrawable(R.drawable.bg_thumb))
                     error(R.drawable.bg_thumb)
                 }
             }
