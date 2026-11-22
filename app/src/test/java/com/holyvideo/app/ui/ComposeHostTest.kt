@@ -51,6 +51,15 @@ class ComposeHostTest {
             "调试日志",
             "导出调试日志",
         ).forEach { title -> assertTrue(title, screen.contains(title)) }
+        assertTrue(screen.contains("DeveloperSection"))
+        val developers = source("DeveloperWall.kt")
+        assertTrue(developers.contains("开发者"))
+        assertFalse(developers.contains("DUCK"))
+        val detail = source("DeveloperDetailSheet.kt")
+        assertTrue(detail.contains("setViewTreeLifecycleOwner"))
+        assertTrue(detail.contains("setViewTreeSavedStateRegistryOwner"))
+        assertTrue(detail.contains("在 GitHub 上查看"))
+        assertTrue(detail.contains("WRAP_CONTENT"))
     }
 
     @Test
@@ -75,7 +84,7 @@ class ComposeHostTest {
         val catalog = repoFile("gradle/libs.versions.toml")
         assertTrue(gradle.contains("minSdk = 26"))
         assertTrue(gradle.contains("applicationId = \"com.holyvideo.app\""))
-        assertTrue(gradle.contains("versionName = \"1.7.22\""))
+        assertTrue(gradle.contains("versionName = \"1.7.23\""))
         val quality = source("QualitySheet.kt")
         val choices = source("QualityScreen.kt")
         assertTrue(quality.contains("ComposeView"))
