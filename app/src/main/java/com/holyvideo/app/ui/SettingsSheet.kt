@@ -141,7 +141,7 @@ object SettingsSheet {
         })
 
         column.addView(section(activity, dp, "调试"))
-        column.addView(toggle(activity, dp, "调试日志", "默认关闭。打开后按上海时间记到本机文件，关掉应用后再打开还在。不记录登录、密钥、私聊或带参数的地址，也不会自动上传", current.debugLog) {
+        column.addView(toggle(activity, dp, "调试日志", "默认关闭。打开后按上海时间记到本机文件，播放页底部显示阶段耗时。关掉应用后再打开还在。不记录登录、密钥、私聊或带参数的地址，也不会自动上传", current.debugLog) {
             push(current.copy(debugLog = it))
         })
         column.addView(action(activity, dp, "导出调试日志") {

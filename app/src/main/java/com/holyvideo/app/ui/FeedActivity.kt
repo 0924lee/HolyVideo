@@ -462,6 +462,15 @@ class FeedActivity : AppCompatActivity() {
             if (xPlayback.cancelWarm()) PlaybackDebug.note("slot-release", "reason" to "not-x")
         }
         if (!promoted) {
+            if (!http) {
+                PlaybackDebug.note("telegram-swipe", "clip" to clip.itemKey)
+                PlaybackDebug.note(
+                    "surface",
+                    "action" to "cleared",
+                    "reason" to "release-before-prepare",
+                    "clip" to clip.itemKey,
+                )
+            }
             PlaybackDebug.note(
                 "prepare",
                 "clip" to clip.itemKey,
@@ -875,9 +884,13 @@ class FeedActivity : AppCompatActivity() {
         val warmTurnedOff = warmChanged && !player.xWarm
         xPlayback.setEnabled(player.xWarm)
         PlaybackDebug.log.enabled = player.debugLog
+        adapter.showDebugTrace = player.debugLog
         if (!changed) return
         applyRequestedOrientation()
-        visibleHolders().forEach { it.applyPlayerSettings() }
+        visibleHolders().forEach {
+            it.applyPlayerSettings()
+            it.showTapTrace()
+        }
         scheduleAutoHide()
         if (prefetchChanged) syncHttpPrefetch(state, player.prefetch)
         if (warmTurnedOff) {
