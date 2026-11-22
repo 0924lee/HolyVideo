@@ -1,0 +1,298 @@
+package com.holyvideo.app.data
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import androidx.room.Room
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.io.File
+
+/**
+ * Opens a database the way an upgrade install does: an existing file, the same
+ * three migrations, and no destructive fallback. Room's generated DAO has to
+ * read the old row, write a new one, and emit it on Flow.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], application = android.app.Application::class)
+class DatabaseCompatibilityTest {
+    @Test
+    fun versionOneKeepsItsRowThroughEveryMigration() {
+        val context = RuntimeEnvironment.getApplication()
+        val name = "migrate-from-v1.db"
+        context.deleteDatabase(name)
+        writeLegacy(
+            context.getDatabasePath(name),
+            version = 1,
+            catalogColumns = V1_CATALOG_COLUMNS,
+            clipColumns = V1_CLIP_COLUMNS,
+            playableColumns = V1_PLAYABLE_COLUMNS,
+            customName = null,
+            variantsJson = null,
+        )
+
+        val db = open(context, name)
+        try {
+            runBlocking {
+                val kept = db.catalogs().get("imported:keep")
+                assertEquals("保留", kept?.name)
+                assertEquals("imported", kept?.sourceKind)
+                assertEquals("/data/keep.json", kept?.storedPath)
+                assertEquals(1, kept?.clipCount)
+                assertEquals("", kept?.customName)
+                assertEquals("", kept?.sourcePlatform)
+                assertEquals("", kept?.sourceAccounts)
+                assertEquals(0L, kept?.refreshedAt)
+                val clip = db.clips().forCatalog("imported:keep").single()
+                assertEquals("keep-item", clip.itemKey)
+                assertEquals("https://video.example/keep.mp4", clip.mp4Url)
+                assertEquals("", clip.variantsJson)
+                val playable = db.playables().forPost("keep-post").single()
+                assertEquals("keep-media", playable.mediaKey)
+                assertEquals("", playable.variantsJson)
+                assertEquals(4, db.openHelper.writableDatabase.version)
+
+                val renamed = kept!!.copy(customName = "升级后的名字", clipCount = 2)
+                db.catalogs().upsert(renamed)
+                db.clips().upsertAll(listOf(clip.copy(itemKey = "added-item", sortIndex = 1, caption = "新增")))
+                val listed = db.catalogs().observe().first()
+                assertEquals("升级后的名字", listed.single { it.id == "imported:keep" }.customName)
+                assertEquals(2, db.clips().forCatalog("imported:keep").size)
+            }
+        } finally {
+            db.close()
+        }
+
+        val reopened = open(context, name)
+        try {
+            runBlocking {
+                assertEquals("升级后的名字", reopened.catalogs().get("imported:keep")?.customName)
+                assertEquals(2, reopened.clips().forCatalog("imported:keep").size)
+                assertEquals(4, reopened.openHelper.writableDatabase.version)
+            }
+        } finally {
+            reopened.close()
+        }
+    }
+
+    @Test
+    fun versionThreeKeepsTheCustomNameAndVariants() {
+        val context = RuntimeEnvironment.getApplication()
+        val name = "migrate-from-v3.db"
+        context.deleteDatabase(name)
+        writeLegacy(
+            context.getDatabasePath(name),
+            version = 3,
+            catalogColumns = V1_CATALOG_COLUMNS + ", `customName` TEXT NOT NULL DEFAULT ''",
+            clipColumns = V1_CLIP_COLUMNS + ", `variantsJson` TEXT NOT NULL DEFAULT ''",
+            playableColumns = V1_PLAYABLE_COLUMNS + ", `variantsJson` TEXT NOT NULL DEFAULT ''",
+            customName = "已经改过的名字",
+            variantsJson = """[{"tier":"high"}]""",
+        )
+
+        val db = open(context, name)
+        try {
+            runBlocking {
+                val kept = db.catalogs().get("imported:keep")
+                assertEquals("已经改过的名字", kept?.customName)
+                assertEquals("", kept?.sourcePlatform)
+                assertEquals(0L, kept?.refreshedAt)
+                assertEquals("""[{"tier":"high"}]""", db.clips().forCatalog("imported:keep").single().variantsJson)
+                assertEquals("""[{"tier":"high"}]""", db.playables().forPost("keep-post").single().variantsJson)
+                db.catalogs().upsert(kept!!.copy(sourcePlatform = "x", sourceAccounts = "keep", refreshedAt = 42L))
+                assertEquals(42L, db.catalogs().get("imported:keep")?.refreshedAt)
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun currentDatabaseReopensWithoutRecreatingTheRow() {
+        val context = RuntimeEnvironment.getApplication()
+        val name = "already-v4.db"
+        context.deleteDatabase(name)
+        val created = open(context, name)
+        try {
+            runBlocking {
+                created.catalogs().upsert(sampleCatalog(customName = "现用目录"))
+                created.clips().upsertAll(listOf(sampleClip()))
+                assertEquals(4, created.openHelper.writableDatabase.version)
+            }
+        } finally {
+            created.close()
+        }
+
+        val reopened = open(context, name)
+        try {
+            runBlocking {
+                val row = reopened.catalogs().get("imported:keep")
+                assertEquals("现用目录", row?.customName)
+                assertEquals("keep-item", reopened.clips().forCatalog("imported:keep").single().itemKey)
+                val seen = reopened.catalogs().observe().first()
+                assertTrue(seen.any { it.id == "imported:keep" && it.customName == "现用目录" })
+            }
+        } finally {
+            reopened.close()
+        }
+    }
+
+    @Test
+    fun productionOpenPathDoesNotWipeOrSkipMigrations() {
+        val repository = source("LibraryRepository.kt")
+        val database = source("HolyVideoDatabase.kt")
+        assertTrue(database.contains("version = 4"))
+        assertTrue(database.contains("exportSchema = false"))
+        assertTrue(repository.contains("HolyVideoDatabase.MIGRATION_1_2"))
+        assertTrue(repository.contains("HolyVideoDatabase.MIGRATION_2_3"))
+        assertTrue(repository.contains("HolyVideoDatabase.MIGRATION_3_4"))
+        assertFalse(repository.contains("fallbackToDestructiveMigration"))
+        assertFalse(database.contains("fallbackToDestructiveMigration"))
+    }
+
+    @Test
+    fun testClasspathResolvesKotlinAndMiuixFromThisUpgrade() {
+        assertEquals("2.4.21", KotlinVersion.CURRENT.toString())
+        val merged = buildReport("manifest-merger-debug-report.txt")
+        assertTrue(merged.contains("top.yukonga.miuix.kmp:miuix-ui-android:0.9.4"))
+        assertFalse(merged.contains("miuix-ui-android:0.9.1"))
+        assertFalse(merged.contains("miuix-blur"))
+    }
+
+    private fun open(context: Context, name: String): HolyVideoDatabase {
+        return Room.databaseBuilder(context, HolyVideoDatabase::class.java, name)
+            .addMigrations(
+                HolyVideoDatabase.MIGRATION_1_2,
+                HolyVideoDatabase.MIGRATION_2_3,
+                HolyVideoDatabase.MIGRATION_3_4,
+            )
+            .allowMainThreadQueries()
+            .build()
+    }
+
+    private fun writeLegacy(
+        file: File,
+        version: Int,
+        catalogColumns: String,
+        clipColumns: String,
+        playableColumns: String,
+        customName: String?,
+        variantsJson: String?,
+    ) {
+        file.parentFile?.mkdirs()
+        if (file.exists()) file.delete()
+        val raw = SQLiteDatabase.openOrCreateDatabase(file, null)
+        try {
+            raw.execSQL("CREATE TABLE `catalogs` ($catalogColumns, PRIMARY KEY(`id`))")
+            raw.execSQL("CREATE TABLE `clips` ($clipColumns, PRIMARY KEY(`catalogId`, `itemKey`))")
+            raw.execSQL("CREATE INDEX `index_clips_catalogId` ON `clips` (`catalogId`)")
+            raw.execSQL("CREATE INDEX `index_clips_postId` ON `clips` (`postId`)")
+            raw.execSQL("CREATE INDEX `index_clips_account` ON `clips` (`account`)")
+            raw.execSQL("CREATE TABLE `playables` ($playableColumns, PRIMARY KEY(`postId`, `mediaKey`))")
+            val catalogExtra = if (customName == null) "" else ", ?"
+            val catalogSql = "INSERT INTO catalogs (id, name, sourceKind, fileName, storedPath, importedAt, clipCount, playableCount" +
+                (if (customName == null) "" else ", customName") +
+                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?" + catalogExtra + ")"
+            val catalogArgs = mutableListOf<Any>("imported:keep", "保留", "imported", "keep.json", "/data/keep.json", 10L, 1, 1)
+            if (customName != null) catalogArgs += customName
+            raw.execSQL(catalogSql, catalogArgs.toTypedArray())
+            val variantColumn = if (variantsJson == null) "" else ", variantsJson"
+            val variantValue = if (variantsJson == null) "" else ", ?"
+            val clipArgs = mutableListOf<Any>(
+                "imported:keep", "keep-item", "keep-post", "keep-media", "keep",
+                "https://example.invalid/post", "旧标题", "2026-01-01 00:00:00", 1L, 0,
+                "video", 1000L, "0:01", 16, 9, "", "https://video.example/keep.mp4", 100, 0,
+            )
+            if (variantsJson != null) clipArgs += variantsJson
+            raw.execSQL(
+                "INSERT INTO clips (catalogId, itemKey, postId, mediaKey, account, postUrl, caption, createdAtShanghai, createdAtEpochMs, possiblySensitive, mediaType, durationMs, durationLabel, width, height, previewImageUrl, mp4Url, bitRate, sortIndex$variantColumn) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?$variantValue)",
+                clipArgs.toTypedArray(),
+            )
+            val playableArgs = mutableListOf<Any>(
+                "keep-post", "keep-media", "keep", "https://example.invalid/post", "旧标题",
+                "2026-01-01 00:00:00", 0, "video", 1000L, "0:01", 16, 9, "",
+                "https://video.example/keep.mp4", 100, 1L,
+            )
+            if (variantsJson != null) playableArgs += variantsJson
+            raw.execSQL(
+                "INSERT INTO playables (postId, mediaKey, account, postUrl, caption, createdAtShanghai, possiblySensitive, mediaType, durationMs, durationLabel, width, height, previewImageUrl, mp4Url, bitRate, updatedAt$variantColumn) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?$variantValue)",
+                playableArgs.toTypedArray(),
+            )
+            raw.version = version
+        } finally {
+            raw.close()
+        }
+    }
+
+    private fun sampleCatalog(customName: String) = CatalogEntity(
+        id = "imported:keep",
+        name = "保留",
+        sourceKind = "imported",
+        fileName = "keep.json",
+        storedPath = "/data/keep.json",
+        importedAt = 10L,
+        clipCount = 1,
+        playableCount = 1,
+        customName = customName,
+    )
+
+    private fun sampleClip() = ClipEntity(
+        catalogId = "imported:keep",
+        itemKey = "keep-item",
+        postId = "keep-post",
+        mediaKey = "keep-media",
+        account = "keep",
+        postUrl = "https://example.invalid/post",
+        caption = "旧标题",
+        createdAtShanghai = "2026-01-01 00:00:00",
+        createdAtEpochMs = 1L,
+        possiblySensitive = false,
+        mediaType = "video",
+        durationMs = 1000L,
+        durationLabel = "0:01",
+        width = 16,
+        height = 9,
+        previewImageUrl = "",
+        mp4Url = "https://video.example/keep.mp4",
+        bitRate = 100,
+        sortIndex = 0,
+    )
+
+    private fun buildReport(name: String): String {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        repeat(6) {
+            val current = dir ?: return@repeat
+            val found = File(current, "app/build/outputs/logs/$name")
+            if (found.isFile) return found.readText()
+            dir = current.parentFile
+        }
+        error("$name was not written by this build")
+    }
+
+    private fun source(name: String): String {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        repeat(6) {
+            val current = dir ?: return@repeat
+            val found = File(current, "app/src/main/java").walkTopDown().firstOrNull { it.isFile && it.name == name }
+            if (found != null) return found.readText()
+            dir = current.parentFile
+        }
+        error("$name not found")
+    }
+
+    private companion object {
+        const val V1_CATALOG_COLUMNS =
+            "`id` TEXT NOT NULL, `name` TEXT NOT NULL, `sourceKind` TEXT NOT NULL, `fileName` TEXT NOT NULL, `storedPath` TEXT NOT NULL, `importedAt` INTEGER NOT NULL, `clipCount` INTEGER NOT NULL, `playableCount` INTEGER NOT NULL"
+        const val V1_CLIP_COLUMNS =
+            "`catalogId` TEXT NOT NULL, `itemKey` TEXT NOT NULL, `postId` TEXT NOT NULL, `mediaKey` TEXT NOT NULL, `account` TEXT NOT NULL, `postUrl` TEXT NOT NULL, `caption` TEXT NOT NULL, `createdAtShanghai` TEXT NOT NULL, `createdAtEpochMs` INTEGER NOT NULL, `possiblySensitive` INTEGER NOT NULL, `mediaType` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `durationLabel` TEXT NOT NULL, `width` INTEGER NOT NULL, `height` INTEGER NOT NULL, `previewImageUrl` TEXT NOT NULL, `mp4Url` TEXT NOT NULL, `bitRate` INTEGER NOT NULL, `sortIndex` INTEGER NOT NULL"
+        const val V1_PLAYABLE_COLUMNS =
+            "`postId` TEXT NOT NULL, `mediaKey` TEXT NOT NULL, `account` TEXT NOT NULL, `postUrl` TEXT NOT NULL, `caption` TEXT NOT NULL, `createdAtShanghai` TEXT NOT NULL, `possiblySensitive` INTEGER NOT NULL, `mediaType` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `durationLabel` TEXT NOT NULL, `width` INTEGER NOT NULL, `height` INTEGER NOT NULL, `previewImageUrl` TEXT NOT NULL, `mp4Url` TEXT NOT NULL, `bitRate` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL"
+    }
+}
