@@ -305,11 +305,14 @@ object TelegramPlayback {
     }
 
     fun canStart(snapshot: TelegramFileSnapshot, allowPartial: Boolean = true): Boolean {
-        if (snapshot.path.isBlank()) return false
-        if (snapshot.complete) return true
-        if (snapshot.expected > 0L && snapshot.prefix >= snapshot.expected) return true
+        if (snapshot.path.isBlank() && !snapshot.complete) return false
+        if (snapshot.complete && (snapshot.path.isNotBlank() || snapshot.fileId > 0)) return true
         if (!allowPartial) return false
-        return snapshot.prefix >= startPrefix(snapshot.expected) && snapshot.prefix > 0L
+        val fromCursor = if (snapshot.downloadOffset == 0L) snapshot.prefix else 0L
+        val fromParts = if (snapshot.fileId > 0) TelegramFiles.localBytes(snapshot.fileId, 0L) else 0L
+        val atZero = maxOf(fromCursor, fromParts)
+        if (snapshot.expected > 0L && atZero >= snapshot.expected) return true
+        return atZero >= startPrefix(snapshot.expected) && atZero > 0L
     }
 
     fun knownLength(snapshot: TelegramFileSnapshot): Long {

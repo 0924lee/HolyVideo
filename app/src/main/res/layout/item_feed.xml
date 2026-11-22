@@ -358,6 +358,18 @@
         android:indeterminateTint="@color/brass"
         android:visibility="gone" />
 
+    <TextView
+        android:id="@+id/tapTrace"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginHorizontal="24dp"
+        android:layout_marginBottom="88dp"
+        android:gravity="center"
+        android:textColor="@color/muted"
+        android:textSize="12sp"
+        android:visibility="gone" />
+
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/statusCard"
         android:layout_width="match_parent"

@@ -58,8 +58,29 @@ class TelegramClient private constructor(context: Context) {
     private var gridHolding = false
     private var balanceJob: Job? = null
     private var yielding = false
+    private val playbackGate = TelegramPlaybackGate()
+    private var currentFileId = 0
+    private val streamCursor = HashMap<Int, Long>()
+    @Volatile private var neighborsArmed = false
+    @Volatile private var playbackOpening = false
+
+    init {
+        TelegramFiles.onGap = { fileId, position -> ensureStream(fileId, position) }
+    }
 
     val phase: StateFlow<TelegramPhase> = phaseFlow
+
+    /** The newest tap. Older playback work must stop before it moves a download. */
+    fun bumpPlayback(): Long = playbackGate.bump()
+
+    /** Thumbnails and neighbor messages wait until this tap has asked for its file. */
+    fun holdSideLoads() {
+        playbackOpening = true
+    }
+
+    fun releaseSideLoads() {
+        playbackOpening = false
+    }
 
     fun hasCredentials(): Boolean = store.hasApi()
 
@@ -125,6 +146,9 @@ class TelegramClient private constructor(context: Context) {
             tracked.clear()
             qualities.clear()
             openedChats.clear()
+            currentFileId = 0
+            streamCursor.clear()
+            neighborsArmed = false
         }
         synchronized(previewLock) {
             previewWaiters.clear()
@@ -241,6 +265,8 @@ class TelegramClient private constructor(context: Context) {
             val keep = window.keys.toSet()
             val gone = tracked.keys.filter { it !in keep }
             gone.forEach { key -> tracked.remove(key)?.let { drop += it } }
+            currentFileId = if (current.isNullOrBlank()) 0 else tracked[current] ?: 0
+            neighborsArmed = false
         }
         yielding = false
         drop.forEach { cancelFile(it) }
@@ -252,19 +278,30 @@ class TelegramClient private constructor(context: Context) {
      * url immediately and keep the download going. No catalog write.
      */
     fun promoteIfReady(mediaKey: String, tier: QualityTier = QualityTier.HIGHEST): String? {
-        val chosen = TelegramQualities.select(qualities(mediaKey), tier)
-        val fileId = synchronized(playbackLock) { tracked[mediaKey] } ?: return null
-        if (chosen != null && chosen.fileId != fileId) return null
-        val snapshot = TelegramFiles.peek(fileId)
+        val chosen = TelegramQualities.select(qualities(mediaKey), tier) ?: return null
+        if (chosen.fileId <= 0) return null
+        val snapshot = TelegramFiles.peek(chosen.fileId)
         if (!TelegramPlayback.canStart(snapshot)) return null
-        requestDownloadAsync(fileId, TelegramPlayback.PRIORITY_CURRENT, 0L)
-        scheduleBalance(mediaKey, fileId)
-        return TelegramPlayback.streamUrl(fileId)
+        val cursor = synchronized(playbackLock) {
+            currentFileId = chosen.fileId
+            streamCursor[chosen.fileId] ?: 0L
+        }
+        preempt(chosen.fileId)
+        remember(mediaKey, chosen.fileId)
+        requestDownloadAsync(
+            chosen.fileId,
+            TelegramPlayback.PRIORITY_CURRENT,
+            0L,
+            cursor,
+        )
+        scheduleBalance(mediaKey, chosen.fileId)
+        return TelegramPlayback.streamUrl(chosen.fileId)
     }
 
     /**
-     * Starts an offset-0 download and returns a session stream url once the
-     * readable prefix can play. The download keeps going after this returns.
+     * Starts the chosen file and returns its session stream url once TDLib
+     * has a local path. The player reads bytes as they arrive, including a
+     * later jump to the file tail. Strict mode still waits until the file is complete.
      */
     fun qualities(mediaKey: String): List<TelegramQualityOption> {
         return synchronized(playbackLock) { qualities[mediaKey].orEmpty() }
@@ -285,23 +322,43 @@ class TelegramClient private constructor(context: Context) {
         strict: Boolean,
         onProgress: (String) -> Unit,
         shouldContinue: () -> Boolean,
+        generation: Long,
         tier: QualityTier = QualityTier.HIGHEST,
     ): String {
         awaitReady()
-        if (!shouldContinue()) throw TelegramException("已取消。")
+        TelegramTapTrace.mark("ready")
+        if (!stillPlaying(generation, shouldContinue)) throw TelegramException("已取消。")
         var fileId = 0
         try {
             val opened = openMedia(mediaKey, tier)
+            TelegramTapTrace.mark("message")
             fileId = opened.fileId
-            if (!shouldContinue()) throw TelegramException("已取消。")
+            if (!stillPlaying(generation, shouldContinue)) throw TelegramException("已取消。")
+            synchronized(playbackLock) {
+                currentFileId = opened.fileId
+                streamCursor[opened.fileId] = 0L
+            }
+            preempt(opened.fileId)
             remember(mediaKey, opened.fileId)
-            val file = requestDownload(opened.fileId, TelegramPlayback.PRIORITY_CURRENT, 0L)
-            TelegramFiles.update(toSnapshot(file))
+            val file = requestDownload(opened.fileId, TelegramPlayback.PRIORITY_CURRENT, 0L, 0L)
+            TelegramTapTrace.mark("request")
+            val snapshot = toSnapshot(file)
+            TelegramFiles.update(snapshot)
+            if (snapshot.complete || snapshot.prefix > 0L) TelegramTapTrace.mark("byte")
+            if (!strict && snapshot.path.isNotBlank()) {
+                scheduleBalance(mediaKey, opened.fileId)
+                return TelegramPlayback.streamUrl(opened.fileId)
+            }
             var lastPrefix = -1L
             var movedAt = SystemClock.elapsedRealtime()
-            while (shouldContinue()) {
+            while (stillPlaying(generation, shouldContinue)) {
                 val snapshot = TelegramFiles.peek(opened.fileId)
-                if (TelegramPlayback.canStart(snapshot, allowPartial = !strict)) {
+                val ready = if (strict) {
+                    snapshot.complete || (snapshot.expected > 0L && TelegramFiles.localBytes(opened.fileId, 0L) >= snapshot.expected)
+                } else {
+                    snapshot.path.isNotBlank()
+                }
+                if (ready) {
                     scheduleBalance(mediaKey, opened.fileId)
                     return TelegramPlayback.streamUrl(opened.fileId)
                 }
@@ -316,15 +373,31 @@ class TelegramClient private constructor(context: Context) {
             }
             throw TelegramException("已取消。")
         } finally {
+            playbackOpening = false
             if (fileId != 0 && slotOf(mediaKey) != TelegramSlot.Current) {
                 releaseIfOutside(mediaKey, fileId)
             }
         }
     }
 
+    private fun stillPlaying(generation: Long, shouldContinue: () -> Boolean): Boolean {
+        return playbackGate.isCurrent(generation) && shouldContinue()
+    }
+
     /** Warms a neighbor prefix. A cancelled or unwanted key does not replace a catalog. */
     suspend fun preload(mediaKey: String, tier: QualityTier = QualityTier.HIGHEST) {
         if (slotOf(mediaKey) == null || slotOf(mediaKey) == TelegramSlot.Current) return
+        var idle = 0
+        while (!playbackHeadReady()) {
+            if (slotOf(mediaKey) == null || slotOf(mediaKey) == TelegramSlot.Current) return
+            delay(200)
+            if (playbackOpening) {
+                idle = 0
+            } else {
+                idle++
+                if (idle >= 40) return
+            }
+        }
         awaitReady()
         val slot = slotOf(mediaKey) ?: return
         if (slot == TelegramSlot.Current) return
@@ -332,6 +405,7 @@ class TelegramClient private constructor(context: Context) {
         val now = slotOf(mediaKey) ?: return
         if (now == TelegramSlot.Current) return
         remember(mediaKey, opened.fileId)
+        if (!playbackHeadReady()) return
         val file = requestDownload(
             opened.fileId,
             TelegramPlayback.priority(now, yielding),
@@ -429,6 +503,11 @@ class TelegramClient private constructor(context: Context) {
     }
 
     private suspend fun openMedia(mediaKey: String, tier: QualityTier): OpenedMedia {
+        val chosenKnown = TelegramQualities.select(qualities(mediaKey), tier)
+        if (chosenKnown != null && chosenKnown.fileId > 0) {
+            val knownSize = TelegramFiles.peek(chosenKnown.fileId).expected
+            return OpenedMedia(chosenKnown.fileId, chosenKnown.expected.coerceAtLeast(knownSize))
+        }
         val found = fetchMessage(mediaKey)
         if (found.content is TdApi.MessagePaidMedia || !found.canBeSaved) {
             throw TelegramException("这条开了内容保护或是付费内容。这里不会绕过。")
@@ -563,17 +642,60 @@ class TelegramClient private constructor(context: Context) {
         }
     }
 
-    private suspend fun requestDownload(fileId: Int, priority: Int, limit: Long): TdApi.File {
-        val result = send(TdApi.DownloadFile(fileId, priority, 0L, limit, false))
+    private suspend fun requestDownload(fileId: Int, priority: Int, limit: Long, offset: Long = 0L): TdApi.File {
+        val result = send(TdApi.DownloadFile(fileId, priority, offset.coerceAtLeast(0L), limit, false))
         if (result is TdApi.Error) throw explain(result)
         return result as? TdApi.File ?: throw TelegramException("没有拿到视频文件。")
     }
 
-    private fun requestDownloadAsync(fileId: Int, priority: Int, limit: Long) {
+    private fun requestDownloadAsync(fileId: Int, priority: Int, limit: Long, offset: Long = 0L) {
         val current = client ?: return
-        current.send(TdApi.DownloadFile(fileId, priority, 0L, limit, false), { result ->
+        current.send(TdApi.DownloadFile(fileId, priority, offset.coerceAtLeast(0L), limit, false), { result ->
             if (result is TdApi.File) TelegramFiles.update(toSnapshot(result))
         }, { _ -> })
+    }
+
+    private fun playbackHeadReady(): Boolean {
+        val key = synchronized(playbackLock) {
+            window.entries.firstOrNull { it.value == TelegramSlot.Current }?.key
+        } ?: return false
+        val fileId = synchronized(playbackLock) { tracked[key] } ?: return false
+        val snapshot = TelegramFiles.peek(fileId)
+        if (snapshot.complete) return true
+        return TelegramFiles.localBytes(fileId, 0L) >= TelegramPlayback.startPrefix(snapshot.expected)
+    }
+
+    private fun ensureStream(fileId: Int, position: Long) {
+        val active = synchronized(playbackLock) { currentFileId }
+        if (!TelegramStreamPlan.allowsSeek(active, fileId)) return
+        val snapshot = TelegramFiles.peek(fileId)
+        if (snapshot.complete) return
+        val cursor = synchronized(playbackLock) { streamCursor[fileId] ?: 0L }
+        val have = TelegramFiles.localBytes(fileId, cursor)
+        val next = TelegramStreamPlan.retarget(position, snapshot.expected, cursor, have) ?: return
+        val changed = synchronized(playbackLock) {
+            if (streamCursor[fileId] == next) {
+                false
+            } else {
+                streamCursor[fileId] = next
+                true
+            }
+        }
+        if (!changed) return
+        requestDownloadAsync(fileId, TelegramPlayback.PRIORITY_CURRENT, 0L, next)
+    }
+
+    private fun preempt(exceptFileId: Int) {
+        val videos = synchronized(playbackLock) {
+            tracked.values.filter { it != exceptFileId }.distinct()
+        }
+        videos.forEach { cancelFile(it) }
+        val thumbs = synchronized(previewLock) {
+            val ids = thumbFiles.values.toList()
+            thumbFiles.clear()
+            ids
+        }
+        thumbs.forEach { cancelFile(it) }
     }
 
     private fun scheduleBalance(mediaKey: String, fileId: Int) {
@@ -591,7 +713,9 @@ class TelegramClient private constructor(context: Context) {
                 }
                 val nextReady = neighborReady(TelegramSlot.Next)
                 val wantYield = TelegramPlayback.shouldYield(snapshot.prefix, snapshot.expected, nextReady)
-                if (wantYield != yielding) {
+                val armNeighbors = playbackHeadReady() && !neighborsArmed
+                if (armNeighbors) neighborsArmed = true
+                if (wantYield != yielding || armNeighbors) {
                     yielding = wantYield
                     applyWindowPriorities(wantYield)
                 }
@@ -612,13 +736,19 @@ class TelegramClient private constructor(context: Context) {
         val entries = synchronized(playbackLock) { window.map { it.key to it.value } }
         entries.forEach { (key, slot) ->
             val fileId = synchronized(playbackLock) { tracked[key] } ?: return@forEach
+            if (slot != TelegramSlot.Current && !playbackHeadReady()) return@forEach
             val snapshot = TelegramFiles.peek(fileId)
             val limit = if (slot == TelegramSlot.Current) {
                 TelegramPlayback.gridHoldLimit(snapshot.prefix, snapshot.expected, holding)
             } else {
                 TelegramPlayback.downloadLimit(slot, snapshot.expected)
             }
-            requestDownloadAsync(fileId, TelegramPlayback.slotPriority(slot, yielding, holding), limit)
+            val offset = if (slot == TelegramSlot.Current) {
+                synchronized(playbackLock) { streamCursor[fileId] ?: 0L }
+            } else {
+                0L
+            }
+            requestDownloadAsync(fileId, TelegramPlayback.slotPriority(slot, yielding, holding), limit, offset)
         }
     }
 
@@ -681,6 +811,8 @@ class TelegramClient private constructor(context: Context) {
 
     private suspend fun runPreview(mediaKey: String) {
         if (!previewWanted(mediaKey)) return
+        waitForPlaybackTurn()
+        if (!previewWanted(mediaKey)) return
         if (client == null || !liveReady.value) runCatching { start() }
         if (client == null || !TelegramRead.requestsAllowed(store.isReady(), liveReady.value)) return
         if (!previewWanted(mediaKey)) return
@@ -692,6 +824,8 @@ class TelegramClient private constructor(context: Context) {
             previewReads.release()
         } ?: return
         if (message.content is TdApi.MessagePaidMedia || !message.canBeSaved) return
+        val options = qualitiesOf(message)
+        if (options.isNotEmpty()) synchronized(playbackLock) { qualities[mediaKey] = options }
         stashMini(message)?.let { deliverPreview(mediaKey, it) }
         if (TelegramThumbs.stage(thumbDir(), mediaKey) == ThumbStage.STILL) {
             cachedPreview(mediaKey)?.let { deliverPreview(mediaKey, it) }
@@ -720,7 +854,31 @@ class TelegramClient private constructor(context: Context) {
             val visible = !gridOn || mediaKey in gridVisible || mediaKey in pinnedPreviews
             visible to gridHolding
         }
-        return TelegramMediaGrid.thumbPriority(onScreen, held)
+        return TelegramMediaGrid.thumbPriority(onScreen, held, playbackHungry())
+    }
+
+    private fun playbackHungry(): Boolean {
+        val (fileId, cursor, opening) = synchronized(playbackLock) {
+            Triple(currentFileId, streamCursor[currentFileId] ?: 0L, playbackOpening)
+        }
+        val readable = if (fileId > 0) TelegramFiles.localBytes(fileId, cursor) else 0L
+        val complete = fileId > 0 && TelegramFiles.peek(fileId).complete
+        return TelegramSideLoad.shouldWait(fileId, complete, readable, opening)
+    }
+
+    private suspend fun waitForPlaybackTurn() {
+        val deadline = SystemClock.elapsedRealtime() + TelegramSideLoad.WAIT_MS
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (!playbackHungry()) return
+            val (fileId, cursor, opening) = synchronized(playbackLock) {
+                Triple(currentFileId, streamCursor[currentFileId] ?: 0L, playbackOpening)
+            }
+            if (fileId > 0 && !opening) {
+                withContext(Dispatchers.IO) { TelegramFiles.awaitLocal(fileId, cursor, 200) }
+            } else {
+                delay(40)
+            }
+        }
     }
 
     private fun deliverPreview(mediaKey: String, path: String) {
@@ -847,9 +1005,7 @@ class TelegramClient private constructor(context: Context) {
 
     private fun cancelFile(fileId: Int) {
         val current = client ?: return
-        current.send(TdApi.CancelDownloadFile(fileId, false), { _ ->
-            current.send(TdApi.DeleteFile(fileId), { _ -> }, { _ -> })
-        }, { _ -> })
+        current.send(TdApi.CancelDownloadFile(fileId, false), { _ -> }, { _ -> })
     }
 
     private fun toSnapshot(file: TdApi.File): TelegramFileSnapshot {
@@ -906,7 +1062,12 @@ class TelegramClient private constructor(context: Context) {
             if (update is TdApi.UpdateAuthorizationState) onAuthorization(update.authorizationState)
             if (update is TdApi.UpdateFile) {
                 val file = update.file ?: continue
-                TelegramFiles.update(toSnapshot(file))
+                val snapshot = toSnapshot(file)
+                TelegramFiles.update(snapshot)
+                val playing = synchronized(playbackLock) { currentFileId }
+                if (file.id == playing && (snapshot.complete || snapshot.prefix > 0L || TelegramFiles.localBytes(playing, 0L) > 0L)) {
+                    TelegramTapTrace.mark("byte")
+                }
             }
         }
     }
@@ -958,7 +1119,7 @@ class TelegramClient private constructor(context: Context) {
             "zh-CN",
             Build.MODEL.orEmpty().ifBlank { "Android" },
             Build.VERSION.RELEASE.orEmpty().ifBlank { "Android" },
-            "1.7.6",
+            "1.7.10",
         )
     }
 

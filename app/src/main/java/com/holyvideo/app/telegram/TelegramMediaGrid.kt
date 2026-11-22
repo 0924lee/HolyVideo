@@ -36,11 +36,17 @@ object TelegramMediaGrid {
         return Window(visible, nearby)
     }
 
-    /** Below the playing file. Raised only after that file already has a comfortable prefix. */
-    fun thumbPriority(onScreen: Boolean, playbackHeld: Boolean): Int = when {
-        onScreen && playbackHeld -> 31
-        onScreen -> 10
-        playbackHeld -> 14
-        else -> 4
+    /**
+     * Below the playing file. While that file still has no readable byte,
+     * visible thumbnails stay at the bottom so they do not take the next chunk.
+     */
+    fun thumbPriority(onScreen: Boolean, playbackHeld: Boolean, playbackHungry: Boolean = false): Int {
+        if (playbackHungry) return if (onScreen) 4 else 1
+        return when {
+            onScreen && playbackHeld -> 31
+            onScreen -> 10
+            playbackHeld -> 14
+            else -> 4
+        }
     }
 }
