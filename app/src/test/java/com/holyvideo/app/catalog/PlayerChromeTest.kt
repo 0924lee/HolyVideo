@@ -36,6 +36,85 @@ class PlayerChromeTest {
     }
 
     @Test
+    fun sideRailRestsOnTheTimeRowWithoutCoveringTheSeekBar() {
+        val seekTop = PlayerChrome.sideRailBottomMarginPx(
+            bottomInsetPx = 48,
+            seekBarPx = 144,
+            seekPaddingBottomPx = 12,
+            timeRowPx = 40,
+            lastButtonPx = 160,
+        )
+        assertEquals(48 + 12 + 144, seekTop)
+
+        val tallLabel = PlayerChrome.sideRailBottomMarginPx(
+            bottomInsetPx = 48,
+            seekBarPx = 144,
+            seekPaddingBottomPx = 12,
+            timeRowPx = 200,
+            lastButtonPx = 160,
+        )
+        assertEquals(48 + 12 + 144 + 100 - 80, tallLabel)
+        assertTrue(tallLabel > seekTop)
+
+        val unmeasured = PlayerChrome.sideRailBottomMarginPx(
+            bottomInsetPx = 48,
+            seekBarPx = 144,
+            seekPaddingBottomPx = 12,
+            timeRowPx = 0,
+            lastButtonPx = 160,
+        )
+        assertEquals(seekTop, unmeasured)
+        assertEquals(
+            156,
+            PlayerChrome.sideRailBottomMarginPx(
+                bottomInsetPx = -4,
+                seekBarPx = 144,
+                seekPaddingBottomPx = 12,
+                timeRowPx = -8,
+                lastButtonPx = -1,
+            ),
+        )
+    }
+
+    @Test
+    fun sideRailScrollsInsideTheBandAboveTheSeekBar() {
+        val short = PlayerChrome.sideRailFrame(
+            parentPx = 500,
+            topInsetPx = 20,
+            topBarPx = 100,
+            bottomMarginPx = 220,
+            contentPx = 800,
+        )
+        assertTrue(short.scrolls)
+        assertEquals(120, short.topMarginPx)
+        assertEquals(220, short.bottomMarginPx)
+        assertEquals(160, short.heightPx)
+
+        val tall = PlayerChrome.sideRailFrame(
+            parentPx = 2000,
+            topInsetPx = 20,
+            topBarPx = 100,
+            bottomMarginPx = 220,
+            contentPx = 800,
+        )
+        assertFalse(tall.scrolls)
+        assertEquals(0, tall.topMarginPx)
+        assertEquals(220, tall.bottomMarginPx)
+
+        val cramped = PlayerChrome.sideRailFrame(
+            parentPx = 200,
+            topInsetPx = 40,
+            topBarPx = 80,
+            bottomMarginPx = 220,
+            contentPx = 800,
+        )
+        assertFalse(cramped.scrolls)
+        assertEquals(220, cramped.bottomMarginPx)
+        assertEquals(5 * 56 + 4 * 10, PlayerChrome.sideContentHeightDp(PlayerChrome.RAIL_BUTTON_COUNT, landscape = false))
+        assertEquals(5 * 56 + 4 * 4, PlayerChrome.sideContentHeightDp(PlayerChrome.RAIL_BUTTON_COUNT, landscape = true))
+    }
+
+    @Test
     fun sideRailScrollsInsteadOfLeavingTheScreen() {
         val content = PlayerChrome.sideContentHeightDp(buttonCount = 5, landscape = true)
         assertEquals(296, content)

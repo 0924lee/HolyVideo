@@ -268,10 +268,6 @@ class FeedActivity : AppCompatActivity() {
             touchChrome()
             showAccounts()
         }
-        binding.importButton.setOnClickListener {
-            touchChrome()
-            launchImport()
-        }
         binding.libraryButton.setOnClickListener {
             touchChrome()
             startActivity(Intent(this, LibraryActivity::class.java))
@@ -982,7 +978,6 @@ class FeedActivity : AppCompatActivity() {
         binding.catalogButton.visibility = show
         binding.accountButton.visibility = show
         binding.counter.visibility = show
-        binding.importButton.visibility = show
         binding.libraryButton.visibility = show
         binding.chromeLabel.text = if (visible) "隐藏" else "显示"
         binding.chromeToggle.contentDescription = if (visible) "隐藏界面" else "显示界面"
