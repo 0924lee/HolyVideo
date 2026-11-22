@@ -2,12 +2,15 @@ package com.holyvideo.app.ui
 
 import android.app.Dialog
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
+import com.holyvideo.app.telegram.TelegramMediaGrid
 import com.holyvideo.app.telegram.TelegramPlayback
 import java.io.File
 import com.google.android.material.bottomsheet.BottomSheetBehavior
@@ -15,6 +18,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.holyvideo.app.R
 import com.holyvideo.app.data.ClipEntity
 import com.holyvideo.app.databinding.DialogPlaylistBinding
+import com.holyvideo.app.databinding.ItemMediaCellBinding
 import com.holyvideo.app.databinding.ItemPlaylistBinding
 
 object PlaylistSheet {
@@ -25,6 +29,7 @@ object PlaylistSheet {
         onJump: (Int) -> Unit,
         onDismiss: () -> Unit = {},
         requestPreview: (String, (String) -> Unit) -> Unit = { _, _ -> },
+        onPreviewFocus: (List<String>, List<String>) -> Unit = { _, _ -> },
     ): Dialog? {
         if (clips.isEmpty()) return null
         val entries = PlaylistNavigation.entries(clips, currentIndex)
@@ -32,12 +37,55 @@ object PlaylistSheet {
         val binding = DialogPlaylistBinding.inflate(activity.layoutInflater)
         binding.title.text = "当前列表"
         binding.subtitle.text = "共 ${entries.size} 条 · 点一条就从那里播放"
-        binding.list.layoutManager = LinearLayoutManager(activity)
+        val grid = TelegramMediaGrid.usesGrid(entries.map { it.mediaType })
         binding.list.setHasFixedSize(true)
-        binding.list.setItemViewCacheSize(8)
-        binding.list.adapter = Rows(entries, requestPreview) { index ->
-            dialog.dismiss()
-            onJump(index)
+        binding.list.itemAnimator = null
+        if (grid) {
+            val span = TelegramMediaGrid.SPAN
+            val layout = GridLayoutManager(activity, span)
+            layout.initialPrefetchItemCount = span * 2
+            binding.list.layoutManager = layout
+            binding.list.setItemViewCacheSize(span * (TelegramMediaGrid.EXTRA_ROWS + 2))
+            binding.list.setRecycledViewPool(RecyclerView.RecycledViewPool().apply {
+                setMaxRecycledViews(0, span * 8)
+            })
+            binding.list.adapter = Cells(entries, requestPreview) { index ->
+                dialog.dismiss()
+                onJump(index)
+            }
+            val current = entries.indexOfFirst { it.current }.coerceAtLeast(0)
+            val seeded = TelegramMediaGrid.focus(
+                entries.size,
+                (current - span).coerceAtLeast(0),
+                (current + span * 2).coerceAtMost(entries.lastIndex),
+            )
+            onPreviewFocus(keysOf(entries, seeded.visible), keysOf(entries, seeded.nearby))
+            binding.list.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                private var bandFirst = -1
+                private var bandLast = -1
+
+                override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) = publish()
+
+                override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) = publish()
+
+                private fun publish() {
+                    val first = layout.findFirstVisibleItemPosition()
+                    val last = layout.findLastVisibleItemPosition()
+                    if (first == RecyclerView.NO_POSITION || last == RecyclerView.NO_POSITION) return
+                    if (first == bandFirst && last == bandLast) return
+                    bandFirst = first
+                    bandLast = last
+                    val focus = TelegramMediaGrid.focus(entries.size, first, last)
+                    onPreviewFocus(keysOf(entries, focus.visible), keysOf(entries, focus.nearby))
+                }
+            })
+        } else {
+            binding.list.layoutManager = LinearLayoutManager(activity)
+            binding.list.setItemViewCacheSize(8)
+            binding.list.adapter = Rows(entries, requestPreview) { index ->
+                dialog.dismiss()
+                onJump(index)
+            }
         }
         dialog.setContentView(binding.root)
         dialog.setOnDismissListener { onDismiss() }
@@ -51,11 +99,92 @@ object PlaylistSheet {
             behavior.state = BottomSheetBehavior.STATE_EXPANDED
             val current = entries.indexOfFirst { it.current }.coerceAtLeast(0)
             binding.list.post {
-                (binding.list.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(current, 48)
+                (binding.list.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(current, if (grid) 0 else 48)
             }
         }
         dialog.show()
         return dialog
+    }
+
+    private fun keysOf(entries: List<PlaylistEntry>, indexes: List<Int>): List<String> {
+        return indexes.mapNotNull { index -> entries.getOrNull(index)?.mediaKey?.takeIf { it.isNotBlank() } }
+    }
+
+    private class Cells(
+        private val entries: List<PlaylistEntry>,
+        private val requestPreview: (String, (String) -> Unit) -> Unit,
+        private val onPick: (Int) -> Unit,
+    ) : RecyclerView.Adapter<Cells.Holder>() {
+        init {
+            setHasStableIds(true)
+        }
+
+        override fun getItemCount(): Int = entries.size
+
+        override fun getItemId(position: Int): Long = entries[position].index.toLong()
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
+            val binding = ItemMediaCellBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+            return Holder(binding)
+        }
+
+        override fun onBindViewHolder(holder: Holder, position: Int) = holder.bind(entries[position])
+
+        override fun onViewRecycled(holder: Holder) {
+            holder.clear()
+        }
+
+        private inner class Holder(private val binding: ItemMediaCellBinding) : RecyclerView.ViewHolder(binding.root) {
+            fun bind(entry: PlaylistEntry) {
+                binding.root.tag = entry.mediaKey
+                val clock = entry.durationLabel
+                binding.duration.text = clock
+                binding.duration.visibility = if (clock.isBlank()) View.GONE else View.VISIBLE
+                binding.currentStroke.visibility = if (entry.current) View.VISIBLE else View.GONE
+                val playing = if (entry.current) "，正在播放" else ""
+                val length = if (clock.isBlank()) "" else "，$clock"
+                binding.root.contentDescription = "第 ${entry.index + 1} 条$length$playing"
+                binding.thumb.setImageResource(R.drawable.bg_thumb)
+                val catalog = TelegramPlayback.previewSource(entry.thumbnailUrl, null)
+                if (!catalog.isNullOrBlank()) {
+                    loadThumb(catalog, entry.mediaKey)
+                } else if (entry.mediaKey.isNotBlank()) {
+                    requestPreview(entry.mediaKey) { path ->
+                        if (binding.root.tag == entry.mediaKey) loadThumb(path, entry.mediaKey)
+                    }
+                }
+                binding.root.setOnClickListener { onPick(entry.index) }
+            }
+
+            fun clear() {
+                binding.root.tag = null
+                binding.thumb.setImageDrawable(null)
+            }
+
+            private fun loadThumb(url: String, mediaKey: String) {
+                val file = when {
+                    url.startsWith("/") -> File(url)
+                    url.startsWith("file://") -> File(url.removePrefix("file://"))
+                    else -> null
+                }
+                if (file == null) {
+                    binding.thumb.load(url) {
+                        crossfade(false)
+                        size(360)
+                        placeholder(R.drawable.bg_thumb)
+                        error(R.drawable.bg_thumb)
+                    }
+                    return
+                }
+                binding.thumb.load(file) {
+                    crossfade(false)
+                    size(360)
+                    memoryCacheKey(mediaKey + ":" + file.length() + ":" + file.lastModified())
+                    placeholder(R.drawable.bg_thumb)
+                    error(R.drawable.bg_thumb)
+                }
+            }
+        }
     }
 
     private class Rows(

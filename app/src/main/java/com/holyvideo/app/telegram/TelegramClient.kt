@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -45,8 +46,16 @@ class TelegramClient private constructor(context: Context) {
     private val tracked = HashMap<String, Int>()
     private val qualities = HashMap<String, List<TelegramQualityOption>>()
     private val openedChats = HashSet<Long>()
+    private val previewLock = Any()
     private val previewWaiters = HashMap<String, MutableList<(String) -> Unit>>()
-    private val previewSlots = Semaphore(3)
+    private val previewJobs = HashMap<String, Job>()
+    private val thumbFiles = HashMap<String, Int>()
+    private val previewReads = Semaphore(4)
+    private val previewDownloads = Semaphore(2)
+    private var gridVisible = emptySet<String>()
+    private var gridNearby = emptySet<String>()
+    private var pinnedPreviews = emptySet<String>()
+    private var gridHolding = false
     private var balanceJob: Job? = null
     private var yielding = false
 
@@ -117,7 +126,16 @@ class TelegramClient private constructor(context: Context) {
             qualities.clear()
             openedChats.clear()
         }
-        synchronized(previewWaiters) { previewWaiters.clear() }
+        synchronized(previewLock) {
+            previewWaiters.clear()
+            previewJobs.values.forEach { it.cancel() }
+            previewJobs.clear()
+            thumbFiles.clear()
+            gridVisible = emptySet()
+            gridNearby = emptySet()
+            pinnedPreviews = emptySet()
+            gridHolding = false
+        }
         TelegramFiles.clear()
         deleteFiles()
         store.clearSession()
@@ -590,86 +608,212 @@ class TelegramClient private constructor(context: Context) {
     }
 
     private fun applyWindowPriorities(yielding: Boolean) {
+        val holding = synchronized(previewLock) { gridHolding }
         val entries = synchronized(playbackLock) { window.map { it.key to it.value } }
         entries.forEach { (key, slot) ->
             val fileId = synchronized(playbackLock) { tracked[key] } ?: return@forEach
-            val expected = TelegramFiles.peek(fileId).expected
-            requestDownloadAsync(
-                fileId,
-                TelegramPlayback.priority(slot, yielding),
-                TelegramPlayback.downloadLimit(slot, expected),
-            )
+            val snapshot = TelegramFiles.peek(fileId)
+            val limit = if (slot == TelegramSlot.Current) {
+                TelegramPlayback.gridHoldLimit(snapshot.prefix, snapshot.expected, holding)
+            } else {
+                TelegramPlayback.downloadLimit(slot, snapshot.expected)
+            }
+            requestDownloadAsync(fileId, TelegramPlayback.slotPriority(slot, yielding, holding), limit)
         }
     }
 
     fun cachedPreview(mediaKey: String): String? = TelegramThumbs.existing(thumbDir(), mediaKey)
 
+    /** Playback covers stay pinned so the grid window does not cancel them. */
+    fun pinPreviews(keys: Collection<String>) {
+        synchronized(previewLock) {
+            pinnedPreviews = keys.filter { it.isNotBlank() }.toSet()
+        }
+    }
+
+    /**
+     * Visible cells first, then the nearer rows. Cells that leave the window
+     * stop their thumbnail download. An empty window restores video priorities.
+     */
+    fun focusPreviews(visible: List<String>, nearby: List<String>) {
+        val visibleKeys = visible.filter { it.isNotBlank() }.distinct()
+        val nearbyKeys = nearby.filter { it.isNotBlank() && it !in visibleKeys }.distinct()
+        synchronized(previewLock) {
+            gridVisible = visibleKeys.toSet()
+            gridNearby = nearbyKeys.toSet()
+            gridHolding = gridVisible.isNotEmpty() || gridNearby.isNotEmpty()
+        }
+        cancelUnfocusedThumbs()
+        applyWindowPriorities(yielding)
+        (visibleKeys + nearbyKeys).forEach { key -> requestPreview(key) { } }
+    }
+
     fun requestPreview(mediaKey: String, onReady: (String) -> Unit) {
         if (mediaKey.isBlank()) return
-        cachedPreview(mediaKey)?.let {
-            onReady(it)
+        val cached = cachedPreview(mediaKey)
+        val stage = TelegramThumbs.stage(thumbDir(), mediaKey)
+        if (stage == ThumbStage.STILL && cached != null) {
+            onReady(cached)
             return
         }
-        val start = synchronized(previewWaiters) {
-            val waiters = previewWaiters.getOrPut(mediaKey) { mutableListOf() }
-            waiters += onReady
-            waiters.size == 1
-        }
-        if (!start) return
-        scope.launch {
-            val path = runCatching { loadPreview(mediaKey) }.getOrNull()
-            val waiters = synchronized(previewWaiters) { previewWaiters.remove(mediaKey).orEmpty() }
-            if (path != null) waiters.forEach { waiter -> waiter(path) }
+        if (stage == ThumbStage.MINI && cached != null) onReady(cached)
+        synchronized(previewLock) {
+            previewWaiters.getOrPut(mediaKey) { mutableListOf() }.add(onReady)
+            if (previewJobs[mediaKey]?.isActive == true) return
+            val holder = arrayOfNulls<Job>(1)
+            val job = scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    runCatching { runPreview(mediaKey) }
+                } finally {
+                    synchronized(previewLock) {
+                        if (previewJobs[mediaKey] === holder[0]) {
+                            previewJobs.remove(mediaKey)
+                            previewWaiters.remove(mediaKey)
+                        }
+                    }
+                }
+            }
+            holder[0] = job
+            previewJobs[mediaKey] = job
+            job.start()
         }
     }
 
-    private suspend fun loadPreview(mediaKey: String): String? {
-        cachedPreview(mediaKey)?.let { return it }
-        previewSlots.acquire()
-        try {
-            cachedPreview(mediaKey)?.let { return it }
-            val (chatId, messageId) = TelegramRef.parseMediaKey(mediaKey) ?: return null
-            if (phaseFlow.value != TelegramPhase.Ready || client == null) return null
-            val message = send(TdApi.GetMessage(chatId, messageId))
-            val found = message as? TdApi.Message ?: return null
-            if (found.content is TdApi.MessagePaidMedia || !found.canBeSaved) return null
-            stashMini(found)
-            val still = stillThumbnail(found) ?: return cachedPreview(mediaKey)
-            val downloaded = requestDownload(still.id, 8, 0L)
-            TelegramFiles.update(toSnapshot(downloaded))
-            var waits = 0
-            while (!TelegramFiles.peek(still.id).complete && waits < 20) {
-                withContext(Dispatchers.IO) { TelegramFiles.awaitChange(still.id, 300) }
-                waits++
-            }
-            val path = TelegramFiles.peek(still.id).path
-            if (path.isBlank()) return cachedPreview(mediaKey)
-            val ext = when (stillFormat(found)) {
-                "png" -> "png"
-                "webp" -> "webp"
-                else -> "jpg"
-            }
-            val dest = TelegramThumbs.destination(thumbDir(), mediaKey, ext)
-            runCatching {
-                File(path).inputStream().use { input -> dest.outputStream().use { input.copyTo(it) } }
-            }
-            return TelegramThumbs.existing(thumbDir(), mediaKey)
+    private suspend fun runPreview(mediaKey: String) {
+        if (!previewWanted(mediaKey)) return
+        if (client == null || !liveReady.value) runCatching { start() }
+        if (client == null || !TelegramRead.requestsAllowed(store.isReady(), liveReady.value)) return
+        if (!previewWanted(mediaKey)) return
+        val (chatId, messageId) = TelegramRef.parseMediaKey(mediaKey) ?: return
+        previewReads.acquire()
+        val message = try {
+            if (previewWanted(mediaKey)) readMessageQuiet(chatId, messageId) else null
         } finally {
-            previewSlots.release()
+            previewReads.release()
+        } ?: return
+        if (message.content is TdApi.MessagePaidMedia || !message.canBeSaved) return
+        stashMini(message)?.let { deliverPreview(mediaKey, it) }
+        if (TelegramThumbs.stage(thumbDir(), mediaKey) == ThumbStage.STILL) {
+            cachedPreview(mediaKey)?.let { deliverPreview(mediaKey, it) }
+            return
+        }
+        if (!previewWanted(mediaKey)) return
+        previewDownloads.acquire()
+        try {
+            if (!previewWanted(mediaKey)) return
+            downloadStill(message, mediaKey)?.let { deliverPreview(mediaKey, it) }
+        } finally {
+            previewDownloads.release()
         }
     }
 
-    private fun stashMini(message: TdApi.Message) {
+    private fun previewWanted(mediaKey: String): Boolean = synchronized(previewLock) {
+        if (mediaKey in pinnedPreviews) return true
+        val gridOn = gridVisible.isNotEmpty() || gridNearby.isNotEmpty()
+        if (!gridOn) return true
+        mediaKey in gridVisible || mediaKey in gridNearby
+    }
+
+    private fun thumbPriority(mediaKey: String): Int {
+        val (onScreen, held) = synchronized(previewLock) {
+            val gridOn = gridVisible.isNotEmpty() || gridNearby.isNotEmpty()
+            val visible = !gridOn || mediaKey in gridVisible || mediaKey in pinnedPreviews
+            visible to gridHolding
+        }
+        return TelegramMediaGrid.thumbPriority(onScreen, held)
+    }
+
+    private fun deliverPreview(mediaKey: String, path: String) {
+        if (path.isBlank()) return
+        val waiters = synchronized(previewLock) { previewWaiters[mediaKey]?.toList().orEmpty() }
+        waiters.forEach { waiter -> waiter(path) }
+    }
+
+    private suspend fun readMessageQuiet(chatId: Long, messageId: Long): TdApi.Message? = runCatching {
+        if (client == null) return null
+        ensureChat(chatId)
+        var message = send(TdApi.GetMessage(chatId, messageId))
+        if (message is TdApi.Error && TelegramRead.sessionNotReady(message.code, message.message.orEmpty())) {
+            runCatching { start() }
+            if (client == null) return null
+            message = send(TdApi.GetMessage(chatId, messageId))
+        }
+        if (message is TdApi.Error && TelegramRead.missingMessage(message.code, message.message.orEmpty())) {
+            reopenChat(chatId)
+            message = send(TdApi.GetMessage(chatId, messageId))
+        }
+        message as? TdApi.Message
+    }.getOrNull()
+
+    private suspend fun downloadStill(message: TdApi.Message, mediaKey: String): String? {
+        val still = stillThumbnail(message) ?: return cachedPreview(mediaKey)
+        synchronized(previewLock) { thumbFiles[mediaKey] = still.id }
+        if (!previewWanted(mediaKey)) {
+            cancelThumb(still.id)
+            return cachedPreview(mediaKey)
+        }
+        val downloaded = runCatching { requestDownload(still.id, thumbPriority(mediaKey), 0L) }.getOrNull()
+            ?: return cachedPreview(mediaKey)
+        TelegramFiles.update(toSnapshot(downloaded))
+        var waits = 0
+        while (!TelegramFiles.peek(still.id).complete && waits < 20) {
+            if (!previewWanted(mediaKey)) {
+                cancelThumb(still.id)
+                return cachedPreview(mediaKey)
+            }
+            withContext(Dispatchers.IO) { TelegramFiles.awaitChange(still.id, 300) }
+            waits++
+        }
+        val snapshot = TelegramFiles.peek(still.id)
+        if (!snapshot.complete || snapshot.path.isBlank()) return cachedPreview(mediaKey)
+        val ext = when (stillFormat(message)) {
+            "png" -> "png"
+            "webp" -> "webp"
+            else -> "jpg"
+        }
+        val dest = TelegramThumbs.destination(thumbDir(), mediaKey, ext)
+        val copied = runCatching {
+            withContext(Dispatchers.IO) {
+                File(snapshot.path).inputStream().use { input -> dest.outputStream().use { input.copyTo(it) } }
+            }
+            TelegramThumbs.noteStill(thumbDir(), mediaKey)
+            true
+        }.getOrDefault(false)
+        synchronized(previewLock) {
+            if (thumbFiles[mediaKey] == still.id) thumbFiles.remove(mediaKey)
+        }
+        return if (copied) dest.absolutePath else cachedPreview(mediaKey)
+    }
+
+    private fun cancelUnfocusedThumbs() {
+        val drop = synchronized(previewLock) {
+            val keep = gridVisible + gridNearby + pinnedPreviews
+            thumbFiles.filterKeys { it !in keep }.map { (key, fileId) ->
+                thumbFiles.remove(key)
+                fileId
+            }
+        }
+        drop.forEach { cancelThumb(it) }
+    }
+
+    private fun cancelThumb(fileId: Int) {
+        val current = client ?: return
+        current.send(TdApi.CancelDownloadFile(fileId, false), { _ -> }, { _ -> })
+    }
+
+    private fun stashMini(message: TdApi.Message): String? {
         val data = when (val content = message.content) {
             is TdApi.MessageVideo -> content.video?.minithumbnail?.data
             is TdApi.MessageDocument -> content.document?.minithumbnail?.data
             else -> null
-        } ?: return
-        if (!TelegramThumbs.isJpeg(data)) return
+        } ?: return null
+        if (!TelegramThumbs.isJpeg(data)) return null
         val key = TelegramRef.mediaKey(message.chatId, message.id)
         val dest = TelegramThumbs.destination(thumbDir(), key, "jpg")
-        if (dest.isFile && dest.length() >= data.size.toLong()) return
+        if (TelegramThumbs.stage(thumbDir(), key) == ThumbStage.STILL) return cachedPreview(key)
+        if (dest.isFile && dest.length() >= data.size.toLong()) return dest.absolutePath
         runCatching { dest.writeBytes(data) }
+        return dest.takeIf { it.isFile && it.length() > 32L }?.absolutePath
     }
 
     private fun stillThumbnail(message: TdApi.Message): TdApi.File? {
@@ -814,7 +958,7 @@ class TelegramClient private constructor(context: Context) {
             "zh-CN",
             Build.MODEL.orEmpty().ifBlank { "Android" },
             Build.VERSION.RELEASE.orEmpty().ifBlank { "Android" },
-            "1.7.5",
+            "1.7.6",
         )
     }
 

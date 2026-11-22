@@ -322,6 +322,7 @@ class FeedActivity : AppCompatActivity() {
         if (signature == warmKey) return
         warmKey = signature
         client.setPlaybackWindow(clip.mediaKey, next, previous, ahead)
+        client.pinPreviews(listOfNotNull(clip.mediaKey, next, previous))
         listOfNotNull(clip.mediaKey, next, previous).forEach { key -> client.requestPreview(key) { } }
         telegramPreload?.cancel()
         if (next == null && previous == null && ahead == null) return
@@ -390,11 +391,23 @@ class FeedActivity : AppCompatActivity() {
         val clips = model.ui.value.clips
         if (clips.isEmpty()) return
         beginMenu()
-        openDialog = PlaylistSheet.show(this, clips, binding.pager.currentItem, ::jumpTo, ::endMenu) { key, onReady ->
-            TelegramClient.get(this).requestPreview(key) { path ->
-                if (!isFinishing) runOnUiThread { onReady(path) }
-            }
-        }
+        val client = TelegramClient.get(this)
+        openDialog = PlaylistSheet.show(
+            activity = this,
+            clips = clips,
+            currentIndex = binding.pager.currentItem,
+            onJump = ::jumpTo,
+            onDismiss = {
+                client.focusPreviews(emptyList(), emptyList())
+                endMenu()
+            },
+            requestPreview = { key, onReady ->
+                client.requestPreview(key) { path ->
+                    if (!isFinishing) runOnUiThread { onReady(path) }
+                }
+            },
+            onPreviewFocus = { visible, nearby -> client.focusPreviews(visible, nearby) },
+        )
     }
 
     private fun showSettings() {

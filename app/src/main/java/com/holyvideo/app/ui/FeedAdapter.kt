@@ -106,6 +106,7 @@ class FeedAdapter(
         private var wantsPause = false
         private var telegramFullTried = false
         private var sawFrame = false
+        private var keepCover = false
         private var pausingForHold = false
         private var pendingSeekMs = -1L
         private var pendingSeekAt = 0L
@@ -229,6 +230,7 @@ class FeedAdapter(
             wantsPause = false
             telegramFullTried = false
             sawFrame = false
+            keepCover = false
             pendingSeekMs = -1L
             lastPositionMs = 0L
             reportedW = 0
@@ -254,7 +256,10 @@ class FeedAdapter(
             if (item.mediaType == "telegram" && item.previewImageUrl.isBlank() && item.mediaKey.isNotBlank()) {
                 previewOf?.invoke(item.mediaKey)?.let { showCover(it) }
                 requestPreview?.invoke(item.mediaKey) { path ->
-                    if (clip?.itemKey == item.itemKey && binding.cover.visibility == View.VISIBLE) showCover(path)
+                    if (clip?.itemKey != item.itemKey) return@invoke
+                    keepCover = true
+                    showCover(path)
+                    if (binding.statusTitle.text == "正在缓冲") hideStatus()
                 }
             }
             hideStatus()
@@ -550,6 +555,7 @@ class FeedAdapter(
             val stream = TelegramPlayback.isStreamUrl(url)
             if (!stream) hideStatus()
             val cover = item.previewImageUrl.ifBlank { previewOf?.invoke(item.mediaKey).orEmpty() }
+            keepCover = stream && cover.isNotBlank()
             showCover(cover)
             binding.buffering.visibility = View.VISIBLE
             binding.seek.isEnabled = true
@@ -573,7 +579,7 @@ class FeedAdapter(
                     GSYVideoView.CURRENT_STATE_PLAYING_BUFFERING_START,
                     -> {
                         binding.buffering.visibility = View.VISIBLE
-                        if (stream && !sawFrame) {
+                        if (stream && !sawFrame && !keepCover) {
                             showStatus("正在缓冲", "开头到了就播放", retry = false, rematch = false)
                         }
                     }
@@ -831,12 +837,27 @@ class FeedAdapter(
 
         fun showBufferNote(message: String) {
             binding.buffering.visibility = View.VISIBLE
+            val item = clip
+            val cover = item?.previewImageUrl.orEmpty().ifBlank {
+                previewOf?.invoke(item?.mediaKey.orEmpty()).orEmpty()
+            }
+            if (item?.mediaType == "telegram" && cover.isNotBlank()) {
+                keepCover = true
+                showCover(cover)
+                hideStatus()
+                return
+            }
+            keepCover = false
             showStatus("正在缓冲", message, retry = false, rematch = false)
         }
 
         fun showReadFailure(message: String) {
+            keepCover = false
             binding.buffering.visibility = View.GONE
-            showCover(clip?.previewImageUrl)
+            val cached = clip?.previewImageUrl.orEmpty().ifBlank {
+                previewOf?.invoke(clip?.mediaKey.orEmpty()).orEmpty()
+            }
+            showCover(cached.ifBlank { clip?.previewImageUrl })
             showStatus("没能播出来", message, retry = true, rematch = false)
         }
 
@@ -870,12 +891,19 @@ class FeedAdapter(
             binding.statusCard.visibility = View.GONE
         }
 
+        private fun loadCoverFile(file: java.io.File) {
+            binding.cover.load(file) {
+                crossfade(false)
+                memoryCacheKey(file.absolutePath + ":" + file.length() + ":" + file.lastModified())
+            }
+        }
+
         private fun showCover(url: String?) {
             binding.cover.visibility = View.VISIBLE
             when {
                 url.isNullOrBlank() -> binding.cover.setImageDrawable(null)
-                url.startsWith("/") -> binding.cover.load(java.io.File(url)) { crossfade(true) }
-                url.startsWith("file://") -> binding.cover.load(java.io.File(url.removePrefix("file://"))) { crossfade(true) }
+                url.startsWith("/") -> loadCoverFile(java.io.File(url))
+                url.startsWith("file://") -> loadCoverFile(java.io.File(url.removePrefix("file://")))
                 else -> binding.cover.load(url) { crossfade(true) }
             }
         }

@@ -244,6 +244,27 @@ object TelegramPlayback {
         TelegramSlot.Ahead -> if (yielding) 28 else 26
     }
 
+    const val GRID_SIDE_PRIORITY = 8
+
+    /** Neighbors step aside while the media grid is open, so visible thumbnails can download. */
+    fun slotPriority(slot: TelegramSlot, yielding: Boolean = false, gridOpen: Boolean = false): Int {
+        if (gridOpen && slot != TelegramSlot.Current) return GRID_SIDE_PRIORITY
+        return priority(slot, yielding)
+    }
+
+    /**
+     * 0 lets TDLib keep downloading. Once the playing file is comfortable, the
+     * grid caps it a little past the bytes already on disk so thumbnails can run.
+     */
+    fun gridHoldLimit(prefix: Long, expected: Long, holding: Boolean): Long {
+        if (!holding) return 0L
+        if (expected > 0L && prefix >= expected) return 0L
+        if (prefix < PLAY_AHEAD) return 0L
+        val cap = prefix + 2L * 1024L * 1024L
+        if (expected in 1..cap) return 0L
+        return cap
+    }
+
     fun shouldYield(prefix: Long, expected: Long, nextReady: Boolean): Boolean {
         if (nextReady) return false
         if (expected in 1..prefix) return false
