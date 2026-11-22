@@ -13,8 +13,8 @@ class LauncherIconTest {
     @Test
     fun adaptiveIconSeparatesIvoryBackgroundFromTheEmblem() {
         val gradle = repoFile("app/build.gradle.kts")
-        assertTrue(gradle.contains("versionName = \"1.7.24\""))
-        assertTrue(gradle.contains("versionCode = 48"))
+        assertTrue(gradle.contains("versionName = \"1.7.25\""))
+        assertTrue(gradle.contains("versionCode = 49"))
         assertTrue(gradle.contains("applicationId = \"com.holyvideo.app\""))
         assertTrue(gradle.contains("minSdk = 26"))
 
@@ -78,6 +78,7 @@ class LauncherIconTest {
         assertEquals(0, monochrome.alpha(size / 2, size / 2))
 
         var coral = 0
+        var exactCoral = 0
         var letter = 0
         var maxRadius = 0.0
         val mid = (size - 1) / 2.0
@@ -91,20 +92,117 @@ class LauncherIconTest {
                 }
                 if (opacity == 255 && red(pixel) > 220 && green(pixel) < 140 && blue(pixel) < 140) {
                     coral += 1
-                    assertEquals(255, red(pixel))
-                    assertEquals(98, green(pixel))
-                    assertEquals(91, blue(pixel))
-                    assertEquals(255, monochrome.alpha(x, y))
+                    if (red(pixel) == 255 && green(pixel) == 98 && blue(pixel) == 91) {
+                        exactCoral += 1
+                        assertTrue(monochrome.alpha(x, y) >= 250)
+                    }
                 }
                 if (opacity > 240 && red(pixel) > 248 && green(pixel) > 248 && blue(pixel) > 248) {
                     letter += 1
-                    assertEquals(0, monochrome.alpha(x, y))
+                    assertTrue(monochrome.alpha(x, y) <= 16)
                 }
             }
         }
         assertTrue("coral emblem $coral", coral > 1000)
+        assertTrue("flat coral $exactCoral of $coral", exactCoral > 1000 && exactCoral * 10 > coral * 9)
         assertTrue("white H $letter", letter > 1000)
         assertTrue("emblem radius $maxRadius", maxRadius < size * 0.46)
+    }
+
+    @Test
+    fun artworkIsEightyPercentOfTheOneSevenTwentyFourIcon() {
+        assertTrue(repoFile("design/icon/render_launcher_icons.py").contains("ARTWORK_SCALE = 0.8"))
+        val scales = linkedMapOf("mdpi" to 1.0, "hdpi" to 1.5, "xhdpi" to 2.0, "xxhdpi" to 3.0, "xxxhdpi" to 4.0)
+        // Visual bounds of the 1.7.24 foreground and monochrome, alpha >= 16, inclusive pixels.
+        val previousForeground = mapOf(
+            "mdpi" to Box(24, 17, 89, 90),
+            "hdpi" to Box(36, 26, 133, 135),
+            "xhdpi" to Box(49, 35, 178, 181),
+            "xxhdpi" to Box(72, 53, 268, 271),
+            "xxxhdpi" to Box(96, 71, 357, 362),
+        )
+        val previousMonochrome = mapOf(
+            "mdpi" to Box(24, 17, 89, 89),
+            "hdpi" to Box(36, 26, 133, 133),
+            "xhdpi" to Box(49, 35, 178, 178),
+            "xxhdpi" to Box(73, 53, 267, 267),
+            "xxxhdpi" to Box(98, 71, 356, 356),
+        )
+        scales.forEach { (density, scale) ->
+            val foreground = png("app/src/main/res/drawable-$density/ic_launcher_foreground.png")
+            val monochrome = png("app/src/main/res/drawable-$density/ic_launcher_monochrome.png")
+            val legacy = png("app/src/main/res/mipmap-$density/ic_launcher.png")
+            val round = png("app/src/main/res/mipmap-$density/ic_launcher_round.png")
+            assertEquals((108 * scale).toInt(), foreground.width)
+            assertEquals(foreground.width, foreground.height)
+            assertEquals((48 * scale).toInt(), legacy.width)
+            assertEquals(legacy.width, round.width)
+            assertEquals(0, foreground.alpha(0, 0))
+            assertIvory(legacy, 0, 0)
+            assertIvory(legacy, legacy.width - 1, legacy.height - 1)
+            assertEquals(0, round.alpha(0, 0))
+            assertIvory(round, round.width / 2, 3)
+            assertEquals(255, round.alpha(round.width / 2, 3))
+
+            val before = previousForeground.getValue(density)
+            val after = foreground.bounds()
+            val widthRatio = after.width / before.width.toDouble()
+            val heightRatio = after.height / before.height.toDouble()
+            assertTrue("$density foreground width $widthRatio", abs(widthRatio - 0.8) <= 0.01)
+            assertTrue("$density foreground height $heightRatio", abs(heightRatio - 0.8) <= 0.01)
+            assertTrue("$density foreground center x", abs(after.centerX - before.centerX) <= 1.0)
+            assertTrue("$density foreground center y", abs(after.centerY - before.centerY) <= 1.0)
+
+            val monoBefore = previousMonochrome.getValue(density)
+            val monoAfter = monochrome.bounds()
+            val monoWidth = monoAfter.width / monoBefore.width.toDouble()
+            val monoHeight = monoAfter.height / monoBefore.height.toDouble()
+            assertTrue("$density monochrome width $monoWidth", abs(monoWidth - 0.8) <= 0.01)
+            assertTrue("$density monochrome height $monoHeight", abs(monoHeight - 0.8) <= 0.01)
+            val expectedX = before.centerX + 0.8 * (monoBefore.centerX - before.centerX)
+            val expectedY = before.centerY + 0.8 * (monoBefore.centerY - before.centerY)
+            assertTrue("$density monochrome center x", abs(monoAfter.centerX - expectedX) <= 1.0)
+            assertTrue("$density monochrome center y", abs(monoAfter.centerY - expectedY) <= 1.0)
+        }
+    }
+
+    @Test
+    fun startupSplashUsesTheInsetLauncherIconOnce() {
+        val theme = repoFile("app/src/main/res/values/themes.xml")
+        val manifest = repoFile("app/src/main/AndroidManifest.xml")
+        assertTrue(theme.contains("<item name=\"android:windowBackground\">@color/black</item>"))
+        assertTrue(manifest.contains("android:icon=\"@mipmap/ic_launcher\""))
+        assertTrue(manifest.contains("android:theme=\"@style/Theme.HolyVideo\""))
+        assertFalse(theme.contains("windowSplashScreenAnimatedIcon"))
+        assertFalse(theme.contains("windowSplashScreenBrandingImage"))
+        assertFalse(theme.contains("windowSplashScreenIconBackgroundColor"))
+        assertTrue(File(repoRoot(), "design/icon/preview-inset-comparison.png").isFile)
+    }
+
+    private class Box(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+        val width = right - left + 1
+        val height = bottom - top + 1
+        val centerX = (left + right + 1) / 2.0
+        val centerY = (top + bottom + 1) / 2.0
+    }
+
+    private fun Png.bounds(threshold: Int = 16): Box {
+        var left = width
+        var top = height
+        var right = -1
+        var bottom = -1
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                if (alpha(x, y) >= threshold) {
+                    if (x < left) left = x
+                    if (y < top) top = y
+                    if (x > right) right = x
+                    if (y > bottom) bottom = y
+                }
+            }
+        }
+        check(right >= 0) { "artwork bounds are empty" }
+        return Box(left, top, right, bottom)
     }
 
     private fun assertIvory(image: Png, x: Int, y: Int) {

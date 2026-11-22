@@ -5,6 +5,11 @@ The concept image is a rounded preview on a white page. That frame is not
 part of the icon. The adaptive background is the artwork's flat warm ivory,
 full bleed, and the foreground is the coral play emblem with the white H.
 Launcher masks supply the circle, squircle, and rounded square.
+
+1.7.25 scales that foreground — coral emblem, white H, and shadow together —
+to 0.8 of the 1.7.24 raster, about the center of its visual bounding box.
+The ivory field and the mask canvases stay full size. The system splash uses
+this same adaptive icon, so it is not inset a second time.
 """
 
 from __future__ import annotations
@@ -23,6 +28,10 @@ OUT = ROOT / "design" / "icon"
 CORAL = np.array([255, 98, 91], np.float32)
 # Measured from the flat field inside the concept, away from the emblem.
 IVORY = np.array([253, 250, 243], np.float32)
+# Linear scale of the 1.7.24 foreground artwork. The ivory container is not scaled.
+ARTWORK_SCALE = 0.8
+# Low enough to include the soft outer shadow, high enough to ignore resampling dust.
+BOUNDS_ALPHA = 16
 
 DENSITIES = {
     "mdpi": 1,
@@ -151,6 +160,91 @@ def composite(size: int, coral: np.ndarray, letter: np.ndarray, shadow: np.ndarr
     return foreground.astype(np.uint8), composed.astype(np.uint8), monochrome.astype(np.uint8)
 
 
+def visual_bounds(alpha: np.ndarray, threshold: int = BOUNDS_ALPHA):
+    ys, xs = np.nonzero(alpha >= threshold)
+    if xs.size == 0:
+        raise SystemExit("artwork bounds are empty")
+    left, right = int(xs.min()), int(xs.max())
+    top, bottom = int(ys.min()), int(ys.max())
+    # Center of the pixel span, not the center of the first and last indices.
+    center = ((left + right + 1) / 2.0, (top + bottom + 1) / 2.0)
+    return left, top, right, bottom, center
+
+
+def scale_rgba(image: np.ndarray, scale: float, center: tuple[float, float]) -> np.ndarray:
+    """Scale straight-alpha RGBA about center. Output canvas size is unchanged."""
+    cx, cy = center
+    inverse = 1.0 / scale
+    matrix = np.array([[inverse, 0.0], [0.0, inverse]], np.float64)
+    offset = np.array([cy * (1.0 - inverse), cx * (1.0 - inverse)], np.float64)
+    straight = image.astype(np.float64)
+    premul = straight.copy()
+    premul[:, :, :3] *= straight[:, :, 3:4] / 255.0
+    scaled = np.empty_like(premul)
+    for channel in range(4):
+        scaled[:, :, channel] = ndimage.affine_transform(
+            premul[:, :, channel],
+            matrix,
+            offset=offset,
+            order=3,
+            mode="constant",
+            cval=0.0,
+            prefilter=True,
+        )
+    scaled = np.clip(scaled, 0.0, 255.0)
+    alpha = scaled[:, :, 3]
+    result = np.zeros_like(scaled)
+    result[:, :, 3] = alpha
+    visible = alpha >= 1.0
+    for channel in range(3):
+        color = np.zeros_like(alpha)
+        np.divide(scaled[:, :, channel], alpha / 255.0, out=color, where=visible)
+        result[:, :, channel] = np.clip(color, 0.0, 255.0)
+    return np.rint(result).astype(np.uint8)
+
+
+def recompose_ivory(foreground: np.ndarray) -> np.ndarray:
+    """Lay the foreground on a new full-bleed ivory field. The field is not scaled."""
+    cover = foreground[:, :, 3:4].astype(np.float64) / 255.0
+    rgb = foreground[:, :, :3].astype(np.float64) * cover + IVORY.astype(np.float64) * (1.0 - cover)
+    composed = np.clip(np.rint(rgb), 0, 255).astype(np.uint8)
+    composed[foreground[:, :, 3] == 0] = np.rint(IVORY).astype(np.uint8)
+    return composed
+
+
+def place_artwork(foreground: np.ndarray, monochrome: np.ndarray):
+    """Shrink the emblem, the H, and the shadow together around their shared center."""
+    *_, center = visual_bounds(foreground[:, :, 3])
+    placed = scale_rgba(foreground, ARTWORK_SCALE, center)
+    placed_mono = scale_rgba(monochrome, ARTWORK_SCALE, center)
+    return placed, recompose_ivory(placed), placed_mono
+
+
+def assert_scaled(before: np.ndarray, after: np.ndarray, label: str, center: tuple[float, float]):
+    left, top, right, bottom, old_center = visual_bounds(before[:, :, 3])
+    new_left, new_top, new_right, new_bottom, new_center = visual_bounds(after[:, :, 3])
+    old_w = right - left + 1
+    old_h = bottom - top + 1
+    new_w = new_right - new_left + 1
+    new_h = new_bottom - new_top + 1
+    expected = (
+        center[0] + ARTWORK_SCALE * (old_center[0] - center[0]),
+        center[1] + ARTWORK_SCALE * (old_center[1] - center[1]),
+    )
+    width_ratio = new_w / old_w
+    height_ratio = new_h / old_h
+    if abs(width_ratio - ARTWORK_SCALE) > 0.03 or abs(height_ratio - ARTWORK_SCALE) > 0.03:
+        raise SystemExit(f"{label} scale {width_ratio:.4f} x {height_ratio:.4f}, expected {ARTWORK_SCALE}")
+    if abs(width_ratio - height_ratio) > 0.02:
+        raise SystemExit(f"{label} stretched {width_ratio:.4f} x {height_ratio:.4f}")
+    if abs(new_center[0] - expected[0]) > 1.6 or abs(new_center[1] - expected[1]) > 1.6:
+        raise SystemExit(f"{label} center {new_center} expected {expected}")
+    print(
+        f"{label} {old_w}x{old_h} -> {new_w}x{new_h} "
+        f"ratio {width_ratio:.4f} x {height_ratio:.4f} center {new_center[0]:.2f},{new_center[1]:.2f}"
+    )
+
+
 def mask_alpha(size: int, kind: str) -> np.ndarray:
     yy, xx = np.mgrid[0:size, 0:size]
     if kind == "circle":
@@ -237,8 +331,9 @@ def contact_sheet(source: Image.Image, coral, letter, shadow):
 
     tiles = []
     tiles.append(label(source, "source artwork"))
-    master = composite(512, coral, letter, shadow)
-    tiles.append(label(framed(master[0], "RGBA"), "foreground"))
+    raw = composite(512, coral, letter, shadow)
+    master = place_artwork(raw[0], raw[2])
+    tiles.append(label(framed(master[0], "RGBA"), "foreground x0.8"))
     tiles.append(label(framed(master[1], "RGB"), "full-bleed square"))
     tiles.append(label(apply_mask(master[1], "circle"), "circle mask"))
     tiles.append(label(apply_mask(master[1], "squircle"), "squircle mask"))
@@ -258,7 +353,8 @@ def contact_sheet(source: Image.Image, coral, letter, shadow):
 
     for name, scale in DENSITIES.items():
         legacy = int(round(48 * scale))
-        _, composed, _ = composite(legacy, coral, letter, shadow)
+        foreground, _, monochrome = composite(legacy, coral, letter, shadow)
+        _, composed, _ = place_artwork(foreground, monochrome)
         tiles.append(label(framed(composed, "RGB"), f"{name} {legacy}px"))
         tiles.append(label(apply_mask(composed, "circle"), f"{name} round"))
 
@@ -271,27 +367,136 @@ def contact_sheet(source: Image.Image, coral, letter, shadow):
     sheet.save(OUT / "preview-contact-sheet.png", optimize=True)
 
 
+def fit_masked(composed: np.ndarray, kind: str, size: int) -> Image.Image:
+    image = Image.fromarray(composed, "RGB").resize((size, size), Image.Resampling.LANCZOS)
+    return apply_mask(np.asarray(image), kind)
+
+
+def splash_panel(icon: Image.Image, title: str, font: ImageFont.ImageFont) -> Image.Image:
+    panel = Image.new("RGB", (440, 620), (0, 0, 0))
+    placed = icon if icon.size == (268, 268) else icon.resize((268, 268), Image.Resampling.LANCZOS)
+    panel.paste(placed, ((440 - 268) // 2, 150), placed)
+    draw = ImageDraw.Draw(panel)
+    draw.text((24, 28), title, font=font, fill=(245, 245, 245))
+    draw.text((24, 568), "system splash uses this icon", font=font, fill=(180, 180, 180))
+    return panel
+
+
+def outline_overlay(before_alpha: np.ndarray, after_alpha: np.ndarray, size: int) -> Image.Image:
+    before = np.asarray(
+        Image.fromarray((before_alpha >= BOUNDS_ALPHA).astype(np.uint8) * 255).resize(
+            (size, size), Image.Resampling.NEAREST
+        )
+    ) > 0
+    after = np.asarray(
+        Image.fromarray((after_alpha >= BOUNDS_ALPHA).astype(np.uint8) * 255).resize(
+            (size, size), Image.Resampling.NEAREST
+        )
+    ) > 0
+    field = np.ones((size, size, 3), np.uint8)
+    field[:, :] = np.rint(IVORY).astype(np.uint8)
+    before_edge = before & ~ndimage.binary_erosion(before, iterations=3)
+    after_edge = after & ~ndimage.binary_erosion(after, iterations=3)
+    field[before_edge] = (90, 78, 70)
+    field[after_edge] = (255, 98, 91)
+    masked = apply_mask(field, "squircle")
+    return masked
+
+
+def comparison_sheet(coral, letter, shadow):
+    try:
+        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 22)
+        small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 18)
+    except OSError:
+        font = ImageFont.load_default()
+        small = font
+
+    raw_fg, raw_square, raw_mono = composite(432, coral, letter, shadow)
+    new_fg, new_square, _ = place_artwork(raw_fg, raw_mono)
+    masks = ("square", "circle", "squircle", "roundrect")
+
+    def present(square: np.ndarray, kind: str, size: int = 268) -> Image.Image:
+        if kind == "square":
+            return Image.fromarray(square, "RGB").resize((size, size), Image.Resampling.LANCZOS).convert("RGBA")
+        return fit_masked(square, kind, size)
+
+    def cell(image: Image.Image, caption: str) -> Image.Image:
+        tile = Image.new("RGB", (300, 348), (18, 18, 18))
+        fitted = image.convert("RGBA")
+        if fitted.size != (268, 268):
+            fitted = fitted.resize((268, 268), Image.Resampling.LANCZOS)
+        tile.paste(fitted, (16, 16), fitted)
+        ImageDraw.Draw(tile).text((16, 300), caption, font=small, fill=(235, 235, 235))
+        return tile
+
+    before_row = [cell(present(raw_square, kind), f"1.7.24 {kind}") for kind in masks]
+    after_row = [cell(present(new_square, kind), f"1.7.25 {kind} x0.8") for kind in masks]
+    before_splash = splash_panel(present(raw_square, "squircle"), "1.7.24", font)
+    after_splash = splash_panel(present(new_square, "squircle"), "1.7.25  artwork x0.8", font)
+    overlay = cell(outline_overlay(raw_fg[:, :, 3], new_fg[:, :, 3], 268), "brown 1.7.24, coral 1.7.25")
+
+    grid_w = 300 * 4
+    width = max(440 * 2 + 24 * 3, grid_w + 48)
+    splash_top = 64
+    grid_top = splash_top + 620 + 28
+    height = grid_top + 348 * 2 + 28 + 348 + 48
+    sheet = Image.new("RGB", (width, height), (12, 12, 12))
+    draw = ImageDraw.Draw(sheet)
+    draw.text(
+        (24, 18),
+        "Artwork scaled to 0.8 about its center. Ivory and the icon mask stay full size.",
+        font=font,
+        fill=(245, 245, 245),
+    )
+    splash_left = (width - (440 * 2 + 24)) // 2
+    sheet.paste(before_splash, (splash_left, splash_top))
+    sheet.paste(after_splash, (splash_left + 440 + 24, splash_top))
+    grid_left = (width - grid_w) // 2
+    for index, tile in enumerate(before_row):
+        sheet.paste(tile, (grid_left + index * 300, grid_top))
+    for index, tile in enumerate(after_row):
+        sheet.paste(tile, (grid_left + index * 300, grid_top + 348))
+    sheet.paste(overlay, (grid_left, grid_top + 348 * 2 + 28))
+    sheet.save(OUT / "preview-inset-comparison.png", optimize=True)
+
+
 def main():
     if not SOURCE.is_file():
         raise SystemExit(f"missing source artwork: {SOURCE}")
     rgb = np.asarray(Image.open(SOURCE).convert("RGB"), np.float32)
     coral, letter, shadow = build_layers(rgb)
-    foreground, composed, monochrome = composite(432, coral, letter, shadow)
+    raw_foreground, raw_composed, raw_monochrome = composite(432, coral, letter, shadow)
+    foreground, composed, monochrome = place_artwork(raw_foreground, raw_monochrome)
+    center = visual_bounds(raw_foreground[:, :, 3])[4]
+    assert_scaled(raw_foreground, foreground, "foreground", center)
+    assert_scaled(raw_monochrome, monochrome, "monochrome", center)
     assert_clean(foreground, composed)
+    if not np.array_equal(composed[0, 0], np.rint(IVORY).astype(np.uint8)):
+        raise SystemExit("ivory corner changed")
+    if composed.shape != raw_composed.shape:
+        raise SystemExit("ivory canvas was resized")
 
-    save_png(OUT / "foreground-master.png", composite(1024, coral, letter, shadow)[0], "RGBA")
-    save_png(OUT / "monochrome-master.png", composite(1024, coral, letter, shadow)[2], "RGBA")
+    master_fg, _, master_mono = composite(1024, coral, letter, shadow)
+    placed_master = place_artwork(master_fg, master_mono)
+    save_png(OUT / "foreground-master.png", placed_master[0], "RGBA")
+    save_png(OUT / "monochrome-master.png", placed_master[2], "RGBA")
     for name, scale in DENSITIES.items():
         legacy = int(round(48 * scale))
         adaptive = int(round(108 * scale))
-        fg, square, mono = composite(adaptive, coral, letter, shadow)
-        _, legacy_square, _ = composite(legacy, coral, letter, shadow)
+        raw_fg, _, raw_mono = composite(adaptive, coral, letter, shadow)
+        fg, _, mono = place_artwork(raw_fg, raw_mono)
+        assert_scaled(raw_fg, fg, f"{name} foreground", visual_bounds(raw_fg[:, :, 3])[4])
+        raw_legacy_fg, _, raw_legacy_mono = composite(legacy, coral, letter, shadow)
+        _, legacy_square, _ = place_artwork(raw_legacy_fg, raw_legacy_mono)
+        if legacy_square.shape != (legacy, legacy, 3):
+            raise SystemExit(f"{name} legacy canvas changed")
         save_png(RES / f"drawable-{name}" / "ic_launcher_foreground.png", fg, "RGBA")
         save_png(RES / f"drawable-{name}" / "ic_launcher_monochrome.png", mono, "RGBA")
         save_png(RES / f"mipmap-{name}" / "ic_launcher.png", legacy_square, "RGB")
         round_icon = apply_mask(legacy_square, "circle")
         round_icon.save(RES / f"mipmap-{name}" / "ic_launcher_round.png", optimize=True)
     contact_sheet(Image.open(SOURCE), coral, letter, shadow)
+    comparison_sheet(coral, letter, shadow)
     print("rendered launcher icons")
 
 
