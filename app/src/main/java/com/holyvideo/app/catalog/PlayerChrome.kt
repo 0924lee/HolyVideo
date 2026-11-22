@@ -58,8 +58,9 @@ object PlayerChrome {
     }
 
     /**
-     * Landscape opens a side panel as tall as the safe area, so every option is on screen or scrollable.
-     * Portrait uses a bottom-aligned panel no taller than the safe area.
+     * Width and the maximum height of the quality sheet. The window itself wraps
+     * its content and only reaches [PanelFrame.heightDp] when the list is longer
+     * than the safe area. There is no fixed fraction and no tall minimum.
      */
     fun qualityPanel(
         landscape: Boolean,
@@ -71,14 +72,20 @@ object PlayerChrome {
         endInsetDp: Int,
     ): PanelFrame {
         val safeW = (screenWidthDp - startInsetDp - endInsetDp - 16).coerceAtLeast(160)
-        val safeH = (screenHeightDp - topInsetDp - bottomInsetDp - 8).coerceAtLeast(120)
+        val safeH = (screenHeightDp - topInsetDp - bottomInsetDp - 8).coerceAtLeast(0)
         return if (landscape) {
             val width = minOf(340, (safeW * 0.46f).toInt()).coerceIn(200, safeW)
             PanelFrame(widthDp = width, heightDp = safeH, anchorEnd = true)
         } else {
-            val height = minOf((safeH * 0.75f).toInt(), safeH).coerceAtLeast(minOf(180, safeH))
-            PanelFrame(widthDp = safeW, heightDp = height, anchorEnd = false)
+            PanelFrame(widthDp = safeW, heightDp = safeH, anchorEnd = false)
         }
+    }
+
+    /** Content height, capped by the safe area. A short list stays short. */
+    fun qualityWindowHeightPx(contentPx: Int, capPx: Int): Int {
+        val content = contentPx.coerceAtLeast(0)
+        if (capPx <= 0) return content
+        return content.coerceAtMost(capPx)
     }
 
     /**

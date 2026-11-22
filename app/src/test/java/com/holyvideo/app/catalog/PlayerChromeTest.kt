@@ -60,7 +60,6 @@ class PlayerChromeTest {
         assertTrue(landscape.anchorEnd)
         assertEquals(360 - 24 - 24 - 8, landscape.heightDp)
         assertTrue(landscape.widthDp <= 800 - 48)
-        assertTrue(landscape.heightDp >= 120)
         assertTrue(landscape.widthDp >= 200)
 
         val portrait = PlayerChrome.qualityPanel(
@@ -73,7 +72,28 @@ class PlayerChromeTest {
             endInsetDp = 0,
         )
         assertFalse(portrait.anchorEnd)
-        assertTrue(portrait.heightDp <= 800 - 24 - 48)
+        assertEquals(800 - 24 - 48 - 8, portrait.heightDp)
         assertTrue(portrait.widthDp <= 360)
+
+        val short = PlayerChrome.qualityPanel(
+            landscape = false,
+            screenWidthDp = 320,
+            screenHeightDp = 200,
+            topInsetDp = 40,
+            bottomInsetDp = 80,
+            startInsetDp = 0,
+            endInsetDp = 0,
+        )
+        assertEquals(72, short.heightDp)
+    }
+
+    @Test
+    fun qualityWindowWrapsShortListsAndCapsLongOnes() {
+        assertEquals(0, PlayerChrome.qualityWindowHeightPx(contentPx = 0, capPx = 720))
+        assertEquals(96, PlayerChrome.qualityWindowHeightPx(contentPx = 96, capPx = 720))
+        assertEquals(280, PlayerChrome.qualityWindowHeightPx(contentPx = 280, capPx = 720))
+        assertEquals(720, PlayerChrome.qualityWindowHeightPx(contentPx = 2400, capPx = 720))
+        assertEquals(200, PlayerChrome.qualityWindowHeightPx(contentPx = 400, capPx = 200))
+        assertEquals(40, PlayerChrome.qualityWindowHeightPx(contentPx = 40, capPx = 720))
     }
 }
