@@ -1,0 +1,218 @@
+package com.holyvideo.app.player
+
+import java.io.InterruptedIOException
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * Decides when an HTTP neighbor prefetch may start. The current HTTP clip
+ * contributes nothing until it is effectively playing. A newer clip, quality,
+ * or exit invalidates the previous decision so a late callback cannot start it.
+ */
+internal class HttpNeighborPrefetch(
+    private val start: (List<String>) -> Unit,
+    private val cancelFetch: () -> Unit,
+) {
+    private var clipKey: String = ""
+    private var playbackUrl: String = ""
+    private var urls: List<String> = emptyList()
+    private var enabled: Boolean = false
+    private var fired: Boolean = false
+    private var suspended: Boolean = false
+
+    fun prepare(
+        clipKey: String,
+        httpClip: Boolean,
+        playbackUrl: String,
+        neighborUrls: List<String>,
+        prefetch: Boolean,
+    ) {
+        if (!httpClip) {
+            clearArmed()
+            cancelFetch()
+            if (prefetch) {
+                val http = httpOnly(neighborUrls)
+                if (http.isNotEmpty()) start(http)
+            }
+            return
+        }
+        if (arm(clipKey, playbackUrl, neighborUrls, prefetch)) cancelFetch()
+    }
+
+    /** @return true when the armed request changed and any in-flight prefetch was cancelled */
+    fun retarget(
+        clipKey: String,
+        playbackUrl: String,
+        neighborUrls: List<String>,
+        prefetch: Boolean,
+    ): Boolean {
+        val changed = arm(clipKey, playbackUrl, neighborUrls, prefetch)
+        if (changed) cancelFetch()
+        return changed
+    }
+
+    fun onEffectivePlaying(clipKey: String) {
+        val ready = take(clipKey) ?: return
+        start(ready)
+    }
+
+    fun onPrefetchToggled(
+        enabled: Boolean,
+        clipKey: String,
+        httpClip: Boolean,
+        playbackUrl: String,
+        neighborUrls: List<String>,
+        stillPlaying: Boolean,
+    ) {
+        if (!httpClip) {
+            if (!enabled) cancelFetch()
+            return
+        }
+        val changed = arm(clipKey, playbackUrl, neighborUrls, enabled)
+        if (!enabled || changed) cancelFetch()
+        if (enabled && stillPlaying) onEffectivePlaying(clipKey)
+    }
+
+    fun onUserPause() = Unit
+
+    fun onFailed(clipKey: String) {
+        if (clipKey.isEmpty() || clipKey != this.clipKey || !enabled) return
+        fired = false
+        cancelFetch()
+    }
+
+    fun onHostStop() {
+        suspended = true
+        fired = false
+        cancelFetch()
+    }
+
+    fun onHostStart() {
+        suspended = false
+    }
+
+    fun onExit() {
+        clearArmed()
+        suspended = true
+        cancelFetch()
+    }
+
+    private fun arm(
+        clipKey: String,
+        playbackUrl: String,
+        neighborUrls: List<String>,
+        prefetch: Boolean,
+    ): Boolean {
+        val http = if (prefetch) httpOnly(neighborUrls) else emptyList()
+        val nowEnabled = prefetch && http.isNotEmpty()
+        val same = this.clipKey == clipKey &&
+            this.playbackUrl == playbackUrl &&
+            urls == http &&
+            enabled == nowEnabled &&
+            clipKey.isNotEmpty()
+        if (same) return false
+        this.clipKey = clipKey
+        this.playbackUrl = playbackUrl
+        this.urls = http
+        this.enabled = nowEnabled
+        this.fired = false
+        return true
+    }
+
+    private fun take(clipKey: String): List<String>? {
+        if (suspended || !enabled || fired || clipKey.isEmpty() || clipKey != this.clipKey) return null
+        fired = true
+        return urls
+    }
+
+    private fun clearArmed() {
+        clipKey = ""
+        playbackUrl = ""
+        urls = emptyList()
+        enabled = false
+        fired = false
+    }
+
+    private fun httpOnly(urls: List<String>): List<String> {
+        return urls.filter { it.startsWith("http://") || it.startsWith("https://") }.distinct()
+    }
+}
+
+/**
+ * One in-flight prefetch. [begin] and [cancel] only bump a ticket and schedule
+ * [Abortable.abort] on [closer]. They do not close the socket on the caller,
+ * so the main thread is not stuck behind a blocked read.
+ */
+internal class PreloadRun(private val closer: Executor) {
+    fun interface Abortable {
+        fun abort()
+    }
+
+    private val generation = AtomicInteger(0)
+    private val open = AtomicReference<Abortable?>(null)
+
+    fun begin(): Int {
+        val ticket = generation.incrementAndGet()
+        abortOpen()
+        return ticket
+    }
+
+    fun cancel() {
+        generation.incrementAndGet()
+        abortOpen()
+    }
+
+    fun isCurrent(ticket: Int): Boolean = ticket == generation.get()
+
+    fun attach(ticket: Int, source: Abortable): Boolean {
+        if (!isCurrent(ticket)) return false
+        open.set(source)
+        if (!isCurrent(ticket)) {
+            if (open.compareAndSet(source, null)) schedule(source)
+            return false
+        }
+        return true
+    }
+
+    fun detach(source: Abortable) {
+        open.compareAndSet(source, null)
+    }
+
+    private fun abortOpen() {
+        val source = open.getAndSet(null) ?: return
+        schedule(source)
+    }
+
+    private fun schedule(source: Abortable) {
+        runCatching { closer.execute { runCatching { source.abort() } } }
+    }
+}
+
+/**
+ * Closes one prefetch source at most once, including when the read is blocked
+ * inside [open]. A second close is a no-op. Cached bytes are not this object's
+ * concern and are left untouched.
+ */
+internal class ReadAbort(private val closeUpstream: () -> Unit) {
+    private val aborted = AtomicBoolean(false)
+
+    fun abort() {
+        if (aborted.compareAndSet(false, true)) {
+            runCatching { closeUpstream() }
+        }
+    }
+
+    fun isAborted(): Boolean = aborted.get()
+
+    fun <T> open(block: () -> T): T {
+        if (aborted.get()) throw InterruptedIOException("cancelled")
+        val value = block()
+        if (aborted.get()) {
+            runCatching { closeUpstream() }
+            throw InterruptedIOException("cancelled")
+        }
+        return value
+    }
+}

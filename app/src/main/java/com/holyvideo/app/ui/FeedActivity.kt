@@ -38,6 +38,8 @@ import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.data.ClipEntity
 import com.holyvideo.app.data.playbackUrl
+import com.holyvideo.app.player.HttpNeighborPrefetch
+import com.holyvideo.app.player.MediaHeaders
 import com.holyvideo.app.telegram.TelegramClient
 import com.holyvideo.app.telegram.TelegramException
 import com.holyvideo.app.telegram.TelegramPlayback
@@ -67,6 +69,12 @@ class FeedActivity : AppCompatActivity() {
     private var shownPlayer = PlayerSettings()
     private var playerApplied = false
     private val preloader by lazy { (application as HolyVideoApp).preloader }
+    private val httpNeighbors by lazy {
+        HttpNeighborPrefetch(
+            start = { urls -> preloader.preload(urls, MediaHeaders.forAttempt(0)) },
+            cancelFetch = { preloader.cancel() },
+        )
+    }
     private var telegramJob: Job? = null
     private var telegramPreload: Job? = null
     private var telegramBooted = false
@@ -117,6 +125,12 @@ class FeedActivity : AppCompatActivity() {
             }
         }
         adapter.telegramQualities = { key -> TelegramClient.get(this).qualities(key) }
+        adapter.onHttpPlaying = { itemKey ->
+            if (!isFinishing) httpNeighbors.onEffectivePlaying(itemKey)
+        }
+        adapter.onHttpFailed = { itemKey ->
+            if (!isFinishing) httpNeighbors.onFailed(itemKey)
+        }
         onBackPressedDispatcher.addCallback(this, backToPortrait)
         if (savedInstanceState != null) {
             userPaused = savedInstanceState.getBoolean(STATE_PAUSED)
@@ -229,7 +243,22 @@ class FeedActivity : AppCompatActivity() {
         } else {
             visibleHolders().forEach { it.renderMute(state.muted) }
             if (tierChanged) {
-                visibleHolders().firstOrNull { it.bindingAdapterPosition == binding.pager.currentItem }?.applyTier()
+                val position = binding.pager.currentItem
+                val clip = state.clips.getOrNull(position)
+                val holder = visibleHolders().firstOrNull { it.bindingAdapterPosition == position }
+                val httpClip = clip?.takeIf { it.mp4Url.startsWith("http") }
+                if (httpClip != null) {
+                    httpNeighbors.retarget(
+                        clipKey = httpClip.itemKey,
+                        playbackUrl = httpClip.playbackUrl(state.qualityTier),
+                        neighborUrls = neighborUrls(state.clips, position, state.qualityTier),
+                        prefetch = state.player.prefetch,
+                    )
+                }
+                val replayed = holder?.applyTier() ?: false
+                if (httpClip != null && !replayed && holder?.playingHttpItemKey() == httpClip.itemKey) {
+                    httpNeighbors.onEffectivePlaying(httpClip.itemKey)
+                }
             }
         }
         renderCounter(binding.pager.currentItem)
@@ -299,13 +328,21 @@ class FeedActivity : AppCompatActivity() {
             current.play(muted)
         }
         warmTelegram(position, clip, state.player.prefetch)
-        if (state.player.prefetch) {
-            val neighbors = listOfNotNull(
-                state.clips.getOrNull(position + 1),
-                state.clips.getOrNull(position - 1),
-            ).map { it.playbackUrl(adapter.qualityTier) }.filter { it.startsWith("http") }
-            preloader.preload(neighbors, com.holyvideo.app.player.MediaHeaders.forAttempt(0))
-        }
+        val http = clip.mp4Url.startsWith("http")
+        httpNeighbors.prepare(
+            clipKey = clip.itemKey,
+            httpClip = http,
+            playbackUrl = if (http) clip.playbackUrl(adapter.qualityTier) else "",
+            neighborUrls = neighborUrls(state.clips, position, adapter.qualityTier),
+            prefetch = state.player.prefetch,
+        )
+    }
+
+    private fun neighborUrls(clips: List<ClipEntity>, position: Int, tier: QualityTier): List<String> {
+        return listOfNotNull(
+            clips.getOrNull(position + 1),
+            clips.getOrNull(position - 1),
+        ).map { it.playbackUrl(tier) }
     }
 
     private fun warmTelegram(position: Int, clip: ClipEntity, prefetch: Boolean) {
@@ -657,6 +694,7 @@ class FeedActivity : AppCompatActivity() {
 
     private fun applyPlayerChrome(state: FeedUi) {
         val player = state.player
+        val prefetchWas = shownPlayer.prefetch
         adapter.playbackSpeed = player.speed
         adapter.loopPlayback = player.loop
         adapter.longPressBoost = player.longPressSpeed
@@ -669,12 +707,29 @@ class FeedActivity : AppCompatActivity() {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
         val changed = !playerApplied || shownPlayer != player
+        val prefetchChanged = playerApplied && prefetchWas != player.prefetch
         shownPlayer = player
         playerApplied = true
         if (!changed) return
         applyRequestedOrientation()
         visibleHolders().forEach { it.applyPlayerSettings() }
         scheduleAutoHide()
+        if (prefetchChanged) syncHttpPrefetch(state, player.prefetch)
+    }
+
+    private fun syncHttpPrefetch(state: FeedUi, enabled: Boolean) {
+        val position = binding.pager.currentItem
+        val clip = state.clips.getOrNull(position) ?: return
+        val http = clip.mp4Url.startsWith("http")
+        val holder = visibleHolders().firstOrNull { it.bindingAdapterPosition == position }
+        httpNeighbors.onPrefetchToggled(
+            enabled = enabled,
+            clipKey = clip.itemKey,
+            httpClip = http,
+            playbackUrl = if (http) clip.playbackUrl(state.qualityTier) else "",
+            neighborUrls = neighborUrls(state.clips, position, state.qualityTier),
+            stillPlaying = http && holder?.playingHttpItemKey() == clip.itemKey,
+        )
     }
 
     private fun applyOrientationUi() {
@@ -764,9 +819,19 @@ class FeedActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
     }
 
+    override fun onStart() {
+        super.onStart()
+        httpNeighbors.onHostStart()
+    }
+
     override fun onResume() {
         super.onResume()
         if (!userPaused) GSYVideoManager.onResume()
+        val position = binding.pager.currentItem
+        val clip = model.ui.value.clips.getOrNull(position)
+        if (clip != null && visibleHolders().any { it.bindingAdapterPosition == position && it.playingHttpItemKey() == clip.itemKey }) {
+            httpNeighbors.onEffectivePlaying(clip.itemKey)
+        }
         model.refresh()
     }
 
@@ -774,6 +839,11 @@ class FeedActivity : AppCompatActivity() {
         rememberCurrentPosition()
         super.onPause()
         GSYVideoManager.onPause()
+    }
+
+    override fun onStop() {
+        httpNeighbors.onHostStop()
+        super.onStop()
     }
 
     private fun rememberCurrentPosition() {
@@ -784,6 +854,7 @@ class FeedActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         chromeHandler.removeCallbacks(hideChrome)
+        httpNeighbors.onExit()
         GSYVideoManager.releaseAllVideos()
         super.onDestroy()
     }
