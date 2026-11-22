@@ -141,13 +141,13 @@ object SettingsSheet {
         })
 
         column.addView(section(activity, dp, "调试"))
-        column.addView(toggle(activity, dp, "调试日志", "默认关闭。打开后在本机记下准备、缓冲、进入播放、预取、预热和错误，时间是上海时间。不记录登录、密钥、私聊或地址里的参数", current.debugLog) {
+        column.addView(toggle(activity, dp, "调试日志", "默认关闭。打开后按上海时间记到本机文件，关掉应用后再打开还在。不记录登录、密钥、私聊或带参数的地址，也不会自动上传", current.debugLog) {
             push(current.copy(debugLog = it))
         })
         column.addView(action(activity, dp, "导出调试日志") {
             onExportDebug()
         })
-        column.addView(note(activity, dp, "导出用系统分享，里面有版本号和机型。关掉开关后不再写入新的明细，已经记下的仍可以导出。"))
+        column.addView(note(activity, dp, "导出的是文本文件，用系统分享发出去，不把整段日志放进可能被截断的文字里。关掉开关后不再写入新的明细，已经记下的仍可以导出。"))
         column.addView(note(activity, dp, "没有单独的音量条，也没有亮度或左右滑快进，避免和上下滑换片抢手势。解码器开关只对另一种内核有用，这里使用的是 Media3，所以不提供。"))
 
         val scroll = ScrollView(activity).apply {

@@ -9,7 +9,9 @@ import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.data.LibraryRepository
 import com.holyvideo.app.data.SettingsStore
 import com.holyvideo.app.player.NeighborPreloader
+import com.holyvideo.app.player.PlaybackDebug
 import com.holyvideo.app.player.TwimgHttpFactory
+import java.io.File
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import tv.danmaku.ijk.media.exo2.Exo2PlayerManager
@@ -26,6 +28,7 @@ class HolyVideoApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        PlaybackDebug.install(File(filesDir, "debug-log"))
         Debuger.disable()
         PlayerFactory.setPlayManager(Exo2PlayerManager::class.java)
         CacheFactory.setCacheManager(ExoPlayerCacheManager::class.java)
