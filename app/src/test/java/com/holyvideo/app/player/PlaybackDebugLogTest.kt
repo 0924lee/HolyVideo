@@ -201,10 +201,10 @@ class PlaybackDebugLogTest {
         assertTrue(file.readText().contains("rendered-frame"))
         assertTrue(file.readText().contains("playing-state"))
         assertTrue(file.readText().contains("upload: none"))
-        val hint = DebugLogShare.attachmentHint(version.first)
-        assertFalse(hint.contains("rendered-frame"))
-        assertFalse(hint.contains(text))
-        assertTrue(hint.length < 80)
+        val message = com.holyvideo.app.catalog.DocumentSave.savedMessage("primary:Download/holyvideo-debug-log.txt")
+        assertEquals("已保存到 Download/holyvideo-debug-log.txt", message)
+        assertFalse(message.contains(text))
+        assertFalse(message.contains("rendered-frame"))
     }
 
     @Test

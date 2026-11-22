@@ -25,6 +25,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.holyvideo.app.catalog.CatalogNames
+import com.holyvideo.app.catalog.DocumentSave
 import com.holyvideo.app.catalog.CatalogSource
 import com.holyvideo.app.data.CatalogEntity
 import com.holyvideo.app.xcollect.XCollectCopy
@@ -47,7 +48,7 @@ class LibraryActivity : AppCompatActivity() {
     private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (!uris.isNullOrEmpty()) model.import(uris, playAfterImport)
     }
-    private val exportAll = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+    private val exportAll = registerForActivityResult(ActivityResultContracts.CreateDocument(DocumentSave.PLAYLIST_MIME)) { uri ->
         if (uri != null) model.exportAll(uri)
     }
     private val collectFromX = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -87,7 +88,7 @@ class LibraryActivity : AppCompatActivity() {
             if (model.ui.value.catalogs.isEmpty()) {
                 Toast.makeText(this, "还没有可导出的目录", Toast.LENGTH_SHORT).show()
             } else {
-                exportAll.launch("HolyVideo目录.zip")
+                exportAll.launch(DocumentSave.PLAYLIST_NAME)
             }
         }
         binding.updateAll.setOnClickListener { model.refreshAll() }

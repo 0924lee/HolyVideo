@@ -32,6 +32,7 @@ import com.holyvideo.app.databinding.ItemFeedBinding
 import com.holyvideo.app.player.MediaHeaders
 import com.holyvideo.app.player.PlaybackDebug
 import com.holyvideo.app.player.XBoundPlayback
+import com.holyvideo.app.player.XBufferIndicator
 import com.holyvideo.app.player.XFeedEngine
 import com.holyvideo.app.player.XFramePlacement
 import com.holyvideo.app.player.XPlaybackListener
@@ -132,9 +133,11 @@ class FeedAdapter(
         private var boosting = false
         private var xBound: XBoundPlayback? = null
         private var sawXPlay = false
+        private var sawXFrame = false
         private val xPoll: Runnable = object : Runnable {
             override fun run() {
                 val bound = xBound ?: return
+                applyXBuffer()
                 val duration = bound.duration().takeIf { it > 0L } ?: activeDuration()
                 syncProgress(bound.position(), duration)
                 binding.root.postDelayed(this, 200)
@@ -347,6 +350,7 @@ class FeedAdapter(
             startedUrl = url
             wantsPause = stayPaused
             sawXPlay = false
+            sawXFrame = false
             xBound = bound
             if (seekMs > 0L) lastPositionMs = seekMs
             binding.xSurface.visibility = View.VISIBLE
@@ -360,12 +364,12 @@ class FeedAdapter(
             val listener = object : XPlaybackListener {
                 override fun onPlayingState() {
                     if (token != session || xBound !== bound) return
-                    binding.buffering.visibility = View.GONE
                     binding.cover.visibility = View.GONE
                     hideStatus()
                     if (wantsPause) {
                         bound.pause()
                         binding.pauseIcon.visibility = View.VISIBLE
+                        applyXBuffer()
                         return
                     }
                     binding.pauseIcon.visibility = View.GONE
@@ -374,26 +378,31 @@ class FeedAdapter(
                         onUserPaused(false)
                         onHttpPlaying?.invoke(item.itemKey)
                     }
+                    applyXBuffer()
                 }
 
                 override fun onReadyPaused() {
                     if (token != session || xBound !== bound) return
-                    binding.buffering.visibility = View.GONE
                     binding.cover.visibility = View.GONE
                     binding.pauseIcon.visibility = View.VISIBLE
                     hideStatus()
+                    applyXBuffer()
                 }
 
                 override fun onBuffering() {
                     if (token != session || xBound !== bound) return
-                    binding.buffering.visibility = View.VISIBLE
-                    if (sawXPlay) onHttpStalled?.invoke(item.itemKey)
+                    applyXBuffer()
+                    if (sawXPlay && binding.buffering.visibility == View.VISIBLE) {
+                        onHttpStalled?.invoke(item.itemKey)
+                    }
                 }
 
                 override fun onRenderedFrame() {
                     if (token != session || xBound !== bound) return
+                    sawXFrame = true
                     PlaybackDebug.note("rendered-frame", "clip" to item.itemKey)
                     binding.cover.visibility = View.GONE
+                    applyXBuffer()
                 }
 
                 override fun onVideoSize(width: Int, height: Int, rotation: Int) {
@@ -1042,6 +1051,20 @@ class FeedAdapter(
         }
 
         private fun xLive(): XBoundPlayback? = xBound?.takeIf { it.matches(startedUrl) }
+
+        private fun applyXBuffer() {
+            val bound = xLive() ?: return
+            val show = XBufferIndicator.show(
+                playing = bound.isPlaying(),
+                rendered = bound.hasRenderedFrame() || sawXFrame,
+                buffering = bound.isBuffering(),
+                playedOnce = sawXPlay,
+            )
+            binding.buffering.visibility = if (show) View.VISIBLE else View.GONE
+            if (!show && (bound.isPlaying() || bound.hasRenderedFrame() || sawXFrame)) {
+                binding.cover.visibility = View.GONE
+            }
+        }
 
         private fun abandonX(reason: String?) {
             val bound = xBound ?: return

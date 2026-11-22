@@ -54,6 +54,8 @@ internal interface XBoundPlayback {
     fun isPlaying(): Boolean
     fun isPaused(): Boolean
     fun isEnded(): Boolean
+    fun isBuffering(): Boolean
+    fun hasRenderedFrame(): Boolean
 }
 
 /**
@@ -78,7 +80,7 @@ internal class XFeedEngine(context: Context) : XEngine {
             runtime.generation = generation
             runtime.url = url
             runtime.mediaReady = true
-            runtime.listener = null
+            runtime.gate.clear()
             runtime.loadControl.hold = false
             player.volume = 0f
             player.playWhenReady = false
@@ -123,7 +125,7 @@ internal class XFeedEngine(context: Context) : XEngine {
         runtime.generation = -1
         runtime.url = null
         runtime.mediaReady = false
-        runtime.listener = null
+        runtime.gate.clear()
         runtime.loadControl.hold = false
         val player = runtime.player ?: return
         player.playWhenReady = false
@@ -227,44 +229,37 @@ internal class XFeedEngine(context: Context) : XEngine {
         var generation: Int = -1
         var url: String? = null
         var mediaReady: Boolean = false
-        var listener: XPlaybackListener? = null
+        val gate = XUiGate()
         val callbacks = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 val generationNow = generation
                 if (generationNow < 0) return
                 if (playbackState == Player.STATE_READY) onPrepared?.invoke(id, generationNow)
-                val listenerNow = listener ?: return
-                when (playbackState) {
-                    Player.STATE_BUFFERING -> listenerNow.onBuffering()
-                    Player.STATE_READY -> {
-                        if (player?.playWhenReady == true) listenerNow.onPlayingState() else listenerNow.onReadyPaused()
-                    }
-                    Player.STATE_ENDED -> listenerNow.onEnded()
-                }
+                gate.onPlayback(phase(playbackState), player?.playWhenReady == true)
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                val listenerNow = listener ?: return
-                if (playWhenReady && player?.playbackState == Player.STATE_READY) listenerNow.onPlayingState()
-                if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) {
-                    listenerNow.onFocusLoss()
-                }
+                gate.onPlayWhenReady(
+                    playWhenReady,
+                    phase(player?.playbackState ?: Player.STATE_IDLE),
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS,
+                )
             }
 
             override fun onRenderedFirstFrame() {
-                listener?.onRenderedFrame()
+                gate.onRenderedFirstFrame()
             }
 
             @Suppress("DEPRECATION")
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
                 if (videoSize.width <= 0 || videoSize.height <= 0) return
-                listener?.onVideoSize(videoSize.width, videoSize.height, videoSize.unappliedRotationDegrees)
+                gate.listener?.onVideoSize(videoSize.width, videoSize.height, videoSize.unappliedRotationDegrees)
             }
 
             override fun onPlayerError(error: PlaybackException) {
                 PlaybackDebug.note("error", "where" to "x-slot", "code" to error.errorCodeName)
                 val generationNow = generation
-                listener?.onError()
+                gate.listener?.onError()
                 if (generationNow >= 0) onFailed?.invoke(id, generationNow)
             }
         }
@@ -284,16 +279,21 @@ internal class XFeedEngine(context: Context) : XEngine {
 
         override fun attach(surface: Surface, listener: XPlaybackListener) {
             val runtime = runtime() ?: return
-            runtime.listener = listener
             runtime.wrapper?.release()
             runtime.wrapper = surface
-            runtime.player?.setVideoSurface(surface)
+            val player = runtime.player
+            player?.setVideoSurface(surface)
+            runtime.gate.attach(
+                listener,
+                phase(player?.playbackState ?: Player.STATE_IDLE),
+                player?.playWhenReady == true,
+            )
         }
 
         override fun detach() {
             val runtime = runtimes.getOrNull(slot) ?: return
             if (runtime.generation != generation) return
-            if (runtime.listener != null) runtime.listener = null
+            runtime.gate.detach()
             runtime.player?.clearVideoSurface()
             runtime.wrapper?.release()
             runtime.wrapper = null
@@ -347,6 +347,19 @@ internal class XFeedEngine(context: Context) : XEngine {
         }
 
         override fun isEnded(): Boolean = runtime()?.player?.playbackState == Player.STATE_ENDED
+
+        override fun isBuffering(): Boolean = runtime()?.player?.playbackState == Player.STATE_BUFFERING
+
+        override fun hasRenderedFrame(): Boolean = runtime()?.gate?.rendered == true
+    }
+
+    private fun phase(playbackState: Int): XPlayPhase {
+        return when (playbackState) {
+            Player.STATE_BUFFERING -> XPlayPhase.BUFFERING
+            Player.STATE_READY -> XPlayPhase.READY
+            Player.STATE_ENDED -> XPlayPhase.ENDED
+            else -> XPlayPhase.IDLE
+        }
     }
 
     private var sharedCache: androidx.media3.datasource.cache.Cache? = null

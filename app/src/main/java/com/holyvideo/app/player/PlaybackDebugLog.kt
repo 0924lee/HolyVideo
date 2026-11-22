@@ -260,8 +260,6 @@ object DebugLogShare {
     const val CACHE_DIR = "debug-share"
     const val FILE_NAME = "holyvideo-debug-log.txt"
 
-    fun attachmentHint(versionName: String): String = "HolyVideo $versionName 调试日志见附件"
-
     fun writeExport(directory: File, text: String): File {
         directory.mkdirs()
         val target = File(directory, FILE_NAME)

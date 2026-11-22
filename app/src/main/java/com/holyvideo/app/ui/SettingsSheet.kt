@@ -147,7 +147,7 @@ object SettingsSheet {
         column.addView(action(activity, dp, "导出调试日志") {
             onExportDebug()
         })
-        column.addView(note(activity, dp, "导出的是文本文件，用系统分享发出去，不把整段日志放进可能被截断的文字里。关掉开关后不再写入新的明细，已经记下的仍可以导出。"))
+        column.addView(note(activity, dp, "导出和导出播放列表一样，保存到你选的位置，成功后会告诉你路径。文件是去掉敏感内容的文本。关掉开关后不再写入新的明细，已经记下的仍可以导出。不会自动上传，也不会弹出系统分享。"))
         column.addView(note(activity, dp, "没有单独的音量条，也没有亮度或左右滑快进，避免和上下滑换片抢手势。解码器开关只对另一种内核有用，这里使用的是 Media3，所以不提供。"))
 
         val scroll = ScrollView(activity).apply {

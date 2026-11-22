@@ -2,7 +2,6 @@ package com.holyvideo.app.ui
 
 import android.app.Dialog
 import android.content.ActivityNotFoundException
-import android.content.ClipData
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
@@ -23,7 +22,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
@@ -42,8 +40,8 @@ import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.data.ClipEntity
 import com.holyvideo.app.data.playbackSelection
 import com.holyvideo.app.data.playbackUrl
+import com.holyvideo.app.catalog.DocumentSave
 import com.holyvideo.app.player.DebugExportInfo
-import com.holyvideo.app.player.DebugLogShare
 import com.holyvideo.app.player.HttpNeighborPrefetch
 import com.holyvideo.app.player.MediaHeaders
 import com.holyvideo.app.player.NeighborTarget
@@ -61,7 +59,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import com.holyvideo.app.data.playbackVariants
 import com.holyvideo.app.databinding.ActivityFeedBinding
-import java.io.File
 
 class FeedActivity : AppCompatActivity() {
     private lateinit var binding: ActivityFeedBinding
@@ -147,6 +144,33 @@ class FeedActivity : AppCompatActivity() {
 
     private val importPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (!uris.isNullOrEmpty()) model.import(uris)
+    }
+    private var pendingDebugLog: String? = null
+    private val saveDebugLog = registerForActivityResult(
+        ActivityResultContracts.CreateDocument(DocumentSave.DEBUG_LOG_MIME),
+    ) { uri ->
+        val text = pendingDebugLog
+        pendingDebugLog = null
+        if (uri == null || text == null) return@registerForActivityResult
+        Thread({
+            try {
+                val stream = contentResolver.openOutputStream(uri) ?: error("写不了这个位置")
+                stream.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                val documentId = try {
+                    android.provider.DocumentsContract.getDocumentId(uri)
+                } catch (_: Exception) {
+                    uri.lastPathSegment ?: uri.toString()
+                }
+                val message = DocumentSave.savedMessage(documentId)
+                runOnUiThread {
+                    if (!isFinishing) Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (!isFinishing) Toast.makeText(this, error.message ?: "保存失败", Toast.LENGTH_LONG).show()
+                }
+            }
+        }, "holyvideo-debug-export").apply { isDaemon = true }.start()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -1041,14 +1065,13 @@ class FeedActivity : AppCompatActivity() {
             model = Build.MODEL,
             androidRelease = Build.VERSION.RELEASE,
         )
-        val app = applicationContext
         Thread({
             try {
                 val text = PlaybackDebug.log.export(exportInfo)
-                val file = DebugLogShare.writeExport(File(app.cacheDir, DebugLogShare.CACHE_DIR), text)
-                val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
                 runOnUiThread {
-                    if (!isFinishing) shareDebugFile(uri, exportInfo.versionName)
+                    if (isFinishing) return@runOnUiThread
+                    pendingDebugLog = text
+                    saveDebugLog.launch(DocumentSave.DEBUG_LOG_NAME)
                 }
             } catch (_: Exception) {
                 runOnUiThread {
@@ -1056,24 +1079,6 @@ class FeedActivity : AppCompatActivity() {
                 }
             }
         }, "holyvideo-debug-export").apply { isDaemon = true }.start()
-    }
-
-    private fun shareDebugFile(uri: Uri, versionName: String) {
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "HolyVideo $versionName debug log")
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_TEXT, DebugLogShare.attachmentHint(versionName))
-            clipData = ClipData.newRawUri(DebugLogShare.FILE_NAME, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        val chooser = Intent.createChooser(send, "导出调试日志")
-        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        try {
-            startActivity(chooser)
-        } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this, "没有可以分享的应用", Toast.LENGTH_SHORT).show()
-        }
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
