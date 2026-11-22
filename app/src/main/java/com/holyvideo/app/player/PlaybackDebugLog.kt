@@ -79,6 +79,38 @@ internal class PlaybackDebugLog(
         }
     }
 
+    /**
+     * Writes on the crashing thread. The background writer may not run again
+     * before the process exits. The message is omitted so a caption or URL
+     * inside it is not stored.
+     */
+    fun crash(threadName: String, error: Throwable) {
+        if (!enabled) return
+        val written = ArrayList<String>(28)
+        written += format(
+            "crash",
+            listOf("thread" to threadName.take(40), "type" to error.javaClass.simpleName),
+        )
+        for (frame in error.stackTrace.take(24)) {
+            val at = "${frame.className.substringAfterLast('.')}.${frame.methodName}:${frame.lineNumber}"
+            written += format("crash-frame", listOf("at" to at))
+        }
+        val cause = error.cause
+        if (cause != null) {
+            written += format("crash-cause", listOf("type" to cause.javaClass.simpleName))
+        }
+        synchronized(lock) {
+            for (line in written) lines.addLast(line)
+            trimLocked()
+        }
+        for (line in written) {
+            try {
+                store?.append(line)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private fun format(event: String, fields: List<Pair<String, String>>): String {
         val safeEvent = sanitize(event).ifBlank { "event" }
         val body = fields.joinToString(" ") { (key, value) ->
@@ -284,6 +316,8 @@ internal object PlaybackDebug {
     private val io: Executor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "holyvideo-debug-log").apply { isDaemon = true }
     }
+    @Volatile
+    private var crashHookInstalled: Boolean = false
 
     @Volatile
     var log: PlaybackDebugLog = PlaybackDebugLog()
@@ -291,6 +325,25 @@ internal object PlaybackDebug {
 
     fun install(directory: File) {
         log = PlaybackDebugLog(store = DebugLogFiles(directory), writer = io)
+        installCrashHook()
+    }
+
+    private fun installCrashHook() {
+        if (crashHookInstalled) return
+        crashHookInstalled = true
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            try {
+                log.crash(thread.name, error)
+            } catch (_: Throwable) {
+            }
+            if (previous != null) {
+                previous.uncaughtException(thread, error)
+            } else {
+                android.os.Process.killProcess(android.os.Process.myPid())
+                kotlin.system.exitProcess(10)
+            }
+        }
     }
 
     fun note(event: String, vararg fields: Pair<String, String>) {

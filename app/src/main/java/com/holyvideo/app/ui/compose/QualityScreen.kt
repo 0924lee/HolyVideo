@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -34,6 +35,10 @@ fun QualityScreen(
     val resolved = SourceVariants.choose(variants, tier)
     val showHighest = variants.size > 1 || tier.kind != QualityTier.MAX
     val note = SourceVariants.sheetNote(variants, tier, telegram)
+    DisposableEffect(Unit) {
+        ScreenLog.action("quality", "shown")
+        onDispose { ScreenLog.action("quality", "close") }
+    }
     Column(
         Modifier
             .fillMaxWidth()
