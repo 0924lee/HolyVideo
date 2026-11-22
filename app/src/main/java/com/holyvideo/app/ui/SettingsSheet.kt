@@ -83,7 +83,7 @@ object SettingsSheet {
         column.addView(toggle(activity, dp, "预取下一条", "缓存相邻一条的开头。X 要等当前这条开始播放。预热打开时，下一条交给下面的静音播放器；预热关掉时按所选清晰度的真实码率写入缓存，大约 2.5 秒，最多约 3MB，没有码率时仍约 768KB。上一条始终按码率写入，上限约 1MB。当前这条重新缓冲时会先停掉这次预取。Telegram 先把正在播的这条缓冲到大约 8MB，再给下一条大约 1MB，最多大约 8MB，不会整段下载", current.prefetch) {
             push(current.copy(prefetch = it))
         })
-        column.addView(toggle(activity, dp, "X 播放器预热", "默认打开。只给 X 的下一条准备一个静音播放器，大约 2.5 秒、最多约 3MB，写入同一缓存，不下载整段，也不出声。滑到它时先停掉这个播放器，画面仍按原来的方式关掉再准备。关掉后不再创建它，下一条回到按码率预取。Telegram 不用。预取关掉时这里也不会下载", current.xWarm) {
+        column.addView(toggle(activity, dp, "X 播放器预热", "默认打开。只给 X 的下一条准备一个播放器，大约 2.5 秒、最多约 3MB，不下载整段。滑到这条时如果还是它，就直接接着播，不再重新准备；只有正在看的这一条能出声。对不上就仍按原来的方式关掉再准备。关掉后不再使用这个播放器。Telegram 不用。预取关掉时这里也不会下载", current.xWarm) {
             push(current.copy(xWarm = it))
         })
 

@@ -45,8 +45,10 @@ import com.holyvideo.app.player.HttpNeighborPrefetch
 import com.holyvideo.app.player.MediaHeaders
 import com.holyvideo.app.player.NeighborTarget
 import com.holyvideo.app.player.PlaybackDebug
-import com.holyvideo.app.player.XWarmPlayer
-import com.holyvideo.app.player.XWarmSession
+import com.holyvideo.app.player.XClaim
+import com.holyvideo.app.player.XFeedEngine
+import com.holyvideo.app.player.XOffer
+import com.holyvideo.app.player.XPlaybackDirector
 import com.holyvideo.app.telegram.TelegramClient
 import com.holyvideo.app.telegram.TelegramException
 import com.holyvideo.app.telegram.TelegramPlayback
@@ -76,25 +78,33 @@ class FeedActivity : AppCompatActivity() {
     private var shownPlayer = PlayerSettings()
     private var playerApplied = false
     private val preloader by lazy { (application as HolyVideoApp).preloader }
-    private val xWarm by lazy { XWarmSession(XWarmPlayer(applicationContext)) }
+    private val xEngine by lazy { XFeedEngine(applicationContext) }
+    private val xPlayback by lazy { XPlaybackDirector(xEngine) }
     private var warmCurrentHttp = false
     private val httpNeighbors by lazy {
         HttpNeighborPrefetch(
             start = { targets ->
-                val before = xWarm.slot()
-                val rest = xWarm.offer(warmCurrentHttp, targets)
-                val slot = xWarm.slot()
-                PlaybackDebug.note("prefetch-start", "count" to rest.size.toString())
-                if (slot != null && slot != before) {
-                    PlaybackDebug.note("warm-start", "url" to slot)
-                } else if (slot != null) {
-                    PlaybackDebug.note("warm-reuse", "url" to slot)
+                xPlayback.holdWarm(false)
+                val ahead = targets.firstOrNull { it.ahead && XPlaybackDirector.isPublicHttp(it.url) }
+                val offer = if (ahead == null) XOffer.SKIP else xPlayback.offer(warmCurrentHttp, ahead.url)
+                val rest = if (offer == XOffer.SKIP || ahead == null) {
+                    targets
+                } else {
+                    targets.filterNot { it.ahead && it.url == ahead.url }
                 }
+                when (offer) {
+                    XOffer.PREPARE -> PlaybackDebug.note("x-prepare", "url" to ahead?.url.orEmpty())
+                    XOffer.ALREADY -> PlaybackDebug.note("x-prepare", "url" to ahead?.url.orEmpty(), "kept" to "true")
+                    XOffer.SKIP -> if (ahead != null && warmCurrentHttp && xPlayback.enabled) {
+                        PlaybackDebug.note("x-bytes", "url" to ahead.url)
+                    }
+                }
+                PlaybackDebug.note("prefetch-start", "count" to rest.size.toString())
                 if (rest.isNotEmpty()) preloader.preload(rest, MediaHeaders.forAttempt(0))
             },
             cancelFetch = {
                 preloader.cancel()
-                if (xWarm.cancel()) PlaybackDebug.note("warm-cancel")
+                xPlayback.holdWarm(true)
                 PlaybackDebug.note("prefetch-cancel")
             },
         )
@@ -149,8 +159,20 @@ class FeedActivity : AppCompatActivity() {
             }
         }
         adapter.telegramQualities = { key -> TelegramClient.get(this).qualities(key) }
+        xEngine.onPrepared = { slot, generation -> xPlayback.onPrepared(slot, generation) }
+        xEngine.onFailed = { slot, generation -> xPlayback.onFailed(slot, generation) }
+        adapter.xFeed = xEngine
+        adapter.onXReleased = { slot ->
+            PlaybackDebug.note("slot-release", "slot" to slot.toString())
+            xPlayback.onSlotStopped(slot)
+        }
+        adapter.onXFallback = { slot, reason ->
+            PlaybackDebug.note("slot-fallback", "reason" to reason, "slot" to slot.toString())
+            xPlayback.onSlotStopped(slot)
+        }
         adapter.onHttpPlaying = { itemKey ->
             if (!isFinishing) {
+                xPlayback.holdWarm(false)
                 PlaybackDebug.note(
                     "playing-state",
                     "clip" to itemKey,
@@ -354,6 +376,7 @@ class FeedActivity : AppCompatActivity() {
             restorePaused = false
             if (paused) userPaused = true
         }
+        xPlayback.silenceAll()
         holders.filter { it.bindingAdapterPosition != position }.forEach { holder ->
             holder.boundClip()?.let { leaving ->
                 model.notePosition(leaving.catalogId, leaving.itemKey, holder.playbackPosition())
@@ -363,34 +386,66 @@ class FeedActivity : AppCompatActivity() {
         val http = clip.mp4Url.startsWith("http")
         warmCurrentHttp = http
         val playbackUrl = if (http) clip.playbackUrl(adapter.qualityTier) else ""
-        if (http) {
-            val logWarm = xWarm.enabled
-            val hit = xWarm.claim(playbackUrl)
-            if (logWarm) {
-                PlaybackDebug.note(
-                    if (hit) "warm-hit" else "warm-miss",
-                    "clip" to clip.itemKey,
-                    "quality" to adapter.qualityTier.encode(),
-                    "url" to playbackUrl,
-                    "visible" to "gsy-release-prepare",
-                )
-            }
-        } else {
-            if (xWarm.cancel()) PlaybackDebug.note("warm-cancel", "reason" to "not-x")
-        }
-        PlaybackDebug.note(
-            "prepare",
-            "clip" to clip.itemKey,
-            "kind" to if (http) "x" else clip.mediaType,
-            "quality" to adapter.qualityTier.encode(),
-        )
-        GSYVideoManager.releaseAllVideos()
         val resume = if (seek >= 0L) seek else model.resumeMs(clip)
         val stayPaused = if (seek >= 0L) paused else !state.player.autoplay
-        if (resume > 0L || stayPaused) {
-            current.play(muted, seekMs = resume.coerceAtLeast(0L), stayPaused = stayPaused)
-        } else {
-            current.play(muted)
+        var promoted = false
+        if (http && xPlayback.enabled && !state.player.confirmMobileData) {
+            when (val claim = xPlayback.claim(playbackUrl, play = !stayPaused, volume = if (muted || stayPaused) 0f else 1f)) {
+                is XClaim.Promote -> {
+                    GSYVideoManager.releaseAllVideos()
+                    promoted = current.adoptPromoted(
+                        slot = claim.slot,
+                        generation = claim.generation,
+                        url = playbackUrl,
+                        mutedNow = muted,
+                        seekMs = resume,
+                        stayPaused = stayPaused,
+                    )
+                    if (promoted) {
+                        PlaybackDebug.note(
+                            "slot-promotion",
+                            "clip" to clip.itemKey,
+                            "quality" to adapter.qualityTier.encode(),
+                            "url" to playbackUrl,
+                            "reprepare" to "false",
+                            "ready" to claim.ready.toString(),
+                        )
+                    } else {
+                        xPlayback.onSlotStopped(claim.slot)
+                        PlaybackDebug.note(
+                            "slot-fallback",
+                            "reason" to "attach",
+                            "clip" to clip.itemKey,
+                            "url" to playbackUrl,
+                        )
+                    }
+                }
+                is XClaim.Fallback -> PlaybackDebug.note(
+                    "slot-fallback",
+                    "reason" to claim.reason,
+                    "clip" to clip.itemKey,
+                    "url" to playbackUrl,
+                )
+            }
+        } else if (http && xPlayback.enabled) {
+            xPlayback.stopAll()
+            PlaybackDebug.note("slot-fallback", "reason" to "mobile-confirm", "clip" to clip.itemKey)
+        } else if (!http) {
+            if (xPlayback.cancelWarm()) PlaybackDebug.note("slot-release", "reason" to "not-x")
+        }
+        if (!promoted) {
+            PlaybackDebug.note(
+                "prepare",
+                "clip" to clip.itemKey,
+                "kind" to if (http) "x" else clip.mediaType,
+                "quality" to adapter.qualityTier.encode(),
+            )
+            GSYVideoManager.releaseAllVideos()
+            if (resume > 0L || stayPaused) {
+                current.play(muted, seekMs = resume.coerceAtLeast(0L), stayPaused = stayPaused)
+            } else {
+                current.play(muted)
+            }
         }
         warmTelegram(position, clip, state.player.prefetch)
         httpNeighbors.prepare(
@@ -788,14 +843,22 @@ class FeedActivity : AppCompatActivity() {
         val warmChanged = playerApplied && warmWas != player.xWarm
         shownPlayer = player
         playerApplied = true
-        xWarm.setEnabled(player.xWarm)
+        xEngine.releaseOnFocusLoss = player.releaseOnAudioFocusLoss
+        val warmTurnedOff = warmChanged && !player.xWarm
+        xPlayback.setEnabled(player.xWarm)
         PlaybackDebug.log.enabled = player.debugLog
         if (!changed) return
         applyRequestedOrientation()
         visibleHolders().forEach { it.applyPlayerSettings() }
         scheduleAutoHide()
         if (prefetchChanged) syncHttpPrefetch(state, player.prefetch)
-        if (warmChanged) syncXWarm(state)
+        if (warmTurnedOff) {
+            val position = binding.pager.currentItem
+            visibleHolders().firstOrNull { it.bindingAdapterPosition == position }?.idle()
+            playPosition(position)
+        } else if (warmChanged) {
+            syncXWarm(state)
+        }
     }
 
     private fun syncXWarm(state: FeedUi) {
@@ -822,6 +885,7 @@ class FeedActivity : AppCompatActivity() {
             neighbors = neighborTargets(state.clips, position, state.qualityTier),
             stillPlaying = http && holder?.playingHttpItemKey() == clip.itemKey,
         )
+        if (!enabled) xPlayback.cancelWarm()
     }
 
     private fun applyOrientationUi() {
@@ -919,7 +983,10 @@ class FeedActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (!userPaused) GSYVideoManager.onResume()
+        if (!userPaused) {
+            GSYVideoManager.onResume()
+            xPlayback.restoreVisible(play = true, volume = if (model.ui.value.muted) 0f else 1f)
+        }
         val position = binding.pager.currentItem
         val clip = model.ui.value.clips.getOrNull(position)
         if (clip != null && visibleHolders().any { it.bindingAdapterPosition == position && it.playingHttpItemKey() == clip.itemKey }) {
@@ -931,6 +998,7 @@ class FeedActivity : AppCompatActivity() {
     override fun onPause() {
         rememberCurrentPosition()
         super.onPause()
+        xPlayback.quiesce()
         GSYVideoManager.onPause()
     }
 
@@ -950,8 +1018,8 @@ class FeedActivity : AppCompatActivity() {
         chromeHandler.removeCallbacks(hideChrome)
         PlaybackDebug.note("lifecycle", "state" to "destroy")
         httpNeighbors.onExit()
-        PlaybackDebug.note("warm-release")
-        xWarm.release()
+        PlaybackDebug.note("slot-release", "reason" to "destroy")
+        xPlayback.release()
         GSYVideoManager.releaseAllVideos()
         super.onDestroy()
     }
