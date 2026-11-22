@@ -10,6 +10,11 @@ object PlayerChrome {
     const val BUTTON_BLOCK_DP = 56
     const val LANDSCAPE_GAP_DP = 4
     const val PORTRAIT_GAP_DP = 10
+    const val SEEK_BAR_DP = 48
+    const val SEEK_COLUMN_PADDING_BOTTOM_DP = 4
+    const val PORTRAIT_TOP_BAR_DP = 56
+    const val LANDSCAPE_TOP_BAR_DP = 60
+    const val RAIL_BUTTON_COUNT = 5
 
     data class PanelFrame(
         val widthDp: Int,
@@ -55,6 +60,57 @@ object PlayerChrome {
 
     fun sideRailScrolls(availableHeightDp: Int, contentHeightDp: Int): Boolean {
         return availableHeightDp > 0 && contentHeightDp > availableHeightDp
+    }
+
+    /**
+     * How far the side rail sits above the bottom of the screen.
+     * The last action is centered on the elapsed/total label when that still
+     * leaves the button above the seek bar. Otherwise the button rests on the
+     * top of the seek bar, which is the bottom of that label.
+     */
+    fun sideRailBottomMarginPx(
+        bottomInsetPx: Int,
+        seekBarPx: Int,
+        seekPaddingBottomPx: Int,
+        timeRowPx: Int,
+        lastButtonPx: Int,
+    ): Int {
+        val seekTop = bottomInsetPx.coerceAtLeast(0) +
+            seekPaddingBottomPx.coerceAtLeast(0) +
+            seekBarPx.coerceAtLeast(0)
+        val centered = seekTop + timeRowPx.coerceAtLeast(0) / 2 - lastButtonPx.coerceAtLeast(0) / 2
+        return maxOf(centered, seekTop)
+    }
+
+    data class SideRailFrame(
+        val topMarginPx: Int,
+        val bottomMarginPx: Int,
+        val heightPx: Int,
+        val scrolls: Boolean,
+    )
+
+    /**
+     * Bottom-align the rail on [bottomMarginPx]. When the actions do not fit
+     * between the top bar and the time row, the viewport scrolls inside that band
+     * and the bottom edge stays put.
+     */
+    fun sideRailFrame(
+        parentPx: Int,
+        topInsetPx: Int,
+        topBarPx: Int,
+        bottomMarginPx: Int,
+        contentPx: Int,
+    ): SideRailFrame {
+        val top = topInsetPx.coerceAtLeast(0) + topBarPx.coerceAtLeast(0)
+        val bottom = bottomMarginPx.coerceAtLeast(0)
+        val available = (parentPx - top - bottom).coerceAtLeast(0)
+        val scrolls = contentPx > available && available > 0
+        return SideRailFrame(
+            topMarginPx = if (scrolls) top else 0,
+            bottomMarginPx = bottom,
+            heightPx = if (scrolls) available else 0,
+            scrolls = scrolls,
+        )
     }
 
     /**
