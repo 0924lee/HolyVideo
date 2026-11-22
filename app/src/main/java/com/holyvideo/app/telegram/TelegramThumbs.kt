@@ -48,6 +48,76 @@ object TelegramThumbs {
         File(dir, cacheName(mediaKey) + ".still").writeBytes(byteArrayOf(1))
     }
 
+    fun root(cacheDir: File): File = File(cacheDir, "telegram-thumbs")
+
+    /** One directory per account. A blank id stays in `session` until GetMe returns. */
+    fun accountDir(cacheRoot: File, accountId: String): File {
+        val safe = accountId.map { ch ->
+            if (ch.isLetterOrDigit() || ch == '-' || ch == '_') ch else '_'
+        }.joinToString("").ifBlank { "session" }
+        return File(cacheRoot, safe).apply { mkdirs() }
+    }
+
+    /** Move thumbs written before the account id was known. Other account folders stay. */
+    fun adoptLegacy(cacheRoot: File, accountId: String) {
+        val dest = accountDir(cacheRoot, accountId)
+        cacheRoot.listFiles()?.forEach { file ->
+            if (!file.isFile) return@forEach
+            val target = File(dest, file.name)
+            if (!target.exists()) file.renameTo(target) else file.delete()
+        }
+        val session = File(cacheRoot, "session")
+        if (session.isDirectory && session.absolutePath != dest.absolutePath) {
+            session.listFiles()?.forEach { file ->
+                if (!file.isFile) return@forEach
+                val target = File(dest, file.name)
+                if (!target.exists()) file.renameTo(target) else file.delete()
+            }
+            session.delete()
+        }
+    }
+
+    fun deleteAll(cacheDir: File) {
+        root(cacheDir).deleteRecursively()
+    }
+
+    /**
+     * Copy a finished still beside the mini image, then mark it.
+     * A `.part` file is never shown, so a failed copy cannot count as the sharp image.
+     */
+    fun publishStill(dir: File, mediaKey: String, extension: String, source: File): String? {
+        if (!source.isFile || source.length() <= 32L) return null
+        dir.mkdirs()
+        val dest = destination(dir, mediaKey, extension)
+        val part = File(dir, dest.name + ".part")
+        part.delete()
+        try {
+            source.inputStream().use { input -> part.outputStream().use { input.copyTo(it) } }
+        } catch (_: Exception) {
+            part.delete()
+            return null
+        }
+        if (dest.exists() && !dest.delete()) {
+            part.delete()
+            return null
+        }
+        if (!part.renameTo(dest)) {
+            part.delete()
+            return null
+        }
+        noteStill(dir, mediaKey)
+        dest.setLastModified(System.currentTimeMillis())
+        return dest.absolutePath
+    }
+
+    fun discardNamed(dir: File, cacheName: String) {
+        File(dir, "$cacheName.still").delete()
+        listOf("jpg", "png", "webp").forEach { ext ->
+            File(dir, "$cacheName.$ext").delete()
+            File(dir, "$cacheName.$ext.part").delete()
+        }
+    }
+
     fun stage(dir: File, mediaKey: String): ThumbStage {
         val path = existing(dir, mediaKey) ?: return ThumbStage.NONE
         if (File(dir, cacheName(mediaKey) + ".still").isFile) return ThumbStage.STILL
