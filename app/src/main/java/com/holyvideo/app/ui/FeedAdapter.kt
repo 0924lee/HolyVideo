@@ -69,6 +69,8 @@ class FeedAdapter(
     var endInset: Int = 0
     var onTelegram: ((ClipEntity, Long, Boolean) -> Unit)? = null
     var onTelegramFull: ((ClipEntity, Long, Boolean) -> Unit)? = null
+    var onHttpPlaying: ((String) -> Unit)? = null
+    var onHttpFailed: ((String) -> Unit)? = null
     var previewOf: ((String) -> String?)? = null
     var requestPreview: ((String, (String) -> Unit) -> Unit)? = null
     var telegramQualities: ((String) -> List<TelegramQualityOption>)? = null
@@ -292,6 +294,15 @@ class FeedAdapter(
                 binding.player.currentState in FeedViewModel.playingStates
         }
 
+        fun playingHttpItemKey(): String? {
+            val item = clip ?: return null
+            val url = startedUrl ?: return null
+            if (!url.startsWith("http") || TelegramPlayback.isStreamUrl(url)) return null
+            if (wantsPause) return null
+            if (binding.player.currentState != GSYVideoView.CURRENT_STATE_PLAYING) return null
+            return item.itemKey
+        }
+
         fun play(mutedNow: Boolean, seekMs: Long = -1L, stayPaused: Boolean = false) {
             val item = clip ?: return
             renderMute(mutedNow)
@@ -341,8 +352,8 @@ class FeedAdapter(
             refreshQualityLabel()
         }
 
-        fun applyTier() {
-            val item = clip ?: return
+        fun applyTier(): Boolean {
+            val item = clip ?: return false
             refreshQualityLabel()
             if (item.mediaType == "telegram" && !item.mp4Url.startsWith("http")) {
                 val chosen = TelegramQualities.select(
@@ -351,18 +362,19 @@ class FeedAdapter(
                 )
                 val url = chosen?.let { TelegramPlayback.streamUrl(it.fileId) }
                 val playing = binding.player.currentState in FeedViewModel.playingStates
-                if (url != null && url == startedUrl && playing) return
+                if (url != null && url == startedUrl && playing) return false
                 val paused = wantsPause || binding.player.currentState == GSYVideoView.CURRENT_STATE_PAUSE
                 val position = binding.player.currentPositionWhenPlaying.toLong().coerceAtLeast(lastPositionMs)
                 onTelegram?.invoke(item, position.coerceAtLeast(0L), paused)
-                return
+                return true
             }
-            if (!item.mp4Url.startsWith("http")) return
+            if (!item.mp4Url.startsWith("http")) return false
             val paused = wantsPause || binding.player.currentState == GSYVideoView.CURRENT_STATE_PAUSE
             val position = binding.player.currentPositionWhenPlaying.toLong().coerceAtLeast(0L)
-            val plan = PlaybackPlan.switchQuality(item.playbackVariants(), qualityTier, position, paused) ?: return
-            if (plan.url == startedUrl && binding.player.currentState in FeedViewModel.playingStates) return
+            val plan = PlaybackPlan.switchQuality(item.playbackVariants(), qualityTier, position, paused) ?: return false
+            if (plan.url == startedUrl && binding.player.currentState in FeedViewModel.playingStates) return false
             replay(attempt, seekMs = plan.seekMs, stayPaused = plan.stayPaused, forcedUrl = plan.url)
+            return true
         }
 
         fun updatePresentation() {
@@ -606,6 +618,7 @@ class FeedAdapter(
                         }
                         binding.pauseIcon.visibility = View.GONE
                         onUserPaused(false)
+                        if (!stream && url.startsWith("http")) onHttpPlaying?.invoke(item.itemKey)
                     }
 
                     GSYVideoView.CURRENT_STATE_PAUSE -> {
@@ -621,7 +634,10 @@ class FeedAdapter(
                         onUserPaused(true)
                     }
 
-                    GSYVideoView.CURRENT_STATE_ERROR -> onFailed(token)
+                    GSYVideoView.CURRENT_STATE_ERROR -> {
+                        if (!stream && url.startsWith("http")) onHttpFailed?.invoke(item.itemKey)
+                        onFailed(token)
+                    }
                 }
             })
             val started = binding.player.playUrl(

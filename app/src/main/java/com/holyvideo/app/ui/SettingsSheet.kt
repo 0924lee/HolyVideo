@@ -79,7 +79,7 @@ object SettingsSheet {
         column.addView(toggle(activity, dp, "记住每条的进度", "再次滑回这条时从上次继续。默认关闭，所以现在仍是从头播", current.resumePosition) {
             push(current.copy(resumePosition = it))
         })
-        column.addView(toggle(activity, dp, "预取下一条", "提前缓存相邻一条的开头。X 大约 768KB。Telegram 先把正在播的这条缓冲到大约 8MB，再给下一条大约 1MB，最多大约 8MB，不会整段下载", current.prefetch) {
+        column.addView(toggle(activity, dp, "预取下一条", "缓存相邻一条的开头。X 要等当前这条开始播放后再缓存大约 768KB，换片会停掉还没下完的那次。Telegram 先把正在播的这条缓冲到大约 8MB，再给下一条大约 1MB，最多大约 8MB，不会整段下载", current.prefetch) {
             push(current.copy(prefetch = it))
         })
 
