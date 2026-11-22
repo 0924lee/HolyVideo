@@ -19,6 +19,10 @@ data class PlayerSettings(
     val rememberQuality: Boolean = true,
     val cacheLimitMb: Int = DEFAULT_CACHE_MB,
     val confirmMobileData: Boolean = false,
+    /** Muted one-slot prepare of the next X http(s) item. Off restores byte prefetch plus release-then-prepare. */
+    val xWarm: Boolean = true,
+    /** Detailed playback log. Off does not append event lines. */
+    val debugLog: Boolean = false,
 ) {
     fun normalized(): PlayerSettings = copy(
         speed = coerceSpeed(speed),

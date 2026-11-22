@@ -81,6 +81,8 @@ class SettingsStore(context: Context) {
             rememberQuality = prefs[KEY_REMEMBER_QUALITY] ?: true,
             cacheLimitMb = PlayerSettings.readCacheMb(prefs[KEY_CACHE_MB]),
             confirmMobileData = prefs[KEY_CONFIRM_MOBILE] ?: false,
+            xWarm = prefs[KEY_X_WARM] ?: true,
+            debugLog = prefs[KEY_DEBUG_LOG] ?: false,
         )
     }
 
@@ -101,6 +103,8 @@ class SettingsStore(context: Context) {
             prefs[KEY_REMEMBER_QUALITY] = value.rememberQuality
             prefs[KEY_CACHE_MB] = value.cacheLimitMb
             prefs[KEY_CONFIRM_MOBILE] = value.confirmMobileData
+            prefs[KEY_X_WARM] = value.xWarm
+            prefs[KEY_DEBUG_LOG] = value.debugLog
         }
     }
 
@@ -157,6 +161,8 @@ class SettingsStore(context: Context) {
         private val KEY_REMEMBER_QUALITY = booleanPreferencesKey("player_remember_quality")
         private val KEY_CACHE_MB = intPreferencesKey("player_cache_mb")
         private val KEY_CONFIRM_MOBILE = booleanPreferencesKey("player_confirm_mobile")
+        private val KEY_X_WARM = booleanPreferencesKey("player_x_warm")
+        private val KEY_DEBUG_LOG = booleanPreferencesKey("player_debug_log")
         private val KEY_RESUME_MAP = stringPreferencesKey("player_resume_map")
     }
 }

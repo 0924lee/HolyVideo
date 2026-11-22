@@ -116,6 +116,19 @@ internal class HttpNeighborPrefetch(
         cancelFetch()
     }
 
+    /**
+     * The current HTTP clip is already playing and the neighbor split changed
+     * (for example the X warm player was turned on or off). Restart the armed
+     * targets once. Does nothing before the first play, while suspended, or
+     * when prefetch is off.
+     */
+    fun refresh() {
+        if (suspended || !enabled || !fired || clipKey.isEmpty()) return
+        fired = false
+        cancelFetch()
+        onEffectivePlaying(clipKey)
+    }
+
     private fun arm(
         clipKey: String,
         playbackUrl: String,
