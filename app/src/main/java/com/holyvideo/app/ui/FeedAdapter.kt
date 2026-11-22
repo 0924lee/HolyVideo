@@ -71,6 +71,7 @@ class FeedAdapter(
     var onTelegramFull: ((ClipEntity, Long, Boolean) -> Unit)? = null
     var onHttpPlaying: ((String) -> Unit)? = null
     var onHttpFailed: ((String) -> Unit)? = null
+    var onHttpStalled: ((String) -> Unit)? = null
     var previewOf: ((String) -> String?)? = null
     var requestPreview: ((String, (String) -> Unit) -> Unit)? = null
     var telegramQualities: ((String) -> List<TelegramQualityOption>)? = null
@@ -593,6 +594,12 @@ class FeedAdapter(
                     GSYVideoView.CURRENT_STATE_PLAYING_BUFFERING_START,
                     -> {
                         binding.buffering.visibility = View.VISIBLE
+                        if (state == GSYVideoView.CURRENT_STATE_PLAYING_BUFFERING_START &&
+                            !stream &&
+                            url.startsWith("http")
+                        ) {
+                            onHttpStalled?.invoke(item.itemKey)
+                        }
                         if (stream && !sawFrame && !keepCover) {
                             showStatus("正在缓冲", "开头到了就播放", retry = false, rematch = false)
                         }

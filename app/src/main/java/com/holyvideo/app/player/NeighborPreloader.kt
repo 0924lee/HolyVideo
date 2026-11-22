@@ -31,15 +31,18 @@ class NeighborPreloader(context: Context) {
         Thread(runnable, "holyvideo-preload").apply { isDaemon = true }
     }
 
-    fun preload(urls: List<String>, headers: Map<String, String>) {
+    internal fun preload(targets: List<NeighborTarget>, headers: Map<String, String>) {
         val ticket = run.begin()
-        val targets = urls.filter { it.startsWith("http://") || it.startsWith("https://") }.distinct()
-        if (targets.isEmpty()) return
+        val ordered = targets
+            .filter { it.url.startsWith("http://") || it.url.startsWith("https://") }
+            .distinctBy { it.url }
+            .sortedByDescending { it.ahead }
+        if (ordered.isEmpty()) return
         executor.execute {
-            for (url in targets) {
+            for (target in ordered) {
                 if (!run.isCurrent(ticket)) return@execute
                 try {
-                    prefetch(url, headers, ticket)
+                    prefetch(target, headers, ticket)
                 } catch (_: Exception) {
                     // A bad neighbor must not affect the clip that is already playing.
                 }
@@ -55,7 +58,9 @@ class NeighborPreloader(context: Context) {
         run.cancel()
     }
 
-    private fun prefetch(url: String, headers: Map<String, String>, ticket: Int) {
+    private fun prefetch(target: NeighborTarget, headers: Map<String, String>, ticket: Int) {
+        val url = target.url
+        val length = NeighborStartup.bytes(target.bitRate, target.ahead)
         val cache = try {
             ExoSourceManager.acquireCacheSingleInstance(appContext, null)
         } catch (_: Exception) {
@@ -89,9 +94,9 @@ class NeighborPreloader(context: Context) {
                 if (!run.isCurrent(ticket)) return
                 val spec = DataSpec.Builder()
                     .setUri(Uri.parse(url))
-                    .setPosition(0)
-                    .setLength(NEIGHBOR_PRELOAD_BYTES)
-                    .build()
+                .setPosition(0)
+                .setLength(length)
+                .build()
                 CacheWriter(source, spec, null) { _, _, _ ->
                     if (!run.isCurrent(ticket)) throw InterruptedException("cancelled")
                 }.cache()
@@ -109,8 +114,8 @@ class NeighborPreloader(context: Context) {
     }
 
     companion object {
-        /** First bytes of the next HTTP clip. Unchanged from the previous release. */
-        internal const val NEIGHBOR_PRELOAD_BYTES = 768L * 1024L
+        /** Floor used when the selected rung has no real bitrate. */
+        internal const val NEIGHBOR_PRELOAD_BYTES = NeighborStartup.FLOOR_BYTES
     }
 }
 

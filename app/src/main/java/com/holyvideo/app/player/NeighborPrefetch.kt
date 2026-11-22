@@ -11,13 +11,19 @@ import java.util.concurrent.atomic.AtomicReference
  * contributes nothing until it is effectively playing. A newer clip, quality,
  * or exit invalidates the previous decision so a late callback cannot start it.
  */
+internal data class NeighborTarget(
+    val url: String,
+    val bitRate: Int,
+    val ahead: Boolean,
+)
+
 internal class HttpNeighborPrefetch(
-    private val start: (List<String>) -> Unit,
+    private val start: (List<NeighborTarget>) -> Unit,
     private val cancelFetch: () -> Unit,
 ) {
     private var clipKey: String = ""
     private var playbackUrl: String = ""
-    private var urls: List<String> = emptyList()
+    private var targets: List<NeighborTarget> = emptyList()
     private var enabled: Boolean = false
     private var fired: Boolean = false
     private var suspended: Boolean = false
@@ -26,33 +32,37 @@ internal class HttpNeighborPrefetch(
         clipKey: String,
         httpClip: Boolean,
         playbackUrl: String,
-        neighborUrls: List<String>,
+        neighbors: List<NeighborTarget>,
         prefetch: Boolean,
     ) {
         if (!httpClip) {
             clearArmed()
             cancelFetch()
             if (prefetch) {
-                val http = httpOnly(neighborUrls)
+                val http = httpOnly(neighbors)
                 if (http.isNotEmpty()) start(http)
             }
             return
         }
-        if (arm(clipKey, playbackUrl, neighborUrls, prefetch)) cancelFetch()
+        if (arm(clipKey, playbackUrl, neighbors, prefetch)) cancelFetch()
     }
 
     /** @return true when the armed request changed and any in-flight prefetch was cancelled */
     fun retarget(
         clipKey: String,
         playbackUrl: String,
-        neighborUrls: List<String>,
+        neighbors: List<NeighborTarget>,
         prefetch: Boolean,
     ): Boolean {
-        val changed = arm(clipKey, playbackUrl, neighborUrls, prefetch)
+        val changed = arm(clipKey, playbackUrl, neighbors, prefetch)
         if (changed) cancelFetch()
         return changed
     }
 
+    /**
+     * Starts the armed neighbor prefetch once. [clipKey] comes from the player's
+     * playback-state callback. That state is not a rendered video frame.
+     */
     fun onEffectivePlaying(clipKey: String) {
         val ready = take(clipKey) ?: return
         start(ready)
@@ -63,14 +73,14 @@ internal class HttpNeighborPrefetch(
         clipKey: String,
         httpClip: Boolean,
         playbackUrl: String,
-        neighborUrls: List<String>,
+        neighbors: List<NeighborTarget>,
         stillPlaying: Boolean,
     ) {
         if (!httpClip) {
             if (!enabled) cancelFetch()
             return
         }
-        val changed = arm(clipKey, playbackUrl, neighborUrls, enabled)
+        val changed = arm(clipKey, playbackUrl, neighbors, enabled)
         if (!enabled || changed) cancelFetch()
         if (enabled && stillPlaying) onEffectivePlaying(clipKey)
     }
@@ -78,6 +88,13 @@ internal class HttpNeighborPrefetch(
     fun onUserPause() = Unit
 
     fun onFailed(clipKey: String) {
+        if (clipKey.isEmpty() || clipKey != this.clipKey || !enabled) return
+        fired = false
+        cancelFetch()
+    }
+
+    /** Current HTTP playback ran out of buffer. Stop the neighbor transfer and allow the next play state to resume it. */
+    fun onPlaybackStalled(clipKey: String) {
         if (clipKey.isEmpty() || clipKey != this.clipKey || !enabled) return
         fired = false
         cancelFetch()
@@ -102,41 +119,44 @@ internal class HttpNeighborPrefetch(
     private fun arm(
         clipKey: String,
         playbackUrl: String,
-        neighborUrls: List<String>,
+        neighbors: List<NeighborTarget>,
         prefetch: Boolean,
     ): Boolean {
-        val http = if (prefetch) httpOnly(neighborUrls) else emptyList()
+        val http = if (prefetch) httpOnly(neighbors) else emptyList()
         val nowEnabled = prefetch && http.isNotEmpty()
         val same = this.clipKey == clipKey &&
             this.playbackUrl == playbackUrl &&
-            urls == http &&
+            targets == http &&
             enabled == nowEnabled &&
             clipKey.isNotEmpty()
         if (same) return false
         this.clipKey = clipKey
         this.playbackUrl = playbackUrl
-        this.urls = http
+        this.targets = http
         this.enabled = nowEnabled
         this.fired = false
         return true
     }
 
-    private fun take(clipKey: String): List<String>? {
+    private fun take(clipKey: String): List<NeighborTarget>? {
         if (suspended || !enabled || fired || clipKey.isEmpty() || clipKey != this.clipKey) return null
         fired = true
-        return urls
+        return targets
     }
 
     private fun clearArmed() {
         clipKey = ""
         playbackUrl = ""
-        urls = emptyList()
+        targets = emptyList()
         enabled = false
         fired = false
     }
 
-    private fun httpOnly(urls: List<String>): List<String> {
-        return urls.filter { it.startsWith("http://") || it.startsWith("https://") }.distinct()
+    private fun httpOnly(neighbors: List<NeighborTarget>): List<NeighborTarget> {
+        val http = neighbors.filter { it.url.startsWith("http://") || it.url.startsWith("https://") }
+        val ahead = http.filter { it.ahead }.distinctBy { it.url }
+        val behind = http.filterNot { it.ahead }.distinctBy { it.url }.filter { item -> ahead.none { it.url == item.url } }
+        return ahead + behind
     }
 }
 
