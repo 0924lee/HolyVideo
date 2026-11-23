@@ -42,11 +42,11 @@ fun HolyTheme(appearance: Appearance, content: @Composable () -> Unit) {
 @Composable
 fun SyncSystemBars(forceDark: Boolean = false) {
     val view = LocalView.current
-    val background = MiuixTheme.colorScheme.background
-    DisposableEffect(forceDark, background) {
+    val page = GroupedSurface.page(MiuixTheme.colorScheme)
+    DisposableEffect(forceDark, page) {
         val activity = view.context as? Activity
         if (activity != null) {
-            val light = !forceDark && background.luminance() > 0.6f
+            val light = !forceDark && page.luminance() > 0.6f
             val bars = WindowCompat.getInsetsController(activity.window, view)
             bars.isAppearanceLightStatusBars = light
             bars.isAppearanceLightNavigationBars = light

@@ -130,7 +130,7 @@ internal fun ThemePreview(floating: Boolean, frosted: Boolean) {
             .height(268.dp)
             .clip(RoundedCornerShape(28.dp))
             .border(1.dp, colors.dividerLine, RoundedCornerShape(28.dp))
-            .background(colors.background)
+            .background(GroupedSurface.page(colors))
             .padding(14.dp),
     ) {
         Text(
@@ -154,9 +154,10 @@ internal fun ThemePreview(floating: Boolean, frosted: Boolean) {
                 .fillMaxWidth()
                 .weight(1f)
                 .clip(RoundedCornerShape(12.dp))
-                .background(colors.surface),
+                .background(GroupedSurface.card(colors)),
         )
-        val barColor = if (frosted) colors.surface.copy(alpha = 0.72f) else colors.surface
+        val bar = GroupedSurface.card(colors)
+        val barColor = if (frosted) bar.copy(alpha = 0.72f) else bar
         val shape = if (floating) RoundedCornerShape(20.dp) else RoundedCornerShape(8.dp)
         Row(
             Modifier
