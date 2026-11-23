@@ -33,8 +33,14 @@ class ShellHostTest {
         listOf("主题设置", "跟随系统", "浅色", "深色", "启用 Monet 颜色", "模糊", "悬浮底栏", "液态玻璃").forEach {
             assertTrue(it, theme.contains(it))
         }
-        assertTrue(theme.contains("播放画面用半透明底"))
-        assertTrue(theme.contains("播放画面不做折射"))
+        assertTrue(theme.contains("三页同一套"))
+        assertFalse(theme.contains("播放画面用半透明底"))
+        assertFalse(theme.contains("播放画面不做折射"))
+        assertTrue(source("AppShell.kt").contains("rememberPlayerBackdrop"))
+        assertTrue(source("PlayerSample.kt").contains("samplesVideoFrames = false"))
+        assertFalse(source("PlayerSample.kt").contains("PixelCopy"))
+        assertFalse(source("PlayerSample.kt").contains("MediaProjection"))
+        assertTrue(source("FeedActivity.kt").contains("PlayerSample"))
         val bar = source("MainTabBar.kt")
         assertTrue(bar.contains("HolyLiquidCapsule"))
         assertTrue(bar.contains("catalogBlur"))

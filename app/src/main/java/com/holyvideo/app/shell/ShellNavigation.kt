@@ -69,19 +69,68 @@ object ShellNavigation {
 }
 
 /**
- * Floating capsule insets. The page stays full-bleed behind the bar so blur
- * can sample real content; these gaps are what make the capsule read as floating.
+ * Floating capsule geometry.
+ *
+ * A four-tab reference bar keeps each item at least [ITEM_DP], plus a fixed
+ * [INNER_DP] inset on each side of the capsule and [SIDE_DP] outside it.
+ * This app has three tabs. Each tab uses that same item width, the inner
+ * inset stays 4dp, and the shorter capsule is centered. Item width shrinks
+ * only when the four-tab bar would no longer fit, or when a label is wider
+ * than the floor and the screen cannot hold it. The inner inset is not scaled
+ * by the tab count.
  */
 object FloatingBarSpec {
     const val SIDE_DP = 28
     const val CAPSULE_DP = 64
+    const val INNER_DP = 4
+    const val ITEM_DP = 76
+    const val REFERENCE_TABS = 4
+    const val ICON_DP = 24
+    const val LABEL_SP = 11
+    const val LABEL_LINE_SP = 14
+    const val LABEL_GAP_DP = 1
+    const val PILL_DP = 56
     const val BOTTOM_GAP_DP = 8
     const val BOTTOM_GAP_WITHOUT_NAV_DP = 28
 
     fun bottomGapDp(navigationInsetDp: Int): Int {
         return if (navigationInsetDp > 0) BOTTOM_GAP_DP else BOTTOM_GAP_WITHOUT_NAV_DP
     }
+
+    /** Item width of the four-tab reference bar on a screen [availableDp] wide. */
+    fun referenceItemDp(availableDp: Float, contentMinDp: Float = 0f): Float {
+        val floor = maxOf(ITEM_DP.toFloat(), contentMinDp)
+        val reserved = SIDE_DP * 2f + INNER_DP * 2f
+        val wanted = floor * REFERENCE_TABS + INNER_DP * 2f + SIDE_DP * 2f
+        if (availableDp >= wanted) return floor
+        val content = (availableDp - reserved).coerceAtLeast(0f)
+        return content / REFERENCE_TABS
+    }
+
+    fun metrics(tabCount: Int, availableDp: Float, contentMinDp: Float = 0f): CapsuleMetrics {
+        val count = tabCount.coerceAtLeast(1)
+        val inner = INNER_DP.toFloat()
+        val available = availableDp.coerceAtLeast(0f)
+        if (available <= inner * 2f) {
+            return CapsuleMetrics(itemDp = 0f, innerDp = inner, capsuleDp = available, sideDp = 0f)
+        }
+        var item = referenceItemDp(available, contentMinDp)
+        var capsule = item * count + inner * 2f
+        if (capsule > available) {
+            item = ((available - inner * 2f) / count).coerceAtLeast(0f)
+            capsule = item * count + inner * 2f
+        }
+        val side = ((available - capsule) / 2f).coerceAtLeast(0f)
+        return CapsuleMetrics(item, inner, capsule, side)
+    }
 }
+
+data class CapsuleMetrics(
+    val itemDp: Float,
+    val innerDp: Float,
+    val capsuleDp: Float,
+    val sideDp: Float,
+)
 
 /**
  * Leaving the playback tab pauses. Coming back resumes only when this tab

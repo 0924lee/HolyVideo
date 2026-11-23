@@ -7,8 +7,6 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -16,21 +14,21 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,11 +37,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.holyvideo.app.shell.AppearancePolicy
 import com.holyvideo.app.shell.BarSurface
 import com.holyvideo.app.shell.FloatingBarSpec
@@ -53,14 +56,14 @@ import com.holyvideo.app.shell.ShellNavigation
 import com.holyvideo.app.ui.compose.liquid.BlurOnlyRadius
 import com.holyvideo.app.ui.compose.liquid.DockBlurShape
 import com.holyvideo.app.ui.compose.liquid.HolyLiquidCapsule
+import com.holyvideo.app.ui.compose.liquid.TabFace
 import com.holyvideo.app.ui.compose.liquid.barHighlight
 import com.holyvideo.app.ui.compose.liquid.catalogBlur
-import top.yukonga.miuix.kmp.basic.Icon
+import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarDefaults
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
-import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.blur.LayerBackdrop
+import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -68,16 +71,16 @@ fun MainTabBar(
     selected: MainTab,
     floating: Boolean,
     surface: BarSurface,
-    backdrop: LayerBackdrop?,
+    backdrop: Backdrop?,
     onSelect: (MainTab) -> Unit,
     onHeight: (Int) -> Unit,
     indicator: Float = ShellNavigation.tabs.indexOf(selected).coerceAtLeast(0).toFloat(),
     modifier: Modifier = Modifier,
+    playerSample: PlayerSample? = null,
 ) {
     val motion = ShellMotion.animates(animatorScale())
-    val overVideo = surface == BarSurface.VideoScrim
     val chain = AppearancePolicy.barChain(surface, Build.VERSION.SDK_INT, backdrop != null)
-    LaunchedEffect(chain, floating, overVideo) {
+    LaunchedEffect(chain, floating) {
         ScreenLog.action("bar-chain", "chain=$chain float=$floating sdk=${Build.VERSION.SDK_INT}")
     }
     if (floating) {
@@ -88,7 +91,7 @@ fun MainTabBar(
             chain = chain,
             backdrop = backdrop,
             motion = motion,
-            overVideo = overVideo,
+            playerSample = playerSample,
             onSelect = onSelect,
             onHeight = onHeight,
             modifier = modifier,
@@ -96,9 +99,9 @@ fun MainTabBar(
     } else {
         DockedTabs(
             selected = selected,
-            overVideo = overVideo,
             chain = chain,
             backdrop = backdrop,
+            playerSample = playerSample,
             onSelect = onSelect,
             onHeight = onHeight,
             modifier = modifier,
@@ -112,9 +115,9 @@ private fun FloatingTabs(
     indicator: Float,
     surface: BarSurface,
     chain: String,
-    backdrop: LayerBackdrop?,
+    backdrop: Backdrop?,
     motion: Boolean,
-    overVideo: Boolean,
+    playerSample: PlayerSample?,
     onSelect: (MainTab) -> Unit,
     onHeight: (Int) -> Unit,
     modifier: Modifier,
@@ -127,163 +130,204 @@ private fun FloatingTabs(
     )
     val shape = CircleShape
     val card = GroupedSurface.card(colors)
-    val fill = when {
-        overVideo -> Color.Black.copy(alpha = 0.62f)
-        else -> card
-    }
     val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val gap = FloatingBarSpec.bottomGapDp(if (nav > 0.dp) 1 else 0).dp
-    val pill = if (overVideo) {
-        Color.White.copy(alpha = 0.18f)
-    } else if (card.red + card.green + card.blue > 1.5f) {
+    val pill = if (card.red + card.green + card.blue > 1.5f) {
         colors.surfaceContainerHigh
     } else {
         colors.surfaceContainerHighest
     }
     val dark = colors.background.luminance() < 0.5f
+    val density = LocalDensity.current
+    val labelDp = widestLabelDp()
+    var region by remember { mutableStateOf<PlayerRegion?>(null) }
+    SampleBehind(playerSample, chain, region)
     Column(
         modifier
             .fillMaxWidth()
             .onSizeChanged { onHeight(it.height) }
-            .padding(start = FloatingBarSpec.SIDE_DP.dp, end = FloatingBarSpec.SIDE_DP.dp, bottom = nav + gap),
+            .padding(bottom = nav + gap),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (chain == "miuix-glass" && backdrop != null) {
-            HolyLiquidCapsule(
-                selected = selected,
-                indicator = indicator,
-                backdrop = backdrop,
-                motion = motion,
-                onSelect = onSelect,
-            )
-        } else {
-            val captured = backdrop
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(FloatingBarSpec.CAPSULE_DP.dp)
-                    .shadow(elevation = 10.dp, shape = shape, clip = false)
-                    .then(
-                        if (chain == "miuix-blur" && captured != null) {
-                            Modifier.catalogBlur(
-                                backdrop = captured,
-                                shape = shape,
-                                tint = colors.surfaceContainer.copy(alpha = 0.4f),
-                                highlight = barHighlight(dark),
-                                radius = BlurOnlyRadius,
-                            )
-                        } else {
-                            Modifier
-                                .clip(shape)
-                                .background(fill)
-                                .border(1.dp, Color.White.copy(alpha = if (surface == BarSurface.Glass) 0.16f else 0.10f), shape)
-                        },
-                    ),
-            ) {
-                Box(Modifier.fillMaxWidth().fillMaxHeight()) {
-                    BoxWithConstraints(Modifier.matchParentSize()) {
-                        val item = maxWidth / ShellNavigation.tabs.size
-                        Box(
-                            Modifier
-                                .offset(x = item * highlight)
-                                .width(item)
-                                .fillMaxHeight()
-                                .padding(4.dp)
-                                .background(pill, CircleShape),
-                        )
-                    }
-                    Row(Modifier.fillMaxWidth().fillMaxHeight().selectableGroup()) {
-                        ShellNavigation.tabs.forEach { tab ->
-                            TabChip(
-                                tab = tab,
-                                selected = tab == selected,
-                                overVideo = overVideo,
-                                motion = motion,
-                                onClick = { onSelect(tab) },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val metrics = FloatingBarSpec.metrics(ShellNavigation.tabs.size, maxWidth.value, labelDp)
+            val capsule = Modifier
+                .align(Alignment.Center)
+                .width(metrics.capsuleDp.dp)
+                .onGloballyPositioned { coords ->
+                    if (!coords.isAttached) return@onGloballyPositioned
+                    val pad = with(density) { 48.dp.toPx() }
+                    val pos = coords.positionInWindow()
+                    region = PlayerRegion(
+                        left = pos.x - pad,
+                        top = pos.y - pad,
+                        width = coords.size.width + pad * 2f,
+                        height = coords.size.height + pad * 2f,
+                    )
                 }
+            val captured = backdrop
+            if (chain == "miuix-glass" && captured != null) {
+                HolyLiquidCapsule(
+                    selected = selected,
+                    indicator = indicator,
+                    backdrop = captured,
+                    motion = motion,
+                    onSelect = onSelect,
+                    modifier = capsule,
+                )
+            } else {
+                PlainCapsule(
+                    selected = selected,
+                    highlight = highlight,
+                    itemDp = metrics.itemDp,
+                    surface = surface,
+                    chain = chain,
+                    backdrop = captured,
+                    pill = pill,
+                    fill = card,
+                    shape = shape,
+                    dark = dark,
+                    onSelect = onSelect,
+                    modifier = capsule,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun TabChip(
-    tab: MainTab,
-    selected: Boolean,
-    overVideo: Boolean,
-    motion: Boolean,
-    onClick: () -> Unit,
+private fun PlainCapsule(
+    selected: MainTab,
+    highlight: Float,
+    itemDp: Float,
+    surface: BarSurface,
+    chain: String,
+    backdrop: Backdrop?,
+    pill: Color,
+    fill: Color,
+    shape: androidx.compose.ui.graphics.Shape,
+    dark: Boolean,
+    onSelect: (MainTab) -> Unit,
     modifier: Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.92f else 1f,
-        animationSpec = if (motion) spring(dampingRatio = 0.7f, stiffness = 600f) else snap(),
-        label = "tab-press",
-    )
-    val idle = if (overVideo) Color.White else colors.onSurface
-    val labelColor = if (selected) idle else idle.copy(alpha = if (overVideo) 0.82f else 0.62f)
-    Column(
+    val item = itemDp.dp
+    Box(
         modifier
-            .heightIn(min = 48.dp)
-            .selectable(
-                selected = selected,
-                onClick = onClick,
-                role = Role.Tab,
-                interactionSource = interaction,
-                indication = null,
-            )
-            .padding(vertical = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .height(FloatingBarSpec.CAPSULE_DP.dp)
+            .shadow(elevation = 10.dp, shape = shape, clip = false)
+            .then(
+                if (chain == "miuix-blur" && backdrop != null) {
+                    Modifier.catalogBlur(
+                        backdrop = backdrop,
+                        shape = shape,
+                        tint = colors.surfaceContainer.copy(alpha = 0.4f),
+                        highlight = barHighlight(dark),
+                        radius = BlurOnlyRadius,
+                    )
+                } else {
+                    Modifier
+                        .clip(shape)
+                        .background(fill)
+                        .border(1.dp, Color.White.copy(alpha = if (surface == BarSurface.Glass) 0.16f else 0.10f), shape)
+                },
+            ),
     ) {
-        Icon(
-            tabIcon(tab),
-            contentDescription = ShellNavigation.label(tab),
-            modifier = Modifier.size(24.dp).graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            },
-            tint = labelColor,
+        Box(
+            Modifier
+                .align(Alignment.CenterStart)
+                .graphicsLayer {
+                    translationX = FloatingBarSpec.INNER_DP.dp.toPx() + item.toPx() * highlight
+                }
+                .width(item)
+                .height(FloatingBarSpec.PILL_DP.dp)
+                .background(pill, CircleShape),
         )
-        Text(
-            ShellNavigation.label(tab),
-            color = labelColor,
-            style = MiuixTheme.textStyles.footnote2,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(
+            Modifier
+                .fillMaxSize()
+                .padding(FloatingBarSpec.INNER_DP.dp)
+                .selectableGroup(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ShellNavigation.tabs.forEach { tab ->
+                TabFace(
+                    tab = tab,
+                    color = colors.onSurface,
+                    selected = tab == selected,
+                    scale = 1f,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    onClick = { onSelect(tab) },
+                    onActivate = { onSelect(tab) },
+                )
+            }
+        }
     }
+}
+
+@Composable
+private fun SampleBehind(sample: PlayerSample?, chain: String, region: PlayerRegion?) {
+    val latest = rememberUpdatedState(region)
+    LaunchedEffect(sample, chain) {
+        val source = sample ?: return@LaunchedEffect
+        if (chain != "miuix-glass" && chain != "miuix-blur") return@LaunchedEffect
+        while (true) {
+            latest.value?.let(source::request)
+            delay(500)
+        }
+    }
+}
+
+@Composable
+private fun widestLabelDp(): Float {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val widest = ShellNavigation.tabs.maxOf { tab ->
+        measurer.measure(
+            text = ShellNavigation.label(tab),
+            style = TextStyle(
+                fontSize = FloatingBarSpec.LABEL_SP.sp,
+                lineHeight = FloatingBarSpec.LABEL_LINE_SP.sp,
+            ),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Visible,
+        ).size.width
+    }
+    return with(density) { widest.toDp().value }
 }
 
 @Composable
 private fun DockedTabs(
     selected: MainTab,
-    overVideo: Boolean,
     chain: String,
-    backdrop: LayerBackdrop?,
+    backdrop: Backdrop?,
+    playerSample: PlayerSample?,
     onSelect: (MainTab) -> Unit,
     onHeight: (Int) -> Unit,
     modifier: Modifier,
 ) {
+    val density = LocalDensity.current
+    var region by remember { mutableStateOf<PlayerRegion?>(null) }
+    SampleBehind(playerSample, chain, region)
     val colors = MiuixTheme.colorScheme
     val captured = if (chain == "miuix-blur") backdrop else null
-    val bar = when {
-        overVideo -> Color.Black.copy(alpha = 0.86f)
-        captured != null -> Color.Transparent
-        else -> colors.surface
-    }
-    val selectedColor = if (overVideo) Color.White else colors.primary
-    val idle = if (overVideo) Color.White.copy(alpha = 0.72f) else colors.onSurface
+    val bar = if (captured != null) Color.Transparent else colors.surface
     val dark = colors.background.luminance() < 0.5f
     NavigationBar(
         modifier = modifier
             .onSizeChanged { onHeight(it.height) }
+            .onGloballyPositioned { coords ->
+                if (!coords.isAttached) return@onGloballyPositioned
+                val pad = with(density) { 48.dp.toPx() }
+                val pos = coords.positionInWindow()
+                region = PlayerRegion(
+                    left = pos.x - pad,
+                    top = pos.y - pad,
+                    width = coords.size.width + pad * 2f,
+                    height = coords.size.height + pad * 2f,
+                )
+            }
             .then(
                 if (captured != null) {
                     Modifier.catalogBlur(
@@ -298,7 +342,7 @@ private fun DockedTabs(
                 },
             ),
         color = bar,
-        showDivider = !overVideo && captured == null,
+        showDivider = captured == null,
         content = {
             ShellNavigation.tabs.forEach { tab ->
                 NavigationBarItem(
@@ -307,8 +351,8 @@ private fun DockedTabs(
                     icon = tabIcon(tab),
                     label = ShellNavigation.label(tab),
                     colors = NavigationBarDefaults.navigationBarItemColors(
-                        selectedContentColor = selectedColor,
-                        unselectedContentColor = idle,
+                        selectedContentColor = colors.primary,
+                        unselectedContentColor = colors.onSurface,
                     ),
                 )
             }

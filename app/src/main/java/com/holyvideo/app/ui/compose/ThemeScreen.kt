@@ -97,7 +97,7 @@ internal fun ThemeSettingsBody(
             GroupCard {
                 ToggleRow(
                     title = "模糊",
-                    summary = effect.blurNote ?: "底栏模糊后面的页面。播放画面用半透明底",
+                    summary = effect.blurNote ?: "底栏模糊后面的页面，三页同一套",
                     checked = appearance.blur,
                     enabled = effect.blurNote == null,
                 ) { onAppearance(appearance.copy(blur = it)) }
@@ -112,7 +112,7 @@ internal fun ThemeSettingsBody(
             GroupCard {
                 ToggleRow(
                     title = "液态玻璃",
-                    summary = effect.glassNote ?: "胶囊折射后面的页面。播放画面不做折射",
+                    summary = effect.glassNote ?: "胶囊折射后面的页面，三页同一套",
                     checked = appearance.liquidGlass,
                     enabled = effect.glassNote == null,
                 ) { onAppearance(appearance.copy(liquidGlass = it)) }

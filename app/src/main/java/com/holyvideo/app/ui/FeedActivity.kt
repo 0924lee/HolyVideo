@@ -52,6 +52,7 @@ import com.holyvideo.app.shell.ShellPlace
 import com.holyvideo.app.shell.TabPlayback
 import com.holyvideo.app.shell.stored
 import com.holyvideo.app.ui.compose.AppShell
+import com.holyvideo.app.ui.compose.PlayerSample
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.ui.compose.ScreenLog
 import com.holyvideo.app.data.ClipEntity
@@ -79,6 +80,9 @@ import com.holyvideo.app.databinding.ActivityFeedBinding
 
 class FeedActivity : AppCompatActivity() {
     private lateinit var binding: ActivityFeedBinding
+    private val playerSample: PlayerSample by lazy {
+        PlayerSample(binding.root as ViewGroup, listOf(binding.playBar, binding.pageShell))
+    }
     private val model: FeedViewModel by viewModels()
     private val libraryModel: LibraryViewModel by viewModels()
     private val shellPlace = mutableStateOf(ShellPlace())
@@ -839,6 +843,7 @@ class FeedActivity : AppCompatActivity() {
                     applyPlaybackInset()
                 }
             },
+            playerSample = if (playbackChrome) playerSample else null,
             onKeyboard = { open ->
                 if (open != keyboardOpen) {
                     keyboardOpen = open
