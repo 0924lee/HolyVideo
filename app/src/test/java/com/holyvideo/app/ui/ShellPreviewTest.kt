@@ -95,7 +95,7 @@ class ShellPreviewTest {
                     Column(
                         Modifier
                             .fillMaxSize()
-                            .background(MiuixTheme.colorScheme.background)
+                            .background(com.holyvideo.app.ui.compose.GroupedSurface.page(MiuixTheme.colorScheme))
                             .padding(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
