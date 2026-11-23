@@ -1,0 +1,70 @@
+package com.holyvideo.app.shell
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ShellNavigationTest {
+    @Test
+    fun tabsArePlaybackResourcesAndSettings() {
+        assertEquals(listOf("播放", "资源", "设置"), ShellNavigation.tabs.map(ShellNavigation::label))
+    }
+
+    @Test
+    fun backWalksThemeThenSettingsThenPlayback() {
+        val theme = ShellNavigation.openTheme()
+        assertEquals(ShellPlace(MainTab.Settings), ShellNavigation.back(theme))
+        assertEquals(ShellPlace(MainTab.Play), ShellNavigation.back(ShellPlace(MainTab.Settings)))
+        assertEquals(ShellPlace(MainTab.Play), ShellNavigation.back(ShellPlace(MainTab.Resources)))
+        assertNull(ShellNavigation.back(ShellPlace(MainTab.Play)))
+    }
+
+    @Test
+    fun selectingATabDropsTheSubpage() {
+        assertEquals(ShellPlace(MainTab.Play), ShellNavigation.select(MainTab.Play))
+        assertEquals(ShellPage.Root, ShellNavigation.select(MainTab.Resources).page)
+    }
+
+    @Test
+    fun barHidesForLandscapeKeyboardSubpagesAndHiddenChrome() {
+        val play = ShellPlace(MainTab.Play)
+        val resources = ShellPlace(MainTab.Resources)
+        val theme = ShellNavigation.openTheme()
+        assertTrue(ShellNavigation.showBar(play, landscape = false, chromeVisible = true, keyboardOpen = false))
+        assertFalse(ShellNavigation.showBar(play, landscape = true, chromeVisible = true, keyboardOpen = false))
+        assertFalse(ShellNavigation.showBar(play, landscape = false, chromeVisible = false, keyboardOpen = false))
+        assertFalse(ShellNavigation.showBar(resources, landscape = false, chromeVisible = true, keyboardOpen = true))
+        assertFalse(ShellNavigation.showBar(theme, landscape = false, chromeVisible = true, keyboardOpen = false))
+        assertTrue(ShellNavigation.showBar(resources, landscape = false, chromeVisible = false, keyboardOpen = false))
+    }
+
+    @Test
+    fun playbackInsetClearsTheBarWithoutAddingTheNavInsetTwice() {
+        assertEquals(120, ShellNavigation.playbackBottomInset(48, 120, barCoversPlayback = true))
+        assertEquals(48, ShellNavigation.playbackBottomInset(48, 120, barCoversPlayback = false))
+        assertEquals(48, ShellNavigation.playbackBottomInset(48, 0, barCoversPlayback = true))
+        assertEquals(72, ShellNavigation.pageExtraBottomPx(48, 120, barVisible = true))
+        assertEquals(0, ShellNavigation.pageExtraBottomPx(48, 120, barVisible = false))
+        assertTrue(ShellNavigation.barCoversPlayback(ShellPlace(MainTab.Play), barVisible = true))
+        assertFalse(ShellNavigation.barCoversPlayback(ShellPlace(MainTab.Resources), barVisible = true))
+        assertFalse(ShellNavigation.barCoversPlayback(ShellPlace(MainTab.Play), barVisible = false))
+    }
+
+    @Test
+    fun leavingTheTabPausesAndReturnDoesNotAutoplayAUserPause() {
+        assertTrue(TabPlayback.pauseForTab(userPaused = false))
+        assertFalse(TabPlayback.pauseForTab(userPaused = true))
+        assertTrue(TabPlayback.shouldResume(userPaused = false, pausedByTab = true))
+        assertFalse(TabPlayback.shouldResume(userPaused = true, pausedByTab = true))
+        assertFalse(TabPlayback.shouldResume(userPaused = false, pausedByTab = false))
+    }
+
+    @Test
+    fun reducedMotionTurnsAnimationOff() {
+        assertFalse(ShellMotion.animates(0f))
+        assertTrue(ShellMotion.animates(1f))
+        assertFalse(ShellMotion.animates(-1f))
+    }
+}

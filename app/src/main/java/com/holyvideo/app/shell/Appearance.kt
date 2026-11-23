@@ -1,0 +1,101 @@
+package com.holyvideo.app.shell
+
+enum class ThemeChoice { System, Light, Dark }
+
+data class Appearance(
+    val choice: ThemeChoice = ThemeChoice.System,
+    val monet: Boolean = false,
+    val blur: Boolean = false,
+    val floatingBar: Boolean = true,
+    val liquidGlass: Boolean = false,
+) {
+    fun normalized(): Appearance = decode(choice.stored, monet, blur, floatingBar, liquidGlass)
+
+    companion object {
+        const val ACCENT: Long = 0xFF3482FF
+        const val MONET_SDK = 31
+        const val BLUR_SDK = 31
+        const val GLASS_SDK = 33
+
+        fun decode(
+            choice: String?,
+            monet: Boolean?,
+            blur: Boolean?,
+            floating: Boolean?,
+            glass: Boolean?,
+        ): Appearance = Appearance(
+            choice = ThemeChoice.entries.firstOrNull { it.stored == choice } ?: ThemeChoice.System,
+            monet = monet ?: false,
+            blur = blur ?: false,
+            floatingBar = floating ?: true,
+            liquidGlass = glass ?: false,
+        )
+    }
+}
+
+val ThemeChoice.stored: String
+    get() = when (this) {
+        ThemeChoice.System -> "system"
+        ThemeChoice.Light -> "light"
+        ThemeChoice.Dark -> "dark"
+    }
+
+enum class SchemeKind { System, Light, Dark, MonetSystem, MonetLight, MonetDark }
+
+enum class BarSurface { Solid, Blur, Glass, VideoScrim }
+
+data class EffectiveAppearance(
+    val scheme: SchemeKind,
+    val monet: Boolean,
+    val blur: Boolean,
+    val floatingBar: Boolean,
+    val glass: Boolean,
+    val monetNote: String?,
+    val blurNote: String?,
+    val glassNote: String?,
+)
+
+object AppearancePolicy {
+    fun effective(raw: Appearance, sdk: Int): EffectiveAppearance {
+        val monet = raw.monet && sdk >= Appearance.MONET_SDK
+        val blur = raw.blur && sdk >= Appearance.BLUR_SDK
+        val floating = raw.floatingBar
+        val glass = raw.liquidGlass && floating && sdk >= Appearance.GLASS_SDK
+        return EffectiveAppearance(
+            scheme = scheme(raw.choice, monet),
+            monet = monet,
+            blur = blur,
+            floatingBar = floating,
+            glass = glass,
+            monetNote = if (sdk >= Appearance.MONET_SDK) null else "需要 Android 12",
+            blurNote = if (sdk >= Appearance.BLUR_SDK) null else "需要 Android 12",
+            glassNote = when {
+                sdk < Appearance.GLASS_SDK -> "需要 Android 13"
+                !floating -> "先打开悬浮底栏"
+                else -> null
+            },
+        )
+    }
+
+    fun scheme(choice: ThemeChoice, monet: Boolean): SchemeKind = when (choice) {
+        ThemeChoice.System -> if (monet) SchemeKind.MonetSystem else SchemeKind.System
+        ThemeChoice.Light -> if (monet) SchemeKind.MonetLight else SchemeKind.Light
+        ThemeChoice.Dark -> if (monet) SchemeKind.MonetDark else SchemeKind.Dark
+    }
+
+    fun barSurface(place: ShellPlace, raw: Appearance, sdk: Int): BarSurface {
+        if (place.tab == MainTab.Play) return BarSurface.VideoScrim
+        val effect = effective(raw, sdk)
+        return when {
+            effect.glass -> BarSurface.Glass
+            effect.blur -> BarSurface.Blur
+            else -> BarSurface.Solid
+        }
+    }
+
+    fun recordsBackdrop(surface: BarSurface): Boolean = surface == BarSurface.Blur || surface == BarSurface.Glass
+}
+
+object ShellMotion {
+    fun animates(durationScale: Float): Boolean = durationScale > 0f
+}

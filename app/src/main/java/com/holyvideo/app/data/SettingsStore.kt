@@ -5,6 +5,8 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.catalog.ScaleMode
+import com.holyvideo.app.shell.Appearance
+import com.holyvideo.app.shell.stored
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -131,6 +133,29 @@ class SettingsStore(context: Context) {
         store.edit { it[intPreferencesKey(indexKey(key))] = index }
     }
 
+    val appearance: Flow<Appearance> = store.data.map { prefs ->
+        Appearance.decode(
+            choice = prefs[KEY_THEME_CHOICE],
+            monet = prefs[KEY_THEME_MONET],
+            blur = prefs[KEY_THEME_BLUR],
+            floating = prefs[KEY_THEME_FLOATING],
+            glass = prefs[KEY_THEME_GLASS],
+        )
+    }
+
+    suspend fun readAppearance(): Appearance = appearance.first()
+
+    suspend fun writeAppearance(value: Appearance) {
+        val stored = value.normalized()
+        store.edit { prefs ->
+            prefs[KEY_THEME_CHOICE] = stored.choice.stored
+            prefs[KEY_THEME_MONET] = stored.monet
+            prefs[KEY_THEME_BLUR] = stored.blur
+            prefs[KEY_THEME_FLOATING] = stored.floatingBar
+            prefs[KEY_THEME_GLASS] = stored.liquidGlass
+        }
+    }
+
     suspend fun seedSignature(): String = store.data.first()[KEY_SEED].orEmpty()
 
     suspend fun setSeedSignature(value: String) {
@@ -164,5 +189,10 @@ class SettingsStore(context: Context) {
         private val KEY_X_WARM = booleanPreferencesKey("player_x_warm")
         private val KEY_DEBUG_LOG = booleanPreferencesKey("player_debug_log")
         private val KEY_RESUME_MAP = stringPreferencesKey("player_resume_map")
+        private val KEY_THEME_CHOICE = stringPreferencesKey("theme_choice")
+        private val KEY_THEME_MONET = booleanPreferencesKey("theme_monet")
+        private val KEY_THEME_BLUR = booleanPreferencesKey("theme_blur")
+        private val KEY_THEME_FLOATING = booleanPreferencesKey("theme_floating")
+        private val KEY_THEME_GLASS = booleanPreferencesKey("theme_glass")
     }
 }

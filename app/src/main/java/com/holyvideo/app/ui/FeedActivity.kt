@@ -21,6 +21,11 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -34,14 +39,22 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.shuyu.gsyvideoplayer.GSYVideoManager
 import com.holyvideo.app.HolyVideoApp
 import com.holyvideo.app.R
+import com.holyvideo.app.catalog.DocumentSave
 import com.holyvideo.app.catalog.PlayerChrome
 import com.holyvideo.app.catalog.PlayerSettings
+import com.holyvideo.app.shell.Appearance
+import com.holyvideo.app.shell.MainTab
+import com.holyvideo.app.shell.ShellNavigation
+import com.holyvideo.app.shell.ShellPage
+import com.holyvideo.app.shell.ShellPlace
+import com.holyvideo.app.shell.TabPlayback
+import com.holyvideo.app.shell.stored
+import com.holyvideo.app.ui.compose.AppShell
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.ui.compose.ScreenLog
 import com.holyvideo.app.data.ClipEntity
 import com.holyvideo.app.data.playbackSelection
 import com.holyvideo.app.data.playbackUrl
-import com.holyvideo.app.catalog.DocumentSave
 import com.holyvideo.app.player.DebugExportInfo
 import com.holyvideo.app.player.HttpNeighborPrefetch
 import com.holyvideo.app.player.MediaHeaders
@@ -55,6 +68,7 @@ import com.holyvideo.app.telegram.TelegramClient
 import com.holyvideo.app.telegram.TelegramException
 import com.holyvideo.app.telegram.TelegramPlayback
 import com.holyvideo.app.telegram.TelegramTapTrace
+import kotlin.jvm.JvmName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -64,10 +78,27 @@ import com.holyvideo.app.databinding.ActivityFeedBinding
 class FeedActivity : AppCompatActivity() {
     private lateinit var binding: ActivityFeedBinding
     private val model: FeedViewModel by viewModels()
+    private val libraryModel: LibraryViewModel by viewModels()
+    private val shellPlace = mutableStateOf(ShellPlace())
+    private var place: ShellPlace
+        get() = shellPlace.value
+        set(value) {
+            shellPlace.value = value
+        }
+    private val appearanceState = mutableStateOf(Appearance())
+    private val shellExtraBottom = mutableIntStateOf(0)
+    private var tabPaused = false
+    private var keyboardOpen = false
+    private var barHeightPx = 0
+    private var systemBottom = 0
     private var userPaused = false
-    private var landscape = false
+    @get:JvmName("landscapeValue")
+    @set:JvmName("updateLandscapeValue")
+    private var landscape by mutableStateOf(false)
     private var scrubbing = false
-    private var chromeVisible = true
+    @get:JvmName("chromeVisibleValue")
+    @set:JvmName("updateChromeVisibleValue")
+    private var chromeVisible by mutableStateOf(true)
     private var menuOpen = 0
     private var openDialog: Dialog? = null
     private val chromeHandler = Handler(Looper.getMainLooper())
@@ -130,7 +161,7 @@ class FeedActivity : AppCompatActivity() {
             },
             onOpenPlaylist = { showPlaylist() },
             onOpenQuality = { showQuality() },
-            onOpenSettings = { showSettings() },
+            onOpenSettings = { openSettingsTab() },
             onToggleOrientation = { lockOrientation(!landscape) },
             onVideoTap = { onVideoSurfaceTap() },
             onChromeNudged = { touchChrome() },
@@ -143,8 +174,27 @@ class FeedActivity : AppCompatActivity() {
         }
     }
 
+    private val shellBack = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            val next = ShellNavigation.back(place) ?: return
+            showPlace(next, resumePlayback = next.tab == MainTab.Play)
+        }
+    }
+
     private val importPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (!uris.isNullOrEmpty()) model.import(uris)
+    }
+    private var libraryPlayAfterImport = false
+    private val libraryPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (!uris.isNullOrEmpty()) libraryModel.import(uris, libraryPlayAfterImport)
+    }
+    private val exportAll = registerForActivityResult(ActivityResultContracts.CreateDocument(DocumentSave.PLAYLIST_MIME)) { uri ->
+        if (uri != null) libraryModel.exportAll(uri)
+    }
+    private val collect = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val id = result.data?.getStringExtra(XCollectActivity.EXTRA_CATALOG_ID)
+            ?: result.data?.getStringExtra(TelegramCollectActivity.EXTRA_CATALOG_ID)
+        if (result.resultCode == RESULT_OK && !id.isNullOrBlank()) libraryModel.play(id)
     }
     private var pendingDebugLog: String? = null
     private val saveDebugLog = registerForActivityResult(
@@ -223,6 +273,16 @@ class FeedActivity : AppCompatActivity() {
             }
         }
         onBackPressedDispatcher.addCallback(this, backToPortrait)
+        onBackPressedDispatcher.addCallback(this, shellBack)
+        if (savedInstanceState != null) {
+            savedInstanceState.getString(STATE_TAB)?.let { name ->
+                val tab = MainTab.entries.firstOrNull { it.name == name } ?: MainTab.Play
+                val page = ShellPage.entries.firstOrNull { it.name == savedInstanceState.getString(STATE_PAGE) } ?: ShellPage.Root
+                place = ShellPlace(tab, page)
+            }
+            tabPaused = savedInstanceState.getBoolean(STATE_TAB_PAUSED)
+        }
+        shellBack.isEnabled = ShellNavigation.back(place) != null
         if (savedInstanceState != null) {
             userPaused = savedInstanceState.getBoolean(STATE_PAUSED)
             restorePaused = userPaused
@@ -236,10 +296,10 @@ class FeedActivity : AppCompatActivity() {
             )
             binding.topBar.updatePadding(top = bars.top + dp(8), left = bars.left + dp(12), right = bars.right + dp(8))
             adapter.topInset = bars.top
-            adapter.bottomInset = bars.bottom
+            systemBottom = bars.bottom
             adapter.startInset = bars.left
             adapter.endInset = bars.right
-            visibleHolders().forEach { it.layoutChrome() }
+            applyPlaybackInset()
             insets
         }
         binding.pager.orientation = ViewPager2.ORIENTATION_VERTICAL
@@ -247,6 +307,11 @@ class FeedActivity : AppCompatActivity() {
         binding.pager.adapter = adapter
         binding.pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) {
+                if (place.tab != MainTab.Play) {
+                    renderCounter(position)
+                    model.saveIndex(position)
+                    return
+                }
                 userPaused = false
                 touchChrome()
                 renderCounter(position)
@@ -255,7 +320,7 @@ class FeedActivity : AppCompatActivity() {
             }
 
             override fun onPageScrollStateChanged(state: Int) {
-                if (state == ViewPager2.SCROLL_STATE_IDLE) {
+                if (state == ViewPager2.SCROLL_STATE_IDLE && place.tab == MainTab.Play) {
                     binding.pager.post { playPosition(binding.pager.currentItem) }
                 }
             }
@@ -268,10 +333,6 @@ class FeedActivity : AppCompatActivity() {
             touchChrome()
             showAccounts()
         }
-        binding.libraryButton.setOnClickListener {
-            touchChrome()
-            startActivity(Intent(this, LibraryActivity::class.java))
-        }
         binding.chromeToggle.setOnClickListener { setChromeVisible(!chromeVisible) }
         binding.emptyAction.setOnClickListener {
             if (model.ui.value.account.isNotBlank()) model.setAccount("") else launchImport()
@@ -279,6 +340,11 @@ class FeedActivity : AppCompatActivity() {
         if (landscape) setLandscape(true) else updatePagerInput()
         applyTopChipWidths()
         scheduleAutoHide()
+        binding.pageShell.setBackgroundColor(0)
+        binding.playBar.setBackgroundColor(0)
+        binding.pageShell.setContent { shellContent(playbackChrome = false) }
+        binding.playBar.setContent { shellContent(playbackChrome = true) }
+        syncShellVisibility()
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -288,6 +354,27 @@ class FeedActivity : AppCompatActivity() {
                 launch {
                     model.toasts.collect { message ->
                         Toast.makeText(this@FeedActivity, message, Toast.LENGTH_LONG).show()
+                    }
+                }
+                launch {
+                    libraryModel.toasts.collect { message ->
+                        Toast.makeText(this@FeedActivity, message, Toast.LENGTH_LONG).show()
+                    }
+                }
+                launch {
+                    libraryModel.playCatalog.collect { onPlayCatalog() }
+                }
+                launch {
+                    (application as HolyVideoApp).settings.appearance.collect { value ->
+                        appearanceState.value = value
+                        PlaybackDebug.note(
+                            "theme",
+                            "mode" to value.choice.stored,
+                            "monet" to value.monet.toString(),
+                            "blur" to value.blur.toString(),
+                            "float" to value.floatingBar.toString(),
+                            "glass" to value.liquidGlass.toString(),
+                        )
                     }
                 }
             }
@@ -358,6 +445,7 @@ class FeedActivity : AppCompatActivity() {
     }
 
     private fun playPosition(position: Int) {
+        if (place.tab != MainTab.Play) return
         if (!model.ui.value.playerReady) return
         if (position !in 0 until adapter.itemCount) return
         val state = model.ui.value
@@ -630,36 +718,150 @@ class FeedActivity : AppCompatActivity() {
         )
     }
 
-    private fun showSettings() {
-        beginMenu()
-        openDialog = SettingsSheet.show(
-            activity = this,
-            settings = model.ui.value.player,
-            muted = model.ui.value.muted,
+    private fun openSettingsTab() {
+        showPlace(ShellNavigation.select(MainTab.Settings), resumePlayback = false)
+    }
+
+    private fun selectTab(tab: MainTab) {
+        if (tab == place.tab && place.page == ShellPage.Root) return
+        showPlace(ShellNavigation.select(tab), resumePlayback = tab == MainTab.Play)
+    }
+
+    private fun showPlace(next: ShellPlace, resumePlayback: Boolean) {
+        val leavingPlay = place.tab == MainTab.Play && next.tab != MainTab.Play
+        place = next
+        shellBack.isEnabled = ShellNavigation.back(place) != null
+        if (leavingPlay) pauseForTab()
+        if (resumePlayback) resumeFromTab()
+        applyPlaybackInset()
+        PlaybackDebug.note("tab", "tab" to next.tab.name, "page" to next.page.name)
+    }
+
+    private fun onPlayCatalog() {
+        userPaused = false
+        tabPaused = false
+        showPlace(ShellPlace(MainTab.Play), resumePlayback = false)
+        binding.pager.post { startRequestedPlayback() }
+        PlaybackDebug.note("tab", "tab" to "Play", "reason" to "catalog")
+    }
+
+    private fun startRequestedPlayback() {
+        if (place.tab != MainTab.Play) return
+        val position = binding.pager.currentItem
+        val clip = model.ui.value.clips.getOrNull(position)
+        val holder = visibleHolders().firstOrNull { it.bindingAdapterPosition == position }
+        if (clip != null && holder?.isActiveItem(clip.itemKey) == true) resumeActivePlayback() else playPosition(position)
+    }
+
+    private fun pauseForTab() {
+        if (TabPlayback.pauseForTab(userPaused)) tabPaused = true
+        xPlayback.quiesce()
+        GSYVideoManager.onPause()
+        httpNeighbors.onHostStop()
+        PlaybackDebug.note("tab", "action" to "pause")
+    }
+
+    private fun resumeFromTab() {
+        if (!TabPlayback.shouldResume(userPaused, tabPaused)) {
+            tabPaused = false
+            return
+        }
+        resumeActivePlayback()
+        PlaybackDebug.note("tab", "action" to "resume")
+    }
+
+    private fun resumeActivePlayback() {
+        tabPaused = false
+        userPaused = false
+        GSYVideoManager.onResume()
+        xPlayback.restoreVisible(play = true, volume = if (model.ui.value.muted) 0f else 1f)
+        httpNeighbors.onHostStart()
+        val position = binding.pager.currentItem
+        val clip = model.ui.value.clips.getOrNull(position)
+        if (clip != null && visibleHolders().any { it.bindingAdapterPosition == position && it.playingHttpItemKey() == clip.itemKey }) {
+            httpNeighbors.onEffectivePlaying(clip.itemKey)
+        }
+    }
+
+    private fun clearPlaybackCache() {
+        val cleared = try {
+            GSYVideoManager.instance().clearAllDefaultCache(applicationContext)
+            true
+        } catch (_: Exception) {
+            false
+        }
+        Toast.makeText(this, if (cleared) "已清除播放缓存" else "没能清除缓存", Toast.LENGTH_SHORT).show()
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun shellContent(playbackChrome: Boolean) {
+        val currentPlace by shellPlace
+        val appearance by appearanceState
+        val feed by model.ui.collectAsState()
+        AppShell(
+            playbackChrome = playbackChrome,
+            place = currentPlace,
+            appearance = appearance,
+            player = feed.player,
+            muted = feed.muted,
+            library = libraryModel,
             landscape = landscape,
-            topInsetPx = adapter.topInset,
-            bottomInsetPx = adapter.bottomInset,
-            startInsetPx = adapter.startInset,
-            endInsetPx = adapter.endInset,
-            onSettings = { model.updatePlayer { _ -> it } },
+            chromeVisible = chromeVisible,
+            extraBottomPx = shellExtraBottom.intValue,
+            onTab = ::selectTab,
+            onOpenTheme = { showPlace(ShellNavigation.openTheme(), resumePlayback = false) },
+            onBackTheme = { showPlace(ShellPlace(MainTab.Settings), resumePlayback = false) },
+            onAppearance = { value ->
+                lifecycleScope.launch { (application as HolyVideoApp).settings.writeAppearance(value) }
+            },
+            onSettings = { next -> model.updatePlayer { next } },
             onMuted = { muted ->
                 model.setMuted(muted)
                 GSYVideoManager.instance().setNeedMute(muted)
                 visibleHolders().forEach { holder -> holder.renderMute(muted) }
             },
-            onClearCache = {
-                val cleared = try {
-                    GSYVideoManager.instance().clearAllDefaultCache(applicationContext)
-                    true
-                } catch (_: Exception) {
-                    false
-                }
-                val message = if (cleared) "已清除播放缓存" else "没能清除缓存"
-                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-            },
+            onClearCache = { clearPlaybackCache() },
             onExportDebug = ::exportDebugLog,
-            onDismiss = ::endMenu,
+            onCollectX = { collect.launch(Intent(this, XCollectActivity::class.java)) },
+            onCollectTelegram = { collect.launch(Intent(this, TelegramCollectActivity::class.java)) },
+                onImport = { play ->
+                    libraryPlayAfterImport = play
+                    libraryPicker.launch(launchImportTypes())
+                },
+            onExportAll = { exportAll.launch(DocumentSave.PLAYLIST_NAME) },
+            onBarHeight = { height ->
+                if (height != barHeightPx) {
+                    barHeightPx = height
+                    applyPlaybackInset()
+                }
+            },
+            onKeyboard = { open ->
+                if (open != keyboardOpen) {
+                    keyboardOpen = open
+                    applyPlaybackInset()
+                }
+            },
         )
+    }
+
+    private fun syncShellVisibility() {
+        val pages = place.tab != MainTab.Play
+        binding.pageShell.visibility = if (pages) View.VISIBLE else View.GONE
+        val bar = ShellNavigation.showBar(place, landscape, chromeVisible, keyboardOpen)
+        binding.playBar.visibility = if (!pages && bar) View.VISIBLE else View.GONE
+    }
+
+    private fun applyPlaybackInset() {
+        syncShellVisibility()
+        val visible = ShellNavigation.showBar(place, landscape, chromeVisible, keyboardOpen)
+        val cover = ShellNavigation.barCoversPlayback(place, visible)
+        adapter.bottomInset = ShellNavigation.playbackBottomInset(systemBottom, barHeightPx, cover)
+        shellExtraBottom.intValue = if (visible && place.tab != MainTab.Play) {
+            ShellNavigation.pageExtraBottomPx(systemBottom, barHeightPx, true)
+        } else {
+            0
+        }
+        visibleHolders().forEach { it.layoutChrome() }
     }
 
     private fun bootTelegram(clips: List<ClipEntity>) {
@@ -797,18 +999,18 @@ class FeedActivity : AppCompatActivity() {
     }
 
     private fun launchImport() {
-        importPicker.launch(
-            arrayOf(
-                "application/json",
-                "text/csv",
-                "text/comma-separated-values",
-                "text/markdown",
-                "text/plain",
-                "application/octet-stream",
-                "*/*",
-            ),
-        )
+        importPicker.launch(launchImportTypes())
     }
+
+    private fun launchImportTypes() = arrayOf(
+        "application/json",
+        "text/csv",
+        "text/comma-separated-values",
+        "text/markdown",
+        "text/plain",
+        "application/octet-stream",
+        "*/*",
+    )
 
     private fun openPost(url: String) {
         try {
@@ -937,6 +1139,7 @@ class FeedActivity : AppCompatActivity() {
         updatePagerInput()
         applyTopChipWidths()
         visibleHolders().forEach { it.updatePresentation() }
+        applyPlaybackInset()
     }
 
     private fun applyTopChipWidths() {
@@ -978,11 +1181,11 @@ class FeedActivity : AppCompatActivity() {
         binding.catalogButton.visibility = show
         binding.accountButton.visibility = show
         binding.counter.visibility = show
-        binding.libraryButton.visibility = show
         binding.chromeLabel.text = if (visible) "隐藏" else "显示"
         binding.chromeToggle.contentDescription = if (visible) "隐藏界面" else "显示界面"
         binding.topBar.gravity = Gravity.CENTER_VERTICAL or if (visible) Gravity.START else Gravity.END
         visibleHolders().forEach { it.applyChromeVisibility() }
+        applyPlaybackInset()
         scheduleAutoHide()
     }
 
@@ -1016,17 +1219,30 @@ class FeedActivity : AppCompatActivity() {
         outState.putBoolean(STATE_PAUSED, userPaused)
         outState.putBoolean(STATE_LANDSCAPE, landscape)
         outState.putInt(STATE_INDEX, binding.pager.currentItem)
+        outState.putString(STATE_TAB, place.tab.name)
+        outState.putString(STATE_PAGE, place.page.name)
+        outState.putBoolean(STATE_TAB_PAUSED, tabPaused)
         super.onSaveInstanceState(outState)
     }
 
     override fun onStart() {
         super.onStart()
         PlaybackDebug.note("lifecycle", "state" to "start")
-        httpNeighbors.onHostStart()
+        if (place.tab == MainTab.Play) httpNeighbors.onHostStart()
     }
 
     override fun onResume() {
         super.onResume()
+        if (place.tab != MainTab.Play) {
+            pauseForTab()
+            model.refresh()
+            return
+        }
+        if (tabPaused) {
+            resumeFromTab()
+            model.refresh()
+            return
+        }
         if (!userPaused) {
             GSYVideoManager.onResume()
             xPlayback.restoreVisible(play = true, volume = if (model.ui.value.muted) 0f else 1f)
@@ -1104,5 +1320,8 @@ class FeedActivity : AppCompatActivity() {
         private const val STATE_PAUSED = "playback_paused"
         private const val STATE_LANDSCAPE = "playback_landscape"
         private const val STATE_INDEX = "playback_index"
+        private const val STATE_TAB = "feed.tab"
+        private const val STATE_PAGE = "feed.page"
+        private const val STATE_TAB_PAUSED = "feed.tabPaused"
     }
 }

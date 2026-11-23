@@ -14,6 +14,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.holyvideo.app.catalog.DocumentSave
 import com.holyvideo.app.ui.compose.HolyTheme
 import com.holyvideo.app.ui.compose.LibraryScreen
+import com.holyvideo.app.ui.compose.SyncSystemBars
 import kotlinx.coroutines.launch
 
 class LibraryActivity : AppCompatActivity() {
@@ -37,6 +38,7 @@ class LibraryActivity : AppCompatActivity() {
         enableEdgeToEdge()
         setContent {
             HolyTheme {
+                SyncSystemBars()
                 LibraryScreen(
                     model = model,
                     onBack = { finish() },
