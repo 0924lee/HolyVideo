@@ -37,6 +37,7 @@ import com.holyvideo.app.R
 import com.holyvideo.app.catalog.PlayerChrome
 import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.catalog.QualityTier
+import com.holyvideo.app.ui.compose.ScreenLog
 import com.holyvideo.app.data.ClipEntity
 import com.holyvideo.app.data.playbackSelection
 import com.holyvideo.app.data.playbackUrl
@@ -678,9 +679,16 @@ class FeedActivity : AppCompatActivity() {
         if (clip.mediaType == "telegram" && !clip.mp4Url.startsWith("http")) {
             beginMenu()
             lifecycleScope.launch {
-                val options = runCatching {
+                val started = System.nanoTime()
+                val loaded = runCatching {
                     TelegramClient.get(this@FeedActivity).loadQualities(clip.mediaKey)
-                }.getOrDefault(TelegramClient.get(this@FeedActivity).qualities(clip.mediaKey))
+                }
+                val elapsed = (System.nanoTime() - started) / 1_000_000
+                val options = loaded.getOrElse { error ->
+                    ScreenLog.fail("quality", error.javaClass.simpleName, elapsed)
+                    TelegramClient.get(this@FeedActivity).qualities(clip.mediaKey)
+                }
+                if (loaded.isSuccess) ScreenLog.timed("quality", "telegram-load", elapsed)
                 if (isFinishing) return@launch
                 visibleHolders().forEach { it.refreshQuality() }
                 openDialog = QualitySheet.show(

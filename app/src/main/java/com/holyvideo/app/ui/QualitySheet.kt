@@ -5,15 +5,19 @@ import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.ViewGroup
 import android.view.Window
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
+import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.holyvideo.app.R
 import com.holyvideo.app.catalog.PlayerChrome
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.catalog.SourceVariant
-import com.holyvideo.app.catalog.SourceVariants
+import com.holyvideo.app.ui.compose.HolyTheme
+import com.holyvideo.app.ui.compose.QualityScreen
+import com.holyvideo.app.ui.compose.ScreenLog
 
 object QualitySheet {
     fun show(
@@ -43,50 +47,39 @@ object QualitySheet {
         )
         val dialog = Dialog(activity, com.google.android.material.R.style.Theme_Material3_Dark_Dialog)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        val column = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(8), dp(16), dp(12))
+        val compose = ComposeView(activity).apply {
+            setViewTreeLifecycleOwner(activity)
+            setViewTreeSavedStateRegistryOwner(activity)
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+            setContent {
+                HolyTheme {
+                    QualityScreen(
+                        variants = variants,
+                        tier = tier,
+                        telegram = telegram,
+                        maxHeightDp = frame.heightDp,
+                        onPick = { picked ->
+                            ScreenLog.action("quality", "pick-${picked.kind}")
+                            onPick(picked)
+                            dialog.dismiss()
+                        },
+                    )
+                }
+            }
         }
-        val resolved = SourceVariants.choose(variants, tier)
-        val showHighest = variants.size > 1 || tier.kind != QualityTier.MAX
-        if (showHighest) {
-            column.addView(row(activity, dp, "始终最高可用", tier.kind == QualityTier.MAX) {
-                onPick(QualityTier.HIGHEST)
-                dialog.dismiss()
-            })
+        val panel = WrapPanel(activity, dp(frame.heightDp)).apply {
+            addView(compose)
         }
-        variants.forEach { variant ->
-            val playing = variant.url == resolved?.url
-            val title = SourceVariants.menuTitle(variant) + if (playing) "    正在播放" else ""
-            column.addView(row(activity, dp, title, playing) {
-                onPick(if (variants.size == 1) QualityTier.HIGHEST else QualityTier.forVariant(variant))
-                dialog.dismiss()
-            })
-        }
-        column.addView(TextView(activity).apply {
-            text = SourceVariants.limitation(variants, tier, telegram)
-            setTextColor(activity.getColor(R.color.muted))
-            textSize = 13f
-            setPadding(0, dp(8), 0, dp(4))
-            setLineSpacing(0f, 1.2f)
-        })
-        val scroll = ScrollView(activity).apply {
-            isFillViewport = true
-            isVerticalScrollBarEnabled = true
-            addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        }
-        val panel = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(TextView(activity).apply {
-                text = "清晰度"
-                setTextColor(activity.getColor(R.color.paper))
-                textSize = 18f
-                setPadding(dp(16), dp(16), dp(16), dp(4))
-            })
-            addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        }
-        dialog.setContentView(panel, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        dialog.setContentView(
+            panel,
+            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
         dialog.setOnDismissListener { onDismiss() }
+        ScreenLog.open("quality")
         dialog.show()
         dialog.window?.apply {
             setBackgroundDrawable(GradientDrawable().apply {
@@ -94,15 +87,10 @@ object QualitySheet {
                 cornerRadius = dp(16).toFloat()
             })
             decorView.setPadding(0, 0, 0, 0)
-            val anchor = if (frame.anchorEnd) {
-                Gravity.TOP or Gravity.END
-            } else {
-                Gravity.BOTTOM or Gravity.START
-            }
-            setGravity(anchor)
+            setGravity(if (frame.anchorEnd) Gravity.TOP or Gravity.END else Gravity.BOTTOM or Gravity.START)
             val attr = attributes
             attr.width = dp(frame.widthDp)
-            attr.height = dp(frame.heightDp)
+            attr.height = ViewGroup.LayoutParams.WRAP_CONTENT
             if (frame.anchorEnd) {
                 attr.x = endInsetPx + dp(8)
                 attr.y = topInsetPx + dp(4)
@@ -116,23 +104,27 @@ object QualitySheet {
         return dialog
     }
 
-    private fun row(
-        activity: AppCompatActivity,
-        dp: (Int) -> Int,
-        label: String,
-        selected: Boolean,
-        onClick: () -> Unit,
-    ): TextView = TextView(activity).apply {
-        text = label
-        setTextColor(activity.getColor(if (selected) R.color.brass else R.color.paper))
-        textSize = 16f
-        minHeight = dp(48)
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(4), dp(10), dp(4), dp(10))
-        layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-        )
-        setOnClickListener { onClick() }
+    /**
+     * Measures the sheet at most [maxHeightPx] and reports the content height,
+     * so a short list does not inherit a tall exact window size.
+     */
+    private class WrapPanel(
+        context: android.content.Context,
+        private val maxHeightPx: Int,
+    ) : FrameLayout(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val width = MeasureSpec.getSize(widthMeasureSpec)
+            val child = getChildAt(0)
+            if (child == null) {
+                setMeasuredDimension(width, 0)
+                return
+            }
+            val cap = maxHeightPx.coerceAtLeast(0)
+            child.measure(
+                MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(if (cap > 0) cap else MeasureSpec.getSize(heightMeasureSpec), MeasureSpec.AT_MOST),
+            )
+            setMeasuredDimension(width, PlayerChrome.qualityWindowHeightPx(child.measuredHeight, cap))
+        }
     }
 }

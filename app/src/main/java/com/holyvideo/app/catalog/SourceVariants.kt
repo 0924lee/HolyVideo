@@ -307,6 +307,36 @@ object SourceVariants {
         }
     }
 
+    /**
+     * Short line under the quality choices. The long [limitation] text stays for callers
+     * that still want the full explanation.
+     */
+    fun sheetNote(variants: List<SourceVariant>, tier: QualityTier, telegram: Boolean = false): String {
+        if (telegram || (variants.isNotEmpty() && variants.all { playableReference(it.url) && !it.url.startsWith("http") })) {
+            return telegramSheetNote(variants, tier)
+        }
+        if (variants.isEmpty()) return "这条没有可播放的地址，所以没有清晰度可以选。"
+        if (variants.size == 1) return "目录里只有这一档，不会编造更低的地址。"
+        val base = "这些是目录里的真实地址。默认最高，切换保留进度和播放状态。"
+        val resolved = select(variants, tier)
+        val missed = tier.kind != QualityTier.MAX && resolved != null && !exactTier(tier, resolved)
+        return if (missed) "$base 记住的档这条没有，改播现有最接近的。" else base
+    }
+
+    private fun telegramSheetNote(variants: List<SourceVariant>, tier: QualityTier): String {
+        if (variants.isEmpty()) return "Telegram 没有返回这条的清晰度。这里不会编造档位。"
+        if (variants.size == 1) return "这条只有一个视频文件，不会编造其它档。"
+        val base = "这些是这条消息里的文件。默认最高，切换保留进度。"
+        val resolved = choose(variants, tier)
+        val missed = tier.kind == QualityTier.SIDE && resolved != null && resolved.shortSide != tier.value
+        return if (missed) "$base 记住的档这条没有，改播现有最接近的。" else base
+    }
+
+    private fun exactTier(tier: QualityTier, resolved: SourceVariant): Boolean {
+        return (tier.kind == QualityTier.SIDE && resolved.shortSide == tier.value) ||
+            (tier.kind == QualityTier.RATE && resolved.bitRate == tier.value)
+    }
+
     private fun enrich(variant: SourceVariant): SourceVariant {
         if (variant.width > 0 && variant.height > 0) return variant
         val match = sizeInUrl.find(variant.url) ?: return variant
