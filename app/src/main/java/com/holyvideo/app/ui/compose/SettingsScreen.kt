@@ -11,8 +11,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.appcompat.app.AppCompatActivity
 import com.holyvideo.app.catalog.PlayerSettings
+import com.holyvideo.app.ui.DeveloperDetailSheet
 import com.holyvideo.app.catalog.ScaleMode
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.Text
@@ -30,6 +33,7 @@ fun SettingsScreen(
 ) {
     var current by remember { mutableStateOf(settings.normalized()) }
     var soundOff by remember { mutableStateOf(muted) }
+    val activity = LocalContext.current as? AppCompatActivity
     LaunchedEffect(Unit) { ScreenLog.open("settings") }
     fun push(next: PlayerSettings, step: String) {
         current = next.normalized()
@@ -160,6 +164,11 @@ fun SettingsScreen(
             })
         }
         Footnote("保存到你选的位置，不分享、不上传。没有音量条、亮度或滑动快进。")
+
+        DeveloperSection { developer ->
+            val host = activity ?: return@DeveloperSection
+            DeveloperDetailSheet.show(host, developer)
+        }
     }
 }
 

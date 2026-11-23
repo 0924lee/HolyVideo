@@ -1,0 +1,17 @@
+The contributor-wall interaction in HolyVideo is adapted from Duck Detector:
+
+  https://github.com/eltavine/Duck-Detector-Refactoring
+  Copyright 2026 Duck Apps Contributor
+  Licensed under the Apache License, Version 2.0. See LICENSE in this directory.
+
+Adapted Kotlin files:
+
+  app/src/main/java/com/holyvideo/app/ui/compose/DeveloperWallGeometry.kt
+  app/src/main/java/com/holyvideo/app/ui/compose/DeveloperWall.kt
+  app/src/main/java/com/holyvideo/app/ui/compose/DeveloperWordmark.kt
+
+HolyVideo changed those files. The changes are the HolyVideo developer record,
+the dark Miuix settings host, the words HOLY VIDEO, a lifecycle-owned detail
+dialog, and leaving a vertical drag to the settings scroller when the wall
+cannot pan that way. Duck Detector contributor names, avatars, and detection
+components are not included.
