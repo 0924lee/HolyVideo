@@ -6,7 +6,7 @@ package com.holyvideo.app.shell
  */
 enum class MainTab { Play, Resources, Settings }
 
-enum class ShellPage { Root, Theme }
+enum class ShellPage { Root, Theme, Import }
 
 data class ShellPlace(
     val tab: MainTab = MainTab.Play,
@@ -25,6 +25,8 @@ object ShellNavigation {
     fun select(tab: MainTab): ShellPlace = ShellPlace(tab, ShellPage.Root)
 
     fun openTheme(): ShellPlace = ShellPlace(MainTab.Settings, ShellPage.Theme)
+
+    fun openImport(): ShellPlace = ShellPlace(MainTab.Resources, ShellPage.Import)
 
     /**
      * Subpages return to their parent. Resources and settings return to playback.

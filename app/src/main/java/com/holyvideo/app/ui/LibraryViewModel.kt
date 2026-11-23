@@ -35,6 +35,7 @@ data class LibraryUi(
     val importing: Boolean = false,
     val refreshing: Boolean = false,
     val refreshStatus: String = "",
+    val importMessage: String = "",
     val catalogs: List<CatalogEntity> = emptyList(),
 )
 
@@ -74,10 +75,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     fun import(uris: List<Uri>, playJson: Boolean) {
         if (uris.isEmpty() || _ui.value.importing) return
         viewModelScope.launch {
-            _ui.update { it.copy(importing = true) }
+            _ui.update { it.copy(importing = true, importMessage = "正在导入") }
             try {
                 val files = uris.map { repository.readUri(it) }
                 val summary = repository.import(files)
+                _ui.update { it.copy(importMessage = summary.message()) }
                 _toasts.emit(summary.message())
                 if (playJson) {
                     val target = summary.catalogIds.lastOrNull()
@@ -87,7 +89,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             } catch (error: Exception) {
-                _toasts.emit("导入失败：${error.message ?: "未知错误"}")
+                val message = "导入失败：${error.message ?: "未知错误"}"
+                _ui.update { it.copy(importMessage = message) }
+                _toasts.emit(message)
             } finally {
                 _ui.update { it.copy(importing = false) }
             }
@@ -196,7 +200,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                         SourceKind.Telegram -> {
                             if (!TelegramCredentialStore(getApplication()).isReady()) {
                                 _ui.update { it.copy(refreshStatus = "") }
-                                _prompts.emit(LibraryPrompt.Notice(title, "请先打开「从 Telegram 生成」登录，再更新。没有改这份目录。"))
+                                _prompts.emit(LibraryPrompt.Notice(title, "请先打开「导入」，用「从 Telegram 生成」登录后再更新。没有改这份目录。"))
                                 return@launch
                             }
                         }

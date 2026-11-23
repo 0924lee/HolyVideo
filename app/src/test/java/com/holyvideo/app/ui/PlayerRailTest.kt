@@ -50,10 +50,13 @@ class PlayerRailTest {
         assertFalse(feedSource.contains("onOpenSettings"))
         assertTrue(feedSource.contains("launchImport()"))
         val library = File(root, "app/src/main/java/com/holyvideo/app/ui/compose/LibraryScreen.kt").readText()
-        assertTrue(library.contains("导入文件"))
-        assertTrue(library.contains("导入 JSON 并播放"))
-        assertTrue(library.contains("从 X 生成"))
-        assertTrue(library.contains("从 Telegram 生成"))
+        assertTrue(library.contains("\"导入\""))
+        assertFalse(library.contains("导入 JSON 并播放"))
+        val importer = File(root, "app/src/main/java/com/holyvideo/app/ui/compose/ImportScreen.kt").readText()
+        assertTrue(importer.contains("从 X 生成"))
+        assertTrue(importer.contains("从 Telegram 生成"))
+        assertTrue(importer.contains("导入文件"))
+        assertTrue(importer.contains("选择文件"))
     }
 
     @Test

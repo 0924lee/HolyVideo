@@ -43,9 +43,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 fun LibraryScreen(
     model: LibraryViewModel,
     onBack: (() -> Unit)? = null,
-    onCollectX: () -> Unit,
-    onCollectTelegram: () -> Unit,
-    onImport: (Boolean) -> Unit,
+    onImport: () -> Unit,
     onExportAll: () -> Unit,
     title: String = "资源",
     extraBottom: Dp = 0.dp,
@@ -72,28 +70,14 @@ fun LibraryScreen(
         onBack = onBack,
         extraBottom = extraBottom,
         footer = {
-            FullButton("从 X 生成", enabled = !locked, onClick = {
-                ScreenLog.action("library", "collect-x")
-                onCollectX()
+            FullButton("导入", enabled = !locked, primary = true, onClick = {
+                ScreenLog.action("library", "import")
+                onImport()
             })
-            FullButton("从 Telegram 生成", enabled = !locked, onClick = {
-                ScreenLog.action("library", "collect-telegram")
-                onCollectTelegram()
-            })
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FooterButton("导入文件", enabled = !locked, onClick = {
-                    ScreenLog.action("library", "import-file")
-                    onImport(false)
-                })
-                FooterButton("导入 JSON 并播放", enabled = !locked, primary = true, onClick = {
-                    ScreenLog.action("library", "import-json-play")
-                    onImport(true)
-                })
-            }
         },
     ) {
         Text(
-            "导入 Markdown、CSV 或 JSON，或从 X、Telegram 生成目录。内置目录也可以点「移除」。",
+            "点「导入」，从 X、Telegram 或文件加入目录。Markdown、CSV 和 JSON 都在导入里。内置目录也可以点「移除」。",
             color = colors.onSurfaceVariantSummary,
             style = styles.footnote1,
         )

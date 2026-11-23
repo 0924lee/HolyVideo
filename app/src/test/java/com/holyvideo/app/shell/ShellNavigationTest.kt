@@ -18,6 +18,7 @@ class ShellNavigationTest {
         assertEquals(ShellPlace(MainTab.Settings), ShellNavigation.back(theme))
         assertEquals(ShellPlace(MainTab.Play), ShellNavigation.back(ShellPlace(MainTab.Settings)))
         assertEquals(ShellPlace(MainTab.Play), ShellNavigation.back(ShellPlace(MainTab.Resources)))
+        assertEquals(ShellPlace(MainTab.Resources), ShellNavigation.back(ShellNavigation.openImport()))
         assertNull(ShellNavigation.back(ShellPlace(MainTab.Play)))
     }
 
@@ -37,6 +38,7 @@ class ShellNavigationTest {
         assertFalse(ShellNavigation.showBar(play, landscape = false, chromeVisible = false, keyboardOpen = false))
         assertFalse(ShellNavigation.showBar(resources, landscape = false, chromeVisible = true, keyboardOpen = true))
         assertFalse(ShellNavigation.showBar(theme, landscape = false, chromeVisible = true, keyboardOpen = false))
+        assertFalse(ShellNavigation.showBar(ShellNavigation.openImport(), landscape = false, chromeVisible = true, keyboardOpen = false))
         assertTrue(ShellNavigation.showBar(resources, landscape = false, chromeVisible = false, keyboardOpen = false))
     }
 

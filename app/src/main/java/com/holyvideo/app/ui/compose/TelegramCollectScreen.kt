@@ -43,6 +43,8 @@ fun TelegramCollectScreen(
     model: TelegramCollectViewModel,
     onBack: () -> Unit,
     onPlay: (String) -> Unit,
+    embedded: Boolean = false,
+    active: Boolean = true,
 ) {
     val state by model.ui.collectAsStateWithLifecycle()
     var apiId by remember { mutableStateOf("") }
@@ -63,7 +65,7 @@ fun TelegramCollectScreen(
         state.phase == TelegramPhase.NeedPassword
     val ready = state.phase == TelegramPhase.Ready
     val status = state.status.ifBlank { TelegramAuth.prompt(state.phase) }
-    LaunchedEffect(Unit) { ScreenLog.open("telegram-collect") }
+    LaunchedEffect(active) { if (active) ScreenLog.open("telegram-collect") }
     LaunchedEffect(state.phase) { secret = "" }
     LaunchedEffect(state.pendingJoin) {
         if (state.pendingJoin.isNotBlank()) {
@@ -72,12 +74,7 @@ fun TelegramCollectScreen(
             join = target to state.status
         }
     }
-    HolyPage(
-        title = "从 Telegram 生成",
-        onBack = onBack,
-        actionLabel = "说明",
-        onAction = { help = true },
-        footer = {
+    val actions: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
             if (state.running) {
                 InfiniteProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
@@ -154,8 +151,8 @@ fun TelegramCollectScreen(
                     })
                 }
             }
-        },
-    ) {
+        }
+    val fields: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
         Text(
             "api_id 和 api_hash 在 my.telegram.org 用你自己的账号申请。",
             color = colors.onSurfaceVariantSummary,
@@ -229,6 +226,25 @@ fun TelegramCollectScreen(
             }
         }
         Text(status, modifier = Modifier.padding(top = 16.dp), color = colors.onSurface, style = styles.body2)
+    }
+    if (embedded) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End) {
+                TextAction("说明", emphasize = true, onClick = { help = true })
+            }
+            fields()
+            actions()
+        }
+    } else {
+        HolyPage(
+            title = "从 Telegram 生成",
+            onBack = onBack,
+            actionLabel = "说明",
+            onAction = { help = true },
+            footer = { actions() },
+        ) {
+            fields()
+        }
     }
     if (help) {
         PromptDialog(

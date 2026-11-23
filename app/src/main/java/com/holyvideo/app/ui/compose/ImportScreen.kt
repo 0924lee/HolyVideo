@@ -1,0 +1,217 @@
+package com.holyvideo.app.ui.compose
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
+import com.holyvideo.app.ui.LibraryViewModel
+import com.holyvideo.app.ui.TelegramCollectViewModel
+import com.holyvideo.app.ui.XCollectViewModel
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+/**
+ * The three ways a catalog can be brought in. The first visit starts on X.
+ * Choosing another way only changes which form is shown.
+ */
+enum class ImportMethod(val label: String) {
+    X("从 X 生成"),
+    Telegram("从 Telegram 生成"),
+    File("导入文件"),
+    ;
+
+    companion object {
+        val initial = X
+
+        fun fromIndex(index: Int, current: ImportMethod = initial): ImportMethod {
+            return entries.getOrElse(index) { current }
+        }
+    }
+}
+
+@Composable
+fun ImportScreen(
+    library: LibraryViewModel,
+    x: XCollectViewModel,
+    telegram: TelegramCollectViewModel,
+    onBack: () -> Unit,
+    onPickFile: () -> Unit,
+    onExport: (String, String) -> Unit,
+    onPlay: (String) -> Unit,
+) {
+    var method by remember { mutableStateOf(ImportMethod.initial) }
+    val libraryState by library.ui.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { ScreenLog.open("import") }
+    ImportPage(
+        method = method,
+        onMethod = { next ->
+            if (next != method) ScreenLog.action("import", "method")
+            method = next
+        },
+        onBack = onBack,
+        x = {
+            XCollectScreen(
+                model = x,
+                onBack = onBack,
+                onExport = onExport,
+                onPlay = onPlay,
+                embedded = true,
+                active = method == ImportMethod.X,
+            )
+        },
+        telegram = {
+            TelegramCollectScreen(
+                model = telegram,
+                onBack = onBack,
+                onPlay = onPlay,
+                embedded = true,
+                active = method == ImportMethod.Telegram,
+            )
+        },
+        file = {
+            FileImportForm(
+                importing = libraryState.importing,
+                message = libraryState.importMessage,
+                enabled = !libraryState.importing,
+                onPick = {
+                    ScreenLog.action("import", "pick-file")
+                    onPickFile()
+                },
+            )
+        },
+    )
+}
+
+@Composable
+internal fun ImportPage(
+    method: ImportMethod,
+    onMethod: (ImportMethod) -> Unit,
+    onBack: () -> Unit,
+    onExpanded: (Boolean) -> Unit = {},
+    x: @Composable () -> Unit,
+    telegram: @Composable () -> Unit,
+    file: @Composable () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val focus = LocalFocusManager.current
+    val navigationOwner = rememberNavigationEventDispatcherOwner(parent = null)
+    LaunchedEffect(method) { focus.clearFocus() }
+    CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides navigationOwner) {
+        Scaffold(
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        ) { _ ->
+            HolyPage(title = "导入", onBack = onBack) {
+                Text(
+                    "选择一种方式。切换只换下面的表单，不会开始采集，也不会打开文件选择。",
+                    color = colors.onSurfaceVariantSummary,
+                    style = MiuixTheme.textStyles.footnote1,
+                )
+                Column(Modifier.padding(top = 12.dp)) {
+                    GroupCard {
+                        OverlayDropdownPreference(
+                            title = "导入方式",
+                            summary = "选择从哪里生成或导入目录",
+                            items = ImportMethod.entries.map { it.label },
+                            selectedIndex = method.ordinal,
+                            startAction = {
+                                Icon(
+                                    HolyIcons.Import,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(24.dp),
+                                    tint = colors.onSurface,
+                                )
+                            },
+                            onExpandedChange = onExpanded,
+                            onSelectedIndexChange = { index ->
+                                onMethod(ImportMethod.fromIndex(index, method))
+                            },
+                        )
+                    }
+                }
+                Retained(method == ImportMethod.X, x)
+                Retained(method == ImportMethod.Telegram, telegram)
+                Retained(method == ImportMethod.File, file)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FileImportForm(
+    importing: Boolean,
+    message: String,
+    enabled: Boolean,
+    onPick: () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val styles = MiuixTheme.textStyles
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        Text(
+            "支持 Markdown、CSV 和 JSON。点下面的按钮才会打开系统文件选择。",
+            color = colors.onSurfaceVariantSummary,
+            style = styles.footnote1,
+        )
+        Column(Modifier.padding(top = 12.dp)) {
+            FullButton("选择文件", enabled = enabled, primary = true, onClick = onPick)
+        }
+        if (importing) {
+            InfiniteProgressIndicator(
+                modifier = Modifier.padding(top = 16.dp).align(Alignment.CenterHorizontally),
+            )
+        }
+        if (message.isNotBlank()) {
+            Text(
+                message,
+                modifier = Modifier.padding(top = 12.dp),
+                color = colors.onSurface,
+                style = styles.body2,
+            )
+        }
+    }
+}
+
+/**
+ * Inactive forms stay composed so typed values survive a switch, but they take
+ * no space and are not announced. Nothing here starts an import.
+ */
+@Composable
+private fun Retained(visible: Boolean, content: @Composable () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .then(
+                if (visible) {
+                    Modifier
+                } else {
+                    Modifier.height(0.dp).clipToBounds().clearAndSetSemantics { }
+                },
+            ),
+    ) {
+        content()
+    }
+}
