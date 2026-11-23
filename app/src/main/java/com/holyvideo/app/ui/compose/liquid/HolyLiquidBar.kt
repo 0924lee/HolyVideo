@@ -7,9 +7,6 @@ package com.holyvideo.app.ui.compose.liquid
 // That example is adapted from Kyant0/AndroidLiquidGlass — https://github.com/Kyant0/AndroidLiquidGlass (Apache 2.0).
 // HolyVideo layout only. Not taken from a GPL-3.0 manager tree.
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.EaseOut
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,10 +21,12 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,8 +61,9 @@ import com.holyvideo.app.shell.FloatingBarSpec
 import com.holyvideo.app.shell.MainTab
 import com.holyvideo.app.shell.ShellNavigation
 import com.holyvideo.app.ui.compose.ScreenLog
+import com.holyvideo.app.ui.compose.driveIndicator
+import com.holyvideo.app.ui.compose.rememberIndicatorClock
 import com.holyvideo.app.ui.compose.tabIcon
-import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.Backdrop
@@ -80,12 +80,10 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.sensor.rememberDeviceTilt
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sign
 import kotlin.math.sin
 
 private val indicatorSpecular: Highlight = Highlight(
@@ -214,10 +212,10 @@ internal val BlurOnlyRadius = 16.dp
 @Composable
 internal fun HolyLiquidCapsule(
     selected: MainTab,
-    indicator: Float,
     backdrop: Backdrop,
     motion: Boolean,
     onSelect: (MainTab) -> Unit,
+    onPill: (Float) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -238,45 +236,48 @@ internal fun HolyLiquidCapsule(
     var tabWidthPx by remember { mutableFloatStateOf(0f) }
     var totalWidthPx by remember { mutableFloatStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
-    var held by remember { mutableStateOf<Float?>(null) }
-    val offsetAnimation = remember { Animatable(0f) }
-    val rubberBandPx = with(density) { 4.dp.toPx() }
-    val panelOffset by remember(rubberBandPx, motion) {
-        derivedStateOf {
-            if (!motion || totalWidthPx == 0f) {
-                0f
-            } else {
-                val fraction = (offsetAnimation.value / totalWidthPx).coerceIn(-1f, 1f)
-                rubberBandPx * fraction.sign * EaseOut.transform(abs(fraction))
-            }
-        }
+    var pulling by remember { mutableStateOf(false) }
+    val initialIndex = tabs.indexOf(selected).coerceAtLeast(0).toFloat()
+    val clock = rememberIndicatorClock(initialIndex)
+    var aim by remember { mutableFloatStateOf(initialIndex) }
+    var kick by remember { mutableIntStateOf(0) }
+    var finger by remember { mutableFloatStateOf(initialIndex) }
+    val selectedIndex = tabs.indexOf(selected).coerceAtLeast(0).toFloat()
+    LaunchedEffect(selectedIndex) {
+        if (!dragging) aim = selectedIndex
     }
-    val finger = remember { FloatArray(2) }
+    val resting = driveIndicator(
+        clock = clock,
+        target = aim,
+        motion = motion,
+        kick = kick,
+        paused = dragging && pulling,
+    )
+    val pointer = remember { FloatArray(2) }
     val slopHolder = remember { FloatArray(1) }
     slopHolder[0] = androidx.compose.ui.platform.LocalViewConfiguration.current.touchSlop
     val spot = remember { PressSpot() }
     val dampedDrag = remember(animationScope, tabs.size, isLtr) {
         DampedDragAnimation(
             animationScope = animationScope,
-            initialValue = tabs.indexOf(selected).coerceAtLeast(0).toFloat(),
+            initialValue = initialIndex,
             valueRange = 0f..last,
             visibilityThreshold = 0.001f,
             initialScale = 1f,
             pressedScale = pillDrawScale(78f / 56f),
             canDrag = { position -> position.x in 0f..totalWidthPx },
             onDragStarted = { position ->
-                finger[0] = position.x
-                finger[1] = position.x
+                pointer[0] = position.x
+                pointer[1] = position.x
                 dragging = true
-                held = null
+                pulling = false
                 spot.show()
-                val cell = BarHit.cellIndex(position.x, tabWidthPx, totalWidthPx, paddingPx, isLtr, tabs.size)
-                updateValue(cell.toFloat())
+                updateValue(clock.glide.position)
             },
             onDragStopped = {
                 val target = BarHit.indexOnRelease(
-                    downX = finger[0],
-                    upX = finger[1],
+                    downX = pointer[0],
+                    upX = pointer[1],
                     slopPx = slopHolder[0],
                     tabWidthPx = tabWidthPx,
                     totalWidthPx = totalWidthPx,
@@ -285,44 +286,51 @@ internal fun HolyLiquidCapsule(
                     count = tabs.size,
                     released = true,
                 ) ?: tabs.indexOf(selectedUpdated).coerceAtLeast(0)
-                held = target.toFloat()
+                val from = if (pulling) finger else clock.glide.position
+                pulling = false
                 dragging = false
+                clock.place(from)
+                aim = target.toFloat()
+                kick++
                 spot.hide()
                 onSelectUpdated(tabs[target])
                 updateValue(target.toFloat())
-                animationScope.launch { offsetAnimation.animateTo(0f, spring(1f, 300f, 0.5f)) }
             },
             onDragCancelled = {
+                val from = if (pulling) finger else clock.glide.position
+                pulling = false
                 dragging = false
-                held = null
+                clock.place(from)
+                kick++
                 spot.hide()
                 updateValue(tabs.indexOf(selectedUpdated).coerceAtLeast(0).toFloat())
-                animationScope.launch { offsetAnimation.animateTo(0f, spring(1f, 300f, 0.5f)) }
             },
             onDrag = { _, dragAmount ->
                 if (tabWidthPx > 0f && dragAmount.x != 0f) {
-                    finger[1] += dragAmount.x
+                    pointer[1] += dragAmount.x
                     val fraction = BarHit.pointerIndex(
-                        finger[1],
+                        pointer[1],
                         tabWidthPx,
                         totalWidthPx,
                         paddingPx,
                         isLtr,
                         tabs.size,
                     )
+                    finger = fraction
+                    pulling = true
                     updateValue(fraction)
-                    animationScope.launch { offsetAnimation.snapTo(offsetAnimation.value + dragAmount.x) }
                 }
             },
         )
     }
+    val shown = (if (motion && dragging && pulling) finger else resting).coerceIn(0f, last)
+    val shownHolder = remember { FloatArray(1) }
+    shownHolder[0] = shown
+    SideEffect { onPill(shown) }
     val interactiveHighlight = remember(animationScope, isLtr, dampedDrag) {
         InteractiveHighlight(animationScope) { layerSize, _ ->
-            val x = if (isLtr) {
-                (dampedDrag.value + 0.5f) * tabWidthPx + panelOffset
-            } else {
-                layerSize.width - (dampedDrag.value + 0.5f) * tabWidthPx + panelOffset
-            }
+            val along = (shownHolder[0] + 0.5f) * tabWidthPx
+            val x = if (isLtr) along else layerSize.width - along
             Offset(x, layerSize.height / 2f)
         }
     }
@@ -330,15 +338,6 @@ internal fun HolyLiquidCapsule(
     val baseHighlight = rememberGravityRotatedHighlight(indicatorSpecular, extraDegrees = -45f)
     val pillHighlight = rememberGravityRotatedHighlight(indicatorSpecular, extraDegrees = 90f)
     val combined = rememberCombinedBackdrop(backdrop, tabsBackdrop)
-    val shown = when {
-        motion && dragging -> dampedDrag.value
-        held != null -> held ?: indicator
-        else -> indicator
-    }.coerceIn(0f, last)
-    LaunchedEffect(indicator, held) {
-        val pin = held ?: return@LaunchedEffect
-        if (abs(indicator - pin) < 0.08f) held = null
-    }
     LaunchedEffect(Unit) { ScreenLog.action("bar-chain", "miuix-glass") }
     val press = if (motion) dampedDrag.pressProgress else 0f
     val iconScale = lerp(1f, 1.2f, press)
@@ -350,7 +349,6 @@ internal fun HolyLiquidCapsule(
                     totalWidthPx = size.width.toFloat()
                     tabWidthPx = ((totalWidthPx - paddingPx * 2f) / tabs.size).coerceAtLeast(0f)
                 }
-                .graphicsLayer { translationX = panelOffset }
                 .drawBackdrop(
                     backdrop = backdrop,
                     shape = { pillShape },
@@ -377,7 +375,7 @@ internal fun HolyLiquidCapsule(
                 .padding(FloatingBarSpec.INNER_DP.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            tabs.forEachIndexed { index, tab ->
+            tabs.forEach { tab ->
                 TabFace(
                     tab = tab,
                     color = onSurface,
@@ -389,10 +387,7 @@ internal fun HolyLiquidCapsule(
                     } else {
                         { onSelect(tab) }
                     },
-                    onActivate = {
-                        onSelectUpdated(tab)
-                        if (motion) dampedDrag.animateToValue(index.toFloat())
-                    },
+                    onActivate = { onSelectUpdated(tab) },
                 )
             }
         }
@@ -401,7 +396,6 @@ internal fun HolyLiquidCapsule(
                 .clearAndSetSemantics {}
                 .alpha(0f)
                 .layerBackdrop(tabsBackdrop)
-                .graphicsLayer { translationX = panelOffset }
                 .drawBackdrop(
                     backdrop = backdrop,
                     shape = { pillShape },
@@ -432,7 +426,7 @@ internal fun HolyLiquidCapsule(
                     .padding(horizontal = FloatingBarSpec.INNER_DP.dp)
                     .graphicsLayer {
                         val offset = shown * tabWidthPx
-                        translationX = if (isLtr) offset + panelOffset else -offset + panelOffset
+                        translationX = if (isLtr) offset else -offset
                     }
                     .drawBackdrop(
                         backdrop = combined,

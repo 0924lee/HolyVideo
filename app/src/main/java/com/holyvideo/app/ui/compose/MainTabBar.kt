@@ -2,9 +2,6 @@ package com.holyvideo.app.ui.compose
 
 import android.os.Build
 import android.provider.Settings
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -73,7 +70,6 @@ fun MainTabBar(
     backdrop: Backdrop?,
     onSelect: (MainTab) -> Unit,
     onHeight: (Int) -> Unit,
-    indicator: Float = ShellNavigation.tabs.indexOf(selected).coerceAtLeast(0).toFloat(),
     modifier: Modifier = Modifier,
     playerSample: PlayerSample? = null,
 ) {
@@ -85,7 +81,6 @@ fun MainTabBar(
     if (floating) {
         FloatingTabs(
             selected = selected,
-            indicator = indicator,
             surface = surface,
             chain = chain,
             backdrop = backdrop,
@@ -112,7 +107,6 @@ fun MainTabBar(
 @Composable
 private fun FloatingTabs(
     selected: MainTab,
-    indicator: Float,
     surface: BarSurface,
     chain: String,
     backdrop: Backdrop?,
@@ -123,11 +117,9 @@ private fun FloatingTabs(
     modifier: Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
-    val highlight by animateFloatAsState(
-        targetValue = indicator.coerceIn(0f, (ShellNavigation.tabs.size - 1).toFloat()),
-        animationSpec = if (motion) spring(dampingRatio = 0.82f, stiffness = 380f) else snap(),
-        label = "tab-highlight",
-    )
+    val target = ShellNavigation.tabs.indexOf(selected).coerceAtLeast(0).toFloat()
+    val clock = rememberIndicatorClock(target)
+    val highlight = driveIndicator(clock, target, motion, kick = 0, paused = false)
     val shape = CircleShape
     val card = GroupedSurface.card(colors)
     val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -168,7 +160,6 @@ private fun FloatingTabs(
             if (chain == "miuix-glass" && captured != null) {
                 HolyLiquidCapsule(
                     selected = selected,
-                    indicator = indicator,
                     backdrop = captured,
                     motion = motion,
                     onSelect = onSelect,
