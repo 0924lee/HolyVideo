@@ -1,5 +1,6 @@
 package com.holyvideo.app.ui.compose
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +32,7 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -123,7 +125,13 @@ internal fun HolyPage(
     } else {
         Modifier
     }
-    Column(Modifier.fillMaxSize().then(inset).padding(bottom = extraBottom)) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(GroupedSurface.page(colors))
+            .then(inset)
+            .padding(bottom = extraBottom),
+    ) {
         Row(
             Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -199,7 +207,14 @@ internal fun SectionLabel(title: String) {
 
 @Composable
 internal fun GroupCard(content: @Composable ColumnScope.() -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    val colors = MiuixTheme.colorScheme
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.defaultColors(
+            color = GroupedSurface.card(colors),
+            contentColor = colors.onSurfaceContainer,
+        ),
+    ) {
         Column(content = content)
     }
 }

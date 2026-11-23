@@ -93,7 +93,7 @@ fun AppShell(
                 Modifier
                     .fillMaxSize()
                     .onPlaced { pageOrigin = it.positionInRoot() }
-                    .background(colors.background)
+                    .background(GroupedSurface.page(colors))
                     .then(
                         if (AppearancePolicy.recordsBackdrop(surface)) {
                             Modifier.drawWithContent {
