@@ -53,7 +53,12 @@ fun SettingsScreen(
         if (onOpenTheme != null) {
             SectionLabel("外观")
             GroupCard {
-                ActionRow("主题设置", onClick = onOpenTheme)
+                NavRow(
+                    title = "主题设置",
+                    summary = "自定义更多主题选项",
+                    icon = HolyIcons.Palette,
+                    onClick = onOpenTheme,
+                )
             }
         }
         SectionLabel("播放")

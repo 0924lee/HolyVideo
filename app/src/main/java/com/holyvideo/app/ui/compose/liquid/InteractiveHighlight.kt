@@ -81,6 +81,16 @@ internal class InteractiveHighlight(
         drawContent()
     }
 
+    fun showPress() {
+        animationScope.launch {
+            pressProgressAnimation.animateTo(1f, pressProgressAnimationSpec)
+        }
+    }
+
+    fun releasePress() {
+        release()
+    }
+
     val gestureModifier: Modifier = Modifier.pointerInput(animationScope) {
         inspectDragGestures(
             onDragStart = { down ->

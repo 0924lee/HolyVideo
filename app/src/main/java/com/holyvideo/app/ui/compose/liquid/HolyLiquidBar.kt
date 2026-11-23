@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
+import com.holyvideo.app.shell.BarHit
 import com.holyvideo.app.shell.FloatingBarSpec
 import com.holyvideo.app.shell.MainTab
 import com.holyvideo.app.shell.ShellNavigation
@@ -178,9 +179,13 @@ internal fun Modifier.catalogBlur(
     onDrawSurface = { drawRect(tint) },
 )
 
-internal fun barHighlight(dark: Boolean): Highlight {
-    return if (dark) Highlight.GlassStrokeMiddleDark else Highlight.GlassStrokeMiddleLight
-}
+/**
+ * Blur fills the capsule and stops there. The card-sized glass stroke follows
+ * [androidx.compose.foundation.shape.CircleShape] on a short wide capsule and
+ * draws an elliptical ring plus a dirty halo. Width 0 and alpha 0 keep the
+ * blurred fill without that ring. The liquid-glass specular is separate.
+ */
+internal val BlurFillHighlight = Highlight(width = 0.dp, alpha = 0f)
 
 internal val BlurOnlyRadius = 16.dp
 
@@ -228,6 +233,10 @@ internal fun HolyLiquidCapsule(
             }
         }
     }
+    val finger = remember { FloatArray(2) }
+    val slopHolder = remember { FloatArray(1) }
+    slopHolder[0] = androidx.compose.ui.platform.LocalViewConfiguration.current.touchSlop
+    val spot = remember { PressSpot() }
     val dampedDrag = remember(animationScope, tabs.size, isLtr) {
         DampedDragAnimation(
             animationScope = animationScope,
@@ -238,14 +247,29 @@ internal fun HolyLiquidCapsule(
             pressedScale = 78f / 56f,
             canDrag = { position -> position.x in 0f..totalWidthPx },
             onDragStarted = { position ->
+                finger[0] = position.x
+                finger[1] = position.x
                 dragging = true
                 held = null
-                updateValue(indexAt(position.x, tabWidthPx, totalWidthPx, paddingPx, isLtr, tabs.size))
+                spot.show()
+                val cell = BarHit.cellIndex(position.x, tabWidthPx, totalWidthPx, paddingPx, isLtr, tabs.size)
+                updateValue(cell.toFloat())
             },
             onDragStopped = {
-                val target = targetValue.roundToInt().coerceIn(0, tabs.lastIndex)
+                val target = BarHit.indexOnRelease(
+                    downX = finger[0],
+                    upX = finger[1],
+                    slopPx = slopHolder[0],
+                    tabWidthPx = tabWidthPx,
+                    totalWidthPx = totalWidthPx,
+                    paddingPx = paddingPx,
+                    isLtr = isLtr,
+                    count = tabs.size,
+                    released = true,
+                ) ?: tabs.indexOf(selectedUpdated).coerceAtLeast(0)
                 held = target.toFloat()
                 dragging = false
+                spot.hide()
                 onSelectUpdated(tabs[target])
                 updateValue(target.toFloat())
                 animationScope.launch { offsetAnimation.animateTo(0f, spring(1f, 300f, 0.5f)) }
@@ -253,13 +277,22 @@ internal fun HolyLiquidCapsule(
             onDragCancelled = {
                 dragging = false
                 held = null
+                spot.hide()
                 updateValue(tabs.indexOf(selectedUpdated).coerceAtLeast(0).toFloat())
                 animationScope.launch { offsetAnimation.animateTo(0f, spring(1f, 300f, 0.5f)) }
             },
             onDrag = { _, dragAmount ->
                 if (tabWidthPx > 0f && dragAmount.x != 0f) {
-                    val direction = if (isLtr) 1f else -1f
-                    updateValue((targetValue + dragAmount.x / tabWidthPx * direction).coerceIn(0f, last))
+                    finger[1] += dragAmount.x
+                    val fraction = BarHit.pointerIndex(
+                        finger[1],
+                        tabWidthPx,
+                        totalWidthPx,
+                        paddingPx,
+                        isLtr,
+                        tabs.size,
+                    )
+                    updateValue(fraction)
                     animationScope.launch { offsetAnimation.snapTo(offsetAnimation.value + dragAmount.x) }
                 }
             },
@@ -275,6 +308,7 @@ internal fun HolyLiquidCapsule(
             Offset(x, layerSize.height / 2f)
         }
     }
+    spot.highlight = interactiveHighlight
     val baseHighlight = rememberGravityRotatedHighlight(indicatorSpecular, extraDegrees = -45f)
     val pillHighlight = rememberGravityRotatedHighlight(indicatorSpecular, extraDegrees = 90f)
     val combined = rememberCombinedBackdrop(backdrop, tabsBackdrop)
@@ -320,7 +354,7 @@ internal fun HolyLiquidCapsule(
                 )
                 .then(
                     if (motion) {
-                        interactiveHighlight.modifier.then(interactiveHighlight.gestureModifier).then(dampedDrag.modifier)
+                        interactiveHighlight.modifier.then(dampedDrag.modifier)
                     } else {
                         Modifier
                     },
@@ -430,17 +464,10 @@ internal fun HolyLiquidCapsule(
     }
 }
 
-private fun indexAt(
-    positionX: Float,
-    tabWidthPx: Float,
-    totalWidthPx: Float,
-    paddingPx: Float,
-    isLtr: Boolean,
-    count: Int,
-): Float {
-    if (tabWidthPx == 0f) return 0f
-    val logicalX = if (isLtr) positionX else totalWidthPx - positionX
-    return ((logicalX - paddingPx) / tabWidthPx).coerceIn(0f, (count - 1).toFloat())
+private class PressSpot {
+    var highlight: InteractiveHighlight? = null
+    fun show() { highlight?.showPress() }
+    fun hide() { highlight?.releasePress() }
 }
 
 @Composable

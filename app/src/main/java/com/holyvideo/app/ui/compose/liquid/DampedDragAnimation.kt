@@ -26,6 +26,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.fastFirstOrNull
+import com.holyvideo.app.shell.BarHit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -184,12 +185,20 @@ private suspend inline fun AwaitPointerEventScope.drag(
     pointerId: PointerId,
     onDrag: (PointerInputChange) -> Unit,
 ): PointerInputChange? {
-    val isPointerUp = currentEvent.changes.fastFirstOrNull { it.id == pointerId }?.pressed != true
-    if (isPointerUp) return null
+    val existing = currentEvent.changes.fastFirstOrNull { it.id == pointerId }
+    // A tap can lift in the same frame the drag loop starts. That is a finished
+    // press, not a cancellation, so the cell under the finger still gets selected.
+    if (existing != null && BarHit.releasedUp(pointerPresent = true, pressed = existing.pressed)) {
+        return existing
+    }
     var pointer = pointerId
     while (true) {
         val change = awaitDragOrUp(pointer) ?: return null
-        if (change.isConsumed) return null
+        if (change.isConsumed) {
+            // Another detector on this bar saw the same lift. Keep the selection.
+            if (BarHit.releasedUp(pointerPresent = true, pressed = change.pressed)) return change
+            return null
+        }
         if (change.changedToUpIgnoreConsumed()) return change
         onDrag(change)
         pointer = change.id
