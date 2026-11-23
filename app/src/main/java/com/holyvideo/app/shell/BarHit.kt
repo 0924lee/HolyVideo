@@ -63,6 +63,21 @@ object BarHit {
     }
 
     /**
+     * The cell a dragged liquid pill settles on.
+     *
+     * [followed] is the pill's own position in cell units. Ties round away
+     * from zero, then the result is clamped to the strip. Where the finger
+     * sat inside the cell is not added, and speed is not added: half a cell
+     * toward a higher index reaches the next cell, while the same distance
+     * toward a lower index stops on n + 0.5 and rounds back.
+     */
+    fun settleIndex(followed: Float, count: Int): Int {
+        val last = (count - 1).coerceAtLeast(0)
+        if (count <= 0) return 0
+        return followed.roundToInt().coerceIn(0, last)
+    }
+
+    /**
      * A finger that is already up, including an up that arrived in the same
      * frame as the down, is a finished press. A missing pointer is not.
      */

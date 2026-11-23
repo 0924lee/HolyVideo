@@ -274,11 +274,9 @@ internal fun HolyLiquidCapsule(
         kick = kick,
         paused = dragging,
     )
-    val pointer = remember { FloatArray(2) }
+    val pointer = remember { FloatArray(1) }
     val dragOrigin = remember { FloatArray(1) }
     val dragPx = remember { FloatArray(1) }
-    val slopHolder = remember { FloatArray(1) }
-    slopHolder[0] = androidx.compose.ui.platform.LocalViewConfiguration.current.touchSlop
     val spot = remember { PressSpot() }
     val dampedDrag = remember(animationScope, tabs.size, isLtr) {
         DampedDragAnimation(
@@ -291,7 +289,6 @@ internal fun HolyLiquidCapsule(
             canDrag = { position -> position.x in 0f..totalWidthPx },
             onDragStarted = { position ->
                 pointer[0] = position.x
-                pointer[1] = position.x
                 clock.place(clock.glide.position)
                 dragging = true
                 pulling = false
@@ -300,18 +297,21 @@ internal fun HolyLiquidCapsule(
                 updateValue(clock.glide.position)
             },
             onDragStopped = {
-                val target = BarHit.indexOnRelease(
-                    downX = pointer[0],
-                    upX = pointer[1],
-                    slopPx = slopHolder[0],
-                    tabWidthPx = tabWidthPx,
-                    totalWidthPx = totalWidthPx,
-                    paddingPx = paddingPx,
-                    isLtr = isLtr,
-                    count = tabs.size,
-                    released = true,
-                ) ?: tabs.indexOf(selectedUpdated).coerceAtLeast(0)
                 val from = if (pulling) finger else clock.glide.position
+                // A drag lands on the pill that followed the finger. A tap with
+                // no movement still uses the whole cell under the press.
+                val target = if (pulling) {
+                    BarHit.settleIndex(from, tabs.size)
+                } else {
+                    BarHit.cellIndex(
+                        positionX = pointer[0],
+                        tabWidthPx = tabWidthPx,
+                        totalWidthPx = totalWidthPx,
+                        paddingPx = paddingPx,
+                        isLtr = isLtr,
+                        count = tabs.size,
+                    )
+                }
                 pulling = false
                 dragging = false
                 clock.place(from)
@@ -336,7 +336,6 @@ internal fun HolyLiquidCapsule(
                         dragOrigin[0] = clock.glide.position
                         pulling = true
                     }
-                    pointer[1] += dragAmount.x
                     dragPx[0] += dragAmount.x
                     val fraction = BarHit.dragIndex(
                         origin = dragOrigin[0],

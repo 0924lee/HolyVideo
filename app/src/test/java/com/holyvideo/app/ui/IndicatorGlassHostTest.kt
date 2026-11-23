@@ -17,6 +17,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.Density
 import com.holyvideo.app.shell.Appearance
+import com.holyvideo.app.shell.BarHit
 import com.holyvideo.app.shell.FloatingBarSpec
 import com.holyvideo.app.shell.MainTab
 import com.holyvideo.app.shell.ThemeChoice
@@ -155,6 +156,130 @@ class IndicatorGlassHostTest {
         idle()
         assertNear(1f, harness.pill)
     }
+
+    @Test
+    fun releaseLandsOnTheFollowedPillForEveryGrabPoint() {
+        val harness = harness()
+        val density = harness.view.resources.displayMetrics.density
+        val cases = listOf(
+            Grab(0, 0.02f, 0.35f),
+            Grab(0, 0.50f, 0.35f),
+            Grab(0, 0.98f, 0.35f),
+            Grab(0, 0.98f, 0.65f),
+            Grab(0, 0.02f, 0.65f),
+            Grab(0, 0.50f, 0.49f),
+            Grab(0, 0.50f, 0.50f),
+            Grab(0, 0.50f, 1.20f),
+            Grab(0, 0.50f, 1.60f),
+            Grab(1, 0.02f, -0.65f),
+            Grab(1, 0.98f, -0.65f),
+            Grab(1, 0.50f, -0.50f),
+            Grab(1, 0.50f, -0.51f),
+            Grab(1, 0.98f, 0.35f),
+            Grab(2, 0.98f, -1.60f),
+            Grab(2, 0.02f, -0.35f),
+        )
+        cases.forEach { grab -> releaseMatchesPill(harness, grab, density, fast = false) }
+        releaseMatchesPill(harness, Grab(1, 0.50f, 0.40f), density, fast = true)
+        releaseMatchesPill(harness, Grab(0, 0.50f, 1.70f), density, fast = true)
+        reverseBackUnderTheBoundary(harness, density)
+    }
+
+    @Test
+    fun reversingMidDragContinuesFromTheFractionalPill() {
+        val harness = harness()
+        val density = harness.view.resources.displayMetrics.density
+        tap(harness, cell = 1, density = density)
+        idle()
+        assertNear(1f, harness.pill)
+        val item = xInCell(1, 1f, density) - xInCell(1, 0f, density)
+        val x0 = xInCell(1, 0.5f, density)
+        val y = harness.height / 2f
+        val start = SystemClock.uptimeMillis()
+        val view = harness.view
+        view.dispatchTouchEvent(MotionEvent.obtain(start, start, MotionEvent.ACTION_DOWN, x0, y, 0))
+        idle()
+        assertEquals(1f, harness.pill, 0.05f)
+        view.dispatchTouchEvent(MotionEvent.obtain(start, start + 16L, MotionEvent.ACTION_MOVE, x0 + item * 0.4f, y, 0))
+        idle()
+        val midway = harness.pill
+        assertEquals(1.4f, midway, 0.12f)
+        view.dispatchTouchEvent(MotionEvent.obtain(start, start + 32L, MotionEvent.ACTION_MOVE, x0 + item * 0.15f, y, 0))
+        idle()
+        val followed = harness.pill
+        assertEquals(1.15f, followed, 0.12f)
+        assertTrue("reversed drag jumped: $midway -> $followed", followed < midway)
+        val before = harness.picks.size
+        view.dispatchTouchEvent(MotionEvent.obtain(start, start + 48L, MotionEvent.ACTION_UP, x0 + item * 0.15f, y, 0))
+        idle()
+        val landed = BarHit.settleIndex(followed, 3)
+        assertEquals(before + 1, harness.picks.size)
+        assertEquals(tabAt(landed), harness.picks.last())
+        assertNear(landed.toFloat(), harness.pill)
+    }
+
+    private fun releaseMatchesPill(harness: Harness, grab: Grab, density: Float, fast: Boolean) {
+        if (harness.selected != tabAt(grab.cell)) {
+            tap(harness, cell = grab.cell, density = density)
+            idle()
+        }
+        assertNear(grab.cell.toFloat(), harness.pill)
+        val item = xInCell(1, 1f, density) - xInCell(1, 0f, density)
+        val x0 = xInCell(grab.cell, grab.along, density)
+        val y = harness.height / 2f
+        val start = SystemClock.uptimeMillis()
+        val view = harness.view
+        view.dispatchTouchEvent(MotionEvent.obtain(start, start, MotionEvent.ACTION_DOWN, x0, y, 0))
+        idle()
+        val steps = if (fast) 2 else 4
+        val gap = if (fast) 8L else 16L
+        repeat(steps) { step ->
+            val x = (x0 + item * grab.delta * (step + 1) / steps.toFloat()).coerceIn(1f, harness.width - 2f)
+            view.dispatchTouchEvent(
+                MotionEvent.obtain(start, start + gap * (step + 1), MotionEvent.ACTION_MOVE, x, y, 0),
+            )
+            idle()
+        }
+        val followed = harness.pill
+        val intended = (grab.cell + grab.delta).coerceIn(0f, 2f)
+        assertEquals("pill left the finger delta $grab", intended, followed, 0.15f)
+        val before = harness.picks.size
+        val upX = (x0 + item * grab.delta).coerceIn(1f, harness.width - 2f)
+        view.dispatchTouchEvent(MotionEvent.obtain(start, start + 200L, MotionEvent.ACTION_UP, upX, y, 0))
+        idle()
+        val landed = BarHit.settleIndex(followed, 3)
+        assertEquals("picks ${harness.picks} $grab followed $followed", before + 1, harness.picks.size)
+        assertEquals(tabAt(landed), harness.picks.last())
+        assertNear(landed.toFloat(), harness.pill)
+    }
+
+    private fun reverseBackUnderTheBoundary(harness: Harness, density: Float) {
+        if (harness.selected != MainTab.Resources) {
+            tap(harness, cell = 1, density = density)
+            idle()
+        }
+        val item = xInCell(1, 1f, density) - xInCell(1, 0f, density)
+        val x0 = xInCell(1, 0.5f, density)
+        val y = harness.height / 2f
+        val start = SystemClock.uptimeMillis()
+        val view = harness.view
+        view.dispatchTouchEvent(MotionEvent.obtain(start, start, MotionEvent.ACTION_DOWN, x0, y, 0))
+        idle()
+        view.dispatchTouchEvent(MotionEvent.obtain(start, start + 16L, MotionEvent.ACTION_MOVE, x0 + item * 0.7f, y, 0))
+        idle()
+        view.dispatchTouchEvent(MotionEvent.obtain(start, start + 32L, MotionEvent.ACTION_MOVE, x0 + item * 0.2f, y, 0))
+        idle()
+        val followed = harness.pill
+        assertEquals(1.2f, followed, 0.08f)
+        val before = harness.picks.size
+        view.dispatchTouchEvent(MotionEvent.obtain(start, start + 64L, MotionEvent.ACTION_UP, x0 + item * 0.2f, y, 0))
+        idle()
+        assertEquals(before + 1, harness.picks.size)
+        assertEquals(MainTab.Resources, harness.picks.last())
+        assertNear(1f, harness.pill)
+    }
+
+    private data class Grab(val cell: Int, val along: Float, val delta: Float)
 
     private fun harness(): Harness {
         val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()

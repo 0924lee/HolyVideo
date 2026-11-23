@@ -81,6 +81,28 @@ class BarHitTest {
     }
 
     @Test
+    fun draggedPillSettlesOnItsOwnPositionWithoutSpeedOrGrabOffset() {
+        assertEquals(0, BarHit.settleIndex(0.49f, 3))
+        assertEquals(1, BarHit.settleIndex(0.5f, 3))
+        assertEquals(1, BarHit.settleIndex(1.49f, 3))
+        assertEquals(2, BarHit.settleIndex(1.5f, 3))
+        assertEquals(1, BarHit.settleIndex(0.5f, 3))
+        assertEquals(0, BarHit.settleIndex(-0.2f, 3))
+        assertEquals(2, BarHit.settleIndex(2.8f, 3))
+        val tab = 228f
+        assertEquals(1, BarHit.settleIndex(BarHit.dragIndex(1f, tab * 0.35f, tab, true, 2f), 3))
+        assertEquals(2, BarHit.settleIndex(BarHit.dragIndex(1f, tab * 0.65f, tab, true, 2f), 3))
+        assertEquals(0, BarHit.settleIndex(BarHit.dragIndex(1f, -tab * 0.65f, tab, true, 2f), 3))
+        assertEquals(1, BarHit.settleIndex(BarHit.dragIndex(1f, -tab * 0.5f, tab, true, 2f), 3))
+        assertEquals(1, BarHit.settleIndex(BarHit.dragIndex(1f, -tab * 0.35f, tab, false, 2f), 3))
+        assertEquals(2, BarHit.settleIndex(BarHit.dragIndex(1.4f, tab * 0.2f, tab, true, 2f), 3))
+        assertEquals(1, BarHit.settleIndex(BarHit.dragIndex(1.4f, -tab * 0.2f, tab, true, 2f), 3))
+        val continued = BarHit.dragIndex(1.4f, -12f, tab, true, 2f)
+        assertTrue(continued < 1.4f)
+        assertTrue(continued > 1.3f)
+    }
+
+    @Test
     fun rightToLeftMirrorsTheCell() {
         val x = pad + 8f
         assertEquals(0, BarHit.cellIndex(x, tab, 300f, pad, isLtr = true, count))
