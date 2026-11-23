@@ -67,4 +67,24 @@ object BarHit {
      * frame as the down, is a finished press. A missing pointer is not.
      */
     fun releasedUp(pointerPresent: Boolean, pressed: Boolean): Boolean = pointerPresent && !pressed
+
+    /**
+     * Keep the pill on the position already on screen and add only how far the
+     * finger has moved. The drawn index is the pill's leading edge, while the
+     * finger is often nearer the middle of that cell, so replacing the drawn
+     * index with the finger's absolute fraction jumps the pill toward the
+     * trailing edge before it follows the drag.
+     */
+    fun dragIndex(
+        origin: Float,
+        dragPx: Float,
+        tabWidthPx: Float,
+        isLtr: Boolean,
+        last: Float,
+    ): Float {
+        if (tabWidthPx <= 0f) return origin.coerceIn(0f, last)
+        val delta = dragPx / tabWidthPx
+        val signed = if (isLtr) delta else -delta
+        return (origin + signed).coerceIn(0f, last)
+    }
 }

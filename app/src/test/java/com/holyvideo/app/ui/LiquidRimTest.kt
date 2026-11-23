@@ -1,7 +1,9 @@
 package com.holyvideo.app.ui
 
 import com.holyvideo.app.shell.FloatingBarSpec
+import com.holyvideo.app.ui.compose.liquid.PILL_PRESS_SCALE
 import com.holyvideo.app.ui.compose.liquid.liquidRimPx
+import com.holyvideo.app.ui.compose.liquid.pillDrawGutterDp
 import com.holyvideo.app.ui.compose.liquid.pillDrawScale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -25,12 +27,16 @@ class LiquidRimTest {
     }
 
     @Test
-    fun pressedPillCannotGrowPastTheCapsule() {
-        val limit = FloatingBarSpec.CAPSULE_DP.toFloat() / FloatingBarSpec.PILL_DP.toFloat() * 0.96f
-        assertEquals(1f, pillDrawScale(1f))
-        val pressed = pillDrawScale(78f / 56f)
-        assertEquals(limit, pressed, 0.001f)
-        assertTrue(pressed * FloatingBarSpec.PILL_DP < FloatingBarSpec.CAPSULE_DP)
-        assertTrue(pillDrawScale(2f) <= limit)
+    fun pressedLiquidPillGrowsPastTheCapsuleAndTheGutterHoldsIt() {
+        assertEquals(78f / 56f, PILL_PRESS_SCALE, 0.0001f)
+        val pressedHeight = FloatingBarSpec.PILL_DP * pillDrawScale(PILL_PRESS_SCALE)
+        assertTrue(pressedHeight > FloatingBarSpec.CAPSULE_DP)
+        val limit = PILL_PRESS_SCALE / 0.8f
+        assertEquals(limit, pillDrawScale(4f), 0.001f)
+        assertEquals(1f, pillDrawScale(1f), 0.001f)
+        val gutter = pillDrawGutterDp()
+        val past = (pressedHeight - FloatingBarSpec.CAPSULE_DP) / 2f
+        assertTrue("gutter $gutter must clear the press overflow $past", gutter > past)
+        assertTrue(gutter < FloatingBarSpec.CAPSULE_DP)
     }
 }

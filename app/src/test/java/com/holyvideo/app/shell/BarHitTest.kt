@@ -2,6 +2,7 @@ package com.holyvideo.app.shell
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BarHitTest {
@@ -28,6 +29,21 @@ class BarHitTest {
                 BarHit.indexOnRelease(x, x, slopPx = 8f, tab, 300f, pad, true, count, released = true),
             )
         }
+    }
+
+    @Test
+    fun dragFollowsTheFingerFromTheDrawnPosition() {
+        val tab = 200f
+        assertEquals(1f, BarHit.dragIndex(1f, 0f, tab, true, 2f), 0.001f)
+        assertEquals(1.1f, BarHit.dragIndex(1f, 20f, tab, true, 2f), 0.001f)
+        assertEquals(0.9f, BarHit.dragIndex(1f, -20f, tab, true, 2f), 0.001f)
+        assertEquals(0.9f, BarHit.dragIndex(1f, 20f, tab, false, 2f), 0.001f)
+        assertEquals(0f, BarHit.dragIndex(0.05f, -40f, tab, true, 2f), 0.001f)
+        assertEquals(2f, BarHit.dragIndex(1.9f, 80f, tab, true, 2f), 0.001f)
+        val centerGrab = 1.5f
+        val firstStep = BarHit.dragIndex(1f, -12f, tab, true, 2f)
+        assertTrue(firstStep < 1f)
+        assertTrue(kotlin.math.abs(firstStep - centerGrab) > 0.3f)
     }
 
     @Test
