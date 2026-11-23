@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.holyvideo.app.catalog.CatalogNames
@@ -41,11 +42,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 @Composable
 fun LibraryScreen(
     model: LibraryViewModel,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)? = null,
     onCollectX: () -> Unit,
     onCollectTelegram: () -> Unit,
     onImport: (Boolean) -> Unit,
     onExportAll: () -> Unit,
+    title: String = "资源",
+    extraBottom: Dp = 0.dp,
 ) {
     val state by model.ui.collectAsStateWithLifecycle()
     var prompt by remember { mutableStateOf<LibraryDialog?>(null) }
@@ -65,8 +68,9 @@ fun LibraryScreen(
         }
     }
     HolyPage(
-        title = "HolyVideo",
+        title = title,
         onBack = onBack,
+        extraBottom = extraBottom,
         footer = {
             FullButton("从 X 生成", enabled = !locked, onClick = {
                 ScreenLog.action("library", "collect-x")

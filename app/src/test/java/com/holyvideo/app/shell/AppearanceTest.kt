@@ -1,0 +1,74 @@
+package com.holyvideo.app.shell
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AppearanceTest {
+    @Test
+    fun defaultsFollowTheSystemWithAFloatingBarAndNoHeavyEffects() {
+        val fresh = Appearance.decode(null, null, null, null, null)
+        assertEquals(ThemeChoice.System, fresh.choice)
+        assertFalse(fresh.monet)
+        assertFalse(fresh.blur)
+        assertTrue(fresh.floatingBar)
+        assertFalse(fresh.liquidGlass)
+        assertEquals(SchemeKind.System, AppearancePolicy.scheme(fresh.choice, monet = false))
+    }
+
+    @Test
+    fun storedValuesRoundTripAndUnknownModeFollowsTheSystem() {
+        val saved = Appearance(ThemeChoice.Light, monet = true, blur = true, floatingBar = false, liquidGlass = true)
+        val back = Appearance.decode(saved.choice.stored, saved.monet, saved.blur, saved.floatingBar, saved.liquidGlass)
+        assertEquals(saved, back)
+        assertEquals(ThemeChoice.System, Appearance.decode("nope", false, false, true, false).choice)
+    }
+
+    @Test
+    fun monetBlurAndGlassStayOffWhenTheSystemCannotDoThem() {
+        val asking = Appearance(ThemeChoice.Dark, monet = true, blur = true, floatingBar = true, liquidGlass = true)
+        val old = AppearancePolicy.effective(asking, sdk = 26)
+        assertEquals(SchemeKind.Dark, old.scheme)
+        assertFalse(old.monet)
+        assertFalse(old.blur)
+        assertFalse(old.glass)
+        assertEquals("需要 Android 12", old.monetNote)
+        assertEquals("需要 Android 12", old.blurNote)
+        assertEquals("需要 Android 13", old.glassNote)
+
+        val android12 = AppearancePolicy.effective(asking, sdk = 31)
+        assertEquals(SchemeKind.MonetDark, android12.scheme)
+        assertTrue(android12.monet)
+        assertTrue(android12.blur)
+        assertFalse(android12.glass)
+        assertEquals("需要 Android 13", android12.glassNote)
+
+        val android13 = AppearancePolicy.effective(asking, sdk = 33)
+        assertTrue(android13.glass)
+        assertNull(android13.glassNote)
+        assertEquals(BarSurface.Glass, AppearancePolicy.barSurface(ShellPlace(MainTab.Resources), asking, 33))
+    }
+
+    @Test
+    fun glassDoesNotRunWithoutTheFloatingBarOrOverTheVideo() {
+        val asking = Appearance(liquidGlass = true, blur = true, floatingBar = false)
+        val effect = AppearancePolicy.effective(asking, sdk = 33)
+        assertFalse(effect.glass)
+        assertEquals("先打开悬浮底栏", effect.glassNote)
+        assertTrue(effect.blur)
+        assertEquals(BarSurface.Blur, AppearancePolicy.barSurface(ShellPlace(MainTab.Settings), asking, 33))
+        assertEquals(BarSurface.VideoScrim, AppearancePolicy.barSurface(ShellPlace(MainTab.Play), asking, 33))
+        assertFalse(AppearancePolicy.recordsBackdrop(BarSurface.VideoScrim))
+        assertTrue(AppearancePolicy.recordsBackdrop(BarSurface.Glass))
+    }
+
+    @Test
+    fun accentStaysTheSameBlueUntilMonetReplacesIt() {
+        assertEquals(0xFF3482FF, Appearance.ACCENT)
+        assertEquals(SchemeKind.Light, AppearancePolicy.scheme(ThemeChoice.Light, monet = false))
+        assertEquals(SchemeKind.MonetLight, AppearancePolicy.scheme(ThemeChoice.Light, monet = true))
+        assertEquals(SchemeKind.MonetSystem, AppearancePolicy.scheme(ThemeChoice.System, monet = true))
+    }
+}

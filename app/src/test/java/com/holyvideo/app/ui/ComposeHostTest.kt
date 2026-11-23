@@ -22,7 +22,8 @@ class ComposeHostTest {
         assertTrue(settings.contains("setViewTreeLifecycleOwner"))
         assertTrue(library.contains("CreateDocument(DocumentSave.PLAYLIST_MIME)"))
         assertTrue(library.contains("DocumentSave.PLAYLIST_NAME"))
-        assertTrue(feed.contains("SettingsSheet.show"))
+        assertTrue(feed.contains("openSettingsTab()"))
+        assertFalse(feed.contains("SettingsSheet.show"))
         assertFalse(feed.contains("androidx.activity.compose.setContent"))
         assertFalse(source("FeedAdapter.kt").contains("MiuixTheme"))
     }
@@ -51,6 +52,7 @@ class ComposeHostTest {
             "调试日志",
             "导出调试日志",
         ).forEach { title -> assertTrue(title, screen.contains(title)) }
+        assertTrue(screen.contains("主题设置"))
         assertTrue(screen.contains("DeveloperSection"))
         val developers = source("DeveloperWall.kt")
         assertTrue(developers.contains("开发者"))
@@ -84,8 +86,8 @@ class ComposeHostTest {
         val catalog = repoFile("gradle/libs.versions.toml")
         assertTrue(gradle.contains("minSdk = 26"))
         assertTrue(gradle.contains("applicationId = \"com.holyvideo.app\""))
-        assertTrue(gradle.contains("versionName = \"1.7.27\""))
-        assertTrue(gradle.contains("versionCode = 51"))
+        assertTrue(gradle.contains("versionName = \"1.7.28\""))
+        assertTrue(gradle.contains("versionCode = 52"))
         val quality = source("QualitySheet.kt")
         val choices = source("QualityScreen.kt")
         assertTrue(quality.contains("ComposeView"))
@@ -121,7 +123,19 @@ class ComposeHostTest {
         assertTrue(repoFile("build.gradle.kts").contains("symbol-processing-gradle-plugin:2.3.12"))
         val compose = File(repoRoot(), "app/src/main/java/com/holyvideo/app/ui/compose")
         compose.walkTopDown().filter { it.isFile }.forEach { file ->
-            assertFalse(file.name, file.readText().contains("blur", ignoreCase = true))
+            val text = file.readText()
+            assertFalse(file.name, text.contains("miuix-blur"))
+            assertFalse(file.name, text.contains("miuix.kmp.blur"))
+            assertFalse(file.name, text.contains("kernelsu", ignoreCase = true))
+            assertFalse(file.name, text.contains("tiann"))
+            assertFalse(file.name, text.contains("overrideLibrary"))
+            assertFalse(file.name, text.contains("HorizontalPager"))
+        }
+        val shell = File(repoRoot(), "app/src/main/java/com/holyvideo/app/shell")
+        shell.walkTopDown().filter { it.isFile }.forEach { file ->
+            val text = file.readText()
+            assertFalse(file.name, text.contains("kernelsu", ignoreCase = true))
+            assertFalse(file.name, text.contains("tiann"))
         }
     }
 

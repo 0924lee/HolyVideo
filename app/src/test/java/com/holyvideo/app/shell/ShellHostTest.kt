@@ -1,0 +1,67 @@
+package com.holyvideo.app.shell
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class ShellHostTest {
+    @Test
+    fun leavingPlaybackDoesNotRestartTheDecoder() {
+        val feed = source("FeedActivity.kt")
+        val pause = functionBody(feed, "pauseForTab")
+        assertTrue(pause.contains("GSYVideoManager.onPause()"))
+        assertTrue(pause.contains("xPlayback.quiesce()"))
+        assertTrue(pause.contains("httpNeighbors.onHostStop()"))
+        assertFalse(pause.contains("playPosition"))
+        assertFalse(pause.contains("releaseAllVideos"))
+        val resume = functionBody(feed, "resumeFromTab")
+        assertFalse(resume.contains("playPosition"))
+        assertFalse(resume.contains("releaseAllVideos"))
+        assertTrue(functionBody(feed, "playPosition").contains("place.tab != MainTab.Play"))
+        assertTrue(feed.contains("onPlayCatalog()"))
+        assertFalse(feed.contains("HorizontalPager"))
+    }
+
+    @Test
+    fun themeCopyAndEffectsStayHonest() {
+        val theme = source("ThemeScreen.kt")
+        listOf("主题设置", "跟随系统", "浅色", "深色", "启用 Monet 颜色", "模糊", "悬浮底栏", "液态玻璃").forEach {
+            assertTrue(it, theme.contains(it))
+        }
+        assertTrue(theme.contains("播放画面用半透明底"))
+        assertTrue(theme.contains("播放画面不做折射"))
+        val bar = source("MainTabBar.kt")
+        assertTrue(bar.contains("GLASS_SHADER"))
+        assertTrue(bar.contains("BlurEffect"))
+        assertTrue(bar.contains("ANIMATOR_DURATION_SCALE"))
+        assertFalse(bar.contains("miuix-blur"))
+        val shell = File(repoRoot(), "app/src/main/java/com/holyvideo/app/shell/Appearance.kt").readText()
+        assertTrue(shell.contains("需要 Android 12"))
+        assertTrue(shell.contains("需要 Android 13"))
+        assertTrue(shell.contains("先打开悬浮底栏"))
+        assertTrue(shell.contains("0xFF3482FF"))
+    }
+
+    private fun functionBody(source: String, name: String): String {
+        val start = source.indexOf("private fun $name(")
+        assertTrue(name, start >= 0)
+        val next = source.indexOf("\n    private fun ", start + 1)
+        return source.substring(start, if (next < 0) source.length else next)
+    }
+
+    private fun source(name: String): String {
+        val root = File(repoRoot(), "app/src/main/java")
+        return root.walkTopDown().first { it.isFile && it.name == name }.readText()
+    }
+
+    private fun repoRoot(): File {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        repeat(6) {
+            val current = dir ?: return@repeat
+            if (File(current, "settings.gradle.kts").isFile && File(current, "app").isDirectory) return current
+            dir = current.parentFile
+        }
+        error("repo root not found from ${System.getProperty("user.dir")}")
+    }
+}

@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import com.holyvideo.app.ui.compose.HolyTheme
+import com.holyvideo.app.ui.compose.SyncSystemBars
 import com.holyvideo.app.ui.compose.XCollectScreen
 
 class XCollectActivity : AppCompatActivity() {
@@ -29,6 +30,7 @@ class XCollectActivity : AppCompatActivity() {
         enableEdgeToEdge()
         setContent {
             HolyTheme {
+                SyncSystemBars()
                 XCollectScreen(
                     model = model,
                     onBack = { finish() },
