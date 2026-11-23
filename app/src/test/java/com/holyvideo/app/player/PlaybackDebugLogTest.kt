@@ -6,6 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -18,6 +19,29 @@ class PlaybackDebugLogTest {
         model = "PJZ110",
         androidRelease = "17",
     )
+
+    @Test
+    fun crashStackIsStoredWithoutTheMessage() {
+        val dir = File("build/tmp-crash-log-${System.nanoTime()}").apply { mkdirs() }
+        val log = PlaybackDebugLog(
+            clock = { "2026-11-22 19:50:07.645" },
+            store = DebugLogFiles(dir),
+            writer = Executor { command -> command.run() },
+        )
+        log.enabled = true
+        log.crash("main", IllegalStateException("https://video.example/a.mp4?auth_token=SECRETVALUE caption"))
+        val text = File(dir, "playback-debug.log").readText()
+        assertTrue(text.contains("crash"))
+        assertTrue(text.contains("IllegalStateException"))
+        assertTrue(text.contains("2026-11-22 19:50:07.645"))
+        assertFalse(text.contains("https://"))
+        assertFalse(text.contains("SECRETVALUE"))
+        assertFalse(text.contains("caption"))
+        assertTrue(text.contains("crash-frame"))
+        log.enabled = false
+        log.crash("main", IllegalStateException("should-stay-out"))
+        assertEquals(text, File(dir, "playback-debug.log").readText())
+    }
 
     @Test
     fun closedSwitchWritesNothing() {

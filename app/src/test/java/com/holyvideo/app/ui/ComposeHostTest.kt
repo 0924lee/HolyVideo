@@ -75,7 +75,7 @@ class ComposeHostTest {
         val catalog = repoFile("gradle/libs.versions.toml")
         assertTrue(gradle.contains("minSdk = 26"))
         assertTrue(gradle.contains("applicationId = \"com.holyvideo.app\""))
-        assertTrue(gradle.contains("versionName = \"1.7.21\""))
+        assertTrue(gradle.contains("versionName = \"1.7.22\""))
         val quality = source("QualitySheet.kt")
         val choices = source("QualityScreen.kt")
         assertTrue(quality.contains("ComposeView"))

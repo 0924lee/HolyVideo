@@ -72,6 +72,10 @@ object QualitySheet {
             }
         }
         val panel = WrapPanel(activity, dp(frame.heightDp)).apply {
+            // The window recomposer looks up the lifecycle on this content root,
+            // not on the child. Tagging only the ComposeView crashes on attach.
+            setViewTreeLifecycleOwner(activity)
+            setViewTreeSavedStateRegistryOwner(activity)
             addView(compose)
         }
         dialog.setContentView(
