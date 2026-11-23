@@ -21,6 +21,10 @@ class ShellHostTest {
         assertTrue(functionBody(feed, "playPosition").contains("place.tab != MainTab.Play"))
         assertTrue(feed.contains("onPlayCatalog()"))
         assertFalse(feed.contains("HorizontalPager"))
+        val shell = source("AppShell.kt")
+        assertTrue(shell.contains("HorizontalPager"))
+        assertTrue(shell.contains("PagerNavigationSpringSpec"))
+        assertTrue(shell.contains("springAnimateToPage"))
     }
 
     @Test

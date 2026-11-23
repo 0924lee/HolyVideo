@@ -16,7 +16,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset
@@ -24,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -34,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
@@ -53,6 +58,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.holyvideo.app.shell.BarSurface
+import com.holyvideo.app.shell.FloatingBarSpec
 import com.holyvideo.app.shell.MainTab
 import com.holyvideo.app.shell.ShellMotion
 import com.holyvideo.app.shell.ShellNavigation
@@ -72,6 +78,7 @@ fun MainTabBar(
     pageOrigin: Offset,
     onSelect: (MainTab) -> Unit,
     onHeight: (Int) -> Unit,
+    indicator: Float = ShellNavigation.tabs.indexOf(selected).coerceAtLeast(0).toFloat(),
     modifier: Modifier = Modifier,
 ) {
     val motion = ShellMotion.animates(animatorScale())
@@ -79,6 +86,7 @@ fun MainTabBar(
     if (floating) {
         FloatingTabs(
             selected = selected,
+            indicator = indicator,
             surface = surface,
             backdrop = backdrop,
             pageOrigin = pageOrigin,
@@ -105,6 +113,7 @@ fun MainTabBar(
 @Composable
 private fun FloatingTabs(
     selected: MainTab,
+    indicator: Float,
     surface: BarSurface,
     backdrop: GraphicsLayer?,
     pageOrigin: Offset,
@@ -115,36 +124,50 @@ private fun FloatingTabs(
     modifier: Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
-    val index = ShellNavigation.tabs.indexOf(selected).coerceAtLeast(0)
     val highlight by animateFloatAsState(
-        targetValue = index.toFloat(),
-        animationSpec = if (motion) spring(dampingRatio = 0.78f, stiffness = 420f) else snap(),
+        targetValue = indicator.coerceIn(0f, (ShellNavigation.tabs.size - 1).toFloat()),
+        animationSpec = if (motion) spring(dampingRatio = 0.82f, stiffness = 380f) else snap(),
         label = "tab-highlight",
     )
-    val shape = RoundedCornerShape(32.dp)
-    val fill = when (surface) {
-        BarSurface.VideoScrim -> Color.Black.copy(alpha = 0.62f)
-        BarSurface.Solid -> colors.surface
-        BarSurface.Blur, BarSurface.Glass -> colors.surface.copy(alpha = 0.42f)
+    val shape = CircleShape
+    val card = GroupedSurface.card(colors)
+    val frosted = surface == BarSurface.Blur || surface == BarSurface.Glass
+    val fill = when {
+        overVideo -> Color.Black.copy(alpha = 0.62f)
+        frosted -> card.copy(alpha = 0.40f)
+        else -> card
+    }
+    val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val gap = FloatingBarSpec.bottomGapDp(if (nav > 0.dp) 1 else 0).dp
+    val pill = if (overVideo) {
+        Color.White.copy(alpha = 0.18f)
+    } else if (card.red + card.green + card.blue > 1.5f) {
+        colors.surfaceContainerHigh
+    } else {
+        colors.surfaceContainerHighest
     }
     Column(
         modifier
             .fillMaxWidth()
             .onSizeChanged { onHeight(it.height) }
-            .navigationBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+            .padding(start = FloatingBarSpec.SIDE_DP.dp, end = FloatingBarSpec.SIDE_DP.dp, bottom = nav + gap),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
             Modifier
                 .fillMaxWidth()
+                .height(FloatingBarSpec.CAPSULE_DP.dp)
+                .shadow(elevation = 10.dp, shape = shape, clip = false)
                 .clip(shape)
                 .backdrop(surface, backdrop, pageOrigin)
                 .background(fill)
-                .border(1.dp, Color.White.copy(alpha = if (surface == BarSurface.Glass) 0.35f else 0.08f), shape)
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+                .border(
+                    1.dp,
+                    Color.White.copy(alpha = if (surface == BarSurface.Glass) 0.35f else 0.10f),
+                    shape,
+                ),
         ) {
-            Box(Modifier.fillMaxWidth()) {
+            Box(Modifier.fillMaxWidth().fillMaxHeight()) {
                 BoxWithConstraints(Modifier.matchParentSize()) {
                     val item = maxWidth / ShellNavigation.tabs.size
                     Box(
@@ -152,11 +175,11 @@ private fun FloatingTabs(
                             .offset(x = item * highlight)
                             .width(item)
                             .fillMaxHeight()
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                            .background(colors.primary, RoundedCornerShape(24.dp)),
+                            .padding(4.dp)
+                            .background(pill, CircleShape),
                     )
                 }
-                Row(Modifier.fillMaxWidth().selectableGroup()) {
+                Row(Modifier.fillMaxWidth().fillMaxHeight().selectableGroup()) {
                     ShellNavigation.tabs.forEach { tab ->
                         TabChip(
                             tab = tab,
@@ -191,7 +214,7 @@ private fun TabChip(
         label = "tab-press",
     )
     val idle = if (overVideo) Color.White else colors.onSurface
-    val labelColor = if (selected) colors.onPrimary else idle.copy(alpha = if (overVideo) 0.82f else 0.72f)
+    val labelColor = if (selected) idle else idle.copy(alpha = if (overVideo) 0.82f else 0.62f)
     Column(
         modifier
             .heightIn(min = 48.dp)
@@ -213,7 +236,7 @@ private fun TabChip(
                     scaleX = scale
                     scaleY = scale
                 },
-                tint = if (selected) colors.onPrimary else idle,
+                tint = labelColor,
             )
         }
         Text(
@@ -292,7 +315,7 @@ private fun Modifier.backdrop(surface: BarSurface, layer: GraphicsLayer?, pageOr
             val effect = if (surface == BarSurface.Glass && Build.VERSION.SDK_INT >= 33) {
                 glassOrBlur(size.width, size.height)
             } else {
-                BlurEffect(22f, 22f, TileMode.Clamp)
+                BlurEffect(36f, 36f, TileMode.Clamp)
             }
             val shiftX = barOrigin.x - pageOrigin.x
             val shiftY = barOrigin.y - pageOrigin.y

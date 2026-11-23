@@ -69,6 +69,21 @@ object ShellNavigation {
 }
 
 /**
+ * Floating capsule insets. The page stays full-bleed behind the bar so blur
+ * can sample real content; these gaps are what make the capsule read as floating.
+ */
+object FloatingBarSpec {
+    const val SIDE_DP = 28
+    const val CAPSULE_DP = 64
+    const val BOTTOM_GAP_DP = 8
+    const val BOTTOM_GAP_WITHOUT_NAV_DP = 28
+
+    fun bottomGapDp(navigationInsetDp: Int): Int {
+        return if (navigationInsetDp > 0) BOTTOM_GAP_DP else BOTTOM_GAP_WITHOUT_NAV_DP
+    }
+}
+
+/**
  * Leaving the playback tab pauses. Coming back resumes only when this tab
  * change was what paused, and the user had not already paused.
  */

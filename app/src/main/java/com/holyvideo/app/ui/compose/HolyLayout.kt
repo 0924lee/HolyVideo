@@ -129,8 +129,7 @@ internal fun HolyPage(
         Modifier
             .fillMaxSize()
             .background(GroupedSurface.page(colors))
-            .then(inset)
-            .padding(bottom = extraBottom),
+            .then(inset),
     ) {
         Row(
             Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
@@ -158,7 +157,7 @@ internal fun HolyPage(
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 20.dp),
+                .padding(bottom = 20.dp + extraBottom),
             content = content,
         )
         if (footer != null) {
@@ -166,7 +165,7 @@ internal fun HolyPage(
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .padding(top = 4.dp, bottom = 12.dp),
+                    .padding(top = 4.dp, bottom = 12.dp + extraBottom),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 content = footer,
             )
