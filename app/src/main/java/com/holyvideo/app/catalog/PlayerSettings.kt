@@ -164,5 +164,11 @@ data class PlayerSettings(
             val text = if (canonical % 1f == 0f) canonical.toInt().toString() else canonical.toString()
             return "${text}×"
         }
+
+        /** 0 is a real choice, the last stop, not a missing number of seconds. */
+        fun hideLabel(ms: Long): String {
+            val canonical = coerceHideMs(ms)
+            return if (canonical <= 0L) "不隐藏" else "${canonical / 1000} 秒"
+        }
     }
 }
