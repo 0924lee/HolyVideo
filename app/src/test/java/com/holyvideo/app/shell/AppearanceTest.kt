@@ -35,20 +35,28 @@ class AppearanceTest {
         assertFalse(old.blur)
         assertFalse(old.glass)
         assertEquals("需要 Android 12", old.monetNote)
-        assertEquals("需要 Android 12", old.blurNote)
+        assertEquals("需要 Android 13", old.blurNote)
         assertEquals("需要 Android 13", old.glassNote)
+        assertEquals("fallback-api", AppearancePolicy.barChain(BarSurface.Glass, 31, true))
+        assertEquals("fallback-api", AppearancePolicy.barChain(BarSurface.Blur, 26, true))
+        assertEquals("solid", AppearancePolicy.barChain(BarSurface.Solid, 33, false))
+        assertEquals("video-scrim", AppearancePolicy.barChain(BarSurface.VideoScrim, 36, true))
 
         val android12 = AppearancePolicy.effective(asking, sdk = 31)
         assertEquals(SchemeKind.MonetDark, android12.scheme)
         assertTrue(android12.monet)
-        assertTrue(android12.blur)
+        assertFalse(android12.blur)
         assertFalse(android12.glass)
+        assertEquals("需要 Android 13", android12.blurNote)
         assertEquals("需要 Android 13", android12.glassNote)
 
         val android13 = AppearancePolicy.effective(asking, sdk = 33)
         assertTrue(android13.glass)
         assertNull(android13.glassNote)
         assertEquals(BarSurface.Glass, AppearancePolicy.barSurface(ShellPlace(MainTab.Resources), asking, 33))
+        assertEquals("miuix-glass", AppearancePolicy.barChain(BarSurface.Glass, 33, true))
+        assertEquals("fallback-solid", AppearancePolicy.barChain(BarSurface.Glass, 33, false))
+        assertEquals("miuix-blur", AppearancePolicy.barChain(BarSurface.Blur, 36, true))
     }
 
     @Test
