@@ -34,7 +34,8 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
             android:exported="true"
             android:screenOrientation="portrait"
-            android:theme="@style/Theme.HolyVideo">
+            android:theme="@style/Theme.HolyVideo"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -45,7 +46,8 @@
             android:name=".ui.LibraryActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:theme="@style/Theme.HolyVideo" />
+            android:theme="@style/Theme.HolyVideo"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".ui.XCollectActivity"

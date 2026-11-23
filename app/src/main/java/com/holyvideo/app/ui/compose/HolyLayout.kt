@@ -80,6 +80,29 @@ internal object HolyIcons {
         lineTo(2.8f, 20.6f)
         close()
     }
+    val Import: ImageVector = drawn("Import") {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(11f, 3.2f)
+            lineTo(13f, 3.2f)
+            lineTo(13f, 10.4f)
+            lineTo(16.4f, 10.4f)
+            lineTo(12f, 15.4f)
+            lineTo(7.6f, 10.4f)
+            lineTo(11f, 10.4f)
+            close()
+        }
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(4f, 14.6f)
+            lineTo(6.4f, 14.6f)
+            lineTo(6.4f, 18.4f)
+            lineTo(17.6f, 18.4f)
+            lineTo(17.6f, 14.6f)
+            lineTo(20f, 14.6f)
+            lineTo(20f, 20.8f)
+            lineTo(4f, 20.8f)
+            close()
+        }
+    }
     val Chevron: ImageVector = icon("Chevron") {
         moveTo(8.6f, 7.4f)
         lineTo(10f, 6f)

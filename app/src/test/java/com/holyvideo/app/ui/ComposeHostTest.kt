@@ -117,9 +117,18 @@ class ComposeHostTest {
     @Test
     fun libraryAndCollectorsKeepTheirActions() {
         val library = source("LibraryScreen.kt")
-        listOf("播放全部", "导出全部", "更新全部", "更新", "改名", "移除", "播放", "从 X 生成", "从 Telegram 生成", "导入文件", "导入 JSON 并播放").forEach {
+        listOf("播放全部", "导出全部", "更新全部", "更新", "改名", "移除", "播放", "导入").forEach {
             assertTrue(it, library.contains(it))
         }
+        assertFalse(library.contains("导入 JSON 并播放"))
+        assertFalse(library.contains("从 X 生成"))
+        val importer = source("ImportScreen.kt")
+        listOf("导入方式", "从 X 生成", "从 Telegram 生成", "导入文件", "选择文件", "OverlayDropdownPreference").forEach {
+            assertTrue(it, importer.contains(it))
+        }
+        assertFalse(importer.contains("BottomSheet"))
+        assertFalse(importer.contains("导入 JSON 并播放"))
+        assertTrue(importer.contains("ImportMethod.initial"))
         val x = source("XCollectScreen.kt")
         listOf("开始生成", "忘记已保存的登录状态", "播放这份目录", "导出 JSON", "导出 Markdown", "用户 id，可选").forEach {
             assertTrue(it, x.contains(it))
@@ -136,8 +145,10 @@ class ComposeHostTest {
         val catalog = repoFile("gradle/libs.versions.toml")
         assertTrue(gradle.contains("minSdk = 26"))
         assertTrue(gradle.contains("applicationId = \"com.holyvideo.app\""))
-        assertTrue(gradle.contains("versionName = \"1.7.41\""))
-        assertTrue(gradle.contains("versionCode = 65"))
+        assertTrue(gradle.contains("versionName = \"1.7.42\""))
+        assertTrue(gradle.contains("versionCode = 66"))
+        assertTrue(gradle.contains("libs.miuix.preference"))
+        assertTrue(catalog.contains("miuix-preference-android"))
         val quality = source("QualitySheet.kt")
         val choices = source("QualityScreen.kt")
         assertTrue(quality.contains("ComposeView"))

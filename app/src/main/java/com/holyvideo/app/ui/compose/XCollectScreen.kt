@@ -32,6 +32,8 @@ fun XCollectScreen(
     onBack: () -> Unit,
     onExport: (String, String) -> Unit,
     onPlay: (String) -> Unit,
+    embedded: Boolean = false,
+    active: Boolean = true,
 ) {
     val state by model.ui.collectAsStateWithLifecycle()
     var handle by remember { mutableStateOf("") }
@@ -50,7 +52,7 @@ fun XCollectScreen(
     val saved = remember(state.hasSavedLogin, state.clearPaste) {
         if (state.hasSavedLogin) model.savedHint() ?: XCollectCopy.saved else null
     }
-    LaunchedEffect(Unit) { ScreenLog.open("x-collect") }
+    LaunchedEffect(active) { if (active) ScreenLog.open("x-collect") }
     LaunchedEffect(state.clearPaste) {
         if (state.clearPaste != seenClear) {
             seenClear = state.clearPaste
@@ -59,12 +61,7 @@ fun XCollectScreen(
             ct0 = ""
         }
     }
-    HolyPage(
-        title = "从 X 生成",
-        onBack = onBack,
-        actionLabel = XCollectCopy.helpButton,
-        onAction = { help = true },
-        footer = {
+    val actions: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
             FullButton("开始生成", enabled = !state.running, primary = true, onClick = {
                 ScreenLog.action("x-collect", "start")
                 model.start(
@@ -100,8 +97,8 @@ fun XCollectScreen(
                     })
                 }
             }
-        },
-    ) {
+        }
+    val fields: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
         SectionLabel("账号")
         GroupCard {
             Column(Modifier.padding(16.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
@@ -170,6 +167,25 @@ fun XCollectScreen(
         }
         if (state.status.isNotBlank()) {
             Text(state.status, modifier = Modifier.padding(top = 8.dp), color = colors.onSurface, style = styles.body2)
+        }
+    }
+    if (embedded) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End) {
+                TextAction(XCollectCopy.helpButton, emphasize = true, onClick = { help = true })
+            }
+            fields()
+            actions()
+        }
+    } else {
+        HolyPage(
+            title = "从 X 生成",
+            onBack = onBack,
+            actionLabel = XCollectCopy.helpButton,
+            onAction = { help = true },
+            footer = { actions() },
+        ) {
+            fields()
         }
     }
     if (help) {

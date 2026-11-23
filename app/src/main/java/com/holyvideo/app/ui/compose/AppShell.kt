@@ -35,6 +35,8 @@ import com.holyvideo.app.shell.ShellNavigation
 import com.holyvideo.app.shell.ShellPage
 import com.holyvideo.app.shell.ShellPlace
 import com.holyvideo.app.ui.LibraryViewModel
+import com.holyvideo.app.ui.TelegramCollectViewModel
+import com.holyvideo.app.ui.XCollectViewModel
 import android.provider.Settings
 import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
 import top.yukonga.miuix.kmp.utils.springAnimateToPage
@@ -58,9 +60,12 @@ fun AppShell(
     onMuted: (Boolean) -> Unit,
     onClearCache: () -> Unit,
     onExportDebug: () -> Unit,
-    onCollectX: () -> Unit,
-    onCollectTelegram: () -> Unit,
-    onImport: (Boolean) -> Unit,
+    xCollect: XCollectViewModel,
+    telegramCollect: TelegramCollectViewModel,
+    onOpenImport: () -> Unit,
+    onBackImport: () -> Unit,
+    onPickFile: () -> Unit,
+    onExportGenerated: (String, String) -> Unit,
     onExportAll: () -> Unit,
     onBarHeight: (Int) -> Unit,
     onKeyboard: (Boolean) -> Unit,
@@ -113,9 +118,12 @@ fun AppShell(
                     onMuted = onMuted,
                     onClearCache = onClearCache,
                     onExportDebug = onExportDebug,
-                    onCollectX = onCollectX,
-                    onCollectTelegram = onCollectTelegram,
-                    onImport = onImport,
+                    xCollect = xCollect,
+                    telegramCollect = telegramCollect,
+                    onOpenImport = onOpenImport,
+                    onBackImport = onBackImport,
+                    onPickFile = onPickFile,
+                    onExportGenerated = onExportGenerated,
                     onExportAll = onExportAll,
                 )
             }
@@ -154,9 +162,12 @@ private fun CatalogPager(
     onMuted: (Boolean) -> Unit,
     onClearCache: () -> Unit,
     onExportDebug: () -> Unit,
-    onCollectX: () -> Unit,
-    onCollectTelegram: () -> Unit,
-    onImport: (Boolean) -> Unit,
+    xCollect: XCollectViewModel,
+    telegramCollect: TelegramCollectViewModel,
+    onOpenImport: () -> Unit,
+    onBackImport: () -> Unit,
+    onPickFile: () -> Unit,
+    onExportGenerated: (String, String) -> Unit,
     onExportAll: () -> Unit,
 ) {
     val pager = rememberPagerState(
@@ -200,9 +211,7 @@ private fun CatalogPager(
         if (page == 0) {
             LibraryScreen(
                 model = library,
-                onCollectX = onCollectX,
-                onCollectTelegram = onCollectTelegram,
-                onImport = onImport,
+                onImport = onOpenImport,
                 onExportAll = onExportAll,
                 extraBottom = extraBottom,
             )
@@ -240,6 +249,31 @@ private fun CatalogPager(
             onAppearance = onAppearance,
             onBack = onBackTheme,
             extraBottom = extraBottom,
+        )
+    }
+    val importOpen = place.tab == MainTab.Resources && place.page == ShellPage.Import
+    AnimatedVisibility(
+        visible = importOpen,
+        modifier = Modifier.fillMaxSize(),
+        enter = if (motion) {
+            slideInHorizontally(animationSpec = tween(durationMillis = 320, easing = ease)) { it }
+        } else {
+            EnterTransition.None
+        },
+        exit = if (motion) {
+            slideOutHorizontally(animationSpec = tween(durationMillis = 260, easing = ease)) { it }
+        } else {
+            ExitTransition.None
+        },
+    ) {
+        ImportScreen(
+            library = library,
+            x = xCollect,
+            telegram = telegramCollect,
+            onBack = onBackImport,
+            onPickFile = onPickFile,
+            onExport = onExportGenerated,
+            onPlay = { id -> library.play(id) },
         )
     }
 }

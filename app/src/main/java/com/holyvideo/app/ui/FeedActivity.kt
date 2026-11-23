@@ -89,6 +89,8 @@ class FeedActivity : AppCompatActivity() {
     }
     private val model: FeedViewModel by viewModels()
     private val libraryModel: LibraryViewModel by viewModels()
+    private val xCollectModel: XCollectViewModel by viewModels()
+    private val telegramCollectModel: TelegramCollectViewModel by viewModels()
     private val shellPlace = mutableStateOf(ShellPlace())
     private var place: ShellPlace
         get() = shellPlace.value
@@ -201,17 +203,19 @@ class FeedActivity : AppCompatActivity() {
     private val importPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (!uris.isNullOrEmpty()) model.import(uris)
     }
-    private var libraryPlayAfterImport = false
     private val libraryPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (!uris.isNullOrEmpty()) libraryModel.import(uris, libraryPlayAfterImport)
+        if (!uris.isNullOrEmpty()) libraryModel.import(uris, playJson = false)
+    }
+    private var pendingGenerated: String? = null
+    private val saveGenerated = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val text = pendingGenerated
+        pendingGenerated = null
+        if (uri == null || text == null) return@registerForActivityResult
+        contentResolver.openOutputStream(uri)?.use { stream -> stream.write(text.toByteArray(Charsets.UTF_8)) }
+        Toast.makeText(this, "已导出", Toast.LENGTH_SHORT).show()
     }
     private val exportAll = registerForActivityResult(ActivityResultContracts.CreateDocument(DocumentSave.PLAYLIST_MIME)) { uri ->
         if (uri != null) libraryModel.exportAll(uri)
-    }
-    private val collect = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val id = result.data?.getStringExtra(XCollectActivity.EXTRA_CATALOG_ID)
-            ?: result.data?.getStringExtra(TelegramCollectActivity.EXTRA_CATALOG_ID)
-        if (result.resultCode == RESULT_OK && !id.isNullOrBlank()) libraryModel.play(id)
     }
     private var pendingDebugLog: String? = null
     private val saveDebugLog = registerForActivityResult(
@@ -850,12 +854,15 @@ class FeedActivity : AppCompatActivity() {
             },
             onClearCache = { clearPlaybackCache() },
             onExportDebug = ::exportDebugLog,
-            onCollectX = { collect.launch(Intent(this, XCollectActivity::class.java)) },
-            onCollectTelegram = { collect.launch(Intent(this, TelegramCollectActivity::class.java)) },
-                onImport = { play ->
-                    libraryPlayAfterImport = play
-                    libraryPicker.launch(launchImportTypes())
-                },
+            xCollect = xCollectModel,
+            telegramCollect = telegramCollectModel,
+            onOpenImport = { showPlace(ShellNavigation.openImport(), resumePlayback = false) },
+            onBackImport = { showPlace(ShellPlace(MainTab.Resources), resumePlayback = false) },
+            onPickFile = { libraryPicker.launch(launchImportTypes()) },
+            onExportGenerated = { name, text ->
+                pendingGenerated = text
+                saveGenerated.launch(name)
+            },
             onExportAll = { exportAll.launch(DocumentSave.PLAYLIST_NAME) },
             onBarHeight = { height ->
                 if (height != barHeightPx) {
