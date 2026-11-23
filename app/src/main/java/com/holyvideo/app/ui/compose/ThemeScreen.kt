@@ -97,7 +97,7 @@ internal fun ThemeSettingsBody(
             GroupCard {
                 ToggleRow(
                     title = "模糊",
-                    summary = effect.blurNote ?: "顶栏和底栏模糊页面。播放画面用半透明底",
+                    summary = effect.blurNote ?: "底栏模糊后面的页面。播放画面用半透明底",
                     checked = appearance.blur,
                     enabled = effect.blurNote == null,
                 ) { onAppearance(appearance.copy(blur = it)) }

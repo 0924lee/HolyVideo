@@ -18,15 +18,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.shell.AppearancePolicy
@@ -75,15 +70,17 @@ fun AppShell(
             if (reportsHost) onKeyboard(ime > 0)
         }
         val showBar = ShellNavigation.showBar(place, landscape, chromeVisible, ime > 0)
-        val surface = AppearancePolicy.barSurface(place, appearance, android.os.Build.VERSION.SDK_INT)
-        val layer = rememberGraphicsLayer()
-        var pageOrigin by remember { mutableStateOf(Offset.Zero) }
+        val sdk = android.os.Build.VERSION.SDK_INT
+        val surface = AppearancePolicy.barSurface(place, appearance, sdk)
+        val backdrop = rememberCatalogBackdrop()
+        val sample = backdrop != null && AppearancePolicy.recordsBackdrop(surface)
         val extraBottom = with(density) { extraBottomPx.toDp() }
         var catalogIndicator by remember { mutableFloatStateOf(1f) }
-        LaunchedEffect(surface, appearance.floatingBar, appearance.liquidGlass, appearance.blur) {
+        val chain = AppearancePolicy.barChain(surface, sdk, sample)
+        LaunchedEffect(chain, appearance.floatingBar, appearance.liquidGlass, appearance.blur) {
             ScreenLog.action(
                 "bar",
-                "float=${appearance.floatingBar} surface=$surface glass=${appearance.liquidGlass} blur=${appearance.blur}",
+                "float=${appearance.floatingBar} surface=$surface chain=$chain sdk=$sdk glass=${appearance.liquidGlass} blur=${appearance.blur}",
             )
         }
         SyncSystemBars(forceDark = place.tab == MainTab.Play)
@@ -92,19 +89,8 @@ fun AppShell(
             if (!playbackChrome) Box(
                 Modifier
                     .fillMaxSize()
-                    .onPlaced { pageOrigin = it.positionInRoot() }
-                    .background(GroupedSurface.page(colors))
-                    .then(
-                        if (AppearancePolicy.recordsBackdrop(surface)) {
-                            Modifier.drawWithContent {
-                                val scope = this
-                                layer.record { scope.drawContent() }
-                                drawLayer(layer)
-                            }
-                        } else {
-                            Modifier
-                        },
-                    ),
+                    .then(if (backdrop != null && AppearancePolicy.recordsBackdrop(surface)) Modifier.layerBackdrop(backdrop) else Modifier)
+                    .background(GroupedSurface.page(colors)),
             ) {
                 CatalogPager(
                     place = place,
@@ -139,8 +125,7 @@ fun AppShell(
                     selected = place.tab,
                     floating = appearance.floatingBar,
                     surface = surface,
-                    backdrop = if (AppearancePolicy.recordsBackdrop(surface)) layer else null,
-                    pageOrigin = pageOrigin,
+                    backdrop = if (sample) backdrop else null,
                     onSelect = onTab,
                     onHeight = { height -> if (reportsHeight) onBarHeight(height) },
                     indicator = indicator,

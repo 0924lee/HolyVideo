@@ -14,7 +14,8 @@ data class Appearance(
     companion object {
         const val ACCENT: Long = 0xFF3482FF
         const val MONET_SDK = 31
-        const val BLUR_SDK = 31
+        // miuix-blur 0.9.4 ships runtime shaders and declares Android minSdk 33.
+        const val BLUR_SDK = 33
         const val GLASS_SDK = 33
 
         fun decode(
@@ -68,7 +69,7 @@ object AppearancePolicy {
             floatingBar = floating,
             glass = glass,
             monetNote = if (sdk >= Appearance.MONET_SDK) null else "需要 Android 12",
-            blurNote = if (sdk >= Appearance.BLUR_SDK) null else "需要 Android 12",
+            blurNote = if (sdk >= Appearance.BLUR_SDK) null else "需要 Android 13",
             glassNote = when {
                 sdk < Appearance.GLASS_SDK -> "需要 Android 13"
                 !floating -> "先打开悬浮底栏"
@@ -94,6 +95,25 @@ object AppearancePolicy {
     }
 
     fun recordsBackdrop(surface: BarSurface): Boolean = surface == BarSurface.Blur || surface == BarSurface.Glass
+
+    /**
+     * What the bar actually draws. Below Android 13 this is a solid fill:
+     * the app does not run its own shader in place of miuix-blur.
+     */
+    fun barChain(surface: BarSurface, sdk: Int, hasBackdrop: Boolean): String = when (surface) {
+        BarSurface.VideoScrim -> "video-scrim"
+        BarSurface.Solid -> "solid"
+        BarSurface.Glass -> when {
+            sdk < Appearance.GLASS_SDK -> "fallback-api"
+            !hasBackdrop -> "fallback-solid"
+            else -> "miuix-glass"
+        }
+        BarSurface.Blur -> when {
+            sdk < Appearance.BLUR_SDK -> "fallback-api"
+            !hasBackdrop -> "fallback-solid"
+            else -> "miuix-blur"
+        }
+    }
 }
 
 object ShellMotion {
