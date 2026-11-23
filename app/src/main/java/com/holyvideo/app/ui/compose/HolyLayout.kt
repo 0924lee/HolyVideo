@@ -80,6 +80,29 @@ internal object HolyIcons {
         lineTo(2.8f, 20.6f)
         close()
     }
+    val SourceX: ImageVector = drawn("SourceX") {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(5.2f, 5.2f)
+            lineTo(7.8f, 5.2f)
+            lineTo(18.8f, 18.8f)
+            lineTo(16.2f, 18.8f)
+            close()
+        }
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(16.2f, 5.2f)
+            lineTo(18.8f, 5.2f)
+            lineTo(7.8f, 18.8f)
+            lineTo(5.2f, 18.8f)
+            close()
+        }
+    }
+    val SourceTelegram: ImageVector = icon("SourceTelegram") {
+        moveTo(3.1f, 11.2f)
+        lineTo(20.9f, 3.4f)
+        lineTo(15.4f, 20.7f)
+        lineTo(12.1f, 13.4f)
+        close()
+    }
     val Import: ImageVector = drawn("Import") {
         path(fill = SolidColor(Color.Black)) {
             moveTo(11f, 3.2f)

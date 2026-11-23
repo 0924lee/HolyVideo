@@ -12,6 +12,7 @@ import com.holyvideo.app.catalog.CatalogRefresh
 import com.holyvideo.app.catalog.CatalogSource
 import com.holyvideo.app.catalog.ListedCatalog
 import com.holyvideo.app.catalog.CatalogChoice
+import com.holyvideo.app.catalog.CatalogCover
 import com.holyvideo.app.catalog.CatalogJoiner
 import com.holyvideo.app.catalog.CatalogParsers
 import com.holyvideo.app.catalog.FeedClip
@@ -78,6 +79,7 @@ class LibraryRepository(
             HolyVideoDatabase.MIGRATION_1_2,
             HolyVideoDatabase.MIGRATION_2_3,
             HolyVideoDatabase.MIGRATION_3_4,
+            HolyVideoDatabase.MIGRATION_4_5,
         )
         .build()
 
@@ -195,6 +197,7 @@ class LibraryRepository(
                         customName = existing?.customName.orEmpty(),
                         sourcePlatform = resolved.platform,
                         sourceAccounts = CatalogSource.encodeAccounts(resolved.handles),
+                        coverUrl = CatalogCover.fromFirst(clips),
                     ),
                 )
                 added += clips.size
@@ -541,6 +544,7 @@ class LibraryRepository(
                 catalog.copy(
                     clipCount = clips.size,
                     playableCount = clips.count { it.canPlay() },
+                    coverUrl = CatalogCover.fromFirst(clips),
                 ),
             )
         }
@@ -603,6 +607,7 @@ class LibraryRepository(
                             sourcePlatform = resolved.platform,
                             sourceAccounts = CatalogSource.encodeAccounts(resolved.handles),
                             refreshedAt = previous?.refreshedAt ?: 0L,
+                            coverUrl = CatalogCover.fromFirst(clips),
                         ),
                     )
                 }

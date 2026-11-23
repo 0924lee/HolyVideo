@@ -165,6 +165,55 @@ class CatalogRefreshTest {
         assertEquals(before.storedPath, after.storedPath)
         assertEquals(99L, after.refreshedAt)
         assertEquals(2, after.clipCount)
+        assertEquals("", after.coverUrl)
+    }
+
+    @Test
+    fun rowAfterUsesOnlyTheNewestHttpPreview() {
+        val older = clip("1#a", "1", "a", "https://video.twimg.com/old.mp4", "").copy(
+            previewImageUrl = "https://cdn.example/older.jpg",
+            createdAtEpochMs = 1L,
+        )
+        val newest = clip("9#b", "9", "b", "https://video.twimg.com/new.mp4", "").copy(
+            previewImageUrl = "https://cdn.example/newest.jpg?sig=keep",
+            createdAtEpochMs = 9L,
+            sortIndex = 4,
+        )
+        val stored = CatalogRefresh.writeFor(emptyList(), listOf(older, newest), complete = true, kind = RefreshKind.Updated).clips!!
+        assertEquals(0, stored.first { it.postId == "9" }.sortIndex)
+        val before = CatalogEntity(
+            id = "import:qiquwai1",
+            name = "qiquwai1",
+            sourceKind = "imported",
+            fileName = "qiquwai1.json",
+            storedPath = "/data/imports/qiquwai1.json",
+            importedAt = 5L,
+            clipCount = 1,
+            playableCount = 1,
+            coverUrl = "https://cdn.example/stale.jpg",
+        )
+        val after = CatalogRefresh.rowAfter(before, stored, 5L)
+        assertEquals("https://cdn.example/newest.jpg?sig=keep", after.coverUrl)
+        assertEquals("qiquwai1.json", after.fileName)
+
+        val missing = newest.copy(previewImageUrl = "")
+        val cleared = CatalogRefresh.writeFor(emptyList(), listOf(older, missing), complete = true, kind = RefreshKind.Updated).clips.orEmpty()
+        assertEquals("", CatalogRefresh.rowAfter(after, cleared, 6L).coverUrl)
+        assertEquals("", CatalogRefresh.rowAfter(after, emptyList(), 7L).coverUrl)
+        assertEquals(
+            "",
+            CatalogCover.fromFirst(
+                listOf(
+                    missing.copy(sortIndex = 0, previewImageUrl = "not a url"),
+                    older.copy(sortIndex = 1),
+                ),
+            ),
+        )
+        assertEquals("", CatalogCover.httpUrl("file:///tmp/frame.jpg"))
+        assertEquals("HTTPS://CDN.example/A.jpg", CatalogCover.httpUrl("  HTTPS://CDN.example/A.jpg  "))
+        val renamed = CatalogNames.apply(after, "新名字")
+        assertEquals(after.coverUrl, renamed.coverUrl)
+        assertEquals("新名字", renamed.customName)
     }
 
     @Test
