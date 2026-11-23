@@ -86,8 +86,8 @@ class ComposeHostTest {
         val catalog = repoFile("gradle/libs.versions.toml")
         assertTrue(gradle.contains("minSdk = 26"))
         assertTrue(gradle.contains("applicationId = \"com.holyvideo.app\""))
-        assertTrue(gradle.contains("versionName = \"1.7.29\""))
-        assertTrue(gradle.contains("versionCode = 53"))
+        assertTrue(gradle.contains("versionName = \"1.7.30\""))
+        assertTrue(gradle.contains("versionCode = 54"))
         val quality = source("QualitySheet.kt")
         val choices = source("QualityScreen.kt")
         assertTrue(quality.contains("ComposeView"))
@@ -129,8 +129,10 @@ class ComposeHostTest {
             assertFalse(file.name, text.contains("kernelsu", ignoreCase = true))
             assertFalse(file.name, text.contains("tiann"))
             assertFalse(file.name, text.contains("overrideLibrary"))
-            assertFalse(file.name, text.contains("HorizontalPager"))
+            if (file.name != "AppShell.kt") assertFalse(file.name, text.contains("HorizontalPager"))
         }
+        assertTrue(source("AppShell.kt").contains("HorizontalPager"))
+        assertFalse(source("FeedActivity.kt").contains("HorizontalPager"))
         val shell = File(repoRoot(), "app/src/main/java/com/holyvideo/app/shell")
         shell.walkTopDown().filter { it.isFile }.forEach { file ->
             val text = file.readText()
