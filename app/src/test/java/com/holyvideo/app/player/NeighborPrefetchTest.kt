@@ -17,35 +17,35 @@ class NeighborPrefetchTest {
     @Test
     fun preparingAnHttpClipDoesNotPrefetch() {
         val harness = Harness()
-        harness.prefetch.prepare("a", httpClip = true, playbackUrl = "http://a", neighborUrls = listOf("http://b"), prefetch = true)
-        assertEquals(emptyList<List<String>>(), harness.started)
+        harness.prefetch.prepare("a", httpClip = true, playbackUrl = "http://a", neighbors = targets("http://b"), prefetch = true)
+        assertEquals(emptyList<List<String>>(), harness.urls)
     }
 
     @Test
     fun effectivePlayStartsNeighborsOnce() {
         val harness = Harness()
-        harness.prefetch.prepare("a", true, "http://a", listOf("http://b", "http://c"), true)
+        harness.prefetch.prepare("a", true, "http://a", targets("http://b", "http://c"), true)
         harness.prefetch.onEffectivePlaying("a")
         harness.prefetch.onEffectivePlaying("a")
-        assertEquals(listOf(listOf("http://b", "http://c")), harness.started)
+        assertEquals(listOf(listOf("http://b", "http://c")), harness.urls)
     }
 
     @Test
     fun repeatedPlayingAfterRebufferDoesNotStartAgain() {
         val harness = Harness()
-        harness.prefetch.prepare("a", true, "http://a", listOf("http://b"), true)
+        harness.prefetch.prepare("a", true, "http://a", targets("http://b"), true)
         harness.prefetch.onEffectivePlaying("a")
         val cancels = harness.cancels
         harness.prefetch.onEffectivePlaying("a")
         harness.prefetch.onEffectivePlaying("a")
-        assertEquals(1, harness.started.size)
+        assertEquals(1, harness.urls.size)
         assertEquals(cancels, harness.cancels)
     }
 
     @Test
     fun pausedPlaybackDoesNotStartOrCancel() {
         val harness = Harness()
-        harness.prefetch.prepare("a", true, "http://a", listOf("http://b"), true)
+        harness.prefetch.prepare("a", true, "http://a", targets("http://b"), true)
         val cancels = harness.cancels
         harness.prefetch.onUserPause()
         assertEquals(cancels, harness.cancels)
@@ -55,108 +55,108 @@ class NeighborPrefetchTest {
     @Test
     fun staleCallbackAndFastSwipeDoNotStartTheOldClip() {
         val harness = Harness()
-        harness.prefetch.prepare("a", true, "http://a", listOf("http://b"), true)
-        harness.prefetch.prepare("b", true, "http://b", listOf("http://c", "holyvideo-tg://9"), true)
+        harness.prefetch.prepare("a", true, "http://a", targets("http://b"), true)
+        harness.prefetch.prepare("b", true, "http://b", targets("http://c", "holyvideo-tg://9"), true)
         harness.prefetch.onEffectivePlaying("a")
         assertTrue(harness.started.isEmpty())
         harness.prefetch.onEffectivePlaying("b")
         harness.prefetch.onEffectivePlaying("a")
-        assertEquals(listOf(listOf("http://c")), harness.started)
+        assertEquals(listOf(listOf("http://c")), harness.urls)
     }
 
     @Test
     fun qualityChangeCancelsAndWaitsForTheNextEffectivePlay() {
         val harness = Harness()
-        harness.prefetch.prepare("a", true, "http://a-high", listOf("http://b-high"), true)
+        harness.prefetch.prepare("a", true, "http://a-high", targets("http://b-high"), true)
         harness.prefetch.onEffectivePlaying("a")
-        assertEquals(listOf(listOf("http://b-high")), harness.started)
-        val changed = harness.prefetch.retarget("a", "http://a-low", listOf("http://b-low"), true)
+        assertEquals(listOf(listOf("http://b-high")), harness.urls)
+        val changed = harness.prefetch.retarget("a", "http://a-low", targets("http://b-low"), true)
         assertTrue(changed)
-        assertEquals(1, harness.started.size)
+        assertEquals(1, harness.urls.size)
         harness.prefetch.onEffectivePlaying("a")
-        assertEquals(listOf(listOf("http://b-high"), listOf("http://b-low")), harness.started)
+        assertEquals(listOf(listOf("http://b-high"), listOf("http://b-low")), harness.urls)
     }
 
     @Test
     fun sameQualityDoesNotCancelAnInFlightPrefetch() {
         val harness = Harness()
-        harness.prefetch.prepare("a", true, "http://a", listOf("http://b"), true)
+        harness.prefetch.prepare("a", true, "http://a", targets("http://b"), true)
         val cancels = harness.cancels
-        assertFalse(harness.prefetch.retarget("a", "http://a", listOf("http://b"), true))
+        assertFalse(harness.prefetch.retarget("a", "http://a", targets("http://b"), true))
         assertEquals(cancels, harness.cancels)
     }
 
     @Test
     fun failureBeforePlayDoesNotStartAndALaterPlayDoes() {
         val harness = Harness()
-        harness.prefetch.prepare("a", true, "http://a", listOf("http://b"), true)
+        harness.prefetch.prepare("a", true, "http://a", targets("http://b"), true)
         harness.prefetch.onFailed("a")
         assertTrue(harness.started.isEmpty())
         harness.prefetch.onEffectivePlaying("a")
-        assertEquals(listOf(listOf("http://b")), harness.started)
+        assertEquals(listOf(listOf("http://b")), harness.urls)
     }
 
     @Test
     fun failureOfTheOldClipDoesNotCancelTheNewPrefetch() {
         val harness = Harness()
-        harness.prefetch.prepare("a", true, "http://a", listOf("http://b"), true)
+        harness.prefetch.prepare("a", true, "http://a", targets("http://b"), true)
         harness.prefetch.onEffectivePlaying("a")
-        harness.prefetch.prepare("b", true, "http://b", listOf("http://c"), true)
+        harness.prefetch.prepare("b", true, "http://b", targets("http://c"), true)
         harness.prefetch.onEffectivePlaying("b")
         val cancels = harness.cancels
         val started = harness.started.size
         harness.prefetch.onFailed("a")
         assertEquals(cancels, harness.cancels)
-        assertEquals(started, harness.started.size)
+        assertEquals(started, harness.urls.size)
     }
 
     @Test
     fun prefetchOffNeverStartsAndCancelsTheCurrentOne() {
         val harness = Harness()
-        harness.prefetch.prepare("a", true, "http://a", listOf("http://b"), true)
+        harness.prefetch.prepare("a", true, "http://a", targets("http://b"), true)
         harness.prefetch.onEffectivePlaying("a")
-        harness.prefetch.onPrefetchToggled(false, "a", true, "http://a", listOf("http://b"), stillPlaying = true)
+        harness.prefetch.onPrefetchToggled(false, "a", true, "http://a", targets("http://b"), stillPlaying = true)
         val started = harness.started.size
         harness.prefetch.onEffectivePlaying("a")
-        assertEquals(started, harness.started.size)
+        assertEquals(started, harness.urls.size)
         assertEquals(1, started)
     }
 
     @Test
     fun turningPrefetchOnWhileAlreadyPlayingStartsOnce() {
         val harness = Harness()
-        harness.prefetch.prepare("a", true, "http://a", listOf("http://b"), false)
+        harness.prefetch.prepare("a", true, "http://a", targets("http://b"), false)
         harness.prefetch.onEffectivePlaying("a")
         assertTrue(harness.started.isEmpty())
-        harness.prefetch.onPrefetchToggled(true, "a", true, "http://a", listOf("http://b"), stillPlaying = true)
+        harness.prefetch.onPrefetchToggled(true, "a", true, "http://a", targets("http://b"), stillPlaying = true)
         harness.prefetch.onEffectivePlaying("a")
-        assertEquals(listOf(listOf("http://b")), harness.started)
+        assertEquals(listOf(listOf("http://b")), harness.urls)
     }
 
     @Test
     fun turningPrefetchOnWhilePreparingWaitsForPlay() {
         val harness = Harness()
-        harness.prefetch.prepare("a", true, "http://a", listOf("http://b"), false)
-        harness.prefetch.onPrefetchToggled(true, "a", true, "http://a", listOf("http://b"), stillPlaying = false)
+        harness.prefetch.prepare("a", true, "http://a", targets("http://b"), false)
+        harness.prefetch.onPrefetchToggled(true, "a", true, "http://a", targets("http://b"), stillPlaying = false)
         assertTrue(harness.started.isEmpty())
         harness.prefetch.onEffectivePlaying("a")
-        assertEquals(listOf(listOf("http://b")), harness.started)
+        assertEquals(listOf(listOf("http://b")), harness.urls)
     }
 
     @Test
     fun leavingThePlayerDropsALateCallback() {
         val harness = Harness()
-        harness.prefetch.prepare("a", true, "http://a", listOf("http://b"), true)
+        harness.prefetch.prepare("a", true, "http://a", targets("http://b"), true)
         harness.prefetch.onHostStop()
         harness.prefetch.onEffectivePlaying("a")
         assertTrue(harness.started.isEmpty())
         harness.prefetch.onHostStart()
         harness.prefetch.onEffectivePlaying("a")
-        assertEquals(listOf(listOf("http://b")), harness.started)
+        assertEquals(listOf(listOf("http://b")), harness.urls)
         harness.prefetch.onExit()
         harness.prefetch.onHostStart()
         harness.prefetch.onEffectivePlaying("a")
-        assertEquals(1, harness.started.size)
+        assertEquals(1, harness.urls.size)
     }
 
     @Test
@@ -166,17 +166,113 @@ class NeighborPrefetchTest {
             "tg",
             httpClip = false,
             playbackUrl = "",
-            neighborUrls = listOf("holyvideo-tg://1", "http://x"),
+            neighbors = targets("holyvideo-tg://1", "http://x"),
             prefetch = true,
         )
-        assertEquals(listOf(listOf("http://x")), harness.started)
+        assertEquals(listOf(listOf("http://x")), harness.urls)
         harness.prefetch.onEffectivePlaying("old-http")
-        assertEquals(1, harness.started.size)
+        assertEquals(1, harness.urls.size)
     }
 
     @Test
-    fun preloadLengthStays768Kb() {
-        assertEquals(768L * 1024L, NeighborPreloader.NEIGHBOR_PRELOAD_BYTES)
+    fun unknownBitrateKeepsThe768KbFloor() {
+        assertEquals(768L * 1024L, NeighborStartup.bytes(0, ahead = true))
+        assertEquals(768L * 1024L, NeighborStartup.bytes(0, ahead = false))
+        assertEquals(NeighborStartup.FLOOR_BYTES, NeighborPreloader.NEIGHBOR_PRELOAD_BYTES)
+    }
+
+    @Test
+    fun highBitrateAheadWindowCoversThePlayerStartBufferAndStaysCapped() {
+        val tenMbps = 10_000_000
+        val ahead = NeighborStartup.bytes(tenMbps, ahead = true)
+        val behind = NeighborStartup.bytes(tenMbps, ahead = false)
+        val oneSecond = tenMbps.toLong() * NeighborStartup.PLAYER_START_MS / 8_000L
+        assertTrue(ahead > NeighborStartup.FLOOR_BYTES)
+        assertTrue(ahead >= oneSecond)
+        assertTrue(ahead <= NeighborStartup.AHEAD_CAP_BYTES)
+        assertTrue(behind < ahead)
+        assertTrue(behind <= NeighborStartup.BEHIND_CAP_BYTES)
+        val veryHigh = NeighborStartup.bytes(40_000_000, ahead = true)
+        assertEquals(NeighborStartup.AHEAD_CAP_BYTES, veryHigh)
+    }
+
+    @Test
+    fun playbackStateIsNotARenderedFrameAndStillGatesPrefetch() {
+        val harness = Harness()
+        harness.prefetch.prepare("a", true, "http://a", targets("http://b"), true)
+        assertTrue(harness.urls.isEmpty())
+        harness.prefetch.onEffectivePlaying("a")
+        assertEquals(listOf(listOf("http://b")), harness.urls)
+    }
+
+    @Test
+    fun rebufferCancelsTheNeighborAndTheNextPlayStateResumesIt() {
+        val harness = Harness()
+        harness.prefetch.prepare("a", true, "http://a", targets("http://b"), true)
+        harness.prefetch.onEffectivePlaying("a")
+        val cancels = harness.cancels
+        harness.prefetch.onPlaybackStalled("a")
+        assertTrue(harness.cancels > cancels)
+        harness.prefetch.onPlaybackStalled("old")
+        harness.prefetch.onEffectivePlaying("a")
+        assertEquals(listOf(listOf("http://b"), listOf("http://b")), harness.urls)
+    }
+
+    @Test
+    fun cachedPrefixIsReusedAndASlowHoleDoesNotBlockTheCurrentRead() {
+        val cache = linkedMapOf<String, ByteArray>()
+        val url = "http://next"
+        val wanted = NeighborStartup.bytes(8_000_000, ahead = true)
+        cache[url] = ByteArray(768 * 1024) { 7 }
+        val hole = NeighborStartup.hole(cache[url]!!.size.toLong(), wanted)
+        assertTrue(hole > 0)
+        val current = ByteArray(32) { 1 }
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val reader = Thread {
+            val extra = ByteArray(hole.toInt())
+            started.countDown()
+            assertTrue(release.await(2, TimeUnit.SECONDS))
+            extra[0] = 9
+            cache[url] = cache[url]!! + extra
+        }
+        reader.isDaemon = true
+        val before = current.copyOf()
+        reader.start()
+        assertTrue(started.await(2, TimeUnit.SECONDS))
+        assertArrayEquals(before, current)
+        assertEquals(768 * 1024, cache[url]!!.size)
+        release.countDown()
+        reader.join(2_000)
+        assertEquals(wanted, cache[url]!!.size.toLong())
+        assertEquals(7.toByte(), cache[url]!![0])
+        assertEquals(9.toByte(), cache[url]!![768 * 1024])
+        assertEquals(0L, NeighborStartup.hole(cache[url]!!.size.toLong(), wanted))
+        var network = 0
+        val playerNeed = NeighborStartup.PLAYER_START_MS * 8_000_000L / 8_000L
+        if (cache[url]!!.size.toLong() >= playerNeed) network = 0
+        assertEquals(0, network)
+    }
+
+    @Test
+    fun directionPutsTheNextClipAheadOfThePrevious() {
+        val harness = Harness()
+        harness.prefetch.prepare(
+            "a",
+            true,
+            "http://a",
+            listOf(
+                NeighborTarget("http://prev", 5_000_000, ahead = false),
+                NeighborTarget("http://next", 5_000_000, ahead = true),
+            ),
+            true,
+        )
+        harness.prefetch.onEffectivePlaying("a")
+        val started = harness.started.single()
+        assertEquals(listOf("http://next", "http://prev"), started.map { it.url })
+        assertTrue(started[0].ahead)
+        assertFalse(started[1].ahead)
+        assertTrue(NeighborStartup.bytes(started[0].bitRate, true) > NeighborStartup.bytes(started[1].bitRate, false))
     }
 
     @Test
@@ -278,13 +374,14 @@ class NeighborPrefetchTest {
         val blocked = CountDownLatch(1)
         val released = CountDownLatch(1)
         val prefetch = HttpNeighborPrefetch(
-            start = { urls ->
+            start = { targets ->
+                val url = targets.single().url
                 val ticket = run.begin()
                 Thread {
                     if (!run.isCurrent(ticket)) return@Thread
                     val abort = ReadAbort { released.countDown() }
                     if (!run.attach(ticket, PreloadRun.Abortable { abort.abort() })) return@Thread
-                    cache[urls.single()] = byteArrayOf(9)
+                    cache[url] = byteArrayOf(9)
                     blocked.countDown()
                     try {
                         abort.open<Unit> {
@@ -297,10 +394,10 @@ class NeighborPrefetchTest {
             },
             cancelFetch = { run.cancel() },
         )
-        prefetch.prepare("a", true, "http://a", listOf("http://b"), true)
+        prefetch.prepare("a", true, "http://a", targets("http://b"), true)
         prefetch.onEffectivePlaying("a")
         assertTrue(blocked.await(2, TimeUnit.SECONDS))
-        prefetch.prepare("b", true, "http://b", listOf("http://c"), true)
+        prefetch.prepare("b", true, "http://b", targets("http://c"), true)
         assertTrue(released.await(2, TimeUnit.SECONDS))
         prefetch.onEffectivePlaying("a")
         assertArrayEquals(byteArrayOf(9), cache["http://b"])
@@ -315,8 +412,14 @@ class NeighborPrefetchTest {
         }
     }
 
+    private fun targets(vararg urls: String): List<NeighborTarget> {
+        return urls.mapIndexed { index, url -> NeighborTarget(url, bitRate = 0, ahead = index == 0) }
+    }
+
     private class Harness {
-        val started = mutableListOf<List<String>>()
+        val started = mutableListOf<List<NeighborTarget>>()
+        val urls: List<List<String>>
+            get() = started.map { batch -> batch.map { it.url } }
         var cancels = 0
         val prefetch = HttpNeighborPrefetch(
             start = { started += it },

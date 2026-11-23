@@ -16,6 +16,10 @@ fun ClipEntity.playbackVariants(): List<SourceVariant> = SourceVariants.normaliz
 fun ClipEntity.canPlay(): Boolean = directlyPlayable(mediaType, mp4Url)
 
 fun ClipEntity.playbackUrl(tier: QualityTier): String {
-    val selected = SourceVariants.select(playbackVariants(), tier)?.url.orEmpty()
+    val selected = playbackSelection(tier)?.url.orEmpty()
     return if (selected.startsWith("http://") || selected.startsWith("https://")) selected else mp4Url
+}
+
+fun ClipEntity.playbackSelection(tier: QualityTier): SourceVariant? {
+    return SourceVariants.select(playbackVariants(), tier)
 }

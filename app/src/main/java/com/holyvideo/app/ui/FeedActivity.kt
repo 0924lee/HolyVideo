@@ -37,9 +37,11 @@ import com.holyvideo.app.catalog.PlayerChrome
 import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.data.ClipEntity
+import com.holyvideo.app.data.playbackSelection
 import com.holyvideo.app.data.playbackUrl
 import com.holyvideo.app.player.HttpNeighborPrefetch
 import com.holyvideo.app.player.MediaHeaders
+import com.holyvideo.app.player.NeighborTarget
 import com.holyvideo.app.telegram.TelegramClient
 import com.holyvideo.app.telegram.TelegramException
 import com.holyvideo.app.telegram.TelegramPlayback
@@ -130,6 +132,9 @@ class FeedActivity : AppCompatActivity() {
         }
         adapter.onHttpFailed = { itemKey ->
             if (!isFinishing) httpNeighbors.onFailed(itemKey)
+        }
+        adapter.onHttpStalled = { itemKey ->
+            if (!isFinishing) httpNeighbors.onPlaybackStalled(itemKey)
         }
         onBackPressedDispatcher.addCallback(this, backToPortrait)
         if (savedInstanceState != null) {
@@ -251,7 +256,7 @@ class FeedActivity : AppCompatActivity() {
                     httpNeighbors.retarget(
                         clipKey = httpClip.itemKey,
                         playbackUrl = httpClip.playbackUrl(state.qualityTier),
-                        neighborUrls = neighborUrls(state.clips, position, state.qualityTier),
+                        neighbors = neighborTargets(state.clips, position, state.qualityTier),
                         prefetch = state.player.prefetch,
                     )
                 }
@@ -333,16 +338,23 @@ class FeedActivity : AppCompatActivity() {
             clipKey = clip.itemKey,
             httpClip = http,
             playbackUrl = if (http) clip.playbackUrl(adapter.qualityTier) else "",
-            neighborUrls = neighborUrls(state.clips, position, adapter.qualityTier),
+            neighbors = neighborTargets(state.clips, position, adapter.qualityTier),
             prefetch = state.player.prefetch,
         )
     }
 
-    private fun neighborUrls(clips: List<ClipEntity>, position: Int, tier: QualityTier): List<String> {
+    private fun neighborTargets(clips: List<ClipEntity>, position: Int, tier: QualityTier): List<NeighborTarget> {
         return listOfNotNull(
-            clips.getOrNull(position + 1),
-            clips.getOrNull(position - 1),
-        ).map { it.playbackUrl(tier) }
+            clips.getOrNull(position + 1)?.let { neighborTarget(it, tier, ahead = true) },
+            clips.getOrNull(position - 1)?.let { neighborTarget(it, tier, ahead = false) },
+        )
+    }
+
+    private fun neighborTarget(clip: ClipEntity, tier: QualityTier, ahead: Boolean): NeighborTarget {
+        val selected = clip.playbackSelection(tier)
+        val url = clip.playbackUrl(tier)
+        val rate = if (selected != null && selected.url == url) selected.bitRate else 0
+        return NeighborTarget(url, rate, ahead)
     }
 
     private fun warmTelegram(position: Int, clip: ClipEntity, prefetch: Boolean) {
@@ -727,7 +739,7 @@ class FeedActivity : AppCompatActivity() {
             clipKey = clip.itemKey,
             httpClip = http,
             playbackUrl = if (http) clip.playbackUrl(state.qualityTier) else "",
-            neighborUrls = neighborUrls(state.clips, position, state.qualityTier),
+            neighbors = neighborTargets(state.clips, position, state.qualityTier),
             stillPlaying = http && holder?.playingHttpItemKey() == clip.itemKey,
         )
     }
