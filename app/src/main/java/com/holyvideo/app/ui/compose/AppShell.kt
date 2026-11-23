@@ -61,6 +61,7 @@ fun AppShell(
     onExportAll: () -> Unit,
     onBarHeight: (Int) -> Unit,
     onKeyboard: (Boolean) -> Unit,
+    playerSample: PlayerSample? = null,
 ) {
     HolyTheme(appearance) {
         val density = LocalDensity.current
@@ -72,7 +73,9 @@ fun AppShell(
         val showBar = ShellNavigation.showBar(place, landscape, chromeVisible, ime > 0)
         val sdk = android.os.Build.VERSION.SDK_INT
         val surface = AppearancePolicy.barSurface(place, appearance, sdk)
-        val backdrop = rememberCatalogBackdrop()
+        val catalogBackdrop = if (playbackChrome) null else rememberCatalogBackdrop()
+        val playerBackdrop = if (playbackChrome) rememberPlayerBackdrop(playerSample) else null
+        val backdrop = playerBackdrop ?: catalogBackdrop
         val sample = backdrop != null && AppearancePolicy.recordsBackdrop(surface)
         val extraBottom = with(density) { extraBottomPx.toDp() }
         var catalogIndicator by remember { mutableFloatStateOf(1f) }
@@ -89,7 +92,7 @@ fun AppShell(
             if (!playbackChrome) Box(
                 Modifier
                     .fillMaxSize()
-                    .then(if (backdrop != null && AppearancePolicy.recordsBackdrop(surface)) Modifier.layerBackdrop(backdrop) else Modifier)
+                    .then(if (catalogBackdrop != null && AppearancePolicy.recordsBackdrop(surface)) Modifier.layerBackdrop(catalogBackdrop) else Modifier)
                     .background(GroupedSurface.page(colors)),
             ) {
                 CatalogPager(
@@ -129,6 +132,7 @@ fun AppShell(
                     onSelect = onTab,
                     onHeight = { height -> if (reportsHeight) onBarHeight(height) },
                     indicator = indicator,
+                    playerSample = if (playbackChrome && sample) playerSample else null,
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
             } else if (reportsHeight) {

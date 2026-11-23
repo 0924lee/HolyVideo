@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -58,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import com.holyvideo.app.shell.FloatingBarSpec
 import com.holyvideo.app.shell.MainTab
@@ -67,6 +67,7 @@ import com.holyvideo.app.ui.compose.tabIcon
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.BackdropEffectScope
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.blur
@@ -164,7 +165,7 @@ internal fun BackdropEffectScope.liquidGlass() {
 
 /** Library blur and highlight, without the example lens. */
 internal fun Modifier.catalogBlur(
-    backdrop: LayerBackdrop,
+    backdrop: Backdrop,
     shape: Shape,
     tint: Color,
     highlight: Highlight,
@@ -185,13 +186,13 @@ internal val BlurOnlyRadius = 16.dp
 
 /**
  * Floating capsule using the Miuix example's glass stack.
- * Call only on API 33+ with a real [LayerBackdrop]. Playback does not use this.
+ * Call only on API 33+ with a real [Backdrop]. Play, resources, and settings share it.
  */
 @Composable
 internal fun HolyLiquidCapsule(
     selected: MainTab,
     indicator: Float,
-    backdrop: LayerBackdrop,
+    backdrop: Backdrop,
     motion: Boolean,
     onSelect: (MainTab) -> Unit,
     modifier: Modifier = Modifier,
@@ -206,7 +207,7 @@ internal fun HolyLiquidCapsule(
     val last = (tabs.size - 1).toFloat()
     val tabsBackdrop = rememberLayerBackdrop()
     val density = LocalDensity.current
-    val paddingPx = with(density) { 4.dp.toPx() }
+    val paddingPx = with(density) { FloatingBarSpec.INNER_DP.dp.toPx() }
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
     val animationScope = rememberCoroutineScope()
     val onSelectUpdated by rememberUpdatedState(onSelect)
@@ -289,7 +290,7 @@ internal fun HolyLiquidCapsule(
     LaunchedEffect(Unit) { ScreenLog.action("bar-chain", "miuix-glass") }
     val press = if (motion) dampedDrag.pressProgress else 0f
     val iconScale = lerp(1f, 1.2f, press)
-    Box(modifier.fillMaxWidth().height(FloatingBarSpec.CAPSULE_DP.dp)) {
+    Box(modifier.height(FloatingBarSpec.CAPSULE_DP.dp)) {
         Row(
             modifier = Modifier
                 .selectableGroup()
@@ -325,11 +326,11 @@ internal fun HolyLiquidCapsule(
                     },
                 )
                 .height(FloatingBarSpec.CAPSULE_DP.dp)
-                .padding(4.dp),
+                .padding(FloatingBarSpec.INNER_DP.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             tabs.forEachIndexed { index, tab ->
-                LiquidTab(
+                TabFace(
                     tab = tab,
                     color = onSurface,
                     selected = tab == selected,
@@ -360,13 +361,13 @@ internal fun HolyLiquidCapsule(
                     onDrawSurface = { drawRect(tint) },
                 )
                 .then(if (motion) interactiveHighlight.modifier else Modifier)
-                .height(56.dp)
-                .padding(horizontal = 4.dp)
+                .height(FloatingBarSpec.PILL_DP.dp)
+                .padding(horizontal = FloatingBarSpec.INNER_DP.dp)
                 .align(Alignment.CenterStart),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             tabs.forEach { tab ->
-                LiquidTab(
+                TabFace(
                     tab = tab,
                     color = accent,
                     selected = false,
@@ -380,7 +381,7 @@ internal fun HolyLiquidCapsule(
         if (tabWidthPx > 0f) {
             Box(
                 modifier = Modifier
-                    .padding(horizontal = 4.dp)
+                    .padding(horizontal = FloatingBarSpec.INNER_DP.dp)
                     .graphicsLayer {
                         val offset = shown * tabWidthPx
                         translationX = if (isLtr) offset + panelOffset else -offset + panelOffset
@@ -421,7 +422,7 @@ internal fun HolyLiquidCapsule(
                             alpha = press,
                         )
                     }
-                    .height(56.dp)
+                    .height(FloatingBarSpec.PILL_DP.dp)
                     .width(with(density) { tabWidthPx.toDp() })
                     .align(Alignment.CenterStart),
             )
@@ -443,7 +444,7 @@ private fun indexAt(
 }
 
 @Composable
-private fun LiquidTab(
+internal fun TabFace(
     tab: MainTab,
     color: Color,
     selected: Boolean,
@@ -467,15 +468,22 @@ private fun LiquidTab(
                 scaleX = scale
                 scaleY = scale
             },
-        verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
+        verticalArrangement = Arrangement.spacedBy(FloatingBarSpec.LABEL_GAP_DP.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(tabIcon(tab), contentDescription = null, modifier = Modifier.size(22.dp), tint = color)
+        Icon(
+            tabIcon(tab),
+            contentDescription = ShellNavigation.label(tab),
+            modifier = Modifier.size(FloatingBarSpec.ICON_DP.dp),
+            tint = color,
+        )
         Text(
             ShellNavigation.label(tab),
             color = color,
-            style = MiuixTheme.textStyles.footnote2,
+            fontSize = FloatingBarSpec.LABEL_SP.sp,
+            lineHeight = FloatingBarSpec.LABEL_LINE_SP.sp,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis,
         )
     }

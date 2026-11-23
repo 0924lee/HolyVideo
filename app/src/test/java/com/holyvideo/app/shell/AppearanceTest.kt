@@ -40,7 +40,6 @@ class AppearanceTest {
         assertEquals("fallback-api", AppearancePolicy.barChain(BarSurface.Glass, 31, true))
         assertEquals("fallback-api", AppearancePolicy.barChain(BarSurface.Blur, 26, true))
         assertEquals("solid", AppearancePolicy.barChain(BarSurface.Solid, 33, false))
-        assertEquals("video-scrim", AppearancePolicy.barChain(BarSurface.VideoScrim, 36, true))
 
         val android12 = AppearancePolicy.effective(asking, sdk = 31)
         assertEquals(SchemeKind.MonetDark, android12.scheme)
@@ -60,16 +59,21 @@ class AppearanceTest {
     }
 
     @Test
-    fun glassDoesNotRunWithoutTheFloatingBarOrOverTheVideo() {
-        val asking = Appearance(liquidGlass = true, blur = true, floatingBar = false)
-        val effect = AppearancePolicy.effective(asking, sdk = 33)
+    fun glassNeedsTheFloatingBarAndRunsOnEveryTab() {
+        val docked = Appearance(liquidGlass = true, blur = true, floatingBar = false)
+        val effect = AppearancePolicy.effective(docked, sdk = 33)
         assertFalse(effect.glass)
         assertEquals("先打开悬浮底栏", effect.glassNote)
         assertTrue(effect.blur)
-        assertEquals(BarSurface.Blur, AppearancePolicy.barSurface(ShellPlace(MainTab.Settings), asking, 33))
-        assertEquals(BarSurface.VideoScrim, AppearancePolicy.barSurface(ShellPlace(MainTab.Play), asking, 33))
-        assertFalse(AppearancePolicy.recordsBackdrop(BarSurface.VideoScrim))
+        assertEquals(BarSurface.Blur, AppearancePolicy.barSurface(ShellPlace(MainTab.Settings), docked, 33))
+        assertEquals(BarSurface.Blur, AppearancePolicy.barSurface(ShellPlace(MainTab.Play), docked, 33))
+        val floating = docked.copy(floatingBar = true)
+        assertEquals(BarSurface.Glass, AppearancePolicy.barSurface(ShellPlace(MainTab.Play), floating, 33))
+        assertEquals(BarSurface.Glass, AppearancePolicy.barSurface(ShellPlace(MainTab.Resources), floating, 33))
+        assertEquals(BarSurface.Glass, AppearancePolicy.barSurface(ShellPlace(MainTab.Settings), floating, 33))
+        assertEquals("miuix-glass", AppearancePolicy.barChain(BarSurface.Glass, 33, true))
         assertTrue(AppearancePolicy.recordsBackdrop(BarSurface.Glass))
+        assertTrue(AppearancePolicy.recordsBackdrop(BarSurface.Blur))
     }
 
     @Test

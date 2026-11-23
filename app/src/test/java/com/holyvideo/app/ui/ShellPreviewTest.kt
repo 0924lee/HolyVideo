@@ -58,7 +58,7 @@ class ShellPreviewTest {
                 MainTabBar(
                     selected = MainTab.Resources,
                     floating = true,
-                    surface = BarSurface.VideoScrim,
+                    surface = BarSurface.Solid,
                     backdrop = null,
                     onSelect = {},
                     onHeight = {},
@@ -119,9 +119,9 @@ class ShellPreviewTest {
                             }
                         }
                         ToggleRow("启用 Monet 颜色", effect.monetNote ?: "用系统强调色", appearance.monet, icon = HolyIcons.Palette) {}
-                        ToggleRow("模糊", "顶栏和底栏模糊页面。播放画面用半透明底", false) {}
+                        ToggleRow("模糊", "底栏模糊后面的页面，三页同一套", false) {}
                         ToggleRow("悬浮底栏", "底栏收成圆角胶囊", true) {}
-                        ToggleRow("液态玻璃", "胶囊折射后面的页面。播放画面不做折射", false) {}
+                        ToggleRow("液态玻璃", "胶囊折射后面的页面，三页同一套", false) {}
                     }
                 }
             }

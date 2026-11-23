@@ -50,15 +50,24 @@ class BarFloatRenderTest {
         val density = 3
         val gap = FloatingBarSpec.bottomGapDp(0) * density
         val capsule = FloatingBarSpec.CAPSULE_DP * density
-        val side = FloatingBarSpec.SIDE_DP * density
+        val metrics = FloatingBarSpec.metrics(3, bitmap.width / density.toFloat(), 0f)
         val y = bitmap.height - gap - capsule / 2
         val margin = bitmap.getPixel(8, y)
         val body = bitmap.getPixel(bitmap.width / 2, y)
-        val selected = bitmap.getPixel(bitmap.width - side - 24, y)
+        val selectedX = ((metrics.sideDp + FloatingBarSpec.INNER_DP + metrics.itemDp * 2.5f) * density).toInt()
+        val selected = bitmap.getPixel(selectedX, y)
+        val outsideX = (metrics.sideDp * density).toInt() - 16
+        val outside = bitmap.getPixel(outsideX.coerceAtLeast(4), y)
         val under = bitmap.getPixel(bitmap.width / 2, bitmap.height - 4)
         assertTrue("side margin ${hex(margin)} stays content, not the capsule", channel(margin, 0xFFFFFFFF.toInt()) > 40)
         assertTrue("capsule ${hex(body)} is the light card", channel(body, 0xFFFFFFFF.toInt()) < 40)
         assertTrue("selected ${hex(selected)} is not a solid blue pill", channel(selected, 0xFF3482FF.toInt()) > 80)
+        assertTrue(
+            "old full-width inset ${hex(outside)} is page, capsule is centered at side=${metrics.sideDp}",
+            channel(outside, 0xFFFF0000.toInt()) < 48,
+        )
+        assertTrue(metrics.itemDp * 3f + metrics.innerDp * 2f == metrics.capsuleDp)
+        assertTrue(metrics.sideDp > FloatingBarSpec.SIDE_DP)
         assertTrue("content ${hex(under)} reaches the bottom edge under the bar", channel(under, 0xFFFF0000.toInt()) < 30 || channel(under, 0xFF0000FF.toInt()) < 30)
     }
 

@@ -43,7 +43,7 @@ val ThemeChoice.stored: String
 
 enum class SchemeKind { System, Light, Dark, MonetSystem, MonetLight, MonetDark }
 
-enum class BarSurface { Solid, Blur, Glass, VideoScrim }
+enum class BarSurface { Solid, Blur, Glass }
 
 data class EffectiveAppearance(
     val scheme: SchemeKind,
@@ -85,12 +85,13 @@ object AppearancePolicy {
     }
 
     fun barSurface(place: ShellPlace, raw: Appearance, sdk: Int): BarSurface {
-        if (place.tab == MainTab.Play) return BarSurface.VideoScrim
         val effect = effective(raw, sdk)
-        return when {
-            effect.glass -> BarSurface.Glass
-            effect.blur -> BarSurface.Blur
-            else -> BarSurface.Solid
+        return when (place.tab) {
+            MainTab.Play, MainTab.Resources, MainTab.Settings -> when {
+                effect.glass -> BarSurface.Glass
+                effect.blur -> BarSurface.Blur
+                else -> BarSurface.Solid
+            }
         }
     }
 
@@ -101,7 +102,6 @@ object AppearancePolicy {
      * the app does not run its own shader in place of miuix-blur.
      */
     fun barChain(surface: BarSurface, sdk: Int, hasBackdrop: Boolean): String = when (surface) {
-        BarSurface.VideoScrim -> "video-scrim"
         BarSurface.Solid -> "solid"
         BarSurface.Glass -> when {
             sdk < Appearance.GLASS_SDK -> "fallback-api"
