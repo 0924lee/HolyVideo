@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -39,9 +40,16 @@ import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.data.ClipEntity
 import com.holyvideo.app.data.playbackSelection
 import com.holyvideo.app.data.playbackUrl
+import com.holyvideo.app.catalog.DocumentSave
+import com.holyvideo.app.player.DebugExportInfo
 import com.holyvideo.app.player.HttpNeighborPrefetch
 import com.holyvideo.app.player.MediaHeaders
 import com.holyvideo.app.player.NeighborTarget
+import com.holyvideo.app.player.PlaybackDebug
+import com.holyvideo.app.player.XClaim
+import com.holyvideo.app.player.XFeedEngine
+import com.holyvideo.app.player.XOffer
+import com.holyvideo.app.player.XPlaybackDirector
 import com.holyvideo.app.telegram.TelegramClient
 import com.holyvideo.app.telegram.TelegramException
 import com.holyvideo.app.telegram.TelegramPlayback
@@ -71,10 +79,35 @@ class FeedActivity : AppCompatActivity() {
     private var shownPlayer = PlayerSettings()
     private var playerApplied = false
     private val preloader by lazy { (application as HolyVideoApp).preloader }
+    private val xEngine by lazy { XFeedEngine(applicationContext) }
+    private val xPlayback by lazy { XPlaybackDirector(xEngine) }
+    private var warmCurrentHttp = false
     private val httpNeighbors by lazy {
         HttpNeighborPrefetch(
-            start = { urls -> preloader.preload(urls, MediaHeaders.forAttempt(0)) },
-            cancelFetch = { preloader.cancel() },
+            start = { targets ->
+                xPlayback.holdWarm(false)
+                val ahead = targets.firstOrNull { it.ahead && XPlaybackDirector.isPublicHttp(it.url) }
+                val offer = if (ahead == null) XOffer.SKIP else xPlayback.offer(warmCurrentHttp, ahead.url)
+                val rest = if (offer == XOffer.SKIP || ahead == null) {
+                    targets
+                } else {
+                    targets.filterNot { it.ahead && it.url == ahead.url }
+                }
+                when (offer) {
+                    XOffer.PREPARE -> PlaybackDebug.note("x-prepare", "url" to ahead?.url.orEmpty())
+                    XOffer.ALREADY -> PlaybackDebug.note("x-prepare", "url" to ahead?.url.orEmpty(), "kept" to "true")
+                    XOffer.SKIP -> if (ahead != null && warmCurrentHttp && xPlayback.enabled) {
+                        PlaybackDebug.note("x-bytes", "url" to ahead.url)
+                    }
+                }
+                PlaybackDebug.note("prefetch-start", "count" to rest.size.toString())
+                if (rest.isNotEmpty()) preloader.preload(rest, MediaHeaders.forAttempt(0))
+            },
+            cancelFetch = {
+                preloader.cancel()
+                xPlayback.holdWarm(true)
+                PlaybackDebug.note("prefetch-cancel")
+            },
         )
     }
     private var telegramJob: Job? = null
@@ -112,6 +145,33 @@ class FeedActivity : AppCompatActivity() {
     private val importPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (!uris.isNullOrEmpty()) model.import(uris)
     }
+    private var pendingDebugLog: String? = null
+    private val saveDebugLog = registerForActivityResult(
+        ActivityResultContracts.CreateDocument(DocumentSave.DEBUG_LOG_MIME),
+    ) { uri ->
+        val text = pendingDebugLog
+        pendingDebugLog = null
+        if (uri == null || text == null) return@registerForActivityResult
+        Thread({
+            try {
+                val stream = contentResolver.openOutputStream(uri) ?: error("写不了这个位置")
+                stream.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                val documentId = try {
+                    android.provider.DocumentsContract.getDocumentId(uri)
+                } catch (_: Exception) {
+                    uri.lastPathSegment ?: uri.toString()
+                }
+                val message = DocumentSave.savedMessage(documentId)
+                runOnUiThread {
+                    if (!isFinishing) Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (!isFinishing) Toast.makeText(this, error.message ?: "保存失败", Toast.LENGTH_LONG).show()
+                }
+            }
+        }, "holyvideo-debug-export").apply { isDaemon = true }.start()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -127,14 +187,39 @@ class FeedActivity : AppCompatActivity() {
             }
         }
         adapter.telegramQualities = { key -> TelegramClient.get(this).qualities(key) }
+        xEngine.onPrepared = { slot, generation -> xPlayback.onPrepared(slot, generation) }
+        xEngine.onFailed = { slot, generation -> xPlayback.onFailed(slot, generation) }
+        adapter.xFeed = xEngine
+        adapter.onXReleased = { slot ->
+            PlaybackDebug.note("slot-release", "slot" to slot.toString())
+            xPlayback.onSlotStopped(slot)
+        }
+        adapter.onXFallback = { slot, reason ->
+            PlaybackDebug.note("slot-fallback", "reason" to reason, "slot" to slot.toString())
+            xPlayback.onSlotStopped(slot)
+        }
         adapter.onHttpPlaying = { itemKey ->
-            if (!isFinishing) httpNeighbors.onEffectivePlaying(itemKey)
+            if (!isFinishing) {
+                xPlayback.holdWarm(false)
+                PlaybackDebug.note(
+                    "playing-state",
+                    "clip" to itemKey,
+                    "meaning" to "playback-state-not-a-rendered-frame",
+                )
+                httpNeighbors.onEffectivePlaying(itemKey)
+            }
         }
         adapter.onHttpFailed = { itemKey ->
-            if (!isFinishing) httpNeighbors.onFailed(itemKey)
+            if (!isFinishing) {
+                PlaybackDebug.note("error", "where" to "x-playback", "clip" to itemKey)
+                httpNeighbors.onFailed(itemKey)
+            }
         }
         adapter.onHttpStalled = { itemKey ->
-            if (!isFinishing) httpNeighbors.onPlaybackStalled(itemKey)
+            if (!isFinishing) {
+                PlaybackDebug.note("buffering", "clip" to itemKey)
+                httpNeighbors.onPlaybackStalled(itemKey)
+            }
         }
         onBackPressedDispatcher.addCallback(this, backToPortrait)
         if (savedInstanceState != null) {
@@ -253,6 +338,7 @@ class FeedActivity : AppCompatActivity() {
                 val holder = visibleHolders().firstOrNull { it.bindingAdapterPosition == position }
                 val httpClip = clip?.takeIf { it.mp4Url.startsWith("http") }
                 if (httpClip != null) {
+                    warmCurrentHttp = true
                     httpNeighbors.retarget(
                         clipKey = httpClip.itemKey,
                         playbackUrl = httpClip.playbackUrl(state.qualityTier),
@@ -318,22 +404,78 @@ class FeedActivity : AppCompatActivity() {
             restorePaused = false
             if (paused) userPaused = true
         }
+        xPlayback.silenceAll()
         holders.filter { it.bindingAdapterPosition != position }.forEach { holder ->
             holder.boundClip()?.let { leaving ->
                 model.notePosition(leaving.catalogId, leaving.itemKey, holder.playbackPosition())
             }
             holder.idle()
         }
-        GSYVideoManager.releaseAllVideos()
+        val http = clip.mp4Url.startsWith("http")
+        warmCurrentHttp = http
+        val playbackUrl = if (http) clip.playbackUrl(adapter.qualityTier) else ""
         val resume = if (seek >= 0L) seek else model.resumeMs(clip)
         val stayPaused = if (seek >= 0L) paused else !state.player.autoplay
-        if (resume > 0L || stayPaused) {
-            current.play(muted, seekMs = resume.coerceAtLeast(0L), stayPaused = stayPaused)
-        } else {
-            current.play(muted)
+        var promoted = false
+        if (http && xPlayback.enabled && !state.player.confirmMobileData) {
+            when (val claim = xPlayback.claim(playbackUrl, play = !stayPaused, volume = if (muted || stayPaused) 0f else 1f)) {
+                is XClaim.Promote -> {
+                    GSYVideoManager.releaseAllVideos()
+                    promoted = current.adoptPromoted(
+                        slot = claim.slot,
+                        generation = claim.generation,
+                        url = playbackUrl,
+                        mutedNow = muted,
+                        seekMs = resume,
+                        stayPaused = stayPaused,
+                    )
+                    if (promoted) {
+                        PlaybackDebug.note(
+                            "slot-promotion",
+                            "clip" to clip.itemKey,
+                            "quality" to adapter.qualityTier.encode(),
+                            "url" to playbackUrl,
+                            "reprepare" to "false",
+                            "ready" to claim.ready.toString(),
+                        )
+                    } else {
+                        xPlayback.onSlotStopped(claim.slot)
+                        PlaybackDebug.note(
+                            "slot-fallback",
+                            "reason" to "attach",
+                            "clip" to clip.itemKey,
+                            "url" to playbackUrl,
+                        )
+                    }
+                }
+                is XClaim.Fallback -> PlaybackDebug.note(
+                    "slot-fallback",
+                    "reason" to claim.reason,
+                    "clip" to clip.itemKey,
+                    "url" to playbackUrl,
+                )
+            }
+        } else if (http && xPlayback.enabled) {
+            xPlayback.stopAll()
+            PlaybackDebug.note("slot-fallback", "reason" to "mobile-confirm", "clip" to clip.itemKey)
+        } else if (!http) {
+            if (xPlayback.cancelWarm()) PlaybackDebug.note("slot-release", "reason" to "not-x")
+        }
+        if (!promoted) {
+            PlaybackDebug.note(
+                "prepare",
+                "clip" to clip.itemKey,
+                "kind" to if (http) "x" else clip.mediaType,
+                "quality" to adapter.qualityTier.encode(),
+            )
+            GSYVideoManager.releaseAllVideos()
+            if (resume > 0L || stayPaused) {
+                current.play(muted, seekMs = resume.coerceAtLeast(0L), stayPaused = stayPaused)
+            } else {
+                current.play(muted)
+            }
         }
         warmTelegram(position, clip, state.player.prefetch)
-        val http = clip.mp4Url.startsWith("http")
         httpNeighbors.prepare(
             clipKey = clip.itemKey,
             httpClip = http,
@@ -401,6 +543,7 @@ class FeedActivity : AppCompatActivity() {
             TelegramTapTrace.mark("request")
             TelegramTapTrace.mark("byte")
             holder?.showTapTrace()
+            PlaybackDebug.note("telegram-prepare", "clip" to clip.itemKey)
             holder?.playFile(promoted, TelegramPlayback.seekAfterBuffer(seekMs), stayPaused)
             return
         }
@@ -423,6 +566,7 @@ class FeedActivity : AppCompatActivity() {
                     )
                     val current = model.ui.value.clips.getOrNull(binding.pager.currentItem)
                     if (current?.itemKey != clip.itemKey) return@launch
+                    PlaybackDebug.note("telegram-prepare", "clip" to clip.itemKey)
                     holder?.playFile(url, TelegramPlayback.seekAfterBuffer(seekMs), stayPaused)
                     holder?.showTapTrace()
                 } catch (error: CancellationException) {
@@ -430,11 +574,13 @@ class FeedActivity : AppCompatActivity() {
                 } catch (error: TelegramException) {
                     if (resolvingKey == clip.itemKey) resolvingKey = null
                     if (error.message == "已取消。") return@launch
+                    PlaybackDebug.note("error", "where" to "telegram", "clip" to clip.itemKey)
                     if (holder?.boundClip()?.itemKey == clip.itemKey) {
                         holder.showReadFailure(error.message ?: "没有播出来。")
                     }
                 } catch (_: Exception) {
                     if (resolvingKey == clip.itemKey) resolvingKey = null
+                    PlaybackDebug.note("error", "where" to "telegram", "clip" to clip.itemKey)
                     if (holder?.boundClip()?.itemKey == clip.itemKey) {
                         holder.showReadFailure("没有播出来。没有改目录。")
                     }
@@ -505,6 +651,7 @@ class FeedActivity : AppCompatActivity() {
                 val message = if (cleared) "已清除播放缓存" else "没能清除缓存"
                 Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
             },
+            onExportDebug = ::exportDebugLog,
             onDismiss = ::endMenu,
         )
     }
@@ -707,6 +854,7 @@ class FeedActivity : AppCompatActivity() {
     private fun applyPlayerChrome(state: FeedUi) {
         val player = state.player
         val prefetchWas = shownPlayer.prefetch
+        val warmWas = shownPlayer.xWarm
         adapter.playbackSpeed = player.speed
         adapter.loopPlayback = player.loop
         adapter.longPressBoost = player.longPressSpeed
@@ -720,19 +868,42 @@ class FeedActivity : AppCompatActivity() {
         }
         val changed = !playerApplied || shownPlayer != player
         val prefetchChanged = playerApplied && prefetchWas != player.prefetch
+        val warmChanged = playerApplied && warmWas != player.xWarm
         shownPlayer = player
         playerApplied = true
+        xEngine.releaseOnFocusLoss = player.releaseOnAudioFocusLoss
+        val warmTurnedOff = warmChanged && !player.xWarm
+        xPlayback.setEnabled(player.xWarm)
+        PlaybackDebug.log.enabled = player.debugLog
         if (!changed) return
         applyRequestedOrientation()
         visibleHolders().forEach { it.applyPlayerSettings() }
         scheduleAutoHide()
         if (prefetchChanged) syncHttpPrefetch(state, player.prefetch)
+        if (warmTurnedOff) {
+            val position = binding.pager.currentItem
+            visibleHolders().firstOrNull { it.bindingAdapterPosition == position }?.idle()
+            playPosition(position)
+        } else if (warmChanged) {
+            syncXWarm(state)
+        }
+    }
+
+    private fun syncXWarm(state: FeedUi) {
+        val position = binding.pager.currentItem
+        val clip = state.clips.getOrNull(position) ?: return
+        val http = clip.mp4Url.startsWith("http")
+        warmCurrentHttp = http
+        val holder = visibleHolders().firstOrNull { it.bindingAdapterPosition == position }
+        val stillPlaying = http && holder?.playingHttpItemKey() == clip.itemKey
+        if (state.player.prefetch && stillPlaying) httpNeighbors.refresh()
     }
 
     private fun syncHttpPrefetch(state: FeedUi, enabled: Boolean) {
         val position = binding.pager.currentItem
         val clip = state.clips.getOrNull(position) ?: return
         val http = clip.mp4Url.startsWith("http")
+        warmCurrentHttp = http
         val holder = visibleHolders().firstOrNull { it.bindingAdapterPosition == position }
         httpNeighbors.onPrefetchToggled(
             enabled = enabled,
@@ -742,6 +913,7 @@ class FeedActivity : AppCompatActivity() {
             neighbors = neighborTargets(state.clips, position, state.qualityTier),
             stillPlaying = http && holder?.playingHttpItemKey() == clip.itemKey,
         )
+        if (!enabled) xPlayback.cancelWarm()
     }
 
     private fun applyOrientationUi() {
@@ -833,12 +1005,16 @@ class FeedActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        PlaybackDebug.note("lifecycle", "state" to "start")
         httpNeighbors.onHostStart()
     }
 
     override fun onResume() {
         super.onResume()
-        if (!userPaused) GSYVideoManager.onResume()
+        if (!userPaused) {
+            GSYVideoManager.onResume()
+            xPlayback.restoreVisible(play = true, volume = if (model.ui.value.muted) 0f else 1f)
+        }
         val position = binding.pager.currentItem
         val clip = model.ui.value.clips.getOrNull(position)
         if (clip != null && visibleHolders().any { it.bindingAdapterPosition == position && it.playingHttpItemKey() == clip.itemKey }) {
@@ -850,10 +1026,13 @@ class FeedActivity : AppCompatActivity() {
     override fun onPause() {
         rememberCurrentPosition()
         super.onPause()
+        xPlayback.quiesce()
         GSYVideoManager.onPause()
     }
 
     override fun onStop() {
+        PlaybackDebug.note("lifecycle", "state" to "stop")
+        PlaybackDebug.log.flush()
         httpNeighbors.onHostStop()
         super.onStop()
     }
@@ -866,9 +1045,40 @@ class FeedActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         chromeHandler.removeCallbacks(hideChrome)
+        PlaybackDebug.note("lifecycle", "state" to "destroy")
         httpNeighbors.onExit()
+        PlaybackDebug.note("slot-release", "reason" to "destroy")
+        PlaybackDebug.log.flush()
+        xPlayback.release()
         GSYVideoManager.releaseAllVideos()
         super.onDestroy()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun exportDebugLog() {
+        val info = packageManager.getPackageInfo(packageName, 0)
+        val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+        val exportInfo = DebugExportInfo(
+            versionName = info.versionName ?: "unknown",
+            versionCode = code,
+            manufacturer = Build.MANUFACTURER,
+            model = Build.MODEL,
+            androidRelease = Build.VERSION.RELEASE,
+        )
+        Thread({
+            try {
+                val text = PlaybackDebug.log.export(exportInfo)
+                runOnUiThread {
+                    if (isFinishing) return@runOnUiThread
+                    pendingDebugLog = text
+                    saveDebugLog.launch(DocumentSave.DEBUG_LOG_NAME)
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    if (!isFinishing) Toast.makeText(this, "暂时导不出调试日志", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }, "holyvideo-debug-export").apply { isDaemon = true }.start()
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

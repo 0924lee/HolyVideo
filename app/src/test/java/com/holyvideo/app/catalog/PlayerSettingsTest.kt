@@ -24,6 +24,8 @@ class PlayerSettingsTest {
         assertEquals(4_000L, settings.landscapeHideMs)
         assertEquals(256, settings.cacheLimitMb)
         assertTrue(settings.releaseOnAudioFocusLoss)
+        assertTrue(settings.xWarm)
+        assertFalse(settings.debugLog)
     }
 
     @Test

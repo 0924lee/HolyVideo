@@ -31,6 +31,23 @@ class NeighborPrefetchTest {
     }
 
     @Test
+    fun refreshBeforeTheFirstPlayDoesNotStart() {
+        val harness = Harness()
+        harness.prefetch.prepare("a", true, "http://a", targets("http://b"), true)
+        harness.prefetch.refresh()
+        assertTrue(harness.started.isEmpty())
+    }
+
+    @Test
+    fun refreshRestartsNeighborsThatAlreadyStarted() {
+        val harness = Harness()
+        harness.prefetch.prepare("a", true, "http://a", targets("http://b"), true)
+        harness.prefetch.onEffectivePlaying("a")
+        harness.prefetch.refresh()
+        assertEquals(listOf(listOf("http://b"), listOf("http://b")), harness.urls)
+    }
+
+    @Test
     fun repeatedPlayingAfterRebufferDoesNotStartAgain() {
         val harness = Harness()
         harness.prefetch.prepare("a", true, "http://a", targets("http://b"), true)

@@ -1,10 +1,13 @@
 package com.holyvideo.app.ui
 
+import android.graphics.SurfaceTexture
 import android.os.SystemClock
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
+import android.view.Surface
+import android.view.TextureView
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -27,6 +30,12 @@ import com.holyvideo.app.data.playbackUrl
 import com.holyvideo.app.data.playbackVariants
 import com.holyvideo.app.databinding.ItemFeedBinding
 import com.holyvideo.app.player.MediaHeaders
+import com.holyvideo.app.player.PlaybackDebug
+import com.holyvideo.app.player.XBoundPlayback
+import com.holyvideo.app.player.XBufferIndicator
+import com.holyvideo.app.player.XFeedEngine
+import com.holyvideo.app.player.XFramePlacement
+import com.holyvideo.app.player.XPlaybackListener
 import com.holyvideo.app.telegram.TelegramPlayback
 import com.holyvideo.app.telegram.TelegramQualities
 import com.holyvideo.app.telegram.TelegramTapTrace
@@ -72,6 +81,9 @@ class FeedAdapter(
     var onHttpPlaying: ((String) -> Unit)? = null
     var onHttpFailed: ((String) -> Unit)? = null
     var onHttpStalled: ((String) -> Unit)? = null
+    internal var xFeed: XFeedEngine? = null
+    var onXReleased: ((Int) -> Unit)? = null
+    var onXFallback: ((Int, String) -> Unit)? = null
     var previewOf: ((String) -> String?)? = null
     var requestPreview: ((String, (String) -> Unit) -> Unit)? = null
     var telegramQualities: ((String) -> List<TelegramQualityOption>)? = null
@@ -119,6 +131,18 @@ class FeedAdapter(
         private var reportedH = 0
         private var reportedRot = 0
         private var boosting = false
+        private var xBound: XBoundPlayback? = null
+        private var sawXPlay = false
+        private var sawXFrame = false
+        private val xPoll: Runnable = object : Runnable {
+            override fun run() {
+                val bound = xBound ?: return
+                applyXBuffer()
+                val duration = bound.duration().takeIf { it > 0L } ?: activeDuration()
+                syncProgress(bound.position(), duration)
+                binding.root.postDelayed(this, 200)
+            }
+        }
         private val gesture = GestureDetector(
             binding.root.context,
             object : GestureDetector.SimpleOnGestureListener() {
@@ -130,15 +154,16 @@ class FeedAdapter(
 
                 override fun onLongPress(event: MotionEvent) {
                     if (!longPressBoost || scrubArmed || boosting) return
+                    val bound = xLive()
                     val state = binding.player.currentState
-                    if (state != GSYVideoView.CURRENT_STATE_PLAYING &&
-                        state != GSYVideoView.CURRENT_STATE_PLAYING_BUFFERING_START
-                    ) {
-                        return
-                    }
+                    val gsyPlaying = state == GSYVideoView.CURRENT_STATE_PLAYING ||
+                        state == GSYVideoView.CURRENT_STATE_PLAYING_BUFFERING_START
+                    if (bound == null && !gsyPlaying) return
+                    if (bound != null && !bound.isPlaying()) return
                     boosting = true
                     binding.root.parent?.requestDisallowInterceptTouchEvent(true)
-                    binding.player.previewSpeed(PlayerSettings.LONG_PRESS_SPEED)
+                    if (bound != null) bound.setSpeed(PlayerSettings.LONG_PRESS_SPEED)
+                    else binding.player.previewSpeed(PlayerSettings.LONG_PRESS_SPEED)
                     binding.speedBoost.visibility = View.VISIBLE
                 }
             },
@@ -283,6 +308,7 @@ class FeedAdapter(
         }
 
         fun renderMute(mutedNow: Boolean) {
+            xLive()?.setSound(play = !wantsPause, volume = if (mutedNow) 0f else 1f)
             binding.muteIcon.setImageResource(
                 if (mutedNow) com.holyvideo.app.R.drawable.ic_volume_off else com.holyvideo.app.R.drawable.ic_volume_on,
             )
@@ -290,6 +316,7 @@ class FeedAdapter(
         }
 
         fun isActiveItem(itemKey: String): Boolean {
+            if (clip?.itemKey == itemKey && xLive() != null) return true
             return clip?.itemKey == itemKey &&
                 startedUrl != null &&
                 binding.player.currentState in FeedViewModel.playingStates
@@ -300,8 +327,151 @@ class FeedAdapter(
             val url = startedUrl ?: return null
             if (!url.startsWith("http") || TelegramPlayback.isStreamUrl(url)) return null
             if (wantsPause) return null
+            val bound = xLive()
+            if (bound != null) return if (bound.isPlaying()) item.itemKey else null
             if (binding.player.currentState != GSYVideoView.CURRENT_STATE_PLAYING) return null
             return item.itemKey
+        }
+
+        fun adoptPromoted(
+            slot: Int,
+            generation: Int,
+            url: String,
+            mutedNow: Boolean,
+            seekMs: Long,
+            stayPaused: Boolean,
+        ): Boolean {
+            val engine = xFeed ?: return false
+            val item = clip ?: return false
+            val bound = engine.bind(slot, generation)
+            if (!bound.matches(url)) return false
+            session++
+            val token = session
+            startedUrl = url
+            wantsPause = stayPaused
+            sawXPlay = false
+            sawXFrame = false
+            xBound = bound
+            if (seekMs > 0L) lastPositionMs = seekMs
+            binding.xSurface.visibility = View.VISIBLE
+            binding.buffering.visibility = View.VISIBLE
+            binding.seek.isEnabled = true
+            binding.pauseIcon.visibility = if (stayPaused) View.VISIBLE else View.GONE
+            bound.setLoop(loopPlayback)
+            bound.setSpeed(playbackSpeed)
+            if (seekMs > 0L) bound.seekTo(seekMs)
+            bound.setSound(play = !stayPaused, volume = if (mutedNow || stayPaused) 0f else 1f)
+            val listener = object : XPlaybackListener {
+                override fun onPlayingState() {
+                    if (token != session || xBound !== bound) return
+                    binding.cover.visibility = View.GONE
+                    hideStatus()
+                    if (wantsPause) {
+                        bound.pause()
+                        binding.pauseIcon.visibility = View.VISIBLE
+                        applyXBuffer()
+                        return
+                    }
+                    binding.pauseIcon.visibility = View.GONE
+                    if (!sawXPlay) {
+                        sawXPlay = true
+                        onUserPaused(false)
+                        onHttpPlaying?.invoke(item.itemKey)
+                    }
+                    applyXBuffer()
+                }
+
+                override fun onReadyPaused() {
+                    if (token != session || xBound !== bound) return
+                    binding.cover.visibility = View.GONE
+                    binding.pauseIcon.visibility = View.VISIBLE
+                    hideStatus()
+                    applyXBuffer()
+                }
+
+                override fun onBuffering() {
+                    if (token != session || xBound !== bound) return
+                    applyXBuffer()
+                    if (sawXPlay && binding.buffering.visibility == View.VISIBLE) {
+                        onHttpStalled?.invoke(item.itemKey)
+                    }
+                }
+
+                override fun onRenderedFrame() {
+                    if (token != session || xBound !== bound) return
+                    sawXFrame = true
+                    PlaybackDebug.note("rendered-frame", "clip" to item.itemKey)
+                    binding.cover.visibility = View.GONE
+                    applyXBuffer()
+                }
+
+                override fun onVideoSize(width: Int, height: Int, rotation: Int) {
+                    if (token != session || xBound !== bound) return
+                    if (width == reportedW && height == reportedH && rotation == reportedRot) return
+                    reportedW = width
+                    reportedH = height
+                    reportedRot = rotation
+                    applyXFit()
+                }
+
+                override fun onError() {
+                    if (token != session || xBound !== bound) return
+                    onHttpFailed?.invoke(item.itemKey)
+                    abandonX("error")
+                    binding.buffering.visibility = View.GONE
+                    binding.cover.visibility = View.VISIBLE
+                    showStatus(
+                        title = "没能播出来",
+                        body = "直链可能过期、被拒绝，或暂时连不上。可以重试，也可以打开原帖。",
+                        retry = true,
+                        rematch = false,
+                    )
+                }
+
+                override fun onEnded() {
+                    if (token != session || xBound !== bound) return
+                    binding.buffering.visibility = View.GONE
+                    binding.cover.visibility = View.VISIBLE
+                    binding.pauseIcon.visibility = View.VISIBLE
+                    wantsPause = true
+                    onUserPaused(true)
+                }
+
+                override fun onFocusLoss() {
+                    if (token != session || xBound !== bound) return
+                    wantsPause = true
+                    binding.pauseIcon.visibility = View.VISIBLE
+                    onUserPaused(true)
+                    if (releaseOnAudioFocusLoss) abandonX("audio-focus")
+                    else bound.pause()
+                }
+            }
+            binding.xSurface.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+                    if (token != session || xBound !== bound) return
+                    bound.attach(Surface(texture), listener)
+                    applyXFit()
+                }
+
+                override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {
+                    if (token != session) return
+                    applyXFit()
+                }
+
+                override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+                    if (xBound === bound) bound.detach()
+                    return true
+                }
+
+                override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+            }
+            val texture = binding.xSurface.surfaceTexture
+            if (binding.xSurface.isAvailable && texture != null) {
+                bound.attach(Surface(texture), listener)
+            }
+            binding.root.removeCallbacks(xPoll)
+            binding.root.post(xPoll)
+            return true
         }
 
         fun play(mutedNow: Boolean, seekMs: Long = -1L, stayPaused: Boolean = false) {
@@ -322,6 +492,10 @@ class FeedAdapter(
             }
             val url = item.playbackUrl(qualityTier)
             val anchored = seekMs >= 0L
+            if (!anchored && !stayPaused && xLive()?.matches(url) == true) {
+                updatePresentation()
+                return
+            }
             val busy = startedUrl == url && binding.player.currentState !in setOf(
                 GSYVideoView.CURRENT_STATE_NORMAL,
                 GSYVideoView.CURRENT_STATE_ERROR,
@@ -336,6 +510,17 @@ class FeedAdapter(
 
         fun playFromUser() {
             wantsPause = false
+            val bound = xLive()
+            if (bound != null) {
+                if (bound.isEnded()) {
+                    replay(0)
+                    return
+                }
+                bound.setSound(play = true, volume = if (muted) 0f else 1f)
+                binding.pauseIcon.visibility = View.GONE
+                onUserPaused(false)
+                return
+            }
             when (binding.player.currentState) {
                 GSYVideoView.CURRENT_STATE_PAUSE -> {
                     binding.player.onVideoResume(false)
@@ -370,6 +555,16 @@ class FeedAdapter(
                 return true
             }
             if (!item.mp4Url.startsWith("http")) return false
+            val bound = xLive()
+            if (bound != null) {
+                val position = bound.position().coerceAtLeast(lastPositionMs)
+                val paused = wantsPause || bound.isPaused()
+                val plan = PlaybackPlan.switchQuality(item.playbackVariants(), qualityTier, position, paused) ?: return false
+                if (plan.url == startedUrl) return false
+                abandonX("quality")
+                replay(attempt, seekMs = plan.seekMs, stayPaused = plan.stayPaused, forcedUrl = plan.url)
+                return true
+            }
             val paused = wantsPause || binding.player.currentState == GSYVideoView.CURRENT_STATE_PAUSE
             val position = binding.player.currentPositionWhenPlaying.toLong().coerceAtLeast(0L)
             val plan = PlaybackPlan.switchQuality(item.playbackVariants(), qualityTier, position, paused) ?: return false
@@ -387,7 +582,8 @@ class FeedAdapter(
             }
             binding.orientationLabel.text = if (screenLandscape) "竖屏" else "横屏"
             layoutChrome()
-            if (startedUrl != null) binding.player.applyFit(fit)
+            if (xLive() != null) applyXFit()
+            else if (startedUrl != null) binding.player.applyFit(fit)
         }
 
         fun layoutChrome() {
@@ -496,6 +692,10 @@ class FeedAdapter(
         fun boundClip(): ClipEntity? = clip
 
         fun applyPlayerSettings() {
+            xLive()?.let { bound ->
+                bound.setSpeed(if (boosting) PlayerSettings.LONG_PRESS_SPEED else playbackSpeed)
+                bound.setLoop(loopPlayback)
+            }
             binding.player.applyPlayback(
                 speed = playbackSpeed,
                 loop = loopPlayback,
@@ -511,7 +711,8 @@ class FeedAdapter(
             if (!boosting) return
             boosting = false
             binding.root.parent?.requestDisallowInterceptTouchEvent(false)
-            binding.player.previewSpeed(playbackSpeed)
+            val bound = xLive()
+            if (bound != null) bound.setSpeed(playbackSpeed) else binding.player.previewSpeed(playbackSpeed)
             binding.speedBoost.visibility = View.GONE
         }
 
@@ -521,6 +722,7 @@ class FeedAdapter(
                 tracking = false
                 onScrubbing(false)
             }
+            abandonX(null)
             session++
             startedUrl = null
             wantsPause = false
@@ -552,6 +754,7 @@ class FeedAdapter(
                 return
             }
             attempt = nextAttempt
+            if (xBound != null) abandonX("replay")
             val token = ++session
             startedUrl = url
             wantsPause = stayPaused
@@ -712,6 +915,23 @@ class FeedAdapter(
         }
 
         private fun toggle() {
+            val bound = xLive()
+            if (bound != null) {
+                if (bound.isPlaying() && !wantsPause) {
+                    wantsPause = true
+                    bound.pause()
+                    binding.pauseIcon.visibility = View.VISIBLE
+                    onUserPaused(true)
+                } else if (bound.isEnded()) {
+                    replay(0)
+                } else {
+                    wantsPause = false
+                    bound.setSound(play = true, volume = if (muted) 0f else 1f)
+                    binding.pauseIcon.visibility = View.GONE
+                    onUserPaused(false)
+                }
+                return
+            }
             val player = binding.player
             when (player.currentState) {
                 GSYVideoView.CURRENT_STATE_PLAYING -> {
@@ -737,6 +957,7 @@ class FeedAdapter(
             if (scrubArmed) return
             scrubArmed = true
             resumeAfterScrub = binding.pauseIcon.visibility != View.VISIBLE &&
+                xLive()?.isPaused() != true &&
                 binding.player.currentState != GSYVideoView.CURRENT_STATE_PAUSE
             onScrubbing(true)
             applyChromeVisibility()
@@ -769,6 +990,21 @@ class FeedAdapter(
             pendingSeekAt = SystemClock.elapsedRealtime()
             lastPositionMs = target
             wantsPause = !resume
+            val bound = xLive()
+            if (bound != null) {
+                bound.seekTo(target)
+                if (resume) {
+                    wantsPause = false
+                    bound.setSound(play = true, volume = if (muted) 0f else 1f)
+                    binding.pauseIcon.visibility = View.GONE
+                    onUserPaused(false)
+                } else {
+                    bound.pause()
+                    binding.pauseIcon.visibility = View.VISIBLE
+                    onUserPaused(true)
+                }
+                return
+            }
             val state = binding.player.currentState
             val ready = state == GSYVideoView.CURRENT_STATE_PLAYING ||
                 state == GSYVideoView.CURRENT_STATE_PAUSE ||
@@ -814,7 +1050,58 @@ class FeedAdapter(
             binding.positionText.text = label
         }
 
+        private fun xLive(): XBoundPlayback? = xBound?.takeIf { it.matches(startedUrl) }
+
+        private fun applyXBuffer() {
+            val bound = xLive() ?: return
+            val show = XBufferIndicator.show(
+                playing = bound.isPlaying(),
+                rendered = bound.hasRenderedFrame() || sawXFrame,
+                buffering = bound.isBuffering(),
+                playedOnce = sawXPlay,
+            )
+            binding.buffering.visibility = if (show) View.VISIBLE else View.GONE
+            if (!show && (bound.isPlaying() || bound.hasRenderedFrame() || sawXFrame)) {
+                binding.cover.visibility = View.GONE
+            }
+        }
+
+        private fun abandonX(reason: String?) {
+            val bound = xBound ?: return
+            xBound = null
+            sawXPlay = false
+            binding.root.removeCallbacks(xPoll)
+            binding.xSurface.surfaceTextureListener = null
+            binding.xSurface.visibility = View.GONE
+            bound.detach()
+            if (reason == null) onXReleased?.invoke(bound.slot) else onXFallback?.invoke(bound.slot, reason)
+        }
+
+        private fun applyXFit() {
+            val viewW = binding.root.width
+            val viewH = binding.root.height
+            if (viewW <= 0 || viewH <= 0) {
+                binding.root.post { if (xBound != null) applyXFit() }
+                return
+            }
+            val (videoW, videoH) = PlaybackFrame.displaySize(reportedW, reportedH, reportedRot)
+            val (width, height) = XFramePlacement.size(viewW, viewH, videoW, videoH, currentFit())
+            val params = binding.xSurface.layoutParams as FrameLayout.LayoutParams
+            if (params.width != width || params.height != height) {
+                params.width = width
+                params.height = height
+                params.gravity = Gravity.CENTER
+                binding.xSurface.layoutParams = params
+            }
+        }
+
         private fun activeDuration(): Long {
+            val bound = xLive()
+            if (bound != null) {
+                val fromSlot = bound.duration()
+                if (fromSlot > 0L) return fromSlot
+                return clip?.durationMs?.takeIf { it > 0L } ?: 0L
+            }
             val reported = binding.player.duration.toLong()
             if (reported > 0L) return reported
             return clip?.durationMs?.takeIf { it > 0L } ?: 0L

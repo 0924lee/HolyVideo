@@ -33,6 +33,7 @@ object SettingsSheet {
         onSettings: (PlayerSettings) -> Unit,
         onMuted: (Boolean) -> Unit,
         onClearCache: () -> Unit,
+        onExportDebug: () -> Unit,
         onDismiss: () -> Unit = {},
     ): Dialog {
         val density = activity.resources.displayMetrics.density
@@ -79,8 +80,11 @@ object SettingsSheet {
         column.addView(toggle(activity, dp, "记住每条的进度", "再次滑回这条时从上次继续。默认关闭，所以现在仍是从头播", current.resumePosition) {
             push(current.copy(resumePosition = it))
         })
-        column.addView(toggle(activity, dp, "预取下一条", "缓存相邻一条的开头。X 要等当前这条开始播放后再按所选清晰度的真实码率缓存下一条大约 2.5 秒，最多约 3MB；没有码率时仍约 768KB。当前这条重新缓冲时会先停掉这次预取。Telegram 先把正在播的这条缓冲到大约 8MB，再给下一条大约 1MB，最多大约 8MB，不会整段下载", current.prefetch) {
+        column.addView(toggle(activity, dp, "预取下一条", "缓存相邻一条的开头。X 要等当前这条开始播放。预热打开时，下一条交给下面的静音播放器；预热关掉时按所选清晰度的真实码率写入缓存，大约 2.5 秒，最多约 3MB，没有码率时仍约 768KB。上一条始终按码率写入，上限约 1MB。当前这条重新缓冲时会先停掉这次预取。Telegram 先把正在播的这条缓冲到大约 8MB，再给下一条大约 1MB，最多大约 8MB，不会整段下载", current.prefetch) {
             push(current.copy(prefetch = it))
+        })
+        column.addView(toggle(activity, dp, "X 播放器预热", "默认打开。只给 X 的下一条准备一个播放器，大约 2.5 秒、最多约 3MB，不下载整段。滑到这条时如果还是它，就直接接着播，不再重新准备；只有正在看的这一条能出声。对不上就仍按原来的方式关掉再准备。关掉后不再使用这个播放器。Telegram 不用。预取关掉时这里也不会下载", current.xWarm) {
+            push(current.copy(xWarm = it))
         })
 
         column.addView(section(activity, dp, "声音"))
@@ -135,6 +139,15 @@ object SettingsSheet {
         column.addView(action(activity, dp, "清除播放缓存") {
             onClearCache()
         })
+
+        column.addView(section(activity, dp, "调试"))
+        column.addView(toggle(activity, dp, "调试日志", "默认关闭。打开后按上海时间记到本机文件，关掉应用后再打开还在。不记录登录、密钥、私聊或带参数的地址，也不会自动上传", current.debugLog) {
+            push(current.copy(debugLog = it))
+        })
+        column.addView(action(activity, dp, "导出调试日志") {
+            onExportDebug()
+        })
+        column.addView(note(activity, dp, "导出和导出播放列表一样，保存到你选的位置，成功后会告诉你路径。文件是去掉敏感内容的文本。关掉开关后不再写入新的明细，已经记下的仍可以导出。不会自动上传，也不会弹出系统分享。"))
         column.addView(note(activity, dp, "没有单独的音量条，也没有亮度或左右滑快进，避免和上下滑换片抢手势。解码器开关只对另一种内核有用，这里使用的是 Media3，所以不提供。"))
 
         val scroll = ScrollView(activity).apply {

@@ -55,5 +55,6 @@
             android:screenOrientation="portrait"
             android:theme="@style/Theme.HolyVideo"
             android:windowSoftInputMode="adjustResize" />
+
     </application>
 </manifest>
