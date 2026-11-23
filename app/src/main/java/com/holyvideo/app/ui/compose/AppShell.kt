@@ -17,9 +17,7 @@ import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -84,7 +82,6 @@ fun AppShell(
         val backdrop = playerBackdrop ?: catalogBackdrop
         val sample = backdrop != null && AppearancePolicy.recordsBackdrop(surface)
         val extraBottom = with(density) { extraBottomPx.toDp() }
-        var catalogIndicator by remember { mutableFloatStateOf(1f) }
         val chain = AppearancePolicy.barChain(surface, sdk, sample)
         LaunchedEffect(chain, appearance.floatingBar, appearance.liquidGlass, appearance.blur) {
             ScreenLog.action(
@@ -120,16 +117,10 @@ fun AppShell(
                     onCollectTelegram = onCollectTelegram,
                     onImport = onImport,
                     onExportAll = onExportAll,
-                    onIndicator = { catalogIndicator = it },
                 )
             }
             val reportsHeight = playbackChrome == (place.tab == MainTab.Play)
             if (showBar && (playbackChrome || place.tab != MainTab.Play)) {
-                val indicator = if (playbackChrome) {
-                    ShellNavigation.tabs.indexOf(place.tab).coerceAtLeast(0).toFloat()
-                } else {
-                    catalogIndicator
-                }
                 MainTabBar(
                     selected = place.tab,
                     floating = appearance.floatingBar,
@@ -137,7 +128,6 @@ fun AppShell(
                     backdrop = if (sample) backdrop else null,
                     onSelect = onTab,
                     onHeight = { height -> if (reportsHeight) onBarHeight(height) },
-                    indicator = indicator,
                     playerSample = if (playbackChrome && sample) playerSample else null,
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
@@ -168,7 +158,6 @@ private fun CatalogPager(
     onCollectTelegram: () -> Unit,
     onImport: (Boolean) -> Unit,
     onExportAll: () -> Unit,
-    onIndicator: (Float) -> Unit,
 ) {
     val pager = rememberPagerState(
         initialPage = if (place.tab == MainTab.Settings) 1 else 0,
@@ -195,8 +184,6 @@ private fun CatalogPager(
         val tab = if (pager.settledPage == 0) MainTab.Resources else MainTab.Settings
         if (tab != place.tab) onTab(tab)
     }
-    val indicator = 1f + pager.currentPage + pager.currentPageOffsetFraction
-    SideEffect { onIndicator(indicator) }
     val scroll = place.page == ShellPage.Root && place.tab != MainTab.Play
     HorizontalPager(
         modifier = Modifier

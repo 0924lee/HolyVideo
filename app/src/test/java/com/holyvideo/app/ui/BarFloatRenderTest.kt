@@ -170,7 +170,6 @@ class BarFloatRenderTest {
                         backdrop = null,
                         onSelect = {},
                         onHeight = {},
-                        indicator = 2f,
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
