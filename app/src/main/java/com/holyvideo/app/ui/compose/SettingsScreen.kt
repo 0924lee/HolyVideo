@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.appcompat.app.AppCompatActivity
 import com.holyvideo.app.catalog.PlayerSettings
@@ -29,7 +30,9 @@ fun SettingsScreen(
     onMuted: (Boolean) -> Unit,
     onClearCache: () -> Unit,
     onExportDebug: () -> Unit,
-    onClose: () -> Unit,
+    onClose: (() -> Unit)? = null,
+    onOpenTheme: (() -> Unit)? = null,
+    extraBottom: Dp = 0.dp,
 ) {
     var current by remember { mutableStateOf(settings.normalized()) }
     var soundOff by remember { mutableStateOf(muted) }
@@ -42,10 +45,17 @@ fun SettingsScreen(
     }
     HolyPage(
         title = "设置",
-        actionLabel = "关闭",
+        actionLabel = if (onClose != null) "关闭" else null,
         onAction = onClose,
-        reserveInsets = false,
+        reserveInsets = onClose == null,
+        extraBottom = extraBottom,
     ) {
+        if (onOpenTheme != null) {
+            SectionLabel("外观")
+            GroupCard {
+                ActionRow("主题设置", onClick = onOpenTheme)
+            }
+        }
         SectionLabel("播放")
         GroupCard {
             ChoiceBlock(

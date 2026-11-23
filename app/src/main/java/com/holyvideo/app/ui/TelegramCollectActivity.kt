@@ -7,6 +7,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import com.holyvideo.app.ui.compose.HolyTheme
+import com.holyvideo.app.ui.compose.SyncSystemBars
 import com.holyvideo.app.ui.compose.TelegramCollectScreen
 
 class TelegramCollectActivity : AppCompatActivity() {
@@ -17,6 +18,7 @@ class TelegramCollectActivity : AppCompatActivity() {
         enableEdgeToEdge()
         setContent {
             HolyTheme {
+                SyncSystemBars()
                 TelegramCollectScreen(
                     model = model,
                     onBack = { finish() },
