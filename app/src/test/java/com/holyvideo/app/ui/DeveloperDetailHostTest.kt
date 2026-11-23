@@ -1,6 +1,7 @@
 package com.holyvideo.app.ui
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
@@ -82,9 +83,15 @@ class DeveloperDetailHostTest {
         val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
         repeat(2) {
             val dialog = DeveloperDetailSheet.show(activity, Developers.bundled)
-            shadowOf(Looper.getMainLooper()).idle()
-            assertTrue(dialog.isShowing)
-            val sheet = dialog.window?.findViewById<ViewGroup>(android.R.id.content)?.getChildAt(0)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(dialog.isShowing)
+        val background = dialog.window?.decorView?.background as? android.graphics.drawable.GradientDrawable
+        val sheetColor = background?.color?.defaultColor ?: 0
+        assertTrue(
+            "api 33 sheet ${Integer.toHexString(sheetColor)}",
+            sheetColor != 0 && sheetColor != Color.parseColor("#FF121212"),
+        )
+        val sheet = dialog.window?.findViewById<ViewGroup>(android.R.id.content)?.getChildAt(0)
                 ?: error("detail has no content")
             sheet.measure(
                 View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.AT_MOST),
