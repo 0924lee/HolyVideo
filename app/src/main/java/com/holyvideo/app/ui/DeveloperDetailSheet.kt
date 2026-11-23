@@ -18,16 +18,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-import com.holyvideo.app.R
 import com.holyvideo.app.ui.compose.Developer
 import com.holyvideo.app.ui.compose.DeveloperAvatar
+import com.holyvideo.app.ui.compose.GroupedSurface
 import com.holyvideo.app.ui.compose.HolyTheme
 import com.holyvideo.app.ui.compose.ScreenLog
 import com.holyvideo.app.ui.compose.isPublicProfile
@@ -48,14 +53,21 @@ internal object DeveloperDetailSheet {
         val dp = { value: Int -> (value * density).toInt() }
         val metrics = activity.resources.displayMetrics
         val bottomInset = systemBottomInset(activity)
-        val dialog = Dialog(activity, com.google.android.material.R.style.Theme_Material3_Dark_Dialog)
+        val dialog = Dialog(activity, com.google.android.material.R.style.Theme_Material3_DayNight_Dialog)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val compose = ComposeView(activity).apply {
             setViewTreeLifecycleOwner(activity)
             setViewTreeSavedStateRegistryOwner(activity)
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
             setContent {
+                // Stored appearance, not the play bar's forced dark chrome.
                 HolyTheme {
+                    val sheet = GroupedSurface.card(MiuixTheme.colorScheme)
+                    val view = LocalView.current
+                    val radius = with(LocalDensity.current) { 28.dp.toPx() }
+                    SideEffect {
+                        paintSheetWindow(dialog.window, view, sheet.toArgb(), radius)
+                    }
                     DeveloperDetailContent(
                         developer = developer,
                         maxHeightDp = (metrics.heightPixels / density).toInt().coerceAtLeast(1),
@@ -77,10 +89,6 @@ internal object DeveloperDetailSheet {
         ScreenLog.action("settings", "developer-detail")
         dialog.show()
         dialog.window?.apply {
-            setBackgroundDrawable(GradientDrawable().apply {
-                setColor(activity.getColor(R.color.ink))
-                cornerRadius = dp(28).toFloat()
-            })
             decorView.setPadding(0, 0, 0, 0)
             setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
             val attr = attributes
@@ -113,6 +121,26 @@ internal object DeveloperDetailSheet {
     fun viewIntent(developer: Developer): Intent? {
         if (!isPublicProfile(developer.profileUrl, developer.login)) return null
         return Intent(Intent.ACTION_VIEW, Uri.parse(developer.profileUrl))
+    }
+
+    private fun paintSheetWindow(window: Window?, anchor: android.view.View, color: Int, radius: Float) {
+        if (window == null) return
+        window.setBackgroundDrawable(GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = radius
+        })
+        val light = argbLuminance(color) > 0.6f
+        WindowCompat.getInsetsController(window, anchor).apply {
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
+        }
+    }
+
+    private fun argbLuminance(color: Int): Float {
+        val red = android.graphics.Color.red(color) / 255f
+        val green = android.graphics.Color.green(color) / 255f
+        val blue = android.graphics.Color.blue(color) / 255f
+        return 0.299f * red + 0.587f * green + 0.114f * blue
     }
 
     private fun systemBottomInset(activity: AppCompatActivity): Int {
