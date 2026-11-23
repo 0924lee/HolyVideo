@@ -17,7 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
 import com.holyvideo.app.shell.Appearance
@@ -61,7 +60,6 @@ class ShellPreviewTest {
                     floating = true,
                     surface = BarSurface.VideoScrim,
                     backdrop = null,
-                    pageOrigin = Offset.Zero,
                     onSelect = {},
                     onHeight = {},
                 )

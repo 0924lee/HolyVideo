@@ -15,11 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
 import com.holyvideo.app.shell.Appearance
@@ -67,15 +63,14 @@ class BarFloatRenderTest {
     }
 
     @Test
-    fun glassSamplesTheContentUnderTheCapsule() {
-        val bitmap = draw(floating = true, surface = BarSurface.Blur, record = true, name = "rendered-preview-floating-blur-not-a-phone.png")
+    fun blurRequestOnApi31StaysASolidCapsule() {
+        val bitmap = draw(floating = true, surface = BarSurface.Blur, name = "rendered-preview-api31-blur-fallback-not-a-phone.png")
         val density = 3
         val y = bitmap.height - FloatingBarSpec.bottomGapDp(0) * density - FloatingBarSpec.CAPSULE_DP * density / 2
-        val overBoundary = bitmap.getPixel(bitmap.width / 2, y)
-        val solid = 0xFFFFFFFF.toInt()
+        val capsule = bitmap.getPixel(bitmap.width / 2, y)
         assertTrue(
-            "blurred capsule ${hex(overBoundary)} should pick up the red/blue content",
-            channel(overBoundary, solid) > 12,
+            "api 31 capsule ${hex(capsule)} stays a solid card; this host does not run the glass shader",
+            channel(capsule, 0xFFFFFFFF.toInt()) < 48,
         )
     }
 
@@ -106,43 +101,22 @@ class BarFloatRenderTest {
         floating: Boolean,
         name: String,
         surface: BarSurface = BarSurface.Solid,
-        record: Boolean = false,
     ): Bitmap {
         val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
         val view = ComposeView(activity)
         activity.setContentView(view)
         view.setContent {
             HolyTheme(Appearance(choice = ThemeChoice.Light, floatingBar = floating)) {
-                val layer = rememberGraphicsLayer()
                 Box(Modifier.fillMaxSize().background(Color(0xFFF7F7F7))) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .then(
-                                if (record) {
-                                    Modifier.drawWithContent {
-                                        val scope = this
-                                        layer.record { scope.drawContent() }
-                                        drawLayer(layer)
-                                    }
-                                } else {
-                                    Modifier
-                                },
-                            ),
-                    ) {
-                        Row(
-                            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(160.dp),
-                        ) {
-                            Box(Modifier.weight(1f).fillMaxHeight().background(Color.Red))
-                            Box(Modifier.weight(1f).fillMaxHeight().background(Color.Blue))
-                        }
+                    Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(160.dp)) {
+                        Box(Modifier.weight(1f).fillMaxHeight().background(Color.Red))
+                        Box(Modifier.weight(1f).fillMaxHeight().background(Color.Blue))
                     }
                     MainTabBar(
                         selected = MainTab.Settings,
                         floating = floating,
                         surface = surface,
-                        backdrop = if (record) layer else null,
-                        pageOrigin = Offset.Zero,
+                        backdrop = null,
                         onSelect = {},
                         onHeight = {},
                         indicator = 2f,
