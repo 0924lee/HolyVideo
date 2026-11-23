@@ -64,6 +64,38 @@ data class PlayerSettings(
 
         fun readCacheMb(stored: Int?): Int = coerceCacheMb(stored ?: DEFAULT_CACHE_MB)
 
+        /**
+         * Keep [loaded] except for fields that [edited] changed relative to the
+         * snapshot the screen was showing. A late disk read must not wipe a
+         * toggle the user already moved, and a toggle made on a stale default
+         * snapshot must not wipe the rest of the saved settings.
+         */
+        fun mergeEdit(base: PlayerSettings, edited: PlayerSettings, loaded: PlayerSettings): PlayerSettings {
+            fun <T> pick(from: T, changed: T, stored: T): T = if (changed != from) changed else stored
+            return loaded.copy(
+                speed = pick(base.speed, edited.speed, loaded.speed),
+                loop = pick(base.loop, edited.loop, loaded.loop),
+                longPressSpeed = pick(base.longPressSpeed, edited.longPressSpeed, loaded.longPressSpeed),
+                autoplay = pick(base.autoplay, edited.autoplay, loaded.autoplay),
+                resumePosition = pick(base.resumePosition, edited.resumePosition, loaded.resumePosition),
+                prefetch = pick(base.prefetch, edited.prefetch, loaded.prefetch),
+                releaseOnAudioFocusLoss = pick(
+                    base.releaseOnAudioFocusLoss,
+                    edited.releaseOnAudioFocusLoss,
+                    loaded.releaseOnAudioFocusLoss,
+                ),
+                scale = pick(base.scale, edited.scale, loaded.scale),
+                landscapeHideMs = pick(base.landscapeHideMs, edited.landscapeHideMs, loaded.landscapeHideMs),
+                followSensor = pick(base.followSensor, edited.followSensor, loaded.followSensor),
+                keepScreenOn = pick(base.keepScreenOn, edited.keepScreenOn, loaded.keepScreenOn),
+                rememberQuality = pick(base.rememberQuality, edited.rememberQuality, loaded.rememberQuality),
+                cacheLimitMb = pick(base.cacheLimitMb, edited.cacheLimitMb, loaded.cacheLimitMb),
+                confirmMobileData = pick(base.confirmMobileData, edited.confirmMobileData, loaded.confirmMobileData),
+                xWarm = pick(base.xWarm, edited.xWarm, loaded.xWarm),
+                debugLog = pick(base.debugLog, edited.debugLog, loaded.debugLog),
+            ).normalized()
+        }
+
         fun cacheStepIndex(mb: Int): Int = (coerceCacheMb(mb) - CACHE_MIN_MB) / CACHE_STEP_MB
 
         fun cacheMbForStep(index: Int): Int {

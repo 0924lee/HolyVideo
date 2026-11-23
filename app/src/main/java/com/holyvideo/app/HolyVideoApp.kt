@@ -13,7 +13,6 @@ import com.holyvideo.app.player.PlaybackDebug
 import com.holyvideo.app.player.TwimgHttpFactory
 import java.io.File
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
 import tv.danmaku.ijk.media.exo2.Exo2PlayerManager
 import tv.danmaku.ijk.media.exo2.ExoPlayerCacheManager
 import tv.danmaku.ijk.media.exo2.ExoSourceManager
@@ -50,9 +49,7 @@ class HolyVideoApp : Application() {
 
     private fun savedCacheBytes(): Long {
         val mb = try {
-            runBlocking {
-                withTimeoutOrNull(1_500) { settings.cacheLimitMb() } ?: PlayerSettings.DEFAULT_CACHE_MB
-            }
+            runBlocking { settings.cacheLimitMb() }
         } catch (_: Exception) {
             PlayerSettings.DEFAULT_CACHE_MB
         }

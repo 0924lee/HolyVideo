@@ -43,13 +43,30 @@ fun SettingsScreen(
     onOpenTheme: (() -> Unit)? = null,
     extraBottom: Dp = 0.dp,
 ) {
+    var baseline by remember { mutableStateOf(settings.normalized()) }
     var current by remember { mutableStateOf(settings.normalized()) }
+    var muteBase by remember { mutableStateOf(muted) }
     var soundOff by remember { mutableStateOf(muted) }
     val activity = LocalContext.current as? AppCompatActivity
     LaunchedEffect(Unit) { ScreenLog.open("settings") }
-    fun push(next: PlayerSettings, step: String) {
+    LaunchedEffect(settings) {
+        val incoming = settings.normalized()
+        val merged = if (current == baseline) {
+            incoming
+        } else {
+            PlayerSettings.mergeEdit(baseline, current, incoming)
+        }
+        baseline = incoming
+        current = merged
+        if (merged != incoming) onSettings(merged)
+    }
+    LaunchedEffect(muted) {
+        if (soundOff == muteBase) soundOff = muted
+        muteBase = muted
+    }
+    fun push(next: PlayerSettings, step: String?) {
         current = next.normalized()
-        ScreenLog.action("settings", step)
+        if (step != null) ScreenLog.action("settings", step)
         onSettings(current)
     }
     HolyPage(
@@ -165,10 +182,7 @@ fun SettingsScreen(
         GroupCard {
             CacheLimit(
                 mb = current.cacheLimitMb,
-                onChange = { mb ->
-                    current = current.copy(cacheLimitMb = mb).normalized()
-                    onSettings(current)
-                },
+                onChange = { mb -> push(current.copy(cacheLimitMb = mb), null) },
                 onFinished = { ScreenLog.action("settings", "cache-limit") },
             )
             Hairline()

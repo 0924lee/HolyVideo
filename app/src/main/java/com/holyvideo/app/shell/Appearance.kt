@@ -34,6 +34,21 @@ data class Appearance(
             floatingBar = floating ?: true,
             liquidGlass = glass ?: false,
         )
+
+        /**
+         * Same rule as [com.holyvideo.app.catalog.PlayerSettings.mergeEdit].
+         * API fallbacks live in [AppearancePolicy] and are not stored here.
+         */
+        fun mergeEdit(base: Appearance, edited: Appearance, loaded: Appearance): Appearance {
+            fun <T> pick(from: T, changed: T, stored: T): T = if (changed != from) changed else stored
+            return loaded.copy(
+                choice = pick(base.choice, edited.choice, loaded.choice),
+                monet = pick(base.monet, edited.monet, loaded.monet),
+                blur = pick(base.blur, edited.blur, loaded.blur),
+                floatingBar = pick(base.floatingBar, edited.floatingBar, loaded.floatingBar),
+                liquidGlass = pick(base.liquidGlass, edited.liquidGlass, loaded.liquidGlass),
+            ).normalized()
+        }
     }
 }
 

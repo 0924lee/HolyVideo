@@ -43,6 +43,8 @@ import com.holyvideo.app.R
 import com.holyvideo.app.catalog.DocumentSave
 import com.holyvideo.app.catalog.PlayerChrome
 import com.holyvideo.app.catalog.PlayerSettings
+import com.holyvideo.app.data.LatestWrite
+import com.holyvideo.app.data.SettingLatch
 import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.shell.MainTab
 import com.holyvideo.app.shell.ShellMotion
@@ -94,6 +96,14 @@ class FeedActivity : AppCompatActivity() {
             shellPlace.value = value
         }
     private val appearanceState = mutableStateOf(Appearance())
+    private val appearanceLatch = SettingLatch(Appearance::mergeEdit)
+    private val appearanceSink = LatestWrite<Appearance> { value ->
+        try {
+            (application as HolyVideoApp).settings.writeAppearance(value)
+        } catch (_: Exception) {
+            PlaybackDebug.note("settings-write", "kind" to "theme", "result" to "fail")
+        }
+    }
     private val shellExtraBottom = mutableIntStateOf(0)
     private var tabPaused = false
     private var keyboardOpen = false
@@ -375,16 +385,21 @@ class FeedActivity : AppCompatActivity() {
                     libraryModel.playCatalog.collect { onPlayCatalog() }
                 }
                 launch {
-                    (application as HolyVideoApp).settings.appearance.collect { value ->
-                        appearanceState.value = value
+                    (application as HolyVideoApp).settings.appearance.collect { incoming ->
+                        val (shown, persist) = appearanceLatch.offer(incoming)
+                        appearanceState.value = shown
+                        if (persist) {
+                            PlaybackDebug.note("settings-load", "kind" to "theme", "result" to "merge")
+                            appearanceSink.submit(shown)
+                        }
                         warmCatalogShell()
                         PlaybackDebug.note(
                             "theme",
-                            "mode" to value.choice.stored,
-                            "monet" to value.monet.toString(),
-                            "blur" to value.blur.toString(),
-                            "float" to value.floatingBar.toString(),
-                            "glass" to value.liquidGlass.toString(),
+                            "mode" to shown.choice.stored,
+                            "monet" to shown.monet.toString(),
+                            "blur" to shown.blur.toString(),
+                            "float" to shown.floatingBar.toString(),
+                            "glass" to shown.liquidGlass.toString(),
                         )
                     }
                 }
@@ -821,7 +836,11 @@ class FeedActivity : AppCompatActivity() {
             onOpenTheme = { showPlace(ShellNavigation.openTheme(), resumePlayback = false) },
             onBackTheme = { showPlace(ShellPlace(MainTab.Settings), resumePlayback = false) },
             onAppearance = { value ->
-                lifecycleScope.launch { (application as HolyVideoApp).settings.writeAppearance(value) }
+                val shown = appearanceState.value
+                val next = appearanceLatch.edit(shown, value.normalized())
+                appearanceState.value = next
+                warmCatalogShell()
+                lifecycleScope.launch { appearanceSink.submit(next) }
             },
             onSettings = { next -> model.updatePlayer { next } },
             onMuted = { muted ->

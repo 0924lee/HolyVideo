@@ -9,8 +9,11 @@ import com.holyvideo.app.HolyVideoApp
 import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.data.ClipEntity
+import com.holyvideo.app.data.LatestWrite
 import com.holyvideo.app.data.PlaybackSelection
+import com.holyvideo.app.data.SettingLatch
 import com.holyvideo.app.data.SettingsStore
+import com.holyvideo.app.player.PlaybackDebug
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -21,7 +24,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
 data class FeedUi(
     val loading: Boolean = true,
@@ -50,6 +52,17 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
     val toasts: SharedFlow<String> = _toasts.asSharedFlow()
     private var lastKey = ""
     private var resumeMap: Map<String, Long> = emptyMap()
+    private var resumeLoaded = false
+    private val playerLatch = SettingLatch(PlayerSettings::mergeEdit)
+    private val muteLatch = SettingLatch<Boolean> { base, edited, loaded -> if (edited != base) edited else loaded }
+    private val qualityLatch = SettingLatch<String> { base, edited, loaded -> if (edited != base) edited else loaded }
+    private val playerSink = LatestWrite<PlayerSettings> { value ->
+        try {
+            settings.writePlayer(value)
+        } catch (_: Exception) {
+            PlaybackDebug.note("settings-write", "kind" to "player", "result" to "fail")
+        }
+    }
 
     init {
         viewModelScope.launch {
@@ -62,52 +75,94 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
             settings.selection
                 .map { it.muted }
                 .distinctUntilChanged()
-                .collect { muted -> _ui.update { it.copy(muted = muted) } }
+                .collect { incoming ->
+                    val (shown, persist) = muteLatch.offer(incoming)
+                    _ui.update { it.copy(muted = shown) }
+                    if (persist) {
+                        try {
+                            settings.setMuted(shown)
+                        } catch (_: Exception) {
+                            PlaybackDebug.note("settings-write", "kind" to "mute", "result" to "fail")
+                        }
+                    }
+                }
         }
         viewModelScope.launch {
             val player = try {
-                withTimeoutOrNull(2_000) { settings.readPlayer() } ?: PlayerSettings()
+                settings.readPlayer()
             } catch (_: Exception) {
-                PlayerSettings()
+                PlaybackDebug.note("settings-load", "kind" to "player", "result" to "fail")
+                null
             }
-            resumeMap = try {
-                withTimeoutOrNull(2_000) { settings.readResumeMap() } ?: emptyMap()
+            if (player != null) {
+                val (shown, persist) = playerLatch.offer(player)
+                _ui.update { it.copy(player = shown, playerReady = true) }
+                if (persist) {
+                    PlaybackDebug.note("settings-load", "kind" to "player", "result" to "merge")
+                    playerSink.submit(shown)
+                }
+            } else {
+                _ui.update { it.copy(playerReady = true) }
+            }
+            try {
+                resumeMap = settings.readResumeMap()
+                resumeLoaded = true
             } catch (_: Exception) {
-                emptyMap()
+                PlaybackDebug.note("settings-load", "kind" to "resume", "result" to "fail")
             }
-            _ui.update { it.copy(player = player, playerReady = true) }
             settings.qualityTier.collect { raw ->
                 if (!_ui.value.player.rememberQuality) return@collect
-                val tier = QualityTier.decode(raw)
+                val (shown, persist) = qualityLatch.offer(raw)
+                val tier = QualityTier.decode(shown)
                 _ui.update { current ->
                     if (current.qualityTier == tier) current else current.copy(qualityTier = tier)
+                }
+                if (persist) {
+                    try {
+                        settings.setQualityTier(shown)
+                    } catch (_: Exception) {
+                        PlaybackDebug.note("settings-write", "kind" to "quality", "result" to "fail")
+                    }
                 }
             }
         }
     }
 
     fun setQualityTier(tier: QualityTier) {
+        val shown = _ui.value.qualityTier.encode()
+        val next = qualityLatch.edit(shown, tier.encode())
+        val decoded = QualityTier.decode(next)
         _ui.update { current ->
-            if (current.qualityTier == tier) current else current.copy(qualityTier = tier)
+            if (current.qualityTier == decoded) current else current.copy(qualityTier = decoded)
         }
         viewModelScope.launch {
-            if (_ui.value.player.rememberQuality) settings.setQualityTier(tier.encode())
+            if (!_ui.value.player.rememberQuality) return@launch
+            try {
+                settings.setQualityTier(next)
+            } catch (_: Exception) {
+                PlaybackDebug.note("settings-write", "kind" to "quality", "result" to "fail")
+            }
         }
     }
 
     fun updatePlayer(transform: (PlayerSettings) -> PlayerSettings) {
-        val next = transform(_ui.value.player).normalized()
-        _ui.update { it.copy(player = next) }
-        viewModelScope.launch {
-            settings.writePlayer(next)
-            if (next.rememberQuality) settings.setQualityTier(_ui.value.qualityTier.encode())
-        }
+        val shown = _ui.value.player
+        val next = playerLatch.edit(shown, transform(shown).normalized())
+        _ui.update { it.copy(player = next, playerReady = true) }
+        viewModelScope.launch { playerSink.submit(next) }
     }
 
     fun setMuted(muted: Boolean) {
         if (_ui.value.muted == muted) return
-        _ui.update { it.copy(muted = muted) }
-        viewModelScope.launch { settings.setMuted(muted) }
+        val next = muteLatch.edit(_ui.value.muted, muted)
+        _ui.update { it.copy(muted = next) }
+        viewModelScope.launch {
+            try {
+                settings.setMuted(next)
+            } catch (_: Exception) {
+                PlaybackDebug.note("settings-write", "kind" to "mute", "result" to "fail")
+            }
+        }
     }
 
     fun resumeMs(clip: ClipEntity): Long {
@@ -116,7 +171,7 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun notePosition(catalogId: String, itemKey: String, positionMs: Long) {
-        if (!_ui.value.player.resumePosition) return
+        if (!resumeLoaded || !_ui.value.player.resumePosition) return
         val key = PlayerSettings.memoryKey(catalogId, itemKey)
         val next = PlayerSettings.rememberPosition(resumeMap, key, positionMs)
         if (next == resumeMap) return
