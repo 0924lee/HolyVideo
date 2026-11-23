@@ -10,10 +10,12 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.animation.PathInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -728,13 +730,15 @@ class FeedActivity : AppCompatActivity() {
     }
 
     private fun showPlace(next: ShellPlace, resumePlayback: Boolean) {
-        val leavingPlay = place.tab == MainTab.Play && next.tab != MainTab.Play
+        val previous = place.tab
+        val leavingPlay = previous == MainTab.Play && next.tab != MainTab.Play
         place = next
         shellBack.isEnabled = ShellNavigation.back(place) != null
         if (leavingPlay) pauseForTab()
         if (resumePlayback) resumeFromTab()
-        applyPlaybackInset()
-        PlaybackDebug.note("tab", "tab" to next.tab.name, "page" to next.page.name)
+        val slide = previous != next.tab && (previous == MainTab.Play || next.tab == MainTab.Play)
+        applyPlaybackInset(slideOverlay = slide)
+        PlaybackDebug.note("tab", "tab" to next.tab.name, "page" to next.page.name, "slide" to slide.toString())
     }
 
     private fun onPlayCatalog() {
@@ -844,15 +848,40 @@ class FeedActivity : AppCompatActivity() {
         )
     }
 
-    private fun syncShellVisibility() {
+    private fun syncShellVisibility(slideOverlay: Boolean = false) {
         val pages = place.tab != MainTab.Play
-        binding.pageShell.visibility = if (pages) View.VISIBLE else View.GONE
         val bar = ShellNavigation.showBar(place, landscape, chromeVisible, keyboardOpen)
-        binding.playBar.visibility = if (!pages && bar) View.VISIBLE else View.GONE
+        val shell = binding.pageShell
+        shell.animate().cancel()
+        val scale = runCatching {
+            Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE)
+        }.getOrDefault(1f)
+        if (!slideOverlay || scale <= 0f) {
+            shell.translationX = 0f
+            shell.visibility = if (pages) View.VISIBLE else View.GONE
+            binding.playBar.visibility = if (!pages && bar) View.VISIBLE else View.GONE
+            return
+        }
+        val travel = ((if (shell.width > 0) shell.width else binding.root.width).toFloat() * 0.22f).coerceAtLeast(1f)
+        val ease = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+        if (pages) {
+            binding.playBar.visibility = View.GONE
+            shell.visibility = View.VISIBLE
+            shell.translationX = travel
+            shell.animate().translationX(0f).setDuration((320 * scale).toLong()).setInterpolator(ease).start()
+        } else {
+            binding.playBar.visibility = if (bar) View.VISIBLE else View.GONE
+            shell.animate().translationX(travel).setDuration((260 * scale).toLong()).setInterpolator(ease).withEndAction {
+                if (place.tab == MainTab.Play) {
+                    shell.visibility = View.GONE
+                    shell.translationX = 0f
+                }
+            }.start()
+        }
     }
 
-    private fun applyPlaybackInset() {
-        syncShellVisibility()
+    private fun applyPlaybackInset(slideOverlay: Boolean = false) {
+        syncShellVisibility(slideOverlay)
         val visible = ShellNavigation.showBar(place, landscape, chromeVisible, keyboardOpen)
         val cover = ShellNavigation.barCoversPlayback(place, visible)
         adapter.bottomInset = ShellNavigation.playbackBottomInset(systemBottom, barHeightPx, cover)

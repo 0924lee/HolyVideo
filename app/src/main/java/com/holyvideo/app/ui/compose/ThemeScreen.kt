@@ -162,6 +162,7 @@ internal fun ThemePreview(floating: Boolean, frosted: Boolean) {
         Row(
             Modifier
                 .padding(top = 10.dp)
+                .padding(horizontal = if (floating) 18.dp else 0.dp)
                 .fillMaxWidth()
                 .height(28.dp)
                 .clip(shape)

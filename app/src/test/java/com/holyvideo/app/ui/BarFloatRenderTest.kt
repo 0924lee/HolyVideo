@@ -1,0 +1,189 @@
+package com.holyvideo.app.ui
+
+import android.graphics.Bitmap
+import android.os.Looper
+import android.view.View.MeasureSpec
+import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.unit.dp
+import com.holyvideo.app.shell.Appearance
+import com.holyvideo.app.shell.FloatingBarSpec
+import com.holyvideo.app.shell.MainTab
+import com.holyvideo.app.shell.ThemeChoice
+import com.holyvideo.app.ui.compose.HolyTheme
+import com.holyvideo.app.ui.compose.MainTabBar
+import com.holyvideo.app.shell.BarSurface
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
+import kotlin.math.abs
+
+/**
+ * API 31 native draw of the real floating bar. Not a phone screenshot.
+ * The host may not run the glass shader; the assertions below are the pixels it did draw.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [31], application = android.app.Application::class, qualifiers = "port-xxhdpi")
+class BarFloatRenderTest {
+    @Test
+    fun floatingCapsuleLeavesThePageShowingAroundIt() {
+        val bitmap = draw(floating = true, name = "rendered-preview-floating-bar-light-not-a-phone.png")
+        val density = 3
+        val gap = FloatingBarSpec.bottomGapDp(0) * density
+        val capsule = FloatingBarSpec.CAPSULE_DP * density
+        val side = FloatingBarSpec.SIDE_DP * density
+        val y = bitmap.height - gap - capsule / 2
+        val margin = bitmap.getPixel(8, y)
+        val body = bitmap.getPixel(bitmap.width / 2, y)
+        val selected = bitmap.getPixel(bitmap.width - side - 24, y)
+        val under = bitmap.getPixel(bitmap.width / 2, bitmap.height - 4)
+        assertTrue("side margin ${hex(margin)} stays content, not the capsule", channel(margin, 0xFFFFFFFF.toInt()) > 40)
+        assertTrue("capsule ${hex(body)} is the light card", channel(body, 0xFFFFFFFF.toInt()) < 40)
+        assertTrue("selected ${hex(selected)} is not a solid blue pill", channel(selected, 0xFF3482FF.toInt()) > 80)
+        assertTrue("content ${hex(under)} reaches the bottom edge under the bar", channel(under, 0xFFFF0000.toInt()) < 30 || channel(under, 0xFF0000FF.toInt()) < 30)
+    }
+
+    @Test
+    fun glassSamplesTheContentUnderTheCapsule() {
+        val bitmap = draw(floating = true, surface = BarSurface.Blur, record = true, name = "rendered-preview-floating-blur-not-a-phone.png")
+        val density = 3
+        val y = bitmap.height - FloatingBarSpec.bottomGapDp(0) * density - FloatingBarSpec.CAPSULE_DP * density / 2
+        val overBoundary = bitmap.getPixel(bitmap.width / 2, y)
+        val solid = 0xFFFFFFFF.toInt()
+        assertTrue(
+            "blurred capsule ${hex(overBoundary)} should pick up the red/blue content",
+            channel(overBoundary, solid) > 12,
+        )
+    }
+
+    @Test
+    fun dockedBarReachesTheScreenEdge() {
+        val bitmap = draw(floating = false, name = "rendered-preview-docked-bar-light-not-a-phone.png")
+        val edge = bitmap.getPixel(4, bitmap.height - 8)
+        val gap = bitmap.getPixel(8, bitmap.height - 8)
+        assertTrue("docked edge ${hex(edge)} / ${hex(gap)}", channel(edge, gap) < 24)
+    }
+
+    @Test
+    fun pagerSpringMovesBeforeItArrives() {
+        val spec = PagerNavigationSpringSpec.vectorize(Float.VectorConverter)
+        val mid = spec.getValueFromNanos(
+            32_000_000L,
+            AnimationVector1D(0f),
+            AnimationVector1D(1f),
+            AnimationVector1D(0f),
+        ).value
+        assertTrue("spring position $mid", mid > 0.01f && mid < 0.95f)
+        assertTrue(FloatingBarSpec.bottomGapDp(24) == FloatingBarSpec.BOTTOM_GAP_DP)
+        assertTrue(FloatingBarSpec.bottomGapDp(0) == FloatingBarSpec.BOTTOM_GAP_WITHOUT_NAV_DP)
+        assertTrue(FloatingBarSpec.SIDE_DP >= 24)
+    }
+
+    private fun draw(
+        floating: Boolean,
+        name: String,
+        surface: BarSurface = BarSurface.Solid,
+        record: Boolean = false,
+    ): Bitmap {
+        val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
+        val view = ComposeView(activity)
+        activity.setContentView(view)
+        view.setContent {
+            HolyTheme(Appearance(choice = ThemeChoice.Light, floatingBar = floating)) {
+                val layer = rememberGraphicsLayer()
+                Box(Modifier.fillMaxSize().background(Color(0xFFF7F7F7))) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .then(
+                                if (record) {
+                                    Modifier.drawWithContent {
+                                        val scope = this
+                                        layer.record { scope.drawContent() }
+                                        drawLayer(layer)
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    ) {
+                        Row(
+                            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(160.dp),
+                        ) {
+                            Box(Modifier.weight(1f).fillMaxHeight().background(Color.Red))
+                            Box(Modifier.weight(1f).fillMaxHeight().background(Color.Blue))
+                        }
+                    }
+                    MainTabBar(
+                        selected = MainTab.Settings,
+                        floating = floating,
+                        surface = surface,
+                        backdrop = if (record) layer else null,
+                        pageOrigin = Offset.Zero,
+                        onSelect = {},
+                        onHeight = {},
+                        indicator = 2f,
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
+            }
+        }
+        val width = 1080
+        val height = 600
+        repeat(3) {
+            shadowOf(Looper.getMainLooper()).idle()
+            view.measure(
+                MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
+            )
+            view.layout(0, 0, width, height)
+        }
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        view.draw(android.graphics.Canvas(bitmap))
+        val dir = java.io.File(repoRoot(), "build/bar-previews")
+        dir.mkdirs()
+        java.io.FileOutputStream(java.io.File(dir, name)).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return bitmap
+    }
+
+    private fun repoRoot(): java.io.File {
+        var dir: java.io.File? = java.io.File(System.getProperty("user.dir") ?: ".").absoluteFile
+        repeat(6) {
+            val current = dir ?: return@repeat
+            if (java.io.File(current, "settings.gradle.kts").isFile && java.io.File(current, "app").isDirectory) return current
+            dir = current.parentFile
+        }
+        error("repo root not found")
+    }
+
+    private fun channel(a: Int, b: Int): Int {
+        return abs(android.graphics.Color.red(a) - android.graphics.Color.red(b)) +
+            abs(android.graphics.Color.green(a) - android.graphics.Color.green(b)) +
+            abs(android.graphics.Color.blue(a) - android.graphics.Color.blue(b))
+    }
+
+    private fun hex(pixel: Int): String = String.format("#%08X", pixel)
+}
