@@ -55,7 +55,6 @@ class FeedAdapter(
     private val onScrubbing: (Boolean) -> Unit,
     private val onOpenPlaylist: () -> Unit,
     private val onOpenQuality: () -> Unit,
-    private val onOpenSettings: () -> Unit,
     private val onToggleOrientation: () -> Unit,
     private val onVideoTap: () -> Boolean,
     private val onChromeNudged: () -> Unit,
@@ -197,10 +196,6 @@ class FeedAdapter(
             binding.qualityButton.setOnClickListener {
                 onChromeNudged()
                 onOpenQuality()
-            }
-            binding.settingsButton.setOnClickListener {
-                onChromeNudged()
-                onOpenSettings()
             }
             binding.statusOpen.setOnClickListener {
                 clip?.postUrl?.takeIf { it.isNotBlank() }?.let(onOpen)
@@ -602,7 +597,6 @@ class FeedAdapter(
                 binding.muteButton,
                 binding.playlistButton,
                 binding.qualityButton,
-                binding.settingsButton,
                 binding.orientationButton,
             )
             buttons.forEachIndexed { index, view ->

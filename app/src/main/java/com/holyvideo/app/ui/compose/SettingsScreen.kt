@@ -3,6 +3,7 @@ package com.holyvideo.app.ui.compose
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,46 +69,47 @@ fun SettingsScreen(
                 summary = "正在播放的这条马上换速",
                 labels = PlayerSettings.SPEEDS.map { PlayerSettings.speedLabel(it) },
                 selected = PlayerSettings.SPEEDS.indexOf(current.speed).coerceAtLeast(0),
+                icon = HolyIcons.Speed,
             ) { index -> push(current.copy(speed = PlayerSettings.SPEEDS[index]), "speed") }
             Hairline()
-            ToggleRow("循环当前", "播完从头再播。关掉则停住", current.loop) {
+            ToggleRow("循环当前", "播完从头再播。关掉则停住", current.loop, icon = HolyIcons.Loop) {
                 push(current.copy(loop = it), "loop")
             }
             Hairline()
-            ToggleRow("长按二倍速", "按住画面临时 2 倍，松手恢复", current.longPressSpeed) {
+            ToggleRow("长按二倍速", "按住画面临时 2 倍，松手恢复", current.longPressSpeed, icon = HolyIcons.Fast) {
                 push(current.copy(longPressSpeed = it), "long-press-speed")
             }
             Hairline()
-            ToggleRow("滑到新的一条就播放", "关掉后要点一下才播", current.autoplay) {
+            ToggleRow("滑到新的一条就播放", "关掉后要点一下才播", current.autoplay, icon = HolyIcons.SwipePlay) {
                 push(current.copy(autoplay = it), "autoplay")
             }
             Hairline()
-            ToggleRow("记住每条的进度", "滑回来时从上次继续", current.resumePosition) {
+            ToggleRow("记住每条的进度", "滑回来时从上次继续", current.resumePosition, icon = HolyIcons.Bookmark) {
                 push(current.copy(resumePosition = it), "resume")
             }
             Hairline()
-            ToggleRow("预取下一条", "提前缓存相邻一条的开头", current.prefetch) {
+            ToggleRow("预取下一条", "提前缓存相邻一条的开头", current.prefetch, icon = HolyIcons.Prefetch) {
                 push(current.copy(prefetch = it), "prefetch")
             }
             Hairline()
-            ToggleRow("X 播放器预热", "只为 X 的下一条准备，不含 Telegram", current.xWarm) {
+            ToggleRow("X 播放器预热", "只为 X 的下一条准备，不含 Telegram", current.xWarm, icon = HolyIcons.Warm) {
                 push(current.copy(xWarm = it), "x-warm")
             }
         }
 
         SectionLabel("声音")
         GroupCard {
-            ToggleRow("静音", "和画面右侧的声音按钮相同", soundOff) {
+            ToggleRow("静音", "和画面右侧的声音按钮相同", soundOff, icon = HolyIcons.Mute) {
                 soundOff = it
                 ScreenLog.action("settings", "mute")
                 onMuted(it)
             }
             Hairline()
-            ToggleRow("其他应用占用音频时停止", "被占用时停止播放。关掉则只暂停", current.releaseOnAudioFocusLoss) {
+            ToggleRow("其他应用占用音频时停止", "被占用时停止播放。关掉则只暂停", current.releaseOnAudioFocusLoss, icon = HolyIcons.AudioFocus) {
                 push(current.copy(releaseOnAudioFocusLoss = it), "audio-focus")
             }
             Hairline()
-            ToggleRow("移动网络播放前提示", "蜂窝网络先询问再播", current.confirmMobileData) {
+            ToggleRow("移动网络播放前提示", "蜂窝网络先询问再播", current.confirmMobileData, icon = HolyIcons.Cellular) {
                 push(current.copy(confirmMobileData = it), "mobile-confirm")
             }
         }
@@ -120,6 +122,7 @@ fun SettingsScreen(
                 summary = "自动时竖屏铺满，横屏和更宽的片子完整显示",
                 labels = listOf("自动", "完整", "铺满"),
                 selected = scales.indexOf(current.scale).coerceAtLeast(0),
+                icon = HolyIcons.Frame,
             ) { index -> push(current.copy(scale = scales[index]), "scale") }
         }
 
@@ -131,20 +134,21 @@ fun SettingsScreen(
                 summary = "竖屏仍用右上角的显示按钮",
                 labels = hides.map { if (it <= 0L) "不隐藏" else "${it / 1000} 秒" },
                 selected = hides.indexOf(current.landscapeHideMs).let { if (it < 0) 0 else it },
+                icon = HolyIcons.Landscape,
             ) { index -> push(current.copy(landscapeHideMs = hides[index]), "landscape-hide") }
             Hairline()
-            ToggleRow("跟随传感器旋转", "手机怎么拿就怎么转", current.followSensor) {
+            ToggleRow("跟随传感器旋转", "手机怎么拿就怎么转", current.followSensor, icon = HolyIcons.Rotate) {
                 push(current.copy(followSensor = it), "sensor")
             }
             Hairline()
-            ToggleRow("播放页保持屏幕常亮", "停在播放页时不熄屏", current.keepScreenOn) {
+            ToggleRow("播放页保持屏幕常亮", "停在播放页时不熄屏", current.keepScreenOn, icon = HolyIcons.Sun) {
                 push(current.copy(keepScreenOn = it), "keep-screen")
             }
         }
 
         SectionLabel("清晰度")
         GroupCard {
-            ToggleRow("记住清晰度", "下次沿用这次的清晰度", current.rememberQuality) {
+            ToggleRow("记住清晰度", "下次沿用这次的清晰度", current.rememberQuality, icon = HolyIcons.Sliders) {
                 push(current.copy(rememberQuality = it), "quality")
             }
         }
@@ -160,7 +164,7 @@ fun SettingsScreen(
                 onFinished = { ScreenLog.action("settings", "cache-limit") },
             )
             Hairline()
-            ActionRow("清除播放缓存", onClick = {
+            ActionRow("清除播放缓存", icon = HolyIcons.Trash, onClick = {
                 ScreenLog.action("settings", "clear-cache")
                 onClearCache()
             })
@@ -169,11 +173,11 @@ fun SettingsScreen(
 
         SectionLabel("调试")
         GroupCard {
-            ToggleRow("调试日志", "默认关闭。打开后记在本机并显示耗时", current.debugLog) {
+            ToggleRow("调试日志", "默认关闭。打开后记在本机并显示耗时", current.debugLog, icon = HolyIcons.Log) {
                 push(current.copy(debugLog = it), "debug-log")
             }
             Hairline()
-            ActionRow("导出调试日志", onClick = {
+            ActionRow("导出调试日志", icon = HolyIcons.Export, onClick = {
                 ScreenLog.action("settings", "export-debug")
                 onExportDebug()
             })
@@ -194,20 +198,26 @@ private fun CacheLimit(mb: Int, onChange: (Int) -> Unit, onFinished: () -> Unit)
     val index = PlayerSettings.cacheStepIndex(mb).toFloat()
     androidx.compose.foundation.layout.Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            top.yukonga.miuix.kmp.basic.Icon(
+                HolyIcons.Layers,
+                contentDescription = null,
+                modifier = Modifier.padding(end = 12.dp).size(24.dp),
+                tint = colors.onSurface,
+            )
             Text("缓存上限", modifier = Modifier.weight(1f), color = colors.onSurface, style = styles.body1)
             Text(PlayerSettings.cacheLabel(mb), color = colors.primary, style = styles.body2, maxLines = 1)
         }
         Slider(
             value = index,
             onValueChange = { next -> onChange(PlayerSettings.cacheMbForStep(next.toInt())) },
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 36.dp, top = 4.dp),
             valueRange = 0f..(PlayerSettings.CACHE_STEP_COUNT - 1).toFloat(),
             steps = (PlayerSettings.CACHE_STEP_COUNT - 2).coerceAtLeast(0),
             onValueChangeFinished = onFinished,
         )
         Text(
             "从 128 MB 到 10 GB，每档 128 MB。",
-            modifier = Modifier.padding(top = 4.dp),
+            modifier = Modifier.padding(start = 36.dp, top = 4.dp),
             color = colors.onSurfaceVariantSummary,
             style = styles.footnote1,
         )

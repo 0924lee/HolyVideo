@@ -22,7 +22,10 @@ class ComposeHostTest {
         assertTrue(settings.contains("setViewTreeLifecycleOwner"))
         assertTrue(library.contains("CreateDocument(DocumentSave.PLAYLIST_MIME)"))
         assertTrue(library.contains("DocumentSave.PLAYLIST_NAME"))
-        assertTrue(feed.contains("openSettingsTab()"))
+        assertTrue(feed.contains("onTab = ::selectTab"))
+        assertFalse(feed.contains("settingsButton"))
+        assertFalse(feed.contains("onOpenSettings"))
+        assertFalse(source("FeedAdapter.kt").contains("settingsButton"))
         assertFalse(feed.contains("SettingsSheet.show"))
         assertFalse(feed.contains("androidx.activity.compose.setContent"))
         assertFalse(source("FeedAdapter.kt").contains("MiuixTheme"))
@@ -57,6 +60,41 @@ class ComposeHostTest {
         assertTrue(screen.contains("自定义更多主题选项"))
         assertTrue(screen.contains("HolyIcons.Palette"))
         assertFalse(screen.contains("ActionRow(\"主题设置\""))
+        listOf(
+            "title = \"倍速\"",
+            "ToggleRow(\"循环当前\"",
+            "ToggleRow(\"长按二倍速\"",
+            "ToggleRow(\"滑到新的一条就播放\"",
+            "ToggleRow(\"记住每条的进度\"",
+            "ToggleRow(\"预取下一条\"",
+            "ToggleRow(\"X 播放器预热\"",
+            "ToggleRow(\"静音\"",
+            "ToggleRow(\"其他应用占用音频时停止\"",
+            "ToggleRow(\"移动网络播放前提示\"",
+            "title = \"比例\"",
+            "title = \"横屏自动隐藏\"",
+            "ToggleRow(\"跟随传感器旋转\"",
+            "ToggleRow(\"播放页保持屏幕常亮\"",
+            "ToggleRow(\"记住清晰度\"",
+            "Text(\"缓存上限\"",
+            "ActionRow(\"清除播放缓存\"",
+            "ToggleRow(\"调试日志\"",
+            "ActionRow(\"导出调试日志\"",
+        ).forEach { marker -> assertIconNear(screen, marker) }
+        val theme = source("ThemeScreen.kt")
+        listOf(
+            "title = \"启用 Monet 颜色\"",
+            "title = \"模糊\"",
+            "title = \"悬浮底栏\"",
+            "title = \"液态玻璃\"",
+        ).forEach { marker -> assertIconNear(theme, marker) }
+        assertTrue(theme.contains("三页同一套"))
+        listOf("外观", "播放", "声音", "画面", "界面", "清晰度", "缓存", "调试").forEach { label ->
+            assertFalse(screen.contains("SectionLabel(\"$label\", HolyIcons"))
+        }
+        assertTrue(screen.contains("GroupCard"))
+        assertTrue(source("HolyLayout.kt").contains("top.yukonga.miuix.kmp.basic.Switch"))
+        assertFalse(source("HolyLayout.kt").contains("kernelsu", ignoreCase = true))
         assertTrue(source("AppShell.kt").contains("slideInHorizontally"))
         assertTrue(source("AppShell.kt").contains("slideOutHorizontally"))
         assertTrue(source("AppShell.kt").contains("CubicBezierEasing(0.22f, 1f, 0.36f, 1f)"))
@@ -98,8 +136,8 @@ class ComposeHostTest {
         val catalog = repoFile("gradle/libs.versions.toml")
         assertTrue(gradle.contains("minSdk = 26"))
         assertTrue(gradle.contains("applicationId = \"com.holyvideo.app\""))
-        assertTrue(gradle.contains("versionName = \"1.7.33\""))
-        assertTrue(gradle.contains("versionCode = 57"))
+        assertTrue(gradle.contains("versionName = \"1.7.34\""))
+        assertTrue(gradle.contains("versionCode = 58"))
         val quality = source("QualitySheet.kt")
         val choices = source("QualityScreen.kt")
         assertTrue(quality.contains("ComposeView"))
@@ -159,6 +197,14 @@ class ComposeHostTest {
             assertFalse(file.name, text.contains("kernelsu", ignoreCase = true))
             assertFalse(file.name, text.contains("tiann"))
         }
+    }
+
+    private fun assertIconNear(source: String, marker: String) {
+        val at = source.indexOf(marker)
+        assertTrue(marker, at >= 0)
+        val from = (at - 240).coerceAtLeast(0)
+        val to = (at + 420).coerceAtMost(source.length)
+        assertTrue(marker, source.substring(from, to).contains("HolyIcons."))
     }
 
     private fun source(name: String): String {

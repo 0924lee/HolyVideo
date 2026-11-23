@@ -107,11 +107,381 @@ internal object HolyIcons {
             disc(9.4f, 14.6f, 1.35f)
         }
     }.build()
+    val Speed: ImageVector = drawn("Speed") {
+        path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
+            disc(12f, 13f, 8f)
+            disc(12f, 13f, 5.1f)
+        }
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(11.1f, 13.8f)
+            lineTo(17.6f, 7.4f)
+            lineTo(16.2f, 6.2f)
+            lineTo(9.8f, 12.4f)
+            close()
+        }
+    }
+    val Loop: ImageVector = drawn("Loop") {
+        path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
+            disc(12f, 12.4f, 7.4f)
+            disc(12f, 12.4f, 4.8f)
+        }
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(14.6f, 3.2f)
+            lineTo(19.6f, 6.6f)
+            lineTo(13.8f, 7.6f)
+            close()
+        }
+    }
+    val Fast: ImageVector = icon("Fast") {
+        moveTo(4.4f, 6f)
+        lineTo(6.6f, 6f)
+        lineTo(12.2f, 12f)
+        lineTo(6.6f, 18f)
+        lineTo(4.4f, 18f)
+        lineTo(10f, 12f)
+        close()
+        moveTo(11.2f, 6f)
+        lineTo(13.4f, 6f)
+        lineTo(19f, 12f)
+        lineTo(13.4f, 18f)
+        lineTo(11.2f, 18f)
+        lineTo(16.8f, 12f)
+        close()
+    }
+    val SwipePlay: ImageVector = drawn("SwipePlay") {
+        path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
+            moveTo(3.4f, 5.6f)
+            lineTo(13.6f, 5.6f)
+            lineTo(13.6f, 18.4f)
+            lineTo(3.4f, 18.4f)
+            close()
+            moveTo(5.6f, 7.8f)
+            lineTo(11.4f, 7.8f)
+            lineTo(11.4f, 16.2f)
+            lineTo(5.6f, 16.2f)
+            close()
+        }
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(16f, 8.4f)
+            lineTo(16f, 15.6f)
+            lineTo(21.4f, 12f)
+            close()
+        }
+    }
+    val Bookmark: ImageVector = icon("Bookmark") {
+        moveTo(7f, 3.4f)
+        lineTo(17f, 3.4f)
+        lineTo(17f, 20.6f)
+        lineTo(12f, 16.4f)
+        lineTo(7f, 20.6f)
+        close()
+    }
+    val Prefetch: ImageVector = icon("Prefetch") {
+        moveTo(4f, 14.2f)
+        lineTo(6.4f, 14.2f)
+        lineTo(6.4f, 17.6f)
+        lineTo(17.6f, 17.6f)
+        lineTo(17.6f, 14.2f)
+        lineTo(20f, 14.2f)
+        lineTo(20f, 20.4f)
+        lineTo(4f, 20.4f)
+        close()
+        moveTo(11f, 3.4f)
+        lineTo(13f, 3.4f)
+        lineTo(13f, 9.6f)
+        lineTo(16.4f, 9.6f)
+        lineTo(12f, 14f)
+        lineTo(7.6f, 9.6f)
+        lineTo(11f, 9.6f)
+        close()
+    }
+    val Warm: ImageVector = icon("Warm") {
+        moveTo(12f, 2.8f)
+        lineTo(15.4f, 8.4f)
+        lineTo(13.6f, 8.4f)
+        lineTo(16.8f, 13.6f)
+        lineTo(16.2f, 17.2f)
+        lineTo(12f, 20.8f)
+        lineTo(7.8f, 17.2f)
+        lineTo(7.2f, 13.6f)
+        lineTo(10.4f, 8.4f)
+        lineTo(8.6f, 8.4f)
+        close()
+    }
+    val Mute: ImageVector = icon("Mute") {
+        moveTo(3.4f, 9.2f)
+        lineTo(7.4f, 9.2f)
+        lineTo(12f, 5.4f)
+        lineTo(12f, 18.6f)
+        lineTo(7.4f, 14.8f)
+        lineTo(3.4f, 14.8f)
+        close()
+        moveTo(14.2f, 7.4f)
+        lineTo(16f, 6.2f)
+        lineTo(20.6f, 16.4f)
+        lineTo(18.8f, 17.6f)
+        close()
+    }
+    val AudioFocus: ImageVector = icon("AudioFocus") {
+        moveTo(3.2f, 9.4f)
+        lineTo(6.6f, 9.4f)
+        lineTo(10.4f, 6.2f)
+        lineTo(10.4f, 17.8f)
+        lineTo(6.6f, 14.6f)
+        lineTo(3.2f, 14.6f)
+        close()
+        moveTo(14.2f, 7f)
+        lineTo(16.4f, 7f)
+        lineTo(16.4f, 17f)
+        lineTo(14.2f, 17f)
+        close()
+        moveTo(18.2f, 7f)
+        lineTo(20.4f, 7f)
+        lineTo(20.4f, 17f)
+        lineTo(18.2f, 17f)
+        close()
+    }
+    val Cellular: ImageVector = icon("Cellular") {
+        moveTo(3.8f, 14.2f)
+        lineTo(7f, 14.2f)
+        lineTo(7f, 20.2f)
+        lineTo(3.8f, 20.2f)
+        close()
+        moveTo(8.4f, 11.2f)
+        lineTo(11.6f, 11.2f)
+        lineTo(11.6f, 20.2f)
+        lineTo(8.4f, 20.2f)
+        close()
+        moveTo(13f, 8f)
+        lineTo(16.2f, 8f)
+        lineTo(16.2f, 20.2f)
+        lineTo(13f, 20.2f)
+        close()
+        moveTo(17.6f, 4.4f)
+        lineTo(20.8f, 4.4f)
+        lineTo(20.8f, 20.2f)
+        lineTo(17.6f, 20.2f)
+        close()
+    }
+    val Frame: ImageVector = drawn("Frame") {
+        path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
+            moveTo(4f, 5f)
+            lineTo(20f, 5f)
+            lineTo(20f, 19f)
+            lineTo(4f, 19f)
+            close()
+            moveTo(7f, 8f)
+            lineTo(17f, 8f)
+            lineTo(17f, 16f)
+            lineTo(7f, 16f)
+            close()
+        }
+    }
+    val Landscape: ImageVector = drawn("Landscape") {
+        path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
+            moveTo(3f, 7f)
+            lineTo(21f, 7f)
+            lineTo(21f, 17f)
+            lineTo(3f, 17f)
+            close()
+            moveTo(5.4f, 9.2f)
+            lineTo(18.6f, 9.2f)
+            lineTo(18.6f, 14.8f)
+            lineTo(5.4f, 14.8f)
+            close()
+        }
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(6.2f, 5.4f)
+            lineTo(8f, 4.4f)
+            lineTo(19.2f, 18.2f)
+            lineTo(17.4f, 19.2f)
+            close()
+        }
+    }
+    val Rotate: ImageVector = drawn("Rotate") {
+        path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
+            disc(12f, 12.6f, 7.2f)
+            disc(12f, 12.6f, 4.6f)
+        }
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(15.2f, 3.4f)
+            lineTo(20.4f, 7.6f)
+            lineTo(14.4f, 8.2f)
+            close()
+        }
+    }
+    val Sun: ImageVector = drawn("Sun") {
+        path(fill = SolidColor(Color.Black)) { disc(12f, 12f, 4.1f) }
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(11f, 2.2f)
+            lineTo(13f, 2.2f)
+            lineTo(13f, 5.4f)
+            lineTo(11f, 5.4f)
+            close()
+            moveTo(11f, 18.6f)
+            lineTo(13f, 18.6f)
+            lineTo(13f, 21.8f)
+            lineTo(11f, 21.8f)
+            close()
+            moveTo(2.2f, 11f)
+            lineTo(5.4f, 11f)
+            lineTo(5.4f, 13f)
+            lineTo(2.2f, 13f)
+            close()
+            moveTo(18.6f, 11f)
+            lineTo(21.8f, 11f)
+            lineTo(21.8f, 13f)
+            lineTo(18.6f, 13f)
+            close()
+        }
+    }
+    val Sliders: ImageVector = icon("Sliders") {
+        moveTo(4f, 6.2f)
+        lineTo(20f, 6.2f)
+        lineTo(20f, 8.2f)
+        lineTo(4f, 8.2f)
+        close()
+        moveTo(4f, 11f)
+        lineTo(20f, 11f)
+        lineTo(20f, 13f)
+        lineTo(4f, 13f)
+        close()
+        moveTo(4f, 15.8f)
+        lineTo(20f, 15.8f)
+        lineTo(20f, 17.8f)
+        lineTo(4f, 17.8f)
+        close()
+        moveTo(13f, 4.6f)
+        lineTo(16.2f, 4.6f)
+        lineTo(16.2f, 9.8f)
+        lineTo(13f, 9.8f)
+        close()
+        moveTo(7f, 9.4f)
+        lineTo(10.2f, 9.4f)
+        lineTo(10.2f, 14.6f)
+        lineTo(7f, 14.6f)
+        close()
+        moveTo(14.4f, 14.2f)
+        lineTo(17.6f, 14.2f)
+        lineTo(17.6f, 19.4f)
+        lineTo(14.4f, 19.4f)
+        close()
+    }
+    val Layers: ImageVector = icon("Layers") {
+        moveTo(4.2f, 5.6f)
+        lineTo(12f, 3.2f)
+        lineTo(19.8f, 5.6f)
+        lineTo(12f, 8f)
+        close()
+        moveTo(4.2f, 10.6f)
+        lineTo(12f, 8.2f)
+        lineTo(19.8f, 10.6f)
+        lineTo(12f, 13f)
+        close()
+        moveTo(4.2f, 15.6f)
+        lineTo(12f, 13.2f)
+        lineTo(19.8f, 15.6f)
+        lineTo(12f, 18f)
+        close()
+    }
+    val Trash: ImageVector = icon("Trash") {
+        moveTo(9.6f, 3.4f)
+        lineTo(14.4f, 3.4f)
+        lineTo(14.4f, 5.4f)
+        lineTo(9.6f, 5.4f)
+        close()
+        moveTo(4.6f, 5.8f)
+        lineTo(19.4f, 5.8f)
+        lineTo(19.4f, 8f)
+        lineTo(4.6f, 8f)
+        close()
+        moveTo(6.4f, 9.4f)
+        lineTo(17.6f, 9.4f)
+        lineTo(16.4f, 20.6f)
+        lineTo(7.6f, 20.6f)
+        close()
+    }
+    val Log: ImageVector = drawn("Log") {
+        path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
+            moveTo(6f, 3f)
+            lineTo(14f, 3f)
+            lineTo(18.6f, 7.6f)
+            lineTo(18.6f, 21f)
+            lineTo(6f, 21f)
+            close()
+            moveTo(8.2f, 11.2f)
+            lineTo(16.2f, 11.2f)
+            lineTo(16.2f, 12.6f)
+            lineTo(8.2f, 12.6f)
+            close()
+            moveTo(8.2f, 14.4f)
+            lineTo(16.2f, 14.4f)
+            lineTo(16.2f, 15.8f)
+            lineTo(8.2f, 15.8f)
+            close()
+            moveTo(8.2f, 17.6f)
+            lineTo(13.4f, 17.6f)
+            lineTo(13.4f, 19f)
+            lineTo(8.2f, 19f)
+            close()
+        }
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(14f, 3f)
+            lineTo(14f, 7.6f)
+            lineTo(18.6f, 7.6f)
+            close()
+        }
+    }
+    val Export: ImageVector = icon("Export") {
+        moveTo(12f, 3.2f)
+        lineTo(16.6f, 8.2f)
+        lineTo(13.2f, 8.2f)
+        lineTo(13.2f, 12.2f)
+        lineTo(10.8f, 12.2f)
+        lineTo(10.8f, 8.2f)
+        lineTo(7.4f, 8.2f)
+        close()
+        moveTo(4f, 13.2f)
+        lineTo(6.4f, 13.2f)
+        lineTo(6.4f, 17.6f)
+        lineTo(17.6f, 17.6f)
+        lineTo(17.6f, 13.2f)
+        lineTo(20f, 13.2f)
+        lineTo(20f, 20.6f)
+        lineTo(4f, 20.6f)
+        close()
+    }
+    val Blur: ImageVector = drawn("Blur") {
+        path(fill = SolidColor(Color.Black)) {
+            disc(7.6f, 13.2f, 3.5f)
+            disc(12.2f, 8.2f, 2.7f)
+            disc(16.6f, 13.6f, 3.3f)
+        }
+    }
+    val Capsule: ImageVector = drawn("Capsule") {
+        path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
+            stadium(3f, 7.2f, 21f, 16.8f)
+            stadium(6.2f, 9.6f, 17.8f, 14.4f)
+        }
+    }
+    val Droplet: ImageVector = drawn("Droplet") {
+        path(fill = SolidColor(Color.Black)) {
+            disc(12f, 13.6f, 6.2f)
+            moveTo(12f, 2.6f)
+            lineTo(16.6f, 11f)
+            lineTo(7.4f, 11f)
+            close()
+        }
+    }
 
     private fun icon(name: String, block: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit): ImageVector {
         return ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
             path(fill = SolidColor(Color.Black), pathBuilder = block)
         }.build()
+    }
+
+    private fun drawn(name: String, block: ImageVector.Builder.() -> Unit): ImageVector {
+        return ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply(block).build()
     }
 }
 
@@ -119,6 +489,21 @@ private fun androidx.compose.ui.graphics.vector.PathBuilder.disc(cx: Float, cy: 
     moveTo(cx, cy - r)
     arcTo(r, r, 0f, true, true, cx, cy + r)
     arcTo(r, r, 0f, true, true, cx, cy - r)
+    close()
+}
+
+private fun androidx.compose.ui.graphics.vector.PathBuilder.stadium(
+    left: Float,
+    top: Float,
+    right: Float,
+    bottom: Float,
+) {
+    val radius = (bottom - top) / 2f
+    moveTo(left + radius, top)
+    lineTo(right - radius, top)
+    arcTo(radius, radius, 0f, false, true, right - radius, bottom)
+    lineTo(left + radius, bottom)
+    arcTo(radius, radius, 0f, false, true, left + radius, top)
     close()
 }
 
@@ -211,7 +596,24 @@ internal fun glyphInk(icon: ImageVector): GlyphInk {
                         cx = sx
                         cy = sy
                     }
-                    else -> Unit
+                    is PathNode.ArcTo -> {
+                        val rx = command.horizontalEllipseRadius
+                        val ry = command.verticalEllipseRadius
+                        mark(cx - rx, cy - ry)
+                        mark(cx + rx, cy + ry)
+                        mark(command.arcStartX - rx, command.arcStartY - ry)
+                        mark(command.arcStartX + rx, command.arcStartY + ry)
+                        mark(command.arcStartX, command.arcStartY)
+                    }
+                    is PathNode.RelativeArcTo -> {
+                        val rx = command.horizontalEllipseRadius
+                        val ry = command.verticalEllipseRadius
+                        val x = cx + command.arcStartDx
+                        val y = cy + command.arcStartDy
+                        mark(cx - rx, cy - ry)
+                        mark(x + rx, y + ry)
+                        mark(x, y)
+                    }
                 }
             }
         }
@@ -397,43 +799,56 @@ internal fun ChoiceBlock(
     summary: String?,
     labels: List<String>,
     selected: Int,
+    icon: ImageVector? = null,
     onSelect: (Int) -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text(title, color = colors.onSurface, style = styles.body1, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (!summary.isNullOrBlank()) {
-            Text(
-                summary,
-                modifier = Modifier.padding(top = 2.dp),
-                color = colors.onSurfaceVariantSummary,
-                style = styles.footnote1,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(top = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            labels.forEachIndexed { index, label ->
-                val on = index == selected
-                Surface(
-                    onClick = { onSelect(index) },
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (on) colors.primary else colors.surfaceContainer,
-                ) {
+        Row(verticalAlignment = Alignment.Top) {
+            if (icon != null) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    modifier = Modifier.padding(end = 12.dp).size(24.dp),
+                    tint = colors.onSurface,
+                )
+            }
+            Column(Modifier.weight(1f)) {
+                Text(title, color = colors.onSurface, style = styles.body1, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (!summary.isNullOrBlank()) {
                     Text(
-                        label,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        color = if (on) colors.onPrimary else colors.onSurface,
-                        style = styles.button,
-                        maxLines = 1,
+                        summary,
+                        modifier = Modifier.padding(top = 2.dp),
+                        color = colors.onSurfaceVariantSummary,
+                        style = styles.footnote1,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    labels.forEachIndexed { index, label ->
+                        val on = index == selected
+                        Surface(
+                            onClick = { onSelect(index) },
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (on) colors.primary else colors.surfaceContainer,
+                        ) {
+                            Text(
+                                label,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                color = if (on) colors.onPrimary else colors.onSurface,
+                                style = styles.button,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -492,21 +907,51 @@ internal fun NavRow(
 }
 
 @Composable
-internal fun ActionRow(title: String, onClick: () -> Unit, destructive: Boolean = false) {
+internal fun ActionRow(
+    title: String,
+    onClick: () -> Unit,
+    destructive: Boolean = false,
+    icon: ImageVector? = null,
+) {
     val colors = MiuixTheme.colorScheme
-    Box(
+    if (icon == null) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Text(
+                title,
+                color = if (destructive) colors.error else colors.primary,
+                style = MiuixTheme.textStyles.body1,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        return
+    }
+    Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 56.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp),
-        contentAlignment = Alignment.CenterStart,
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            modifier = Modifier.padding(end = 12.dp).size(24.dp),
+            tint = if (destructive) colors.error else colors.onSurface,
+        )
         Text(
             title,
-            color = if (destructive) colors.error else colors.primary,
+            color = if (destructive) colors.error else colors.onSurface,
             style = MiuixTheme.textStyles.body1,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
     }

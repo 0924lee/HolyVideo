@@ -46,9 +46,12 @@ import com.holyvideo.app.catalog.PlayerChrome
 import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.shell.MainTab
+import com.holyvideo.app.shell.ShellMotion
 import com.holyvideo.app.shell.ShellNavigation
 import com.holyvideo.app.shell.ShellPage
 import com.holyvideo.app.shell.ShellPlace
+import com.holyvideo.app.shell.ShellPresence
+import com.holyvideo.app.shell.ShellSlidePlan
 import com.holyvideo.app.shell.TabPlayback
 import com.holyvideo.app.shell.stored
 import com.holyvideo.app.ui.compose.AppShell
@@ -167,7 +170,6 @@ class FeedActivity : AppCompatActivity() {
             },
             onOpenPlaylist = { showPlaylist() },
             onOpenQuality = { showQuality() },
-            onOpenSettings = { openSettingsTab() },
             onToggleOrientation = { lockOrientation(!landscape) },
             onVideoTap = { onVideoSurfaceTap() },
             onChromeNudged = { touchChrome() },
@@ -351,6 +353,7 @@ class FeedActivity : AppCompatActivity() {
         binding.pageShell.setContent { shellContent(playbackChrome = false) }
         binding.playBar.setContent { shellContent(playbackChrome = true) }
         syncShellVisibility()
+        binding.pageShell.post { warmCatalogShell() }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -373,6 +376,7 @@ class FeedActivity : AppCompatActivity() {
                 launch {
                     (application as HolyVideoApp).settings.appearance.collect { value ->
                         appearanceState.value = value
+                        warmCatalogShell()
                         PlaybackDebug.note(
                             "theme",
                             "mode" to value.choice.stored,
@@ -724,10 +728,6 @@ class FeedActivity : AppCompatActivity() {
         )
     }
 
-    private fun openSettingsTab() {
-        showPlace(ShellNavigation.select(MainTab.Settings), resumePlayback = false)
-    }
-
     private fun selectTab(tab: MainTab) {
         if (tab == place.tab && place.page == ShellPage.Root) return
         showPlace(ShellNavigation.select(tab), resumePlayback = tab == MainTab.Play)
@@ -853,6 +853,19 @@ class FeedActivity : AppCompatActivity() {
         )
     }
 
+    private var shellWarmToken: String? = null
+
+    private fun shellWidth(): Int {
+        val shell = binding.pageShell
+        return if (shell.width > 0) shell.width else binding.root.width
+    }
+
+    private fun applyShellPlan(plan: ShellSlidePlan) {
+        val shell = binding.pageShell
+        shell.translationX = plan.translationX
+        shell.visibility = if (plan.presence == ShellPresence.Cover) View.VISIBLE else View.INVISIBLE
+    }
+
     private fun syncShellVisibility(slideOverlay: Boolean = false) {
         val pages = place.tab != MainTab.Play
         val bar = ShellNavigation.showBar(place, landscape, chromeVisible, keyboardOpen)
@@ -861,28 +874,66 @@ class FeedActivity : AppCompatActivity() {
         val scale = runCatching {
             Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE)
         }.getOrDefault(1f)
-        if (!slideOverlay || scale <= 0f) {
-            shell.translationX = 0f
-            shell.visibility = if (pages) View.VISIBLE else View.GONE
-            binding.playBar.visibility = if (!pages && bar) View.VISIBLE else View.GONE
+        val plan = ShellMotion.slide(
+            onCatalog = pages,
+            slide = slideOverlay,
+            durationScale = scale,
+            widthPx = shellWidth(),
+            translationX = shell.translationX,
+            visible = shell.visibility == View.VISIBLE,
+        )
+        binding.playBar.visibility = if (!pages && bar) View.VISIBLE else View.GONE
+        applyShellPlan(plan)
+        val target = plan.animateToX ?: return
+        val exiting = !pages
+        val ease = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+        shell.animate().translationX(target).setDuration(plan.durationMs).setInterpolator(ease).withEndAction {
+            if (exiting && place.tab == MainTab.Play) applyShellPlan(ShellMotion.park(shellWidth()))
+        }.start()
+    }
+
+    /**
+     * The catalog shell used to be GONE until the first leave, so that gesture
+     * paid for the first composition and the first backdrop draw. Draw it once
+     * off-screen while playback is already up, then park it. This does not
+     * pause the player and does not delay the gesture.
+     */
+    private fun warmCatalogShell() {
+        if (place.tab != MainTab.Play) return
+        val shell = binding.pageShell
+        val width = shellWidth()
+        if (width <= 0) {
+            shell.post { warmCatalogShell() }
             return
         }
-        val travel = ((if (shell.width > 0) shell.width else binding.root.width).toFloat() * 0.22f).coerceAtLeast(1f)
-        val ease = PathInterpolator(0.22f, 1f, 0.36f, 1f)
-        if (pages) {
-            binding.playBar.visibility = View.GONE
-            shell.visibility = View.VISIBLE
-            shell.translationX = travel
-            shell.animate().translationX(0f).setDuration((320 * scale).toLong()).setInterpolator(ease).start()
-        } else {
-            binding.playBar.visibility = if (bar) View.VISIBLE else View.GONE
-            shell.animate().translationX(travel).setDuration((260 * scale).toLong()).setInterpolator(ease).withEndAction {
-                if (place.tab == MainTab.Play) {
-                    shell.visibility = View.GONE
-                    shell.translationX = 0f
+        val travel = ShellMotion.travelPx(width)
+        if (shell.visibility == View.VISIBLE && shell.translationX < travel - 1f) return
+        val appearance = appearanceState.value
+        val token = listOf(
+            appearance.choice.stored,
+            appearance.monet,
+            appearance.blur,
+            appearance.floatingBar,
+            appearance.liquidGlass,
+        ).joinToString(":")
+        if (token == shellWarmToken && shell.visibility != View.VISIBLE) return
+        shell.translationX = travel
+        shell.visibility = View.VISIBLE
+        shellWarmToken = token
+        PlaybackDebug.note("shell-warm", "reason" to "offscreen-first-draw")
+        val observer = shell.viewTreeObserver
+        observer.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (observer.isAlive) observer.removeOnPreDrawListener(this)
+                shell.post {
+                    if (place.tab != MainTab.Play) return@post
+                    val parked = ShellMotion.park(shellWidth())
+                    if (shell.translationX < parked.translationX - 1f) return@post
+                    applyShellPlan(parked)
                 }
-            }.start()
-        }
+                return true
+            }
+        })
     }
 
     private fun applyPlaybackInset(slideOverlay: Boolean = false) {

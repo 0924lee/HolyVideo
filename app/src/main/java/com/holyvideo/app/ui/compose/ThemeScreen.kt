@@ -100,6 +100,7 @@ internal fun ThemeSettingsBody(
                     summary = effect.blurNote ?: "底栏模糊后面的页面，三页同一套",
                     checked = appearance.blur,
                     enabled = effect.blurNote == null,
+                    icon = HolyIcons.Blur,
                 ) { onAppearance(appearance.copy(blur = it)) }
             }
             GroupCard {
@@ -107,6 +108,7 @@ internal fun ThemeSettingsBody(
                     title = "悬浮底栏",
                     summary = "底栏收成圆角胶囊",
                     checked = appearance.floatingBar,
+                    icon = HolyIcons.Capsule,
                 ) { onAppearance(appearance.copy(floatingBar = it)) }
             }
             GroupCard {
@@ -115,6 +117,7 @@ internal fun ThemeSettingsBody(
                     summary = effect.glassNote ?: "胶囊折射后面的页面，三页同一套",
                     checked = appearance.liquidGlass,
                     enabled = effect.glassNote == null,
+                    icon = HolyIcons.Droplet,
                 ) { onAppearance(appearance.copy(liquidGlass = it)) }
             }
         }

@@ -70,7 +70,8 @@ fun AppShell(
     onKeyboard: (Boolean) -> Unit,
     playerSample: PlayerSample? = null,
 ) {
-    HolyTheme(appearance) {
+    val hostAppearance = if (playbackChrome) appearance.forPlaybackChrome() else appearance
+    HolyTheme(hostAppearance) {
         val density = LocalDensity.current
         val ime = WindowInsets.ime.getBottom(density)
         val reportsHost = playbackChrome == (place.tab == MainTab.Play)
@@ -93,7 +94,7 @@ fun AppShell(
                 "float=${appearance.floatingBar} surface=$surface chain=$chain sdk=$sdk glass=${appearance.liquidGlass} blur=${appearance.blur}",
             )
         }
-        SyncSystemBars(forceDark = place.tab == MainTab.Play)
+        if (reportsHost) SyncSystemBars(forceDark = place.tab == MainTab.Play)
         val colors = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
         Box(if (playbackChrome) Modifier else Modifier.fillMaxSize()) {
             if (!playbackChrome) Box(

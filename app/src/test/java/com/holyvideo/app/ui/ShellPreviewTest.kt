@@ -24,6 +24,8 @@ import com.holyvideo.app.shell.AppearancePolicy
 import com.holyvideo.app.shell.BarSurface
 import com.holyvideo.app.shell.MainTab
 import com.holyvideo.app.shell.ThemeChoice
+import com.holyvideo.app.ui.compose.ActionRow
+import com.holyvideo.app.ui.compose.ChoiceBlock
 import com.holyvideo.app.ui.compose.GroupCard
 import com.holyvideo.app.ui.compose.HolyIcons
 import com.holyvideo.app.ui.compose.HolyTheme
@@ -32,6 +34,7 @@ import com.holyvideo.app.ui.compose.NavRow
 import com.holyvideo.app.ui.compose.SectionLabel
 import com.holyvideo.app.ui.compose.ThemePreview
 import com.holyvideo.app.ui.compose.ToggleRow
+import com.holyvideo.app.ui.compose.glyphInk
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -122,14 +125,14 @@ class ShellPreviewTest {
                             }
                         }
                         ToggleRow("启用 Monet 颜色", effect.monetNote ?: "用系统强调色", appearance.monet, icon = HolyIcons.Palette) {}
-                        ToggleRow("模糊", "底栏模糊后面的页面，三页同一套", false) {}
-                        ToggleRow("悬浮底栏", "底栏收成圆角胶囊", true) {}
-                        ToggleRow("液态玻璃", "胶囊折射后面的页面，三页同一套", false) {}
+                        ToggleRow("模糊", "底栏模糊后面的页面，三页同一套", false, icon = HolyIcons.Blur) {}
+                        ToggleRow("悬浮底栏", "底栏收成圆角胶囊", true, icon = HolyIcons.Capsule) {}
+                        ToggleRow("液态玻璃", "胶囊折射后面的页面，三页同一套", false, icon = HolyIcons.Droplet) {}
                     }
                 }
             }
             val width = 1080
-            val height = 1600
+            val height = 2200
             repeat(2) {
                 shadowOf(Looper.getMainLooper()).idle()
                 page.measure(
@@ -177,6 +180,80 @@ class ShellPreviewTest {
             page.layout(0, 0, width, height)
         }
         save(draw(width, height) { canvas -> page.draw(canvas) }, "rendered-preview-theme-entry-host-not-a-phone.png")
+        assertTrue(page.measuredHeight == height)
+    }
+
+    @Test
+    fun settingGlyphsHaveInk() {
+        listOf(
+            HolyIcons.Speed,
+            HolyIcons.Loop,
+            HolyIcons.Fast,
+            HolyIcons.SwipePlay,
+            HolyIcons.Bookmark,
+            HolyIcons.Prefetch,
+            HolyIcons.Warm,
+            HolyIcons.Mute,
+            HolyIcons.AudioFocus,
+            HolyIcons.Cellular,
+            HolyIcons.Frame,
+            HolyIcons.Landscape,
+            HolyIcons.Rotate,
+            HolyIcons.Sun,
+            HolyIcons.Sliders,
+            HolyIcons.Layers,
+            HolyIcons.Trash,
+            HolyIcons.Log,
+            HolyIcons.Export,
+            HolyIcons.Blur,
+            HolyIcons.Capsule,
+            HolyIcons.Droplet,
+            HolyIcons.Palette,
+        ).forEach { icon ->
+            val ink = glyphInk(icon)
+            assertTrue("${icon.name} ${ink.width}x${ink.height}", ink.width > 8f && ink.height > 8f)
+        }
+    }
+
+    @Test
+    @Config(sdk = [31])
+    fun settingsRowsDrawWithIcons() {
+        val activity = activity()
+        val page = ComposeView(activity)
+        activity.setContentView(page)
+        page.setContent {
+            HolyTheme(Appearance(choice = ThemeChoice.Light)) {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .background(com.holyvideo.app.ui.compose.GroupedSurface.page(MiuixTheme.colorScheme))
+                        .padding(16.dp),
+                ) {
+                    SectionLabel("播放")
+                    GroupCard {
+                        ChoiceBlock("倍速", "正在播放的这条马上换速", listOf("1×", "1.25×", "1.5×"), 0, HolyIcons.Speed) {}
+                        ToggleRow("循环当前", "播完从头再播。关掉则停住", true, icon = HolyIcons.Loop) {}
+                        ToggleRow("静音", "和画面右侧的声音按钮相同", false, icon = HolyIcons.Mute) {}
+                        ActionRow("清除播放缓存", onClick = {}, icon = HolyIcons.Trash)
+                    }
+                    SectionLabel("外观")
+                    GroupCard {
+                        NavRow("主题设置", "自定义更多主题选项", HolyIcons.Palette) {}
+                        ToggleRow("模糊", "底栏模糊后面的页面，三页同一套", false, icon = HolyIcons.Blur) {}
+                        ToggleRow("悬浮底栏", "底栏收成圆角胶囊", true, icon = HolyIcons.Capsule) {}
+                        ToggleRow("液态玻璃", "胶囊折射后面的页面，三页同一套", false, icon = HolyIcons.Droplet) {}
+                    }
+                }
+            }
+        }
+        val width = 1080
+        val height = 2400
+        repeat(2) {
+            shadowOf(Looper.getMainLooper()).idle()
+            page.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+            page.layout(0, 0, width, height)
+        }
+        save(draw(width, height) { canvas -> page.draw(canvas) }, "rendered-preview-settings-icons-host-not-a-phone.png")
         assertTrue(page.measuredHeight == height)
     }
 

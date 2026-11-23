@@ -67,4 +67,58 @@ class ShellNavigationTest {
         assertTrue(ShellMotion.animates(1f))
         assertFalse(ShellMotion.animates(-1f))
     }
+
+    @Test
+    fun playbackChromeForcesADarkSchemeAndLeavesCatalogFlags() {
+        val light = Appearance(
+            choice = ThemeChoice.Light,
+            monet = true,
+            blur = true,
+            floatingBar = false,
+            liquidGlass = true,
+        )
+        val play = light.forPlaybackChrome()
+        assertEquals(ThemeChoice.Dark, play.choice)
+        assertEquals(ThemeChoice.Light, light.choice)
+        assertTrue(play.monet && play.blur && play.liquidGlass)
+        assertFalse(play.floatingBar)
+        assertEquals(SchemeKind.MonetDark, AppearancePolicy.scheme(play.choice, monet = true))
+        assertEquals(SchemeKind.Dark, AppearancePolicy.scheme(ThemeChoice.Dark, monet = false))
+        assertEquals(SchemeKind.Light, AppearancePolicy.scheme(light.choice, monet = false))
+    }
+
+    @Test
+    fun catalogCoversThePlayerByAFullSlideAndRapidTapsReverse() {
+        val width = 1080
+        var x = ShellMotion.travelPx(width)
+        var visible = false
+        var plan = ShellMotion.slide(true, true, 1f, width, x, visible)
+        assertEquals(width.toFloat(), plan.translationX)
+        assertEquals(ShellPresence.Cover, plan.presence)
+        assertEquals(0f, plan.animateToX)
+        assertEquals(ShellMotion.ENTER_MS, plan.durationMs)
+        x = width / 2f
+        visible = true
+        plan = ShellMotion.slide(false, true, 1f, width, x, visible)
+        assertEquals(x, plan.translationX)
+        assertEquals(width.toFloat(), plan.animateToX)
+        assertEquals(ShellMotion.EXIT_MS, plan.durationMs)
+        assertEquals(ShellPresence.Cover, plan.presence)
+        x = width * 0.8f
+        plan = ShellMotion.slide(true, true, 1f, width, x, true)
+        assertEquals(x, plan.translationX)
+        assertEquals(0f, plan.animateToX)
+        plan = ShellMotion.slide(true, true, 0f, width, x, true)
+        assertNull(plan.animateToX)
+        assertEquals(0f, plan.translationX)
+        val parked = ShellMotion.park(width)
+        assertEquals(ShellPresence.Parked, parked.presence)
+        assertEquals(width.toFloat(), parked.translationX)
+        assertTrue(ShellMotion.travelPx(width) > width * 0.9f)
+        val half = ShellMotion.slide(false, true, 0.5f, width, 10f, true)
+        assertEquals(130L, half.durationMs)
+        val snapPlay = ShellMotion.slide(false, false, 1f, width, 0f, true)
+        assertEquals(ShellPresence.Parked, snapPlay.presence)
+        assertEquals(width.toFloat(), snapPlay.translationX)
+    }
 }
