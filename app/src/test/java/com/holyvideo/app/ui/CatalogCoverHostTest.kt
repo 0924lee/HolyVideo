@@ -61,52 +61,71 @@ class CatalogCoverHostTest {
     }
 
     @Test
-    fun lightAndDarkShowThePhotoAndTheFallback() {
-        val photo = photoBitmap()
-        render("rendered-preview-cover-light-not-a-phone.png", Appearance(choice = ThemeChoice.Light)) {
-            Column {
-                card(platform = "x", cover = PHOTO_URL, title = "奶咪", preview = photo)
-                card(platform = "telegram", cover = "", title = "福利2", preview = null)
-            }
+    fun lightAndDarkShowEveryRatioAndTheFallback() {
+        render("rendered-preview-cover-square-light-not-a-phone.png", Appearance(choice = ThemeChoice.Light), 4200) {
+            RatioGallery()
         }
-        render("rendered-preview-cover-dark-not-a-phone.png", Appearance(choice = ThemeChoice.Dark)) {
-            Column {
-                card(platform = "x", cover = PHOTO_URL, title = "奶咪", preview = photo)
-                card(platform = "x", cover = "", title = "小仙云", preview = null)
-                card(platform = "", cover = "", title = "未识别目录", preview = null)
-            }
+        render("rendered-preview-cover-square-dark-not-a-phone.png", Appearance(choice = ThemeChoice.Dark), 4200) {
+            RatioGallery()
         }
     }
 
     @Test
-    fun photoFillsTheRightSideAndKeepsTheCardCorner() {
-        val photo = photoBitmap()
-        val bitmap = draw(Appearance(choice = ThemeChoice.Light)) {
-            card(platform = "x", cover = PHOTO_URL, title = "奶咪", preview = photo)
+    fun everyRatioFillsTheSameSquare() {
+        val bitmap = draw(Appearance(choice = ThemeChoice.Light), 4200) { RatioGallery() }
+        val cards = cardBands(bitmap)
+        assertEquals(7, cards.size)
+        val plates = cards.take(6).map { slot ->
+            val plate = bounds(bitmap, slot) { isPlate(it) }
+            assertSquare("plate", plate)
+            assertTrue("square stays on the right $plate card $slot", plate.left > slot.left + (slot.right - slot.left) * 0.45f)
+            assertTrue("square is flush to the card edge", plate.right >= slot.right - 6)
+            plate
         }
-        val page = PAGE
-        val content = bounds(bitmap) { !near(it, page) }
-        val red = bounds(bitmap) { isPhoto(it) }
-        assertTrue("photo $red content $content", red.bottom > red.top && content.bottom > content.top)
-        assertTrue("photo is flush to the card edge", red.right >= content.right - 4)
-        assertTrue("photo reaches the top of the card", red.top <= content.top + 72)
-        assertTrue("photo reaches the bottom of the card", red.bottom >= content.bottom - 72)
+        val tallCard = cards[5]
+        val tallPlate = plates[5]
         assertTrue(
-            "photo spans the card height",
-            red.bottom - red.top > (content.bottom - content.top) * 0.7f,
+            "square grew with the card (${tallPlate.bottom} vs ${tallCard.bottom})",
+            tallPlate.bottom < tallCard.bottom - 30,
         )
-        assertTrue(
-            "top-right corner stays the page",
-            near(bitmap.getPixel(content.right, content.top), page),
-        )
-        val midY = (content.top + content.bottom) / 2
-        assertTrue("right edge is the photo", isPhoto(bitmap.getPixel(content.right.coerceAtMost(bitmap.width - 1), midY)))
-        assertFalse("title side is not the photo", isPhoto(bitmap.getPixel(content.left + 24, midY)))
+        val side = plates.first().bottom - plates.first().top
+        plates.forEach { plate ->
+            assertTrue("slot changed ${plate.bottom - plate.top} vs $side", abs((plate.bottom - plate.top) - side) <= 6)
+            assertTrue(abs((plate.right - plate.left) - side) <= 6)
+        }
+        val heights = cards.filterIndexed { index, _ -> index != 5 }.map { it.bottom - it.top }
+        heights.forEach { height ->
+            assertTrue("card height $height vs ${heights.first()}", abs(height - heights.first()) <= 8)
+        }
+        assertCrop(bitmap, plates[0], wide = true)
+        assertCrop(bitmap, plates[1], wide = false)
+        assertCrop(bitmap, plates[2], wide = null)
+        assertCrop(bitmap, plates[3], wide = true)
+        assertCrop(bitmap, plates[4], wide = false)
+        assertCrop(bitmap, plates[5], wide = true)
+        assertFalse(bounds(bitmap, cards[6]) { isPlate(it) }.let { it.right > it.left })
+        assertTrue(near(bitmap.getPixel(cards.first().right, cards.first().top), PAGE))
+    }
+
+    @Test
+    fun pendingLoadAndFallbackKeepTheLoadedCardHeight() {
+        val title = "同样的标题"
+        val loaded = cardHeight(draw(Appearance(choice = ThemeChoice.Light)) {
+            card(platform = "x", cover = PHOTO_URL, title = title, preview = plate(9, 16, "9:16"))
+        })
+        val beforeFailure = cardHeight(draw(Appearance(choice = ThemeChoice.Light)) {
+            card(platform = "x", cover = "https://cdn.example/missing.jpg", title = title, preview = null)
+        })
+        val fallback = cardHeight(draw(Appearance(choice = ThemeChoice.Light)) {
+            card(platform = "telegram", cover = "", title = title, preview = null)
+        })
+        assertTrue("pending $beforeFailure loaded $loaded", abs(beforeFailure - loaded) <= 8)
+        assertTrue("fallback $fallback loaded $loaded", abs(fallback - loaded) <= 8)
     }
 
     @Test
     fun missingCoverDoesNotChangeTheCardHeight() {
-        val photo = photoBitmap()
+        val photo = plate(16, 9, "16:9")
         val withPhoto = draw(Appearance(choice = ThemeChoice.Light)) {
             card(platform = "x", cover = PHOTO_URL, title = "同样的标题", preview = photo)
         }
@@ -118,12 +137,12 @@ class CatalogCoverHostTest {
         val photoHeight = photoBounds.bottom - photoBounds.top
         val plainHeight = plainBounds.bottom - plainBounds.top
         assertTrue("heights $photoHeight vs $plainHeight", abs(photoHeight - plainHeight) <= 6)
-        assertFalse(bounds(without) { isPhoto(it) }.let { it.bottom > it.top })
+        assertFalse(bounds(without) { isPlate(it) }.let { it.bottom > it.top })
     }
 
     @Test
     fun swappedCardsDoNotKeepThePreviousPhoto() {
-        val photo = photoBitmap()
+        val photo = plate(9, 16, "9:16")
         val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
         val page = ComposeView(activity)
         activity.setContentView(page)
@@ -162,14 +181,14 @@ class CatalogCoverHostTest {
         assertTrue("photo moved down the list ($upper -> $lower)", lower > upper + 40)
         val topCardBottom = bounds(after) { !near(it, PAGE) }.top + (lower - upper)
         val stuck = (0 until after.width step 3).any { x ->
-            (upper - 20).toInt().coerceAtLeast(0).let { y -> isPhoto(after.getPixel(x, y)) }
+            (upper - 20).toInt().coerceAtLeast(0).let { y -> isPlate(after.getPixel(x, y)) }
         }
         assertFalse("the first card kept the previous photo near y=$topCardBottom", stuck)
     }
 
     @Test
     fun actionsStayTappableAndThePhotoIsNotATarget() {
-        val photo = photoBitmap()
+        val photo = plate(16, 9, "16:9")
         var plays = 0
         var updates = 0
         var renames = 0
@@ -197,7 +216,7 @@ class CatalogCoverHostTest {
         assertEquals(1, plays)
         val bitmap = Bitmap.createBitmap(page.width, page.height, Bitmap.Config.ARGB_8888)
         page.draw(android.graphics.Canvas(bitmap))
-        val red = bounds(bitmap) { isPhoto(it) }
+        val red = bounds(bitmap) { isPlate(it) }
         val play = clickableBox(page, "播放")
         assertTrue("play overlaps the photo", play.right <= red.left + 8f)
         assertTrue("play target is tall", play.bottom - play.top >= 48f * page.resources.displayMetrics.density - 4f)
@@ -218,11 +237,11 @@ class CatalogCoverHostTest {
         val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
         val page = ComposeView(activity)
         activity.setContentView(page)
-        val title = "这是一个非常长的目录标题用来确认窄屏和大字体仍然能读"
+        val title = "测试素材 9:16 非真实视频 这是一个非常长的目录标题用来确认窄屏和大字体仍然能读"
         page.setContent {
             HolyTheme(Appearance(choice = ThemeChoice.Light)) {
                 Box(Modifier.fillMaxSize().background(Color(PAGE))) {
-                    card(platform = "telegram", cover = "", title = title, preview = null)
+                    card(platform = "telegram", cover = PHOTO_URL, title = title, preview = plate(9, 16, "9:16"))
                 }
             }
         }
@@ -246,9 +265,31 @@ class CatalogCoverHostTest {
         }
         val bitmap = Bitmap.createBitmap(width, 1800, Bitmap.Config.ARGB_8888)
         page.draw(android.graphics.Canvas(bitmap))
+        val slot = cardBands(bitmap).single()
+        val plate = bounds(bitmap, slot) { isPlate(it) }
+        assertSquare("narrow", plate)
+        assertTrue(plate.left > slot.left + (slot.right - slot.left) * 0.4f)
         File(repoRoot(), "build/card-previews").mkdirs()
-        FileOutputStream(File(repoRoot(), "build/card-previews/rendered-preview-cover-narrow-not-a-phone.png")).use {
+        FileOutputStream(File(repoRoot(), "build/card-previews/rendered-preview-cover-square-narrow-not-a-phone.png")).use {
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+    }
+
+    @Composable
+    private fun RatioGallery() {
+        Column {
+            card(platform = "x", cover = PHOTO_URL, title = "测试素材 非真实视频", preview = plate(16, 9, "16:9"))
+            card(platform = "x", cover = PHOTO_URL, title = "测试素材 非真实视频", preview = plate(9, 16, "9:16"))
+            card(platform = "x", cover = PHOTO_URL, title = "测试素材 非真实视频", preview = plate(1, 1, "1:1"))
+            card(platform = "x", cover = PHOTO_URL, title = "测试素材 非真实视频", preview = plate(8, 1, "8:1"))
+            card(platform = "x", cover = PHOTO_URL, title = "测试素材 非真实视频", preview = plate(1, 8, "1:8"))
+            card(
+                platform = "x",
+                cover = PHOTO_URL,
+                title = "测试素材 16:9 非真实视频 标题换行后正方形不能跟着变高",
+                preview = plate(16, 9, "16:9"),
+            )
+            card(platform = "telegram", cover = "", title = "测试素材 非真实视频", preview = null)
         }
     }
 
@@ -292,20 +333,60 @@ class CatalogCoverHostTest {
         coverUrl = cover,
     )
 
-    private fun photoBitmap(): androidx.compose.ui.graphics.ImageBitmap {
-        val raw = Bitmap.createBitmap(48, 72, Bitmap.Config.ARGB_8888)
-        raw.eraseColor(android.graphics.Color.rgb(24, 36, 220))
+    private fun plate(widthParts: Int, heightParts: Int, label: String): androidx.compose.ui.graphics.ImageBitmap {
+        val shortSide = 240
+        val width = if (widthParts >= heightParts) shortSide * widthParts / heightParts else shortSide
+        val height = if (heightParts >= widthParts) shortSide * heightParts / widthParts else shortSide
+        val raw = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(raw)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        paint.color = ORANGE
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+        paint.color = GRID
+        paint.strokeWidth = 3f
+        val step = minOf(width, height) / 8f
+        var grid = step
+        while (grid < width) {
+            canvas.drawLine(grid, 0f, grid, height.toFloat(), paint)
+            grid += step
+        }
+        grid = step
+        while (grid < height) {
+            canvas.drawLine(0f, grid, width.toFloat(), grid, paint)
+            grid += step
+        }
+        val band = minOf(width, height) * 0.08f
+        paint.style = android.graphics.Paint.Style.FILL
+        paint.color = TOP
+        canvas.drawRect(0f, 0f, width.toFloat(), band, paint)
+        paint.color = BOTTOM
+        canvas.drawRect(0f, height - band, width.toFloat(), height.toFloat(), paint)
+        paint.color = LEFT
+        canvas.drawRect(0f, 0f, band, height.toFloat(), paint)
+        paint.color = RIGHT
+        canvas.drawRect(width - band, 0f, width.toFloat(), height.toFloat(), paint)
+        val radius = minOf(width, height) * 0.16f
+        paint.color = CENTER
+        canvas.drawCircle(width / 2f, height / 2f, radius, paint)
+        paint.color = android.graphics.Color.WHITE
+        paint.textAlign = android.graphics.Paint.Align.CENTER
+        paint.textSize = radius * 0.7f
+        canvas.drawText(label, width / 2f, height / 2f + paint.textSize * 0.3f, paint)
         return raw.asImageBitmap()
     }
 
-    private fun render(name: String, appearance: Appearance, content: @androidx.compose.runtime.Composable () -> Unit) {
-        val bitmap = draw(appearance, content)
+    private fun render(name: String, appearance: Appearance, height: Int, content: @androidx.compose.runtime.Composable () -> Unit) {
+        val bitmap = draw(appearance, height, content)
         val dir = File(repoRoot(), "build/card-previews")
         dir.mkdirs()
         FileOutputStream(File(dir, name)).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    private fun draw(appearance: Appearance, content: @androidx.compose.runtime.Composable () -> Unit): Bitmap {
+    private fun draw(
+        appearance: Appearance,
+        height: Int = 1800,
+        content: @androidx.compose.runtime.Composable () -> Unit,
+    ): Bitmap {
         val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
         val page = ComposeView(activity)
         activity.setContentView(page)
@@ -314,12 +395,11 @@ class CatalogCoverHostTest {
                 Box(Modifier.fillMaxSize().background(Color(PAGE))) { content() }
             }
         }
-        return capture(page)
+        return capture(page, height)
     }
 
-    private fun capture(page: ComposeView): Bitmap {
+    private fun capture(page: ComposeView, height: Int = 1800): Bitmap {
         val width = 1080
-        val height = 1800
         repeat(3) {
             shadowOf(Looper.getMainLooper()).idle()
             page.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
@@ -336,7 +416,7 @@ class CatalogCoverHostTest {
         var sum = 0L
         for (y in 0 until bitmap.height step 2) {
             for (x in 0 until bitmap.width step 4) {
-                if (isPhoto(bitmap.getPixel(x, y))) {
+                if (isPlate(bitmap.getPixel(x, y))) {
                     count += 1
                     sum += y
                 }
@@ -348,12 +428,16 @@ class CatalogCoverHostTest {
 
     private data class Edges(val left: Int, val top: Int, val right: Int, val bottom: Int)
 
-    private fun bounds(bitmap: Bitmap, match: (Int) -> Boolean): Edges {
+    private fun bounds(bitmap: Bitmap, match: (Int) -> Boolean): Edges = bounds(bitmap, null, match)
+
+    private fun bounds(bitmap: Bitmap, limit: Edges?, match: (Int) -> Boolean): Edges {
+        val topLimit = limit?.top ?: 0
+        val bottomLimit = limit?.bottom ?: (bitmap.height - 1)
         var left = bitmap.width
         var top = bitmap.height
         var right = -1
         var bottom = -1
-        for (y in 0 until bitmap.height step 2) {
+        for (y in topLimit..bottomLimit step 2) {
             for (x in 0 until bitmap.width step 2) {
                 if (!match(bitmap.getPixel(x, y))) continue
                 if (x < left) left = x
@@ -365,10 +449,126 @@ class CatalogCoverHostTest {
         return Edges(left, top, right, bottom)
     }
 
-    private fun isPhoto(pixel: Int): Boolean {
-        return android.graphics.Color.blue(pixel) > 190 &&
-            android.graphics.Color.red(pixel) < 70 &&
-            android.graphics.Color.green(pixel) < 80
+    private fun cardBands(bitmap: Bitmap): List<Edges> {
+        val found = ArrayList<Edges>()
+        var top = -1
+        for (y in 0..bitmap.height) {
+            val row = y < bitmap.height && (0 until bitmap.width step 6).any { x -> !near(bitmap.getPixel(x, y), PAGE) }
+            if (row && top < 0) top = y
+            if (!row && top >= 0) {
+                var left = bitmap.width
+                var right = 0
+                for (scan in top until y step 2) {
+                    for (x in 0 until bitmap.width step 2) {
+                        if (near(bitmap.getPixel(x, scan), PAGE)) continue
+                        if (x < left) left = x
+                        if (x > right) right = x
+                    }
+                }
+                found += Edges(left, top, right, y - 1)
+                top = -1
+            }
+        }
+        return found
+    }
+
+    private fun cardHeight(bitmap: Bitmap): Int {
+        val card = cardBands(bitmap).single()
+        return card.bottom - card.top
+    }
+
+    private fun assertSquare(label: String, edges: Edges) {
+        val width = edges.right - edges.left
+        val height = edges.bottom - edges.top
+        assertTrue("$label is not a square ${width}x$height $edges", width > 80 && abs(width - height) <= 8)
+    }
+
+    private fun assertCrop(bitmap: Bitmap, plate: Edges, wide: Boolean?) {
+        val height = plate.bottom - plate.top
+        val inset = (height * 0.04f).toInt().coerceAtLeast(4)
+        val topCount = count(bitmap, plate.left + inset, plate.right - inset, plate.top + 2, plate.top + inset * 2) { isTop(it) }
+        val bottomCount = count(bitmap, plate.left + inset, plate.right - inset, plate.bottom - inset * 2, plate.bottom - 2) { isBottom(it) }
+        val leftCount = count(bitmap, plate.left + 2, plate.left + inset * 2, plate.top + inset, plate.bottom - inset) { isLeft(it) }
+        val rightCount = count(bitmap, plate.right - inset * 2, plate.right - 2, plate.top + inset, plate.bottom - inset) { isRight(it) }
+        val center = bounds(bitmap, plate) { isCenter(it) }
+        val centerWidth = center.right - center.left
+        val centerHeight = center.bottom - center.top
+        assertTrue("center marker distorted $centerWidth x $centerHeight", centerWidth > 12 && abs(centerWidth - centerHeight) <= 8)
+        val centerX = (center.left + center.right) / 2
+        val centerY = (center.top + center.bottom) / 2
+        assertTrue("center drifted", abs(centerX - (plate.left + plate.right) / 2) <= height / 8)
+        assertTrue("center drifted vertically", abs(centerY - (plate.top + plate.bottom) / 2) <= height / 8)
+        when (wide) {
+            true -> {
+                assertTrue("wide plate lost its top band ($topCount)", topCount > 4)
+                assertTrue("wide plate lost its bottom band ($bottomCount)", bottomCount > 4)
+                assertTrue("wide plate kept the left band ($leftCount)", leftCount == 0)
+                assertTrue("wide plate kept the right band ($rightCount)", rightCount == 0)
+            }
+            false -> {
+                assertTrue("tall plate lost its left band ($leftCount)", leftCount > 4)
+                assertTrue("tall plate lost its right band ($rightCount)", rightCount > 4)
+                assertTrue("tall plate kept the top band ($topCount)", topCount == 0)
+                assertTrue("tall plate kept the bottom band ($bottomCount)", bottomCount == 0)
+            }
+            null -> {
+                assertTrue("square plate lost a band $topCount $bottomCount $leftCount $rightCount", topCount > 4 && bottomCount > 4 && leftCount > 4 && rightCount > 4)
+            }
+        }
+    }
+
+    private fun count(bitmap: Bitmap, left: Int, right: Int, top: Int, bottom: Int, match: (Int) -> Boolean): Int {
+        var seen = 0
+        val yStart = top.coerceAtLeast(0)
+        val yEnd = bottom.coerceAtMost(bitmap.height - 1)
+        val xStart = left.coerceAtLeast(0)
+        val xEnd = right.coerceAtMost(bitmap.width - 1)
+        for (y in yStart..yEnd step 2) {
+            for (x in xStart..xEnd step 2) {
+                if (match(bitmap.getPixel(x, y))) seen += 1
+            }
+        }
+        return seen
+    }
+
+    private fun isPlate(pixel: Int): Boolean {
+        return isOrange(pixel) || isGrid(pixel) || isTop(pixel) || isBottom(pixel) || isLeft(pixel) || isRight(pixel) || isCenter(pixel)
+    }
+
+    private fun isOrange(pixel: Int): Boolean {
+        return channel(pixel, 0) > 210 && channel(pixel, 1) in 90..190 && channel(pixel, 2) < 70
+    }
+
+    private fun isGrid(pixel: Int): Boolean {
+        return channel(pixel, 0) in 160..230 && channel(pixel, 1) in 55..125 && channel(pixel, 2) < 45
+    }
+
+    private fun isTop(pixel: Int): Boolean {
+        return channel(pixel, 0) < 70 && channel(pixel, 1) > 150 && channel(pixel, 2) > 150
+    }
+
+    private fun isBottom(pixel: Int): Boolean {
+        return channel(pixel, 0) < 50 && channel(pixel, 1) > 140 && channel(pixel, 2) < 90
+    }
+
+    private fun isLeft(pixel: Int): Boolean {
+        return channel(pixel, 0) in 40..130 && channel(pixel, 1) < 80 && channel(pixel, 2) > 140
+    }
+
+    private fun isRight(pixel: Int): Boolean {
+        return channel(pixel, 0) > 200 && channel(pixel, 1) > 160 && channel(pixel, 2) < 80
+    }
+
+    private fun isCenter(pixel: Int): Boolean {
+        return channel(pixel, 0) > 150 && channel(pixel, 1) < 70 && channel(pixel, 2) > 180
+    }
+
+    private fun channel(pixel: Int, index: Int): Int {
+        return when (index) {
+            0 -> android.graphics.Color.red(pixel)
+            1 -> android.graphics.Color.green(pixel)
+            else -> android.graphics.Color.blue(pixel)
+        }
     }
 
     private fun near(pixel: Int, page: Int): Boolean {
@@ -460,5 +660,12 @@ class CatalogCoverHostTest {
     private companion object {
         const val PHOTO_URL = "https://cdn.example/first.jpg"
         const val PAGE = 0xFF2F6B4F.toInt()
+        const val ORANGE = 0xFFFF8C14.toInt()
+        const val GRID = 0xFFD26400.toInt()
+        const val TOP = 0xFF00BEC8.toInt()
+        const val BOTTOM = 0xFF00AA28.toInt()
+        const val LEFT = 0xFF5028B4.toInt()
+        const val RIGHT = 0xFFFAD21E.toInt()
+        const val CENTER = 0xFFBE00FF.toInt()
     }
 }

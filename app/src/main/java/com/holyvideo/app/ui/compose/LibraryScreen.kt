@@ -4,7 +4,6 @@ import android.view.View
 import android.widget.ImageView
 import android.widget.Toast
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,12 +12,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -48,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.load
 import coil.request.ImageRequest
+import coil.size.Scale
 import com.holyvideo.app.catalog.CatalogCover
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.holyvideo.app.catalog.CatalogNames
@@ -240,7 +238,7 @@ private sealed interface LibraryDialog {
     data class Delete(val catalog: CatalogEntity) : LibraryDialog
 }
 
-internal fun catalogCoverLane(cardWidth: Dp): Dp {
+internal fun catalogCoverSide(cardWidth: Dp): Dp {
     if (cardWidth <= 0.dp) return 0.dp
     val wanted = minOf(cardWidth * 0.38f, 180.dp)
     val textFloor = minOf(168.dp, cardWidth * 0.58f)
@@ -275,13 +273,12 @@ internal fun CatalogCard(
     Column(Modifier.padding(top = 12.dp)) {
         GroupCard {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val lane = catalogCoverLane(maxWidth)
-                Box(Modifier.matchParentSize()) {
-                    CatalogCoverPane(
-                        modifier = Modifier.align(Alignment.CenterEnd).width(lane).fillMaxHeight(),
-                        platform = item.sourcePlatform,
-                        showPhoto = showPhoto,
-                        photo = if (!showPhoto) {
+                val side = catalogCoverSide(maxWidth)
+                CatalogCoverPane(
+                    modifier = Modifier.align(Alignment.TopEnd).size(side),
+                    platform = item.sourcePlatform,
+                    showPhoto = showPhoto,
+                    photo = if (!showPhoto) {
                             null
                         } else if (preview != null) {
                             {
@@ -294,14 +291,13 @@ internal fun CatalogCard(
                             }
                         } else {
                             { CoverImage(remote) { failedUrl -> if (failedUrl == remote) failed = true } }
-                        },
-                    )
-                }
+                    },
+                )
                 Column(Modifier.fillMaxWidth()) {
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = lane, top = 12.dp)
+                            .padding(start = 16.dp, end = side, top = 12.dp)
                             .clickable(enabled = !busy, onClick = onPlay),
                     ) {
                         Text(
@@ -330,7 +326,7 @@ internal fun CatalogCard(
                         )
                     }
                     FlowRow(
-                        modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = lane, bottom = 4.dp),
+                        modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = side, bottom = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         TextAction("更新", enabled = !busy, onClick = onUpdate)
@@ -351,16 +347,9 @@ private fun CatalogCoverPane(
     photo: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val card = GroupedSurface.card(MiuixTheme.colorScheme)
     Box(modifier.clearAndSetSemantics { }) {
         if (showPhoto && photo != null) {
             Box(Modifier.fillMaxSize()) { photo() }
-            Box(
-                Modifier
-                    .fillMaxHeight()
-                    .width(36.dp)
-                    .background(Brush.horizontalGradient(listOf(card, Color.Transparent))),
-            )
         } else {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val mark = minOf(maxWidth, maxHeight, 104.dp) * 0.72f
@@ -398,6 +387,7 @@ private fun CoverImage(url: String, onFailed: (String) -> Unit) {
             view.load(url) {
                 crossfade(false)
                 size(360)
+                scale(Scale.FILL)
                 memoryCacheKey(url)
                 diskCacheKey(url)
                 listener(
