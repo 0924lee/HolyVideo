@@ -45,7 +45,9 @@ class PlayerRailTest {
         val feedSource = File(root, "app/src/main/java/com/holyvideo/app/ui/FeedActivity.kt").readText()
         assertFalse(feedSource.contains("importButton"))
         assertFalse(feedSource.contains("libraryButton"))
-        assertTrue(feedSource.contains("openSettingsTab()"))
+        assertTrue(feedSource.contains("onTab = ::selectTab"))
+        assertFalse(feedSource.contains("settingsButton"))
+        assertFalse(feedSource.contains("onOpenSettings"))
         assertTrue(feedSource.contains("launchImport()"))
         val library = File(root, "app/src/main/java/com/holyvideo/app/ui/compose/LibraryScreen.kt").readText()
         assertTrue(library.contains("导入文件"))
@@ -58,15 +60,15 @@ class PlayerRailTest {
     fun railOrderPutsLandscapeWhereTheOriginalPostWas() {
         val holder = holder(toggles = { })
         val rail = holder.itemView.findViewById<LinearLayout>(R.id.sideRail)
-        assertEquals(5, rail.childCount)
+        assertEquals(4, rail.childCount)
         assertEquals(R.id.muteButton, rail.getChildAt(0).id)
         assertEquals(R.id.playlistButton, rail.getChildAt(1).id)
         assertEquals(R.id.qualityButton, rail.getChildAt(2).id)
-        assertEquals(R.id.settingsButton, rail.getChildAt(3).id)
-        assertEquals(R.id.orientationButton, rail.getChildAt(4).id)
+        assertEquals(R.id.orientationButton, rail.getChildAt(3).id)
         assertEquals(1, count(holder.itemView, R.id.orientationButton))
         assertEquals("横屏", holder.itemView.findViewById<TextView>(R.id.orientationLabel).text.toString())
         val railText = (0 until rail.childCount).joinToString(" ") { childText(rail.getChildAt(it)) }
+        assertFalse(railText.contains("设置"))
         assertFalse(railText.contains("原帖"))
         val status = holder.itemView.findViewById<TextView>(R.id.statusOpen)
         assertEquals("打开原帖", status.text.toString())
@@ -78,6 +80,7 @@ class PlayerRailTest {
         assertTrue(adapterSource.contains("postUrl"))
         assertTrue(adapterSource.contains("statusOpen"))
         assertFalse(adapterSource.contains("openButton"))
+        assertFalse(adapterSource.contains("settingsButton"))
     }
 
     @Test
@@ -162,7 +165,7 @@ class PlayerRailTest {
                 last.bottom <= visibleBottom + 2 && last.bottom > placed.scroller.scrollY,
             )
         }
-        val gaps = (1 until 5).map {
+        val gaps = (1 until 4).map {
             (placed.holder.itemView.findViewById<LinearLayout>(R.id.sideRail).getChildAt(it).layoutParams as LinearLayout.LayoutParams).topMargin
         }
         assertEquals(1, gaps.distinct().size)
@@ -219,7 +222,6 @@ class PlayerRailTest {
             onScrubbing = {},
             onOpenPlaylist = {},
             onOpenQuality = {},
-            onOpenSettings = {},
             onToggleOrientation = toggles,
             onVideoTap = { true },
             onChromeNudged = nudges,

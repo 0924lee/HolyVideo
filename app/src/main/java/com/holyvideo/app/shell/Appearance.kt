@@ -11,6 +11,9 @@ data class Appearance(
 ) {
     fun normalized(): Appearance = decode(choice.stored, monet, blur, floatingBar, liquidGlass)
 
+    /** Play-page bar only. Catalog pages keep [choice] and [monet]. */
+    fun forPlaybackChrome(): Appearance = copy(choice = ThemeChoice.Dark)
+
     companion object {
         const val ACCENT: Long = 0xFF3482FF
         const val MONET_SDK = 31
@@ -116,6 +119,70 @@ object AppearancePolicy {
     }
 }
 
+enum class ShellPresence { Cover, Parked }
+
+data class ShellSlidePlan(
+    val translationX: Float,
+    val presence: ShellPresence,
+    val animateToX: Float?,
+    val durationMs: Long,
+)
+
 object ShellMotion {
+    const val ENTER_MS = 320L
+    const val EXIT_MS = 260L
+
     fun animates(durationScale: Float): Boolean = durationScale > 0f
+
+    fun travelPx(widthPx: Int): Float = widthPx.coerceAtLeast(1).toFloat()
+
+    /**
+     * Full-width slide of the catalog shell across the player.
+     * A parked shell sits off-screen so the next enter starts from the far side
+     * instead of popping on. [visible] is the shell's current drawn state.
+     */
+    fun slide(
+        onCatalog: Boolean,
+        slide: Boolean,
+        durationScale: Float,
+        widthPx: Int,
+        translationX: Float,
+        visible: Boolean,
+    ): ShellSlidePlan {
+        val travel = travelPx(widthPx)
+        if (!slide || !animates(durationScale)) {
+            return ShellSlidePlan(
+                translationX = if (onCatalog) 0f else travel,
+                presence = if (onCatalog) ShellPresence.Cover else ShellPresence.Parked,
+                animateToX = null,
+                durationMs = 0L,
+            )
+        }
+        val scale = durationScale.coerceAtLeast(0f)
+        if (onCatalog) {
+            val start = if (visible) translationX else travel
+            return ShellSlidePlan(
+                translationX = start,
+                presence = ShellPresence.Cover,
+                animateToX = 0f,
+                durationMs = (ENTER_MS * scale).toLong().coerceAtLeast(1L),
+            )
+        }
+        if (!visible) {
+            return ShellSlidePlan(travel, ShellPresence.Parked, null, 0L)
+        }
+        return ShellSlidePlan(
+            translationX = translationX,
+            presence = ShellPresence.Cover,
+            animateToX = travel,
+            durationMs = (EXIT_MS * scale).toLong().coerceAtLeast(1L),
+        )
+    }
+
+    fun park(widthPx: Int): ShellSlidePlan = ShellSlidePlan(
+        translationX = travelPx(widthPx),
+        presence = ShellPresence.Parked,
+        animateToX = null,
+        durationMs = 0L,
+    )
 }

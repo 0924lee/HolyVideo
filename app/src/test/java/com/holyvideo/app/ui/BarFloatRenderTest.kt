@@ -84,6 +84,47 @@ class BarFloatRenderTest {
     }
 
     @Test
+    fun playBarStaysDarkWhileThePageBehindItStaysLight() {
+        val light = Appearance(
+            choice = ThemeChoice.Light,
+            monet = true,
+            blur = true,
+            floatingBar = true,
+            liquidGlass = true,
+        )
+        val play = light.forPlaybackChrome()
+        assertTrue(play.choice == ThemeChoice.Dark && play.monet && play.liquidGlass)
+        val bitmap = draw(
+            floating = true,
+            name = "rendered-preview-play-bar-dark-not-a-phone.png",
+            appearance = play,
+        )
+        val density = 3
+        val gap = FloatingBarSpec.bottomGapDp(0) * density
+        val capsule = FloatingBarSpec.CAPSULE_DP * density
+        val metrics = FloatingBarSpec.metrics(3, bitmap.width / density.toFloat(), 0f)
+        val capsuleTop = bitmap.height - gap - capsule
+        val y = capsuleTop + 10
+        val page = bitmap.getPixel(8, bitmap.height - 160 * density - 40)
+        val unselectedX = ((metrics.sideDp + FloatingBarSpec.INNER_DP + metrics.itemDp * 0.5f) * density).toInt()
+        val selectedX = ((metrics.sideDp + FloatingBarSpec.INNER_DP + metrics.itemDp * 2.5f) * density).toInt()
+        val unselected = bitmap.getPixel(unselectedX, y)
+        val selected = bitmap.getPixel(selectedX, capsuleTop + 22)
+        val glyph = bitmap.getPixel(unselectedX, bitmap.height - gap - capsule / 2 - 18)
+        assertTrue("page ${hex(page)} stays light", lum(page) > 0.75f)
+        assertTrue("unselected capsule ${hex(unselected)} stays dark", lum(unselected) < 0.45f)
+        assertTrue("selected pill ${hex(selected)} stays dark", lum(selected) < 0.62f)
+        assertTrue("glyph ${hex(glyph)} stays lighter than the capsule ${hex(unselected)}", lum(glyph) > lum(unselected) + 0.2f)
+        val docked = draw(
+            floating = false,
+            name = "rendered-preview-play-bar-docked-dark-not-a-phone.png",
+            appearance = play.copy(floatingBar = false),
+        )
+        val edge = docked.getPixel(24, docked.height - 176)
+        assertTrue("docked ${hex(edge)} stays dark", lum(edge) < 0.45f)
+    }
+
+    @Test
     fun dockedBarReachesTheScreenEdge() {
         val bitmap = draw(floating = false, name = "rendered-preview-docked-bar-light-not-a-phone.png")
         val edge = bitmap.getPixel(4, bitmap.height - 8)
@@ -110,12 +151,13 @@ class BarFloatRenderTest {
         floating: Boolean,
         name: String,
         surface: BarSurface = BarSurface.Solid,
+        appearance: Appearance = Appearance(choice = ThemeChoice.Light, floatingBar = floating),
     ): Bitmap {
         val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
         val view = ComposeView(activity)
         activity.setContentView(view)
         view.setContent {
-            HolyTheme(Appearance(choice = ThemeChoice.Light, floatingBar = floating)) {
+            HolyTheme(appearance) {
                 Box(Modifier.fillMaxSize().background(Color(0xFFF7F7F7))) {
                     Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(160.dp)) {
                         Box(Modifier.weight(1f).fillMaxHeight().background(Color.Red))
@@ -166,6 +208,13 @@ class BarFloatRenderTest {
         return abs(android.graphics.Color.red(a) - android.graphics.Color.red(b)) +
             abs(android.graphics.Color.green(a) - android.graphics.Color.green(b)) +
             abs(android.graphics.Color.blue(a) - android.graphics.Color.blue(b))
+    }
+
+    private fun lum(pixel: Int): Float {
+        val red = android.graphics.Color.red(pixel) / 255f
+        val green = android.graphics.Color.green(pixel) / 255f
+        val blue = android.graphics.Color.blue(pixel) / 255f
+        return 0.299f * red + 0.587f * green + 0.114f * blue
     }
 
     private fun hex(pixel: Int): String = String.format("#%08X", pixel)
