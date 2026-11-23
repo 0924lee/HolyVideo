@@ -15,7 +15,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.view.animation.PathInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -48,9 +47,9 @@ import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.shell.MainTab
 import com.holyvideo.app.shell.ShellMotion
 import com.holyvideo.app.shell.ShellNavigation
+import com.holyvideo.app.shell.ShellSlideDriver
 import com.holyvideo.app.shell.ShellPage
 import com.holyvideo.app.shell.ShellPlace
-import com.holyvideo.app.shell.ShellPresence
 import com.holyvideo.app.shell.ShellSlidePlan
 import com.holyvideo.app.shell.TabPlayback
 import com.holyvideo.app.shell.stored
@@ -237,6 +236,8 @@ class FeedActivity : AppCompatActivity() {
         enableEdgeToEdge()
         binding = ActivityFeedBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        binding.root.clipChildren = false
+        binding.root.clipToPadding = false
         adapter.onTelegram = { clip, seek, paused -> resolveTelegram(clip, seek, paused, strict = false) }
         adapter.onTelegramFull = { clip, seek, paused -> resolveTelegram(clip, seek, paused, strict = true) }
         adapter.previewOf = { key -> TelegramClient.get(this).cachedPreview(key) }
@@ -855,41 +856,34 @@ class FeedActivity : AppCompatActivity() {
 
     private var shellWarmToken: String? = null
 
+    private val shellSlide: ShellSlideDriver by lazy {
+        ShellSlideDriver(
+            shell = binding.pageShell,
+            root = binding.root,
+            durationScale = {
+                runCatching {
+                    Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE)
+                }.getOrDefault(1f)
+            },
+            stillExiting = { place.tab == MainTab.Play },
+            widthPx = { shellWidth() },
+        )
+    }
+
     private fun shellWidth(): Int {
         val shell = binding.pageShell
         return if (shell.width > 0) shell.width else binding.root.width
     }
 
     private fun applyShellPlan(plan: ShellSlidePlan) {
-        val shell = binding.pageShell
-        shell.translationX = plan.translationX
-        shell.visibility = if (plan.presence == ShellPresence.Cover) View.VISIBLE else View.INVISIBLE
+        shellSlide.apply(plan)
     }
 
     private fun syncShellVisibility(slideOverlay: Boolean = false) {
         val pages = place.tab != MainTab.Play
         val bar = ShellNavigation.showBar(place, landscape, chromeVisible, keyboardOpen)
-        val shell = binding.pageShell
-        shell.animate().cancel()
-        val scale = runCatching {
-            Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE)
-        }.getOrDefault(1f)
-        val plan = ShellMotion.slide(
-            onCatalog = pages,
-            slide = slideOverlay,
-            durationScale = scale,
-            widthPx = shellWidth(),
-            translationX = shell.translationX,
-            visible = shell.visibility == View.VISIBLE,
-        )
         binding.playBar.visibility = if (!pages && bar) View.VISIBLE else View.GONE
-        applyShellPlan(plan)
-        val target = plan.animateToX ?: return
-        val exiting = !pages
-        val ease = PathInterpolator(0.22f, 1f, 0.36f, 1f)
-        shell.animate().translationX(target).setDuration(plan.durationMs).setInterpolator(ease).withEndAction {
-            if (exiting && place.tab == MainTab.Play) applyShellPlan(ShellMotion.park(shellWidth()))
-        }.start()
+        shellSlide.sync(onCatalog = pages, slide = slideOverlay)
     }
 
     /**
@@ -927,9 +921,8 @@ class FeedActivity : AppCompatActivity() {
                 if (observer.isAlive) observer.removeOnPreDrawListener(this)
                 shell.post {
                     if (place.tab != MainTab.Play) return@post
-                    val parked = ShellMotion.park(shellWidth())
-                    if (shell.translationX < parked.translationX - 1f) return@post
-                    applyShellPlan(parked)
+                    if (!shellSlide.warmParkAllowed()) return@post
+                    applyShellPlan(ShellMotion.park(shellWidth()))
                 }
                 return true
             }

@@ -36,14 +36,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -85,6 +83,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sign
 import kotlin.math.sin
@@ -153,15 +152,34 @@ private fun rememberGravityRotatedHighlight(base: Highlight, extraDegrees: Float
     }
 }
 
-/** Same effect block as IosLiquidGlassNavigationBar: vibrancy, a short blur, then the lens. */
+/**
+ * Vibrancy, a short blur, then a thin rim lens.
+ *
+ * The example uses a 24dp lens and 40dp of sampling padding. On this 64dp
+ * capsule that band covers the selected pill and refracts the black letterbox
+ * (the video frame is not in the view sample) into a dark bite along the top.
+ * The rim stays inside an eighth of the short side, and at most 8dp.
+ */
+internal fun liquidRimPx(minSidePx: Float, requestedPx: Float): Float {
+    if (minSidePx <= 0f || requestedPx <= 0f) return 0f
+    return min(requestedPx, minSidePx * 0.125f)
+}
+
 internal fun BackdropEffectScope.liquidGlass() {
-    padding = maxOf(padding, 40.dp.toPx())
+    val rim = liquidRimPx(size.minDimension, 8.dp.toPx())
+    padding = maxOf(padding, rim + 2.dp.toPx())
     vibrancy()
     blur(4.dp.toPx(), 4.dp.toPx())
     lens(
-        refractionHeight = 24.dp.toPx(),
-        refractionAmount = 24.dp.toPx(),
+        refractionHeight = rim,
+        refractionAmount = rim * 0.35f,
     )
+}
+
+/** Keep a pressed pill inside the 64dp capsule. 78/56 was taller than the capsule and clipped the top. */
+internal fun pillDrawScale(scale: Float): Float {
+    val limit = FloatingBarSpec.CAPSULE_DP.toFloat() / FloatingBarSpec.PILL_DP.toFloat() * 0.96f
+    return scale.coerceIn(0.94f, limit)
 }
 
 /** Library blur and highlight, without the example lens. */
@@ -244,7 +262,7 @@ internal fun HolyLiquidCapsule(
             valueRange = 0f..last,
             visibilityThreshold = 0.001f,
             initialScale = 1f,
-            pressedScale = 78f / 56f,
+            pressedScale = pillDrawScale(78f / 56f),
             canDrag = { position -> position.x in 0f..totalWidthPx },
             onDragStarted = { position ->
                 finger[0] = position.x
@@ -333,10 +351,6 @@ internal fun HolyLiquidCapsule(
                     tabWidthPx = ((totalWidthPx - paddingPx * 2f) / tabs.size).coerceAtLeast(0f)
                 }
                 .graphicsLayer { translationX = panelOffset }
-                .dropShadow(
-                    shape = pillShape,
-                    shadow = Shadow(radius = 10.dp, color = Color.Black, alpha = if (isDark) 0.2f else 0.1f),
-                )
                 .drawBackdrop(
                     backdrop = backdrop,
                     shape = { pillShape },
@@ -347,7 +361,7 @@ internal fun HolyLiquidCapsule(
                             val width = size.width.coerceAtLeast(1f)
                             val scale = lerp(1f, 1f + 16.dp.toPx() / width, dampedDrag.pressProgress)
                             scaleX = scale
-                            scaleY = scale
+                            scaleY = 1f
                         }
                     },
                     onDrawSurface = { drawRect(tint) },
@@ -434,11 +448,11 @@ internal fun HolyLiquidCapsule(
                         highlight = { pillHighlight.value.copy(alpha = press) },
                         layerBlock = {
                             if (motion) {
-                                scaleX = dampedDrag.scaleX
-                                scaleY = dampedDrag.scaleY
                                 val velocity = dampedDrag.velocity / 10f
-                                scaleX /= 1f - (velocity * 0.75f).coerceIn(-0.2f, 0.2f)
-                                scaleY *= 1f - (velocity * 0.25f).coerceIn(-0.2f, 0.2f)
+                                val rawX = dampedDrag.scaleX / (1f - (velocity * 0.75f).coerceIn(-0.2f, 0.2f))
+                                val rawY = dampedDrag.scaleY * (1f - (velocity * 0.25f).coerceIn(-0.2f, 0.2f))
+                                scaleX = pillDrawScale(rawX)
+                                scaleY = pillDrawScale(rawY)
                             }
                         },
                         onDrawSurface = {

@@ -38,9 +38,7 @@ import com.holyvideo.app.shell.ShellPage
 import com.holyvideo.app.shell.ShellPlace
 import com.holyvideo.app.ui.LibraryViewModel
 import android.provider.Settings
-import top.yukonga.miuix.kmp.utils.PagerInterceptionMode
 import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
-import top.yukonga.miuix.kmp.utils.pagerGestureOverride
 import top.yukonga.miuix.kmp.utils.springAnimateToPage
 
 @Composable
@@ -203,11 +201,7 @@ private fun CatalogPager(
     HorizontalPager(
         modifier = Modifier
             .fillMaxSize()
-            .pagerGestureOverride(
-                pagerState = pager,
-                mode = PagerInterceptionMode.CrossAxisInterceptor,
-                enabled = scroll,
-            ),
+            .catalogPageSwipe(pager = pager, enabled = scroll),
         state = pager,
         beyondViewportPageCount = 1,
         userScrollEnabled = false,

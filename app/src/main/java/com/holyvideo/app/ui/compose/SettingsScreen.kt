@@ -1,7 +1,10 @@
 package com.holyvideo.app.ui.compose
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -9,9 +12,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -20,8 +26,10 @@ import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.ui.DeveloperDetailSheet
 import com.holyvideo.app.catalog.ScaleMode
 import top.yukonga.miuix.kmp.basic.Slider
+import top.yukonga.miuix.kmp.basic.SliderDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(
@@ -191,11 +199,39 @@ fun SettingsScreen(
     }
 }
 
+/**
+ * Track and thumb draw at 0.9× [SliderDefaults.MinHeight]. The slider box stays
+ * at [touchHeight] so the finger target does not shrink with the ink.
+ */
+internal object CacheSliderMetrics {
+    val touchHeight = SliderDefaults.MinHeight
+    val visualHeight = SliderDefaults.MinHeight * 0.9f
+    const val VISUAL_SCALE = 0.9f
+
+    fun fractionToMb(fraction: Float): Int {
+        val clamped = fraction.coerceIn(0f, 1f)
+        val index = (clamped * (PlayerSettings.CACHE_STEP_COUNT - 1)).roundToInt()
+        return PlayerSettings.cacheMbForStep(index)
+    }
+
+    fun thumbFraction(x: Float, width: Float, thumbRadius: Float): Float {
+        val available = (width - 2f * thumbRadius).coerceAtLeast(1f)
+        return ((x - thumbRadius) / available).coerceIn(0f, 1f)
+    }
+}
+
 @Composable
-private fun CacheLimit(mb: Int, onChange: (Int) -> Unit, onFinished: () -> Unit) {
+internal fun CacheLimit(
+    mb: Int,
+    onChange: (Int) -> Unit,
+    onFinished: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
     val index = PlayerSettings.cacheStepIndex(mb).toFloat()
+    val seek = rememberUpdatedState(onChange)
+    val finished = rememberUpdatedState(onFinished)
     androidx.compose.foundation.layout.Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             top.yukonga.miuix.kmp.basic.Icon(
@@ -209,11 +245,38 @@ private fun CacheLimit(mb: Int, onChange: (Int) -> Unit, onFinished: () -> Unit)
         }
         Slider(
             value = index,
-            onValueChange = { next -> onChange(PlayerSettings.cacheMbForStep(next.toInt())) },
-            modifier = Modifier.fillMaxWidth().padding(start = 36.dp, top = 4.dp),
+            onValueChange = { next -> seek.value(PlayerSettings.cacheMbForStep(next.roundToInt())) },
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(start = 36.dp, top = 4.dp)
+                .height(CacheSliderMetrics.touchHeight)
+                .pointerInput(Unit) {
+                    val slop = viewConfiguration.touchSlop
+                    val thumbRadius = CacheSliderMetrics.visualHeight.toPx() / 2f
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+                        val start = down.position
+                        var moved = 0f
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Final)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                            if (!change.pressed) {
+                                if (moved <= slop) {
+                                    val fraction = CacheSliderMetrics.thumbFraction(start.x, size.width.toFloat(), thumbRadius)
+                                    seek.value(CacheSliderMetrics.fractionToMb(fraction))
+                                    finished.value()
+                                }
+                                return@awaitEachGesture
+                            }
+                            val delta = change.position - change.previousPosition
+                            moved += kotlin.math.abs(delta.x) + kotlin.math.abs(delta.y)
+                        }
+                    }
+                },
             valueRange = 0f..(PlayerSettings.CACHE_STEP_COUNT - 1).toFloat(),
             steps = (PlayerSettings.CACHE_STEP_COUNT - 2).coerceAtLeast(0),
-            onValueChangeFinished = onFinished,
+            onValueChangeFinished = { finished.value() },
+            height = CacheSliderMetrics.visualHeight,
         )
         Text(
             "从 128 MB 到 10 GB，每档 128 MB。",
