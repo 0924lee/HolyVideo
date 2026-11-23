@@ -26,8 +26,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathNode
+import androidx.compose.ui.graphics.vector.VectorGroup
+import androidx.compose.ui.graphics.vector.VectorNode
+import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,19 +64,29 @@ internal object HolyIcons {
         }
     }.build()
 
+    // Triangle centroid sits on the 24px center. Height matches the gear's ink.
     val Play: ImageVector = icon("Play") {
-        moveTo(9f, 7f)
-        lineTo(9f, 17f)
-        lineTo(17f, 12f)
+        moveTo(7f, 3f)
+        lineTo(7f, 21f)
+        lineTo(22f, 12f)
         close()
     }
     val Resources: ImageVector = icon("Resources") {
-        moveTo(4f, 6f)
+        moveTo(2.8f, 3.2f)
+        lineTo(9f, 3.2f)
+        lineTo(10.8f, 5.4f)
+        lineTo(21.2f, 5.4f)
+        lineTo(21.2f, 20.6f)
+        lineTo(2.8f, 20.6f)
+        close()
+    }
+    val Chevron: ImageVector = icon("Chevron") {
+        moveTo(8.6f, 7.4f)
         lineTo(10f, 6f)
-        lineTo(12f, 8f)
-        lineTo(20f, 8f)
-        lineTo(20f, 18f)
-        lineTo(4f, 18f)
+        lineTo(16f, 12f)
+        lineTo(10f, 18f)
+        lineTo(8.6f, 16.6f)
+        lineTo(13.2f, 12f)
         close()
     }
     // Apache-2.0 Material Icons settings glyph.
@@ -83,23 +98,126 @@ internal object HolyIcons {
             fill = SolidColor(Color.Black),
         )
     }.build()
-    val Palette: ImageVector = icon("Palette") {
-        moveTo(12f, 3f)
-        arcToRelative(9f, 9f, 0f, true, false, 0f, 18f)
-        arcToRelative(2f, 2f, 0f, false, false, 2f, -2f)
-        verticalLineToRelative(-0.6f)
-        arcToRelative(1.5f, 1.5f, 0f, false, true, 1.5f, -1.5f)
-        horizontalLineToRelative(2.2f)
-        arcToRelative(3f, 3f, 0f, false, false, 3f, -3f)
-        arcToRelative(9f, 9f, 0f, false, false, -8.7f, -10.9f)
-        close()
-    }
+    val Palette: ImageVector = ImageVector.Builder("Palette", 24.dp, 24.dp, 24f, 24f).apply {
+        path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
+            disc(12f, 12f, 9f)
+            disc(8.2f, 9.2f, 1.35f)
+            disc(12.4f, 7.4f, 1.35f)
+            disc(15.6f, 10.6f, 1.35f)
+            disc(9.4f, 14.6f, 1.35f)
+        }
+    }.build()
 
     private fun icon(name: String, block: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit): ImageVector {
         return ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
             path(fill = SolidColor(Color.Black), pathBuilder = block)
         }.build()
     }
+}
+
+private fun androidx.compose.ui.graphics.vector.PathBuilder.disc(cx: Float, cy: Float, r: Float) {
+    moveTo(cx, cy - r)
+    arcTo(r, r, 0f, true, true, cx, cy + r)
+    arcTo(r, r, 0f, true, true, cx, cy - r)
+    close()
+}
+
+internal data class GlyphInk(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+) {
+    val width: Float get() = right - left
+    val height: Float get() = bottom - top
+    val centerX: Float get() = (left + right) / 2f
+    val centerY: Float get() = (top + bottom) / 2f
+}
+
+/** Bounds of the drawn ink, including curve control points. */
+internal fun glyphInk(icon: ImageVector): GlyphInk {
+    var left = Float.POSITIVE_INFINITY
+    var top = Float.POSITIVE_INFINITY
+    var right = Float.NEGATIVE_INFINITY
+    var bottom = Float.NEGATIVE_INFINITY
+    var cx = 0f
+    var cy = 0f
+    var sx = 0f
+    var sy = 0f
+    fun mark(x: Float, y: Float) {
+        if (x < left) left = x
+        if (y < top) top = y
+        if (x > right) right = x
+        if (y > bottom) bottom = y
+        cx = x
+        cy = y
+    }
+    fun walk(node: VectorNode) {
+        when (node) {
+            is VectorGroup -> node.forEach(::walk)
+            is VectorPath -> node.pathData.forEach { command ->
+                when (command) {
+                    is PathNode.MoveTo -> {
+                        mark(command.x, command.y)
+                        sx = command.x
+                        sy = command.y
+                    }
+                    is PathNode.RelativeMoveTo -> {
+                        mark(cx + command.dx, cy + command.dy)
+                        sx = cx
+                        sy = cy
+                    }
+                    is PathNode.LineTo -> mark(command.x, command.y)
+                    is PathNode.RelativeLineTo -> mark(cx + command.dx, cy + command.dy)
+                    is PathNode.HorizontalTo -> mark(command.x, cy)
+                    is PathNode.RelativeHorizontalTo -> mark(cx + command.dx, cy)
+                    is PathNode.VerticalTo -> mark(cx, command.y)
+                    is PathNode.RelativeVerticalTo -> mark(cx, cy + command.dy)
+                    is PathNode.CurveTo -> {
+                        mark(command.x1, command.y1)
+                        mark(command.x2, command.y2)
+                        mark(command.x3, command.y3)
+                    }
+                    is PathNode.RelativeCurveTo -> {
+                        val x = cx
+                        val y = cy
+                        mark(x + command.dx1, y + command.dy1)
+                        mark(x + command.dx2, y + command.dy2)
+                        mark(x + command.dx3, y + command.dy3)
+                    }
+                    is PathNode.QuadTo -> {
+                        mark(command.x1, command.y1)
+                        mark(command.x2, command.y2)
+                    }
+                    is PathNode.RelativeQuadTo -> {
+                        val x = cx
+                        val y = cy
+                        mark(x + command.dx1, y + command.dy1)
+                        mark(x + command.dx2, y + command.dy2)
+                    }
+                    is PathNode.ReflectiveCurveTo -> {
+                        mark(command.x1, command.y1)
+                        mark(command.x2, command.y2)
+                    }
+                    is PathNode.RelativeReflectiveCurveTo -> {
+                        val x = cx
+                        val y = cy
+                        mark(x + command.dx1, y + command.dy1)
+                        mark(x + command.dx2, y + command.dy2)
+                    }
+                    is PathNode.ReflectiveQuadTo -> mark(command.x, command.y)
+                    is PathNode.RelativeReflectiveQuadTo -> mark(cx + command.dx, cy + command.dy)
+                    is PathNode.Close -> {
+                        cx = sx
+                        cy = sy
+                    }
+                    else -> Unit
+                }
+            }
+        }
+    }
+    walk(icon.root)
+    return GlyphInk(left, top, right, bottom)
 }
 
 /**
@@ -319,6 +437,57 @@ internal fun ChoiceBlock(
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun NavRow(
+    title: String,
+    summary: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val styles = MiuixTheme.textStyles
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            modifier = Modifier.size(24.dp),
+            tint = colors.onSurface,
+        )
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(
+                title,
+                color = colors.onSurface,
+                style = styles.body1,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (summary.isNotBlank()) {
+                Text(
+                    summary,
+                    modifier = Modifier.padding(top = 2.dp),
+                    color = colors.onSurfaceVariantSummary,
+                    style = styles.footnote1,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Icon(
+            HolyIcons.Chevron,
+            contentDescription = null,
+            modifier = Modifier.size(20.dp),
+            tint = colors.onSurfaceVariantSummary,
+        )
     }
 }
 

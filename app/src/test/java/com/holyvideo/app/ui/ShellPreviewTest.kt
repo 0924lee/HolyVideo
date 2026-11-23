@@ -24,9 +24,12 @@ import com.holyvideo.app.shell.AppearancePolicy
 import com.holyvideo.app.shell.BarSurface
 import com.holyvideo.app.shell.MainTab
 import com.holyvideo.app.shell.ThemeChoice
+import com.holyvideo.app.ui.compose.GroupCard
 import com.holyvideo.app.ui.compose.HolyIcons
 import com.holyvideo.app.ui.compose.HolyTheme
 import com.holyvideo.app.ui.compose.MainTabBar
+import com.holyvideo.app.ui.compose.NavRow
+import com.holyvideo.app.ui.compose.SectionLabel
 import com.holyvideo.app.ui.compose.ThemePreview
 import com.holyvideo.app.ui.compose.ToggleRow
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -143,6 +146,38 @@ class ShellPreviewTest {
             }
             save(draw(width, height) { canvas -> page.draw(canvas) }, name)
         }
+    }
+
+    @Test
+    @Config(sdk = [31])
+    fun themeEntryDrawsInsideAGroupedCard() {
+        val activity = activity()
+        val page = ComposeView(activity)
+        activity.setContentView(page)
+        page.setContent {
+            HolyTheme(Appearance(choice = ThemeChoice.Light)) {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .background(com.holyvideo.app.ui.compose.GroupedSurface.page(MiuixTheme.colorScheme))
+                        .padding(16.dp),
+                ) {
+                    SectionLabel("外观")
+                    GroupCard {
+                        NavRow("主题设置", "自定义更多主题选项", HolyIcons.Palette) {}
+                    }
+                }
+            }
+        }
+        val width = 1080
+        val height = 420
+        repeat(2) {
+            shadowOf(Looper.getMainLooper()).idle()
+            page.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+            page.layout(0, 0, width, height)
+        }
+        save(draw(width, height) { canvas -> page.draw(canvas) }, "rendered-preview-theme-entry-host-not-a-phone.png")
+        assertTrue(page.measuredHeight == height)
     }
 
     private fun draw(width: Int, height: Int, block: (android.graphics.Canvas) -> Unit): Bitmap {

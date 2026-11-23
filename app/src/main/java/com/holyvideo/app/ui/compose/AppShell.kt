@@ -1,5 +1,12 @@
 package com.holyvideo.app.ui.compose
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -230,7 +237,22 @@ private fun CatalogPager(
             )
         }
     }
-    if (place.tab == MainTab.Settings && place.page == ShellPage.Theme) {
+    val themeOpen = place.tab == MainTab.Settings && place.page == ShellPage.Theme
+    val ease = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+    AnimatedVisibility(
+        visible = themeOpen,
+        modifier = Modifier.fillMaxSize(),
+        enter = if (motion) {
+            slideInHorizontally(animationSpec = tween(durationMillis = 320, easing = ease)) { it }
+        } else {
+            EnterTransition.None
+        },
+        exit = if (motion) {
+            slideOutHorizontally(animationSpec = tween(durationMillis = 260, easing = ease)) { it }
+        } else {
+            ExitTransition.None
+        },
+    ) {
         ThemeScreen(
             appearance = appearance,
             onAppearance = onAppearance,
