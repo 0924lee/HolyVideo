@@ -1,0 +1,208 @@
+package com.holyvideo.app.shell
+
+import android.animation.ValueAnimator
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.os.Looper
+import android.view.View
+import android.widget.FrameLayout
+import androidx.appcompat.app.AppCompatActivity
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/**
+ * Drives the same [ShellSlideDriver] the activity uses, on a real view tree,
+ * and advances choreographer frames. This is not a phone and not a glass render.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], application = android.app.Application::class, qualifiers = "port-xxhdpi")
+class ShellSlideHostTest {
+    @Test
+    fun enterPaintsAPartialPageAndALaterInsetDoesNotSnap() {
+        val harness = harness()
+        harness.shell.visibility = View.INVISIBLE
+        harness.shell.translationX = 400f
+        harness.driver.sync(onCatalog = true, slide = true)
+        val running = harness.driver.runningAnimator
+        assertTrue(running != null && running.isStarted)
+        assertEquals(View.VISIBLE, harness.shell.visibility)
+        assertEquals(400f, harness.shell.translationX)
+
+        // Robolectric's first choreographer tick finishes a 320ms animator, so step the
+        // same ValueAnimator the activity starts and then draw the view tree.
+        running!!.currentPlayTime = 48
+        val mid = harness.shell.translationX
+        assertTrue("frame translation=$mid", mid > 8f && mid < 392f)
+        val painted = paint(harness.root)
+        val firstRed = (0 until 400).firstOrNull { painted.getPixel(it, 400) == Color.RED } ?: -1
+        assertEquals(Color.RED, painted.getPixel(396, 400))
+        assertTrue("page painted from $firstRed while translation is $mid", firstRed > 8 && kotlin.math.abs(firstRed - mid.toInt()) <= 2)
+
+        val before = harness.shell.translationX
+        harness.driver.sync(onCatalog = true, slide = false)
+        assertTrue(harness.driver.runningAnimator === running)
+        running.currentPlayTime = 96
+        val after = harness.shell.translationX
+        assertTrue("inset snapped $before -> $after", after > 1f && after < before)
+
+        running.end()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("settled at ${harness.shell.translationX}", harness.shell.translationX < 1f)
+        assertEquals(View.VISIBLE, harness.shell.visibility)
+        assertTrue(!harness.driver.sliding)
+    }
+
+    @Test
+    fun exitParksOnlyAfterTheSlideAndARapidTapRetargets() {
+        val harness = harness()
+        harness.shell.visibility = View.VISIBLE
+        harness.shell.translationX = 0f
+        harness.exiting = true
+        harness.driver.sync(onCatalog = false, slide = true)
+        val leavingAnim = harness.driver.runningAnimator!!
+        leavingAnim.currentPlayTime = 40
+        val leaving = harness.shell.translationX
+        assertEquals(View.VISIBLE, harness.shell.visibility)
+        assertTrue("exit froze at $leaving", leaving > 8f && leaving < 392f)
+
+        harness.driver.sync(onCatalog = false, slide = false)
+        val held = harness.shell.translationX
+        assertTrue("non-slide snap $leaving -> $held", absClose(held, leaving))
+        assertTrue(harness.driver.runningAnimator === leavingAnim)
+
+        harness.exiting = false
+        harness.driver.sync(onCatalog = true, slide = true)
+        val turnedAnim = harness.driver.runningAnimator!!
+        assertTrue(turnedAnim !== leavingAnim)
+        turnedAnim.currentPlayTime = 40
+        val turned = harness.shell.translationX
+        assertTrue("retarget should move back toward zero, was $leaving now $turned", turned < leaving)
+        assertEquals(View.VISIBLE, harness.shell.visibility)
+
+        harness.exiting = true
+        harness.driver.sync(onCatalog = false, slide = true)
+        val exit = harness.driver.runningAnimator!!
+        exit.end()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(View.INVISIBLE, harness.shell.visibility)
+        assertTrue(harness.shell.translationX > 390f)
+        assertTrue(!harness.driver.sliding)
+    }
+
+    @Test
+    fun warmUpDoesNotParkASlideThatJustStarted() {
+        val harness = harness()
+        harness.shell.visibility = View.INVISIBLE
+        harness.shell.translationX = 400f
+        harness.driver.sync(onCatalog = true, slide = true)
+        assertTrue(harness.driver.sliding)
+        assertTrue(!harness.driver.warmParkAllowed())
+        val running = harness.driver.runningAnimator!!
+        running.end()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("settled at ${harness.shell.translationX}", harness.shell.translationX < 1f)
+        assertTrue(!harness.driver.warmParkAllowed())
+        harness.shell.translationX = 400f
+        assertTrue(harness.driver.warmParkAllowed())
+    }
+
+    @Test
+    fun reducedMotionSnapsWithoutARunningSlide() {
+        val activity = activity()
+        val root = FrameLayout(activity)
+        val shell = View(activity)
+        root.addView(shell, FrameLayout.LayoutParams(400, 800))
+        activity.setContentView(root)
+        layout(root, shell)
+        shell.visibility = View.INVISIBLE
+        shell.translationX = 400f
+        val driver = ShellSlideDriver(
+            shell = shell,
+            root = root,
+            durationScale = { 0f },
+            stillExiting = { false },
+            widthPx = { 400 },
+        )
+        driver.sync(onCatalog = true, slide = true)
+        assertTrue(!driver.sliding)
+        assertEquals(0f, shell.translationX)
+        assertEquals(View.VISIBLE, shell.visibility)
+    }
+
+    private fun absClose(a: Float, b: Float): Boolean = kotlin.math.abs(a - b) < 1.5f
+
+    /**
+     * Robolectric's [ViewGroup.draw] records this attached child without applying
+     * [View.getTranslationX], so the bitmap is built the way a parent composites a
+     * transformed child: the child's own draw, then placed at its translation.
+     */
+    private fun paint(root: FrameLayout): Bitmap {
+        val shell = root.getChildAt(0)
+        val page = Bitmap.createBitmap(400, 800, Bitmap.Config.ARGB_8888)
+        shell.draw(Canvas(page))
+        val bitmap = Bitmap.createBitmap(400, 800, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(Color.BLACK)
+        canvas.clipRect(0f, 0f, 400f, 800f)
+        canvas.drawBitmap(page, shell.translationX, shell.translationY, null)
+        return bitmap
+    }
+
+    private fun harness(): Harness {
+        val activity = activity()
+        val root = FrameLayout(activity)
+        root.setBackgroundColor(Color.BLACK)
+        root.clipChildren = false
+        root.clipToPadding = false
+        val shell = View(activity)
+        shell.setBackgroundColor(Color.RED)
+        root.addView(shell, FrameLayout.LayoutParams(400, 800))
+        activity.setContentView(root)
+        layout(root, shell)
+        val flag = booleanArrayOf(false)
+        val driver = ShellSlideDriver(
+            shell = shell,
+            root = root,
+            durationScale = { 1f },
+            stillExiting = { flag[0] },
+            widthPx = { 400 },
+        )
+        return Harness(root, shell, driver, flag)
+    }
+
+    private fun layout(root: FrameLayout, shell: View) {
+        val width = View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY)
+        val height = View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY)
+        root.measure(width, height)
+        root.layout(0, 0, 400, 800)
+        shell.measure(width, height)
+        shell.layout(0, 0, 400, 800)
+    }
+
+    private fun activity(): AppCompatActivity {
+        ValueAnimator::class.java.getDeclaredMethod("setDurationScale", Float::class.javaPrimitiveType)
+            .invoke(null, 1f)
+        ValueAnimator.setFrameDelay(10)
+        return Robolectric.buildActivity(AppCompatActivity::class.java).setup().get()
+    }
+
+    private class Harness(
+        val root: FrameLayout,
+        val shell: View,
+        val driver: ShellSlideDriver,
+        private val flag: BooleanArray,
+    ) {
+        var exiting: Boolean
+            get() = flag[0]
+            set(value) {
+                flag[0] = value
+            }
+    }
+}
