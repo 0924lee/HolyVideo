@@ -210,6 +210,11 @@ class CatalogRefreshTest {
             ),
         )
         assertEquals("", CatalogCover.httpUrl("file:///tmp/frame.jpg"))
+        val telegram = missing.copy(sortIndex = 0, mediaType = "telegram", mediaKey = "100:7", previewImageUrl = "")
+        val later = older.copy(sortIndex = 1, mediaType = "telegram", mediaKey = "100:8")
+        assertEquals("tg:100:7", CatalogCover.fromFirst(listOf(later, telegram)))
+        assertEquals("100:7", CatalogCover.telegramKey(" tg:100:7 "))
+        assertEquals("", CatalogCover.telegramKey("https://cdn.example/a.jpg"))
         assertEquals("HTTPS://CDN.example/A.jpg", CatalogCover.httpUrl("  HTTPS://CDN.example/A.jpg  "))
         val renamed = CatalogNames.apply(after, "新名字")
         assertEquals(after.coverUrl, renamed.coverUrl)

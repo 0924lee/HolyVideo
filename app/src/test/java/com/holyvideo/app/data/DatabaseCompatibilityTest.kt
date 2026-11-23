@@ -58,7 +58,7 @@ class DatabaseCompatibilityTest {
                 val playable = db.playables().forPost("keep-post").single()
                 assertEquals("keep-media", playable.mediaKey)
                 assertEquals("", playable.variantsJson)
-                assertEquals(5, db.openHelper.writableDatabase.version)
+                assertEquals(6, db.openHelper.writableDatabase.version)
 
                 val renamed = kept!!.copy(customName = "升级后的名字", clipCount = 2)
                 db.catalogs().upsert(renamed)
@@ -76,7 +76,7 @@ class DatabaseCompatibilityTest {
             runBlocking {
                 assertEquals("升级后的名字", reopened.catalogs().get("imported:keep")?.customName)
                 assertEquals(2, reopened.clips().forCatalog("imported:keep").size)
-                assertEquals(5, reopened.openHelper.writableDatabase.version)
+                assertEquals(6, reopened.openHelper.writableDatabase.version)
             }
         } finally {
             reopened.close()
@@ -126,7 +126,7 @@ class DatabaseCompatibilityTest {
             runBlocking {
                 created.catalogs().upsert(sampleCatalog(customName = "现用目录"))
                 created.clips().upsertAll(listOf(sampleClip()))
-                assertEquals(5, created.openHelper.writableDatabase.version)
+                assertEquals(6, created.openHelper.writableDatabase.version)
             }
         } finally {
             created.close()
@@ -169,7 +169,7 @@ class DatabaseCompatibilityTest {
                 assertEquals("https://cdn.example/later.jpg", firstClips.first { it.sortIndex == 1 }.previewImageUrl)
                 assertEquals("https://video.example/b.mp4", blankClips.first { it.sortIndex == 0 }.mp4Url)
                 assertEquals("https://cdn.example/not-first.jpg", blankClips.first { it.sortIndex == 1 }.previewImageUrl)
-                assertEquals(5, db.openHelper.writableDatabase.version)
+                assertEquals(6, db.openHelper.writableDatabase.version)
                 val leaked = org.robolectric.shadows.ShadowLog.getLogs().any { it.msg?.contains("sig=secret") == true }
                 assertFalse(leaked)
             }
@@ -191,15 +191,36 @@ class DatabaseCompatibilityTest {
     }
 
     @Test
+    fun versionFiveBackfillsOnlyTheFirstTelegramMessage() {
+        val context = RuntimeEnvironment.getApplication()
+        val name = "migrate-telegram-v5.db"
+        context.deleteDatabase(name)
+        writeVersionFive(context.getDatabasePath(name))
+        val db = open(context, name)
+        try {
+            runBlocking {
+                assertEquals("https://cdn.example/keep.jpg", db.catalogs().get("imported:http")?.coverUrl)
+                assertEquals("tg:100:7", db.catalogs().get("imported:tg")?.coverUrl)
+                assertEquals("", db.catalogs().get("imported:empty")?.coverUrl)
+                assertEquals("100:9", db.clips().forCatalog("imported:tg").first { it.sortIndex == 1 }.mediaKey)
+                assertEquals(6, db.openHelper.writableDatabase.version)
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
     fun productionOpenPathDoesNotWipeOrSkipMigrations() {
         val repository = source("LibraryRepository.kt")
         val database = source("HolyVideoDatabase.kt")
-        assertTrue(database.contains("version = 5"))
+        assertTrue(database.contains("version = 6"))
         assertTrue(database.contains("exportSchema = false"))
         assertTrue(repository.contains("HolyVideoDatabase.MIGRATION_1_2"))
         assertTrue(repository.contains("HolyVideoDatabase.MIGRATION_2_3"))
         assertTrue(repository.contains("HolyVideoDatabase.MIGRATION_3_4"))
         assertTrue(repository.contains("HolyVideoDatabase.MIGRATION_4_5"))
+        assertTrue(repository.contains("HolyVideoDatabase.MIGRATION_5_6"))
         assertFalse(repository.contains("fallbackToDestructiveMigration"))
         assertFalse(database.contains("fallbackToDestructiveMigration"))
     }
@@ -221,6 +242,7 @@ class DatabaseCompatibilityTest {
                 HolyVideoDatabase.MIGRATION_2_3,
                 HolyVideoDatabase.MIGRATION_3_4,
                 HolyVideoDatabase.MIGRATION_4_5,
+                HolyVideoDatabase.MIGRATION_5_6,
             )
             .allowMainThreadQueries()
             .build()
@@ -314,6 +336,55 @@ class DatabaseCompatibilityTest {
         } finally {
             raw.close()
         }
+    }
+
+    private fun writeVersionFive(file: File) {
+        file.parentFile?.mkdirs()
+        if (file.exists()) file.delete()
+        val catalogColumns = V1_CATALOG_COLUMNS +
+            ", `customName` TEXT NOT NULL DEFAULT ''" +
+            ", `sourcePlatform` TEXT NOT NULL DEFAULT ''" +
+            ", `sourceAccounts` TEXT NOT NULL DEFAULT ''" +
+            ", `refreshedAt` INTEGER NOT NULL DEFAULT 0" +
+            ", `coverUrl` TEXT NOT NULL DEFAULT ''"
+        val clipColumns = V1_CLIP_COLUMNS + ", `variantsJson` TEXT NOT NULL DEFAULT ''"
+        val playableColumns = V1_PLAYABLE_COLUMNS + ", `variantsJson` TEXT NOT NULL DEFAULT ''"
+        val raw = SQLiteDatabase.openOrCreateDatabase(file, null)
+        try {
+            raw.execSQL("CREATE TABLE `catalogs` ($catalogColumns, PRIMARY KEY(`id`))")
+            raw.execSQL("CREATE TABLE `clips` ($clipColumns, PRIMARY KEY(`catalogId`, `itemKey`))")
+            raw.execSQL("CREATE INDEX `index_clips_catalogId` ON `clips` (`catalogId`)")
+            raw.execSQL("CREATE INDEX `index_clips_postId` ON `clips` (`postId`)")
+            raw.execSQL("CREATE INDEX `index_clips_account` ON `clips` (`account`)")
+            raw.execSQL("CREATE TABLE `playables` ($playableColumns, PRIMARY KEY(`postId`, `mediaKey`))")
+            fun catalog(id: String, platform: String, cover: String) {
+                raw.execSQL(
+                    "INSERT INTO catalogs (id, name, sourceKind, fileName, storedPath, importedAt, clipCount, playableCount, customName, sourcePlatform, sourceAccounts, refreshedAt, coverUrl) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    arrayOf<Any>(id, id, "imported", "$id.json", "/data/$id.json", 10L, 2, 2, id, platform, platform, 1L, cover),
+                )
+            }
+            catalog("imported:http", "x", "https://cdn.example/keep.jpg")
+            catalog("imported:tg", "telegram", "")
+            catalog("imported:empty", "telegram", "")
+            insertClip(raw, "imported:http", "x0", 0, "https://cdn.example/keep.jpg", "https://video.example/x.mp4")
+            insertTypedClip(raw, "imported:tg", "first", 0, "telegram", "100:7")
+            insertTypedClip(raw, "imported:tg", "later", 1, "telegram", "100:9")
+            insertTypedClip(raw, "imported:empty", "blank", 0, "telegram", "")
+            raw.version = 5
+        } finally {
+            raw.close()
+        }
+    }
+
+    private fun insertTypedClip(raw: SQLiteDatabase, catalogId: String, key: String, sortIndex: Int, mediaType: String, mediaKey: String) {
+        raw.execSQL(
+            "INSERT INTO clips (catalogId, itemKey, postId, mediaKey, account, postUrl, caption, createdAtShanghai, createdAtEpochMs, possiblySensitive, mediaType, durationMs, durationLabel, width, height, previewImageUrl, mp4Url, bitRate, sortIndex, variantsJson) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            arrayOf<Any>(
+                catalogId, key, key, mediaKey, "acct", "https://example.invalid/$key", "标题",
+                "2026-01-01 00:00:00", sortIndex.toLong(), 0, mediaType, 1000L, "0:01", 16, 9,
+                "", "https://video.example/t.mp4", 100, sortIndex, "",
+            ),
+        )
     }
 
     private fun insertClip(raw: SQLiteDatabase, catalogId: String, key: String, sortIndex: Int, preview: String, mp4: String) {

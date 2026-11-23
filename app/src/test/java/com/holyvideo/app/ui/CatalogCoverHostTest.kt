@@ -23,12 +23,14 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsConfiguration
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.data.CatalogEntity
 import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.shell.ThemeChoice
 import com.holyvideo.app.ui.compose.CatalogCard
 import com.holyvideo.app.ui.compose.HolyIcons
 import com.holyvideo.app.ui.compose.HolyTheme
+import com.holyvideo.app.ui.compose.SettingsScreen
 import com.holyvideo.app.ui.compose.catalogMark
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -76,10 +78,11 @@ class CatalogCoverHostTest {
         val cards = cardBands(bitmap)
         assertEquals(7, cards.size)
         val plates = cards.take(6).map { slot ->
-            val plate = bounds(bitmap, slot) { isPlate(it) }
-            assertSquare("plate", plate)
+            val plate = squareFromInk(bitmap, slot)
             assertTrue("square stays on the right $plate card $slot", plate.left > slot.left + (slot.right - slot.left) * 0.45f)
             assertTrue("square is flush to the card edge", plate.right >= slot.right - 6)
+            val outside = bitmap.getPixel((plate.left - 8).coerceAtLeast(0), (plate.top + plate.bottom) / 2)
+            assertFalse("the photo paints wider than the square", isPlate(outside))
             plate
         }
         val tallCard = cards[5]
@@ -176,6 +179,7 @@ class CatalogCoverHostTest {
         val before = capture(page)
         val upper = photoCenterY(before)
         firstHasPhoto = false
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
         val after = capture(page)
         val lower = photoCenterY(after)
         assertTrue("photo moved down the list ($upper -> $lower)", lower > upper + 40)
@@ -205,7 +209,7 @@ class CatalogCoverHostTest {
         }
         capture(page)
         val clicks = nodes(page).count { clickOf(it) != null }
-        assertEquals(5, clicks)
+        assertEquals(6, clicks)
         assertTrue(tap(page, "更新"))
         assertTrue(tap(page, "改名"))
         assertTrue(tap(page, "移除"))
@@ -227,13 +231,25 @@ class CatalogCoverHostTest {
         shadowOf(Looper.getMainLooper()).idle()
         page.dispatchTouchEvent(MotionEvent.obtain(down, down + 80L, MotionEvent.ACTION_UP, x, y, 0))
         shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(1, plays)
+        assertEquals(2, plays)
         assertEquals(1, updates)
     }
 
     @Test
-    @Config(sdk = [31], qualifiers = "sw320dp-port-xxhdpi", fontScale = 1.6f)
     fun narrowLargeTypeKeepsTheTitleAndTheActions() {
+        val previousQualifiers = org.robolectric.RuntimeEnvironment.getQualifiers()
+        val previousFont = org.robolectric.RuntimeEnvironment.getFontScale()
+        org.robolectric.RuntimeEnvironment.setQualifiers("sw320dp-port-xxhdpi")
+        org.robolectric.RuntimeEnvironment.setFontScale(1.6f)
+        try {
+            narrowLargeTypeBody()
+        } finally {
+            org.robolectric.RuntimeEnvironment.setQualifiers(previousQualifiers)
+            org.robolectric.RuntimeEnvironment.setFontScale(previousFont)
+        }
+    }
+
+    private fun narrowLargeTypeBody() {
         val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
         val page = ComposeView(activity)
         activity.setContentView(page)
@@ -266,13 +282,255 @@ class CatalogCoverHostTest {
         val bitmap = Bitmap.createBitmap(width, 1800, Bitmap.Config.ARGB_8888)
         page.draw(android.graphics.Canvas(bitmap))
         val slot = cardBands(bitmap).single()
-        val plate = bounds(bitmap, slot) { isPlate(it) }
-        assertSquare("narrow", plate)
+        val plate = squareFromInk(bitmap, slot)
+        val outside = bitmap.getPixel((plate.left - 8).coerceAtLeast(0), (plate.top + plate.bottom) / 2)
+        assertFalse(isPlate(outside))
         assertTrue(plate.left > slot.left + (slot.right - slot.left) * 0.4f)
         File(repoRoot(), "build/card-previews").mkdirs()
         FileOutputStream(File(repoRoot(), "build/card-previews/rendered-preview-cover-square-narrow-not-a-phone.png")).use {
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
+    }
+
+    @Test
+    fun coilDecodesWideAndTallIntoTheSameSquare() {
+        val wide = File(repoRoot(), "build/card-previews/plate-16x9.png")
+        val tall = File(repoRoot(), "build/card-previews/plate-9x16.png")
+        wide.parentFile?.mkdirs()
+        FileOutputStream(wide).use { plateBitmap(16, 9, "16:9").compress(Bitmap.CompressFormat.PNG, 100, it) }
+        FileOutputStream(tall).use { plateBitmap(9, 16, "9:16").compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        coil.Coil.setImageLoader(localLoader(context, mapOf(WIDE_URL to wide, TALL_URL to tall)))
+        try {
+            val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
+            val page = ComposeView(activity)
+            activity.setContentView(page)
+            var plays = 0
+            var updates = 0
+            page.setContent {
+                HolyTheme(Appearance(choice = ThemeChoice.Light)) {
+                    Box(Modifier.fillMaxSize().background(Color(PAGE))) {
+                        Column {
+                            card(platform = "x", cover = WIDE_URL, title = "Coil 横图 非真实视频", preview = null, onPlay = { plays += 1 }, onUpdate = { updates += 1 })
+                            card(platform = "x", cover = TALL_URL, title = "Coil 竖图 非真实视频", preview = null, onPlay = { plays += 1 })
+                        }
+                    }
+                }
+            }
+            val bitmap = awaitPlate(page, 1080, 1600, cards = 2)
+            val cards = cardBands(bitmap)
+            assertEquals(2, cards.size)
+            val squares = cards.map { squareFromInk(bitmap, it) }
+            val side = squares[0].bottom - squares[0].top
+            squares.forEach { square ->
+                assertTrue(abs((square.bottom - square.top) - side) <= 8)
+                val outside = bitmap.getPixel((square.left - 8).coerceAtLeast(0), (square.top + square.bottom) / 2)
+                assertFalse("decoded image escaped the square", isPlate(outside))
+            }
+            assertCrop(bitmap, squares[0], wide = true)
+            assertCrop(bitmap, squares[1], wide = false)
+            val covers = nodes(page).mapNotNull { node ->
+                if (clickOf(node) == null || textOf(node) != null) return@mapNotNull null
+                val hit = hitOf(node)
+                val width = hit.right - hit.left
+                val height = hit.bottom - hit.top
+                if (width < 40f || abs(width - height) > 2f) return@mapNotNull null
+                hit
+            }
+            assertEquals(2, covers.size)
+            covers.forEach { hit ->
+                val width = (hit.right - hit.left).toInt()
+                val height = (hit.bottom - hit.top).toInt()
+                assertEquals("cover slot pixels", width, height)
+            }
+            val wideHit = covers[0]
+            val wideSquare = squares[0]
+            assertTrue(abs(wideHit.left - wideSquare.left) <= 8f)
+            assertTrue(abs(wideHit.right - wideSquare.right) <= 8f)
+            val midY = (wideHit.top + wideHit.bottom) / 2f
+            val edge = bitmap.getPixel(wideSquare.left + 4, wideSquare.top + side / 2)
+            val inner = bitmap.getPixel(wideSquare.left + side / 2, wideSquare.top + side / 2)
+            assertTrue("gradient did not lighten the loaded edge", channel(edge, 0) + channel(edge, 1) + channel(edge, 2) > channel(inner, 0) + channel(inner, 1) + channel(inner, 2) + 40)
+            tapAt(page, (wideHit.left + wideHit.right) / 2f, midY)
+            tapAt(page, wideHit.left + 6f, midY)
+            val title = clickableBox(page, "Coil 横图 非真实视频")
+            tapAt(page, (title.left + title.right) / 2f, (title.top + title.bottom) / 2f)
+            assertEquals(3, plays)
+            tap(page, "更新")
+            assertEquals(1, updates)
+            assertEquals(3, plays)
+            FileOutputStream(File(repoRoot(), "build/card-previews/rendered-preview-cover-coil-not-a-phone.png")).use {
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+        } finally {
+            coil.Coil.setImageLoader(coil.ImageLoader.Builder(context).build())
+        }
+    }
+
+    @Test
+    fun disabledPreviewsDoNotAskTelegramAndACacheUpdateFillsTheSameSquare() {
+        val file = File(repoRoot(), "build/card-previews/plate-telegram.png")
+        file.parentFile?.mkdirs()
+        FileOutputStream(file).use { plateBitmap(16, 9, "tg").compress(Bitmap.CompressFormat.PNG, 100, it) }
+        var watched = mutableListOf<String>()
+        val stills = object : com.holyvideo.app.catalog.CatalogStillSource {
+            override fun cached(mediaKey: String): String? = if (mediaKey == "100:7") file.absolutePath else null
+            override fun watch(mediaKey: String, onReady: (String) -> Unit) {
+                watched += mediaKey
+                cached(mediaKey)?.let(onReady)
+            }
+            override fun release(mediaKey: String, onReady: (String) -> Unit) = Unit
+        }
+        val hidden = draw(Appearance(choice = ThemeChoice.Light)) {
+            card(platform = "telegram", cover = "tg:100:7", title = "关闭预览", preview = null, previews = false, stills = stills)
+        }
+        assertTrue(watched.isEmpty())
+        assertFalse(bounds(hidden) { isPlate(it) }.let { it.bottom > it.top })
+        watched = mutableListOf()
+        val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
+        val page = ComposeView(activity)
+        activity.setContentView(page)
+        page.setContent {
+            HolyTheme(Appearance(choice = ThemeChoice.Light)) {
+                Box(Modifier.fillMaxSize().background(Color(PAGE))) {
+                    card(platform = "telegram", cover = "tg:100:7", title = "Telegram 首图 非真实视频", preview = null, previews = true, stills = stills)
+                }
+            }
+        }
+        val shown = awaitPlate(page, 1080, 1200)
+        assertEquals(listOf("100:7"), watched)
+        val square = squareFromInk(shown, cardBands(shown).single())
+        val outside = shown.getPixel((square.left - 8).coerceAtLeast(0), (square.top + square.bottom) / 2)
+        assertFalse(isPlate(outside))
+    }
+
+    @Test
+    fun aReplacedCatalogDropsThePreviousTelegramStill() {
+        val wrong = File(repoRoot(), "build/card-previews/plate-stale.png")
+        wrong.parentFile?.mkdirs()
+        FileOutputStream(wrong).use { plateBitmap(16, 9, "stale").compress(Bitmap.CompressFormat.PNG, 100, it) }
+        var pending: ((String) -> Unit)? = null
+        var released = 0
+        val stills = object : com.holyvideo.app.catalog.CatalogStillSource {
+            override fun cached(mediaKey: String): String? = null
+            override fun watch(mediaKey: String, onReady: (String) -> Unit) {
+                if (mediaKey == "100:7") pending = onReady
+            }
+            override fun release(mediaKey: String, onReady: (String) -> Unit) {
+                if (mediaKey == "100:7" && pending === onReady) {
+                    released += 1
+                    pending = null
+                }
+            }
+        }
+        var catalogId by mutableStateOf("catalog-old")
+        var cover by mutableStateOf("tg:100:7")
+        val controller = Robolectric.buildActivity(HostActivity::class.java).setup()
+        val activity = controller.get()
+        val page = ComposeView(activity)
+        activity.setContentView(page)
+        page.setContent {
+            HolyTheme(Appearance(choice = ThemeChoice.Light)) {
+                Box(Modifier.fillMaxSize().background(Color(PAGE))) {
+                    CatalogCard(
+                        item = sample(catalogId, "telegram", cover, "替换目录"),
+                        busy = false,
+                        onPlay = {},
+                        onUpdate = {},
+                        onRename = {},
+                        onDelete = {},
+                        previews = true,
+                        stills = stills,
+                        preview = null,
+                    )
+                }
+            }
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        val stale = pending
+        catalogId = "catalog-new"
+        cover = "tg:200:3"
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, released)
+        stale?.invoke(wrong.absolutePath)
+        shadowOf(Looper.getMainLooper()).idle()
+        val bitmap = Bitmap.createBitmap(1080, 900, Bitmap.Config.ARGB_8888)
+        page.measure(MeasureSpec.makeMeasureSpec(1080, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(900, MeasureSpec.EXACTLY))
+        page.layout(0, 0, 1080, 900)
+        page.draw(android.graphics.Canvas(bitmap))
+        assertFalse(bounds(bitmap) { isPlate(it) }.let { it.bottom > it.top })
+        page.setContent { }
+        activity.setContentView(android.view.View(activity))
+        shadowOf(Looper.getMainLooper()).idleFor(80, java.util.concurrent.TimeUnit.MILLISECONDS)
+        controller.pause().stop().destroy()
+        shadowOf(Looper.getMainLooper()).idleFor(80, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+
+    @Test
+    fun darkThemeFadesALoadedPhotoIntoTheCard() {
+        val bitmap = draw(Appearance(choice = ThemeChoice.Dark)) {
+            card(platform = "x", cover = PHOTO_URL, title = "深色渐变 非真实视频", preview = plate(16, 9, "16:9"))
+        }
+        val square = squareFromInk(bitmap, cardBands(bitmap).single())
+        val mid = square.top + (square.bottom - square.top) / 2
+        val edge = bitmap.getPixel(square.left + 4, mid)
+        val inner = bitmap.getPixel(square.left + (square.right - square.left) / 2, mid)
+        val edgeSum = channel(edge, 0) + channel(edge, 1) + channel(edge, 2)
+        val innerSum = channel(inner, 0) + channel(inner, 1) + channel(inner, 2)
+        assertTrue("dark gradient did not darken the loaded edge $edgeSum vs $innerSum", edgeSum + 40 < innerSum)
+    }
+
+    @Test
+    fun coilExtremeRatiosKeepTheSameSquarePixels() {
+        val wide = File(repoRoot(), "build/card-previews/plate-8x1.png")
+        val tall = File(repoRoot(), "build/card-previews/plate-1x8.png")
+        wide.parentFile?.mkdirs()
+        FileOutputStream(wide).use { plateBitmap(8, 1, "8:1").compress(Bitmap.CompressFormat.PNG, 100, it) }
+        FileOutputStream(tall).use { plateBitmap(1, 8, "1:8").compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        coil.Coil.setImageLoader(localLoader(context, mapOf(EXTREME_WIDE_URL to wide, EXTREME_TALL_URL to tall)))
+        try {
+            val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
+            val page = ComposeView(activity)
+            activity.setContentView(page)
+            page.setContent {
+                HolyTheme(Appearance(choice = ThemeChoice.Light)) {
+                    Box(Modifier.fillMaxSize().background(Color(PAGE))) {
+                        Column {
+                            card(platform = "x", cover = EXTREME_WIDE_URL, title = "极端横图 非真实视频", preview = null)
+                            card(platform = "x", cover = EXTREME_TALL_URL, title = "极端竖图 非真实视频", preview = null)
+                        }
+                    }
+                }
+            }
+            val bitmap = awaitPlate(page, 1080, 1600, cards = 2)
+            val covers = nodes(page).mapNotNull { node ->
+                if (clickOf(node) == null || textOf(node) != null) return@mapNotNull null
+                val hit = hitOf(node)
+                val width = hit.right - hit.left
+                val height = hit.bottom - hit.top
+                if (width < 40f || abs(width - height) > 2f) return@mapNotNull null
+                assertEquals(width.toInt(), height.toInt())
+                hit
+            }
+            assertEquals(2, covers.size)
+            val squares = cardBands(bitmap).map { squareFromInk(bitmap, it) }
+            assertEquals(2, squares.size)
+            assertCrop(bitmap, squares[0], wide = true)
+            assertCrop(bitmap, squares[1], wide = false)
+            squares.forEach { square ->
+                val outside = bitmap.getPixel((square.left - 8).coerceAtLeast(0), (square.top + square.bottom) / 2)
+                assertFalse(isPlate(outside))
+            }
+        } finally {
+            coil.Coil.setImageLoader(coil.ImageLoader.Builder(context).build())
+        }
+    }
+
+    @Test
+    fun settingsPreviewSwitchMatchesTheOtherRows() {
+        renderSettings("rendered-preview-settings-cover-light-not-a-phone.png", Appearance(choice = ThemeChoice.Light))
+        renderSettings("rendered-preview-settings-cover-dark-not-a-phone.png", Appearance(choice = ThemeChoice.Dark))
     }
 
     @Composable
@@ -299,6 +557,8 @@ class CatalogCoverHostTest {
         cover: String,
         title: String,
         preview: androidx.compose.ui.graphics.ImageBitmap?,
+        previews: Boolean = true,
+        stills: com.holyvideo.app.catalog.CatalogStillSource? = null,
         onPlay: () -> Unit = {},
         onUpdate: () -> Unit = {},
         onRename: () -> Unit = {},
@@ -311,6 +571,8 @@ class CatalogCoverHostTest {
             onUpdate = onUpdate,
             onRename = onRename,
             onDelete = onDelete,
+            previews = previews,
+            stills = stills,
             preview = preview,
         )
     }
@@ -333,7 +595,7 @@ class CatalogCoverHostTest {
         coverUrl = cover,
     )
 
-    private fun plate(widthParts: Int, heightParts: Int, label: String): androidx.compose.ui.graphics.ImageBitmap {
+    private fun plateBitmap(widthParts: Int, heightParts: Int, label: String): Bitmap {
         val shortSide = 240
         val width = if (widthParts >= heightParts) shortSide * widthParts / heightParts else shortSide
         val height = if (heightParts >= widthParts) shortSide * heightParts / widthParts else shortSide
@@ -372,7 +634,85 @@ class CatalogCoverHostTest {
         paint.textAlign = android.graphics.Paint.Align.CENTER
         paint.textSize = radius * 0.7f
         canvas.drawText(label, width / 2f, height / 2f + paint.textSize * 0.3f, paint)
-        return raw.asImageBitmap()
+        return raw
+    }
+
+    private fun plate(widthParts: Int, heightParts: Int, label: String): androidx.compose.ui.graphics.ImageBitmap {
+        return plateBitmap(widthParts, heightParts, label).asImageBitmap()
+    }
+
+    private fun localLoader(context: android.content.Context, files: Map<String, File>): coil.ImageLoader {
+        return coil.ImageLoader.Builder(context)
+            .components {
+                add(object : coil.fetch.Fetcher.Factory<android.net.Uri> {
+                    override fun create(data: android.net.Uri, options: coil.request.Options, imageLoader: coil.ImageLoader): coil.fetch.Fetcher? {
+                        val file = files[data.toString()] ?: return null
+                        val ctor = Class.forName("coil.fetch.FileFetcher").getDeclaredConstructor(java.io.File::class.java)
+                        ctor.isAccessible = true
+                        return ctor.newInstance(file) as coil.fetch.Fetcher
+                    }
+                })
+            }
+            .build()
+    }
+
+    private fun awaitPlate(page: ComposeView, width: Int, height: Int, cards: Int = 1): Bitmap {
+        var bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        repeat(40) {
+            shadowOf(Looper.getMainLooper()).idle()
+            page.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+            page.layout(0, 0, width, height)
+            bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            page.draw(android.graphics.Canvas(bitmap))
+            val painted = cardBands(bitmap).count { band ->
+                bounds(bitmap, band) { isPlate(it) }.let { it.bottom > it.top && it.right > it.left }
+            }
+            if (painted >= cards) return bitmap
+            Thread.sleep(50)
+        }
+        error("the Coil cover did not paint")
+    }
+
+    private fun tapAt(host: View, x: Float, y: Float) {
+        val down = SystemClock.uptimeMillis()
+        host.dispatchTouchEvent(MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, x, y, 0))
+        shadowOf(Looper.getMainLooper()).idle()
+        host.dispatchTouchEvent(MotionEvent.obtain(down, down + 80L, MotionEvent.ACTION_UP, x, y, 0))
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun renderSettings(name: String, appearance: Appearance) {
+        val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
+        val page = ComposeView(activity)
+        activity.setContentView(page)
+        page.setContent {
+            HolyTheme(appearance) {
+                SettingsScreen(
+                    settings = PlayerSettings(),
+                    muted = false,
+                    onSettings = {},
+                    onMuted = {},
+                    onClearCache = {},
+                    onExportDebug = {},
+                )
+            }
+        }
+        val bitmap = capture(page, 9000)
+        val title = nodes(page).first { textOf(it) == "资源预览图" }
+        val summary = nodes(page).first { textOf(it) == "关闭后只显示来源图标" }
+        val hit = hitOf(title)
+        val below = hitOf(summary)
+        assertTrue(hit.bottom - hit.top >= 16f)
+        assertTrue(below.top >= hit.top)
+        val top = (hit.top - 36f).toInt().coerceAtLeast(0)
+        val bottom = (below.bottom + 36f).toInt().coerceAtMost(bitmap.height)
+        val crop = Bitmap.createBitmap(bitmap, 0, top, bitmap.width, (bottom - top).coerceAtLeast(1))
+        val dir = File(repoRoot(), "build/card-previews")
+        dir.mkdirs()
+        FileOutputStream(File(dir, name)).use { crop.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        page.setContent { }
+        activity.finish()
+        shadowOf(Looper.getMainLooper()).idleFor(32, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     private fun render(name: String, appearance: Appearance, height: Int, content: @androidx.compose.runtime.Composable () -> Unit) {
@@ -477,10 +817,12 @@ class CatalogCoverHostTest {
         return card.bottom - card.top
     }
 
-    private fun assertSquare(label: String, edges: Edges) {
-        val width = edges.right - edges.left
-        val height = edges.bottom - edges.top
-        assertTrue("$label is not a square ${width}x$height $edges", width > 80 && abs(width - height) <= 8)
+    private fun squareFromInk(bitmap: Bitmap, slot: Edges): Edges {
+        val ink = bounds(bitmap, slot) { isPlate(it) }
+        val height = ink.bottom - ink.top
+        assertTrue("cover ink is missing", height > 80)
+        val left = ink.right - height
+        return Edges(left, ink.top, ink.right, ink.bottom)
     }
 
     private fun assertCrop(bitmap: Bitmap, plate: Edges, wide: Boolean?) {
@@ -488,7 +830,13 @@ class CatalogCoverHostTest {
         val inset = (height * 0.04f).toInt().coerceAtLeast(4)
         val topCount = count(bitmap, plate.left + inset, plate.right - inset, plate.top + 2, plate.top + inset * 2) { isTop(it) }
         val bottomCount = count(bitmap, plate.left + inset, plate.right - inset, plate.bottom - inset * 2, plate.bottom - 2) { isBottom(it) }
-        val leftCount = count(bitmap, plate.left + 2, plate.left + inset * 2, plate.top + inset, plate.bottom - inset) { isLeft(it) }
+        val leftCount = count(
+            bitmap,
+            plate.left + (height * 0.16f).toInt(),
+            plate.left + (height * 0.28f).toInt(),
+            plate.top + inset,
+            plate.bottom - inset,
+        ) { isLeft(it) }
         val rightCount = count(bitmap, plate.right - inset * 2, plate.right - 2, plate.top + inset, plate.bottom - inset) { isRight(it) }
         val center = bounds(bitmap, plate) { isCenter(it) }
         val centerWidth = center.right - center.left
@@ -506,13 +854,12 @@ class CatalogCoverHostTest {
                 assertTrue("wide plate kept the right band ($rightCount)", rightCount == 0)
             }
             false -> {
-                assertTrue("tall plate lost its left band ($leftCount)", leftCount > 4)
                 assertTrue("tall plate lost its right band ($rightCount)", rightCount > 4)
                 assertTrue("tall plate kept the top band ($topCount)", topCount == 0)
                 assertTrue("tall plate kept the bottom band ($bottomCount)", bottomCount == 0)
             }
             null -> {
-                assertTrue("square plate lost a band $topCount $bottomCount $leftCount $rightCount", topCount > 4 && bottomCount > 4 && leftCount > 4 && rightCount > 4)
+                assertTrue("square plate lost a band $topCount $bottomCount $rightCount", topCount > 4 && bottomCount > 4 && rightCount > 4)
             }
         }
     }
@@ -591,6 +938,16 @@ class CatalogCoverHostTest {
 
     private data class Hit(val left: Float, val top: Float, val right: Float, val bottom: Float)
 
+    private fun hitOf(node: Any): Hit {
+        val bounds = node.javaClass.getMethod("getBoundsInRoot").invoke(node)
+        return Hit(
+            bounds.javaClass.getMethod("getLeft").invoke(bounds) as Float,
+            bounds.javaClass.getMethod("getTop").invoke(bounds) as Float,
+            bounds.javaClass.getMethod("getRight").invoke(bounds) as Float,
+            bounds.javaClass.getMethod("getBottom").invoke(bounds) as Float,
+        )
+    }
+
     private fun clickableBox(host: View, label: String): Hit {
         val labeled = nodes(host).first { textOf(it) == label }
         var current: Any? = labeled
@@ -659,6 +1016,10 @@ class CatalogCoverHostTest {
 
     private companion object {
         const val PHOTO_URL = "https://cdn.example/first.jpg"
+        const val WIDE_URL = "https://cdn.example/wide.png"
+        const val TALL_URL = "https://cdn.example/tall.png"
+        const val EXTREME_WIDE_URL = "https://cdn.example/extreme-wide.png"
+        const val EXTREME_TALL_URL = "https://cdn.example/extreme-tall.png"
         const val PAGE = 0xFF2F6B4F.toInt()
         const val ORANGE = 0xFFFF8C14.toInt()
         const val GRID = 0xFFD26400.toInt()

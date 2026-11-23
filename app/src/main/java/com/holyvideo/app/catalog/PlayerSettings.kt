@@ -23,6 +23,8 @@ data class PlayerSettings(
     val xWarm: Boolean = true,
     /** Detailed playback log. Off does not append event lines. */
     val debugLog: Boolean = false,
+    /** Resource-card photos. Off keeps the source icon and does not fetch a cover. */
+    val coverPreviews: Boolean = true,
 ) {
     fun normalized(): PlayerSettings = copy(
         speed = coerceSpeed(speed),
@@ -93,6 +95,7 @@ data class PlayerSettings(
                 confirmMobileData = pick(base.confirmMobileData, edited.confirmMobileData, loaded.confirmMobileData),
                 xWarm = pick(base.xWarm, edited.xWarm, loaded.xWarm),
                 debugLog = pick(base.debugLog, edited.debugLog, loaded.debugLog),
+                coverPreviews = pick(base.coverPreviews, edited.coverPreviews, loaded.coverPreviews),
             ).normalized()
         }
 

@@ -80,6 +80,7 @@ class LibraryRepository(
             HolyVideoDatabase.MIGRATION_2_3,
             HolyVideoDatabase.MIGRATION_3_4,
             HolyVideoDatabase.MIGRATION_4_5,
+            HolyVideoDatabase.MIGRATION_5_6,
         )
         .build()
 

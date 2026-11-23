@@ -89,8 +89,11 @@ class SettingsStore internal constructor(
             confirmMobileData = prefs[KEY_CONFIRM_MOBILE] ?: false,
             xWarm = prefs[KEY_X_WARM] ?: true,
             debugLog = prefs[KEY_DEBUG_LOG] ?: false,
+            coverPreviews = prefs[KEY_COVER_PREVIEWS] ?: true,
         )
     }
+
+    val coverPreviews: Flow<Boolean> = store.data.map { prefs -> prefs[KEY_COVER_PREVIEWS] ?: true }
 
     suspend fun writePlayer(settings: PlayerSettings) {
         val value = settings.normalized()
@@ -111,6 +114,7 @@ class SettingsStore internal constructor(
             prefs[KEY_CONFIRM_MOBILE] = value.confirmMobileData
             prefs[KEY_X_WARM] = value.xWarm
             prefs[KEY_DEBUG_LOG] = value.debugLog
+            prefs[KEY_COVER_PREVIEWS] = value.coverPreviews
         }
     }
 
@@ -192,6 +196,7 @@ class SettingsStore internal constructor(
         private val KEY_CONFIRM_MOBILE = booleanPreferencesKey("player_confirm_mobile")
         private val KEY_X_WARM = booleanPreferencesKey("player_x_warm")
         private val KEY_DEBUG_LOG = booleanPreferencesKey("player_debug_log")
+        private val KEY_COVER_PREVIEWS = booleanPreferencesKey("cover_previews")
         private val KEY_RESUME_MAP = stringPreferencesKey("player_resume_map")
         private val KEY_THEME_CHOICE = stringPreferencesKey("theme_choice")
         private val KEY_THEME_MONET = booleanPreferencesKey("theme_monet")

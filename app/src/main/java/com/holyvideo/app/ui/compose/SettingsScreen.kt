@@ -166,6 +166,10 @@ fun SettingsScreen(
 
         SectionLabel("界面")
         GroupCard {
+            ToggleRow("资源预览图", "关闭后只显示来源图标", current.coverPreviews, icon = HolyIcons.Cover) {
+                push(current.copy(coverPreviews = it), "cover-previews")
+            }
+            Hairline()
             val hides = PlayerSettings.HIDE_OPTIONS_MS
             val hideIndex = hides.indexOf(PlayerSettings.coerceHideMs(current.landscapeHideMs)).coerceAtLeast(0)
             SettingSliderRow(

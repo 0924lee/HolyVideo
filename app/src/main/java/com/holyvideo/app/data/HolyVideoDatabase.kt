@@ -7,7 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [CatalogEntity::class, ClipEntity::class, PlayableEntity::class],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class HolyVideoDatabase : RoomDatabase() {
@@ -53,6 +53,33 @@ abstract class HolyVideoDatabase : RoomDatabase() {
                         WHERE catalogId = catalogs.id AND sortIndex = 0
                         LIMIT 1
                     ), '')
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    UPDATE catalogs
+                    SET coverUrl = (
+                        SELECT 'tg:' || trim(mediaKey)
+                        FROM clips
+                        WHERE clips.catalogId = catalogs.id
+                          AND clips.sortIndex = 0
+                          AND lower(clips.mediaType) = 'telegram'
+                          AND trim(clips.mediaKey) != ''
+                        LIMIT 1
+                    )
+                    WHERE trim(coverUrl) = ''
+                      AND EXISTS (
+                        SELECT 1 FROM clips
+                        WHERE clips.catalogId = catalogs.id
+                          AND clips.sortIndex = 0
+                          AND lower(clips.mediaType) = 'telegram'
+                          AND trim(clips.mediaKey) != ''
+                      )
                     """.trimIndent(),
                 )
             }

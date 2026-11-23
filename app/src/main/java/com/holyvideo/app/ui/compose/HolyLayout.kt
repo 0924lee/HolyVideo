@@ -323,6 +323,28 @@ internal object HolyIcons {
             close()
         }
     }
+    val Cover: ImageVector = drawn("Cover") {
+        path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
+            moveTo(4f, 5f)
+            lineTo(20f, 5f)
+            lineTo(20f, 19f)
+            lineTo(4f, 19f)
+            close()
+            moveTo(6.2f, 7.2f)
+            lineTo(17.8f, 7.2f)
+            lineTo(17.8f, 16.8f)
+            lineTo(6.2f, 16.8f)
+            close()
+        }
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(7.2f, 14.6f)
+            lineTo(9.4f, 11.6f)
+            lineTo(11.2f, 13.6f)
+            lineTo(13.6f, 10.2f)
+            lineTo(16.8f, 14.6f)
+            close()
+        }
+    }
     val Landscape: ImageVector = drawn("Landscape") {
         path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
             moveTo(3f, 7f)

@@ -1,9 +1,9 @@
 package com.holyvideo.app.ui.compose
 
-import android.view.View
-import android.widget.ImageView
+import android.graphics.drawable.BitmapDrawable
 import android.widget.Toast
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,13 +12,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,27 +28,30 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import coil.load
+import coil.Coil
 import coil.request.ImageRequest
 import coil.size.Scale
 import com.holyvideo.app.catalog.CatalogCover
+import com.holyvideo.app.catalog.CatalogStillSource
+import com.holyvideo.app.telegram.TelegramClient
+import java.io.File
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.holyvideo.app.catalog.CatalogNames
 import com.holyvideo.app.catalog.CatalogSource
@@ -169,6 +174,7 @@ fun LibraryScreen(
             CatalogCard(
                 item = item,
                 busy = busy,
+                previews = state.coverPreviews == true,
                 onPlay = {
                     ScreenLog.action("library", "play")
                     model.play(item.id)
@@ -260,13 +266,19 @@ internal fun CatalogCard(
     onUpdate: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
+    previews: Boolean = true,
+    stills: CatalogStillSource? = null,
     preview: ImageBitmap? = null,
 ) {
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
+    val context = LocalContext.current
     val remote = CatalogCover.httpUrl(item.coverUrl)
-    var failed by remember(item.id, remote) { mutableStateOf(false) }
-    val showPhoto = preview != null || (remote.isNotEmpty() && !failed)
+    val telegramKey = CatalogCover.telegramKey(item.coverUrl)
+    val source = if (telegramKey.isEmpty()) null else stills ?: remember(context) { TelegramCatalogStills(context) }
+    var failed by remember(item.id, remote, telegramKey) { mutableStateOf(false) }
+    val telegramFile = telegramStill(item.id, telegramKey, previews && telegramKey.isNotEmpty(), source)
+    val showPhoto = previews && !failed && (preview != null || remote.isNotEmpty() || telegramFile != null)
     val kind = if (item.sourceKind == "bundled") "内置 · 可移除" else "导入"
     val missing = (item.clipCount - item.playableCount).coerceAtLeast(0)
     val detail = if (missing == 0) "$kind · ${item.clipCount} 条可播放" else "$kind · ${item.clipCount} 条 · $missing 条暂无直链"
@@ -274,30 +286,12 @@ internal fun CatalogCard(
         GroupCard {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val side = catalogCoverSide(maxWidth)
-                CatalogCoverPane(
-                    modifier = Modifier.align(Alignment.TopEnd).size(side),
-                    platform = item.sourcePlatform,
-                    showPhoto = showPhoto,
-                    photo = if (!showPhoto) {
-                            null
-                        } else if (preview != null) {
-                            {
-                                Image(
-                                    preview,
-                                    contentDescription = null,
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentScale = ContentScale.Crop,
-                                )
-                            }
-                        } else {
-                            { CoverImage(remote) { failedUrl -> if (failedUrl == remote) failed = true } }
-                    },
-                )
-                Column(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = side, top = 12.dp)
+                            .padding(start = 16.dp, top = 12.dp, end = 8.dp)
                             .clickable(enabled = !busy, onClick = onPlay),
                     ) {
                         Text(
@@ -326,7 +320,7 @@ internal fun CatalogCard(
                         )
                     }
                     FlowRow(
-                        modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = side, bottom = 4.dp),
+                        modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, bottom = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         TextAction("更新", enabled = !busy, onClick = onUpdate)
@@ -334,6 +328,38 @@ internal fun CatalogCard(
                         TextAction("移除", enabled = !busy, destructive = true, onClick = onDelete)
                         TextAction("播放", enabled = !busy, emphasize = true, onClick = onPlay)
                     }
+                }
+                CatalogCoverPane(
+                    modifier = Modifier.requiredSize(side).clipToBounds().clickable(enabled = !busy, onClick = onPlay),
+                    platform = item.sourcePlatform,
+                    surface = GroupedSurface.card(colors),
+                    showPhoto = showPhoto,
+                    photo = when {
+                        !showPhoto -> null
+                        preview != null -> {
+                            {
+                                Image(
+                                    preview,
+                                    contentDescription = null,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop,
+                                )
+                            }
+                        }
+                        telegramFile != null -> {
+                            {
+                                CoverImage(
+                                    model = telegramFile,
+                                    cacheKey = telegramFile.absolutePath + ":" + telegramFile.length() + ":" + telegramFile.lastModified(),
+                                ) { failed = true }
+                            }
+                        }
+                        remote.isNotEmpty() -> {
+                            { CoverImage(model = remote, cacheKey = remote) { failed = true } }
+                        }
+                        else -> null
+                    },
+                )
                 }
             }
         }
@@ -343,16 +369,23 @@ internal fun CatalogCard(
 @Composable
 private fun CatalogCoverPane(
     platform: String,
+    surface: Color,
     showPhoto: Boolean,
     photo: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier.clearAndSetSemantics { }) {
+    Box(modifier) {
         if (showPhoto && photo != null) {
             Box(Modifier.fillMaxSize()) { photo() }
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(0.28f)
+                    .background(Brush.horizontalGradient(listOf(surface, Color.Transparent))),
+            )
         } else {
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                val mark = minOf(maxWidth, maxHeight, 104.dp) * 0.72f
+                val mark = minOf(maxWidth, maxHeight) * 0.58f
                 Icon(
                     catalogMark(platform),
                     contentDescription = null,
@@ -368,40 +401,74 @@ private fun CatalogCoverPane(
 }
 
 @Composable
-private fun CoverImage(url: String, onFailed: (String) -> Unit) {
-    val failed = rememberUpdatedState(onFailed)
-    key(url) {
-    AndroidView(
-        factory = { context ->
-            ImageView(context).apply {
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                isClickable = false
-                isFocusable = false
+private fun telegramStill(catalogId: String, mediaKey: String, enabled: Boolean, source: CatalogStillSource?): File? {
+    var path by remember(catalogId, mediaKey) { mutableStateOf("") }
+    DisposableEffect(catalogId, mediaKey, enabled, source) {
+        if (!enabled || mediaKey.isBlank() || source == null) {
+            path = ""
+            onDispose { }
+        } else {
+            val alive = java.util.concurrent.atomic.AtomicBoolean(true)
+            val cached = source.cached(mediaKey).orEmpty()
+            path = cached
+            val waiter: (String) -> Unit = { ready ->
+                if (alive.get() && ready.isNotBlank()) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        if (alive.get()) path = ready
+                    }
+                }
             }
-        },
-        update = { view ->
-            if (view.tag == url) return@AndroidView
-            view.tag = url
-            view.setImageDrawable(null)
-            view.load(url) {
-                crossfade(false)
-                size(360)
-                scale(Scale.FILL)
-                memoryCacheKey(url)
-                diskCacheKey(url)
-                listener(
-                    onError = { _: ImageRequest, _ ->
-                        view.post {
-                            if (view.tag == url) failed.value(url)
-                        }
-                    },
-                )
+            source.watch(mediaKey, waiter)
+            onDispose {
+                alive.set(false)
+                source.release(mediaKey, waiter)
             }
-        },
-        modifier = Modifier.fillMaxSize(),
-    )
+        }
     }
+    val file = path.takeIf { it.isNotBlank() }?.let { File(it) }
+    return file?.takeIf { it.isFile }
+}
+
+@Composable
+private fun CoverImage(model: Any, cacheKey: String, onFailed: () -> Unit) {
+    val context = LocalContext.current
+    val failed = rememberUpdatedState(onFailed)
+    var image by remember(cacheKey) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(cacheKey, model) {
+        image = null
+        val result = Coil.imageLoader(context).execute(
+            ImageRequest.Builder(context)
+                .data(model)
+                .size(360)
+                .scale(Scale.FILL)
+                .memoryCacheKey(cacheKey)
+                .diskCacheKey(cacheKey)
+                .allowHardware(false)
+                .build(),
+        )
+        val bitmap = (result.drawable as? BitmapDrawable)?.bitmap
+        if (bitmap == null) failed.value() else image = bitmap.asImageBitmap()
+    }
+    val current = image
+    if (current != null) {
+        Image(
+            current,
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,
+        )
+    }
+}
+
+private class TelegramCatalogStills(context: android.content.Context) : CatalogStillSource {
+    private val appContext = context.applicationContext
+    private val client get() = TelegramClient.get(appContext)
+
+    override fun cached(mediaKey: String): String? = client.cachedPreview(mediaKey)
+
+    override fun watch(mediaKey: String, onReady: (String) -> Unit) = client.watchCover(mediaKey, onReady)
+
+    override fun release(mediaKey: String, onReady: (String) -> Unit) = client.releaseCover(mediaKey, onReady)
 }
 
 private fun Modifier.fadedMark(): Modifier = this
