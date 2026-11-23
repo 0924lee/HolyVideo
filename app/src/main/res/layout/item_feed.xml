@@ -145,9 +145,9 @@
         android:id="@+id/sideScroller"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="end|center_vertical"
+        android:layout_gravity="end|bottom"
         android:layout_marginEnd="8dp"
-        android:layout_marginBottom="108dp"
+        android:layout_marginBottom="52dp"
         android:fadeScrollbars="true"
         android:fillViewport="false"
         android:overScrollMode="ifContentScrolls"
@@ -161,36 +161,7 @@
         android:orientation="vertical">
 
         <LinearLayout
-            android:id="@+id/orientationButton"
-            android:layout_width="64dp"
-            android:layout_height="wrap_content"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:gravity="center"
-            android:minHeight="48dp"
-            android:orientation="vertical"
-            android:padding="4dp">
-
-            <ImageView
-                android:layout_width="24dp"
-                android:layout_height="24dp"
-                android:contentDescription="切换横竖屏"
-                android:src="@drawable/ic_rotate" />
-
-            <TextView
-                android:id="@+id/orientationLabel"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:gravity="center"
-                android:maxLines="1"
-                android:text="横屏"
-                android:textColor="@color/paper"
-                android:textSize="11sp" />
-        </LinearLayout>
-
-        <LinearLayout
             android:id="@+id/muteButton"
-            android:layout_marginTop="10dp"
             android:layout_width="64dp"
             android:layout_height="wrap_content"
             android:background="?attr/selectableItemBackgroundBorderless"
@@ -304,10 +275,10 @@
         </LinearLayout>
 
         <LinearLayout
-            android:id="@+id/openButton"
+            android:id="@+id/orientationButton"
             android:layout_width="64dp"
             android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
+            android:layout_marginTop="10dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:gravity="center"
             android:minHeight="48dp"
@@ -317,16 +288,17 @@
             <ImageView
                 android:layout_width="24dp"
                 android:layout_height="24dp"
-                android:contentDescription="打开原帖"
-                android:src="@drawable/ic_open" />
+                android:contentDescription="切换横竖屏"
+                android:src="@drawable/ic_rotate" />
 
             <TextView
+                android:id="@+id/orientationLabel"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:gravity="center"
                 android:maxLines="1"
-                android:text="原帖"
+                android:text="横屏"
                 android:textColor="@color/paper"
                 android:textSize="11sp" />
         </LinearLayout>
