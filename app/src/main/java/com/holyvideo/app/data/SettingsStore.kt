@@ -7,6 +7,8 @@ import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.catalog.ScaleMode
 import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.shell.stored
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -24,8 +26,10 @@ data class PlaybackSelection(
     val muted: Boolean = false,
 )
 
-class SettingsStore(context: Context) {
-    private val store = context.applicationContext.settingsDataStore
+class SettingsStore internal constructor(
+    private val store: DataStore<Preferences>,
+) {
+    constructor(context: Context) : this(context.applicationContext.settingsDataStore)
 
     val qualityTier: Flow<String> = store.data.map { prefs ->
         prefs[KEY_QUALITY].orEmpty().ifBlank { QualityTier.MAX }
