@@ -15,6 +15,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import android.view.MotionEvent
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
@@ -165,18 +166,23 @@ internal suspend fun PointerInputScope.inspectDragGestures(
     onDrag: (change: PointerInputChange, dragAmount: Offset) -> Unit,
 ) {
     awaitEachGesture {
-        val initialDown = awaitFirstDown(false, PointerEventPass.Initial)
-        val down = awaitFirstDown(false)
-        onDragStart(down)
-        onDrag(initialDown, Offset.Zero)
-        val upEvent = drag(
-            pointerId = initialDown.id,
-            onDrag = { onDrag(it, it.positionChange()) },
-        )
-        if (upEvent == null) {
+        try {
+            val initialDown = awaitFirstDown(false, PointerEventPass.Initial)
+            val down = awaitFirstDown(false)
+            onDragStart(down)
+            onDrag(initialDown, Offset.Zero)
+            val upEvent = drag(
+                pointerId = initialDown.id,
+                onDrag = { onDrag(it, it.positionChange()) },
+            )
+            if (upEvent == null) {
+                onDragCancel()
+            } else {
+                onDragEnd(upEvent)
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
             onDragCancel()
-        } else {
-            onDragEnd(upEvent)
+            throw cancelled
         }
     }
 }
@@ -211,6 +217,10 @@ private suspend inline fun AwaitPointerEventScope.awaitDragOrUp(
     var pointer = pointerId
     while (true) {
         val event = awaitPointerEvent()
+        // A real lift carries the MotionEvent. A system cancel clears it, or
+        // sends ACTION_CANCEL, and must not be treated as the chosen cell.
+        val motion = event.motionEvent
+        if (motion == null || motion.actionMasked == MotionEvent.ACTION_CANCEL) return null
         val dragEvent = event.changes.fastFirstOrNull { it.id == pointer } ?: return null
         if (dragEvent.changedToUpIgnoreConsumed()) {
             val otherDown = event.changes.fastFirstOrNull { it.pressed }

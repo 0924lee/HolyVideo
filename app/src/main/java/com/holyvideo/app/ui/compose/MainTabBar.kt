@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectableGroup
@@ -56,6 +57,7 @@ import com.holyvideo.app.ui.compose.liquid.BlurFillHighlight
 import com.holyvideo.app.ui.compose.liquid.BlurOnlyRadius
 import com.holyvideo.app.ui.compose.liquid.DockBlurShape
 import com.holyvideo.app.ui.compose.liquid.HolyLiquidCapsule
+import com.holyvideo.app.ui.compose.liquid.pillDrawGutterDp
 import com.holyvideo.app.ui.compose.liquid.TabFace
 import com.holyvideo.app.ui.compose.liquid.catalogBlur
 import kotlinx.coroutines.delay
@@ -122,24 +124,29 @@ private fun FloatingTabs(
     val highlight = driveIndicator(clock, target, motion, kick = 0, paused = false)
     val shape = CircleShape
     val card = GroupedSurface.card(colors)
+    val density = LocalDensity.current
     val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val gap = FloatingBarSpec.bottomGapDp(if (nav > 0.dp) 1 else 0).dp
+    val gutterDp = if (chain == "miuix-glass") pillDrawGutterDp() else 0f
+    val gutterPx = with(density) { gutterDp.dp.toPx() }
     val pill = if (card.red + card.green + card.blue > 1.5f) {
         colors.surfaceContainerHigh
     } else {
         colors.surfaceContainerHighest
     }
-    val density = LocalDensity.current
     val labelDp = widestLabelDp()
     var region by remember { mutableStateOf<PlayerRegion?>(null) }
     SampleBehind(playerSample, chain, region)
     Column(
         modifier
             .fillMaxWidth()
-            .onSizeChanged { onHeight(it.height) }
+            .onSizeChanged { onHeight((it.height - gutterPx).toInt().coerceAtLeast(0)) }
             .padding(bottom = nav + gap),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        if (gutterDp > 0f) {
+            Spacer(Modifier.fillMaxWidth().height(gutterDp.dp))
+        }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val metrics = FloatingBarSpec.metrics(ShellNavigation.tabs.size, maxWidth.value, labelDp)
             val capsule = Modifier

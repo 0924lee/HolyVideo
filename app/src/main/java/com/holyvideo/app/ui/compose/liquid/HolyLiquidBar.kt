@@ -174,10 +174,31 @@ internal fun BackdropEffectScope.liquidGlass() {
     )
 }
 
-/** Keep a pressed pill inside the 64dp capsule. 78/56 was taller than the capsule and clipped the top. */
+/**
+ * Press scale from the Apache 2.0 example
+ * `compose-miuix-ui` `LiquidGlassNavigationBar` at v0.9.4 (itself adapted from
+ * Kyant0/AndroidLiquidGlass). A 56dp pill grows to 78dp, past this 64dp capsule.
+ * Blur and solid bars do not use it. The numbers are the example's, not copied
+ * from a GPL tree.
+ */
+internal const val PILL_PRESS_SCALE = 78f / 56f
+
+/** The drag stretch already stops at ±0.2. That is also the largest scale drawn. */
 internal fun pillDrawScale(scale: Float): Float {
-    val limit = FloatingBarSpec.CAPSULE_DP.toFloat() / FloatingBarSpec.PILL_DP.toFloat() * 0.96f
+    val limit = PILL_PRESS_SCALE / (1f - 0.2f)
     return scale.coerceIn(0.94f, limit)
+}
+
+/**
+ * Extra layout above the capsule so the enlarged pill is inside the view.
+ * A view clips its own display list, and cutting the pill there reads as a flat
+ * dark edge. This does not change the capsule size or the height reported for
+ * insets. The capsule lens stays the short rim; this space is not a bigger lens.
+ */
+internal fun pillDrawGutterDp(): Float {
+    val maxHeight = FloatingBarSpec.PILL_DP * (PILL_PRESS_SCALE / (1f - 0.2f))
+    val pastCapsule = (maxHeight - FloatingBarSpec.CAPSULE_DP) / 2f
+    return (pastCapsule + 4f).coerceAtLeast(0f)
 }
 
 /** Library blur and highlight, without the example lens. */
@@ -251,9 +272,11 @@ internal fun HolyLiquidCapsule(
         target = aim,
         motion = motion,
         kick = kick,
-        paused = dragging && pulling,
+        paused = dragging,
     )
     val pointer = remember { FloatArray(2) }
+    val dragOrigin = remember { FloatArray(1) }
+    val dragPx = remember { FloatArray(1) }
     val slopHolder = remember { FloatArray(1) }
     slopHolder[0] = androidx.compose.ui.platform.LocalViewConfiguration.current.touchSlop
     val spot = remember { PressSpot() }
@@ -264,13 +287,15 @@ internal fun HolyLiquidCapsule(
             valueRange = 0f..last,
             visibilityThreshold = 0.001f,
             initialScale = 1f,
-            pressedScale = pillDrawScale(78f / 56f),
+            pressedScale = PILL_PRESS_SCALE,
             canDrag = { position -> position.x in 0f..totalWidthPx },
             onDragStarted = { position ->
                 pointer[0] = position.x
                 pointer[1] = position.x
+                clock.place(clock.glide.position)
                 dragging = true
                 pulling = false
+                dragPx[0] = 0f
                 spot.show()
                 updateValue(clock.glide.position)
             },
@@ -307,17 +332,20 @@ internal fun HolyLiquidCapsule(
             },
             onDrag = { _, dragAmount ->
                 if (tabWidthPx > 0f && dragAmount.x != 0f) {
+                    if (!pulling) {
+                        dragOrigin[0] = clock.glide.position
+                        pulling = true
+                    }
                     pointer[1] += dragAmount.x
-                    val fraction = BarHit.pointerIndex(
-                        pointer[1],
-                        tabWidthPx,
-                        totalWidthPx,
-                        paddingPx,
-                        isLtr,
-                        tabs.size,
+                    dragPx[0] += dragAmount.x
+                    val fraction = BarHit.dragIndex(
+                        origin = dragOrigin[0],
+                        dragPx = dragPx[0],
+                        tabWidthPx = tabWidthPx,
+                        isLtr = isLtr,
+                        last = last,
                     )
                     finger = fraction
-                    pulling = true
                     updateValue(fraction)
                 }
             },

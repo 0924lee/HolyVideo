@@ -4,6 +4,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View.MeasureSpec
+import android.view.ViewConfiguration
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -88,6 +89,73 @@ class IndicatorGlassHostTest {
         }
     }
 
+    @Test
+    fun pressAtEitherEdgeFollowsTheDrawnPillInsteadOfJumpingRight() {
+        val harness = harness()
+        val density = harness.view.resources.displayMetrics.density
+        listOf(0, 1, 2).forEach { cell ->
+            if (harness.selected != tabAt(cell)) {
+                tap(harness, cell = cell, density = density)
+                idle()
+            }
+            assertNear(cell.toFloat(), harness.pill)
+            listOf(0.02f, 0.5f, 0.98f).forEach { along ->
+                listOf(-1f, 1f).forEach { direction ->
+                    val before = harness.picks.size
+                    val samples = dragSamples(harness, cell, along, direction, density)
+                    assertEquals("one selection after cell $cell along $along", before + 1, harness.picks.size)
+                    assertTrue(
+                        "cell $cell along $along dir $direction jumped ${samples.toList()}",
+                        samples.zipWithNext().all { (a, b) -> abs(b - a) < 0.28f },
+                    )
+                    val firstMove = samples.getOrNull(1) ?: samples.first()
+                    val step = firstMove - samples.first()
+                    if (direction < 0f) {
+                        assertTrue("left drag stepped right: $samples", step < 0.12f)
+                    } else {
+                        assertTrue("right drag stepped left: $samples", step > -0.12f)
+                    }
+                    idle()
+                    assertNear(harness.picks.last().let { tabsIndex(it) }.toFloat(), harness.pill)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun reversingAndCancellingDoNotJumpOrSelectTwice() {
+        val harness = harness()
+        val density = harness.view.resources.displayMetrics.density
+        tap(harness, cell = 1, density = density)
+        idle()
+        val samples = mutableListOf<Float>()
+        val x0 = xInCell(1, 0.5f, density)
+        val y = harness.height / 2f
+        val start = SystemClock.uptimeMillis()
+        val view = harness.view
+        fun move(dx: Float, at: Long) {
+            view.dispatchTouchEvent(MotionEvent.obtain(start, at, MotionEvent.ACTION_MOVE, x0 + dx, y, 0))
+            idle()
+            samples += harness.pill
+        }
+        view.dispatchTouchEvent(MotionEvent.obtain(start, start, MotionEvent.ACTION_DOWN, x0, y, 0))
+        idle()
+        samples += harness.pill
+        move(36f, start + 16)
+        move(-48f, start + 32)
+        move(24f, start + 48)
+        val item = xInCell(1, 1f, density) - xInCell(1, 0f, density)
+        move(item * 0.9f, start + 64)
+        val before = harness.picks.size
+        view.dispatchTouchEvent(MotionEvent.obtain(start, start + 96, MotionEvent.ACTION_CANCEL, x0 + item, y, 0))
+        idle()
+        assertEquals("picks ${harness.picks} samples $samples", before, harness.picks.size)
+        assertEquals(MainTab.Resources, harness.picks.last())
+        assertTrue("samples $samples", samples.take(4).zipWithNext().all { (a, b) -> abs(b - a) < 0.45f })
+        idle()
+        assertNear(1f, harness.pill)
+    }
+
     private fun harness(): Harness {
         val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
         val harness = Harness()
@@ -134,11 +202,8 @@ class IndicatorGlassHostTest {
     }
 
     private fun gesture(harness: Harness, from: Int, to: Int, density: Float, drag: Boolean) {
-        val metrics = FloatingBarSpec.metrics(3, 360f, 0f)
-        val item = metrics.itemDp * density
-        val inner = FloatingBarSpec.INNER_DP * density
-        val x0 = inner + item * from + item * 0.2f
-        val x1 = inner + item * to + item * 0.2f
+        val x0 = xInCell(from, 0.2f, density)
+        val x1 = xInCell(to, 0.2f, density)
         val y = harness.height / 2f
         val start = SystemClock.uptimeMillis()
         val view = harness.view
@@ -155,6 +220,56 @@ class IndicatorGlassHostTest {
         }
         view.dispatchTouchEvent(MotionEvent.obtain(start, start + 200L, MotionEvent.ACTION_UP, x1, y, 0))
         idle()
+    }
+
+    private fun dragSamples(
+        harness: Harness,
+        cell: Int,
+        along: Float,
+        direction: Float,
+        density: Float,
+    ): List<Float> {
+        val slop = ViewConfiguration.get(harness.view.context).scaledTouchSlop
+        val x0 = xInCell(cell, along, density)
+        val y = harness.height / 2f
+        val start = SystemClock.uptimeMillis()
+        val view = harness.view
+        val samples = mutableListOf<Float>()
+        view.dispatchTouchEvent(MotionEvent.obtain(start, start, MotionEvent.ACTION_DOWN, x0, y, 0))
+        idle()
+        samples += harness.pill
+        val steps = listOf(slop + 8f, slop + 36f, slop + 72f)
+        steps.forEachIndexed { index, distance ->
+            val x = x0 + direction * distance
+            view.dispatchTouchEvent(
+                MotionEvent.obtain(start, start + (index + 1) * 16L, MotionEvent.ACTION_MOVE, x, y, 0),
+            )
+            idle()
+            samples += harness.pill
+        }
+        val upX = x0 + direction * steps.last()
+        view.dispatchTouchEvent(MotionEvent.obtain(start, start + 200L, MotionEvent.ACTION_UP, upX, y, 0))
+        idle()
+        return samples
+    }
+
+    private fun xInCell(cell: Int, along: Float, density: Float): Float {
+        val metrics = FloatingBarSpec.metrics(3, 360f, 0f)
+        val item = metrics.itemDp * density
+        val inner = FloatingBarSpec.INNER_DP * density
+        return inner + item * cell + item * along
+    }
+
+    private fun tabAt(cell: Int): MainTab = when (cell) {
+        0 -> MainTab.Play
+        1 -> MainTab.Resources
+        else -> MainTab.Settings
+    }
+
+    private fun tabsIndex(tab: MainTab): Int = when (tab) {
+        MainTab.Play -> 0
+        MainTab.Resources -> 1
+        MainTab.Settings -> 2
     }
 
     private fun idle() {
