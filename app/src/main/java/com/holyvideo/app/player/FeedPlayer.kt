@@ -21,6 +21,7 @@ class FeedPlayer @JvmOverloads constructor(
     attrs: AttributeSet? = null,
 ) : StandardGSYVideoPlayer(context, attrs) {
     var onFrameKnown: ((width: Int, height: Int, rotation: Int) -> Unit)? = null
+    var onRendered: (() -> Unit)? = null
     private var confirmMobileData = false
 
     override fun getLayoutId(): Int = R.layout.view_feed_player
@@ -118,6 +119,7 @@ class FeedPlayer @JvmOverloads constructor(
         val before = mRotate
         super.onInfo(what, extra)
         if (mRotate != before) publishFrame()
+        if (what == RENDERING_START) onRendered?.invoke()
     }
 
     private fun publishFrame() {
@@ -167,5 +169,9 @@ class FeedPlayer @JvmOverloads constructor(
     private fun alias(localId: Int, libraryId: Int) {
         if (localId == libraryId) return
         findViewById<View>(localId)?.id = libraryId
+    }
+
+    private companion object {
+        const val RENDERING_START = 3
     }
 }

@@ -18,6 +18,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import com.holyvideo.app.catalog.QualityTier
+import com.holyvideo.app.player.PlaybackDebug
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import java.io.File
@@ -222,44 +223,73 @@ class TelegramClient private constructor(context: Context) {
             return TelegramCollectResult("", rawTarget, false, 0, 0, "这是邀请链接。需要你确认加入后才会读取。没有改目录。")
         }
         onProgress("正在打开频道")
-        val chat = openChat(target, allowJoin)
-        if (chat.hasProtectedContent) {
-            throw TelegramException("这个频道开了内容保护。这里不下载，也不会绕过。")
+        val openedAt = SystemClock.elapsedRealtime()
+        val opened = withTimeoutOrNull(TelegramImport.OPEN_TIMEOUT_MS) {
+            openForImport(target, allowJoin)
         }
-        val username = channelUsername(chat)
+        if (opened == null) {
+            PlaybackDebug.note(
+                "tg-import",
+                "step" to "timeout",
+                "where" to "open",
+                "ms" to (SystemClock.elapsedRealtime() - openedAt).toString(),
+            )
+            throw TelegramException(TelegramImport.openTimeout())
+        }
+        val chat = opened.first
+        val username = opened.second
+        PlaybackDebug.note(
+            "tg-import",
+            "step" to "open",
+            "chat" to chat.id.toString(),
+            "ms" to (SystemClock.elapsedRealtime() - openedAt).toString(),
+        )
         val title = chat.title.orEmpty().ifBlank { TelegramLinks.accountLabel(username, "", chat.id) }
         val kept = mutableListOf<TelegramVideoMessage>()
         var blocked = 0
-        var from = 0L
-        var waited = false
-        while (shouldContinue()) {
-            val page = send(TdApi.GetChatHistory(chat.id, from, 0, 100, false))
-            if (page is TdApi.Error) {
-                val flood = TelegramFlood.seconds(page.code, page.message.orEmpty())
-                if (flood != null && !waited && TelegramFlood.canWait(flood)) {
-                    waited = true
-                    onProgress("Telegram 要求等待 $flood 秒")
-                    delay(flood * 1000L)
-                    continue
-                }
-                if (page.message.orEmpty().contains("CHANNEL_PRIVATE") && !allowJoin) {
-                    return TelegramCollectResult("", title, false, kept.size, blocked, "需要你确认加入「$title」后才能读取。没有改目录。")
-                }
-                return TelegramCollectResult("", title, false, kept.size, blocked, explain(page).message ?: "没有读完。")
+        val video = pullMessages(
+            title = title,
+            username = username,
+            kept = kept,
+            blocked = blocked,
+            onProgress = onProgress,
+            shouldContinue = shouldContinue,
+            kind = "video",
+        ) { from ->
+            send(TdApi.SearchChatMessages(chat.id, null, "", null, from, 0, TelegramImport.PAGE_LIMIT, TdApi.SearchMessagesFilterVideo()))
+        }
+        blocked = video.blocked
+        video.stopped?.let { return it }
+        val fallback = shouldContinue() && TelegramImport.historyFallback(video.rawMessages)
+        PlaybackDebug.note(
+            "tg-import",
+            "step" to "scan",
+            "kind" to if (fallback) "history" else "video",
+            "kept" to kept.size.toString(),
+        )
+        if (fallback) {
+            val history = pullMessages(
+                title = title,
+                username = username,
+                kept = kept,
+                blocked = blocked,
+                onProgress = onProgress,
+                shouldContinue = shouldContinue,
+                kind = "history",
+            ) { from ->
+                send(TdApi.GetChatHistory(chat.id, from, 0, TelegramImport.PAGE_LIMIT, false))
             }
-            waited = false
-            val messages = (page as? TdApi.Messages)?.messages?.filterNotNull().orEmpty()
-            val videos = messages.mapNotNull { message -> videoOf(message, username) }
-            val accepted = TelegramHistory.accept(kept, videos)
-            kept.clear()
-            kept += accepted.first
-            blocked += accepted.second
-            onProgress("已有 ${kept.size} 条")
-            val oldest = messages.minOfOrNull { it.id } ?: 0L
-            from = TelegramHistory.nextFrom(from, oldest, messages.size) ?: break
+            blocked = history.blocked
+            history.stopped?.let { return it }
         }
         val complete = shouldContinue()
         val json = if (complete) TelegramCatalog.document(title, username, chat.id, kept) else ""
+        PlaybackDebug.note(
+            "tg-import",
+            "step" to "done",
+            "kept" to kept.size.toString(),
+            "complete" to complete.toString(),
+        )
         return TelegramCollectResult(
             json = json,
             title = title,
@@ -268,6 +298,156 @@ class TelegramClient private constructor(context: Context) {
             blocked = blocked,
             message = TelegramCatalog.summarize(title, kept.size, blocked, complete),
         )
+    }
+
+    private class Pull(
+        var blocked: Int,
+        var rawMessages: Int,
+        var stopped: TelegramCollectResult?,
+    )
+
+    private suspend fun pullMessages(
+        title: String,
+        username: String,
+        kept: MutableList<TelegramVideoMessage>,
+        blocked: Int,
+        onProgress: (String) -> Unit,
+        shouldContinue: () -> Boolean,
+        kind: String,
+        fetch: suspend (from: Long) -> TdApi.Object,
+    ): Pull {
+        val pull = Pull(blocked, 0, null)
+        var from = 0L
+        var spentFlood = 0
+        var pageIndex = 0
+        while (shouldContinue()) {
+            onProgress(TelegramImport.reading(kept.size))
+            val started = SystemClock.elapsedRealtime()
+            val page = withTimeoutOrNull(TelegramImport.PAGE_TIMEOUT_MS) { fetch(from) }
+            val elapsed = SystemClock.elapsedRealtime() - started
+            if (elapsed >= 3_000L) {
+                PlaybackDebug.note(
+                    "tg-import",
+                    "step" to "stall",
+                    "where" to kind,
+                    "kept" to kept.size.toString(),
+                    "ms" to elapsed.toString(),
+                )
+            }
+            if (page == null) {
+                PlaybackDebug.note(
+                    "tg-import",
+                    "step" to "timeout",
+                    "where" to kind,
+                    "kept" to kept.size.toString(),
+                    "ms" to elapsed.toString(),
+                )
+                pull.stopped = TelegramCollectResult("", title, false, kept.size, pull.blocked, TelegramImport.pageTimeout(kept.size))
+                return pull
+            }
+            if (page is TdApi.Error) {
+                val flood = TelegramFlood.seconds(page.code, page.message.orEmpty())
+                if (flood != null && TelegramImport.allowFlood(flood, spentFlood)) {
+                    spentFlood += flood
+                    onProgress(TelegramImport.flood(flood))
+                    PlaybackDebug.note(
+                        "tg-import",
+                        "step" to "flood",
+                        "where" to kind,
+                        "seconds" to flood.toString(),
+                        "kept" to kept.size.toString(),
+                    )
+                    delay(flood * 1000L)
+                    continue
+                }
+                PlaybackDebug.note(
+                    "tg-import",
+                    "step" to "error",
+                    "where" to kind,
+                    "code" to page.code.toString(),
+                    "kept" to kept.size.toString(),
+                    "ms" to elapsed.toString(),
+                )
+                val privateChat = page.message.orEmpty().contains("CHANNEL_PRIVATE")
+                if (kind == "video" && pull.rawMessages == 0 && flood == null && !privateChat) return pull
+                val message = page.message.orEmpty()
+                val text = when {
+                    flood != null -> TelegramImport.floodStop(kept.size)
+                    message.contains("CHANNEL_PRIVATE") -> "需要你确认加入「$title」后才能读取。没有改目录。"
+                    else -> explain(page).message ?: "没有读完。"
+                }
+                pull.stopped = TelegramCollectResult("", title, false, kept.size, pull.blocked, text)
+                return pull
+            }
+            val messages = messagesOf(page)
+            if (messages == null) {
+                PlaybackDebug.note("tg-import", "step" to "error", "where" to kind, "code" to "shape")
+                if (kind == "video" && pull.rawMessages == 0) return pull
+                pull.stopped = TelegramCollectResult("", title, false, kept.size, pull.blocked, "没有读完。")
+                return pull
+            }
+            pull.rawMessages += messages.size
+            pageIndex++
+            if (messages.isEmpty()) {
+                PlaybackDebug.note(
+                    "tg-import",
+                    "step" to "page",
+                    "where" to kind,
+                    "page" to pageIndex.toString(),
+                    "batch" to "0",
+                    "kept" to kept.size.toString(),
+                    "ms" to elapsed.toString(),
+                )
+                break
+            }
+            val videos = messages.mapNotNull { message -> videoOf(message, username) }
+            val accepted = TelegramHistory.accept(kept, videos)
+            kept.clear()
+            kept += accepted.first
+            pull.blocked += accepted.second
+            onProgress(TelegramImport.counted(kept.size))
+            val next = cursorOf(from, messages, page)
+            PlaybackDebug.note(
+                "tg-import",
+                "step" to "page",
+                "where" to kind,
+                "page" to pageIndex.toString(),
+                "batch" to messages.size.toString(),
+                "kept" to kept.size.toString(),
+                "ms" to elapsed.toString(),
+            )
+            if (next == null) break
+            from = next
+        }
+        return pull
+    }
+
+    private fun messagesOf(page: TdApi.Object): List<TdApi.Message>? {
+        return when (page) {
+            is TdApi.FoundChatMessages -> page.messages?.filterNotNull().orEmpty()
+            is TdApi.Messages -> page.messages?.filterNotNull().orEmpty()
+            else -> null
+        }
+    }
+
+    private fun cursorOf(from: Long, messages: List<TdApi.Message>, page: TdApi.Object): Long? {
+        if (page is TdApi.FoundChatMessages) return TelegramImport.nextCursor(from, page.nextFromMessageId)
+        val oldest = messages.minOfOrNull { it.id } ?: 0L
+        return TelegramHistory.nextFrom(from, oldest, messages.size)
+    }
+
+    private suspend fun openForImport(target: TelegramTarget, allowJoin: Boolean): Pair<TdApi.Chat, String> {
+        val chat = openChat(target, allowJoin)
+        if (chat.hasProtectedContent) {
+            throw TelegramException("这个频道开了内容保护。这里不下载，也不会绕过。")
+        }
+        val opened = send(TdApi.OpenChat(chat.id))
+        if (opened is TdApi.Error) {
+            PlaybackDebug.note("tg-import", "step" to "open-chat", "code" to opened.code.toString())
+        } else {
+            synchronized(playbackLock) { openedChats += chat.id }
+        }
+        return chat to channelUsername(chat)
     }
 
     /**
@@ -1332,7 +1512,7 @@ class TelegramClient private constructor(context: Context) {
             "zh-CN",
             Build.MODEL.orEmpty().ifBlank { "Android" },
             Build.VERSION.RELEASE.orEmpty().ifBlank { "Android" },
-            "1.7.17",
+            "1.7.18",
         )
     }
 

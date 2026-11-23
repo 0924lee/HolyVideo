@@ -36,8 +36,10 @@ import com.holyvideo.app.player.XBufferIndicator
 import com.holyvideo.app.player.XFeedEngine
 import com.holyvideo.app.player.XFramePlacement
 import com.holyvideo.app.player.XPlaybackListener
+import com.holyvideo.app.telegram.DebugOverlay
 import com.holyvideo.app.telegram.TelegramPlayback
 import com.holyvideo.app.telegram.TelegramQualities
+import com.holyvideo.app.telegram.TelegramSurface
 import com.holyvideo.app.telegram.TelegramTapTrace
 import com.holyvideo.app.telegram.TelegramQualityOption
 import com.holyvideo.app.player.SeekMath
@@ -87,6 +89,7 @@ class FeedAdapter(
     var previewOf: ((String) -> String?)? = null
     var requestPreview: ((String, (String) -> Unit) -> Unit)? = null
     var telegramQualities: ((String) -> List<TelegramQualityOption>)? = null
+    var showDebugTrace: Boolean = false
 
     fun submit(clips: List<ClipEntity>) {
         items.clear()
@@ -123,6 +126,7 @@ class FeedAdapter(
         private var telegramFullTried = false
         private var sawFrame = false
         private var keepCover = false
+        private var coverKey: String? = null
         private var pausingForHold = false
         private var pendingSeekMs = -1L
         private var pendingSeekAt = 0L
@@ -731,6 +735,7 @@ class FeedAdapter(
             boosting = false
             binding.speedBoost.visibility = View.GONE
             binding.player.onFrameKnown = null
+            binding.player.onRendered = null
             binding.buffering.visibility = View.GONE
             binding.tapTrace.visibility = View.GONE
             binding.pauseIcon.visibility = View.GONE
@@ -760,17 +765,22 @@ class FeedAdapter(
             wantsPause = stayPaused
             if (seekMs > 0L) lastPositionMs = seekMs
             updatePresentation()
+            val stream = TelegramPlayback.isStreamUrl(url)
             binding.player.onFrameKnown = { width, height, rotation ->
-                if (token == session && width > 0 && height > 0) sawFrame = true
-                val changed = width != reportedW || height != reportedH || rotation != reportedRot
-                if (token == session && width > 0 && height > 0 && changed) {
-                    reportedW = width
-                    reportedH = height
-                    reportedRot = rotation
-                    updatePresentation()
+                if (token == session && width > 0 && height > 0) {
+                    if (stream) noteRendered(item, "video-size") else sawFrame = true
+                    val changed = width != reportedW || height != reportedH || rotation != reportedRot
+                    if (changed) {
+                        reportedW = width
+                        reportedH = height
+                        reportedRot = rotation
+                        updatePresentation()
+                    }
                 }
             }
-            val stream = TelegramPlayback.isStreamUrl(url)
+            binding.player.onRendered = {
+                if (token == session && stream) noteRendered(item, "rendering-start")
+            }
             if (stream) showTapTrace() else hideStatus()
             val cover = item.previewImageUrl.ifBlank { previewOf?.invoke(item.mediaKey).orEmpty() }
             keepCover = stream && cover.isNotBlank()
@@ -809,13 +819,19 @@ class FeedAdapter(
                     }
 
                     GSYVideoView.CURRENT_STATE_PLAYING -> {
-                        sawFrame = true
-                        if (stream) {
-                            TelegramTapTrace.mark("frame")
-                            showTapTrace()
+                        val hideCover = TelegramSurface.hideCover(stream, keepCover, sawFrame)
+                        if (hideCover) {
+                            if (!stream) sawFrame = true
+                            binding.cover.visibility = View.GONE
+                        } else {
+                            PlaybackDebug.note(
+                                "telegram-playing",
+                                "cover" to "kept",
+                                "reason" to "waiting-frame",
+                                "clip" to item.itemKey,
+                            )
                         }
                         binding.buffering.visibility = View.GONE
-                        binding.cover.visibility = View.GONE
                         hideStatus()
                         if (wantsPause) {
                             if (!pausingForHold) {
@@ -850,6 +866,9 @@ class FeedAdapter(
                     }
                 }
             })
+            if (stream) {
+                PlaybackDebug.note("player-attach", "kind" to "telegram", "clip" to item.itemKey)
+            }
             val started = binding.player.playUrl(
                 url = url,
                 headers = if (cache && direct == null) MediaHeaders.forAttempt(attempt) else emptyMap(),
@@ -1154,7 +1173,24 @@ class FeedAdapter(
         fun showTapTrace() {
             val line = TelegramTapTrace.line()
             binding.tapTrace.text = line
-            binding.tapTrace.visibility = if (line.isBlank()) View.GONE else View.VISIBLE
+            binding.tapTrace.visibility = if (DebugOverlay.visible(showDebugTrace, line)) View.VISIBLE else View.GONE
+        }
+
+        private fun noteRendered(item: ClipEntity, signal: String) {
+            if (sawFrame) return
+            sawFrame = true
+            if (TelegramSurface.hideCover(stream = true, keepCover = keepCover, rendered = true)) {
+                binding.cover.visibility = View.GONE
+            }
+            binding.buffering.visibility = View.GONE
+            PlaybackDebug.note(
+                "rendered-frame",
+                "where" to "telegram",
+                "signal" to signal,
+                "clip" to item.itemKey,
+            )
+            TelegramTapTrace.mark("frame")
+            showTapTrace()
         }
 
         fun showBufferNote(message: String) {
@@ -1223,11 +1259,16 @@ class FeedAdapter(
 
         private fun showCover(url: String?) {
             binding.cover.visibility = View.VISIBLE
+            if (TelegramSurface.sameCover(coverKey, url)) return
+            coverKey = url
             when {
-                url.isNullOrBlank() -> binding.cover.setImageDrawable(null)
+                url.isNullOrBlank() -> {
+                    coverKey = null
+                    binding.cover.setImageDrawable(null)
+                }
                 url.startsWith("/") -> loadCoverFile(java.io.File(url))
                 url.startsWith("file://") -> loadCoverFile(java.io.File(url.removePrefix("file://")))
-                else -> binding.cover.load(url) { crossfade(true) }
+                else -> binding.cover.load(url) { crossfade(false) }
             }
         }
     }
