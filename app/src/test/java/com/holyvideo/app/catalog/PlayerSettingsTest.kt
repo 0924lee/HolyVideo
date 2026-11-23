@@ -29,6 +29,23 @@ class PlayerSettingsTest {
     }
 
     @Test
+    fun discreteStopsKeepTheirLabelsAndDoNotHideIsAStop() {
+        assertEquals(
+            listOf("0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×"),
+            PlayerSettings.SPEEDS.map { PlayerSettings.speedLabel(it) },
+        )
+        assertEquals("1×", PlayerSettings.speedLabel(PlayerSettings().speed))
+        assertEquals(
+            listOf("3 秒", "4 秒", "6 秒", "8 秒", "不隐藏"),
+            PlayerSettings.HIDE_OPTIONS_MS.map { PlayerSettings.hideLabel(it) },
+        )
+        assertEquals("不隐藏", PlayerSettings.hideLabel(0L))
+        assertEquals("4 秒", PlayerSettings.hideLabel(PlayerSettings().landscapeHideMs))
+        assertEquals(0L, PlayerSettings.HIDE_OPTIONS_MS.last())
+        assertEquals(listOf(ScaleMode.AUTO, ScaleMode.CONTAIN, ScaleMode.COVER).size, 3)
+    }
+
+    @Test
     fun speedHideAndCacheSnapToSupportedValues() {
         assertEquals(1f, PlayerSettings.coerceSpeed(1.1f))
         assertEquals(2f, PlayerSettings.coerceSpeed(9f))

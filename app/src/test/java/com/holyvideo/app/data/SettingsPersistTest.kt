@@ -85,6 +85,26 @@ class SettingsPersistTest {
     }
 
     @Test
+    fun doNotHideAndTheSpeedEndsSurviveACopiedFile() = runBlocking {
+        val player = PlayerSettings(
+            speed = 2f,
+            scale = ScaleMode.CONTAIN,
+            landscapeHideMs = 0L,
+            cacheLimitMb = PlayerSettings.CACHE_MIN_MB,
+        ).normalized()
+        val dir = Files.createTempDirectory("hv-ends").toFile()
+        open(dir).writePlayer(player)
+        val copy = Files.createTempDirectory("hv-ends-read").toFile()
+        File(dir, "holyvideo.preferences_pb").copyTo(File(copy, "holyvideo.preferences_pb"))
+        val read = open(copy).readPlayer()
+        assertEquals(player, read)
+        assertEquals("2×", PlayerSettings.speedLabel(read.speed))
+        assertEquals("不隐藏", PlayerSettings.hideLabel(read.landscapeHideMs))
+        assertEquals(ScaleMode.CONTAIN, read.scale)
+        assertEquals(PlayerSettings.CACHE_MIN_MB, read.cacheLimitMb)
+    }
+
+    @Test
     fun olderCacheStepAndThemeFlagsSurviveASecondWrite() = runBlocking {
         val dir = Files.createTempDirectory("hv-upgrade").toFile()
         val writer = open(dir)

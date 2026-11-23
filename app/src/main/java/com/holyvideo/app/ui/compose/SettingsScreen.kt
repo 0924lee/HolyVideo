@@ -2,6 +2,7 @@ package com.holyvideo.app.ui.compose
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,15 +17,18 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.appcompat.app.AppCompatActivity
 import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.ui.DeveloperDetailSheet
 import com.holyvideo.app.catalog.ScaleMode
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SliderDefaults
 import top.yukonga.miuix.kmp.basic.Text
@@ -89,13 +93,17 @@ fun SettingsScreen(
         }
         SectionLabel("播放")
         GroupCard {
-            ChoiceBlock(
+            SettingSliderRow(
                 title = "倍速",
                 summary = "正在播放的这条马上换速",
-                labels = PlayerSettings.SPEEDS.map { PlayerSettings.speedLabel(it) },
-                selected = PlayerSettings.SPEEDS.indexOf(current.speed).coerceAtLeast(0),
+                value = PlayerSettings.speedLabel(current.speed),
                 icon = HolyIcons.Speed,
-            ) { index -> push(current.copy(speed = PlayerSettings.SPEEDS[index]), "speed") }
+                index = PlayerSettings.SPEEDS.indexOf(PlayerSettings.coerceSpeed(current.speed)).coerceAtLeast(0),
+                count = PlayerSettings.SPEEDS.size,
+                ticks = true,
+                onIndex = { index -> push(current.copy(speed = PlayerSettings.SPEEDS[index]), null) },
+                onFinished = { ScreenLog.action("settings", "speed") },
+            )
             Hairline()
             ToggleRow("循环当前", "播完从头再播。关掉则停住", current.loop, icon = HolyIcons.Loop) {
                 push(current.copy(loop = it), "loop")
@@ -142,25 +150,35 @@ fun SettingsScreen(
         SectionLabel("画面")
         GroupCard {
             val scales = listOf(ScaleMode.AUTO, ScaleMode.CONTAIN, ScaleMode.COVER)
-            ChoiceBlock(
+            val scaleLabels = listOf("自动", "完整", "铺满")
+            SettingSliderRow(
                 title = "比例",
                 summary = "自动时竖屏铺满，横屏和更宽的片子完整显示",
-                labels = listOf("自动", "完整", "铺满"),
-                selected = scales.indexOf(current.scale).coerceAtLeast(0),
+                value = scaleLabels[scales.indexOf(current.scale).coerceAtLeast(0)],
                 icon = HolyIcons.Frame,
-            ) { index -> push(current.copy(scale = scales[index]), "scale") }
+                index = scales.indexOf(current.scale).coerceAtLeast(0),
+                count = scales.size,
+                ticks = true,
+                onIndex = { index -> push(current.copy(scale = scales[index]), null) },
+                onFinished = { ScreenLog.action("settings", "scale") },
+            )
         }
 
         SectionLabel("界面")
         GroupCard {
             val hides = PlayerSettings.HIDE_OPTIONS_MS
-            ChoiceBlock(
+            val hideIndex = hides.indexOf(PlayerSettings.coerceHideMs(current.landscapeHideMs)).coerceAtLeast(0)
+            SettingSliderRow(
                 title = "横屏自动隐藏",
                 summary = "竖屏仍用右上角的显示按钮",
-                labels = hides.map { if (it <= 0L) "不隐藏" else "${it / 1000} 秒" },
-                selected = hides.indexOf(current.landscapeHideMs).let { if (it < 0) 0 else it },
+                value = PlayerSettings.hideLabel(hides[hideIndex]),
                 icon = HolyIcons.Landscape,
-            ) { index -> push(current.copy(landscapeHideMs = hides[index]), "landscape-hide") }
+                index = hideIndex,
+                count = hides.size,
+                ticks = true,
+                onIndex = { index -> push(current.copy(landscapeHideMs = hides[index]), null) },
+                onFinished = { ScreenLog.action("settings", "landscape-hide") },
+            )
             Hairline()
             ToggleRow("跟随传感器旋转", "手机怎么拿就怎么转", current.followSensor, icon = HolyIcons.Rotate) {
                 push(current.copy(followSensor = it), "sensor")
@@ -222,11 +240,15 @@ internal object CacheSliderMetrics {
     val visualHeight = SliderDefaults.MinHeight * 0.9f
     const val VISUAL_SCALE = 0.9f
 
-    fun fractionToMb(fraction: Float): Int {
-        val clamped = fraction.coerceIn(0f, 1f)
-        val index = (clamped * (PlayerSettings.CACHE_STEP_COUNT - 1)).roundToInt()
-        return PlayerSettings.cacheMbForStep(index)
+    val trackTopGap = 8.dp
+
+    /** Nearest stop. A fraction of 0.5 of the way between two stops rounds away from zero. */
+    fun indexForFraction(fraction: Float, count: Int): Int {
+        if (count <= 1) return 0
+        return (fraction.coerceIn(0f, 1f) * (count - 1)).roundToInt().coerceIn(0, count - 1)
     }
+
+    fun fractionToMb(fraction: Float): Int = PlayerSettings.cacheMbForStep(indexForFraction(fraction, PlayerSettings.CACHE_STEP_COUNT))
 
     fun thumbFraction(x: Float, width: Float, thumbRadius: Float): Float {
         val available = (width - 2f * thumbRadius).coerceAtLeast(1f)
@@ -240,63 +262,132 @@ internal fun CacheLimit(
     onChange: (Int) -> Unit,
     onFinished: () -> Unit,
     modifier: Modifier = Modifier,
+    iconModifier: Modifier = Modifier,
+    headerModifier: Modifier = Modifier,
+) {
+    SettingSliderRow(
+        title = "缓存上限",
+        summary = "从 128 MB 到 10 GB，每档 128 MB。",
+        value = PlayerSettings.cacheLabel(mb),
+        icon = HolyIcons.Layers,
+        index = PlayerSettings.cacheStepIndex(mb),
+        count = PlayerSettings.CACHE_STEP_COUNT,
+        ticks = false,
+        onIndex = { onChange(PlayerSettings.cacheMbForStep(it)) },
+        onFinished = onFinished,
+        headerModifier = headerModifier,
+        iconModifier = iconModifier,
+        trackModifier = modifier,
+    )
+}
+
+/**
+ * Icon, title, gray summary, and the current label on the right. The track
+ * starts at the icon's left edge and ends at the card's inner right edge.
+ * Discrete rows show the Miuix key points and snap with the library's 0.25
+ * magnet plus a nearest-stop commit. The track ink stays at the thinner
+ * cache height.
+ */
+@Composable
+internal fun SettingSliderRow(
+    title: String,
+    summary: String,
+    value: String,
+    icon: ImageVector,
+    index: Int,
+    count: Int,
+    ticks: Boolean,
+    onIndex: (Int) -> Unit,
+    onFinished: () -> Unit = {},
+    headerModifier: Modifier = Modifier,
+    iconModifier: Modifier = Modifier,
+    valueModifier: Modifier = Modifier,
+    trackModifier: Modifier = Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
-    val index = PlayerSettings.cacheStepIndex(mb).toFloat()
-    val seek = rememberUpdatedState(onChange)
+    val seek = rememberUpdatedState(onIndex)
     val finished = rememberUpdatedState(onFinished)
-    androidx.compose.foundation.layout.Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            top.yukonga.miuix.kmp.basic.Icon(
-                HolyIcons.Layers,
+    val last = (count - 1).coerceAtLeast(0)
+    val stops = if (ticks) List(count) { it.toFloat() } else emptyList()
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Row(headerModifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+            Icon(
+                icon,
                 contentDescription = null,
-                modifier = Modifier.padding(end = 12.dp).size(24.dp),
+                modifier = iconModifier.padding(end = 12.dp).size(24.dp),
                 tint = colors.onSurface,
             )
-            Text("缓存上限", modifier = Modifier.weight(1f), color = colors.onSurface, style = styles.body1)
-            Text(PlayerSettings.cacheLabel(mb), color = colors.primary, style = styles.body2, maxLines = 1)
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    title,
+                    color = colors.onSurface,
+                    style = styles.body1,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (summary.isNotBlank()) {
+                    Text(
+                        summary,
+                        modifier = Modifier.padding(top = 2.dp),
+                        color = colors.onSurfaceVariantSummary,
+                        style = styles.footnote1,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Text(
+                value,
+                modifier = valueModifier.padding(top = 2.dp),
+                color = colors.primary,
+                style = styles.body2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         Slider(
-            value = index,
-            onValueChange = { next -> seek.value(PlayerSettings.cacheMbForStep(next.roundToInt())) },
-            modifier = modifier
+            value = index.coerceIn(0, last).toFloat(),
+            onValueChange = { next -> seek.value(next.roundToInt().coerceIn(0, last)) },
+            modifier = trackModifier
                 .fillMaxWidth()
-                .padding(start = 36.dp, top = 4.dp)
+                .padding(top = CacheSliderMetrics.trackTopGap)
                 .height(CacheSliderMetrics.touchHeight)
-                .pointerInput(Unit) {
-                    val slop = viewConfiguration.touchSlop
-                    val thumbRadius = CacheSliderMetrics.visualHeight.toPx() / 2f
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
-                        val start = down.position
-                        var moved = 0f
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Final)
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
-                            if (!change.pressed) {
-                                if (moved <= slop) {
-                                    val fraction = CacheSliderMetrics.thumbFraction(start.x, size.width.toFloat(), thumbRadius)
-                                    seek.value(CacheSliderMetrics.fractionToMb(fraction))
-                                    finished.value()
-                                }
-                                return@awaitEachGesture
-                            }
-                            val delta = change.position - change.previousPosition
-                            moved += kotlin.math.abs(delta.x) + kotlin.math.abs(delta.y)
-                        }
-                    }
+                .sliderTap(count) { stop ->
+                    seek.value(stop)
+                    finished.value()
                 },
-            valueRange = 0f..(PlayerSettings.CACHE_STEP_COUNT - 1).toFloat(),
-            steps = (PlayerSettings.CACHE_STEP_COUNT - 2).coerceAtLeast(0),
+            valueRange = 0f..last.toFloat(),
+            steps = if (ticks) 0 else (count - 2).coerceAtLeast(0),
             onValueChangeFinished = { finished.value() },
             height = CacheSliderMetrics.visualHeight,
+            hapticEffect = if (ticks) SliderDefaults.SliderHapticEffect.Step else SliderDefaults.DefaultHapticEffect,
+            showKeyPoints = ticks,
+            keyPoints = stops,
+            magnetThreshold = if (ticks) 0.25f else 0f,
         )
-        Text(
-            "从 128 MB 到 10 GB，每档 128 MB。",
-            modifier = Modifier.padding(start = 36.dp, top = 4.dp),
-            color = colors.onSurfaceVariantSummary,
-            style = styles.footnote1,
-        )
+    }
+}
+
+private fun Modifier.sliderTap(count: Int, onStop: (Int) -> Unit): Modifier = pointerInput(count) {
+    val slop = viewConfiguration.touchSlop
+    val thumbRadius = CacheSliderMetrics.visualHeight.toPx() / 2f
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+        val start = down.position
+        var moved = 0f
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Final)
+            val change = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+            if (!change.pressed) {
+                if (moved <= slop) {
+                    val fraction = CacheSliderMetrics.thumbFraction(start.x, size.width.toFloat(), thumbRadius)
+                    onStop(CacheSliderMetrics.indexForFraction(fraction, count))
+                }
+                return@awaitEachGesture
+            }
+            val delta = change.position - change.previousPosition
+            moved += kotlin.math.abs(delta.x) + kotlin.math.abs(delta.y)
+        }
     }
 }

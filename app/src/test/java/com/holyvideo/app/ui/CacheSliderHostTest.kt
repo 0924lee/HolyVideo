@@ -115,9 +115,10 @@ class CacheSliderHostTest {
         assertTrue("slider height ${slider[3]} touch $touchPx", slider[3] + 1f >= touchPx)
         val start = mb[0]
         val density = activity.resources.displayMetrics.density
-        val y = slider[1] + 4f * density + (slider[3] - 4f * density) / 2f
-        val trackLeft = slider[0] + 36f * density + 24f
-        val tapX = trackLeft + (slider[2] - 36f * density) * 0.45f
+        val gap = density * CacheSliderMetrics.trackTopGap.value
+        val y = slider[1] + gap + (slider[3] - gap) / 2f
+        val thumb = density * CacheSliderMetrics.visualHeight.value / 2f
+        val tapX = slider[0] + thumb + (slider[2] - 2f * thumb) * 0.45f
         tap(view, tapX, y)
         settle(view)
         assertTrue("tap stayed at ${mb[0]} from $start x=$tapX", mb[0] > start && mb[0] < PlayerSettings.CACHE_MAX_MB)

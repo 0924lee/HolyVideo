@@ -76,7 +76,7 @@ class ComposeHostTest {
             "ToggleRow(\"跟随传感器旋转\"",
             "ToggleRow(\"播放页保持屏幕常亮\"",
             "ToggleRow(\"记住清晰度\"",
-            "Text(\"缓存上限\"",
+            "title = \"缓存上限\"",
             "ActionRow(\"清除播放缓存\"",
             "ToggleRow(\"调试日志\"",
             "ActionRow(\"导出调试日志\"",
@@ -136,8 +136,8 @@ class ComposeHostTest {
         val catalog = repoFile("gradle/libs.versions.toml")
         assertTrue(gradle.contains("minSdk = 26"))
         assertTrue(gradle.contains("applicationId = \"com.holyvideo.app\""))
-        assertTrue(gradle.contains("versionName = \"1.7.39\""))
-        assertTrue(gradle.contains("versionCode = 63"))
+        assertTrue(gradle.contains("versionName = \"1.7.40\""))
+        assertTrue(gradle.contains("versionCode = 64"))
         val quality = source("QualitySheet.kt")
         val choices = source("QualityScreen.kt")
         assertTrue(quality.contains("ComposeView"))
