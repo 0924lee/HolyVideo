@@ -7,14 +7,20 @@ import android.view.ViewGroup
 import android.view.Window
 import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.holyvideo.app.HolyVideoApp
 import com.holyvideo.app.R
 import com.holyvideo.app.catalog.PlayerChrome
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.catalog.SourceVariant
+import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.ui.compose.HolyTheme
 import com.holyvideo.app.ui.compose.QualityScreen
 import com.holyvideo.app.ui.compose.ScreenLog
@@ -56,7 +62,7 @@ object QualitySheet {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             )
             setContent {
-                HolyTheme {
+                QualitySheetTheme {
                     QualityScreen(
                         variants = variants,
                         tier = tier,
@@ -106,6 +112,17 @@ object QualitySheet {
             setDimAmount(0.35f)
         }
         return dialog
+    }
+
+    @Composable
+    private fun QualitySheetTheme(content: @Composable () -> Unit) {
+        val app = LocalView.current.context.applicationContext as? HolyVideoApp
+        if (app == null) {
+            HolyTheme(Appearance().forQualitySheet(), content)
+            return
+        }
+        val appearance by app.settings.appearance.collectAsStateWithLifecycle(Appearance())
+        HolyTheme(appearance.forQualitySheet(), content)
     }
 
     /**

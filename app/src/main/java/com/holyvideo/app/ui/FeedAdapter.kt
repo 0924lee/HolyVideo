@@ -58,6 +58,7 @@ class FeedAdapter(
     private val onToggleOrientation: () -> Unit,
     private val onVideoTap: () -> Boolean,
     private val onChromeNudged: () -> Unit,
+    private val onToggleChrome: () -> Unit,
 ) : RecyclerView.Adapter<FeedAdapter.Holder>() {
 
     private val items = mutableListOf<ClipEntity>()
@@ -137,7 +138,13 @@ class FeedAdapter(
         private var xBound: XBoundPlayback? = null
         private var sawXPlay = false
         private var sawXFrame = false
-        private var railMeasurePosted = false
+        private var infoAlignPosted = false
+        private var presentedLandscape: Boolean? = null
+        private var railAlignedBottom = 0
+        private var railHiddenLift = 0
+        private var railTopMargin = 0
+        private var railHeight = FrameLayout.LayoutParams.WRAP_CONTENT
+        private var railScrolls = false
         private val xPoll: Runnable = object : Runnable {
             override fun run() {
                 val bound = xBound ?: return
@@ -189,6 +196,7 @@ class FeedAdapter(
                 onChromeNudged()
                 onToggleMute()
             }
+            binding.portraitChromeButton.setOnClickListener { onToggleChrome() }
             binding.playlistButton.setOnClickListener {
                 onChromeNudged()
                 onOpenPlaylist()
@@ -226,7 +234,7 @@ class FeedAdapter(
                     MotionEvent.ACTION_UP -> view.parent?.requestDisallowInterceptTouchEvent(false)
                     MotionEvent.ACTION_CANCEL -> {
                         view.parent?.requestDisallowInterceptTouchEvent(false)
-                        if (!tracking) finishScrub(commit = false)
+                        finishScrub(commit = false)
                     }
                 }
                 false
@@ -248,6 +256,11 @@ class FeedAdapter(
         }
 
         fun bind(item: ClipEntity, mutedNow: Boolean) {
+            if (scrubArmed || tracking) {
+                scrubArmed = false
+                tracking = false
+                onScrubbing(false)
+            }
             clip = item
             session++
             attempt = 0
@@ -290,6 +303,7 @@ class FeedAdapter(
             binding.pauseIcon.visibility = View.GONE
             binding.buffering.visibility = View.GONE
             binding.scrubPreview.visibility = View.GONE
+            binding.portraitScrubTime.visibility = View.GONE
             val playable = item.canPlay()
             binding.seek.isEnabled = playable
             binding.seek.alpha = if (playable) 1f else 0.35f
@@ -576,6 +590,11 @@ class FeedAdapter(
                 ImageView.ScaleType.FIT_CENTER
             }
             binding.orientationLabel.text = if (screenLandscape) "竖屏" else "横屏"
+            val previous = presentedLandscape
+            if (previous != null && previous != screenLandscape && (scrubArmed || tracking)) {
+                finishScrub(commit = false)
+            }
+            presentedLandscape = screenLandscape
             layoutChrome()
             if (xLive() != null) applyXFit()
             else if (startedUrl != null) binding.player.applyFit(fit)
@@ -586,41 +605,33 @@ class FeedAdapter(
             val rail = binding.sideRail
             rail.orientation = LinearLayout.VERTICAL
             rail.gravity = Gravity.CENTER_HORIZONTAL
-            val scroller = binding.sideScroller
-            val scrollerLp = scroller.layoutParams as FrameLayout.LayoutParams
             val seekLp = binding.seekColumn.layoutParams as FrameLayout.LayoutParams
             seekLp.bottomMargin = bottomInset
             seekLp.marginStart = startInset
             seekLp.marginEnd = endInset
             binding.seekColumn.layoutParams = seekLp
-            val buttons = listOf(
-                binding.muteButton,
-                binding.playlistButton,
-                binding.qualityButton,
-                binding.orientationButton,
-            )
-            buttons.forEachIndexed { index, view ->
+            binding.portraitChromeButton.visibility = View.VISIBLE
+            binding.muteButton.visibility = View.GONE
+            binding.positionText.visibility = View.GONE
+            binding.playlistButton.visibility = View.VISIBLE
+            binding.qualityButton.visibility = View.VISIBLE
+            binding.orientationButton.visibility = View.VISIBLE
+            val buttons = railButtons()
+            val gap = dp(if (landscape) PlayerChrome.LANDSCAPE_GAP_DP else PlayerChrome.PORTRAIT_GAP_DP)
+            var seen = false
+            buttons.forEach { view ->
                 val lp = view.layoutParams as LinearLayout.LayoutParams
                 lp.width = dp(64)
                 lp.weight = 0f
                 lp.marginStart = 0
-                lp.topMargin = if (index == 0) {
-                    0
-                } else {
-                    dp(if (landscape) PlayerChrome.LANDSCAPE_GAP_DP else PlayerChrome.PORTRAIT_GAP_DP)
-                }
+                val showing = view.visibility != View.GONE
+                lp.topMargin = if (!showing || !seen) 0 else gap
+                if (showing) seen = true
                 view.layoutParams = lp
             }
             val parentH = binding.root.height.takeIf { it > 0 }
                 ?: binding.root.resources.displayMetrics.heightPixels
-            val measuredTime = binding.positionText.height
-            val timeRow = if (measuredTime > 0) {
-                measuredTime
-            } else if (binding.positionText.text.isNullOrEmpty()) {
-                0
-            } else {
-                dp(18)
-            }
+            val timeRow = dp(PlayerChrome.PORTRAIT_TIME_SLOT_DP)
             val measuredButton = binding.orientationButton.height
             val lastButton = if (measuredButton > 0) measuredButton else dp(PlayerChrome.MIN_BUTTON_DP)
             val bottomClear = PlayerChrome.sideRailBottomMarginPx(
@@ -630,38 +641,62 @@ class FeedAdapter(
                 timeRowPx = timeRow,
                 lastButtonPx = lastButton,
             )
+            railAlignedBottom = bottomClear
+            railHiddenLift = portraitTailPx()
             val visible = buttons.count { it.visibility != View.GONE }
             val content = dp(PlayerChrome.sideContentHeightDp(visible, landscape))
             val frame = PlayerChrome.sideRailFrame(
                 parentPx = parentH,
                 topInsetPx = topInset,
-                topBarPx = dp(if (landscape) PlayerChrome.LANDSCAPE_TOP_BAR_DP else PlayerChrome.PORTRAIT_TOP_BAR_DP),
+                topBarPx = 0,
                 bottomMarginPx = bottomClear,
                 contentPx = content,
             )
-            scrollerLp.width = FrameLayout.LayoutParams.WRAP_CONTENT
-            scrollerLp.height = if (frame.scrolls) frame.heightPx else FrameLayout.LayoutParams.WRAP_CONTENT
-            scrollerLp.gravity = Gravity.END or Gravity.BOTTOM
-            scrollerLp.topMargin = frame.topMarginPx
-            scrollerLp.bottomMargin = frame.bottomMarginPx
-            scrollerLp.marginStart = 0
-            scrollerLp.marginEnd = endInset + dp(if (landscape) 4 else 8)
-            scroller.isVerticalScrollBarEnabled = frame.scrolls
-            scroller.isScrollbarFadingEnabled = false
-            if (frame.scrolls) {
-                scroller.post { scroller.fullScroll(View.FOCUS_DOWN) }
-            }
-            if (measuredTime == 0 && !binding.positionText.text.isNullOrEmpty() && !railMeasurePosted) {
-                railMeasurePosted = true
-                binding.positionText.post {
-                    railMeasurePosted = false
-                    if (binding.positionText.height > 0) layoutChrome()
-                }
-            }
-            scroller.layoutParams = scrollerLp
-            val bottomPad = bottomInset + dp(if (landscape) 76 else 108)
+            railTopMargin = frame.topMarginPx
+            railHeight = if (frame.scrolls) frame.heightPx else FrameLayout.LayoutParams.WRAP_CONTENT
+            railScrolls = frame.scrolls
+            val timeBottom = PlayerChrome.portraitMetaBottomPx(
+                bottomInsetPx = bottomInset,
+                seekBarPx = dp(PlayerChrome.SEEK_BAR_DP),
+                seekPaddingBottomPx = dp(PlayerChrome.SEEK_COLUMN_PADDING_BOTTOM_DP),
+                gapPx = dp(PlayerChrome.PORTRAIT_TIME_GAP_DP),
+            )
+            val labelBottom = bottomInParent(binding.orientationLabel, binding.root)
+            val aligned = PlayerChrome.portraitInfoPaddingBottomPx(binding.root.height, labelBottom)
+            val bottomPad = if (aligned >= 0) aligned else timeBottom
             val endPad = endInset + dp(if (landscape) 76 else 72)
             binding.bottomBlock.setPadding(startInset + dp(16), binding.bottomBlock.paddingTop, endPad, bottomPad)
+            val parentW = binding.root.width
+            if (parentW > 0) {
+                binding.bottomBlock.measure(
+                    View.MeasureSpec.makeMeasureSpec(parentW, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                )
+                val desired = binding.bottomBlock.measuredHeight
+                val blockLp = binding.bottomBlock.layoutParams
+                if (desired > 0 && kotlin.math.abs(blockLp.height - desired) > 1) {
+                    blockLp.height = desired
+                    binding.bottomBlock.layoutParams = blockLp
+                }
+            }
+            val timeLp = binding.portraitScrubTime.layoutParams as FrameLayout.LayoutParams
+            timeLp.width = FrameLayout.LayoutParams.MATCH_PARENT
+            timeLp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            timeLp.bottomMargin = timeBottom
+            timeLp.marginStart = 0
+            timeLp.marginEnd = 0
+            binding.portraitScrubTime.gravity = Gravity.CENTER
+            binding.portraitScrubTime.setPadding(0, binding.portraitScrubTime.paddingTop, 0, binding.portraitScrubTime.paddingBottom)
+            binding.portraitScrubTime.layoutParams = timeLp
+            if (!infoAlignPosted) {
+                infoAlignPosted = true
+                val seen = labelBottom
+                binding.root.post {
+                    infoAlignPosted = false
+                    val now = bottomInParent(binding.orientationLabel, binding.root)
+                    if (now > 0 && now != seen) layoutChrome()
+                }
+            }
             val scrim = binding.bottomScrim.layoutParams
             val scrimHeight = dp(if (landscape) 180 else 280)
             if (scrim.height != scrimHeight) {
@@ -672,13 +707,107 @@ class FeedAdapter(
         }
 
         fun applyChromeVisibility() {
+            val landscape = screenLandscape
             val show = chromeVisible
-            val showSeek = PlayerChrome.seekShown(show, scrubArmed || tracking)
-            binding.bottomBlock.visibility = if (show) View.VISIBLE else View.GONE
-            binding.sideScroller.visibility = if (show) View.VISIBLE else View.GONE
+            val scrubbing = scrubArmed || tracking
+            val showSeek = PlayerChrome.seekShown(show, scrubbing)
+            val showMeta = PlayerChrome.metaShown(landscape, show, scrubbing)
+            binding.bottomBlock.visibility = if (showMeta) View.VISIBLE else View.GONE
             binding.bottomScrim.visibility = if (show) View.VISIBLE else View.GONE
             binding.seekColumn.visibility = if (showSeek) View.VISIBLE else View.GONE
-            if (!showSeek) binding.scrubPreview.visibility = View.GONE
+            binding.positionText.visibility = View.GONE
+            val showClock = PlayerChrome.elapsedShown(landscape, scrubbing) && showSeek
+            binding.portraitScrubTime.visibility = if (showClock) View.VISIBLE else View.GONE
+            binding.scrubPreview.visibility = View.GONE
+            binding.portraitChromeLabel.text = if (show) "隐藏" else "显示"
+            binding.portraitChromeButton.contentDescription = if (show) "隐藏界面" else "显示界面"
+            binding.playlistButton.visibility = if (show) View.VISIBLE else View.GONE
+            binding.qualityButton.visibility = if (show) View.VISIBLE else View.GONE
+            binding.orientationButton.visibility = if (show) View.VISIBLE else View.GONE
+            binding.portraitChromeButton.visibility = View.VISIBLE
+            binding.muteButton.visibility = View.GONE
+            binding.sideColumn.visibility = View.VISIBLE
+            binding.sideScroller.visibility = if (show) View.VISIBLE else View.GONE
+            placeRail(hidden = !show)
+        }
+
+        private fun bottomInParent(view: View, ancestor: View): Int {
+            if (view.height <= 0) return -1
+            var top = 0
+            var current: View? = view
+            while (current != null && current !== ancestor) {
+                top += current.top
+                val parent = current.parent as? View ?: return -1
+                if (parent is android.widget.ScrollView) top -= parent.scrollY
+                current = parent
+            }
+            if (current !== ancestor) return -1
+            return top + view.height
+        }
+
+        private fun railButtons(): List<View> {
+            return listOf(
+                binding.portraitChromeButton,
+                binding.muteButton,
+                binding.playlistButton,
+                binding.qualityButton,
+                binding.orientationButton,
+            )
+        }
+
+        private fun portraitTailPx(): Int {
+            val sample = listOf(
+                binding.portraitChromeButton.height,
+                binding.muteButton.height,
+                binding.orientationButton.height,
+            ).firstOrNull { it > 0 } ?: dp(PlayerChrome.MIN_BUTTON_DP)
+            return listOf(binding.playlistButton, binding.qualityButton, binding.orientationButton).sumOf { view ->
+                val lp = view.layoutParams as LinearLayout.LayoutParams
+                val height = if (view.height > 0) view.height else sample
+                height + lp.topMargin
+            }
+        }
+
+        private fun placeRail(hidden: Boolean) {
+            val column = binding.sideColumn
+            val scroller = binding.sideScroller
+            val lp = column.layoutParams as FrameLayout.LayoutParams
+            lp.width = FrameLayout.LayoutParams.WRAP_CONTENT
+            lp.gravity = Gravity.END or Gravity.BOTTOM
+            lp.marginStart = 0
+            lp.marginEnd = endInset + dp(if (screenLandscape) 4 else 8)
+            val scrollLp = scroller.layoutParams as LinearLayout.LayoutParams
+            scrollLp.width = LinearLayout.LayoutParams.WRAP_CONTENT
+            if (hidden) {
+                lp.height = FrameLayout.LayoutParams.WRAP_CONTENT
+                lp.topMargin = 0
+                val lifted = PlayerChrome.portraitHiddenRailBottomPx(railAlignedBottom, railHiddenLift)
+                val button = binding.portraitChromeButton.height.takeIf { it > 0 } ?: dp(PlayerChrome.MIN_BUTTON_DP)
+                val parent = binding.root.height
+                val ceiling = if (parent > 0) (parent - topInset - button).coerceAtLeast(0) else lifted
+                lp.bottomMargin = minOf(lifted, ceiling)
+                scrollLp.height = LinearLayout.LayoutParams.WRAP_CONTENT
+                scrollLp.weight = 0f
+                scroller.isVerticalScrollBarEnabled = false
+            } else if (railScrolls && railHeight > 0) {
+                lp.height = railHeight
+                lp.topMargin = railTopMargin
+                lp.bottomMargin = railAlignedBottom
+                scrollLp.height = 0
+                scrollLp.weight = 1f
+                scroller.isVerticalScrollBarEnabled = true
+                scroller.post { scroller.fullScroll(View.FOCUS_DOWN) }
+            } else {
+                lp.height = FrameLayout.LayoutParams.WRAP_CONTENT
+                lp.topMargin = 0
+                lp.bottomMargin = railAlignedBottom
+                scrollLp.height = LinearLayout.LayoutParams.WRAP_CONTENT
+                scrollLp.weight = 0f
+                scroller.isVerticalScrollBarEnabled = false
+            }
+            scroller.isScrollbarFadingEnabled = false
+            scroller.layoutParams = scrollLp
+            column.layoutParams = lp
         }
 
         fun playbackPosition(): Long = lastPositionMs
@@ -730,6 +859,8 @@ class FeedAdapter(
             binding.tapTrace.visibility = View.GONE
             binding.pauseIcon.visibility = View.GONE
             binding.scrubPreview.visibility = View.GONE
+            binding.portraitScrubTime.visibility = View.GONE
+            applyChromeVisibility()
             clip?.let { showCover(it.previewImageUrl) }
         }
 
@@ -970,7 +1101,6 @@ class FeedAdapter(
                 binding.player.currentState != GSYVideoView.CURRENT_STATE_PAUSE
             onScrubbing(true)
             applyChromeVisibility()
-            binding.scrubPreview.visibility = View.VISIBLE
             renderScrubPreview(binding.seek.progress)
         }
 
@@ -982,8 +1112,10 @@ class FeedAdapter(
             tracking = false
             onScrubbing(false)
             applyChromeVisibility()
-            binding.scrubPreview.visibility = View.GONE
-            if (!commit || !binding.seek.isEnabled) return
+            if (!commit || !binding.seek.isEnabled) {
+                if (!commit) restoreScrubThumb()
+                return
+            }
             val target = SeekMath.positionMs(progress, binding.seek.max, activeDuration())
             commitSeek(target, resume)
         }
@@ -1051,12 +1183,22 @@ class FeedAdapter(
             lastPositionMs = current
         }
 
+        private fun restoreScrubThumb() {
+            val duration = activeDuration()
+            val current = lastPositionMs.coerceAtLeast(0L)
+            val max = SeekMath.barMax(duration)
+            binding.seek.max = max
+            binding.seek.progress = SeekMath.progressFor(current, max, duration)
+            if (screenLandscape) binding.positionText.text = clock(current, duration)
+        }
+
         private fun renderScrubPreview(progress: Int) {
             val duration = activeDuration()
             val target = SeekMath.positionMs(progress, binding.seek.max, duration)
             val label = clock(target, duration)
             binding.scrubPreview.text = label
-            binding.positionText.text = label
+            binding.portraitScrubTime.text = label
+            if (screenLandscape) binding.positionText.text = label
         }
 
         private fun xLive(): XBoundPlayback? = xBound?.takeIf { it.matches(startedUrl) }

@@ -14,6 +14,10 @@ object PlayerChrome {
     const val SEEK_COLUMN_PADDING_BOTTOM_DP = 4
     const val PORTRAIT_TOP_BAR_DP = 56
     const val LANDSCAPE_TOP_BAR_DP = 60
+    /** Gap between the portrait scrub time and the top of the seek bar. */
+    const val PORTRAIT_TIME_GAP_DP = 10
+    /** Reserved row used to park the portrait rail while the time label is hidden. */
+    const val PORTRAIT_TIME_SLOT_DP = 28
     const val RAIL_BUTTON_COUNT = 5
 
     data class PanelFrame(
@@ -43,6 +47,63 @@ object PlayerChrome {
     }
 
     fun seekShown(chromeVisible: Boolean, scrubbing: Boolean): Boolean = chromeVisible || scrubbing
+
+    /** Both orientations show the clock only while the finger is on the seek bar. */
+    fun elapsedShown(landscape: Boolean, scrubbing: Boolean): Boolean = scrubbing
+
+    /** Both orientations tuck the account block away while that clock is showing. */
+    fun metaShown(landscape: Boolean, chromeVisible: Boolean, scrubbing: Boolean): Boolean {
+        if (!chromeVisible) return false
+        return !scrubbing
+    }
+
+    fun topBarShown(landscape: Boolean): Boolean = false
+
+    fun soundButtonShown(landscape: Boolean): Boolean = false
+
+    /**
+     * Distance from the bottom of the screen to the bottom of the scrub clock.
+     * The clock stays above the seek bar in both orientations. The account
+     * block does not use this inset; its last line follows the direction label.
+     */
+    fun portraitMetaBottomPx(
+        bottomInsetPx: Int,
+        seekBarPx: Int,
+        seekPaddingBottomPx: Int,
+        gapPx: Int,
+    ): Int {
+        return bottomInsetPx.coerceAtLeast(0) +
+            seekPaddingBottomPx.coerceAtLeast(0) +
+            seekBarPx.coerceAtLeast(0) +
+            gapPx.coerceAtLeast(0)
+    }
+
+    /** Keep the hide button in the sound slot after the actions below it are gone. */
+    fun portraitHiddenRailBottomPx(alignedBottomPx: Int, tailPx: Int): Int {
+        return alignedBottomPx.coerceAtLeast(0) + tailPx.coerceAtLeast(0)
+    }
+
+    /**
+     * How far a full-width label's center moves when its box is inset.
+     * Unequal insets pull the center off the frame. Zero insets stay put.
+     */
+    fun horizontalCenterShiftPx(frameWidthPx: Int, startMarginPx: Int, endMarginPx: Int): Int {
+        if (frameWidthPx <= 0) return 0
+        val start = startMarginPx.coerceAtLeast(0)
+        val end = endMarginPx.coerceAtLeast(0)
+        val inner = (frameWidthPx - start - end).coerceAtLeast(0)
+        val boxCenter = start + inner / 2
+        return boxCenter - frameWidthPx / 2
+    }
+
+    /**
+     * Padding that puts a bottom-aligned block's last line on [labelBottomPx]
+     * inside a frame of [parentHeightPx]. Negative means the label is not measured.
+     */
+    fun portraitInfoPaddingBottomPx(parentHeightPx: Int, labelBottomPx: Int): Int {
+        if (parentHeightPx <= 0 || labelBottomPx <= 0 || labelBottomPx > parentHeightPx) return -1
+        return parentHeightPx - labelBottomPx
+    }
 
     fun showChromeOnEnterLandscape(): Boolean = true
 

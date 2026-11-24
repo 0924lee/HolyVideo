@@ -14,6 +14,12 @@ data class Appearance(
     /** Play-page bar only. Catalog pages keep [choice] and [monet]. */
     fun forPlaybackChrome(): Appearance = copy(choice = ThemeChoice.Dark)
 
+    /**
+     * Quality sheet on the play page. Always the fixed dark scheme.
+     * Catalog pages, settings, and Monet stay on [choice].
+     */
+    fun forQualitySheet(): Appearance = copy(choice = ThemeChoice.Dark, monet = false)
+
     companion object {
         const val ACCENT: Long = 0xFF3482FF
         const val MONET_SDK = 31

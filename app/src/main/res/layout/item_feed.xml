@@ -106,6 +106,23 @@
         android:textStyle="bold"
         android:visibility="gone" />
 
+    <TextView
+        android:id="@+id/portraitScrubTime"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:clickable="false"
+        android:ellipsize="end"
+        android:focusable="false"
+        android:gravity="center"
+        android:maxLines="1"
+        android:shadowColor="#CC000000"
+        android:shadowRadius="8"
+        android:textColor="@color/paper"
+        android:textSize="20sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
     <LinearLayout
         android:id="@+id/seekColumn"
         android:layout_width="match_parent"
@@ -141,24 +158,61 @@
             android:thumb="@drawable/seek_thumb" />
     </LinearLayout>
 
-    <ScrollView
-        android:id="@+id/sideScroller"
+    <LinearLayout
+        android:id="@+id/sideColumn"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="end|bottom"
         android:layout_marginEnd="8dp"
         android:layout_marginBottom="52dp"
-        android:fadeScrollbars="true"
-        android:fillViewport="false"
-        android:overScrollMode="ifContentScrolls"
-        android:scrollbars="vertical">
-
-    <LinearLayout
-        android:id="@+id/sideRail"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
         android:gravity="center_horizontal"
         android:orientation="vertical">
+
+        <LinearLayout
+            android:id="@+id/portraitChromeButton"
+            android:layout_width="64dp"
+            android:layout_height="wrap_content"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="隐藏界面"
+            android:gravity="center"
+            android:minHeight="48dp"
+            android:orientation="vertical"
+            android:padding="4dp"
+            android:visibility="gone">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_eye" />
+
+            <TextView
+                android:id="@+id/portraitChromeLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="1"
+                android:text="隐藏"
+                android:textColor="@color/paper"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <ScrollView
+            android:id="@+id/sideScroller"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fadeScrollbars="true"
+            android:fillViewport="false"
+            android:overScrollMode="ifContentScrolls"
+            android:scrollbars="vertical">
+
+        <LinearLayout
+            android:id="@+id/sideRail"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_horizontal"
+            android:orientation="vertical">
 
         <LinearLayout
             android:id="@+id/muteButton"
@@ -276,6 +330,7 @@
         </LinearLayout>
     </LinearLayout>
     </ScrollView>
+    </LinearLayout>
 
     <TextView
         android:id="@+id/speedBoost"

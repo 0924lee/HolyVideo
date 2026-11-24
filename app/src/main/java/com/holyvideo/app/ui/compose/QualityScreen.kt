@@ -1,5 +1,6 @@
 package com.holyvideo.app.ui.compose
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,7 +43,8 @@ fun QualityScreen(
     Column(
         Modifier
             .fillMaxWidth()
-            .heightIn(max = maxHeightDp.dp),
+            .heightIn(max = maxHeightDp.dp)
+            .background(GroupedSurface.page(colors)),
     ) {
         Text(
             "清晰度",
