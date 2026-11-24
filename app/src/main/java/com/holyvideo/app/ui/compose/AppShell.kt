@@ -25,6 +25,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import com.holyvideo.app.catalog.PlayerSettings
@@ -199,7 +201,11 @@ private fun CatalogPager(
     HorizontalPager(
         modifier = Modifier
             .fillMaxSize()
-            .catalogPageSwipe(pager = pager, enabled = scroll),
+            .catalogPageSwipe(
+                pager = pager,
+                enabled = scroll,
+                rightToLeft = LocalLayoutDirection.current == LayoutDirection.Rtl,
+            ),
         state = pager,
         beyondViewportPageCount = 1,
         userScrollEnabled = false,
