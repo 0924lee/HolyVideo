@@ -38,6 +38,11 @@ class AppearanceTest {
             assertFalse(sheet.monet)
             assertEquals(source.blur, sheet.blur)
             assertEquals(ThemeChoice.Dark, source.forPlaybackChrome().choice)
+            val bar = source.forPlayBar()
+            assertEquals(ThemeChoice.Dark, bar.choice)
+            assertFalse(bar.monet)
+            assertEquals(source.blur, bar.blur)
+            assertEquals(source.liquidGlass, bar.liquidGlass)
             assertEquals(source.choice, source.choice)
         }
         val catalog = Appearance(ThemeChoice.Light, monet = true)
@@ -75,6 +80,14 @@ class AppearanceTest {
         assertEquals("miuix-glass", AppearancePolicy.barChain(BarSurface.Glass, 33, true))
         assertEquals("fallback-solid", AppearancePolicy.barChain(BarSurface.Glass, 33, false))
         assertEquals("miuix-blur", AppearancePolicy.barChain(BarSurface.Blur, 36, true))
+        assertTrue(AppearancePolicy.showsVideoThrough(asking, 33))
+        assertFalse(AppearancePolicy.showsVideoThrough(asking, 31))
+        assertFalse(AppearancePolicy.showsVideoThrough(Appearance(blur = false, liquidGlass = false), 36))
+        val dockedBlur = asking.copy(floatingBar = false, liquidGlass = true, blur = true)
+        assertTrue(AppearancePolicy.showsVideoThrough(dockedBlur, 33))
+        assertFalse(AppearancePolicy.effective(dockedBlur, 33).glass)
+        val dockedOnly = asking.copy(floatingBar = false, liquidGlass = true, blur = false)
+        assertFalse(AppearancePolicy.showsVideoThrough(dockedOnly, 33))
     }
 
     @Test

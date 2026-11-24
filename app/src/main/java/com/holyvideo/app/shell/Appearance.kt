@@ -11,8 +11,17 @@ data class Appearance(
 ) {
     fun normalized(): Appearance = decode(choice.stored, monet, blur, floatingBar, liquidGlass)
 
-    /** Play-page bar only. Catalog pages keep [choice] and [monet]. */
+    /**
+     * Dark scheme for play-page surfaces other than the resident tab bar.
+     * The bar uses [forPlayBar]. The quality sheet uses [forQualitySheet].
+     */
     fun forPlaybackChrome(): Appearance = copy(choice = ThemeChoice.Dark)
+
+    /**
+     * Resident tab bar while the player is what shows behind it.
+     * Fixed dark Miuix colors, without a Monet tint, so the icons stay the light on-surface pair.
+     */
+    fun forPlayBar(): Appearance = copy(choice = ThemeChoice.Dark, monet = false)
 
     /**
      * Quality sheet on the play page. Always the fixed dark scheme.
@@ -120,6 +129,16 @@ object AppearancePolicy {
     }
 
     fun recordsBackdrop(surface: BarSurface): Boolean = surface == BarSurface.Blur || surface == BarSurface.Glass
+
+    /**
+     * Play page, when blur or liquid glass is actually available.
+     * The bar is a translucent veil over the TextureView. It does not sample
+     * the video into a backdrop, and it is not the catalog refraction path.
+     */
+    fun showsVideoThrough(raw: Appearance, sdk: Int): Boolean {
+        val effect = effective(raw, sdk)
+        return effect.blur || effect.glass
+    }
 
     /**
      * What the bar actually draws. Below Android 13 this is a solid fill:

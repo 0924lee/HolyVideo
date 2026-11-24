@@ -84,7 +84,7 @@ class BarFloatRenderTest {
     }
 
     @Test
-    fun playBarStaysDarkWhileThePageBehindItStaysLight() {
+    fun playBarStaysDarkWhenTheAppThemeIsLight() {
         val light = Appearance(
             choice = ThemeChoice.Light,
             monet = true,
@@ -92,12 +92,13 @@ class BarFloatRenderTest {
             floatingBar = true,
             liquidGlass = true,
         )
-        val play = light.forPlaybackChrome()
-        assertTrue(play.choice == ThemeChoice.Dark && play.monet && play.liquidGlass)
+        val forced = light.forPlayBar()
+        assertTrue(forced.choice == ThemeChoice.Dark && !forced.monet && light.choice == ThemeChoice.Light)
         val bitmap = draw(
             floating = true,
-            name = "rendered-preview-play-bar-dark-not-a-phone.png",
-            appearance = play,
+            name = "rendered-preview-play-bar-fixed-dark-not-a-phone.png",
+            appearance = forced,
+            videoUnderlay = true,
         )
         val density = 3
         val gap = FloatingBarSpec.bottomGapDp(0) * density
@@ -112,16 +113,28 @@ class BarFloatRenderTest {
         val selected = bitmap.getPixel(selectedX, capsuleTop + 22)
         val glyph = bitmap.getPixel(unselectedX, bitmap.height - gap - capsule / 2 - 18)
         assertTrue("page ${hex(page)} stays light", lum(page) > 0.75f)
-        assertTrue("unselected capsule ${hex(unselected)} stays dark", lum(unselected) < 0.45f)
-        assertTrue("selected pill ${hex(selected)} stays dark", lum(selected) < 0.62f)
+        assertTrue("play capsule ${hex(unselected)} stays dark over a light theme", lum(unselected) < 0.45f)
+        assertTrue("play pill ${hex(selected)} stays dark", lum(selected) < 0.55f)
         assertTrue("glyph ${hex(glyph)} stays lighter than the capsule ${hex(unselected)}", lum(glyph) > lum(unselected) + 0.2f)
+        val resources = draw(
+            floating = true,
+            name = "rendered-preview-resources-bar-light-theme-not-a-phone.png",
+            appearance = light.copy(liquidGlass = false, blur = false),
+        )
+        val resourceCapsule = resources.getPixel(unselectedX, y)
+        val leftX = ((metrics.sideDp + 16f) * density).toInt()
+        val midY = capsuleTop + capsule / 2
+        val resourceLeft = resources.getPixel(leftX, midY)
+        assertTrue("resources capsule ${hex(resourceCapsule)} follows the light theme", lum(resourceCapsule) > 0.7f)
+        assertTrue("resources capsule left end ${hex(resourceLeft)} is not a stuck dark block", lum(resourceLeft) > 0.7f)
         val docked = draw(
             floating = false,
             name = "rendered-preview-play-bar-docked-dark-not-a-phone.png",
-            appearance = play.copy(floatingBar = false),
+            appearance = forced.copy(floatingBar = false),
+            videoUnderlay = true,
         )
         val edge = docked.getPixel(24, docked.height - 176)
-        assertTrue("docked ${hex(edge)} stays dark", lum(edge) < 0.45f)
+        assertTrue("docked play ${hex(edge)} stays dark", lum(edge) < 0.45f)
     }
 
     @Test
@@ -152,6 +165,7 @@ class BarFloatRenderTest {
         name: String,
         surface: BarSurface = BarSurface.Solid,
         appearance: Appearance = Appearance(choice = ThemeChoice.Light, floatingBar = floating),
+        videoUnderlay: Boolean = false,
     ): Bitmap {
         val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
         val view = ComposeView(activity)
@@ -168,6 +182,7 @@ class BarFloatRenderTest {
                         floating = floating,
                         surface = surface,
                         backdrop = null,
+                        videoUnderlay = videoUnderlay,
                         onSelect = {},
                         onHeight = {},
                         modifier = Modifier.align(Alignment.BottomCenter),

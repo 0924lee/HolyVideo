@@ -5,6 +5,7 @@ import android.graphics.Color as AndroidColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
@@ -32,10 +33,12 @@ fun HolyTheme(content: @Composable () -> Unit) {
 @Composable
 fun HolyTheme(appearance: Appearance, content: @Composable () -> Unit) {
     val effect = AppearancePolicy.effective(appearance, android.os.Build.VERSION.SDK_INT)
-    val controller = ThemeController(
-        colorSchemeMode = effect.scheme.toMiuix(),
-        keyColor = if (effect.monet) null else Color(Appearance.ACCENT),
-    )
+    val controller = remember(effect.scheme, effect.monet) {
+        ThemeController(
+            colorSchemeMode = effect.scheme.toMiuix(),
+            keyColor = if (effect.monet) null else Color(Appearance.ACCENT),
+        )
+    }
     MiuixTheme(controller = controller, content = content)
 }
 
@@ -55,7 +58,7 @@ fun SyncSystemBars(forceDark: Boolean = false) {
     }
 }
 
-private fun SchemeKind.toMiuix(): ColorSchemeMode = when (this) {
+internal fun SchemeKind.toMiuix(): ColorSchemeMode = when (this) {
     SchemeKind.System -> ColorSchemeMode.System
     SchemeKind.Light -> ColorSchemeMode.Light
     SchemeKind.Dark -> ColorSchemeMode.Dark

@@ -17,7 +17,8 @@ import android.view.animation.PathInterpolator
  *
  * Each frame writes [View.setTranslationX] and invalidates the root, so a
  * match-parent child that starts fully outside the parent still produces a
- * damage rect. The root must not clip children.
+ * damage rect. The root must not clip children. The same frame calls [onFrame]
+ * so the bar, which is a different view, samples the shell where it is now.
  */
 class ShellSlideDriver(
     private val shell: View,
@@ -25,8 +26,13 @@ class ShellSlideDriver(
     private val durationScale: () -> Float,
     private val stillExiting: () -> Boolean,
     private val widthPx: () -> Int,
+    private val onFrame: () -> Unit = {},
 ) {
     var sliding: Boolean = false
+        private set
+
+    /** Times [onFrame] ran. The bar samples a sibling layer, so each slide frame has to pull it again. */
+    var framePulls: Int = 0
         private set
 
     private var animator: ValueAnimator? = null
@@ -65,13 +71,21 @@ class ShellSlideDriver(
         running.addUpdateListener {
             shell.translationX = it.animatedValue as Float
             root.invalidate()
+            pullFrame()
         }
         running.addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationEnd(animation: Animator) {
                 if (animator !== animation) return
                 animator = null
                 sliding = false
-                if (exiting && stillExiting()) apply(ShellMotion.park(widthPx().coerceAtLeast(1)))
+                if (exiting && stillExiting()) {
+                    apply(ShellMotion.park(widthPx().coerceAtLeast(1)))
+                } else if (!exiting) {
+                    // The last interpolated frame can stop a fraction short, and a
+                    // cancelled animator must not write over the one that replaced it.
+                    shell.translationX = 0f
+                }
+                pullFrame()
             }
         })
         animator = running
@@ -81,6 +95,20 @@ class ShellSlideDriver(
     fun apply(plan: ShellSlidePlan) {
         shell.translationX = plan.translationX
         shell.visibility = if (plan.presence == ShellPresence.Cover) View.VISIBLE else View.INVISIBLE
+        pullFrame()
+    }
+
+    private var pulling = false
+
+    private fun pullFrame() {
+        if (pulling) return
+        pulling = true
+        framePulls += 1
+        try {
+            onFrame()
+        } finally {
+            pulling = false
+        }
     }
 
     /** The off-screen warm-up must not park the shell once a slide has started. */

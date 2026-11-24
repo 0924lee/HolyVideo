@@ -14,6 +14,7 @@ Copied into `app/src/main/java/com/holyvideo/app/ui/compose/liquid/`:
 - `InnerShadow.kt` from `component/liquid/InnerShadow.kt`
 - `CombinedBackdrop.kt` from `component/liquid/CombinedBackdrop.kt`
 - `DampedDragAnimation.kt` from `component/animation/DampedDragAnimation.kt`
-- `InteractiveHighlight.kt` from `component/animation/InteractiveHighlight.kt`
+
+`InteractiveHighlight.kt` was adapted from `component/animation/InteractiveHighlight.kt` and is not in the tree. Its press rectangle was drawn on the icon row, outside the capsule clip, and a light page clamped that add to an opaque plate. The drag and the pill scale stay.
 
 `HolyLiquidBar.kt` is HolyVideo layout code that calls those functions the way `LiquidGlassNavigationBar.kt` does at that tag. Background capture, blur, and `Highlight` come from Maven Central `top.yukonga.miuix.kmp:miuix-blur-android:0.9.4`, which brings `miuix-shader-android:0.9.4`.

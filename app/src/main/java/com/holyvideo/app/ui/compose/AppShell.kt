@@ -16,12 +16,13 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -45,7 +46,6 @@ import top.yukonga.miuix.kmp.utils.springAnimateToPage
 
 @Composable
 fun AppShell(
-    playbackChrome: Boolean = false,
     place: ShellPlace,
     appearance: Appearance,
     player: PlayerSettings,
@@ -69,81 +69,55 @@ fun AppShell(
     onPickFile: () -> Unit,
     onExportGenerated: (String, String) -> Unit,
     onExportAll: () -> Unit,
-    onBarHeight: (Int) -> Unit,
+    slot: CatalogBackdropSlot,
     onKeyboard: (Boolean) -> Unit,
-    playerSample: PlayerSample? = null,
 ) {
-    val hostAppearance = if (playbackChrome) appearance.forPlaybackChrome() else appearance
-    HolyTheme(hostAppearance) {
+    HolyTheme(appearance) {
         val density = LocalDensity.current
         val ime = WindowInsets.ime.getBottom(density)
-        val reportsHost = playbackChrome == (place.tab == MainTab.Play)
-        LaunchedEffect(ime, reportsHost) {
-            if (reportsHost) onKeyboard(ime > 0)
-        }
+        LaunchedEffect(ime) { onKeyboard(ime > 0) }
         val showBar = ShellNavigation.showBar(place, landscape, chromeVisible, ime > 0)
         val sdk = android.os.Build.VERSION.SDK_INT
         val surface = AppearancePolicy.barSurface(place, appearance, sdk)
-        val catalogBackdrop = if (playbackChrome) null else rememberCatalogBackdrop()
-        val playerBackdrop = if (playbackChrome) rememberPlayerBackdrop(playerSample) else null
-        val backdrop = playerBackdrop ?: catalogBackdrop
-        val sample = backdrop != null && AppearancePolicy.recordsBackdrop(surface)
-        val extraBottom = with(density) { extraBottomPx.toDp() }
-        val chain = AppearancePolicy.barChain(surface, sdk, sample)
-        LaunchedEffect(chain, appearance.floatingBar, appearance.liquidGlass, appearance.blur) {
-            ScreenLog.action(
-                "bar",
-                "float=${appearance.floatingBar} surface=$surface chain=$chain sdk=$sdk glass=${appearance.liquidGlass} blur=${appearance.blur}",
-            )
+        val catalogBackdrop = rememberCatalogBackdrop()
+        val layer = catalogBackdrop?.takeIf { AppearancePolicy.recordsBackdrop(surface) }
+        SideEffect { slot.backdrop = layer }
+        DisposableEffect(catalogBackdrop) {
+            onDispose {
+                if (slot.backdrop === catalogBackdrop) slot.backdrop = null
+            }
         }
-        if (reportsHost) SyncSystemBars(forceDark = place.tab == MainTab.Play)
+        val extraBottom = with(density) { extraBottomPx.toDp() }
         val colors = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
-        Box(if (playbackChrome) Modifier else Modifier.fillMaxSize()) {
-            if (!playbackChrome) Box(
-                Modifier
-                    .fillMaxSize()
-                    .then(if (catalogBackdrop != null && AppearancePolicy.recordsBackdrop(surface)) Modifier.layerBackdrop(catalogBackdrop) else Modifier)
-                    .background(GroupedSurface.page(colors)),
-            ) {
-                CatalogPager(
-                    place = place,
-                    player = player,
-                    muted = muted,
-                    library = library,
-                    appearance = appearance,
-                    extraBottom = if (showBar) extraBottom else 0.dp,
-                    onTab = onTab,
-                    onOpenTheme = onOpenTheme,
-                    onBackTheme = onBackTheme,
-                    onAppearance = onAppearance,
-                    onSettings = onSettings,
-                    onMuted = onMuted,
-                    onClearCache = onClearCache,
-                    onExportDebug = onExportDebug,
-                    xCollect = xCollect,
-                    telegramCollect = telegramCollect,
-                    onOpenImport = onOpenImport,
-                    onBackImport = onBackImport,
-                    onPickFile = onPickFile,
-                    onExportGenerated = onExportGenerated,
-                    onExportAll = onExportAll,
-                )
-            }
-            val reportsHeight = playbackChrome == (place.tab == MainTab.Play)
-            if (showBar && (playbackChrome || place.tab != MainTab.Play)) {
-                MainTabBar(
-                    selected = place.tab,
-                    floating = appearance.floatingBar,
-                    surface = surface,
-                    backdrop = if (sample) backdrop else null,
-                    onSelect = onTab,
-                    onHeight = { height -> if (reportsHeight) onBarHeight(height) },
-                    playerSample = if (playbackChrome && sample) playerSample else null,
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                )
-            } else if (reportsHeight) {
-                LaunchedEffect(showBar) { onBarHeight(0) }
-            }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(if (layer != null) Modifier.layerBackdrop(layer) else Modifier)
+                .background(GroupedSurface.page(colors)),
+        ) {
+            CatalogPager(
+                place = place,
+                player = player,
+                muted = muted,
+                library = library,
+                appearance = appearance,
+                extraBottom = if (showBar) extraBottom else 0.dp,
+                onTab = onTab,
+                onOpenTheme = onOpenTheme,
+                onBackTheme = onBackTheme,
+                onAppearance = onAppearance,
+                onSettings = onSettings,
+                onMuted = onMuted,
+                onClearCache = onClearCache,
+                onExportDebug = onExportDebug,
+                xCollect = xCollect,
+                telegramCollect = telegramCollect,
+                onOpenImport = onOpenImport,
+                onBackImport = onBackImport,
+                onPickFile = onPickFile,
+                onExportGenerated = onExportGenerated,
+                onExportAll = onExportAll,
+            )
         }
     }
 }

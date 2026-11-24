@@ -24,6 +24,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -46,6 +47,7 @@ import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.data.LatestWrite
 import com.holyvideo.app.data.SettingLatch
 import com.holyvideo.app.shell.Appearance
+import com.holyvideo.app.shell.BarTone
 import com.holyvideo.app.shell.MainTab
 import com.holyvideo.app.shell.ShellMotion
 import com.holyvideo.app.shell.ShellNavigation
@@ -56,7 +58,8 @@ import com.holyvideo.app.shell.ShellSlidePlan
 import com.holyvideo.app.shell.TabPlayback
 import com.holyvideo.app.shell.stored
 import com.holyvideo.app.ui.compose.AppShell
-import com.holyvideo.app.ui.compose.PlayerSample
+import com.holyvideo.app.ui.compose.CatalogBackdropSlot
+import com.holyvideo.app.ui.compose.SharedTabBar
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.ui.compose.ScreenLog
 import com.holyvideo.app.data.ClipEntity
@@ -84,9 +87,7 @@ import com.holyvideo.app.databinding.ActivityFeedBinding
 
 class FeedActivity : AppCompatActivity() {
     private lateinit var binding: ActivityFeedBinding
-    private val playerSample: PlayerSample by lazy {
-        PlayerSample(binding.root as ViewGroup, listOf(binding.playBar, binding.pageShell))
-    }
+    private val catalogBackdrop = CatalogBackdropSlot()
     private val model: FeedViewModel by viewModels()
     private val libraryModel: LibraryViewModel by viewModels()
     private val xCollectModel: XCollectViewModel by viewModels()
@@ -98,6 +99,8 @@ class FeedActivity : AppCompatActivity() {
             shellPlace.value = value
         }
     private val appearanceState = mutableStateOf(Appearance())
+    private var catalogMix by mutableFloatStateOf(0f)
+    private var mixReady = false
     private val appearanceLatch = SettingLatch(Appearance::mergeEdit)
     private val appearanceSink = LatestWrite<Appearance> { value ->
         try {
@@ -367,8 +370,10 @@ class FeedActivity : AppCompatActivity() {
         scheduleAutoHide()
         binding.pageShell.setBackgroundColor(0)
         binding.playBar.setBackgroundColor(0)
-        binding.pageShell.setContent { shellContent(playbackChrome = false) }
-        binding.playBar.setContent { shellContent(playbackChrome = true) }
+        binding.playBar.isClickable = false
+        binding.playBar.isFocusable = false
+        binding.pageShell.setContent { catalogContent() }
+        binding.playBar.setContent { barContent() }
         syncShellVisibility()
         binding.pageShell.post { warmCatalogShell() }
 
@@ -824,12 +829,11 @@ class FeedActivity : AppCompatActivity() {
     }
 
     @androidx.compose.runtime.Composable
-    private fun shellContent(playbackChrome: Boolean) {
+    private fun catalogContent() {
         val currentPlace by shellPlace
         val appearance by appearanceState
         val feed by model.ui.collectAsState()
         AppShell(
-            playbackChrome = playbackChrome,
             place = currentPlace,
             appearance = appearance,
             player = feed.player,
@@ -866,20 +870,38 @@ class FeedActivity : AppCompatActivity() {
                 saveGenerated.launch(name)
             },
             onExportAll = { exportAll.launch(DocumentSave.PLAYLIST_NAME) },
+            slot = catalogBackdrop,
+            onKeyboard = ::onKeyboard,
+        )
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun barContent() {
+        val currentPlace by shellPlace
+        val appearance by appearanceState
+        val mix = if (!mixReady && currentPlace.tab != MainTab.Play) 1f else catalogMix
+        SharedTabBar(
+            place = currentPlace,
+            appearance = appearance,
+            landscape = landscape,
+            chromeVisible = chromeVisible,
+            slot = catalogBackdrop,
+            catalogMix = mix,
+            onTab = ::selectTab,
             onBarHeight = { height ->
                 if (height != barHeightPx) {
                     barHeightPx = height
                     applyPlaybackInset()
                 }
             },
-            playerSample = if (playbackChrome) playerSample else null,
-            onKeyboard = { open ->
-                if (open != keyboardOpen) {
-                    keyboardOpen = open
-                    applyPlaybackInset()
-                }
-            },
+            onKeyboard = ::onKeyboard,
         )
+    }
+
+    private fun onKeyboard(open: Boolean) {
+        if (open == keyboardOpen) return
+        keyboardOpen = open
+        applyPlaybackInset()
     }
 
     private var shellWarmToken: String? = null
@@ -895,6 +917,7 @@ class FeedActivity : AppCompatActivity() {
             },
             stillExiting = { place.tab == MainTab.Play },
             widthPx = { shellWidth() },
+            onFrame = ::onShellFrame,
         )
     }
 
@@ -907,10 +930,33 @@ class FeedActivity : AppCompatActivity() {
         shellSlide.apply(plan)
     }
 
+    /**
+     * The shell moves by translation. That does not update Compose layout
+     * coordinates, so miuix keeps sampling where the shell was when the backdrop
+     * node last drew. [CatalogBackdropSlot.advanceSample] is read inside that
+     * draw. The bar view is invalidated so the frame actually runs. While blur
+     * or liquid glass is on, the shell view is invalidated too, so a layer that
+     * was recorded off-screen is recorded again at the translation of this frame.
+     * A resting frame does neither.
+     */
+    private fun onShellFrame() {
+        val shell = binding.pageShell
+        val next = BarTone.mix(shell.translationX, shellWidth().toFloat())
+        val changed = !mixReady || next != catalogMix
+        mixReady = true
+        if (next != catalogMix) catalogMix = next
+        val redraw = BarTone.shouldRedraw(shellSlide.sliding, changed)
+        catalogBackdrop.advanceSample(redraw)
+        if (!redraw) return
+        binding.playBar.invalidate()
+        val appearance = appearanceState.value
+        if (appearance.blur || appearance.liquidGlass) shell.invalidate()
+    }
+
     private fun syncShellVisibility(slideOverlay: Boolean = false) {
         val pages = place.tab != MainTab.Play
-        val bar = ShellNavigation.showBar(place, landscape, chromeVisible, keyboardOpen)
-        binding.playBar.visibility = if (!pages && bar) View.VISIBLE else View.GONE
+        val showBar = ShellNavigation.showBar(place, landscape, chromeVisible, keyboardOpen)
+        binding.playBar.visibility = if (showBar) View.VISIBLE else View.GONE
         shellSlide.sync(onCatalog = pages, slide = slideOverlay)
     }
 
