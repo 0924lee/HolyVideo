@@ -43,6 +43,8 @@ class ShellSlideHostTest {
         println("SLIDE framePulls start=$pullsAtStart at48=${harness.driver.framePulls}")
         assertTrue("slide frames ${harness.driver.framePulls} after $pullsAtStart", harness.driver.framePulls > pullsAtStart)
         assertTrue("frame translation=$mid", mid > 8f && mid < 392f)
+        val easeLeft = 400f * (1f - pageEase(48f / ShellMotion.ENTER_MS))
+        assertTrue("spring $mid should still be behind the old ease $easeLeft", mid > easeLeft + 40f)
         val painted = paint(harness.root)
         val firstRed = (0 until 400).firstOrNull { painted.getPixel(it, 400) == Color.RED } ?: -1
         assertEquals(Color.RED, painted.getPixel(396, 400))
@@ -87,9 +89,11 @@ class ShellSlideHostTest {
         harness.driver.sync(onCatalog = true, slide = true)
         val turnedAnim = harness.driver.runningAnimator!!
         assertTrue(turnedAnim !== leavingAnim)
-        turnedAnim.currentPlayTime = 40
+        val atRetarget = harness.shell.translationX
+        assertTrue("retarget jumped $leaving -> $atRetarget", absClose(atRetarget, leaving))
+        turnedAnim.currentPlayTime = 240
         val turned = harness.shell.translationX
-        assertTrue("retarget should move back toward zero, was $leaving now $turned", turned < leaving)
+        assertTrue("retarget should come back toward zero, was $leaving now $turned", turned < leaving)
         val travel = 400f
         val leavingMix = BarTone.mix(leaving, travel)
         val turnedMix = BarTone.mix(turned, travel)

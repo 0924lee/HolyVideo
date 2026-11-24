@@ -1,19 +1,22 @@
 package com.holyvideo.app.shell
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.view.View
-import android.view.animation.PathInterpolator
 
 /**
- * Moves the catalog shell across the player with a [ValueAnimator].
+ * Moves the catalog shell across the player with the catalog pager's spring,
+ * slowed by [MotionPace.SCALE].
  *
- * A later inset, bar-height, or keyboard pass calls [sync] with `slide = false`.
- * That used to cancel the running [View.animate] and write the resting
- * translation in the same frame, so playback to resources or settings popped
- * while the catalog pager's own spring still looked animated. While [sliding]
- * is true those passes leave the translation alone.
+ * The old clock was a 320/260ms path whose controls sit at y = 1, so most of
+ * the width was gone in the first few frames. The shell is also parked
+ * invisible until the slide starts. Together that reads as a cut, while
+ * resources and settings keep moving on the pager spring. This driver writes
+ * the off-screen translation before the first spring step.
+ *
+ * [ShellMotion.slide]'s duration is not the clock. A [ValueAnimator] only
+ * supplies play time, and it ends when the spring settles. That play time
+ * follows the system animator duration scale. A later inset or keyboard pass
+ * calls [sync] with `slide = false` and must not cancel the spring.
  *
  * Each frame writes [View.setTranslationX] and invalidates the root, so a
  * match-parent child that starts fully outside the parent still produces a
@@ -35,16 +38,19 @@ class ShellSlideDriver(
     var framePulls: Int = 0
         private set
 
-    private var animator: ValueAnimator? = null
+    private val spring = MotionPace.catalogSpring(threshold = 0.5f, velocityThreshold = 24f)
+    private val clock = ViewSpring(spring, ::sample, ::settled)
+    private var exitRun = false
 
-    /** The in-flight animator, so a host test can step frames when the looper clock skips. */
+    /** The in-flight clock, so a host test can step frames when the looper clock skips. */
     internal val runningAnimator: ValueAnimator?
-        get() = animator
+        get() = clock.animator
 
     fun sync(onCatalog: Boolean, slide: Boolean) {
         if (!slide && sliding) return
-        val previous = animator
-        animator = null
+        val carried = if (sliding) spring.velocity else 0f
+        val previous = clock.animator
+        clock.abandon()
         previous?.cancel()
         val width = widthPx().coerceAtLeast(1)
         val scale = durationScale()
@@ -61,41 +67,36 @@ class ShellSlideDriver(
         val target = plan.animateToX
         if (target == null) {
             sliding = false
+            spring.velocity = 0f
             return
         }
         sliding = true
-        val exiting = !onCatalog
-        val running = ValueAnimator.ofFloat(shell.translationX, target)
-        running.duration = plan.durationMs
-        running.interpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
-        running.addUpdateListener {
-            shell.translationX = it.animatedValue as Float
-            root.invalidate()
-            pullFrame()
-        }
-        running.addListener(object : AnimatorListenerAdapter() {
-            override fun onAnimationEnd(animation: Animator) {
-                if (animator !== animation) return
-                animator = null
-                sliding = false
-                if (exiting && stillExiting()) {
-                    apply(ShellMotion.park(widthPx().coerceAtLeast(1)))
-                } else if (!exiting) {
-                    // The last interpolated frame can stop a fraction short, and a
-                    // cancelled animator must not write over the one that replaced it.
-                    shell.translationX = 0f
-                }
-                pullFrame()
-            }
-        })
-        animator = running
-        running.start()
+        exitRun = !onCatalog
+        pullFrame()
+        clock.start(shell.translationX, carried, target)
     }
 
     fun apply(plan: ShellSlidePlan) {
         shell.translationX = plan.translationX
         shell.visibility = if (plan.presence == ShellPresence.Cover) View.VISIBLE else View.INVISIBLE
         pullFrame()
+    }
+
+    private fun sample() {
+        shell.translationX = spring.value
+        root.invalidate()
+        pullFrame()
+    }
+
+    private fun settled() {
+        sliding = false
+        spring.velocity = 0f
+        if (exitRun && stillExiting()) {
+            apply(ShellMotion.park(widthPx().coerceAtLeast(1)))
+        } else if (!exitRun) {
+            shell.translationX = 0f
+            pullFrame()
+        }
     }
 
     private var pulling = false

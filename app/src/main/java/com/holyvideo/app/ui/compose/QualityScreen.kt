@@ -1,6 +1,5 @@
 package com.holyvideo.app.ui.compose
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +12,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.catalog.SourceVariant
@@ -31,8 +32,6 @@ fun QualityScreen(
     maxHeightDp: Int,
     onPick: (QualityTier) -> Unit,
 ) {
-    val colors = MiuixTheme.colorScheme
-    val styles = MiuixTheme.textStyles
     val resolved = SourceVariants.choose(variants, tier)
     val showHighest = variants.size > 1 || tier.kind != QualityTier.MAX
     val note = SourceVariants.sheetNote(variants, tier, telegram)
@@ -44,20 +43,13 @@ fun QualityScreen(
         Modifier
             .fillMaxWidth()
             .heightIn(max = maxHeightDp.dp)
-            .background(GroupedSurface.page(colors)),
+            .semantics { contentDescription = "清晰度。$note" },
     ) {
-        Text(
-            "清晰度",
-            modifier = Modifier.padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 8.dp),
-            color = colors.onSurface,
-            style = styles.title4,
-        )
         Column(
             Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
             if (showHighest || variants.isNotEmpty()) {
                 GroupCard {
@@ -80,7 +72,6 @@ fun QualityScreen(
                     }
                 }
             }
-            Footnote(note)
         }
     }
 }

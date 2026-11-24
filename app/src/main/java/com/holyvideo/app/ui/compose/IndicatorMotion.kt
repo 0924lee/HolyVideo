@@ -1,5 +1,6 @@
 package com.holyvideo.app.ui.compose
 
+import android.provider.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -7,6 +8,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.platform.LocalContext
 import com.holyvideo.app.shell.IndicatorGlide
 
 /**
@@ -28,8 +30,8 @@ internal class IndicatorClock(initial: Float) {
         position = glide.position
     }
 
-    fun publishFrame(nowNs: Long) {
-        position = glide.frame(nowNs)
+    fun publishFrame(nowNs: Long, durationScale: Float = 1f) {
+        position = glide.frame(nowNs, durationScale)
     }
 }
 
@@ -50,9 +52,10 @@ internal fun driveIndicator(
     kick: Int,
     paused: Boolean,
 ): Float {
-    LaunchedEffect(target, kick, motion, paused) {
+    val durationScale = rememberAnimatorScale()
+    LaunchedEffect(target, kick, motion, paused, durationScale) {
         if (paused) return@LaunchedEffect
-        if (!motion) {
+        if (!motion || durationScale <= 0f) {
             clock.glide.snap(target)
             clock.publish()
             return@LaunchedEffect
@@ -64,10 +67,18 @@ internal fun driveIndicator(
                     clock.glide.retarget(target, now)
                     primed = true
                 }
-                clock.publishFrame(now)
+                clock.publishFrame(now, durationScale)
             }
             if (primed && clock.glide.settled) break
         }
     }
     return clock.position
+}
+
+@Composable
+internal fun rememberAnimatorScale(): Float {
+    val resolver = LocalContext.current.contentResolver
+    return remember {
+        runCatching { Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE) }.getOrDefault(1f)
+    }
 }

@@ -29,7 +29,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -61,6 +60,7 @@ import androidx.compose.ui.util.lerp
 import com.holyvideo.app.shell.BarHit
 import com.holyvideo.app.shell.FloatingBarSpec
 import com.holyvideo.app.shell.MainTab
+import com.holyvideo.app.shell.PillFollow
 import com.holyvideo.app.shell.ShellNavigation
 import com.holyvideo.app.ui.compose.BarChrome
 import com.holyvideo.app.ui.compose.BarPaint
@@ -264,31 +264,29 @@ internal fun HolyLiquidCapsule(
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
     val animationScope = rememberCoroutineScope()
     val onSelectUpdated by rememberUpdatedState(onSelect)
-    val selectedUpdated by rememberUpdatedState(selected)
     var tabWidthPx by remember { mutableFloatStateOf(0f) }
     var totalWidthPx by remember { mutableFloatStateOf(0f) }
-    var dragging by remember { mutableStateOf(false) }
-    var pulling by remember { mutableStateOf(false) }
     val initialIndex = tabs.indexOf(selected).coerceAtLeast(0).toFloat()
+    val sent = remember { intArrayOf(initialIndex.toInt()) }
     val clock = rememberIndicatorClock(initialIndex)
     var aim by remember { mutableFloatStateOf(initialIndex) }
     var kick by remember { mutableIntStateOf(0) }
-    var finger by remember { mutableFloatStateOf(initialIndex) }
     val selectedIndex = tabs.indexOf(selected).coerceAtLeast(0).toFloat()
-    LaunchedEffect(selectedIndex) {
-        if (!dragging) aim = selectedIndex
-    }
+    val follow = remember(tabs.size) { PillFollow(tabs.size, initialIndex.toInt()) }
     val resting = driveIndicator(
         clock = clock,
         target = aim,
         motion = motion,
         kick = kick,
-        paused = dragging,
+        paused = false,
     )
-    val pointer = remember { FloatArray(1) }
-    val dragOrigin = remember { FloatArray(1) }
     val dragPx = remember { FloatArray(1) }
     val dampedDrag = remember(animationScope, tabs.size, isLtr) {
+        fun choose(page: Int) {
+            if (page == sent[0]) return
+            sent[0] = page
+            onSelectUpdated(tabs[page])
+        }
         DampedDragAnimation(
             animationScope = animationScope,
             initialValue = initialIndex,
@@ -298,66 +296,64 @@ internal fun HolyLiquidCapsule(
             pressedScale = PILL_PRESS_SCALE,
             canDrag = { position -> position.x in 0f..totalWidthPx },
             onDragStarted = { position ->
-                pointer[0] = position.x
-                clock.place(clock.glide.position)
-                dragging = true
-                pulling = false
+                val cell = BarHit.cellIndex(
+                    positionX = position.x,
+                    tabWidthPx = tabWidthPx,
+                    totalWidthPx = totalWidthPx,
+                    paddingPx = paddingPx,
+                    isLtr = isLtr,
+                    count = tabs.size,
+                )
+                val page = follow.press(cell)
                 dragPx[0] = 0f
-                updateValue(clock.glide.position)
+                clock.place(follow.aim)
+                aim = follow.aim
+                kick++
+                updateValue(follow.aim)
+                choose(page)
             },
             onDragStopped = {
-                val from = if (pulling) finger else clock.glide.position
-                // A drag lands on the pill that followed the finger. A tap with
-                // no movement still uses the whole cell under the press.
-                val target = if (pulling) {
-                    BarHit.settleIndex(from, tabs.size)
-                } else {
-                    BarHit.cellIndex(
-                        positionX = pointer[0],
-                        tabWidthPx = tabWidthPx,
-                        totalWidthPx = totalWidthPx,
-                        paddingPx = paddingPx,
-                        isLtr = isLtr,
-                        count = tabs.size,
-                    )
-                }
-                pulling = false
-                dragging = false
-                clock.place(from)
-                aim = target.toFloat()
+                val page = follow.release()
+                clock.place(follow.aim)
+                aim = follow.aim
                 kick++
-                onSelectUpdated(tabs[target])
-                updateValue(target.toFloat())
+                updateValue(follow.aim)
+                choose(page)
             },
             onDragCancelled = {
-                val from = if (pulling) finger else clock.glide.position
-                pulling = false
-                dragging = false
-                clock.place(from)
+                val page = follow.cancel()
+                clock.place(follow.aim)
+                aim = follow.aim
                 kick++
-                updateValue(tabs.indexOf(selectedUpdated).coerceAtLeast(0).toFloat())
+                updateValue(follow.aim)
+                choose(page)
             },
             onDrag = { _, dragAmount ->
                 if (tabWidthPx > 0f && dragAmount.x != 0f) {
-                    if (!pulling) {
-                        dragOrigin[0] = clock.glide.position
-                        pulling = true
-                    }
                     dragPx[0] += dragAmount.x
                     val fraction = BarHit.dragIndex(
-                        origin = dragOrigin[0],
+                        origin = follow.pressAim,
                         dragPx = dragPx[0],
                         tabWidthPx = tabWidthPx,
                         isLtr = isLtr,
                         last = last,
                     )
-                    finger = fraction
+                    val page = follow.drag(fraction)
                     updateValue(fraction)
+                    choose(page)
                 }
             },
         )
     }
-    val shown = (if (motion && dragging && pulling) finger else resting).coerceIn(0f, last)
+    LaunchedEffect(selectedIndex) {
+        if (!follow.dragging) {
+            follow.sync(selectedIndex.toInt())
+            sent[0] = selectedIndex.toInt()
+            aim = selectedIndex
+            dampedDrag.updateValue(selectedIndex)
+        }
+    }
+    val shown = (if (motion) dampedDrag.value else resting).coerceIn(0f, last)
     SideEffect { onPill(shown) }
     // The Miuix press spot fills its layout rectangle and adds white on top.
     // Officially that draw sits inside the capsule's offscreen clip. Here the icon

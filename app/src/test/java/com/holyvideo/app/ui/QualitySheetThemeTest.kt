@@ -156,6 +156,8 @@ class QualitySheetThemeTest {
         assertTrue("$label light text=$lightInk", lightInk > 8)
         val mid = bitmap.getPixel(bitmap.width / 2, (bitmap.height * 0.45f).toInt().coerceIn(0, bitmap.height - 1))
         assertTrue("$label card ${hex(mid)}", luminance(mid) < 0.4f)
+        val outside = bitmap.getPixel(2, 2)
+        assertTrue("$label plate ${hex(outside)}", Color.alpha(outside) == 0)
     }
 
     private fun variants(): List<SourceVariant> {

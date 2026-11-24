@@ -3,44 +3,41 @@ package com.holyvideo.app.shell
 /**
  * Where the selection pill is drawn.
  *
- * The catalog pager already moves with its own spring. That spring is
- * underdamped, so the page offset passes the target and comes back, and a
- * second navigation can restart it. The glass pill used to copy that offset
- * every frame, then pin itself to an integer and let go again once the
- * offset came within a small distance. Those two motions are what shook the
- * pill left and right. This glide does not read the pager offset. It moves
- * from the position it is already drawing toward the selected index, and a
- * new target continues from that position instead of jumping back to an
- * older start.
+ * The catalog pager moves with an underdamped spring. Copying that offset
+ * shook the pill, because the page passes its target and a second navigation
+ * restarts the offset. This glide still does not read the pager. It uses the
+ * same paced spring as the page, and a new target continues from the position
+ * already on screen. Speed is dropped on a new target so the pill cannot
+ * coast past the cell the way the page spring does. Crossing the cell snaps
+ * to it and stays there.
  *
- * The curve is the same one the catalog page slide uses: it arrives and
- * stays there. Dragging places the pill on the finger; the next glide
- * finishes on the cell chosen at release.
+ * Dragging places the pill on the finger. The next glide finishes on the
+ * cell chosen at release. [durationScale] is the system animator scale:
+ * above 1 slows the same spring, and 0 snaps.
  */
 internal class IndicatorGlide(initial: Float) {
+    private val spring = MotionPace.catalogSpring(threshold = 0.001f, velocityThreshold = 0.05f)
     var position: Float = initial
         private set
-    private var from: Float = initial
     private var to: Float = initial
-    private var startNs: Long = 0L
+    private var lastNs: Long = 0L
     var settled: Boolean = true
         private set
 
     val target: Float get() = to
 
+    init {
+        spring.value = initial
+        spring.target = initial
+    }
+
     fun snap(value: Float) {
-        position = value
-        from = value
-        to = value
-        settled = true
+        rest(value)
     }
 
     /** Put the pill on the finger. Does not start a glide. */
     fun place(value: Float) {
-        position = value
-        from = value
-        to = value
-        settled = true
+        rest(value)
     }
 
     /**
@@ -52,28 +49,39 @@ internal class IndicatorGlide(initial: Float) {
             to = value
             return
         }
-        from = position
+        val same = !settled && to == value
         to = value
-        startNs = nowNs
-        settled = from == to
-        if (settled) position = to
+        spring.target = value
+        if (!same) spring.velocity = 0f
+        lastNs = nowNs
+        if (kotlin.math.abs(position - value) <= 0.001f) rest(value)
+        else settled = false
     }
 
-    fun frame(nowNs: Long, durationNs: Long = DURATION_NS): Float {
+    fun frame(nowNs: Long, durationScale: Float = 1f): Float {
         if (settled) return position
-        val elapsed = (nowNs - startNs).coerceAtLeast(0L)
-        val t = (elapsed.toFloat() / durationNs.toFloat()).coerceIn(0f, 1f)
-        val eased = pageEase(t).coerceIn(0f, 1f)
-        position = from + (to - from) * eased
-        if (t >= 1f) {
-            position = to
-            settled = true
+        if (durationScale <= 0f) {
+            rest(to)
+            return position
         }
+        val dt = (nowNs - lastNs).coerceAtLeast(0L) / 1_000_000_000f / durationScale
+        lastNs = nowNs
+        if (dt <= 0f) return position
+        val before = position
+        spring.step(dt)
+        val next = spring.value
+        val crossed = (to - before) * (to - next) < 0f
+        if (crossed || spring.resting()) rest(to) else position = next
         return position
     }
 
-    companion object {
-        val DURATION_NS: Long = ShellMotion.ENTER_MS * 1_000_000L
+    private fun rest(value: Float) {
+        position = value
+        to = value
+        spring.value = value
+        spring.velocity = 0f
+        spring.target = value
+        settled = true
     }
 }
 

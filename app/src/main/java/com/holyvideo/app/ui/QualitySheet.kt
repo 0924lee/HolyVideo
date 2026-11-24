@@ -1,10 +1,13 @@
 package com.holyvideo.app.ui
 
 import android.app.Dialog
-import android.graphics.drawable.GradientDrawable
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.Composable
@@ -16,7 +19,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.holyvideo.app.HolyVideoApp
-import com.holyvideo.app.R
 import com.holyvideo.app.catalog.PlayerChrome
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.catalog.SourceVariant
@@ -51,7 +53,7 @@ object QualitySheet {
             startInsetDp = (startInsetPx / density).toInt(),
             endInsetDp = (endInsetPx / density).toInt(),
         )
-        val dialog = Dialog(activity, com.google.android.material.R.style.Theme_Material3_Dark_Dialog)
+        val dialog = MotionDialog(activity, com.google.android.material.R.style.Theme_Material3_Dark_Dialog)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val compose = ComposeView(activity).apply {
             setViewTreeLifecycleOwner(activity)
@@ -84,33 +86,49 @@ object QualitySheet {
             setViewTreeSavedStateRegistryOwner(activity)
             addView(compose)
         }
-        dialog.setContentView(
-            panel,
-            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-        )
+        panel.background = null
+        panel.isClickable = true
+        val params = FrameLayout.LayoutParams(dp(frame.widthDp), ViewGroup.LayoutParams.WRAP_CONTENT)
+        val travel = if (frame.anchorEnd) metrics.widthPixels.toFloat() else metrics.heightPixels.toFloat()
+        if (frame.anchorEnd) {
+            params.gravity = Gravity.TOP or Gravity.END
+            params.marginEnd = endInsetPx + dp(8)
+            params.topMargin = topInsetPx + dp(4)
+            panel.translationX = travel
+        } else {
+            params.gravity = Gravity.BOTTOM or Gravity.START
+            params.marginStart = startInsetPx + dp(8)
+            params.bottomMargin = bottomInsetPx
+            panel.translationY = travel
+        }
+        dialog.setContentView(panel, params)
+        dialog.findViewById<View>(android.R.id.content)?.apply {
+            background = null
+            setOnClickListener { dialog.dismiss() }
+        }
         dialog.setOnDismissListener { onDismiss() }
+        val motion = PanelMotion(
+            view = panel,
+            axis = if (frame.anchorEnd) PanelMotion.Axis.X else PanelMotion.Axis.Y,
+            hidden = travel,
+            shown = 0f,
+            dimTo = 0.35f,
+            onDim = { amount -> dialog.window?.setDimAmount(amount) },
+            durationScale = { animatorDurationScale(activity) },
+        )
+        dialog.motion = motion
+        dialog.window?.apply {
+            setWindowAnimations(0)
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            decorView.background = null
+            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            decorView.setPadding(0, 0, 0, 0)
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setDimAmount(0f)
+        }
         ScreenLog.open("quality")
         dialog.show()
-        dialog.window?.apply {
-            setBackgroundDrawable(GradientDrawable().apply {
-                setColor(activity.getColor(R.color.ink))
-                cornerRadius = dp(16).toFloat()
-            })
-            decorView.setPadding(0, 0, 0, 0)
-            setGravity(if (frame.anchorEnd) Gravity.TOP or Gravity.END else Gravity.BOTTOM or Gravity.START)
-            val attr = attributes
-            attr.width = dp(frame.widthDp)
-            attr.height = ViewGroup.LayoutParams.WRAP_CONTENT
-            if (frame.anchorEnd) {
-                attr.x = endInsetPx + dp(8)
-                attr.y = topInsetPx + dp(4)
-            } else {
-                attr.x = startInsetPx + dp(8)
-                attr.y = bottomInsetPx
-            }
-            attributes = attr
-            setDimAmount(0.35f)
-        }
+        panel.post { motion.open() }
         return dialog
     }
 

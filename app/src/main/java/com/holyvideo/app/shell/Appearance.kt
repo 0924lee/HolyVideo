@@ -180,6 +180,9 @@ object ShellMotion {
      * Full-width slide of the catalog shell across the player.
      * A parked shell sits off-screen so the next enter starts from the far side
      * instead of popping on. [visible] is the shell's current drawn state.
+     *
+     * [ShellSlidePlan.durationMs] is the old tween budget. [ShellSlideDriver]
+     * does not read it. The motion is [MotionPace]'s catalog spring.
      */
     fun slide(
         onCatalog: Boolean,

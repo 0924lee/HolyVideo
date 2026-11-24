@@ -330,7 +330,8 @@ class SharedBarHostTest {
         shadowOf(android.os.Looper.getMainLooper()).idle()
         glass.dispatchTouchEvent(MotionEvent.obtain(start, start + 48, MotionEvent.ACTION_CANCEL, x1, y, 0))
         shadowOf(android.os.Looper.getMainLooper()).idle()
-        assertTrue("cancel selected $picks", picks.isEmpty())
+        assertEquals("cancel restored $picks", MainTab.Play, picks.last())
+        picks.clear()
         glass.dispatchTouchEvent(MotionEvent.obtain(start + 80, start + 80, MotionEvent.ACTION_DOWN, x0, y, 0))
         shadowOf(android.os.Looper.getMainLooper()).idle()
         glass.dispatchTouchEvent(MotionEvent.obtain(start + 80, start + 96, MotionEvent.ACTION_MOVE, (x0 + x1) / 2f, y, 0))
@@ -406,7 +407,8 @@ class SharedBarHostTest {
             frames(mounted.root, 80)
             val cancelled = rasterOf(mounted.bar)
             if (appearance.liquidGlass) {
-                assertTrue("$label cancel selected $picks", picks.isEmpty())
+                val home = if (mix <= 0f) MainTab.Play else MainTab.Resources
+                assertEquals("$label cancel restored $picks", home, picks.last())
             }
             assertCapsuleCornersClear(cancelled, opaqueBox(cancelled), "$label cancel")
             cancelled.recycle()
@@ -451,7 +453,7 @@ class SharedBarHostTest {
         interrupted.recycle()
         bar.dispatchTouchEvent(MotionEvent.obtain(down, down + 300, MotionEvent.ACTION_CANCEL, x1, y, 0))
         frames(root, 80)
-        assertTrue("interrupt selected $picks", picks.isEmpty())
+        assertEquals("interrupt restored $picks", MainTab.Play, picks.last())
 
         val released = mutableListOf<MainTab>()
         val upBar = mountedBar(
