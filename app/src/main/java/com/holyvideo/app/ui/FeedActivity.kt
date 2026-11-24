@@ -931,11 +931,13 @@ class FeedActivity : AppCompatActivity() {
     }
 
     /**
-     * The catalog shell moves by translation. That does not dirty the bar's display
-     * list, so a glass sample taken while the shell was still aside would stay on
-     * screen. Pull one more draw while the shell is moving. The bar color is the
-     * same translation, so a reverse or a cancelled slide continues from the color
-     * already on screen. A resting frame does not invalidate again.
+     * The shell moves by translation. That does not update Compose layout
+     * coordinates, so miuix keeps sampling where the shell was when the backdrop
+     * node last drew. [CatalogBackdropSlot.advanceSample] is read inside that
+     * draw. The bar view is invalidated so the frame actually runs. While blur
+     * or liquid glass is on, the shell view is invalidated too, so a layer that
+     * was recorded off-screen is recorded again at the translation of this frame.
+     * A resting frame does neither.
      */
     private fun onShellFrame() {
         val shell = binding.pageShell
@@ -943,9 +945,12 @@ class FeedActivity : AppCompatActivity() {
         val changed = !mixReady || next != catalogMix
         mixReady = true
         if (next != catalogMix) catalogMix = next
-        if (BarTone.shouldRedraw(shellSlide.sliding, changed)) {
-            binding.playBar.invalidate()
-        }
+        val redraw = BarTone.shouldRedraw(shellSlide.sliding, changed)
+        catalogBackdrop.advanceSample(redraw)
+        if (!redraw) return
+        binding.playBar.invalidate()
+        val appearance = appearanceState.value
+        if (appearance.blur || appearance.liquidGlass) shell.invalidate()
     }
 
     private fun syncShellVisibility(slideOverlay: Boolean = false) {

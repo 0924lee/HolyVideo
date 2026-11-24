@@ -39,7 +39,7 @@ internal class InteractiveHighlight(
     // Smoothstep press spot; without runtime shader support, falls back to a radialGradient
     // approximation (linear instead of S-curve falloff — barely distinguishable).
     private val spotShader: RuntimeShader? =
-        if (isRuntimeShaderSupported()) RuntimeShader(SPOT_SHADER) else null
+        if (isRuntimeShaderSupported()) runCatching { RuntimeShader(SPOT_SHADER) }.getOrNull() else null
 
     val modifier: Modifier = Modifier.drawWithContent {
         val progress = pressProgressAnimation.value

@@ -8,7 +8,6 @@ package com.holyvideo.app.ui.compose.liquid
 // HolyVideo layout only. Not taken from a GPL-3.0 manager tree.
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,13 +38,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -219,12 +213,16 @@ internal fun Modifier.catalogBlur(
     tint: Color,
     highlight: Highlight,
     radius: Dp,
+    observe: () -> Int = { 0 },
 ): Modifier = drawBackdrop(
     backdrop = backdrop,
     shape = { shape },
     effects = { blur(radius.toPx(), radius.toPx()) },
     highlight = { highlight },
-    onDrawSurface = { drawRect(tint) },
+    onDrawSurface = {
+        observe()
+        drawRect(tint)
+    },
 )
 
 /**
@@ -251,6 +249,7 @@ internal fun HolyLiquidCapsule(
     modifier: Modifier = Modifier,
     chrome: BarChrome? = null,
     paint: BarPaint? = null,
+    observeSample: () -> Int = { 0 },
 ) {
     val colors = MiuixTheme.colorScheme
     val isDark = colors.background.luminance() < 0.5f
@@ -380,8 +379,11 @@ internal fun HolyLiquidCapsule(
     val pageBackdrop = backdrop
     val combined = if (pageBackdrop == null) tabsBackdrop else rememberCombinedBackdrop(pageBackdrop, tabsBackdrop)
     val glassEffects: BackdropEffectScope.() -> Unit = remember { { liquidGlass() } }
-    val glassSurface: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = remember(chrome) {
-        { drawRect(chrome?.glassTint ?: tint) }
+    val glassSurface: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = remember(chrome, observeSample) {
+        {
+            observeSample()
+            drawRect(chrome?.glassTint ?: tint)
+        }
     }
     val bodyHighlight: BackdropEffectScope.() -> Highlight? = remember(baseHighlight) {
         { baseHighlight.value.copy(alpha = 0.75f) }
@@ -403,21 +405,22 @@ internal fun HolyLiquidCapsule(
     val iconColor = paint?.onSurface ?: onSurface
     val accentColor = paint?.primary ?: accent
     val catalog = paint?.catalog ?: chrome?.catalog ?: 1f
+    val unsampled = pageBackdrop == null
     val sample = pageBackdrop != null && (paint == null || catalog > 0f)
-    val veilFade = when {
+    val veilFade = if (paint == null || unsampled) 0f else (1f - catalog).coerceIn(0f, 1f)
+    val plateAlpha = when {
         paint == null -> 0f
-        pageBackdrop == null -> 1f
-        else -> (1f - catalog).coerceIn(0f, 1f)
+        unsampled -> 1f
+        else -> veilFade
     }
     Box(modifier.height(FloatingBarSpec.CAPSULE_DP.dp)) {
-        if (paint != null && veilFade > 0f) {
+        if (paint != null && plateAlpha > 0f) {
             Box(
                 Modifier
                     .matchParentSize()
                     .playGlassPlate(
                         pillShape,
-                        paint.surface.copy(alpha = paint.surface.alpha * veilFade),
-                        paint.hairline.copy(alpha = paint.hairline.alpha * veilFade),
+                        paint.surface.copy(alpha = paint.surface.alpha * plateAlpha),
                     ),
             )
         }
@@ -518,8 +521,9 @@ internal fun HolyLiquidCapsule(
             val pillHighlightOf: BackdropEffectScope.() -> Highlight? = remember(pillHighlight, pressStep) {
                 { pillHighlight.value.copy(alpha = press) }
             }
-            val pillSurface: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = remember(chrome, darkBar, pressStep) {
+            val pillSurface: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = remember(chrome, darkBar, pressStep, observeSample) {
                 {
+                    observeSample()
                     drawRect(
                         color = if (!darkBar) Color.Black.copy(alpha = 0.1f) else Color.White.copy(alpha = 0.1f),
                         alpha = 1f - press,
@@ -549,16 +553,12 @@ internal fun HolyLiquidCapsule(
                     .width(with(density) { tabWidthPx.toDp() })
                     .align(Alignment.CenterStart),
             ) {
-                if (paint != null && veilFade > 0f) {
+                if (paint != null && (unsampled || veilFade > 0f)) {
+                    val pillAlpha = if (unsampled) 1f else veilFade
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .background(paint.pill.copy(alpha = paint.pill.alpha * veilFade), CircleShape)
-                            .border(
-                                1.dp,
-                                Color.White.copy(alpha = 0.22f * veilFade),
-                                CircleShape,
-                            ),
+                            .background(paint.pill.copy(alpha = paint.pill.alpha * pillAlpha), CircleShape),
                     )
                 }
                 if (sample) {
@@ -641,30 +641,11 @@ internal fun TabFace(
 }
 
 /**
- * A dark translucent plate with a thin rim and a short top sheen.
- * This is a glass look. It does not sample or refract the video.
+ * Dark translucent fill so the video shows through the play capsule.
+ * No rim and no sheen. This does not sample or refract the video.
  */
-internal fun Modifier.playGlassPlate(shape: Shape, fill: Color, rim: Color): Modifier = this
+internal fun Modifier.playGlassPlate(shape: Shape, fill: Color): Modifier = this
     .clip(shape)
     .background(fill)
-    .drawBehind {
-        if (rim.alpha <= 0.01f) return@drawBehind
-        val stroke = 1.5.dp.toPx()
-        val radius = size.minDimension / 2f
-        drawRoundRect(
-            color = rim,
-            topLeft = Offset(stroke / 2f, stroke / 2f),
-            size = Size(size.width - stroke, size.height - stroke),
-            cornerRadius = CornerRadius(radius, radius),
-            style = Stroke(width = stroke),
-        )
-        val sheen = (0.12f * (rim.alpha / 0.42f)).coerceIn(0f, 0.18f)
-        drawRect(
-            brush = Brush.verticalGradient(
-                0f to Color.White.copy(alpha = sheen),
-                0.42f to Color.Transparent,
-            ),
-        )
-    }
 
 internal val DockBlurShape = RectangleShape

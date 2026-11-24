@@ -78,7 +78,13 @@ class ShellSlideDriver(
                 if (animator !== animation) return
                 animator = null
                 sliding = false
-                if (exiting && stillExiting()) apply(ShellMotion.park(widthPx().coerceAtLeast(1)))
+                if (exiting && stillExiting()) {
+                    apply(ShellMotion.park(widthPx().coerceAtLeast(1)))
+                } else if (!exiting) {
+                    // The last interpolated frame can stop a fraction short, and a
+                    // cancelled animator must not write over the one that replaced it.
+                    shell.translationX = 0f
+                }
                 pullFrame()
             }
         })

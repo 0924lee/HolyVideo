@@ -310,6 +310,48 @@ class SharedBarHostTest {
     }
 
     @Test
+    fun playLiquidDragSelectsTheNeighborAndSolidTapStillDoes() {
+        val picks = mutableListOf<MainTab>()
+        val glass = tabBar(Appearance(choice = ThemeChoice.Light, liquidGlass = true, floatingBar = true)) { picks += it }
+        val density = glass.resources.displayMetrics.density
+        val metrics = FloatingBarSpec.metrics(3, glass.width / density, 48f)
+        val y = FloatingBarSpec.CAPSULE_DP * density / 2f
+        val x0 = (metrics.sideDp + metrics.innerDp + metrics.itemDp * 0.5f) * density
+        val x1 = (metrics.sideDp + metrics.innerDp + metrics.itemDp * 1.5f) * density
+        val start = SystemClock.uptimeMillis()
+        glass.dispatchTouchEvent(MotionEvent.obtain(start, start, MotionEvent.ACTION_DOWN, x0, y, 0))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        glass.dispatchTouchEvent(MotionEvent.obtain(start, start + 16, MotionEvent.ACTION_MOVE, (x0 + x1) / 2f, y, 0))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        glass.dispatchTouchEvent(MotionEvent.obtain(start, start + 32, MotionEvent.ACTION_MOVE, x1, y, 0))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        glass.dispatchTouchEvent(MotionEvent.obtain(start, start + 48, MotionEvent.ACTION_CANCEL, x1, y, 0))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertTrue("cancel selected $picks", picks.isEmpty())
+        glass.dispatchTouchEvent(MotionEvent.obtain(start + 80, start + 80, MotionEvent.ACTION_DOWN, x0, y, 0))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        glass.dispatchTouchEvent(MotionEvent.obtain(start + 80, start + 96, MotionEvent.ACTION_MOVE, (x0 + x1) / 2f, y, 0))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        glass.dispatchTouchEvent(MotionEvent.obtain(start + 80, start + 112, MotionEvent.ACTION_MOVE, x1, y, 0))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        glass.dispatchTouchEvent(MotionEvent.obtain(start + 80, start + 128, MotionEvent.ACTION_UP, x1, y, 0))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(listOf(MainTab.Resources), picks.toList())
+
+        val solidPicks = mutableListOf<MainTab>()
+        val solid = tabBar(Appearance(choice = ThemeChoice.Light, floatingBar = true)) { solidPicks += it }
+        val solidDensity = solid.resources.displayMetrics.density
+        val solidMetrics = FloatingBarSpec.metrics(3, solid.width / solidDensity, 48f)
+        val solidY = FloatingBarSpec.CAPSULE_DP * solidDensity / 2f
+        val settingsX = (solidMetrics.sideDp + solidMetrics.innerDp + solidMetrics.itemDp * 2.5f) * solidDensity
+        val tap = SystemClock.uptimeMillis()
+        solid.dispatchTouchEvent(MotionEvent.obtain(tap, tap, MotionEvent.ACTION_DOWN, settingsX, solidY, 0))
+        solid.dispatchTouchEvent(MotionEvent.obtain(tap, tap + 16, MotionEvent.ACTION_UP, settingsX, solidY, 0))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(listOf(MainTab.Settings), solidPicks.toList())
+    }
+
+    @Test
     fun solidAndGlassLookKeepTheEndsWithoutAVideoShader() {
         val solid = tones(Appearance(choice = ThemeChoice.Light, floatingBar = true))
         assertTrue("solid play ${hex(solid[0])}", lum(solid[0]) < 0.45f)
@@ -318,6 +360,29 @@ class SharedBarHostTest {
         assertTrue("glass look play ${hex(glass[0])}", lum(glass[0]) < 0.45f)
         assertTrue("glass look catalog ${hex(glass[1])}", lum(glass[1]) > 0.7f)
         assertTrue(kotlin.math.abs(lum(glass[0]) - lum(solid[0])) < 0.2f)
+    }
+
+    private fun tabBar(appearance: Appearance, onTab: (MainTab) -> Unit): ComposeView {
+        val activity = Robolectric.buildActivity(androidx.appcompat.app.AppCompatActivity::class.java).setup().get()
+        val root = FrameLayout(activity)
+        val bar = ComposeView(activity)
+        activity.setContentView(root)
+        root.addView(bar, FrameLayout.LayoutParams(1080, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        bar.setContent {
+            SharedTabBar(
+                place = ShellPlace(MainTab.Play),
+                appearance = appearance,
+                landscape = false,
+                chromeVisible = true,
+                slot = CatalogBackdropSlot(),
+                onTab = onTab,
+                onBarHeight = {},
+                onKeyboard = {},
+                catalogMix = 0f,
+            )
+        }
+        settle(root, 1080, 800)
+        return bar
     }
 
     private fun tones(appearance: Appearance): List<Int> {

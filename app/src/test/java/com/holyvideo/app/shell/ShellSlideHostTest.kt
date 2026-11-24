@@ -57,9 +57,12 @@ class ShellSlideHostTest {
 
         running.end()
         shadowOf(Looper.getMainLooper()).idle()
-        assertTrue("settled at ${harness.shell.translationX}", harness.shell.translationX < 1f)
+        assertEquals(0f, harness.shell.translationX, 0f)
         assertEquals(View.VISIBLE, harness.shell.visibility)
         assertTrue(!harness.driver.sliding)
+        val settled = paint(harness.root)
+        assertEquals(Color.RED, settled.getPixel(0, 400))
+        assertEquals(Color.RED, settled.getPixel(399, 400))
     }
 
     @Test
@@ -115,10 +118,80 @@ class ShellSlideHostTest {
         val running = harness.driver.runningAnimator!!
         running.end()
         shadowOf(Looper.getMainLooper()).idle()
-        assertTrue("settled at ${harness.shell.translationX}", harness.shell.translationX < 1f)
+        assertEquals(0f, harness.shell.translationX, 0f)
         assertTrue(!harness.driver.warmParkAllowed())
         harness.shell.translationX = 400f
         assertTrue(harness.driver.warmParkAllowed())
+    }
+
+    @Test
+    fun aCancelledSlideDoesNotSnapAndTheWinnerEndsAtZero() {
+        val harness = harness()
+        harness.shell.visibility = View.INVISIBLE
+        harness.shell.translationX = 400f
+        harness.driver.sync(onCatalog = true, slide = true)
+        val first = harness.driver.runningAnimator!!
+        first.currentPlayTime = 80
+        val mid = harness.shell.translationX
+        assertTrue("mid $mid", mid > 8f && mid < 392f)
+        harness.driver.sync(onCatalog = true, slide = true)
+        val second = harness.driver.runningAnimator!!
+        assertTrue(second !== first)
+        assertEquals(mid, harness.shell.translationX, 1.5f)
+        second.currentPlayTime = 30
+        val turned = harness.shell.translationX
+        assertTrue("retarget $mid -> $turned", turned < mid)
+        second.end()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0f, harness.shell.translationX, 0f)
+        assertTrue(!harness.driver.sliding)
+        val covered = paint(harness.root)
+        assertEquals("left edge still shows the page underlay", Color.RED, covered.getPixel(0, 400))
+        assertEquals(Color.RED, covered.getPixel(399, 400))
+    }
+
+    @Test
+    fun sampleEpochMovesOnlyWhileTheShellMoves() {
+        val activity = activity()
+        val root = FrameLayout(activity)
+        val shell = View(activity)
+        root.addView(shell, FrameLayout.LayoutParams(400, 800))
+        activity.setContentView(root)
+        layout(root, shell)
+        shell.visibility = View.INVISIBLE
+        shell.translationX = 400f
+        val slot = com.holyvideo.app.ui.compose.CatalogBackdropSlot()
+        var mix = BarTone.mix(shell.translationX, 400f)
+        lateinit var driver: ShellSlideDriver
+        driver = ShellSlideDriver(
+            shell = shell,
+            root = root,
+            durationScale = { 1f },
+            stillExiting = { false },
+            widthPx = { 400 },
+            onFrame = {
+                val next = BarTone.mix(shell.translationX, 400f)
+                val changed = next != mix
+                mix = next
+                slot.advanceSample(BarTone.shouldRedraw(driver.sliding, changed))
+            },
+        )
+        slot.advanceSample(BarTone.shouldRedraw(sliding = false, mixChanged = false))
+        assertEquals(0, slot.sampleEpoch)
+        driver.sync(onCatalog = true, slide = true)
+        val running = driver.runningAnimator!!
+        val afterStart = slot.sampleEpoch
+        assertTrue("start frame $afterStart", afterStart > 0)
+        running.currentPlayTime = 48
+        val mid = slot.sampleEpoch
+        assertTrue("slide frames $afterStart -> $mid", mid > afterStart)
+        running.end()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0f, shell.translationX, 0f)
+        val settled = slot.sampleEpoch
+        assertTrue(settled >= mid)
+        slot.advanceSample(BarTone.shouldRedraw(sliding = false, mixChanged = false))
+        assertEquals(settled, slot.sampleEpoch)
     }
 
     @Test

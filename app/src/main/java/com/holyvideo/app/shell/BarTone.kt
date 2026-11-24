@@ -21,8 +21,8 @@ object BarTone {
     fun shouldRedraw(sliding: Boolean, mixChanged: Boolean): Boolean = sliding || mixChanged
 
     /**
-     * `play-glass-look` is a rim on the dark veil. It does not sample the video.
-     * `miuix-glass` and `miuix-blur` sample the catalog layer.
+     * `play-glass-look` is the dark translucent veil. It does not sample the video
+     * and it is not a rim. `miuix-glass` and `miuix-blur` sample the catalog layer.
      */
     fun material(glass: Boolean, blur: Boolean, mix: Float): String {
         val play = mix <= 0f

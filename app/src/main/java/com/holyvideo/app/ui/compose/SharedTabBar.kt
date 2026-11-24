@@ -27,8 +27,9 @@ import top.yukonga.miuix.kmp.theme.ThemeController
  *
  * Catalog pages pass the shell's [CatalogBackdropSlot] into miuix blur or
  * liquid glass once the shell has started to cover the bar. The play page
- * draws a dark glass-looking veil so the video shows through. That veil is
- * not a refraction of the video.
+ * draws a dark translucent veil so the video shows through. That veil has
+ * no rim and no sheen, and it is not a refraction of the video. The liquid
+ * slider stays on the play page; only the fill changes with the shell.
  */
 @Composable
 fun SharedTabBar(
@@ -46,6 +47,7 @@ fun SharedTabBar(
     val instance = remember { Any() }
     SideEffect { onInstance(instance) }
     val chrome = remember { BarChrome() }
+    val observeSample = remember(slot) { { slot.sampleEpoch } }
     val playScheme = rememberBarScheme(appearance.forPlayBar())
     val userScheme = rememberBarScheme(appearance)
     val mix = catalogMix.coerceIn(0f, 1f)
@@ -84,6 +86,7 @@ fun SharedTabBar(
             onHeight = onBarHeight,
             chrome = chrome,
             paint = paint,
+            observeSample = observeSample,
         )
     }
 }
