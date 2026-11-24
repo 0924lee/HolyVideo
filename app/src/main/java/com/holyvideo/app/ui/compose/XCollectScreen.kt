@@ -77,7 +77,7 @@ fun XCollectScreen(
                 )
             })
             if (state.canPlay) {
-                FullButton("播放这份目录", primary = true, onClick = {
+                FullButton("播放目录", primary = true, onClick = {
                     val id = model.catalogId() ?: return@FullButton
                     ScreenLog.action("x-collect", "play")
                     onPlay(id)
@@ -158,7 +158,7 @@ fun XCollectScreen(
                 )
             }
         }
-        TextAction("忘记已保存的登录状态", destructive = true, onClick = {
+        TextAction("忘记登录状态", destructive = true, onClick = {
             ScreenLog.action("x-collect", "forget")
             model.forget()
         })

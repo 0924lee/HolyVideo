@@ -38,17 +38,17 @@ class ComposeHostTest {
             "倍速",
             "循环当前",
             "长按二倍速",
-            "滑到新的一条就播放",
+            "滑到就播",
             "记住每条的进度",
             "预取下一条",
             "X 播放器预热",
             "静音",
-            "其他应用占用音频时停止",
+            "其他应用占用时停止",
             "移动网络播放前提示",
             "比例",
             "横屏自动隐藏",
             "跟随传感器旋转",
-            "播放页保持屏幕常亮",
+            "播放时屏幕常亮",
             "记住清晰度",
             "缓存上限",
             "清除播放缓存",
@@ -57,24 +57,24 @@ class ComposeHostTest {
         ).forEach { title -> assertTrue(title, screen.contains(title)) }
         assertTrue(screen.contains("主题设置"))
         assertTrue(screen.contains("NavRow("))
-        assertTrue(screen.contains("自定义更多主题选项"))
+        assertTrue(screen.contains("更多主题选项"))
         assertTrue(screen.contains("HolyIcons.Palette"))
         assertFalse(screen.contains("ActionRow(\"主题设置\""))
         listOf(
             "title = \"倍速\"",
             "ToggleRow(\"循环当前\"",
             "ToggleRow(\"长按二倍速\"",
-            "ToggleRow(\"滑到新的一条就播放\"",
+            "ToggleRow(\"滑到就播\"",
             "ToggleRow(\"记住每条的进度\"",
             "ToggleRow(\"预取下一条\"",
             "ToggleRow(\"X 播放器预热\"",
             "ToggleRow(\"静音\"",
-            "ToggleRow(\"其他应用占用音频时停止\"",
+            "ToggleRow(\"其他应用占用时停止\"",
             "ToggleRow(\"移动网络播放前提示\"",
             "title = \"比例\"",
             "title = \"横屏自动隐藏\"",
             "ToggleRow(\"跟随传感器旋转\"",
-            "ToggleRow(\"播放页保持屏幕常亮\"",
+            "ToggleRow(\"播放时屏幕常亮\"",
             "ToggleRow(\"记住清晰度\"",
             "title = \"缓存上限\"",
             "ActionRow(\"清除播放缓存\"",
@@ -83,7 +83,7 @@ class ComposeHostTest {
         ).forEach { marker -> assertIconNear(screen, marker) }
         val theme = source("ThemeScreen.kt")
         listOf(
-            "title = \"启用 Monet 颜色\"",
+            "title = \"Monet 颜色\"",
             "title = \"模糊\"",
             "title = \"悬浮底栏\"",
             "title = \"液态玻璃\"",
@@ -117,9 +117,19 @@ class ComposeHostTest {
     @Test
     fun libraryAndCollectorsKeepTheirActions() {
         val library = source("LibraryScreen.kt")
-        listOf("播放全部", "导出全部", "更新全部", "更新", "改名", "移除", "播放", "导入").forEach {
+        listOf("更新", "改名", "移除", "播放", "导入", "导出").forEach {
             assertTrue(it, library.contains(it))
         }
+        listOf("播放全部", "导出全部", "更新全部", "SettingsStore.ALL", "点「导入」").forEach {
+            assertFalse(it, library.contains(it))
+        }
+        val footer = library.substring(library.indexOf("footer = {"), library.indexOf("catalogs.forEach"))
+        assertTrue(footer.indexOf("\"更新\"") < footer.indexOf("\"导入\""))
+        assertTrue(footer.indexOf("\"导入\"") < footer.indexOf("\"导出\""))
+        assertTrue(footer.contains("onUpdateAll"))
+        assertFalse(footer.contains("refreshOne"))
+        assertTrue(library.contains("model.refreshAll()"))
+        assertTrue(library.contains("model.refreshOne(item.id)"))
         assertFalse(library.contains("导入 JSON 并播放"))
         assertFalse(library.contains("从 X 生成"))
         val importer = source("ImportScreen.kt")
@@ -130,7 +140,7 @@ class ComposeHostTest {
         assertFalse(importer.contains("导入 JSON 并播放"))
         assertTrue(importer.contains("ImportMethod.initial"))
         val x = source("XCollectScreen.kt")
-        listOf("开始生成", "忘记已保存的登录状态", "播放这份目录", "导出 JSON", "导出 Markdown", "用户 id，可选").forEach {
+        listOf("开始生成", "忘记登录状态", "播放目录", "导出 JSON", "导出 Markdown", "用户 id，可选").forEach {
             assertTrue(it, x.contains(it))
         }
         val telegram = source("TelegramCollectScreen.kt")
@@ -145,8 +155,8 @@ class ComposeHostTest {
         val catalog = repoFile("gradle/libs.versions.toml")
         assertTrue(gradle.contains("minSdk = 26"))
         assertTrue(gradle.contains("applicationId = \"com.holyvideo.app\""))
-        assertTrue(gradle.contains("versionName = \"1.7.42\""))
-        assertTrue(gradle.contains("versionCode = 66"))
+        assertTrue(gradle.contains("versionName = \"1.7.47\""))
+        assertTrue(gradle.contains("versionCode = 71"))
         assertTrue(gradle.contains("libs.miuix.preference"))
         assertTrue(catalog.contains("miuix-preference-android"))
         val quality = source("QualitySheet.kt")

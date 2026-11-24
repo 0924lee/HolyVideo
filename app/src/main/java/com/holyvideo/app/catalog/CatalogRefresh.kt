@@ -67,6 +67,7 @@ object CatalogRefresh {
             clipCount = clips.size,
             playableCount = clips.count { it.canPlay() },
             refreshedAt = now,
+            coverUrl = CatalogCover.fromFirst(clips),
         )
     }
 

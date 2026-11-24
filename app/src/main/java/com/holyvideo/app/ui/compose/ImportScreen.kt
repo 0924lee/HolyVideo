@@ -127,7 +127,7 @@ internal fun ImportPage(
         ) { _ ->
             HolyPage(title = "导入", onBack = onBack) {
                 Text(
-                    "选择一种方式。切换只换下面的表单，不会开始采集，也不会打开文件选择。",
+                    "选择一种方式。切换只换表单，不采集、不选文件。",
                     color = colors.onSurfaceVariantSummary,
                     style = MiuixTheme.textStyles.footnote1,
                 )
@@ -135,7 +135,7 @@ internal fun ImportPage(
                     GroupCard {
                         OverlayDropdownPreference(
                             title = "导入方式",
-                            summary = "选择从哪里生成或导入目录",
+                            summary = "从哪里加入目录",
                             items = ImportMethod.entries.map { it.label },
                             selectedIndex = method.ordinal,
                             startAction = {
@@ -162,7 +162,7 @@ internal fun ImportPage(
 }
 
 @Composable
-private fun FileImportForm(
+internal fun FileImportForm(
     importing: Boolean,
     message: String,
     enabled: Boolean,
@@ -172,7 +172,7 @@ private fun FileImportForm(
     val styles = MiuixTheme.textStyles
     Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
         Text(
-            "支持 Markdown、CSV 和 JSON。点下面的按钮才会打开系统文件选择。",
+            "Markdown、CSV、JSON。点按钮才打开文件选择。",
             color = colors.onSurfaceVariantSummary,
             style = styles.footnote1,
         )

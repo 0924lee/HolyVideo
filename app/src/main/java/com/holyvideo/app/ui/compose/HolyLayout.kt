@@ -23,6 +23,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -34,6 +38,8 @@ import androidx.compose.ui.graphics.vector.VectorGroup
 import androidx.compose.ui.graphics.vector.VectorNode
 import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Card
@@ -78,6 +84,29 @@ internal object HolyIcons {
         lineTo(21.2f, 5.4f)
         lineTo(21.2f, 20.6f)
         lineTo(2.8f, 20.6f)
+        close()
+    }
+    val SourceX: ImageVector = drawn("SourceX") {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(5.2f, 5.2f)
+            lineTo(7.8f, 5.2f)
+            lineTo(18.8f, 18.8f)
+            lineTo(16.2f, 18.8f)
+            close()
+        }
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(16.2f, 5.2f)
+            lineTo(18.8f, 5.2f)
+            lineTo(7.8f, 18.8f)
+            lineTo(5.2f, 18.8f)
+            close()
+        }
+    }
+    val SourceTelegram: ImageVector = icon("SourceTelegram") {
+        moveTo(3.1f, 11.2f)
+        lineTo(20.9f, 3.4f)
+        lineTo(15.4f, 20.7f)
+        lineTo(12.1f, 13.4f)
         close()
     }
     val Import: ImageVector = drawn("Import") {
@@ -297,6 +326,28 @@ internal object HolyIcons {
             lineTo(17f, 8f)
             lineTo(17f, 16f)
             lineTo(7f, 16f)
+            close()
+        }
+    }
+    val Cover: ImageVector = drawn("Cover") {
+        path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
+            moveTo(4f, 5f)
+            lineTo(20f, 5f)
+            lineTo(20f, 19f)
+            lineTo(4f, 19f)
+            close()
+            moveTo(6.2f, 7.2f)
+            lineTo(17.8f, 7.2f)
+            lineTo(17.8f, 16.8f)
+            lineTo(6.2f, 16.8f)
+            close()
+        }
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(7.2f, 14.6f)
+            lineTo(9.4f, 11.6f)
+            lineTo(11.2f, 13.6f)
+            lineTo(13.6f, 10.2f)
+            lineTo(16.8f, 14.6f)
             close()
         }
     }
@@ -646,9 +697,12 @@ internal fun glyphInk(icon: ImageVector): GlyphInk {
 }
 
 /**
- * Fixed header, scrolling body, optional fixed footer.
+ * Fixed header, scrolling body, optional footer.
  * Activity pages keep status, navigation and keyboard insets outside that scroll.
  * A dialog that is already inset passes reserveInsets = false.
+ * [overlayFooter] draws the footer over the scroll, with no plate of its own.
+ * The scroll then runs to the bottom of this page, and its tail padding clears
+ * the footer. Other pages keep the footer in the column below the scroll.
  */
 @Composable
 internal fun HolyPage(
@@ -659,8 +713,13 @@ internal fun HolyPage(
     reserveInsets: Boolean = true,
     extraBottom: androidx.compose.ui.unit.Dp = 0.dp,
     footer: @Composable (ColumnScope.() -> Unit)? = null,
+    overlayFooter: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    if (footer != null && overlayFooter) {
+        OverlayHolyPage(title, onBack, actionLabel, onAction, reserveInsets, extraBottom, footer, content)
+        return
+    }
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
     val inset = if (reserveInsets) {
@@ -700,7 +759,7 @@ internal fun HolyPage(
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 20.dp + extraBottom),
+                .padding(bottom = 20.dp + if (footer == null) extraBottom else 0.dp),
             content = content,
         )
         if (footer != null) {
@@ -713,6 +772,85 @@ internal fun HolyPage(
                 content = footer,
             )
         }
+    }
+}
+
+/**
+ * Same page as [HolyPage], but the footer floats on the scroll.
+ * The footer column has no background and no click handler, so the gaps
+ * between its controls reach the list. [extraBottom] stays the bar clearance
+ * the shell already computed; it is not a second navigation inset.
+ */
+@Composable
+private fun OverlayHolyPage(
+    title: String,
+    onBack: (() -> Unit)?,
+    actionLabel: String?,
+    onAction: (() -> Unit)?,
+    reserveInsets: Boolean,
+    extraBottom: androidx.compose.ui.unit.Dp,
+    footer: @Composable ColumnScope.() -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val styles = MiuixTheme.textStyles
+    val density = LocalDensity.current
+    var overlayPx by remember { mutableIntStateOf(0) }
+    val inset = if (reserveInsets) {
+        Modifier.windowInsetsPadding(WindowInsets.safeDrawing).imePadding()
+    } else {
+        Modifier
+    }
+    val clearance = with(density) { overlayPx.toDp() }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(GroupedSurface.page(colors))
+            .then(inset),
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack) {
+                        Icon(HolyIcons.Back, contentDescription = "返回", tint = colors.onSurface)
+                    }
+                }
+                Text(
+                    title,
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                    color = colors.onSurface,
+                    style = styles.title2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (actionLabel != null && onAction != null) {
+                    HeaderAction(actionLabel, onAction)
+                }
+            }
+            Column(
+                Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 20.dp + clearance),
+                content = content,
+            )
+        }
+        Column(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .onSizeChanged { size ->
+                    if (size.height != overlayPx) overlayPx = size.height
+                }
+                .padding(horizontal = 16.dp)
+                .padding(top = 4.dp, bottom = 12.dp + extraBottom),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            content = footer,
+        )
     }
 }
 

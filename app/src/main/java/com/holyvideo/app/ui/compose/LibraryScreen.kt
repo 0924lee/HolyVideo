@@ -1,36 +1,65 @@
 package com.holyvideo.app.ui.compose
 
+import android.graphics.drawable.BitmapDrawable
 import android.widget.Toast
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil.Coil
+import coil.request.ImageRequest
+import coil.size.Scale
+import com.holyvideo.app.catalog.CatalogCover
+import com.holyvideo.app.catalog.CatalogStillSource
+import com.holyvideo.app.telegram.TelegramClient
+import java.io.File
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.holyvideo.app.catalog.CatalogNames
 import com.holyvideo.app.catalog.CatalogSource
 import com.holyvideo.app.data.CatalogEntity
-import com.holyvideo.app.data.SettingsStore
 import com.holyvideo.app.ui.LibraryPrompt
 import com.holyvideo.app.ui.LibraryViewModel
 import com.holyvideo.app.xcollect.XCollectCopy
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
@@ -38,7 +67,6 @@ import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.foundation.text.KeyboardOptions
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LibraryScreen(
     model: LibraryViewModel,
@@ -50,11 +78,6 @@ fun LibraryScreen(
 ) {
     val state by model.ui.collectAsStateWithLifecycle()
     var prompt by remember { mutableStateOf<LibraryDialog?>(null) }
-    val context = LocalContext.current
-    val colors = MiuixTheme.colorScheme
-    val styles = MiuixTheme.textStyles
-    val busy = state.refreshing
-    val locked = state.importing
     LaunchedEffect(Unit) { ScreenLog.open("library") }
     LaunchedEffect(Unit) {
         model.prompts.collect { incoming ->
@@ -65,98 +88,40 @@ fun LibraryScreen(
             }
         }
     }
-    HolyPage(
+    LibraryBody(
+        catalogs = state.catalogs,
+        loading = state.loading,
+        importing = state.importing,
+        refreshing = state.refreshing,
+        refreshStatus = state.refreshStatus,
+        previews = state.coverPreviews == true,
         title = title,
-        onBack = onBack,
         extraBottom = extraBottom,
-        footer = {
-            FullButton("导入", enabled = !locked, primary = true, onClick = {
-                ScreenLog.action("library", "import")
-                onImport()
-            })
+        onBack = onBack,
+        onImport = {
+            ScreenLog.action("library", "import")
+            onImport()
         },
-    ) {
-        Text(
-            "点「导入」，从 X、Telegram 或文件加入目录。Markdown、CSV 和 JSON 都在导入里。内置目录也可以点「移除」。",
-            color = colors.onSurfaceVariantSummary,
-            style = styles.footnote1,
-        )
-        FlowRow(
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            TextAction("播放全部", enabled = !busy, emphasize = true, onClick = {
-                ScreenLog.action("library", "play-all")
-                model.play(SettingsStore.ALL)
-            })
-            TextAction(
-                "导出全部",
-                enabled = !locked && !busy && state.catalogs.isNotEmpty(),
-                onClick = {
-                    ScreenLog.action("library", "export-all")
-                    if (state.catalogs.isEmpty()) {
-                        Toast.makeText(context, "还没有可导出的目录", Toast.LENGTH_SHORT).show()
-                    } else {
-                        onExportAll()
-                    }
-                },
-            )
-            TextAction(
-                "更新全部",
-                enabled = !locked && !busy && state.catalogs.isNotEmpty(),
-                onClick = {
-                    ScreenLog.action("library", "refresh-all")
-                    model.refreshAll()
-                },
-            )
-        }
-        if (state.refreshing || state.refreshStatus.isNotBlank()) {
-            Row(
-                Modifier.fillMaxWidth().padding(top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    state.refreshStatus,
-                    modifier = Modifier.weight(1f),
-                    color = colors.onSurface,
-                    style = styles.body2,
-                )
-                if (state.refreshing) {
-                    TextAction("取消", onClick = {
-                        ScreenLog.action("library", "cancel-refresh")
-                        model.cancelRefresh()
-                    })
-                }
-            }
-        }
-        if (state.loading || state.importing) {
-            InfiniteProgressIndicator(modifier = Modifier.padding(vertical = 16.dp).align(Alignment.CenterHorizontally))
-        }
-        if (!state.loading && state.catalogs.isEmpty()) {
-            Text(
-                "还没有目录",
-                modifier = Modifier.padding(vertical = 32.dp),
-                color = colors.onSurfaceVariantSummary,
-                style = styles.body1,
-            )
-        }
-        state.catalogs.forEach { item ->
-            CatalogCard(
-                item = item,
-                busy = busy,
-                onPlay = {
-                    ScreenLog.action("library", "play")
-                    model.play(item.id)
-                },
-                onUpdate = {
-                    ScreenLog.action("library", "refresh-one")
-                    model.refreshOne(item.id)
-                },
-                onRename = { prompt = LibraryDialog.Rename(item) },
-                onDelete = { prompt = LibraryDialog.Delete(item) },
-            )
-        }
-    }
+        onExportAll = onExportAll,
+        onUpdateAll = {
+            ScreenLog.action("library", "refresh-all")
+            model.refreshAll()
+        },
+        onCancelRefresh = {
+            ScreenLog.action("library", "cancel-refresh")
+            model.cancelRefresh()
+        },
+        onPlay = { item ->
+            ScreenLog.action("library", "play")
+            model.play(item.id)
+        },
+        onUpdate = { item ->
+            ScreenLog.action("library", "refresh-one")
+            model.refreshOne(item.id)
+        },
+        onRename = { item -> prompt = LibraryDialog.Rename(item) },
+        onDelete = { item -> prompt = LibraryDialog.Delete(item) },
+    )
     when (val shown = prompt) {
         is LibraryDialog.Login -> LoginDialog(shown.message, onDismiss = { prompt = null }) { paste, rememberLogin ->
             ScreenLog.action("library", "login-submit")
@@ -184,9 +149,9 @@ fun LibraryScreen(
         is LibraryDialog.Delete -> {
             val catalog = shown.catalog
             val message = if (catalog.sourceKind == "bundled") {
-                "从这台手机移除「${catalog.displayTitle()}」。下次打开不会自动加回来。想再看，用原来的 JSON 重新导入。其它已导入的目录还在。"
+                "从这台手机移除「${catalog.displayTitle()}」。不会自动加回来。想再看，用原来的 JSON 重新导入。其它目录还在。"
             } else {
-                "只从这台手机的 HolyVideo 里删掉这份目录，不会删除原帖。"
+                "只从这台手机删掉这份目录，不会删除原帖。"
             }
             PromptDialog(
                 title = "移除「${catalog.displayTitle()}」",
@@ -205,6 +170,106 @@ fun LibraryScreen(
     }
 }
 
+@Composable
+internal fun LibraryBody(
+    catalogs: List<CatalogEntity>,
+    loading: Boolean,
+    importing: Boolean,
+    refreshing: Boolean,
+    refreshStatus: String,
+    previews: Boolean,
+    title: String = "资源",
+    extraBottom: Dp = 0.dp,
+    onBack: (() -> Unit)? = null,
+    onImport: () -> Unit,
+    onExportAll: () -> Unit,
+    onUpdateAll: () -> Unit,
+    onCancelRefresh: () -> Unit,
+    onPlay: (CatalogEntity) -> Unit,
+    onUpdate: (CatalogEntity) -> Unit,
+    onRename: (CatalogEntity) -> Unit,
+    onDelete: (CatalogEntity) -> Unit,
+) {
+    val context = LocalContext.current
+    val colors = MiuixTheme.colorScheme
+    val styles = MiuixTheme.textStyles
+    val busy = refreshing
+    val locked = importing
+    HolyPage(
+        title = title,
+        onBack = onBack,
+        extraBottom = extraBottom,
+        overlayFooter = true,
+        footer = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FooterButton(
+                    "更新",
+                    enabled = !locked && !busy && catalogs.isNotEmpty(),
+                    primary = true,
+                    onClick = onUpdateAll,
+                )
+                FooterButton(
+                    "导入",
+                    enabled = !locked,
+                    primary = true,
+                    onClick = onImport,
+                )
+                FooterButton(
+                    "导出",
+                    enabled = !locked && !busy && catalogs.isNotEmpty(),
+                    primary = true,
+                    onClick = {
+                        if (catalogs.isEmpty()) {
+                            Toast.makeText(context, "还没有可导出的目录", Toast.LENGTH_SHORT).show()
+                        } else {
+                            onExportAll()
+                        }
+                    },
+                )
+            }
+        },
+    ) {
+        if (refreshing || refreshStatus.isNotBlank()) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    refreshStatus,
+                    modifier = Modifier.weight(1f),
+                    color = colors.onSurface,
+                    style = styles.body2,
+                )
+                if (refreshing) {
+                    TextAction("取消", onClick = onCancelRefresh)
+                }
+            }
+        }
+        if (loading || importing) {
+            InfiniteProgressIndicator(modifier = Modifier.padding(vertical = 16.dp).align(Alignment.CenterHorizontally))
+        }
+        if (!loading && catalogs.isEmpty()) {
+            Text(
+                "还没有目录",
+                modifier = Modifier.padding(vertical = 32.dp),
+                color = colors.onSurfaceVariantSummary,
+                style = styles.body1,
+            )
+        }
+        catalogs.forEach { item ->
+            CatalogCard(
+                item = item,
+                busy = busy,
+                previews = previews,
+                onPlay = { onPlay(item) },
+                onUpdate = { onUpdate(item) },
+                onRename = { onRename(item) },
+                onDelete = { onDelete(item) },
+            )
+        }
+    }
+}
+
 private sealed interface LibraryDialog {
     data class Login(val message: String) : LibraryDialog
     data class Configure(val id: String, val title: String, val message: String) : LibraryDialog
@@ -213,67 +278,249 @@ private sealed interface LibraryDialog {
     data class Delete(val catalog: CatalogEntity) : LibraryDialog
 }
 
+internal fun catalogCoverSide(cardWidth: Dp): Dp {
+    if (cardWidth <= 0.dp) return 0.dp
+    val wanted = minOf(cardWidth * 0.38f, 180.dp)
+    val textFloor = minOf(168.dp, cardWidth * 0.58f)
+    return wanted.coerceAtMost((cardWidth - textFloor).coerceAtLeast(0.dp))
+}
+
+internal fun catalogMark(platform: String): ImageVector = when (platform) {
+    "x" -> HolyIcons.SourceX
+    "telegram" -> HolyIcons.SourceTelegram
+    else -> HolyIcons.Resources
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CatalogCard(
+internal fun CatalogCard(
     item: CatalogEntity,
     busy: Boolean,
     onPlay: () -> Unit,
     onUpdate: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
+    previews: Boolean = true,
+    stills: CatalogStillSource? = null,
+    preview: ImageBitmap? = null,
 ) {
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
+    val context = LocalContext.current
+    val remote = CatalogCover.httpUrl(item.coverUrl)
+    val telegramKey = CatalogCover.telegramKey(item.coverUrl)
+    val source = if (telegramKey.isEmpty()) null else stills ?: remember(context) { TelegramCatalogStills(context) }
+    var failed by remember(item.id, remote, telegramKey) { mutableStateOf(false) }
+    val telegramFile = telegramStill(item.id, telegramKey, previews && telegramKey.isNotEmpty(), source)
+    val showPhoto = previews && !failed && (preview != null || remote.isNotEmpty() || telegramFile != null)
     val kind = if (item.sourceKind == "bundled") "内置 · 可移除" else "导入"
     val missing = (item.clipCount - item.playableCount).coerceAtLeast(0)
     val detail = if (missing == 0) "$kind · ${item.clipCount} 条可播放" else "$kind · ${item.clipCount} 条 · $missing 条暂无直链"
     Column(Modifier.padding(top = 12.dp)) {
-    GroupCard {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(top = 12.dp)
-                .clickable(enabled = !busy, onClick = onPlay)
-                .padding(horizontal = 16.dp),
-        ) {
-            Text(
-                item.displayTitle(),
-                color = colors.onSurface,
-                style = styles.body1,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(detail, modifier = Modifier.padding(top = 2.dp), color = colors.onSurfaceVariantSummary, style = styles.footnote1)
-            Text(
-                CatalogSource.label(item.sourcePlatform, item.sourceHandles()),
-                modifier = Modifier.padding(top = 2.dp),
-                color = colors.onSurfaceVariantSummary,
-                style = styles.footnote1,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                item.fileName,
-                modifier = Modifier.padding(top = 2.dp),
-                color = colors.onSurfaceVariantSummary,
-                style = styles.footnote2,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        GroupCard {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val side = catalogCoverSide(maxWidth)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, top = 12.dp, end = 8.dp)
+                            .clickable(enabled = !busy, onClick = onPlay),
+                    ) {
+                        Text(
+                            item.displayTitle(),
+                            color = colors.onSurface,
+                            style = styles.body1,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(detail, modifier = Modifier.padding(top = 2.dp), color = colors.onSurfaceVariantSummary, style = styles.footnote1)
+                        Text(
+                            CatalogSource.label(item.sourcePlatform, item.sourceHandles()),
+                            modifier = Modifier.padding(top = 2.dp),
+                            color = colors.onSurfaceVariantSummary,
+                            style = styles.footnote1,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            item.fileName,
+                            modifier = Modifier.padding(top = 2.dp),
+                            color = colors.onSurfaceVariantSummary,
+                            style = styles.footnote2,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, bottom = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        TextAction("更新", enabled = !busy, onClick = onUpdate)
+                        TextAction("改名", enabled = !busy, onClick = onRename)
+                        TextAction("移除", enabled = !busy, destructive = true, onClick = onDelete)
+                        TextAction("播放", enabled = !busy, emphasize = true, onClick = onPlay)
+                    }
+                }
+                CatalogCoverPane(
+                    modifier = Modifier.requiredSize(side).clipToBounds().clickable(enabled = !busy, onClick = onPlay),
+                    platform = item.sourcePlatform,
+                    surface = GroupedSurface.card(colors),
+                    showPhoto = showPhoto,
+                    photo = when {
+                        !showPhoto -> null
+                        preview != null -> {
+                            {
+                                Image(
+                                    preview,
+                                    contentDescription = null,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop,
+                                )
+                            }
+                        }
+                        telegramFile != null -> {
+                            {
+                                CoverImage(
+                                    model = telegramFile,
+                                    cacheKey = telegramFile.absolutePath + ":" + telegramFile.length() + ":" + telegramFile.lastModified(),
+                                ) { failed = true }
+                            }
+                        }
+                        remote.isNotEmpty() -> {
+                            { CoverImage(model = remote, cacheKey = remote) { failed = true } }
+                        }
+                        else -> null
+                    },
+                )
+                }
+            }
         }
-        FlowRow(
-            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            TextAction("更新", enabled = !busy, onClick = onUpdate)
-            TextAction("改名", enabled = !busy, onClick = onRename)
-            TextAction("移除", enabled = !busy, destructive = true, onClick = onDelete)
-            TextAction("播放", enabled = !busy, emphasize = true, onClick = onPlay)
-        }
-    }
     }
 }
+
+@Composable
+private fun CatalogCoverPane(
+    platform: String,
+    surface: Color,
+    showPhoto: Boolean,
+    photo: (@Composable () -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier) {
+        if (showPhoto && photo != null) {
+            Box(Modifier.fillMaxSize()) { photo() }
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(0.28f)
+                    .background(Brush.horizontalGradient(listOf(surface, Color.Transparent))),
+            )
+        } else {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val mark = minOf(maxWidth, maxHeight) * 0.58f
+                Icon(
+                    catalogMark(platform),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(mark)
+                        .fadedMark(),
+                    tint = MiuixTheme.colorScheme.onSurface,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun telegramStill(catalogId: String, mediaKey: String, enabled: Boolean, source: CatalogStillSource?): File? {
+    var path by remember(catalogId, mediaKey) { mutableStateOf("") }
+    DisposableEffect(catalogId, mediaKey, enabled, source) {
+        if (!enabled || mediaKey.isBlank() || source == null) {
+            path = ""
+            onDispose { }
+        } else {
+            val alive = java.util.concurrent.atomic.AtomicBoolean(true)
+            val cached = source.cached(mediaKey).orEmpty()
+            path = cached
+            val waiter: (String) -> Unit = { ready ->
+                if (alive.get() && ready.isNotBlank()) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        if (alive.get()) path = ready
+                    }
+                }
+            }
+            source.watch(mediaKey, waiter)
+            onDispose {
+                alive.set(false)
+                source.release(mediaKey, waiter)
+            }
+        }
+    }
+    val file = path.takeIf { it.isNotBlank() }?.let { File(it) }
+    return file?.takeIf { it.isFile }
+}
+
+@Composable
+private fun CoverImage(model: Any, cacheKey: String, onFailed: () -> Unit) {
+    val context = LocalContext.current
+    val failed = rememberUpdatedState(onFailed)
+    var image by remember(cacheKey) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(cacheKey, model) {
+        image = null
+        val result = Coil.imageLoader(context).execute(
+            ImageRequest.Builder(context)
+                .data(model)
+                .size(360)
+                .scale(Scale.FILL)
+                .memoryCacheKey(cacheKey)
+                .diskCacheKey(cacheKey)
+                .allowHardware(false)
+                .build(),
+        )
+        val bitmap = (result.drawable as? BitmapDrawable)?.bitmap
+        if (bitmap == null) failed.value() else image = bitmap.asImageBitmap()
+    }
+    val current = image
+    if (current != null) {
+        Image(
+            current,
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,
+        )
+    }
+}
+
+private class TelegramCatalogStills(context: android.content.Context) : CatalogStillSource {
+    private val appContext = context.applicationContext
+    private val client get() = TelegramClient.get(appContext)
+
+    override fun cached(mediaKey: String): String? = client.cachedPreview(mediaKey)
+
+    override fun watch(mediaKey: String, onReady: (String) -> Unit) = client.watchCover(mediaKey, onReady)
+
+    override fun release(mediaKey: String, onReady: (String) -> Unit) = client.releaseCover(mediaKey, onReady)
+}
+
+private fun Modifier.fadedMark(): Modifier = this
+    .graphicsLayer {
+        alpha = 0.16f
+        compositingStrategy = CompositingStrategy.Offscreen
+    }
+    .drawWithContent {
+        drawContent()
+        drawRect(
+            brush = Brush.verticalGradient(
+                0f to Color.Black,
+                0.55f to Color.Black,
+                1f to Color.Transparent,
+            ),
+            blendMode = BlendMode.DstIn,
+        )
+    }
 
 @Composable
 private fun RenameDialog(catalog: CatalogEntity, onDismiss: () -> Unit, onSave: (String) -> Unit) {

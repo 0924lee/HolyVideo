@@ -47,6 +47,7 @@ class TelegramClient private constructor(context: Context) {
     private val openedChats = HashSet<Long>()
     private val previewLock = Any()
     private val previewWaiters = HashMap<String, MutableList<(String) -> Unit>>()
+    private val coverWaiters = HashMap<String, MutableList<(String) -> Unit>>()
     private val previewJobs = HashMap<String, Job>()
     private val thumbFiles = HashMap<String, Int>()
     private val stillGate = TelegramThumbPlan.Gate()
@@ -171,6 +172,7 @@ class TelegramClient private constructor(context: Context) {
         stillGate.clear()
         synchronized(previewLock) {
             previewWaiters.clear()
+            coverWaiters.clear()
             previewJobs.values.forEach { it.cancel() }
             previewJobs.clear()
             thumbFiles.clear()
@@ -1010,6 +1012,46 @@ class TelegramClient private constructor(context: Context) {
         kickReader()
     }
 
+    /**
+     * The resource card watches the same still as the playback list, for this
+     * one message only. A cached file is returned immediately. Otherwise the
+     * existing thumbnail reader fetches that message's still, not the video.
+     */
+    fun watchCover(mediaKey: String, onReady: (String) -> Unit) {
+        if (mediaKey.isBlank() || !previewsEnabled) return
+        val stage = TelegramThumbs.stage(thumbDir(), mediaKey)
+        val cached = cachedPreview(mediaKey)
+        if (stage == ThumbStage.STILL && cached != null) {
+            onReady(cached)
+            return
+        }
+        if (stage == ThumbStage.MINI && cached != null) onReady(cached)
+        synchronized(previewLock) {
+            coverWaiters.getOrPut(mediaKey) { mutableListOf() }.add(onReady)
+        }
+        ensurePreview(mediaKey)
+        kickReader()
+    }
+
+    /** Drop one card's waiter. Cancel the still only when nothing else wants it. */
+    fun releaseCover(mediaKey: String, onReady: (String) -> Unit) {
+        val cancel = synchronized(previewLock) {
+            val list = coverWaiters[mediaKey]
+            if (list != null) {
+                list.removeAll { it === onReady }
+                if (list.isEmpty()) coverWaiters.remove(mediaKey)
+            }
+            val wanted = previewWaiters[mediaKey].orEmpty().isNotEmpty() ||
+                coverWaiters[mediaKey].orEmpty().isNotEmpty() ||
+                mediaKey in pinnedPreviews ||
+                mediaKey in gridVisible ||
+                mediaKey in gridNearby
+            if (!wanted) queuedReads.remove(mediaKey)
+            !wanted
+        }
+        if (cancel) stopStill(mediaKey)
+    }
+
     private fun ensurePreview(mediaKey: String) {
         if (!previewsEnabled || mediaKey.isBlank()) return
         val dir = thumbDir()
@@ -1224,6 +1266,7 @@ class TelegramClient private constructor(context: Context) {
 
     private fun previewWanted(mediaKey: String): Boolean = synchronized(previewLock) {
         if (mediaKey in pinnedPreviews) return true
+        if (coverWaiters[mediaKey].orEmpty().isNotEmpty()) return true
         val gridOn = gridVisible.isNotEmpty() || gridNearby.isNotEmpty()
         if (!gridOn) return true
         mediaKey in gridVisible || mediaKey in gridNearby
@@ -1264,7 +1307,9 @@ class TelegramClient private constructor(context: Context) {
 
     private fun deliverPreview(mediaKey: String, path: String) {
         if (path.isBlank()) return
-        val waiters = synchronized(previewLock) { previewWaiters[mediaKey]?.toList().orEmpty() }
+        val waiters = synchronized(previewLock) {
+            previewWaiters[mediaKey]?.toList().orEmpty() + coverWaiters[mediaKey]?.toList().orEmpty()
+        }
         waiters.forEach { waiter -> waiter(path) }
     }
 
@@ -1512,7 +1557,7 @@ class TelegramClient private constructor(context: Context) {
             "zh-CN",
             Build.MODEL.orEmpty().ifBlank { "Android" },
             Build.VERSION.RELEASE.orEmpty().ifBlank { "Android" },
-            "1.7.42",
+            "1.7.47",
         )
     }
 

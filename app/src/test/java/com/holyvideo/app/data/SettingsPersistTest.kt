@@ -54,6 +54,7 @@ class SettingsPersistTest {
             confirmMobileData = true,
             xWarm = false,
             debugLog = true,
+            coverPreviews = false,
         ).normalized()
         val theme = Appearance(
             choice = ThemeChoice.Dark,
@@ -118,6 +119,7 @@ class SettingsPersistTest {
         assertEquals(512, player.cacheLimitMb)
         assertFalse(player.loop)
         assertEquals(1f, player.speed, 0f)
+        assertTrue(player.coverPreviews)
         assertTrue(reader.readAppearance().liquidGlass)
         assertTrue(reader.readAppearance().floatingBar)
     }
@@ -144,7 +146,7 @@ class SettingsPersistTest {
     fun loadAfterAnEditKeepsTheEditAndTheUnreadFields() {
         val latch = SettingLatch(PlayerSettings::mergeEdit)
         val base = PlayerSettings()
-        val edited = base.copy(loop = false, cacheLimitMb = 1024)
+        val edited = base.copy(loop = false, cacheLimitMb = 1024, coverPreviews = false)
         latch.edit(base, edited)
         val loaded = PlayerSettings(
             speed = 1.5f,
@@ -158,6 +160,7 @@ class SettingsPersistTest {
         val (shown, persist) = latch.offer(loaded)
         assertFalse(shown.loop)
         assertEquals(1024, shown.cacheLimitMb)
+        assertFalse(shown.coverPreviews)
         assertEquals(1.5f, shown.speed, 0f)
         assertFalse(shown.prefetch)
         assertFalse(shown.xWarm)

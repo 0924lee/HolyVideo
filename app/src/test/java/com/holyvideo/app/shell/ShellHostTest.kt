@@ -30,7 +30,7 @@ class ShellHostTest {
     @Test
     fun themeCopyAndEffectsStayHonest() {
         val theme = source("ThemeScreen.kt")
-        listOf("主题设置", "跟随系统", "浅色", "深色", "启用 Monet 颜色", "模糊", "悬浮底栏", "液态玻璃").forEach {
+        listOf("主题设置", "跟随系统", "浅色", "深色", "Monet 颜色", "模糊", "悬浮底栏", "液态玻璃").forEach {
             assertTrue(it, theme.contains(it))
         }
         assertTrue(theme.contains("三页同一套"))

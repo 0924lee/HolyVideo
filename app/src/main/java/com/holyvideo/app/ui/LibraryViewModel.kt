@@ -37,6 +37,7 @@ data class LibraryUi(
     val refreshStatus: String = "",
     val importMessage: String = "",
     val catalogs: List<CatalogEntity> = emptyList(),
+    val coverPreviews: Boolean? = null,
 )
 
 sealed class LibraryPrompt {
@@ -64,6 +65,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private var pendingIds: List<String> = emptyList()
 
     init {
+        viewModelScope.launch {
+            settings.coverPreviews.collect { enabled ->
+                _ui.update { it.copy(coverPreviews = enabled) }
+            }
+        }
         viewModelScope.launch {
             repository.awaitReady()
             repository.catalogs.collect { catalogs ->
