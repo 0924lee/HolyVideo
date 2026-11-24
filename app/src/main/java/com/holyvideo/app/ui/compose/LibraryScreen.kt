@@ -56,7 +56,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.holyvideo.app.catalog.CatalogNames
 import com.holyvideo.app.catalog.CatalogSource
 import com.holyvideo.app.data.CatalogEntity
-import com.holyvideo.app.data.SettingsStore
 import com.holyvideo.app.ui.LibraryPrompt
 import com.holyvideo.app.ui.LibraryViewModel
 import com.holyvideo.app.xcollect.XCollectCopy
@@ -68,7 +67,6 @@ import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.foundation.text.KeyboardOptions
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LibraryScreen(
     model: LibraryViewModel,
@@ -80,11 +78,6 @@ fun LibraryScreen(
 ) {
     val state by model.ui.collectAsStateWithLifecycle()
     var prompt by remember { mutableStateOf<LibraryDialog?>(null) }
-    val context = LocalContext.current
-    val colors = MiuixTheme.colorScheme
-    val styles = MiuixTheme.textStyles
-    val busy = state.refreshing
-    val locked = state.importing
     LaunchedEffect(Unit) { ScreenLog.open("library") }
     LaunchedEffect(Unit) {
         model.prompts.collect { incoming ->
@@ -95,99 +88,40 @@ fun LibraryScreen(
             }
         }
     }
-    HolyPage(
+    LibraryBody(
+        catalogs = state.catalogs,
+        loading = state.loading,
+        importing = state.importing,
+        refreshing = state.refreshing,
+        refreshStatus = state.refreshStatus,
+        previews = state.coverPreviews == true,
         title = title,
-        onBack = onBack,
         extraBottom = extraBottom,
-        footer = {
-            FullButton("导入", enabled = !locked, primary = true, onClick = {
-                ScreenLog.action("library", "import")
-                onImport()
-            })
+        onBack = onBack,
+        onImport = {
+            ScreenLog.action("library", "import")
+            onImport()
         },
-    ) {
-        Text(
-            "点「导入」，从 X、Telegram 或文件加入目录。Markdown、CSV 和 JSON 都在导入里。内置目录也可以点「移除」。",
-            color = colors.onSurfaceVariantSummary,
-            style = styles.footnote1,
-        )
-        FlowRow(
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            TextAction("播放全部", enabled = !busy, emphasize = true, onClick = {
-                ScreenLog.action("library", "play-all")
-                model.play(SettingsStore.ALL)
-            })
-            TextAction(
-                "导出全部",
-                enabled = !locked && !busy && state.catalogs.isNotEmpty(),
-                onClick = {
-                    ScreenLog.action("library", "export-all")
-                    if (state.catalogs.isEmpty()) {
-                        Toast.makeText(context, "还没有可导出的目录", Toast.LENGTH_SHORT).show()
-                    } else {
-                        onExportAll()
-                    }
-                },
-            )
-            TextAction(
-                "更新全部",
-                enabled = !locked && !busy && state.catalogs.isNotEmpty(),
-                onClick = {
-                    ScreenLog.action("library", "refresh-all")
-                    model.refreshAll()
-                },
-            )
-        }
-        if (state.refreshing || state.refreshStatus.isNotBlank()) {
-            Row(
-                Modifier.fillMaxWidth().padding(top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    state.refreshStatus,
-                    modifier = Modifier.weight(1f),
-                    color = colors.onSurface,
-                    style = styles.body2,
-                )
-                if (state.refreshing) {
-                    TextAction("取消", onClick = {
-                        ScreenLog.action("library", "cancel-refresh")
-                        model.cancelRefresh()
-                    })
-                }
-            }
-        }
-        if (state.loading || state.importing) {
-            InfiniteProgressIndicator(modifier = Modifier.padding(vertical = 16.dp).align(Alignment.CenterHorizontally))
-        }
-        if (!state.loading && state.catalogs.isEmpty()) {
-            Text(
-                "还没有目录",
-                modifier = Modifier.padding(vertical = 32.dp),
-                color = colors.onSurfaceVariantSummary,
-                style = styles.body1,
-            )
-        }
-        state.catalogs.forEach { item ->
-            CatalogCard(
-                item = item,
-                busy = busy,
-                previews = state.coverPreviews == true,
-                onPlay = {
-                    ScreenLog.action("library", "play")
-                    model.play(item.id)
-                },
-                onUpdate = {
-                    ScreenLog.action("library", "refresh-one")
-                    model.refreshOne(item.id)
-                },
-                onRename = { prompt = LibraryDialog.Rename(item) },
-                onDelete = { prompt = LibraryDialog.Delete(item) },
-            )
-        }
-    }
+        onExportAll = onExportAll,
+        onUpdateAll = {
+            ScreenLog.action("library", "refresh-all")
+            model.refreshAll()
+        },
+        onCancelRefresh = {
+            ScreenLog.action("library", "cancel-refresh")
+            model.cancelRefresh()
+        },
+        onPlay = { item ->
+            ScreenLog.action("library", "play")
+            model.play(item.id)
+        },
+        onUpdate = { item ->
+            ScreenLog.action("library", "refresh-one")
+            model.refreshOne(item.id)
+        },
+        onRename = { item -> prompt = LibraryDialog.Rename(item) },
+        onDelete = { item -> prompt = LibraryDialog.Delete(item) },
+    )
     when (val shown = prompt) {
         is LibraryDialog.Login -> LoginDialog(shown.message, onDismiss = { prompt = null }) { paste, rememberLogin ->
             ScreenLog.action("library", "login-submit")
@@ -215,9 +149,9 @@ fun LibraryScreen(
         is LibraryDialog.Delete -> {
             val catalog = shown.catalog
             val message = if (catalog.sourceKind == "bundled") {
-                "从这台手机移除「${catalog.displayTitle()}」。下次打开不会自动加回来。想再看，用原来的 JSON 重新导入。其它已导入的目录还在。"
+                "从这台手机移除「${catalog.displayTitle()}」。不会自动加回来。想再看，用原来的 JSON 重新导入。其它目录还在。"
             } else {
-                "只从这台手机的 HolyVideo 里删掉这份目录，不会删除原帖。"
+                "只从这台手机删掉这份目录，不会删除原帖。"
             }
             PromptDialog(
                 title = "移除「${catalog.displayTitle()}」",
@@ -233,6 +167,105 @@ fun LibraryScreen(
             )
         }
         null -> Unit
+    }
+}
+
+@Composable
+internal fun LibraryBody(
+    catalogs: List<CatalogEntity>,
+    loading: Boolean,
+    importing: Boolean,
+    refreshing: Boolean,
+    refreshStatus: String,
+    previews: Boolean,
+    title: String = "资源",
+    extraBottom: Dp = 0.dp,
+    onBack: (() -> Unit)? = null,
+    onImport: () -> Unit,
+    onExportAll: () -> Unit,
+    onUpdateAll: () -> Unit,
+    onCancelRefresh: () -> Unit,
+    onPlay: (CatalogEntity) -> Unit,
+    onUpdate: (CatalogEntity) -> Unit,
+    onRename: (CatalogEntity) -> Unit,
+    onDelete: (CatalogEntity) -> Unit,
+) {
+    val context = LocalContext.current
+    val colors = MiuixTheme.colorScheme
+    val styles = MiuixTheme.textStyles
+    val busy = refreshing
+    val locked = importing
+    HolyPage(
+        title = title,
+        onBack = onBack,
+        extraBottom = extraBottom,
+        footer = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FooterButton(
+                    "更新",
+                    enabled = !locked && !busy && catalogs.isNotEmpty(),
+                    primary = true,
+                    onClick = onUpdateAll,
+                )
+                FooterButton(
+                    "导入",
+                    enabled = !locked,
+                    primary = true,
+                    onClick = onImport,
+                )
+                FooterButton(
+                    "导出",
+                    enabled = !locked && !busy && catalogs.isNotEmpty(),
+                    primary = true,
+                    onClick = {
+                        if (catalogs.isEmpty()) {
+                            Toast.makeText(context, "还没有可导出的目录", Toast.LENGTH_SHORT).show()
+                        } else {
+                            onExportAll()
+                        }
+                    },
+                )
+            }
+        },
+    ) {
+        if (refreshing || refreshStatus.isNotBlank()) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    refreshStatus,
+                    modifier = Modifier.weight(1f),
+                    color = colors.onSurface,
+                    style = styles.body2,
+                )
+                if (refreshing) {
+                    TextAction("取消", onClick = onCancelRefresh)
+                }
+            }
+        }
+        if (loading || importing) {
+            InfiniteProgressIndicator(modifier = Modifier.padding(vertical = 16.dp).align(Alignment.CenterHorizontally))
+        }
+        if (!loading && catalogs.isEmpty()) {
+            Text(
+                "还没有目录",
+                modifier = Modifier.padding(vertical = 32.dp),
+                color = colors.onSurfaceVariantSummary,
+                style = styles.body1,
+            )
+        }
+        catalogs.forEach { item ->
+            CatalogCard(
+                item = item,
+                busy = busy,
+                previews = previews,
+                onPlay = { onPlay(item) },
+                onUpdate = { onUpdate(item) },
+                onRename = { onRename(item) },
+                onDelete = { onDelete(item) },
+            )
+        }
     }
 }
 

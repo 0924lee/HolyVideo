@@ -745,7 +745,7 @@ internal fun HolyPage(
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 20.dp + extraBottom),
+                .padding(bottom = 20.dp + if (footer == null) extraBottom else 0.dp),
             content = content,
         )
         if (footer != null) {

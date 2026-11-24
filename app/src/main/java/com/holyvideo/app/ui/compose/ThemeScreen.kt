@@ -87,7 +87,7 @@ internal fun ThemeSettingsBody(
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             GroupCard {
                 ToggleRow(
-                    title = "启用 Monet 颜色",
+                    title = "Monet 颜色",
                     summary = effect.monetNote ?: "用系统强调色",
                     checked = appearance.monet,
                     enabled = effect.monetNote == null,
@@ -97,7 +97,7 @@ internal fun ThemeSettingsBody(
             GroupCard {
                 ToggleRow(
                     title = "模糊",
-                    summary = effect.blurNote ?: "底栏模糊后面的页面，三页同一套",
+                    summary = effect.blurNote ?: "底栏模糊，三页同一套",
                     checked = appearance.blur,
                     enabled = effect.blurNote == null,
                     icon = HolyIcons.Blur,
@@ -114,7 +114,7 @@ internal fun ThemeSettingsBody(
             GroupCard {
                 ToggleRow(
                     title = "液态玻璃",
-                    summary = effect.glassNote ?: "胶囊折射后面的页面，三页同一套",
+                    summary = effect.glassNote ?: "胶囊折射，三页同一套",
                     checked = appearance.liquidGlass,
                     enabled = effect.glassNote == null,
                     icon = HolyIcons.Droplet,

@@ -85,7 +85,7 @@ fun SettingsScreen(
             GroupCard {
                 NavRow(
                     title = "主题设置",
-                    summary = "自定义更多主题选项",
+                    summary = "更多主题选项",
                     icon = HolyIcons.Palette,
                     onClick = onOpenTheme,
                 )
@@ -95,7 +95,7 @@ fun SettingsScreen(
         GroupCard {
             SettingSliderRow(
                 title = "倍速",
-                summary = "正在播放的这条马上换速",
+                summary = "当前这条立即换速",
                 value = PlayerSettings.speedLabel(current.speed),
                 icon = HolyIcons.Speed,
                 index = PlayerSettings.SPEEDS.indexOf(PlayerSettings.coerceSpeed(current.speed)).coerceAtLeast(0),
@@ -105,44 +105,44 @@ fun SettingsScreen(
                 onFinished = { ScreenLog.action("settings", "speed") },
             )
             Hairline()
-            ToggleRow("循环当前", "播完从头再播。关掉则停住", current.loop, icon = HolyIcons.Loop) {
+            ToggleRow("循环当前", "播完再播，关掉则停", current.loop, icon = HolyIcons.Loop) {
                 push(current.copy(loop = it), "loop")
             }
             Hairline()
-            ToggleRow("长按二倍速", "按住画面临时 2 倍，松手恢复", current.longPressSpeed, icon = HolyIcons.Fast) {
+            ToggleRow("长按二倍速", "按住临时 2 倍，松手恢复", current.longPressSpeed, icon = HolyIcons.Fast) {
                 push(current.copy(longPressSpeed = it), "long-press-speed")
             }
             Hairline()
-            ToggleRow("滑到新的一条就播放", "关掉后要点一下才播", current.autoplay, icon = HolyIcons.SwipePlay) {
+            ToggleRow("滑到就播", "关掉后要点一下", current.autoplay, icon = HolyIcons.SwipePlay) {
                 push(current.copy(autoplay = it), "autoplay")
             }
             Hairline()
-            ToggleRow("记住每条的进度", "滑回来时从上次继续", current.resumePosition, icon = HolyIcons.Bookmark) {
+            ToggleRow("记住每条的进度", "回来时从上次继续", current.resumePosition, icon = HolyIcons.Bookmark) {
                 push(current.copy(resumePosition = it), "resume")
             }
             Hairline()
-            ToggleRow("预取下一条", "提前缓存相邻一条的开头", current.prefetch, icon = HolyIcons.Prefetch) {
+            ToggleRow("预取下一条", "提前缓存下一条开头", current.prefetch, icon = HolyIcons.Prefetch) {
                 push(current.copy(prefetch = it), "prefetch")
             }
             Hairline()
-            ToggleRow("X 播放器预热", "只为 X 的下一条准备，不含 Telegram", current.xWarm, icon = HolyIcons.Warm) {
+            ToggleRow("X 播放器预热", "只预热 X 的下一条", current.xWarm, icon = HolyIcons.Warm) {
                 push(current.copy(xWarm = it), "x-warm")
             }
         }
 
         SectionLabel("声音")
         GroupCard {
-            ToggleRow("静音", "和画面右侧的声音按钮相同", soundOff, icon = HolyIcons.Mute) {
+            ToggleRow("静音", "与画面声音按钮相同", soundOff, icon = HolyIcons.Mute) {
                 soundOff = it
                 ScreenLog.action("settings", "mute")
                 onMuted(it)
             }
             Hairline()
-            ToggleRow("其他应用占用音频时停止", "被占用时停止播放。关掉则只暂停", current.releaseOnAudioFocusLoss, icon = HolyIcons.AudioFocus) {
+            ToggleRow("其他应用占用时停止", "关掉则只暂停", current.releaseOnAudioFocusLoss, icon = HolyIcons.AudioFocus) {
                 push(current.copy(releaseOnAudioFocusLoss = it), "audio-focus")
             }
             Hairline()
-            ToggleRow("移动网络播放前提示", "蜂窝网络先询问再播", current.confirmMobileData, icon = HolyIcons.Cellular) {
+            ToggleRow("移动网络播放前提示", "蜂窝网络先问再播", current.confirmMobileData, icon = HolyIcons.Cellular) {
                 push(current.copy(confirmMobileData = it), "mobile-confirm")
             }
         }
@@ -153,7 +153,7 @@ fun SettingsScreen(
             val scaleLabels = listOf("自动", "完整", "铺满")
             SettingSliderRow(
                 title = "比例",
-                summary = "自动时竖屏铺满，横屏和更宽的片子完整显示",
+                summary = "自动：竖屏铺满，横屏完整",
                 value = scaleLabels[scales.indexOf(current.scale).coerceAtLeast(0)],
                 icon = HolyIcons.Frame,
                 index = scales.indexOf(current.scale).coerceAtLeast(0),
@@ -174,7 +174,7 @@ fun SettingsScreen(
             val hideIndex = hides.indexOf(PlayerSettings.coerceHideMs(current.landscapeHideMs)).coerceAtLeast(0)
             SettingSliderRow(
                 title = "横屏自动隐藏",
-                summary = "竖屏仍用右上角的显示按钮",
+                summary = "竖屏仍用右上角按钮",
                 value = PlayerSettings.hideLabel(hides[hideIndex]),
                 icon = HolyIcons.Landscape,
                 index = hideIndex,
@@ -184,18 +184,18 @@ fun SettingsScreen(
                 onFinished = { ScreenLog.action("settings", "landscape-hide") },
             )
             Hairline()
-            ToggleRow("跟随传感器旋转", "手机怎么拿就怎么转", current.followSensor, icon = HolyIcons.Rotate) {
+            ToggleRow("跟随传感器旋转", "随手机方向转", current.followSensor, icon = HolyIcons.Rotate) {
                 push(current.copy(followSensor = it), "sensor")
             }
             Hairline()
-            ToggleRow("播放页保持屏幕常亮", "停在播放页时不熄屏", current.keepScreenOn, icon = HolyIcons.Sun) {
+            ToggleRow("播放时屏幕常亮", "播放页不熄屏", current.keepScreenOn, icon = HolyIcons.Sun) {
                 push(current.copy(keepScreenOn = it), "keep-screen")
             }
         }
 
         SectionLabel("清晰度")
         GroupCard {
-            ToggleRow("记住清晰度", "下次沿用这次的清晰度", current.rememberQuality, icon = HolyIcons.Sliders) {
+            ToggleRow("记住清晰度", "下次沿用这次的选择", current.rememberQuality, icon = HolyIcons.Sliders) {
                 push(current.copy(rememberQuality = it), "quality")
             }
         }
@@ -217,7 +217,7 @@ fun SettingsScreen(
 
         SectionLabel("调试")
         GroupCard {
-            ToggleRow("调试日志", "默认关闭。打开后记在本机并显示耗时", current.debugLog, icon = HolyIcons.Log) {
+            ToggleRow("调试日志", "打开后记在本机并显示耗时", current.debugLog, icon = HolyIcons.Log) {
                 push(current.copy(debugLog = it), "debug-log")
             }
             Hairline()

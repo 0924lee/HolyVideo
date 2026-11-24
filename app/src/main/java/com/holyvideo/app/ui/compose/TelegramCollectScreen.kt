@@ -154,7 +154,7 @@ fun TelegramCollectScreen(
         }
     val fields: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
         Text(
-            "api_id 和 api_hash 在 my.telegram.org 用你自己的账号申请。",
+            "api_id 和 api_hash 在 my.telegram.org 用自己的账号申请。",
             color = colors.onSurfaceVariantSummary,
             style = styles.footnote1,
         )
