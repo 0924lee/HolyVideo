@@ -1,0 +1,296 @@
+package com.holyvideo.app.ui
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.os.SystemClock
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.View.MeasureSpec
+import android.widget.FrameLayout
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.platform.ComposeView
+import com.holyvideo.app.shell.Appearance
+import com.holyvideo.app.shell.FloatingBarSpec
+import com.holyvideo.app.shell.MainTab
+import com.holyvideo.app.shell.ShellPlace
+import com.holyvideo.app.shell.ThemeChoice
+import com.holyvideo.app.ui.compose.CatalogBackdropSlot
+import com.holyvideo.app.ui.compose.SharedTabBar
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+
+/**
+ * Host checks of the one resident bar. Not a phone, and not a ColorOS GPU sample.
+ * SDK 33 is the blur floor. Older SDKs are covered by [com.holyvideo.app.shell.AppearanceTest].
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [33], application = android.app.Application::class, qualifiers = "port-xxhdpi")
+class SharedBarHostTest {
+    @Test
+    fun oneInstanceStaysSelectedAcrossTabsWithoutAnEmptyHeight() {
+        val harness = BarHarness()
+        harness.place = ShellPlace(MainTab.Play)
+        harness.layout()
+        val token = harness.token
+        val height = harness.height
+        assertTrue("bar height $height", height > 0)
+        assertTrue(token != null)
+        listOf(MainTab.Resources, MainTab.Settings, MainTab.Play).forEach { tab ->
+            harness.place = ShellPlace(tab)
+            harness.layout()
+            assertTrue("token changed on $tab", harness.token === token)
+            assertTrue("height dropped on $tab (${harness.height})", harness.height > 0)
+            assertEquals(tab, harness.place.tab)
+        }
+        assertEquals(1, harness.tokens.size)
+    }
+
+    @Test
+    fun landscapeKeyboardAndManualHideClearTheHeightAndCatalogStays() {
+        val harness = BarHarness()
+        harness.layout()
+        assertTrue(harness.height > 0)
+        harness.landscape = true
+        harness.layout()
+        assertEquals(0, harness.height)
+        harness.landscape = false
+        harness.chromeVisible = false
+        harness.place = ShellPlace(MainTab.Play)
+        harness.layout()
+        assertEquals(0, harness.height)
+        harness.place = ShellPlace(MainTab.Settings)
+        harness.layout()
+        assertTrue("settings stays up while play chrome is hidden", harness.height > 0)
+        harness.chromeVisible = true
+        harness.place = ShellPlace(MainTab.Play)
+        harness.layout()
+        assertTrue(harness.height > 0)
+        assertEquals(1, harness.tokens.size)
+    }
+
+    @Test
+    fun playVeilShowsTheSiblingColorAndIsNotABlackFill() {
+        val activity = Robolectric.buildActivity(androidx.appcompat.app.AppCompatActivity::class.java).setup().get()
+        val root = FrameLayout(activity)
+        val behind = View(activity)
+        behind.setBackgroundColor(Color.rgb(40, 180, 70))
+        val bar = ComposeView(activity)
+        var height = 0
+        activity.setContentView(root)
+        root.addView(behind, FrameLayout.LayoutParams(1080, 1920))
+        root.addView(bar, FrameLayout.LayoutParams(1080, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        bar.setContent {
+            SharedTabBar(
+                place = ShellPlace(MainTab.Play),
+                appearance = Appearance(
+                    choice = ThemeChoice.Light,
+                    blur = true,
+                    floatingBar = true,
+                    liquidGlass = true,
+                ),
+                landscape = false,
+                chromeVisible = true,
+                slot = CatalogBackdropSlot(),
+                onTab = {},
+                onBarHeight = { height = it },
+                onKeyboard = {},
+            )
+        }
+        settle(root, 1080, 1920)
+        bar.layout(0, 1920 - bar.measuredHeight, 1080, 1920)
+        assertTrue("bar ${bar.measuredHeight} stays a strip", bar.measuredHeight in 1 until 700)
+        val shown = Bitmap.createBitmap(1080, 1920, Bitmap.Config.ARGB_8888)
+        root.draw(android.graphics.Canvas(shown))
+        val dir = java.io.File(repoRoot(), "build/bar-previews")
+        dir.mkdirs()
+        java.io.FileOutputStream(java.io.File(dir, "play-veil-over-green-host-not-a-phone.png")).use {
+            shown.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+        val bitmap = Bitmap.createBitmap(bar.measuredWidth, bar.measuredHeight, Bitmap.Config.ARGB_8888)
+        bar.draw(android.graphics.Canvas(bitmap))
+        val pixel = bitmap.getPixel(bitmap.width / 2, (bitmap.height * 0.35f).toInt().coerceIn(0, bitmap.height - 1))
+        assertNotEquals("play veil $pixel must not be the old black sample", Color.BLACK, pixel)
+        assertTrue("veil alpha ${Color.alpha(pixel)} in $pixel stays translucent", Color.alpha(pixel) in 1..250)
+    }
+
+    @Test
+    fun catalogBarSamplesThePageLayerInsteadOfABlackPlate() {
+        val activity = Robolectric.buildActivity(androidx.appcompat.app.AppCompatActivity::class.java).setup().get()
+        val slot = CatalogBackdropSlot()
+        val root = FrameLayout(activity)
+        val page = ComposeView(activity)
+        val bar = ComposeView(activity)
+        activity.setContentView(root)
+        root.addView(page, FrameLayout.LayoutParams(1080, 1920))
+        root.addView(bar, FrameLayout.LayoutParams(1080, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        page.setContent {
+            val backdrop = rememberLayerBackdrop()
+            SideEffect { slot.backdrop = backdrop }
+            Box(Modifier.fillMaxSize().layerBackdrop(backdrop).background(ComposeColor.Red))
+        }
+        var height = 0
+        bar.setContent {
+            SharedTabBar(
+                place = ShellPlace(MainTab.Settings),
+                appearance = Appearance(choice = ThemeChoice.Light, blur = true, floatingBar = true, liquidGlass = false),
+                landscape = false,
+                chromeVisible = true,
+                slot = slot,
+                onTab = {},
+                onBarHeight = { height = it },
+                onKeyboard = {},
+            )
+        }
+        val shader = runCatching {
+            settle(root, 1080, 1920)
+            bar.layout(0, 1920 - bar.measuredHeight, 1080, 1920)
+            val bitmap = Bitmap.createBitmap(bar.measuredWidth, bar.measuredHeight, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bitmap)
+            canvas.drawColor(Color.BLUE)
+            bar.draw(canvas)
+            bitmap.getPixel(bitmap.width / 2, (bitmap.height * 0.35f).toInt().coerceIn(0, bitmap.height - 1))
+        }
+        assertTrue("catalog layer was published", slot.backdrop != null)
+        val pixel = shader.getOrNull()
+        if (pixel != null) {
+            assertNotEquals("catalog bar $pixel fell through to the blue plate", Color.BLUE, pixel)
+            assertNotEquals(Color.BLACK, pixel)
+            assertTrue("catalog sample red ${Color.red(pixel)} in $pixel", Color.red(pixel) > 80)
+            assertTrue("catalog sample $pixel is redder than blue", Color.red(pixel) > Color.blue(pixel) + 30)
+        } else {
+            val message = shader.exceptionOrNull()?.message.orEmpty()
+            assertTrue(
+                "host shader compiler rejected miuix blur ($message); this is not a phone",
+                message.contains("swizzle"),
+            )
+        }
+        assertTrue(height >= 0)
+    }
+
+    @Test
+    fun touchesAboveTheStripReachThePage() {
+        val activity = Robolectric.buildActivity(androidx.appcompat.app.AppCompatActivity::class.java).setup().get()
+        val root = FrameLayout(activity)
+        val page = View(activity)
+        var hits = 0
+        page.setOnClickListener { hits += 1 }
+        val bar = ComposeView(activity)
+        activity.setContentView(root)
+        root.addView(page, FrameLayout.LayoutParams(1080, 1920))
+        root.addView(bar, FrameLayout.LayoutParams(1080, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        bar.setContent {
+            SharedTabBar(
+                place = ShellPlace(MainTab.Play),
+                appearance = Appearance(choice = ThemeChoice.Dark, floatingBar = true),
+                landscape = false,
+                chromeVisible = true,
+                slot = CatalogBackdropSlot(),
+                onTab = {},
+                onBarHeight = {},
+                onKeyboard = {},
+            )
+        }
+        settle(root, 1080, 1920)
+        bar.layout(0, 1920 - bar.measuredHeight, 1080, 1920)
+        click(root, 40f, 40f)
+        assertEquals(1, hits)
+        val density = activity.resources.displayMetrics.density
+        val capsuleY = 1920f - FloatingBarSpec.bottomGapDp(0) * density - FloatingBarSpec.CAPSULE_DP * density / 2f
+        click(root, 540f, capsuleY)
+        assertEquals("capsule let the click through to the page", 1, hits)
+        click(root, 40f, 1920f - 8f)
+        assertEquals("gap under the capsule swallowed the page", 2, hits)
+        val metrics = FloatingBarSpec.metrics(3, 320f, 48f)
+        assertTrue(metrics.itemDp > 0f && metrics.capsuleDp > 0f)
+    }
+
+    private fun repoRoot(): java.io.File {
+        var dir: java.io.File? = java.io.File(System.getProperty("user.dir") ?: ".").absoluteFile
+        repeat(6) {
+            val current = dir ?: return@repeat
+            if (java.io.File(current, "settings.gradle.kts").isFile && java.io.File(current, "app").isDirectory) return current
+            dir = current.parentFile
+        }
+        error("repo root not found")
+    }
+
+    private class BarHarness {
+        val tokens = mutableListOf<Any>()
+        var token: Any? = null
+        var height = -1
+        var place by mutableStateOf(ShellPlace(MainTab.Play))
+        var landscape by mutableStateOf(false)
+        var chromeVisible by mutableStateOf(true)
+        val view: ComposeView
+        private val root: FrameLayout
+
+        init {
+            val activity = Robolectric.buildActivity(androidx.appcompat.app.AppCompatActivity::class.java).setup().get()
+            root = FrameLayout(activity)
+            view = ComposeView(activity)
+            activity.setContentView(root)
+            root.addView(view, FrameLayout.LayoutParams(1080, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+            view.setContent {
+                SharedTabBar(
+                    place = place,
+                    appearance = Appearance(choice = ThemeChoice.Light, blur = true, floatingBar = true),
+                    landscape = landscape,
+                    chromeVisible = chromeVisible,
+                    slot = CatalogBackdropSlot(),
+                    onTab = {},
+                    onBarHeight = { height = it },
+                    onKeyboard = {},
+                    onInstance = { created ->
+                        token = created
+                        if (tokens.lastOrNull() !== created) tokens += created
+                    },
+                )
+            }
+        }
+
+        fun layout() {
+            settle(root, 1080, 600)
+        }
+    }
+
+    private fun click(root: View, x: Float, y: Float) {
+        val now = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
+        val up = MotionEvent.obtain(now, now + 16, MotionEvent.ACTION_UP, x, y, 0)
+        root.dispatchTouchEvent(down)
+        root.dispatchTouchEvent(up)
+        down.recycle()
+        up.recycle()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+    }
+}
+
+private fun settle(view: View, width: Int, height: Int) {
+    val widthSpec = MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY)
+    val heightSpec = MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY)
+    repeat(4) {
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        view.measure(widthSpec, heightSpec)
+        view.layout(0, 0, width, height)
+    }
+}

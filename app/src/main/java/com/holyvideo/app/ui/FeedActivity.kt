@@ -56,7 +56,8 @@ import com.holyvideo.app.shell.ShellSlidePlan
 import com.holyvideo.app.shell.TabPlayback
 import com.holyvideo.app.shell.stored
 import com.holyvideo.app.ui.compose.AppShell
-import com.holyvideo.app.ui.compose.PlayerSample
+import com.holyvideo.app.ui.compose.CatalogBackdropSlot
+import com.holyvideo.app.ui.compose.SharedTabBar
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.ui.compose.ScreenLog
 import com.holyvideo.app.data.ClipEntity
@@ -84,9 +85,7 @@ import com.holyvideo.app.databinding.ActivityFeedBinding
 
 class FeedActivity : AppCompatActivity() {
     private lateinit var binding: ActivityFeedBinding
-    private val playerSample: PlayerSample by lazy {
-        PlayerSample(binding.root as ViewGroup, listOf(binding.playBar, binding.pageShell))
-    }
+    private val catalogBackdrop = CatalogBackdropSlot()
     private val model: FeedViewModel by viewModels()
     private val libraryModel: LibraryViewModel by viewModels()
     private val xCollectModel: XCollectViewModel by viewModels()
@@ -367,8 +366,10 @@ class FeedActivity : AppCompatActivity() {
         scheduleAutoHide()
         binding.pageShell.setBackgroundColor(0)
         binding.playBar.setBackgroundColor(0)
-        binding.pageShell.setContent { shellContent(playbackChrome = false) }
-        binding.playBar.setContent { shellContent(playbackChrome = true) }
+        binding.playBar.isClickable = false
+        binding.playBar.isFocusable = false
+        binding.pageShell.setContent { catalogContent() }
+        binding.playBar.setContent { barContent() }
         syncShellVisibility()
         binding.pageShell.post { warmCatalogShell() }
 
@@ -824,12 +825,11 @@ class FeedActivity : AppCompatActivity() {
     }
 
     @androidx.compose.runtime.Composable
-    private fun shellContent(playbackChrome: Boolean) {
+    private fun catalogContent() {
         val currentPlace by shellPlace
         val appearance by appearanceState
         val feed by model.ui.collectAsState()
         AppShell(
-            playbackChrome = playbackChrome,
             place = currentPlace,
             appearance = appearance,
             player = feed.player,
@@ -866,20 +866,36 @@ class FeedActivity : AppCompatActivity() {
                 saveGenerated.launch(name)
             },
             onExportAll = { exportAll.launch(DocumentSave.PLAYLIST_NAME) },
+            slot = catalogBackdrop,
+            onKeyboard = ::onKeyboard,
+        )
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun barContent() {
+        val currentPlace by shellPlace
+        val appearance by appearanceState
+        SharedTabBar(
+            place = currentPlace,
+            appearance = appearance,
+            landscape = landscape,
+            chromeVisible = chromeVisible,
+            slot = catalogBackdrop,
+            onTab = ::selectTab,
             onBarHeight = { height ->
                 if (height != barHeightPx) {
                     barHeightPx = height
                     applyPlaybackInset()
                 }
             },
-            playerSample = if (playbackChrome) playerSample else null,
-            onKeyboard = { open ->
-                if (open != keyboardOpen) {
-                    keyboardOpen = open
-                    applyPlaybackInset()
-                }
-            },
+            onKeyboard = ::onKeyboard,
         )
+    }
+
+    private fun onKeyboard(open: Boolean) {
+        if (open == keyboardOpen) return
+        keyboardOpen = open
+        applyPlaybackInset()
     }
 
     private var shellWarmToken: String? = null
@@ -909,8 +925,8 @@ class FeedActivity : AppCompatActivity() {
 
     private fun syncShellVisibility(slideOverlay: Boolean = false) {
         val pages = place.tab != MainTab.Play
-        val bar = ShellNavigation.showBar(place, landscape, chromeVisible, keyboardOpen)
-        binding.playBar.visibility = if (!pages && bar) View.VISIBLE else View.GONE
+        val showBar = ShellNavigation.showBar(place, landscape, chromeVisible, keyboardOpen)
+        binding.playBar.visibility = if (showBar) View.VISIBLE else View.GONE
         shellSlide.sync(onCatalog = pages, slide = slideOverlay)
     }
 

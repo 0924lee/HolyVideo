@@ -88,7 +88,8 @@ class ComposeHostTest {
             "title = \"悬浮底栏\"",
             "title = \"液态玻璃\"",
         ).forEach { marker -> assertIconNear(theme, marker) }
-        assertTrue(theme.contains("三页同一套"))
+        assertTrue(theme.contains("播放页透出视频"))
+        assertFalse(theme.contains("三页同一套"))
         listOf("外观", "播放", "声音", "画面", "界面", "清晰度", "缓存", "调试").forEach { label ->
             assertFalse(screen.contains("SectionLabel(\"$label\", HolyIcons"))
         }
@@ -155,8 +156,8 @@ class ComposeHostTest {
         val catalog = repoFile("gradle/libs.versions.toml")
         assertTrue(gradle.contains("minSdk = 26"))
         assertTrue(gradle.contains("applicationId = \"com.holyvideo.app\""))
-        assertTrue(gradle.contains("versionName = \"1.7.52\""))
-        assertTrue(gradle.contains("versionCode = 76"))
+        assertTrue(gradle.contains("versionName = \"1.7.53\""))
+        assertTrue(gradle.contains("versionCode = 77"))
         assertTrue(gradle.contains("libs.miuix.preference"))
         assertTrue(catalog.contains("miuix-preference-android"))
         val quality = source("QualitySheet.kt")

@@ -12,14 +12,12 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 
 /**
- * In-memory sample of the player page behind the floating bar.
+ * Software sample of sibling views. The resident bar does not use this.
  *
- * Draws the view siblings under the bar. The bar itself is skipped so the
- * glass does not sample its own output. The bitmap stays in memory and is
- * never written out. [Frame.samplesVideoFrames] is false: a TextureView or
- * SurfaceView composites its picture on a separate layer, and [View.draw]
- * does not include those frames. The page ground and the views drawn in
- * software (chrome, captions, black) are what the glass actually refracts.
+ * [View.draw] on a software canvas misses TextureView and SurfaceView frames,
+ * and the old path filled the bitmap black before drawing. That was a dark
+ * card, not the video. Kept so a test can show the miss. Production does not
+ * read the texture back on the CPU.
  */
 class PlayerSample(
     private val root: ViewGroup,

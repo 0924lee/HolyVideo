@@ -32,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -514,6 +515,7 @@ internal fun TabFace(
     modifier: Modifier,
     onClick: (() -> Unit)?,
     onActivate: () -> Unit,
+    halo: Boolean = false,
 ) {
     Column(
         modifier
@@ -533,21 +535,61 @@ internal fun TabFace(
         verticalArrangement = Arrangement.spacedBy(FloatingBarSpec.LABEL_GAP_DP.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(
-            tabIcon(tab),
-            contentDescription = ShellNavigation.label(tab),
-            modifier = Modifier.size(FloatingBarSpec.ICON_DP.dp),
-            tint = color,
-        )
-        Text(
-            ShellNavigation.label(tab),
-            color = color,
-            fontSize = FloatingBarSpec.LABEL_SP.sp,
-            lineHeight = FloatingBarSpec.LABEL_LINE_SP.sp,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Box {
+            if (halo) {
+                Icon(
+                    tabIcon(tab),
+                    contentDescription = null,
+                    modifier = Modifier.size(FloatingBarSpec.ICON_DP.dp).offset(x = (-0.7).dp, y = (-0.7).dp).clearAndSetSemantics {},
+                    tint = Color.White.copy(alpha = 0.92f),
+                )
+                Icon(
+                    tabIcon(tab),
+                    contentDescription = null,
+                    modifier = Modifier.size(FloatingBarSpec.ICON_DP.dp).offset(x = 0.7.dp, y = 0.8.dp).clearAndSetSemantics {},
+                    tint = Color.Black.copy(alpha = 0.88f),
+                )
+            }
+            Icon(
+                tabIcon(tab),
+                contentDescription = ShellNavigation.label(tab),
+                modifier = Modifier.size(FloatingBarSpec.ICON_DP.dp),
+                tint = color,
+            )
+        }
+        Box {
+            if (halo) {
+                Text(
+                    ShellNavigation.label(tab),
+                    color = Color.White.copy(alpha = 0.92f),
+                    fontSize = FloatingBarSpec.LABEL_SP.sp,
+                    lineHeight = FloatingBarSpec.LABEL_LINE_SP.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.offset(x = (-0.6).dp, y = (-0.6).dp).clearAndSetSemantics {},
+                )
+                Text(
+                    ShellNavigation.label(tab),
+                    color = Color.Black.copy(alpha = 0.88f),
+                    fontSize = FloatingBarSpec.LABEL_SP.sp,
+                    lineHeight = FloatingBarSpec.LABEL_LINE_SP.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.offset(x = 0.6.dp, y = 0.7.dp).clearAndSetSemantics {},
+                )
+            }
+            Text(
+                ShellNavigation.label(tab),
+                color = color,
+                fontSize = FloatingBarSpec.LABEL_SP.sp,
+                lineHeight = FloatingBarSpec.LABEL_LINE_SP.sp,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

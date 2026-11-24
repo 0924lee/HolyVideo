@@ -84,7 +84,7 @@ class BarFloatRenderTest {
     }
 
     @Test
-    fun playBarStaysDarkWhileThePageBehindItStaysLight() {
+    fun sharedBarFollowsTheUserThemeOnThePlayPage() {
         val light = Appearance(
             choice = ThemeChoice.Light,
             monet = true,
@@ -92,12 +92,12 @@ class BarFloatRenderTest {
             floatingBar = true,
             liquidGlass = true,
         )
-        val play = light.forPlaybackChrome()
-        assertTrue(play.choice == ThemeChoice.Dark && play.monet && play.liquidGlass)
+        val forced = light.forPlaybackChrome()
+        assertTrue(forced.choice == ThemeChoice.Dark && light.choice == ThemeChoice.Light)
         val bitmap = draw(
             floating = true,
-            name = "rendered-preview-play-bar-dark-not-a-phone.png",
-            appearance = play,
+            name = "rendered-preview-play-bar-light-theme-not-a-phone.png",
+            appearance = light,
         )
         val density = 3
         val gap = FloatingBarSpec.bottomGapDp(0) * density
@@ -112,16 +112,16 @@ class BarFloatRenderTest {
         val selected = bitmap.getPixel(selectedX, capsuleTop + 22)
         val glyph = bitmap.getPixel(unselectedX, bitmap.height - gap - capsule / 2 - 18)
         assertTrue("page ${hex(page)} stays light", lum(page) > 0.75f)
-        assertTrue("unselected capsule ${hex(unselected)} stays dark", lum(unselected) < 0.45f)
-        assertTrue("selected pill ${hex(selected)} stays dark", lum(selected) < 0.62f)
-        assertTrue("glyph ${hex(glyph)} stays lighter than the capsule ${hex(unselected)}", lum(glyph) > lum(unselected) + 0.2f)
+        assertTrue("unselected capsule ${hex(unselected)} follows the light theme", lum(unselected) > 0.7f)
+        assertTrue("selected pill ${hex(selected)} follows the light theme", lum(selected) > 0.62f)
+        assertTrue("glyph ${hex(glyph)} stays darker than the capsule ${hex(unselected)}", lum(glyph) + 0.2f < lum(unselected))
         val docked = draw(
             floating = false,
-            name = "rendered-preview-play-bar-docked-dark-not-a-phone.png",
-            appearance = play.copy(floatingBar = false),
+            name = "rendered-preview-play-bar-docked-light-not-a-phone.png",
+            appearance = light.copy(floatingBar = false),
         )
         val edge = docked.getPixel(24, docked.height - 176)
-        assertTrue("docked ${hex(edge)} stays dark", lum(edge) < 0.45f)
+        assertTrue("docked ${hex(edge)} follows the light theme", lum(edge) > 0.7f)
     }
 
     @Test
