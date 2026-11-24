@@ -37,8 +37,11 @@ class ShellSlideHostTest {
 
         // Robolectric's first choreographer tick finishes a 320ms animator, so step the
         // same ValueAnimator the activity starts and then draw the view tree.
+        val pullsAtStart = harness.driver.framePulls
         running!!.currentPlayTime = 48
         val mid = harness.shell.translationX
+        println("SLIDE framePulls start=$pullsAtStart at48=${harness.driver.framePulls}")
+        assertTrue("slide frames ${harness.driver.framePulls} after $pullsAtStart", harness.driver.framePulls > pullsAtStart)
         assertTrue("frame translation=$mid", mid > 8f && mid < 392f)
         val painted = paint(harness.root)
         val firstRed = (0 until 400).firstOrNull { painted.getPixel(it, 400) == Color.RED } ?: -1

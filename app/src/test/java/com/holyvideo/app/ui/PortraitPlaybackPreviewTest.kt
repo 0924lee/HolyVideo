@@ -34,8 +34,8 @@ import java.io.FileOutputStream
 
 /**
  * Host rasters of the production portrait player. Not a phone.
- * The shared bar follows the user theme. With blur or glass on, the play
- * capsule is translucent over the placeholder, not a sampled video blur.
+ * The play bar is the fixed dark veil. With blur or glass on, the capsule is
+ * translucent over the placeholder, not a sampled video blur.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -86,7 +86,7 @@ class PortraitPlaybackPreviewTest {
         val bar = ComposeView(activity)
         root.addView(bar, FrameLayout.LayoutParams(width, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         bar.setContent {
-            HolyTheme(Appearance(choice = choice, blur = true, floatingBar = true, liquidGlass = true)) {
+            HolyTheme(Appearance(choice = choice, blur = true, floatingBar = true, liquidGlass = true).forPlayBar()) {
                 MainTabBar(
                     selected = MainTab.Play,
                     floating = true,

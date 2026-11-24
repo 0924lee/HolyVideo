@@ -12,10 +12,16 @@ data class Appearance(
     fun normalized(): Appearance = decode(choice.stored, monet, blur, floatingBar, liquidGlass)
 
     /**
-     * Dark scheme for play-page surfaces other than the shared tab bar.
-     * The resident bar follows [choice] on every tab. The quality sheet uses [forQualitySheet].
+     * Dark scheme for play-page surfaces other than the resident tab bar.
+     * The bar uses [forPlayBar]. The quality sheet uses [forQualitySheet].
      */
     fun forPlaybackChrome(): Appearance = copy(choice = ThemeChoice.Dark)
+
+    /**
+     * Resident tab bar while the player is what shows behind it.
+     * Fixed dark Miuix colors, without a Monet tint, so the icons stay the light on-surface pair.
+     */
+    fun forPlayBar(): Appearance = copy(choice = ThemeChoice.Dark, monet = false)
 
     /**
      * Quality sheet on the play page. Always the fixed dark scheme.

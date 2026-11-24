@@ -7,7 +7,10 @@ import android.view.View
 import android.widget.FrameLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.viewinterop.AndroidView
@@ -68,6 +71,66 @@ class BackdropShareProbeTest {
         assertTrue(
             "sibling bar drawn on blue ${hex(siblingPixel)} still carries the red layer. Host NATIVE only, not a video frame and not a phone.",
             AndroidColor.red(siblingPixel) > 200 && AndroidColor.blue(siblingPixel) < 80,
+        )
+    }
+
+    @Test
+    fun siblingSampleTracksTheCapsuleNotTheLayerOrigin() {
+        val activity = Robolectric.buildActivity(androidx.appcompat.app.AppCompatActivity::class.java).setup().get()
+        val slot = ProbeSlot()
+        val root = FrameLayout(activity)
+        val page = ComposeView(activity)
+        val bar = ComposeView(activity)
+        root.addView(page, FrameLayout.LayoutParams(400, 300))
+        root.addView(bar, FrameLayout.LayoutParams(160, 64, Gravity.BOTTOM or Gravity.END))
+        activity.setContentView(root)
+        page.setContent { SplitPage(slot) }
+        bar.setContent { Bar(slot) }
+        val settled = raster(root, 400, 300)
+        val center = settled.getPixel(400 - 80, 300 - 32)
+        val left = settled.getPixel(400 - 158, 300 - 32)
+        println("PROBE offset center=${hex(center)} left=${hex(left)}")
+        assertTrue(
+            "inset bar ${hex(center)} should sample the red half under the capsule, not the blue origin",
+            AndroidColor.red(center) > 180 && AndroidColor.blue(center) < 80,
+        )
+        assertTrue(
+            "capsule left end ${hex(left)} is the red page, not a dark block from a sample outside the layer",
+            AndroidColor.red(left) > 180 && AndroidColor.blue(left) < 80 && AndroidColor.green(left) < 80,
+        )
+    }
+
+    @Test
+    fun translatedShellLeavesAStaleSampleUntilTheBarRedraws() {
+        val activity = Robolectric.buildActivity(androidx.appcompat.app.AppCompatActivity::class.java).setup().get()
+        val slot = ProbeSlot()
+        val root = FrameLayout(activity)
+        val page = ComposeView(activity)
+        val bar = ComposeView(activity)
+        root.addView(page, FrameLayout.LayoutParams(400, 300))
+        root.addView(bar, FrameLayout.LayoutParams(160, 64, Gravity.BOTTOM or Gravity.END))
+        activity.setContentView(root)
+        page.setContent { SplitPage(slot) }
+        bar.setContent { Bar(slot) }
+        val dir = File(repoRoot(), "build/bar-previews")
+        dir.mkdirs()
+        listOf(180f, 80f, 0f).forEachIndexed { index, translation ->
+            page.translationX = translation
+            root.invalidate()
+            bar.invalidate()
+            val frame = raster(root, 400, 300)
+            FileOutputStream(File(dir, "probe-slide-frame-$index-host-not-a-phone.png")).use {
+                frame.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+        }
+        val fresh = raster(root, 400, 300)
+        val center = fresh.getPixel(400 - 80, 300 - 32)
+        val left = fresh.getPixel(400 - 158, 300 - 32)
+        println("PROBE slide center=${hex(center)} left=${hex(left)}")
+        assertTrue("redrawn center ${hex(center)}", AndroidColor.red(center) > 180 && AndroidColor.blue(center) < 80)
+        assertTrue(
+            "redrawn left ${hex(left)} stays on the red page. Host draw always re-executes the child, so this is not the phone's skipped display list.",
+            AndroidColor.red(left) > 180 && AndroidColor.blue(left) < 80,
         )
     }
 
@@ -192,6 +255,16 @@ class BackdropShareProbeTest {
                         radius = 1.dp,
                     ),
             )
+        }
+    }
+
+    @Composable
+    private fun SplitPage(slot: ProbeSlot) {
+        val backdrop = rememberLayerBackdrop()
+        SideEffect { slot.backdrop = backdrop }
+        Row(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
+            Box(Modifier.weight(1f).fillMaxHeight().background(Color.Blue))
+            Box(Modifier.weight(1f).fillMaxHeight().background(Color.Red))
         }
     }
 

@@ -20,9 +20,10 @@ import com.holyvideo.app.shell.ShellPlace
  * build a second bar, and it does not follow the shell's translation.
  *
  * Catalog pages pass the shell's [CatalogBackdropSlot] into miuix blur or
- * liquid glass. The play page, when those effects are on, draws a translucent
- * veil so the TextureView shows through. That veil is not a refraction of the
- * video.
+ * liquid glass. The play page, when those effects are on, draws a dark
+ * translucent veil so the TextureView shows through. That veil is not a
+ * refraction of the video. [playDark] stays set while the catalog shell is
+ * still sliding across the player, then the same composition takes the user theme.
  */
 @Composable
 fun SharedTabBar(
@@ -34,11 +35,13 @@ fun SharedTabBar(
     onTab: (MainTab) -> Unit,
     onBarHeight: (Int) -> Unit,
     onKeyboard: (Boolean) -> Unit,
+    playDark: Boolean = false,
     onInstance: (Any) -> Unit = {},
 ) {
     val instance = remember { Any() }
     SideEffect { onInstance(instance) }
-    HolyTheme(appearance) {
+    val shown = if (playDark || place.tab == MainTab.Play) appearance.forPlayBar() else appearance
+    HolyTheme(shown) {
         val density = LocalDensity.current
         val ime = WindowInsets.ime.getBottom(density)
         LaunchedEffect(ime) { onKeyboard(ime > 0) }

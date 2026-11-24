@@ -38,6 +38,11 @@ class AppearanceTest {
             assertFalse(sheet.monet)
             assertEquals(source.blur, sheet.blur)
             assertEquals(ThemeChoice.Dark, source.forPlaybackChrome().choice)
+            val bar = source.forPlayBar()
+            assertEquals(ThemeChoice.Dark, bar.choice)
+            assertFalse(bar.monet)
+            assertEquals(source.blur, bar.blur)
+            assertEquals(source.liquidGlass, bar.liquidGlass)
             assertEquals(source.choice, source.choice)
         }
         val catalog = Appearance(ThemeChoice.Light, monet = true)

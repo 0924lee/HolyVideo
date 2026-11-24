@@ -129,7 +129,7 @@ private fun FloatingTabs(
     val gutterDp = if (!videoUnderlay && chain == "miuix-glass") pillDrawGutterDp() else 0f
     val gutterPx = with(density) { gutterDp.dp.toPx() }
     val pill = if (videoUnderlay) {
-        colors.surfaceContainerHigh.copy(alpha = 0.58f)
+        colors.surfaceContainerHigh.copy(alpha = 0.78f)
     } else if (card.red + card.green + card.blue > 1.5f) {
         colors.surfaceContainerHigh
     } else {
@@ -205,7 +205,7 @@ private fun PlainCapsule(
     val paddingPx = with(density) { FloatingBarSpec.INNER_DP.dp.toPx() }
     var totalWidthPx by remember { mutableFloatStateOf(0f) }
     val tabs = ShellNavigation.tabs
-    val veil = colors.surface.copy(alpha = 0.32f)
+    val veil = colors.surface.copy(alpha = 0.62f)
     Box(
         modifier
             .height(FloatingBarSpec.CAPSULE_DP.dp)
@@ -214,7 +214,7 @@ private fun PlainCapsule(
                     videoUnderlay -> Modifier
                         .clip(shape)
                         .background(veil)
-                        .border(1.dp, Color.White.copy(alpha = 0.62f), shape)
+                        .border(1.dp, Color.White.copy(alpha = 0.28f), shape)
                     chain == "miuix-blur" && backdrop != null -> Modifier.catalogBlur(
                         backdrop = backdrop,
                         shape = shape,
@@ -263,7 +263,6 @@ private fun PlainCapsule(
                     color = colors.onSurface,
                     selected = tab == selected,
                     scale = 1f,
-                    halo = videoUnderlay,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                     onClick = if (motion) null else ({ onSelect(tab) }),
                     onActivate = { onSelect(tab) },
@@ -310,7 +309,7 @@ private fun DockedTabs(
     val colors = MiuixTheme.colorScheme
     val captured = if (!videoUnderlay && chain == "miuix-blur") backdrop else null
     val bar = when {
-        videoUnderlay -> colors.surface.copy(alpha = 0.32f)
+        videoUnderlay -> colors.surface.copy(alpha = 0.62f)
         captured != null -> Color.Transparent
         else -> colors.surface
     }
@@ -339,7 +338,7 @@ private fun DockedTabs(
                 Modifier
                     .fillMaxWidth()
                     .height(1.dp)
-                    .background(if (videoUnderlay) Color.White.copy(alpha = 0.62f) else colors.dividerLine),
+                    .background(if (videoUnderlay) Color.White.copy(alpha = 0.28f) else colors.dividerLine),
             )
         }
         Row(
@@ -366,7 +365,6 @@ private fun DockedTabs(
                     color = if (tab == selected) colors.primary else colors.onSurface,
                     selected = tab == selected,
                     scale = 1f,
-                    halo = videoUnderlay,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                     onClick = if (motion) null else ({ onSelect(tab) }),
                     onActivate = { onSelect(tab) },

@@ -97,6 +97,7 @@ class FeedActivity : AppCompatActivity() {
             shellPlace.value = value
         }
     private val appearanceState = mutableStateOf(Appearance())
+    private var playBarDark by mutableStateOf(true)
     private val appearanceLatch = SettingLatch(Appearance::mergeEdit)
     private val appearanceSink = LatestWrite<Appearance> { value ->
         try {
@@ -875,12 +876,14 @@ class FeedActivity : AppCompatActivity() {
     private fun barContent() {
         val currentPlace by shellPlace
         val appearance by appearanceState
+        val darkBar = playBarDark || currentPlace.tab == MainTab.Play
         SharedTabBar(
             place = currentPlace,
             appearance = appearance,
             landscape = landscape,
             chromeVisible = chromeVisible,
             slot = catalogBackdrop,
+            playDark = darkBar,
             onTab = ::selectTab,
             onBarHeight = { height ->
                 if (height != barHeightPx) {
@@ -911,6 +914,7 @@ class FeedActivity : AppCompatActivity() {
             },
             stillExiting = { place.tab == MainTab.Play },
             widthPx = { shellWidth() },
+            onFrame = ::onShellFrame,
         )
     }
 
@@ -921,6 +925,19 @@ class FeedActivity : AppCompatActivity() {
 
     private fun applyShellPlan(plan: ShellSlidePlan) {
         shellSlide.apply(plan)
+    }
+
+    /**
+     * The catalog shell moves by translation. That does not dirty the bar's display
+     * list, so a glass sample taken while the shell was still aside would stay on
+     * screen. Pull one more draw of the same bar, and keep the play colors until
+     * the shell has actually arrived.
+     */
+    private fun onShellFrame() {
+        val shifted = binding.pageShell.translationX > 2f
+        val dark = place.tab == MainTab.Play || shifted
+        if (playBarDark != dark) playBarDark = dark
+        binding.playBar.invalidate()
     }
 
     private fun syncShellVisibility(slideOverlay: Boolean = false) {

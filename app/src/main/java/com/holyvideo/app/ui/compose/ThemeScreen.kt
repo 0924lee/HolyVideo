@@ -97,7 +97,7 @@ internal fun ThemeSettingsBody(
             GroupCard {
                 ToggleRow(
                     title = "模糊",
-                    summary = effect.blurNote ?: "资源和设置模糊底栏后面的页面。播放页透出视频",
+                    summary = effect.blurNote ?: "资源和设置模糊底栏后面的页面。播放页固定深色半透明，透出视频",
                     checked = appearance.blur,
                     enabled = effect.blurNote == null,
                     icon = HolyIcons.Blur,
@@ -114,7 +114,7 @@ internal fun ThemeSettingsBody(
             GroupCard {
                 ToggleRow(
                     title = "液态玻璃",
-                    summary = effect.glassNote ?: "资源和设置折射底栏后面的页面。播放页透出视频",
+                    summary = effect.glassNote ?: "资源和设置折射底栏后面的页面。播放页固定深色半透明，透出视频",
                     checked = appearance.liquidGlass,
                     enabled = effect.glassNote == null,
                     icon = HolyIcons.Droplet,

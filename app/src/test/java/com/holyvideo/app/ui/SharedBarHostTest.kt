@@ -66,6 +66,30 @@ class SharedBarHostTest {
     }
 
     @Test
+    fun playDarkThenResourcesLightKeepsTheSameBar() {
+        val harness = BarHarness()
+        harness.layout()
+        val token = harness.token
+        val play = harness.raster()
+        val playPixel = play.getPixel(play.width / 2, (play.height * 0.35f).toInt().coerceIn(0, play.height - 1))
+        assertTrue("play capsule ${hex(playPixel)} stays dark", lum(playPixel) < 0.45f)
+        listOf(MainTab.Resources, MainTab.Settings, MainTab.Play, MainTab.Resources).forEach { tab ->
+            harness.place = ShellPlace(tab)
+            harness.layout()
+            assertTrue(harness.token === token)
+        }
+        val resources = harness.raster()
+        val y = (resources.height * 0.35f).toInt().coerceIn(0, resources.height - 1)
+        val mid = resources.getPixel(resources.width / 2, y)
+        val left = resources.getPixel((resources.width * 0.22f).toInt(), y)
+        save(resources, "resources-bar-after-play-light-host-not-a-phone.png")
+        save(play, "play-bar-fixed-dark-host-not-a-phone.png")
+        assertTrue("resources capsule ${hex(mid)} follows the light theme", lum(mid) > 0.7f)
+        assertTrue("resources left end ${hex(left)} has no stuck dark block", lum(left) > 0.65f)
+        assertEquals(1, harness.tokens.size)
+    }
+
+    @Test
     fun landscapeKeyboardAndManualHideClearTheHeightAndCatalogStays() {
         val harness = BarHarness()
         harness.layout()
@@ -224,6 +248,23 @@ class SharedBarHostTest {
         assertTrue(metrics.itemDp > 0f && metrics.capsuleDp > 0f)
     }
 
+    private fun save(bitmap: Bitmap, name: String) {
+        val dir = java.io.File(repoRoot(), "build/bar-previews")
+        dir.mkdirs()
+        java.io.FileOutputStream(java.io.File(dir, name)).use {
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+    }
+
+    private fun lum(pixel: Int): Float {
+        val red = Color.red(pixel) / 255f
+        val green = Color.green(pixel) / 255f
+        val blue = Color.blue(pixel) / 255f
+        return 0.299f * red + 0.587f * green + 0.114f * blue
+    }
+
+    private fun hex(pixel: Int): String = String.format("#%08X", pixel)
+
     private fun repoRoot(): java.io.File {
         var dir: java.io.File? = java.io.File(System.getProperty("user.dir") ?: ".").absoluteFile
         repeat(6) {
@@ -270,6 +311,13 @@ class SharedBarHostTest {
 
         fun layout() {
             settle(root, 1080, 600)
+        }
+
+        fun raster(): Bitmap {
+            layout()
+            val bitmap = Bitmap.createBitmap(view.width.coerceAtLeast(1), view.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+            view.draw(android.graphics.Canvas(bitmap))
+            return bitmap
         }
     }
 
