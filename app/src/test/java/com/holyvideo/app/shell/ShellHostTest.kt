@@ -23,8 +23,8 @@ class ShellHostTest {
         assertFalse(feed.contains("HorizontalPager"))
         val shell = source("AppShell.kt")
         assertTrue(shell.contains("HorizontalPager"))
-        assertTrue(shell.contains("PagerNavigationSpringSpec"))
-        assertTrue(shell.contains("springAnimateToPage"))
+        assertTrue(shell.contains("pacedCatalogSpring()"))
+        assertTrue(shell.contains("animateScrollToPage"))
     }
 
     @Test

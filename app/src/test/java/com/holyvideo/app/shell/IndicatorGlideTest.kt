@@ -30,9 +30,10 @@ class IndicatorGlideTest {
     fun glideToTheNextCellIsContinuousAndDoesNotPassTheTarget() {
         val glide = IndicatorGlide(1f)
         glide.retarget(2f, 0L)
-        val samples = frames(glide, startNs = 0L, count = 20)
+        val samples = frames(glide, startNs = 0L, count = 48)
         assertToward(samples, low = 1f, high = 2f, increasing = true)
-        assertTrue("first step ${samples[1]}", samples[1] > 1f && samples[1] < 1.9f)
+        assertTrue("first step ${samples[1]}", samples[1] > 1f && samples[1] < 1.2f)
+        assertTrue("still short at 128ms ${samples[8]}", samples[8] < 1.85f)
         assertEquals(2f, samples.last(), 1e-3f)
     }
 
@@ -67,26 +68,24 @@ class IndicatorGlideTest {
         assertTrue("toward 1: $past -> $back", back < past && back >= 1f)
         glide.retarget(2f, 192_000_000L)
         assertEquals(back, glide.position, 1e-4f)
-        val end = glide.frame(192_000_000L + IndicatorGlide.DURATION_NS)
-        assertEquals(2f, end, 1e-3f)
+        assertEquals(2f, arrive(glide, 192_000_000L), 1e-3f)
     }
 
     @Test
     fun dragReleaseGlidesFromTheFingerWithoutABounce() {
         val glide = IndicatorGlide(0f)
         glide.retarget(1f, 0L)
-        glide.frame(IndicatorGlide.DURATION_NS)
-        assertEquals(1f, glide.position, 1e-3f)
+        assertEquals(1f, arrive(glide, 0L), 1e-3f)
         glide.place(1.62f)
         assertEquals(1.62f, glide.position, 1e-4f)
         glide.retarget(2f, 0L)
-        val forward = frames(glide, startNs = 0L, count = 20)
+        val forward = frames(glide, startNs = 0L, count = 48)
         assertToward(forward, low = 1.62f, high = 2f, increasing = true)
         assertEquals(2f, forward.last(), 1e-3f)
 
         glide.place(1.62f)
         glide.retarget(1f, 0L)
-        val back = frames(glide, startNs = 0L, count = 20)
+        val back = frames(glide, startNs = 0L, count = 48)
         assertToward(back, low = 1f, high = 1.62f, increasing = false)
         assertEquals(1f, back.last(), 1e-3f)
     }
@@ -114,9 +113,35 @@ class IndicatorGlideTest {
         assertFalse(liquid.contains("else -> indicator"))
         assertFalse(shell.contains("catalogIndicator"))
         assertFalse(shell.contains("currentPageOffsetFraction"))
-        assertTrue(shell.contains("springAnimateToPage"))
+        assertTrue(shell.contains("pacedCatalogSpring()"))
+        assertTrue(shell.contains("animateScrollToPage"))
         assertFalse(bar.contains("dampingRatio = 0.82"))
         assertTrue(bar.contains("driveIndicator"))
+    }
+
+    @Test
+    fun animatorScaleZeroSnapsAndASlowerScaleCoversLessGround() {
+        val snapped = IndicatorGlide(0f)
+        snapped.retarget(1f, 0L)
+        assertEquals(1f, snapped.frame(16_000_000L, durationScale = 0f), 0f)
+
+        val normal = IndicatorGlide(0f)
+        normal.retarget(1f, 0L)
+        val slowed = IndicatorGlide(0f)
+        slowed.retarget(1f, 0L)
+        val full = normal.frame(64_000_000L, durationScale = 1f)
+        val half = slowed.frame(64_000_000L, durationScale = 2f)
+        assertTrue("scale 2 should lag, full=$full half=$half", half > 0f && half < full)
+    }
+
+    private fun arrive(glide: IndicatorGlide, startNs: Long): Float {
+        var now = startNs
+        repeat(60) {
+            now += 16_000_000L
+            glide.frame(now)
+            if (glide.settled) return glide.position
+        }
+        return glide.position
     }
 
     private fun frames(glide: IndicatorGlide, startNs: Long, count: Int): List<Float> =

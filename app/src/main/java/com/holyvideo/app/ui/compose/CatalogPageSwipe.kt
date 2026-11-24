@@ -20,7 +20,6 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -35,7 +34,7 @@ import kotlin.math.sign
  * until [PointerEventPass.Main], after children, so a slider that consumed the event
  * keeps it. The settle rule is otherwise that override's default cross-axis pager:
  * past [CatalogPageFlingVelocityDp] in the paging direction moves to the neighboring
- * page, a slower drag uses the nearest page, and [PagerNavigationSpringSpec] carries
+ * page, a slower drag uses the nearest page, and [pacedCatalogSpring] carries
  * the release velocity. One gesture cannot skip a page, because the target is only
  * the ceiling, floor, or rounding of the current position.
  */
@@ -165,7 +164,7 @@ private suspend fun ScrollScope.settleCatalogPage(
             initialValue = 0f,
             targetValue = distance,
             initialVelocity = signedVelocity,
-            animationSpec = PagerNavigationSpringSpec,
+            animationSpec = pacedCatalogSpring(),
         ) { value, _ ->
             val delta = value - previous
             if (delta != 0f) previous += scrollBy(delta)

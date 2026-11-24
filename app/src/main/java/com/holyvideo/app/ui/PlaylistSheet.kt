@@ -16,7 +16,6 @@ import com.holyvideo.app.telegram.TelegramMediaGrid
 import com.holyvideo.app.telegram.TelegramPlayback
 import java.io.File
 import com.google.android.material.bottomsheet.BottomSheetBehavior
-import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.holyvideo.app.R
 import com.holyvideo.app.data.ClipEntity
 import com.holyvideo.app.databinding.DialogPlaylistBinding
@@ -35,7 +34,7 @@ object PlaylistSheet {
     ): Dialog? {
         if (clips.isEmpty()) return null
         val entries = PlaylistNavigation.entries(clips, currentIndex)
-        val dialog = BottomSheetDialog(activity)
+        val dialog = MotionSheetDialog(activity)
         val binding = DialogPlaylistBinding.inflate(activity.layoutInflater)
         binding.title.text = "当前列表"
         binding.subtitle.text = "共 ${entries.size} 条 · 点一条就从那里播放"
@@ -91,18 +90,46 @@ object PlaylistSheet {
         }
         dialog.setContentView(binding.root)
         dialog.setOnDismissListener { onDismiss() }
+        dialog.window?.setWindowAnimations(0)
         dialog.setOnShowListener {
             val sheet = dialog.findViewById<FrameLayout>(com.google.android.material.R.id.design_bottom_sheet) ?: return@setOnShowListener
-            val height = (activity.resources.displayMetrics.heightPixels * 0.82f).toInt()
+            val height = (activity.resources.displayMetrics.heightPixels * 0.82f).toInt().coerceAtLeast(1)
             sheet.layoutParams.height = height
+            sheet.translationY = height.toFloat()
             val behavior = BottomSheetBehavior.from(sheet)
             behavior.peekHeight = height
             behavior.skipCollapsed = true
+            behavior.isDraggable = false
             behavior.state = BottomSheetBehavior.STATE_EXPANDED
+            dialog.sheetBehavior = behavior
+            val window = dialog.window
+            window?.setWindowAnimations(0)
+            val dimTo = window?.attributes?.dimAmount?.takeIf { it > 0.01f } ?: 0.6f
+            window?.setDimAmount(0f)
+            val outside = dialog.findViewById<View>(com.google.android.material.R.id.touch_outside)
+            outside?.alpha = 0f
+            val motion = PanelMotion(
+                view = sheet,
+                axis = PanelMotion.Axis.Y,
+                hidden = height.toFloat(),
+                shown = 0f,
+                dimTo = dimTo,
+                onDim = { amount ->
+                    window?.setDimAmount(amount)
+                    outside?.alpha = (amount / dimTo).coerceIn(0f, 1f)
+                },
+                durationScale = { animatorDurationScale(activity) },
+            )
+            motion.onOpened = { if (dialog.isShowing) behavior.isDraggable = true }
+            dialog.motion = motion
+            sheet.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+                view.translationY = motion.heldTranslation()
+            }
             val current = entries.indexOfFirst { it.current }.coerceAtLeast(0)
             binding.list.post {
                 (binding.list.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(current, if (grid) 0 else 48)
             }
+            sheet.post { motion.open() }
         }
         dialog.show()
         return dialog

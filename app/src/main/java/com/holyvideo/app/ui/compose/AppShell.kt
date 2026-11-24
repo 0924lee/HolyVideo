@@ -24,7 +24,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -40,9 +39,7 @@ import com.holyvideo.app.shell.ShellPlace
 import com.holyvideo.app.ui.LibraryViewModel
 import com.holyvideo.app.ui.TelegramCollectViewModel
 import com.holyvideo.app.ui.XCollectViewModel
-import android.provider.Settings
-import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
-import top.yukonga.miuix.kmp.utils.springAnimateToPage
+import com.holyvideo.app.shell.MotionPace
 
 @Composable
 fun AppShell(
@@ -161,7 +158,7 @@ private fun CatalogPager(
         val fromCatalog = previous == MainTab.Resources || previous == MainTab.Settings
         if (fromCatalog && motion) {
             ScreenLog.action("tab", "spring")
-            pager.springAnimateToPage(target)
+            pager.animateScrollToPage(target, animationSpec = pacedCatalogSpring())
         } else {
             pager.scrollToPage(target)
         }
@@ -185,7 +182,7 @@ private fun CatalogPager(
         userScrollEnabled = false,
         flingBehavior = PagerDefaults.flingBehavior(
             state = pager,
-            snapAnimationSpec = PagerNavigationSpringSpec,
+            snapAnimationSpec = pacedCatalogSpring(),
         ),
     ) { page ->
         if (page == 0) {
@@ -214,12 +211,12 @@ private fun CatalogPager(
         visible = themeOpen,
         modifier = Modifier.fillMaxSize(),
         enter = if (motion) {
-            slideInHorizontally(animationSpec = tween(durationMillis = 320, easing = ease)) { it }
+            slideInHorizontally(animationSpec = tween(durationMillis = MotionPace.tweenMs(320), easing = ease)) { it }
         } else {
             EnterTransition.None
         },
         exit = if (motion) {
-            slideOutHorizontally(animationSpec = tween(durationMillis = 260, easing = ease)) { it }
+            slideOutHorizontally(animationSpec = tween(durationMillis = MotionPace.tweenMs(260), easing = ease)) { it }
         } else {
             ExitTransition.None
         },
@@ -236,12 +233,12 @@ private fun CatalogPager(
         visible = importOpen,
         modifier = Modifier.fillMaxSize(),
         enter = if (motion) {
-            slideInHorizontally(animationSpec = tween(durationMillis = 320, easing = ease)) { it }
+            slideInHorizontally(animationSpec = tween(durationMillis = MotionPace.tweenMs(320), easing = ease)) { it }
         } else {
             EnterTransition.None
         },
         exit = if (motion) {
-            slideOutHorizontally(animationSpec = tween(durationMillis = 260, easing = ease)) { it }
+            slideOutHorizontally(animationSpec = tween(durationMillis = MotionPace.tweenMs(260), easing = ease)) { it }
         } else {
             ExitTransition.None
         },
@@ -258,11 +255,4 @@ private fun CatalogPager(
     }
 }
 
-@Composable
-private fun rememberAnimatorScale(): Float {
-    val resolver = LocalContext.current.contentResolver
-    return remember {
-        runCatching { Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE) }.getOrDefault(1f)
-    }
-}
 
