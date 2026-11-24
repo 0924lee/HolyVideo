@@ -714,10 +714,13 @@ internal fun HolyPage(
     extraBottom: androidx.compose.ui.unit.Dp = 0.dp,
     footer: @Composable (ColumnScope.() -> Unit)? = null,
     overlayFooter: Boolean = false,
+    decoration: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (footer != null && overlayFooter) {
-        OverlayHolyPage(title, onBack, actionLabel, onAction, reserveInsets, extraBottom, footer, content)
+        OverlayHolyPage(
+            title, onBack, actionLabel, onAction, reserveInsets, extraBottom, footer, decoration, content,
+        )
         return
     }
     val colors = MiuixTheme.colorScheme
@@ -790,11 +793,13 @@ private fun OverlayHolyPage(
     reserveInsets: Boolean,
     extraBottom: androidx.compose.ui.unit.Dp,
     footer: @Composable ColumnScope.() -> Unit,
+    decoration: (@Composable () -> Unit)?,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
     val density = LocalDensity.current
+    var headerPx by remember { mutableIntStateOf(0) }
     var overlayPx by remember { mutableIntStateOf(0) }
     val inset = if (reserveInsets) {
         Modifier.windowInsetsPadding(WindowInsets.safeDrawing).imePadding()
@@ -802,6 +807,7 @@ private fun OverlayHolyPage(
         Modifier
     }
     val clearance = with(density) { overlayPx.toDp() }
+    val header = with(density) { headerPx.toDp() }
     Box(
         Modifier
             .fillMaxSize()
@@ -810,7 +816,12 @@ private fun OverlayHolyPage(
     ) {
         Column(Modifier.fillMaxSize()) {
             Row(
-                Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .onSizeChanged { size ->
+                        if (size.height != headerPx) headerPx = size.height
+                    }
+                    .padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (onBack != null) {
@@ -838,6 +849,17 @@ private fun OverlayHolyPage(
                     .padding(bottom = 20.dp + clearance),
                 content = content,
             )
+        }
+        if (decoration != null) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(top = header, bottom = clearance)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                decoration()
+            }
         }
         Column(
             Modifier

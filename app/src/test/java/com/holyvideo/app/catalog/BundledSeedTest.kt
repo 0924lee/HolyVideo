@@ -6,69 +6,56 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BundledSeedTest {
-    private val naimi = BundledSeed.idFor("naimi.json")
-    private val fx = BundledSeed.idFor("fxhmrw.json")
-    private val sample = BundledSeed.idFor("示例.json")
-    private val shipped = setOf(naimi, fx)
+    private val naimi = row(BundledSeed.idFor("naimi.json"))
+    private val fx = row(BundledSeed.idFor("fxhmrw.json"))
+    private val renamed = row("bundled:renamed", customName = "我的奶咪")
+    private val refreshed = row("bundled:refreshed", refreshedAt = 20L)
+    private val filed = row("bundled:copy", storedPath = "/data/imports/copy.json")
+    private val imported = row("import:mine", sourceKind = "imported", customName = "自己的")
 
     @Test
-    fun removalIsRememberedAndDoesNotRestoreOnLaterLaunches() {
-        val afterRemoval = BundledSeed.plan(
-            shippedIds = shipped,
-            existingBundledIds = setOf(fx),
-            dismissedIds = setOf(naimi),
-            signatureMatches = true,
-        )
-        assertTrue(afterRemoval.idle)
-        assertFalse(afterRemoval.upsertIds.contains(naimi))
-
-        val afterUpgrade = BundledSeed.plan(
-            shippedIds = shipped,
-            existingBundledIds = setOf(fx),
-            dismissedIds = setOf(naimi),
-            signatureMatches = false,
-        )
-        assertEquals(setOf(fx), afterUpgrade.upsertIds)
-        assertFalse(afterUpgrade.upsertIds.contains(naimi))
-        assertTrue(afterUpgrade.purgePlayablesFor.isEmpty())
-    }
-
-    @Test
-    fun droppedExampleIsRemovedAndNotShippedAgain() {
-        val plan = BundledSeed.plan(
-            shippedIds = shipped,
-            existingBundledIds = shipped + sample,
-            dismissedIds = emptySet(),
-            signatureMatches = false,
-        )
-        assertEquals(setOf(sample), plan.removeIds)
-        assertEquals(setOf(sample), plan.purgePlayablesFor)
-        assertEquals(shipped, plan.upsertIds)
-        assertFalse(plan.upsertIds.contains(sample))
-    }
-
-    @Test
-    fun dismissingEveryBuiltInLeavesTheLibraryEmptyOfBundles() {
-        val plan = BundledSeed.plan(
-            shippedIds = shipped,
-            existingBundledIds = emptySet(),
-            dismissedIds = shipped,
-            signatureMatches = true,
-        )
+    fun freshInstallHasNothingToSeed() {
+        val plan = BundledSeed.retire(emptyList())
         assertTrue(plan.idle)
+        assertTrue(plan.removeIds.isEmpty())
+        assertTrue(plan.adoptIds.isEmpty())
     }
 
     @Test
-    fun preferredCatalogSkipsRemovedNaimi() {
-        val fxOnly = listOf(CatalogChoice(fx, "FXHMRW", "fxhmrw.json", true))
-        assertEquals(fx, BundledSeed.preferredId(fxOnly))
-        assertEquals(naimi, BundledSeed.preferredId(
-            fxOnly + CatalogChoice(naimi, "奶咪", "naimi.json", true),
-        ))
+    fun upgradeRemovesUntouchedVendorSeedsOnly() {
+        val plan = BundledSeed.retire(listOf(naimi, fx, renamed, refreshed, filed, imported))
+        assertEquals(setOf(naimi.id, fx.id), plan.removeIds)
+        assertEquals(setOf(renamed.id, refreshed.id, filed.id), plan.adoptIds)
+        assertFalse(plan.removeIds.contains(imported.id))
+        assertFalse(plan.adoptIds.contains(imported.id))
+        assertFalse(plan.removeIds.contains(renamed.id))
+        assertFalse(plan.removeIds.contains(refreshed.id))
+    }
+
+    @Test
+    fun preferredCatalogUsesARemainingUserCatalogNamedNaimi() {
+        val fxOnly = listOf(CatalogChoice(fx.id, "FXHMRW", "fxhmrw.json", false))
+        assertEquals(BundledSeed.ALL, BundledSeed.preferredId(fxOnly))
+        assertEquals(
+            fx.id,
+            BundledSeed.preferredId(listOf(CatalogChoice(fx.id, "FXHMRW", "fxhmrw.json", true))),
+        )
+        assertEquals(
+            naimi.id,
+            BundledSeed.preferredId(fxOnly + CatalogChoice(naimi.id, "奶咪", "naimi.json", false)),
+        )
         assertEquals(BundledSeed.ALL, BundledSeed.preferredId(emptyList()))
         assertEquals(
             BundledSeed.ALL,
             BundledSeed.preferredId(listOf(CatalogChoice("import:1", "自己的", "videos.json", false))),
         )
     }
+
+    private fun row(
+        id: String,
+        sourceKind: String = "bundled",
+        customName: String = "",
+        refreshedAt: Long = 0L,
+        storedPath: String = "",
+    ) = InstalledCatalog(id, sourceKind, customName, refreshedAt, storedPath)
 }

@@ -1,11 +1,18 @@
 package com.holyvideo.app.catalog
 
-data class SeedPlan(
+data class InstalledCatalog(
+    val id: String,
+    val sourceKind: String,
+    val customName: String,
+    val refreshedAt: Long,
+    val storedPath: String,
+)
+
+data class Retirement(
     val removeIds: Set<String>,
-    val upsertIds: Set<String>,
-    val purgePlayablesFor: Set<String>,
+    val adoptIds: Set<String>,
 ) {
-    val idle: Boolean get() = removeIds.isEmpty() && upsertIds.isEmpty()
+    val idle: Boolean get() = removeIds.isEmpty() && adoptIds.isEmpty()
 }
 
 data class CatalogChoice(
@@ -28,20 +35,23 @@ object BundledSeed {
         return "bundled:$group"
     }
 
-    fun plan(
-        shippedIds: Set<String>,
-        existingBundledIds: Set<String>,
-        dismissedIds: Set<String>,
-        signatureMatches: Boolean,
-    ): SeedPlan {
-        val wanted = shippedIds - dismissedIds
-        if (signatureMatches && existingBundledIds == wanted) {
-            return SeedPlan(emptySet(), emptySet(), emptySet())
-        }
-        val remove = existingBundledIds - wanted
-        val upsert = if (signatureMatches) wanted - existingBundledIds else wanted
-        val purge = remove.filter { it !in shippedIds }.toSet()
-        return SeedPlan(remove, upsert, purge)
+    /**
+     * A vendor seed is still the untouched preinstall: bundled, never renamed,
+     * never refreshed, and with no file of its own. Anything the user imported,
+     * collected, renamed, or updated is kept and stops counting as built-in.
+     */
+    fun stillVendorSeed(row: InstalledCatalog): Boolean {
+        return row.sourceKind == "bundled" &&
+            row.customName.isBlank() &&
+            row.refreshedAt <= 0L &&
+            row.storedPath.isBlank()
+    }
+
+    fun retire(rows: List<InstalledCatalog>): Retirement {
+        val bundled = rows.filter { it.sourceKind == "bundled" }
+        val remove = bundled.filter { stillVendorSeed(it) }.map { it.id }.toSet()
+        val adopt = bundled.filter { !stillVendorSeed(it) }.map { it.id }.toSet()
+        return Retirement(remove, adopt)
     }
 
     fun preferredId(catalogs: List<CatalogChoice>): String {

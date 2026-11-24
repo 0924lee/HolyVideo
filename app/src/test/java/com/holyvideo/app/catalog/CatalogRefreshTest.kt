@@ -257,12 +257,6 @@ class CatalogRefreshTest {
     }
 
     @Test
-    fun refreshedBundledContentIsNotReplacedByReseed() {
-        assertFalse(CatalogRefresh.bundledContentStays(0L))
-        assertTrue(CatalogRefresh.bundledContentStays(10L))
-    }
-
-    @Test
     fun batchCountsFailuresAndStopsAfterAuthOrCancel() {
         var progress = CatalogRefresh.note(BatchProgress(), RefreshKind.Updated)
         progress = CatalogRefresh.note(progress, RefreshKind.Failed)
