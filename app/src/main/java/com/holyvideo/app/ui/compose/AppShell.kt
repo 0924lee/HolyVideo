@@ -191,6 +191,7 @@ private fun CatalogPager(
                 onImport = onOpenImport,
                 onExportAll = onExportAll,
                 extraBottom = extraBottom,
+                active = place.tab == MainTab.Resources,
             )
         } else {
             SettingsScreen(

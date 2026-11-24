@@ -756,8 +756,8 @@ class FeedActivity : AppCompatActivity() {
     }
 
     private fun selectTab(tab: MainTab) {
-        if (tab == place.tab && place.page == ShellPage.Root) return
-        showPlace(ShellNavigation.select(tab), resumePlayback = tab == MainTab.Play)
+        val next = ShellNavigation.switchTab(place, tab) ?: return
+        showPlace(next, resumePlayback = next.tab == MainTab.Play)
     }
 
     private fun showPlace(next: ShellPlace, resumePlayback: Boolean) {

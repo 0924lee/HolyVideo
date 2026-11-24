@@ -24,6 +24,17 @@ object ShellNavigation {
 
     fun select(tab: MainTab): ShellPlace = ShellPlace(tab, ShellPage.Root)
 
+    /**
+     * A bar or pager selection on the root.
+     * Import and theme own the route until they close. A selection that
+     * arrives because the bar was removed must not replace them.
+     */
+    fun switchTab(place: ShellPlace, tab: MainTab): ShellPlace? {
+        if (place.page != ShellPage.Root) return null
+        if (place.tab == tab) return null
+        return select(tab)
+    }
+
     fun openTheme(): ShellPlace = ShellPlace(MainTab.Settings, ShellPage.Theme)
 
     fun openImport(): ShellPlace = ShellPlace(MainTab.Resources, ShellPage.Import)

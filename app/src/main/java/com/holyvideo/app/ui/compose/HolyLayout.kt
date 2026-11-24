@@ -1187,10 +1187,11 @@ internal fun RowScope.FooterButton(
     onClick: () -> Unit,
     enabled: Boolean = true,
     primary: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     top.yukonga.miuix.kmp.basic.Button(
         onClick = onClick,
-        modifier = Modifier.weight(1f),
+        modifier = modifier.weight(1f),
         enabled = enabled,
         colors = if (primary) {
             top.yukonga.miuix.kmp.basic.ButtonDefaults.buttonColorsPrimary()

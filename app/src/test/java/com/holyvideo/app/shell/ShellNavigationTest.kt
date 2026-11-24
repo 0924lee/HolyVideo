@@ -123,4 +123,22 @@ class ShellNavigationTest {
         assertEquals(ShellPresence.Parked, snapPlay.presence)
         assertEquals(width.toFloat(), snapPlay.translationX)
     }
+
+    @Test
+    fun aSubpageIgnoresATabSelection() {
+        val import = ShellNavigation.openImport()
+        assertNull(ShellNavigation.switchTab(import, MainTab.Play))
+        assertNull(ShellNavigation.switchTab(import, MainTab.Settings))
+        assertNull(ShellNavigation.switchTab(import, MainTab.Resources))
+        val theme = ShellNavigation.openTheme()
+        assertNull(ShellNavigation.switchTab(theme, MainTab.Play))
+    }
+
+    @Test
+    fun theRootStillSwitchesAndIgnoresTheSameTab() {
+        val resources = ShellPlace(MainTab.Resources)
+        assertEquals(ShellPlace(MainTab.Play), ShellNavigation.switchTab(resources, MainTab.Play))
+        assertEquals(ShellPlace(MainTab.Settings), ShellNavigation.switchTab(resources, MainTab.Settings))
+        assertNull(ShellNavigation.switchTab(resources, MainTab.Resources))
+    }
 }
