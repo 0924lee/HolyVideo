@@ -480,6 +480,100 @@ class SharedBarHostTest {
     }
 
     @Test
+    fun playTransitionKeepsTheSameRoundEndsAsResourcesToSettings() {
+        val modes = listOf(
+            Appearance(choice = ThemeChoice.Light, liquidGlass = true, floatingBar = true),
+            Appearance(choice = ThemeChoice.Dark, liquidGlass = true, floatingBar = true),
+            Appearance(choice = ThemeChoice.Light, blur = true, floatingBar = true),
+            Appearance(choice = ThemeChoice.Dark, blur = true, floatingBar = true),
+            Appearance(choice = ThemeChoice.Light, floatingBar = true),
+            Appearance(choice = ThemeChoice.Dark, floatingBar = true),
+        )
+        modes.forEach { appearance ->
+            val picks = mutableListOf<MainTab>()
+            var place by mutableStateOf(ShellPlace(MainTab.Play))
+            var mix by mutableStateOf(0f)
+            val activity = Robolectric.buildActivity(androidx.appcompat.app.AppCompatActivity::class.java).setup().get()
+            val root = FrameLayout(activity)
+            val bar = ComposeView(activity)
+            activity.setContentView(root)
+            root.addView(bar, FrameLayout.LayoutParams(1080, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+            bar.setContent {
+                SharedTabBar(
+                    place = place,
+                    appearance = appearance,
+                    landscape = false,
+                    chromeVisible = true,
+                    slot = CatalogBackdropSlot(),
+                    onTab = { picks += it },
+                    onBarHeight = {},
+                    onKeyboard = {},
+                    catalogMix = mix,
+                )
+            }
+            settle(root, 1080, 800)
+            val label = "glass=${appearance.liquidGlass} blur=${appearance.blur} theme=${appearance.choice}"
+            val density = bar.resources.displayMetrics.density
+            val metrics = FloatingBarSpec.metrics(3, bar.width / density, 48f)
+            val y = FloatingBarSpec.CAPSULE_DP * density / 2f
+            val playX = (metrics.sideDp + metrics.innerDp + metrics.itemDp * 0.5f) * density
+            val resourcesX = (metrics.sideDp + metrics.innerDp + metrics.itemDp * 1.5f) * density
+            val settingsX = (metrics.sideDp + metrics.innerDp + metrics.itemDp * 2.5f) * density
+            ShadowChoreographer.setPaused(false)
+            val down = SystemClock.uptimeMillis()
+            bar.dispatchTouchEvent(MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, playX, y, 0))
+            listOf(0f, 0.25f, 0.5f, 0.75f, 1f).forEach { step ->
+                mix = step
+                place = if (step <= 0f) ShellPlace(MainTab.Play) else ShellPlace(MainTab.Resources)
+                frames(root, 48)
+                val bitmap = rasterOf(bar)
+                assertCapsuleCornersClear(bitmap, opaqueBox(bitmap), "$label play-resources $step")
+                if (step == 0.5f && appearance.liquidGlass && appearance.choice == ThemeChoice.Light) {
+                    save(bitmap, "bar-1758-play-resources-mid-host-not-a-phone.png")
+                }
+                bitmap.recycle()
+            }
+            bar.dispatchTouchEvent(MotionEvent.obtain(down, down + 400, MotionEvent.ACTION_CANCEL, playX, y, 0))
+            frames(root, 48)
+            place = ShellPlace(MainTab.Play)
+            mix = 0f
+            frames(root, 48)
+            val back = SystemClock.uptimeMillis()
+            bar.dispatchTouchEvent(MotionEvent.obtain(back, back, MotionEvent.ACTION_DOWN, resourcesX, y, 0))
+            listOf(1f, 0.5f, 0f).forEach { step ->
+                mix = step
+                place = if (step >= 1f) ShellPlace(MainTab.Settings) else ShellPlace(MainTab.Play)
+                frames(root, 48)
+                val bitmap = rasterOf(bar)
+                assertCapsuleCornersClear(bitmap, opaqueBox(bitmap), "$label settings-play $step")
+                if (step == 0.5f && appearance.liquidGlass && appearance.choice == ThemeChoice.Dark) {
+                    save(bitmap, "bar-1758-settings-play-mid-host-not-a-phone.png")
+                }
+                bitmap.recycle()
+            }
+            bar.dispatchTouchEvent(MotionEvent.obtain(back, back + 300, MotionEvent.ACTION_UP, playX, y, 0))
+            frames(root, 80)
+            mix = 1f
+            place = ShellPlace(MainTab.Resources)
+            frames(root, 48)
+            val across = SystemClock.uptimeMillis()
+            bar.dispatchTouchEvent(MotionEvent.obtain(across, across, MotionEvent.ACTION_DOWN, resourcesX, y, 0))
+            frames(root, 80)
+            bar.dispatchTouchEvent(MotionEvent.obtain(across, across + 120, MotionEvent.ACTION_MOVE, settingsX, y, 0))
+            frames(root, 48)
+            val between = rasterOf(bar)
+            assertCapsuleCornersClear(between, opaqueBox(between), "$label resources-settings drag")
+            if (appearance.liquidGlass && appearance.choice == ThemeChoice.Light) {
+                save(between, "bar-1758-resources-settings-host-not-a-phone.png")
+            }
+            between.recycle()
+            bar.dispatchTouchEvent(MotionEvent.obtain(across, across + 200, MotionEvent.ACTION_UP, settingsX, y, 0))
+            frames(root, 80)
+            assertTrue("$label selected $picks", picks.isNotEmpty())
+        }
+    }
+
+    @Test
     fun solidAndGlassLookKeepTheEndsWithoutAVideoShader() {
         val solid = tones(Appearance(choice = ThemeChoice.Light, floatingBar = true))
         assertTrue("solid play ${hex(solid[0])}", lum(solid[0]) < 0.45f)

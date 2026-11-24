@@ -6,15 +6,18 @@ import android.view.View.MeasureSpec
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -116,6 +119,107 @@ class PillPressRenderTest {
         )
         val pressedHeight = FloatingBarSpec.PILL_DP * PILL_PRESS_SCALE
         assertTrue(pressedHeight > FloatingBarSpec.CAPSULE_DP)
+    }
+
+    @Test
+    fun fractionalAlphaLayerCutsAScaledCircleAndTheVeilDoesNot() {
+        val cut = drawStack(parentAlpha = true, layerAlpha = 0.55f)
+        val open = drawStack(parentAlpha = true, layerAlpha = 1f)
+        val veil = drawStack(parentAlpha = false, layerAlpha = 0.55f)
+        save(cut, "pill-alpha-layer-cuts-ends.png")
+        save(open, "pill-alpha-layer-at-one.png")
+        save(veil, "pill-veil-color-keeps-arc.png")
+        val cutEnd = endFraction(cut)
+        val openEnd = endFraction(open)
+        val veilEnd = endFraction(veil)
+        assertTrue("alpha 1 end fraction $openEnd", openEnd < 0.2f)
+        assertTrue("fractional alpha layer end fraction $cutEnd", cutEnd > 0.55f)
+        assertTrue("veil color end fraction $veilEnd", veilEnd < 0.2f)
+        listOf(0.25f, 0.5f, 0.75f).forEach { fade ->
+            val frame = drawStack(parentAlpha = false, layerAlpha = fade)
+            val end = endFraction(frame)
+            assertTrue("veil $fade end fraction $end", end < 0.2f)
+            frame.recycle()
+        }
+        cut.recycle()
+        open.recycle()
+        veil.recycle()
+    }
+
+    private fun drawStack(parentAlpha: Boolean, layerAlpha: Float): Bitmap {
+        val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
+        val view = ComposeView(activity)
+        activity.setContentView(view)
+        val ink = Color(0xFF808080)
+        view.setContent {
+            Box(Modifier.size(160.dp), contentAlignment = Alignment.Center) {
+                if (parentAlpha) {
+                    Box(
+                        Modifier
+                            .size(FloatingBarSpec.PILL_DP.dp)
+                            .graphicsLayer { alpha = layerAlpha },
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = PILL_PRESS_SCALE
+                                    scaleY = PILL_PRESS_SCALE
+                                }
+                                .background(ink, CircleShape),
+                        )
+                    }
+                } else {
+                    Box(
+                        Modifier
+                            .size(FloatingBarSpec.PILL_DP.dp)
+                            .graphicsLayer {
+                                scaleX = PILL_PRESS_SCALE
+                                scaleY = PILL_PRESS_SCALE
+                            }
+                            .background(ink.copy(alpha = layerAlpha), CircleShape),
+                    )
+                }
+            }
+        }
+        val px = (160f * 3f).toInt()
+        repeat(3) {
+            shadowOf(Looper.getMainLooper()).idle()
+            view.measure(
+                MeasureSpec.makeMeasureSpec(px, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(px, MeasureSpec.EXACTLY),
+            )
+            view.layout(0, 0, px, px)
+        }
+        return draw(view, px, px)
+    }
+
+    private fun endFraction(bitmap: Bitmap): Float {
+        val width = bitmap.width
+        val height = bitmap.height
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        var minX = width
+        var maxY = 0
+        var minY = height
+        val column = BooleanArray(height)
+        for (y in 0 until height) {
+            val row = y * width
+            for (x in 0 until width) {
+                if (android.graphics.Color.alpha(pixels[row + x]) > 40) {
+                    if (x < minX) minX = x
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
+                }
+            }
+        }
+        if (minX >= width || maxY <= minY) return 1f
+        for (y in minY..maxY) {
+            if (android.graphics.Color.alpha(pixels[y * width + minX]) > 40) column[y] = true
+        }
+        var run = 0
+        for (y in minY..maxY) if (column[y]) run++
+        return run.toFloat() / (maxY - minY + 1).toFloat()
     }
 
     private fun draw(view: ComposeView, width: Int, height: Int): Bitmap {

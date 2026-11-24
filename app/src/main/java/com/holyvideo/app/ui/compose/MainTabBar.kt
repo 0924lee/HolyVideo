@@ -277,6 +277,19 @@ private fun PlainCapsule(
                 },
             ),
     ) {
+        if (paint != null && paint.blur && backdrop != null && paint.catalog > 0f) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .drawBackdrop(
+                        backdrop = backdrop,
+                        shape = shapeOf,
+                        effects = blurEffects,
+                        highlight = blurHighlight,
+                        onDrawSurface = blurSurface,
+                    ),
+            )
+        }
         if (paint != null && plateFade > 0f) {
             Box(
                 Modifier
@@ -284,20 +297,6 @@ private fun PlainCapsule(
                     .playGlassPlate(
                         shape,
                         paint.surface.copy(alpha = paint.surface.alpha * plateFade),
-                    ),
-            )
-        }
-        if (paint != null && paint.blur && backdrop != null && paint.catalog > 0f) {
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .graphicsLayer { alpha = paint.catalog }
-                    .drawBackdrop(
-                        backdrop = backdrop,
-                        shape = shapeOf,
-                        effects = blurEffects,
-                        highlight = blurHighlight,
-                        onDrawSurface = blurSurface,
                     ),
             )
         }

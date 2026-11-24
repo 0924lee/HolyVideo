@@ -402,22 +402,15 @@ internal fun HolyLiquidCapsule(
         unsampled -> 1f
         else -> veilFade
     }
+    // Catalog fade is the veil color's own alpha, painted over the glass in the
+    // same circle. A parent graphicsLayer alpha would record the pressed scale
+    // into the unscaled rectangle and cut the ends into straight corners.
+    // Resources and settings keep catalog at 1, so they never took that path.
     Box(modifier.height(FloatingBarSpec.CAPSULE_DP.dp)) {
-        if (paint != null && plateAlpha > 0f) {
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .playGlassPlate(
-                        pillShape,
-                        paint.surface.copy(alpha = paint.surface.alpha * plateAlpha),
-                    ),
-            )
-        }
         if (sample) {
             Box(
                 Modifier
                     .matchParentSize()
-                    .graphicsLayer { alpha = catalog }
                     .drawBackdrop(
                         backdrop = pageBackdrop,
                         shape = shapeOf,
@@ -425,6 +418,17 @@ internal fun HolyLiquidCapsule(
                         highlight = bodyHighlight,
                         layerBlock = bodyScale,
                         onDrawSurface = glassSurface,
+                    ),
+            )
+        }
+        if (paint != null && plateAlpha > 0f) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .then(if (sample) Modifier.graphicsLayer(bodyScale) else Modifier)
+                    .playGlassPlate(
+                        pillShape,
+                        paint.surface.copy(alpha = paint.surface.alpha * plateAlpha),
                     ),
             )
         }
@@ -535,20 +539,10 @@ internal fun HolyLiquidCapsule(
                     .width(with(density) { tabWidthPx.toDp() })
                     .align(Alignment.CenterStart),
             ) {
-                if (paint != null && (unsampled || veilFade > 0f)) {
-                    val pillAlpha = if (unsampled) 1f else veilFade
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .graphicsLayer(pillScale)
-                            .background(paint.pill.copy(alpha = paint.pill.alpha * pillAlpha), CircleShape),
-                    )
-                }
                 if (sample) {
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .graphicsLayer { alpha = catalog }
                             .drawBackdrop(
                                 backdrop = combined,
                                 shape = shapeOf,
@@ -564,6 +558,15 @@ internal fun HolyLiquidCapsule(
                                     alpha = press,
                                 )
                             },
+                    )
+                }
+                if (paint != null && (unsampled || veilFade > 0f)) {
+                    val pillAlpha = if (unsampled) 1f else veilFade
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer(pillScale)
+                            .background(paint.pill.copy(alpha = paint.pill.alpha * pillAlpha), CircleShape),
                     )
                 }
             }
