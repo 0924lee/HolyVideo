@@ -33,8 +33,8 @@ class ShellHostTest {
         listOf("主题设置", "跟随系统", "浅色", "深色", "Monet 颜色", "模糊", "悬浮底栏", "液态玻璃").forEach {
             assertTrue(it, theme.contains(it))
         }
-        assertTrue(theme.contains("资源和设置模糊底栏后面的页面。播放页固定深色半透明，透出视频"))
-        assertTrue(theme.contains("资源和设置折射底栏后面的页面。播放页固定深色半透明，透出视频"))
+        assertTrue(theme.contains("资源和设置模糊底栏后面的页面。播放页是深色玻璃外观，透出视频，不折射画面"))
+        assertTrue(theme.contains("资源和设置折射底栏后面的页面。播放页是深色玻璃外观，透出视频，不折射画面"))
         assertFalse(theme.contains("三页同一套"))
         assertFalse(theme.contains("播放画面用半透明底"))
         assertFalse(theme.contains("播放画面不做折射"))
@@ -43,7 +43,9 @@ class ShellHostTest {
         assertFalse(source("AppShell.kt").contains("rememberPlayerBackdrop"))
         assertFalse(source("AppShell.kt").contains("forPlaybackChrome"))
         assertFalse(source("AppShell.kt").contains("MainTabBar("))
-        assertTrue(source("SharedTabBar.kt").contains("HolyTheme(shown)"))
+        assertTrue(source("SharedTabBar.kt").contains("catalogMix"))
+        assertTrue(source("SharedTabBar.kt").contains("BarTone"))
+        assertFalse(source("SharedTabBar.kt").contains("HolyTheme(shown)"))
         assertTrue(source("SharedTabBar.kt").contains("forPlayBar()"))
         assertTrue(source("SharedTabBar.kt").contains("showsVideoThrough"))
         assertTrue(source("SharedTabBar.kt").contains("SyncSystemBars"))

@@ -125,9 +125,9 @@ class ShellPreviewTest {
                             }
                         }
                         ToggleRow("启用 Monet 颜色", effect.monetNote ?: "用系统强调色", appearance.monet, icon = HolyIcons.Palette) {}
-                        ToggleRow("模糊", "资源和设置模糊底栏后面的页面。播放页固定深色半透明，透出视频", false, icon = HolyIcons.Blur) {}
+                        ToggleRow("模糊", "资源和设置模糊底栏后面的页面。播放页是深色玻璃外观，透出视频，不折射画面", false, icon = HolyIcons.Blur) {}
                         ToggleRow("悬浮底栏", "底栏收成圆角胶囊", true, icon = HolyIcons.Capsule) {}
-                        ToggleRow("液态玻璃", "资源和设置折射底栏后面的页面。播放页固定深色半透明，透出视频", false, icon = HolyIcons.Droplet) {}
+                        ToggleRow("液态玻璃", "资源和设置折射底栏后面的页面。播放页是深色玻璃外观，透出视频，不折射画面", false, icon = HolyIcons.Droplet) {}
                     }
                 }
             }
@@ -239,9 +239,9 @@ class ShellPreviewTest {
                     SectionLabel("外观")
                     GroupCard {
                         NavRow("主题设置", "自定义更多主题选项", HolyIcons.Palette) {}
-                        ToggleRow("模糊", "资源和设置模糊底栏后面的页面。播放页固定深色半透明，透出视频", false, icon = HolyIcons.Blur) {}
+                        ToggleRow("模糊", "资源和设置模糊底栏后面的页面。播放页是深色玻璃外观，透出视频，不折射画面", false, icon = HolyIcons.Blur) {}
                         ToggleRow("悬浮底栏", "底栏收成圆角胶囊", true, icon = HolyIcons.Capsule) {}
-                        ToggleRow("液态玻璃", "资源和设置折射底栏后面的页面。播放页固定深色半透明，透出视频", false, icon = HolyIcons.Droplet) {}
+                        ToggleRow("液态玻璃", "资源和设置折射底栏后面的页面。播放页是深色玻璃外观，透出视频，不折射画面", false, icon = HolyIcons.Droplet) {}
                     }
                 }
             }

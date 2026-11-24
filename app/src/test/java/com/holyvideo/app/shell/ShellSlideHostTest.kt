@@ -87,6 +87,11 @@ class ShellSlideHostTest {
         turnedAnim.currentPlayTime = 40
         val turned = harness.shell.translationX
         assertTrue("retarget should move back toward zero, was $leaving now $turned", turned < leaving)
+        val travel = 400f
+        val leavingMix = BarTone.mix(leaving, travel)
+        val turnedMix = BarTone.mix(turned, travel)
+        assertTrue("mix continues $leavingMix -> $turnedMix", turnedMix > leavingMix)
+        assertTrue(leavingMix in 0.02f..0.98f && turnedMix in 0.02f..0.98f)
         assertEquals(View.VISIBLE, harness.shell.visibility)
 
         harness.exiting = true

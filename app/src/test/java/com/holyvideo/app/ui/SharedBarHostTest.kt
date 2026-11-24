@@ -248,6 +248,108 @@ class SharedBarHostTest {
         assertTrue(metrics.itemDp > 0f && metrics.capsuleDp > 0f)
     }
 
+    @Test
+    fun catalogMixMovesTheCapsuleFromDarkToLightOnOneInstance() {
+        val activity = Robolectric.buildActivity(androidx.appcompat.app.AppCompatActivity::class.java).setup().get()
+        val root = FrameLayout(activity)
+        val bar = ComposeView(activity)
+        var mix by mutableStateOf(0f)
+        var seen = -1f
+        val tokens = mutableListOf<Any>()
+        activity.setContentView(root)
+        root.addView(bar, FrameLayout.LayoutParams(1080, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        bar.setContent {
+            SharedTabBar(
+                place = ShellPlace(if (mix <= 0f) MainTab.Play else MainTab.Resources),
+                appearance = Appearance(choice = ThemeChoice.Light, blur = true, floatingBar = true),
+                landscape = false,
+                chromeVisible = true,
+                slot = CatalogBackdropSlot(),
+                onTab = {},
+                onBarHeight = {},
+                onKeyboard = {},
+                catalogMix = mix,
+                onInstance = { created ->
+                    seen = mix
+                    if (tokens.lastOrNull() !== created) tokens += created
+                },
+            )
+        }
+        val samples = listOf(0f, 0.25f, 0.5f, 0.75f, 1f).map { step ->
+            mix = step
+            settle(root, 1080, 600)
+            val bitmap = Bitmap.createBitmap(bar.width.coerceAtLeast(1), bar.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+            bar.draw(android.graphics.Canvas(bitmap))
+            val y = (bitmap.height * 0.35f).toInt().coerceIn(0, bitmap.height - 1)
+            val pixel = bitmap.getPixel(bitmap.width / 2, y)
+            if (step == 0f || step == 0.5f || step == 1f) {
+                save(bitmap, "bar-mix-${step.toString().replace('.', '-')}-host-not-a-phone.png")
+            }
+            pixel
+        }
+        val light = samples.map { lum(it) }
+        println("MIX seen=$seen lum=${light.joinToString()} pixels=${samples.joinToString { hex(it) }}")
+        assertTrue("play ${hex(samples[0])} stays dark", light[0] < 0.45f)
+        assertTrue("catalog ${hex(samples[4])} follows the light theme", light[4] > 0.7f)
+        light.zipWithNext().forEach { (left, right) ->
+            assertTrue("luminance went backwards $left -> $right", right + 0.02f >= left)
+        }
+        assertTrue(light[2] > light[0] + 0.08f && light[4] > light[2] + 0.08f)
+        assertEquals(1f, seen, 0.001f)
+        mix = 0.5f
+        settle(root, 1080, 600)
+        mix = 0f
+        settle(root, 1080, 600)
+        val back = bar.let {
+            val bitmap = Bitmap.createBitmap(it.width.coerceAtLeast(1), it.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+            it.draw(android.graphics.Canvas(bitmap))
+            lum(bitmap.getPixel(bitmap.width / 2, (bitmap.height * 0.35f).toInt().coerceIn(0, bitmap.height - 1)))
+        }
+        assertTrue("reverse landed at $back", back < 0.45f)
+        assertEquals(1, tokens.size)
+    }
+
+    @Test
+    fun solidAndGlassLookKeepTheEndsWithoutAVideoShader() {
+        val solid = tones(Appearance(choice = ThemeChoice.Light, floatingBar = true))
+        assertTrue("solid play ${hex(solid[0])}", lum(solid[0]) < 0.45f)
+        assertTrue("solid catalog ${hex(solid[1])}", lum(solid[1]) > 0.7f)
+        val glass = tones(Appearance(choice = ThemeChoice.Light, liquidGlass = true, floatingBar = true))
+        assertTrue("glass look play ${hex(glass[0])}", lum(glass[0]) < 0.45f)
+        assertTrue("glass look catalog ${hex(glass[1])}", lum(glass[1]) > 0.7f)
+        assertTrue(kotlin.math.abs(lum(glass[0]) - lum(solid[0])) < 0.2f)
+    }
+
+    private fun tones(appearance: Appearance): List<Int> {
+        val activity = Robolectric.buildActivity(androidx.appcompat.app.AppCompatActivity::class.java).setup().get()
+        val root = FrameLayout(activity)
+        val bar = ComposeView(activity)
+        var mix by mutableStateOf(0f)
+        activity.setContentView(root)
+        root.addView(bar, FrameLayout.LayoutParams(1080, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        bar.setContent {
+            SharedTabBar(
+                place = ShellPlace(if (mix <= 0f) MainTab.Play else MainTab.Settings),
+                appearance = appearance,
+                landscape = false,
+                chromeVisible = true,
+                slot = CatalogBackdropSlot(),
+                onTab = {},
+                onBarHeight = {},
+                onKeyboard = {},
+                catalogMix = mix,
+            )
+        }
+        return listOf(0f, 1f).map { step ->
+            mix = step
+            settle(root, 1080, 600)
+            val bitmap = Bitmap.createBitmap(bar.width.coerceAtLeast(1), bar.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+            bar.draw(android.graphics.Canvas(bitmap))
+            val y = (bitmap.height * 0.35f).toInt().coerceIn(0, bitmap.height - 1)
+            bitmap.getPixel(bitmap.width / 2, y)
+        }
+    }
+
     private fun save(bitmap: Bitmap, name: String) {
         val dir = java.io.File(repoRoot(), "build/bar-previews")
         dir.mkdirs()

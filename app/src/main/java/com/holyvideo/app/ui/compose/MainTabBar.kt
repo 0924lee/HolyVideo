@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.holyvideo.app.shell.AppearancePolicy
 import com.holyvideo.app.shell.BarSurface
+import com.holyvideo.app.shell.BarTone
 import com.holyvideo.app.shell.FloatingBarSpec
 import com.holyvideo.app.shell.MainTab
 import com.holyvideo.app.shell.ShellMotion
@@ -54,9 +55,14 @@ import com.holyvideo.app.ui.compose.liquid.BlurOnlyRadius
 import com.holyvideo.app.ui.compose.liquid.DockBlurShape
 import com.holyvideo.app.ui.compose.liquid.HolyLiquidCapsule
 import com.holyvideo.app.ui.compose.liquid.pillDrawGutterDp
+import com.holyvideo.app.ui.compose.liquid.playGlassPlate
 import com.holyvideo.app.ui.compose.liquid.TabFace
 import com.holyvideo.app.ui.compose.liquid.catalogBlur
 import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.BackdropEffectScope
+import top.yukonga.miuix.kmp.blur.blur
+import top.yukonga.miuix.kmp.blur.drawBackdrop
+import top.yukonga.miuix.kmp.blur.highlight.Highlight
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -69,12 +75,18 @@ fun MainTabBar(
     onHeight: (Int) -> Unit,
     modifier: Modifier = Modifier,
     videoUnderlay: Boolean = false,
+    chrome: BarChrome? = null,
+    paint: BarPaint? = null,
 ) {
     val motion = ShellMotion.animates(animatorScale())
-    val chain = if (videoUnderlay) {
-        "play-clear"
-    } else {
-        AppearancePolicy.barChain(surface, Build.VERSION.SDK_INT, backdrop != null)
+    val tone = paint
+    val chain = when {
+        tone != null -> {
+            val material = BarTone.material(tone.glass, tone.blur, tone.catalog)
+            if (tone.veil && tone.catalog <= 0f) "$material play-clear" else material
+        }
+        videoUnderlay -> "play-clear"
+        else -> AppearancePolicy.barChain(surface, Build.VERSION.SDK_INT, backdrop != null)
     }
     LaunchedEffect(chain, floating) {
         ScreenLog.action("bar-chain", "chain=$chain float=$floating sdk=${Build.VERSION.SDK_INT}")
@@ -87,6 +99,8 @@ fun MainTabBar(
             backdrop = backdrop,
             motion = motion,
             videoUnderlay = videoUnderlay,
+            chrome = chrome,
+            paint = paint,
             onSelect = onSelect,
             onHeight = onHeight,
             modifier = modifier,
@@ -98,6 +112,8 @@ fun MainTabBar(
             backdrop = backdrop,
             motion = motion,
             videoUnderlay = videoUnderlay,
+            chrome = chrome,
+            paint = paint,
             onSelect = onSelect,
             onHeight = onHeight,
             modifier = modifier,
@@ -113,6 +129,8 @@ private fun FloatingTabs(
     backdrop: Backdrop?,
     motion: Boolean,
     videoUnderlay: Boolean,
+    chrome: BarChrome?,
+    paint: BarPaint?,
     onSelect: (MainTab) -> Unit,
     onHeight: (Int) -> Unit,
     modifier: Modifier,
@@ -126,7 +144,8 @@ private fun FloatingTabs(
     val density = LocalDensity.current
     val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val gap = FloatingBarSpec.bottomGapDp(if (nav > 0.dp) 1 else 0).dp
-    val gutterDp = if (!videoUnderlay && chain == "miuix-glass") pillDrawGutterDp() else 0f
+    val glassOn = paint?.glass == true || (paint == null && !videoUnderlay && chain == "miuix-glass")
+    val gutterDp = if (glassOn && backdrop != null && (paint == null || paint.catalog > 0f)) pillDrawGutterDp() else 0f
     val gutterPx = with(density) { gutterDp.dp.toPx() }
     val pill = if (videoUnderlay) {
         colors.surfaceContainerHigh.copy(alpha = 0.78f)
@@ -152,13 +171,15 @@ private fun FloatingTabs(
                 .align(Alignment.Center)
                 .width(metrics.capsuleDp.dp)
             val captured = backdrop
-            if (!videoUnderlay && chain == "miuix-glass" && captured != null) {
+            if (glassOn && captured != null && (paint == null || paint.catalog > 0f)) {
                 HolyLiquidCapsule(
                     selected = selected,
                     backdrop = captured,
                     motion = motion,
                     onSelect = onSelect,
                     modifier = capsule,
+                    chrome = chrome,
+                    paint = paint,
                 )
             } else {
                 PlainCapsule(
@@ -173,6 +194,8 @@ private fun FloatingTabs(
                     shape = shape,
                     motion = motion,
                     videoUnderlay = videoUnderlay,
+                    chrome = chrome,
+                    paint = paint,
                     onSelect = onSelect,
                     modifier = capsule,
                 )
@@ -194,6 +217,8 @@ private fun PlainCapsule(
     shape: androidx.compose.ui.graphics.Shape,
     motion: Boolean,
     videoUnderlay: Boolean,
+    chrome: BarChrome?,
+    paint: BarPaint?,
     onSelect: (MainTab) -> Unit,
     modifier: Modifier,
 ) {
@@ -206,15 +231,28 @@ private fun PlainCapsule(
     var totalWidthPx by remember { mutableFloatStateOf(0f) }
     val tabs = ShellNavigation.tabs
     val veil = colors.surface.copy(alpha = 0.62f)
+    val blurPx = with(density) { BlurOnlyRadius.toPx() }
+    val blurEffects: BackdropEffectScope.() -> Unit = remember(blurPx) { { blur(blurPx, blurPx) } }
+    val blurSurface: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = remember(chrome) {
+        { drawRect(chrome?.glassTint ?: Color.Transparent) }
+    }
+    val blurHighlight: BackdropEffectScope.() -> Highlight? = remember { { BlurFillHighlight } }
+    val shapeOf = remember(shape) { { shape } }
+    val drawnPill = paint?.pill ?: pill
+    val glyph = paint?.onSurface ?: colors.onSurface
+    val plateFade = when {
+        paint == null -> 0f
+        (paint.blur || paint.glass) && backdrop != null -> (1f - paint.catalog).coerceIn(0f, 1f)
+        else -> 1f
+    }
     Box(
         modifier
             .height(FloatingBarSpec.CAPSULE_DP.dp)
             .then(
                 when {
+                    paint != null -> Modifier
                     videoUnderlay -> Modifier
-                        .clip(shape)
-                        .background(veil)
-                        .border(1.dp, Color.White.copy(alpha = 0.28f), shape)
+                        .playGlassPlate(shape, veil, Color.White.copy(alpha = 0.42f))
                     chain == "miuix-blur" && backdrop != null -> Modifier.catalogBlur(
                         backdrop = backdrop,
                         shape = shape,
@@ -229,6 +267,31 @@ private fun PlainCapsule(
                 },
             ),
     ) {
+        if (paint != null && plateFade > 0f) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .playGlassPlate(
+                        shape,
+                        paint.surface.copy(alpha = paint.surface.alpha * plateFade),
+                        paint.hairline.copy(alpha = paint.hairline.alpha * plateFade),
+                    ),
+            )
+        }
+        if (paint != null && paint.blur && backdrop != null && paint.catalog > 0f) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .graphicsLayer { alpha = paint.catalog }
+                    .drawBackdrop(
+                        backdrop = backdrop,
+                        shape = shapeOf,
+                        effects = blurEffects,
+                        highlight = blurHighlight,
+                        onDrawSurface = blurSurface,
+                    ),
+            )
+        }
         Box(
             Modifier
                 .align(Alignment.CenterStart)
@@ -237,7 +300,14 @@ private fun PlainCapsule(
                 }
                 .width(item)
                 .height(FloatingBarSpec.PILL_DP.dp)
-                .background(pill, CircleShape),
+                .background(drawnPill, CircleShape)
+                .then(
+                    if (paint?.veil == true) {
+                        Modifier.border(1.dp, Color.White.copy(alpha = 0.22f * plateFade), CircleShape)
+                    } else {
+                        Modifier
+                    },
+                ),
         )
         Row(
             Modifier
@@ -260,7 +330,7 @@ private fun PlainCapsule(
             tabs.forEach { tab ->
                 TabFace(
                     tab = tab,
-                    color = colors.onSurface,
+                    color = glyph,
                     selected = tab == selected,
                     scale = 1f,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -298,6 +368,8 @@ private fun DockedTabs(
     backdrop: Backdrop?,
     motion: Boolean,
     videoUnderlay: Boolean,
+    chrome: BarChrome?,
+    paint: BarPaint?,
     onSelect: (MainTab) -> Unit,
     onHeight: (Int) -> Unit,
     modifier: Modifier,
@@ -307,12 +379,17 @@ private fun DockedTabs(
     val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     var totalWidthPx by remember { mutableFloatStateOf(0f) }
     val colors = MiuixTheme.colorScheme
-    val captured = if (!videoUnderlay && chain == "miuix-blur") backdrop else null
-    val bar = when {
+    val captured = when {
+        paint != null -> if (paint.blur && paint.catalog >= 1f) backdrop else null
+        !videoUnderlay && chain == "miuix-blur" -> backdrop
+        else -> null
+    }
+    val bar = paint?.surface ?: when {
         videoUnderlay -> colors.surface.copy(alpha = 0.62f)
         captured != null -> Color.Transparent
         else -> colors.surface
     }
+    val hairline = paint?.divider ?: if (videoUnderlay) Color.White.copy(alpha = 0.28f) else colors.dividerLine
     val tabs = ShellNavigation.tabs
     Column(
         modifier
@@ -338,7 +415,7 @@ private fun DockedTabs(
                 Modifier
                     .fillMaxWidth()
                     .height(1.dp)
-                    .background(if (videoUnderlay) Color.White.copy(alpha = 0.28f) else colors.dividerLine),
+                    .background(hairline),
             )
         }
         Row(
@@ -362,7 +439,13 @@ private fun DockedTabs(
             tabs.forEach { tab ->
                 TabFace(
                     tab = tab,
-                    color = if (tab == selected) colors.primary else colors.onSurface,
+                    color = if (paint != null) {
+                        if (tab == selected) paint.primary else paint.onSurface
+                    } else if (tab == selected) {
+                        colors.primary
+                    } else {
+                        colors.onSurface
+                    },
                     selected = tab == selected,
                     scale = 1f,
                     modifier = Modifier.weight(1f).fillMaxHeight(),

@@ -7,12 +7,15 @@ package com.holyvideo.app.ui.compose.liquid
 // That example is adapted from Kyant0/AndroidLiquidGlass — https://github.com/Kyant0/AndroidLiquidGlass (Apache 2.0).
 // HolyVideo layout only. Not taken from a GPL-3.0 manager tree.
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,8 +38,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -60,6 +69,8 @@ import com.holyvideo.app.shell.BarHit
 import com.holyvideo.app.shell.FloatingBarSpec
 import com.holyvideo.app.shell.MainTab
 import com.holyvideo.app.shell.ShellNavigation
+import com.holyvideo.app.ui.compose.BarChrome
+import com.holyvideo.app.ui.compose.BarPaint
 import com.holyvideo.app.ui.compose.ScreenLog
 import com.holyvideo.app.ui.compose.driveIndicator
 import com.holyvideo.app.ui.compose.rememberIndicatorClock
@@ -233,11 +244,13 @@ internal val BlurOnlyRadius = 16.dp
 @Composable
 internal fun HolyLiquidCapsule(
     selected: MainTab,
-    backdrop: Backdrop,
+    backdrop: Backdrop?,
     motion: Boolean,
     onSelect: (MainTab) -> Unit,
     onPill: (Float) -> Unit = {},
     modifier: Modifier = Modifier,
+    chrome: BarChrome? = null,
+    paint: BarPaint? = null,
 ) {
     val colors = MiuixTheme.colorScheme
     val isDark = colors.background.luminance() < 0.5f
@@ -364,11 +377,65 @@ internal fun HolyLiquidCapsule(
     spot.highlight = interactiveHighlight
     val baseHighlight = rememberGravityRotatedHighlight(indicatorSpecular, extraDegrees = -45f)
     val pillHighlight = rememberGravityRotatedHighlight(indicatorSpecular, extraDegrees = 90f)
-    val combined = rememberCombinedBackdrop(backdrop, tabsBackdrop)
+    val pageBackdrop = backdrop
+    val combined = if (pageBackdrop == null) tabsBackdrop else rememberCombinedBackdrop(pageBackdrop, tabsBackdrop)
+    val glassEffects: BackdropEffectScope.() -> Unit = remember { { liquidGlass() } }
+    val glassSurface: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = remember(chrome) {
+        { drawRect(chrome?.glassTint ?: tint) }
+    }
+    val bodyHighlight: BackdropEffectScope.() -> Highlight? = remember(baseHighlight) {
+        { baseHighlight.value.copy(alpha = 0.75f) }
+    }
+    val bodyScale: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit = remember(motion, dampedDrag) {
+        {
+            if (motion) {
+                val width = size.width.coerceAtLeast(1f)
+                val scale = lerp(1f, 1f + 16.dp.toPx() / width, dampedDrag.pressProgress)
+                scaleX = scale
+                scaleY = 1f
+            }
+        }
+    }
+    val shapeOf = remember(pillShape) { { pillShape } }
     LaunchedEffect(Unit) { ScreenLog.action("bar-chain", "miuix-glass") }
     val press = if (motion) dampedDrag.pressProgress else 0f
     val iconScale = lerp(1f, 1.2f, press)
+    val iconColor = paint?.onSurface ?: onSurface
+    val accentColor = paint?.primary ?: accent
+    val catalog = paint?.catalog ?: chrome?.catalog ?: 1f
+    val sample = pageBackdrop != null && (paint == null || catalog > 0f)
+    val veilFade = when {
+        paint == null -> 0f
+        pageBackdrop == null -> 1f
+        else -> (1f - catalog).coerceIn(0f, 1f)
+    }
     Box(modifier.height(FloatingBarSpec.CAPSULE_DP.dp)) {
+        if (paint != null && veilFade > 0f) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .playGlassPlate(
+                        pillShape,
+                        paint.surface.copy(alpha = paint.surface.alpha * veilFade),
+                        paint.hairline.copy(alpha = paint.hairline.alpha * veilFade),
+                    ),
+            )
+        }
+        if (sample) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .graphicsLayer { alpha = catalog }
+                    .drawBackdrop(
+                        backdrop = pageBackdrop,
+                        shape = shapeOf,
+                        effects = glassEffects,
+                        highlight = bodyHighlight,
+                        layerBlock = bodyScale,
+                        onDrawSurface = glassSurface,
+                    ),
+            )
+        }
         Row(
             modifier = Modifier
                 .selectableGroup()
@@ -376,21 +443,6 @@ internal fun HolyLiquidCapsule(
                     totalWidthPx = size.width.toFloat()
                     tabWidthPx = ((totalWidthPx - paddingPx * 2f) / tabs.size).coerceAtLeast(0f)
                 }
-                .drawBackdrop(
-                    backdrop = backdrop,
-                    shape = { pillShape },
-                    effects = { liquidGlass() },
-                    highlight = { baseHighlight.value.copy(alpha = 0.75f) },
-                    layerBlock = {
-                        if (motion) {
-                            val width = size.width.coerceAtLeast(1f)
-                            val scale = lerp(1f, 1f + 16.dp.toPx() / width, dampedDrag.pressProgress)
-                            scaleX = scale
-                            scaleY = 1f
-                        }
-                    },
-                    onDrawSurface = { drawRect(tint) },
-                )
                 .then(
                     if (motion) {
                         interactiveHighlight.modifier.then(dampedDrag.modifier)
@@ -405,7 +457,7 @@ internal fun HolyLiquidCapsule(
             tabs.forEach { tab ->
                 TabFace(
                     tab = tab,
-                    color = onSurface,
+                    color = iconColor,
                     selected = tab == selected,
                     scale = iconScale,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -418,16 +470,17 @@ internal fun HolyLiquidCapsule(
                 )
             }
         }
+        if (sample) {
         Row(
             modifier = Modifier
                 .clearAndSetSemantics {}
                 .alpha(0f)
                 .layerBackdrop(tabsBackdrop)
                 .drawBackdrop(
-                    backdrop = backdrop,
-                    shape = { pillShape },
-                    effects = { liquidGlass() },
-                    onDrawSurface = { drawRect(tint) },
+                    backdrop = pageBackdrop,
+                    shape = shapeOf,
+                    effects = glassEffects,
+                    onDrawSurface = glassSurface,
                 )
                 .then(if (motion) interactiveHighlight.modifier else Modifier)
                 .height(FloatingBarSpec.PILL_DP.dp)
@@ -438,7 +491,7 @@ internal fun HolyLiquidCapsule(
             tabs.forEach { tab ->
                 TabFace(
                     tab = tab,
-                    color = accent,
+                    color = accentColor,
                     selected = false,
                     scale = 1f,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -447,7 +500,44 @@ internal fun HolyLiquidCapsule(
                 )
             }
         }
+        }
         if (tabWidthPx > 0f) {
+            val pressStep = (press * 20f).toInt()
+            val darkBar = paint?.dark ?: isDark
+            val pillEffects: BackdropEffectScope.() -> Unit = remember(dampedDrag, pressStep) {
+                {
+                    val pressNow = dampedDrag.pressProgress
+                    lens(
+                        refractionHeight = 10.dp.toPx() * pressNow,
+                        refractionAmount = 14.dp.toPx() * pressNow,
+                        depthEffect = true,
+                        chromaticAberration = 0.5f,
+                    )
+                }
+            }
+            val pillHighlightOf: BackdropEffectScope.() -> Highlight? = remember(pillHighlight, pressStep) {
+                { pillHighlight.value.copy(alpha = press) }
+            }
+            val pillSurface: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = remember(chrome, darkBar, pressStep) {
+                {
+                    drawRect(
+                        color = if (!darkBar) Color.Black.copy(alpha = 0.1f) else Color.White.copy(alpha = 0.1f),
+                        alpha = 1f - press,
+                    )
+                    drawRect(Color.Black.copy(alpha = 0.03f * press))
+                }
+            }
+            val pillScale: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit = remember(motion, dampedDrag, pressStep) {
+                {
+                    if (motion) {
+                        val velocity = dampedDrag.velocity / 10f
+                        val rawX = dampedDrag.scaleX / (1f - (velocity * 0.75f).coerceIn(-0.2f, 0.2f))
+                        val rawY = dampedDrag.scaleY * (1f - (velocity * 0.25f).coerceIn(-0.2f, 0.2f))
+                        scaleX = pillDrawScale(rawX)
+                        scaleY = pillDrawScale(rawY)
+                    }
+                }
+            }
             Box(
                 modifier = Modifier
                     .padding(horizontal = FloatingBarSpec.INNER_DP.dp)
@@ -455,46 +545,45 @@ internal fun HolyLiquidCapsule(
                         val offset = shown * tabWidthPx
                         translationX = if (isLtr) offset else -offset
                     }
-                    .drawBackdrop(
-                        backdrop = combined,
-                        shape = { pillShape },
-                        effects = {
-                            lens(
-                                refractionHeight = 10.dp.toPx() * press,
-                                refractionAmount = 14.dp.toPx() * press,
-                                depthEffect = true,
-                                chromaticAberration = 0.5f,
-                            )
-                        },
-                        highlight = { pillHighlight.value.copy(alpha = press) },
-                        layerBlock = {
-                            if (motion) {
-                                val velocity = dampedDrag.velocity / 10f
-                                val rawX = dampedDrag.scaleX / (1f - (velocity * 0.75f).coerceIn(-0.2f, 0.2f))
-                                val rawY = dampedDrag.scaleY * (1f - (velocity * 0.25f).coerceIn(-0.2f, 0.2f))
-                                scaleX = pillDrawScale(rawX)
-                                scaleY = pillDrawScale(rawY)
-                            }
-                        },
-                        onDrawSurface = {
-                            drawRect(
-                                color = if (!isDark) Color.Black.copy(alpha = 0.1f) else Color.White.copy(alpha = 0.1f),
-                                alpha = 1f - press,
-                            )
-                            drawRect(Color.Black.copy(alpha = 0.03f * press))
-                        },
-                    )
-                    .innerShadow(shape = pillShape) {
-                        InnerShadow(
-                            radius = 8.dp * press,
-                            color = Color.Black.copy(alpha = 0.15f),
-                            alpha = press,
-                        )
-                    }
                     .height(FloatingBarSpec.PILL_DP.dp)
                     .width(with(density) { tabWidthPx.toDp() })
                     .align(Alignment.CenterStart),
-            )
+            ) {
+                if (paint != null && veilFade > 0f) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(paint.pill.copy(alpha = paint.pill.alpha * veilFade), CircleShape)
+                            .border(
+                                1.dp,
+                                Color.White.copy(alpha = 0.22f * veilFade),
+                                CircleShape,
+                            ),
+                    )
+                }
+                if (sample) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = catalog }
+                            .drawBackdrop(
+                                backdrop = combined,
+                                shape = shapeOf,
+                                effects = pillEffects,
+                                highlight = pillHighlightOf,
+                                layerBlock = pillScale,
+                                onDrawSurface = pillSurface,
+                            )
+                            .innerShadow(shape = pillShape) {
+                                InnerShadow(
+                                    radius = 8.dp * press,
+                                    color = Color.Black.copy(alpha = 0.15f),
+                                    alpha = press,
+                                )
+                            },
+                    )
+                }
+            }
         }
     }
 }
@@ -550,5 +639,32 @@ internal fun TabFace(
         )
     }
 }
+
+/**
+ * A dark translucent plate with a thin rim and a short top sheen.
+ * This is a glass look. It does not sample or refract the video.
+ */
+internal fun Modifier.playGlassPlate(shape: Shape, fill: Color, rim: Color): Modifier = this
+    .clip(shape)
+    .background(fill)
+    .drawBehind {
+        if (rim.alpha <= 0.01f) return@drawBehind
+        val stroke = 1.5.dp.toPx()
+        val radius = size.minDimension / 2f
+        drawRoundRect(
+            color = rim,
+            topLeft = Offset(stroke / 2f, stroke / 2f),
+            size = Size(size.width - stroke, size.height - stroke),
+            cornerRadius = CornerRadius(radius, radius),
+            style = Stroke(width = stroke),
+        )
+        val sheen = (0.12f * (rim.alpha / 0.42f)).coerceIn(0f, 0.18f)
+        drawRect(
+            brush = Brush.verticalGradient(
+                0f to Color.White.copy(alpha = sheen),
+                0.42f to Color.Transparent,
+            ),
+        )
+    }
 
 internal val DockBlurShape = RectangleShape

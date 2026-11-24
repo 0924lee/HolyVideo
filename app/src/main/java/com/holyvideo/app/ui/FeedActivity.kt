@@ -24,6 +24,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -46,6 +47,7 @@ import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.data.LatestWrite
 import com.holyvideo.app.data.SettingLatch
 import com.holyvideo.app.shell.Appearance
+import com.holyvideo.app.shell.BarTone
 import com.holyvideo.app.shell.MainTab
 import com.holyvideo.app.shell.ShellMotion
 import com.holyvideo.app.shell.ShellNavigation
@@ -97,7 +99,8 @@ class FeedActivity : AppCompatActivity() {
             shellPlace.value = value
         }
     private val appearanceState = mutableStateOf(Appearance())
-    private var playBarDark by mutableStateOf(true)
+    private var catalogMix by mutableFloatStateOf(0f)
+    private var mixReady = false
     private val appearanceLatch = SettingLatch(Appearance::mergeEdit)
     private val appearanceSink = LatestWrite<Appearance> { value ->
         try {
@@ -876,14 +879,14 @@ class FeedActivity : AppCompatActivity() {
     private fun barContent() {
         val currentPlace by shellPlace
         val appearance by appearanceState
-        val darkBar = playBarDark || currentPlace.tab == MainTab.Play
+        val mix = if (!mixReady && currentPlace.tab != MainTab.Play) 1f else catalogMix
         SharedTabBar(
             place = currentPlace,
             appearance = appearance,
             landscape = landscape,
             chromeVisible = chromeVisible,
             slot = catalogBackdrop,
-            playDark = darkBar,
+            catalogMix = mix,
             onTab = ::selectTab,
             onBarHeight = { height ->
                 if (height != barHeightPx) {
@@ -930,14 +933,19 @@ class FeedActivity : AppCompatActivity() {
     /**
      * The catalog shell moves by translation. That does not dirty the bar's display
      * list, so a glass sample taken while the shell was still aside would stay on
-     * screen. Pull one more draw of the same bar, and keep the play colors until
-     * the shell has actually arrived.
+     * screen. Pull one more draw while the shell is moving. The bar color is the
+     * same translation, so a reverse or a cancelled slide continues from the color
+     * already on screen. A resting frame does not invalidate again.
      */
     private fun onShellFrame() {
-        val shifted = binding.pageShell.translationX > 2f
-        val dark = place.tab == MainTab.Play || shifted
-        if (playBarDark != dark) playBarDark = dark
-        binding.playBar.invalidate()
+        val shell = binding.pageShell
+        val next = BarTone.mix(shell.translationX, shellWidth().toFloat())
+        val changed = !mixReady || next != catalogMix
+        mixReady = true
+        if (next != catalogMix) catalogMix = next
+        if (BarTone.shouldRedraw(shellSlide.sliding, changed)) {
+            binding.playBar.invalidate()
+        }
     }
 
     private fun syncShellVisibility(slideOverlay: Boolean = false) {
