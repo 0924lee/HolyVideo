@@ -7,11 +7,14 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.activity.compose.setContent
 import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
-import com.holyvideo.app.catalog.PlayerSettings
+import com.holyvideo.app.shell.Appearance
+import com.holyvideo.app.shell.ThemeChoice
+import com.holyvideo.app.ui.compose.AboutScreen
 import com.holyvideo.app.ui.compose.DeveloperSectionContent
 import com.holyvideo.app.ui.compose.Developers
 import com.holyvideo.app.ui.compose.HolyTheme
@@ -36,23 +39,19 @@ class DeveloperDetailHostTest {
     @Test
     fun avatarOpensTheOwnerProfileAndCanOpenAgain() {
         val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
-        val settings = SettingsSheet.show(
-            activity = activity,
-            settings = PlayerSettings(),
-            muted = false,
-            landscape = false,
-            topInsetPx = 40,
-            bottomInsetPx = 40,
-            startInsetPx = 0,
-            endInsetPx = 0,
-            onSettings = {},
-            onMuted = {},
-            onClearCache = {},
-            onExportDebug = {},
-        )
+        val page = ComposeView(activity)
+        activity.setContentView(page)
+        page.setContent {
+            HolyTheme(Appearance(choice = ThemeChoice.Light)) {
+                AboutScreen(onBack = {})
+            }
+        }
+        val width = View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY)
+        val height = View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY)
+        page.measure(width, height)
+        page.layout(0, 0, 1080, 2400)
         shadowOf(Looper.getMainLooper()).idle()
-        assertTrue(settings.isShowing)
-        assertTrue(clickLabeled(settings.window!!.decorView, "0924lee"))
+        assertTrue(clickLabeled(page, "0924lee"))
         shadowOf(Looper.getMainLooper()).idle()
         val detail = DeveloperDetailSheet.showing
         assertNotNull(detail)
@@ -64,17 +63,16 @@ class DeveloperDetailHostTest {
         assertTrue(clickLabeled(detail.window!!.decorView, "关闭"))
         shadowOf(Looper.getMainLooper()).idle()
         assertFalse(detail.isShowing)
-        assertTrue(settings.isShowing)
 
-        assertTrue(clickLabeled(settings.window!!.decorView, "0924lee"))
+        assertTrue(clickLabeled(page, "0924lee"))
         shadowOf(Looper.getMainLooper()).idle()
         val again = DeveloperDetailSheet.showing
         assertNotNull(again)
         assertTrue(again!!.isShowing)
         again.dismiss()
         shadowOf(Looper.getMainLooper()).idle()
-        assertTrue(settings.isShowing)
-        settings.dismiss()
+        assertTrue(clickLabeled(page, "0924lee"))
+        page.setContent { }
         shadowOf(Looper.getMainLooper()).idle()
     }
 

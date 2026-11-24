@@ -21,6 +21,7 @@
 
 package com.holyvideo.app.ui.compose
 
+import android.os.Build
 import android.widget.ImageView
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.background
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -63,6 +65,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -83,8 +86,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.holyvideo.app.shell.Appearance
+import com.holyvideo.app.ui.compose.effect.AboutCardBlend
+import com.holyvideo.app.ui.compose.liquid.BlurFillHighlight
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.blur.BlurDefaults
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
+import top.yukonga.miuix.kmp.blur.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.max
 
@@ -93,8 +105,21 @@ private val WallOffsetSaver = listSaver<Offset, Float>(
     restore = { Offset(it[0], it[1]) },
 )
 
+/** True when the developer card is sampling the about-page backdrop. */
+internal var aboutDeveloperBlur: Boolean = false
+
+internal fun developerCardUsesBlur(sdk: Int, supported: Boolean): Boolean =
+    sdk >= Appearance.BLUR_SDK && supported
+
+/** Translucent plate used when runtime blur is unavailable. Not opaque white or black. */
+internal fun developerCardFallback(dark: Boolean): Color =
+    if (dark) Color(0xFF1C1C1E).copy(alpha = 0.46f) else Color.White.copy(alpha = 0.5f)
+
 @Composable
-internal fun DeveloperSection(onSelect: (Developer) -> Unit) {
+internal fun DeveloperSection(
+    backdrop: LayerBackdrop? = null,
+    onSelect: (Developer) -> Unit,
+) {
     val context = LocalContext.current
     var developers by remember { mutableStateOf(Developers.shipped()) }
     LaunchedEffect(Unit) {
@@ -107,12 +132,13 @@ internal fun DeveloperSection(onSelect: (Developer) -> Unit) {
         if (loaded.failed) ScreenLog.fail("settings", "developer-load")
         developers = loaded.developers
     }
-    DeveloperSectionContent(developers, onSelect)
+    DeveloperSectionContent(developers, backdrop, onSelect)
 }
 
 @Composable
 internal fun DeveloperSectionContent(
     developers: List<Developer>,
+    backdrop: LayerBackdrop? = null,
     onSelect: (Developer) -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -149,7 +175,7 @@ internal fun DeveloperSectionContent(
         }
         return
     }
-    GroupCard {
+    DeveloperAvatarCard(backdrop) {
         Column(
             Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -163,6 +189,49 @@ internal fun DeveloperSectionContent(
         }
     }
     DeveloperWordmark(developers.map { it.name })
+}
+
+@Composable
+private fun DeveloperAvatarCard(
+    backdrop: LayerBackdrop?,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val dark = colors.background.luminance() < 0.5f
+    // Miuix CardDefaults uses 16.dp at v0.9.4. The property is not visible to this module.
+    val shape = RoundedCornerShape(16.dp)
+    val captured = backdrop
+    val blur = captured != null && developerCardUsesBlur(
+        Build.VERSION.SDK_INT,
+        isRuntimeShaderSupported(),
+    )
+    aboutDeveloperBlur = blur
+    val plate = if (captured != null && blur) {
+        Modifier.textureBlur(
+            backdrop = captured,
+            shape = shape,
+            blurRadiusX = 56f,
+            blurRadiusY = 56f,
+            colors = BlurDefaults.blurColors(
+                blendColors = if (dark) {
+                    AboutCardBlend.PuredRegularDark
+                } else {
+                    AboutCardBlend.PuredRegularLight
+                },
+            ),
+            highlight = BlurFillHighlight,
+        )
+    } else {
+        Modifier
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth().then(plate),
+        colors = CardDefaults.defaultColors(
+            color = if (blur) Color.Transparent else developerCardFallback(dark),
+            contentColor = colors.onSurfaceContainer,
+        ),
+        content = content,
+    )
 }
 
 @Composable

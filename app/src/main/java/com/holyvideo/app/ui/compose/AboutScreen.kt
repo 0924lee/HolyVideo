@@ -24,8 +24,12 @@ import androidx.compose.ui.unit.dp
 import androidx.appcompat.app.AppCompatActivity
 import android.content.pm.PackageManager
 import android.os.Build
+import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.ui.DeveloperDetailSheet
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.blur.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -40,8 +44,18 @@ fun AboutScreen(
     val activity = context as? AppCompatActivity
     val versionName = remember(context) { installedVersionName(context) }
     val icon = remember(context) { installedIcon(context) }
+    val backdrop = if (Build.VERSION.SDK_INT >= Appearance.BLUR_SDK && isRuntimeShaderSupported()) {
+        rememberLayerBackdrop()
+    } else {
+        null
+    }
     Box(Modifier.fillMaxSize()) {
-        AboutWash(dark = dark, modifier = Modifier.fillMaxSize())
+        AboutBackdrop(
+            dark = dark,
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
+        )
         HolyPage(
             title = "关于",
             onBack = onBack,
@@ -66,7 +80,7 @@ fun AboutScreen(
                     maxLines = 1,
                 )
             }
-            DeveloperSection { developer ->
+            DeveloperSection(backdrop = backdrop) { developer ->
                 val host = activity ?: return@DeveloperSection
                 DeveloperDetailSheet.show(host, developer)
             }

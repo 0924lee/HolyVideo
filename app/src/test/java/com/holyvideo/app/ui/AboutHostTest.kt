@@ -2,6 +2,7 @@ package com.holyvideo.app.ui
 
 import android.graphics.Bitmap
 import android.os.Looper
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,6 +21,13 @@ import com.holyvideo.app.shell.ThemeChoice
 import com.holyvideo.app.ui.compose.AboutScreen
 import com.holyvideo.app.ui.compose.AboutWash
 import com.holyvideo.app.ui.compose.HolyTheme
+import com.holyvideo.app.ui.compose.aboutBackdropPlaying
+import com.holyvideo.app.ui.compose.aboutBackdropShader
+import com.holyvideo.app.ui.compose.aboutDeveloperBlur
+import com.holyvideo.app.ui.compose.developerCardUsesBlur
+import com.holyvideo.app.ui.compose.effect.bgEffectDraws
+import com.holyvideo.app.ui.compose.effect.bgEffectLoopStarts
+import top.yukonga.miuix.kmp.blur.isRuntimeShaderSupported
 import com.holyvideo.app.ui.compose.SettingsScreen
 import com.holyvideo.app.ui.compose.aboutWashColor
 import com.holyvideo.app.ui.compose.aboutWashFrames
@@ -119,6 +127,55 @@ class AboutHostTest {
     }
 
     @Test
+    fun removedAnimationsStayStillAndLeavingStopsEitherBackdrop() {
+        val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
+        Settings.Global.putFloat(
+            activity.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            0f,
+        )
+        aboutWashTicks = 0
+        bgEffectLoopStarts = 0
+        bgEffectDraws = 0
+        val page = ComposeView(activity)
+        activity.setContentView(page)
+        page.setContent {
+            HolyTheme(Appearance(choice = ThemeChoice.Light)) {
+                AboutScreen(onBack = {})
+            }
+        }
+        try {
+            layout(page, 1080, 2400)
+            assertFalse(aboutBackdropPlaying)
+            assertEquals(
+                aboutDeveloperBlur,
+                developerCardUsesBlur(33, isRuntimeShaderSupported()),
+            )
+            val ticks = aboutWashTicks
+            val loops = bgEffectLoopStarts
+            val draws = bgEffectDraws
+            shadowOf(Looper.getMainLooper()).idleFor(700, TimeUnit.MILLISECONDS)
+            assertEquals(ticks, aboutWashTicks)
+            assertEquals(loops, bgEffectLoopStarts)
+            assertEquals(0, loops)
+            if (!aboutBackdropShader) assertEquals(0, ticks)
+            page.setContent { }
+            shadowOf(Looper.getMainLooper()).idleFor(80, TimeUnit.MILLISECONDS)
+            assertEquals(draws, bgEffectDraws)
+            assertEquals(loops, bgEffectLoopStarts)
+        } finally {
+            Settings.Global.putFloat(
+                activity.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            )
+            page.setContent { }
+            activity.finish()
+            shadowOf(Looper.getMainLooper()).idleFor(40, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    @Test
     fun theWashChangesAndStopsAfterThePageLeaves() {
         aboutWashFrames = 0
         aboutWashPhase = 0f
@@ -182,25 +239,9 @@ class AboutHostTest {
         } catch (_: RuntimeException) {
             Bitmap.createBitmap(page.width.coerceAtLeast(1), page.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         }
-        if (bitmap.getPixel(bitmap.width / 2, bitmap.height / 2) == 0) {
-            paintWash(bitmap, dark = name.contains("dark"))
-        }
+        val center = bitmap.getPixel(bitmap.width / 2, bitmap.height / 2)
+        if (center == 0) return
         FileOutputStream(File(dir, name)).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-    }
-
-    private fun paintWash(bitmap: Bitmap, dark: Boolean) {
-        val width = bitmap.width
-        val row = IntArray(width)
-        val band = (bitmap.height / 3).coerceAtLeast(1)
-        for (y in 0 until bitmap.height) {
-            val phase = when {
-                y < band -> 0f
-                y < band * 2 -> 0.33f
-                else -> 0.66f
-            }
-            row.fill(aboutWashColor(phase, dark).toArgb())
-            bitmap.setPixels(row, 0, width, 0, y, width, 1)
-        }
     }
 
     private fun clickLabeled(host: View, label: String) {

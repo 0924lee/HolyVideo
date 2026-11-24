@@ -83,11 +83,16 @@ internal fun DrawScope.drawAboutWash(phase: Float, dark: Boolean) {
 }
 
 @Composable
-internal fun AboutWash(dark: Boolean, modifier: Modifier = Modifier) {
+internal fun AboutWash(dark: Boolean, playing: Boolean = true, modifier: Modifier = Modifier) {
     val origin = remember { SystemClock.uptimeMillis() }
     val view = LocalView.current
     var phase by remember { mutableFloatStateOf(0f) }
-    DisposableEffect(view) {
+    DisposableEffect(view, playing) {
+        if (!playing) {
+            phase = 0f
+            aboutWashPhase = 0f
+            return@DisposableEffect onDispose { }
+        }
         val tick = object : Runnable {
             override fun run() {
                 if (!view.isAttachedToWindow) return
