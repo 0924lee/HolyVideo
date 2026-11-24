@@ -63,8 +63,8 @@ object PlayerChrome {
 
     /**
      * Distance from the bottom of the screen to the bottom of the portrait
-     * scrub clock. The account block uses the same inset, so its last line
-     * sits on that clock.
+     * scrub clock. The clock stays above the seek bar. The account block does
+     * not use this inset; its last line follows the portrait side-button label.
      */
     fun portraitMetaBottomPx(
         bottomInsetPx: Int,
@@ -81,6 +81,28 @@ object PlayerChrome {
     /** Keep the hide button in the sound slot after the actions below it are gone. */
     fun portraitHiddenRailBottomPx(alignedBottomPx: Int, tailPx: Int): Int {
         return alignedBottomPx.coerceAtLeast(0) + tailPx.coerceAtLeast(0)
+    }
+
+    /**
+     * How far a full-width label's center moves when its box is inset.
+     * Unequal insets pull the center off the frame. Zero insets stay put.
+     */
+    fun horizontalCenterShiftPx(frameWidthPx: Int, startMarginPx: Int, endMarginPx: Int): Int {
+        if (frameWidthPx <= 0) return 0
+        val start = startMarginPx.coerceAtLeast(0)
+        val end = endMarginPx.coerceAtLeast(0)
+        val inner = (frameWidthPx - start - end).coerceAtLeast(0)
+        val boxCenter = start + inner / 2
+        return boxCenter - frameWidthPx / 2
+    }
+
+    /**
+     * Padding that puts a bottom-aligned block's last line on [labelBottomPx]
+     * inside a frame of [parentHeightPx]. Negative means the label is not measured.
+     */
+    fun portraitInfoPaddingBottomPx(parentHeightPx: Int, labelBottomPx: Int): Int {
+        if (parentHeightPx <= 0 || labelBottomPx <= 0 || labelBottomPx > parentHeightPx) return -1
+        return parentHeightPx - labelBottomPx
     }
 
     fun showChromeOnEnterLandscape(): Boolean = true

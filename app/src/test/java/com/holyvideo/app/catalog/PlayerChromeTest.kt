@@ -53,6 +53,13 @@ class PlayerChromeTest {
         assertTrue(bottom > 120)
         assertEquals(bottom + 400, PlayerChrome.portraitHiddenRailBottomPx(bottom, 400))
         assertEquals(20, PlayerChrome.portraitHiddenRailBottomPx(-5, 20))
+        assertEquals(0, PlayerChrome.horizontalCenterShiftPx(1080, 0, 0))
+        assertEquals(0, PlayerChrome.horizontalCenterShiftPx(1080, 48, 48))
+        assertTrue(PlayerChrome.horizontalCenterShiftPx(1080, 48, 240) < 0)
+        assertEquals(1920 - 1600, PlayerChrome.portraitInfoPaddingBottomPx(1920, 1600))
+        assertEquals(-1, PlayerChrome.portraitInfoPaddingBottomPx(0, 1600))
+        assertEquals(-1, PlayerChrome.portraitInfoPaddingBottomPx(1920, 0))
+        assertEquals(-1, PlayerChrome.portraitInfoPaddingBottomPx(1920, 2000))
     }
 
     @Test

@@ -139,6 +139,7 @@ class FeedAdapter(
         private var sawXPlay = false
         private var sawXFrame = false
         private var railMeasurePosted = false
+        private var infoAlignPosted = false
         private var presentedLandscape: Boolean? = null
         private var railAlignedBottom = 0
         private var railHiddenLift = 0
@@ -667,24 +668,40 @@ class FeedAdapter(
             railTopMargin = frame.topMarginPx
             railHeight = if (frame.scrolls) frame.heightPx else FrameLayout.LayoutParams.WRAP_CONTENT
             railScrolls = frame.scrolls
+            val timeBottom = PlayerChrome.portraitMetaBottomPx(
+                bottomInsetPx = bottomInset,
+                seekBarPx = dp(PlayerChrome.SEEK_BAR_DP),
+                seekPaddingBottomPx = dp(PlayerChrome.SEEK_COLUMN_PADDING_BOTTOM_DP),
+                gapPx = dp(PlayerChrome.PORTRAIT_TIME_GAP_DP),
+            )
+            var labelBottom = -1
             val bottomPad = if (landscape) {
                 bottomInset + dp(76)
             } else {
-                PlayerChrome.portraitMetaBottomPx(
-                    bottomInsetPx = bottomInset,
-                    seekBarPx = dp(PlayerChrome.SEEK_BAR_DP),
-                    seekPaddingBottomPx = dp(PlayerChrome.SEEK_COLUMN_PADDING_BOTTOM_DP),
-                    gapPx = dp(PlayerChrome.PORTRAIT_TIME_GAP_DP),
-                )
+                labelBottom = bottomInParent(binding.orientationLabel, binding.root)
+                val aligned = PlayerChrome.portraitInfoPaddingBottomPx(binding.root.height, labelBottom)
+                if (aligned >= 0) aligned else timeBottom
             }
             val endPad = endInset + dp(if (landscape) 76 else 72)
             binding.bottomBlock.setPadding(startInset + dp(16), binding.bottomBlock.paddingTop, endPad, bottomPad)
             val timeLp = binding.portraitScrubTime.layoutParams as FrameLayout.LayoutParams
+            timeLp.width = FrameLayout.LayoutParams.MATCH_PARENT
             timeLp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            timeLp.bottomMargin = bottomPad
-            timeLp.marginStart = startInset + dp(16)
-            timeLp.marginEnd = endInset + dp(80)
+            timeLp.bottomMargin = if (landscape) bottomPad else timeBottom
+            timeLp.marginStart = 0
+            timeLp.marginEnd = 0
+            binding.portraitScrubTime.gravity = Gravity.CENTER
+            binding.portraitScrubTime.setPadding(0, binding.portraitScrubTime.paddingTop, 0, binding.portraitScrubTime.paddingBottom)
             binding.portraitScrubTime.layoutParams = timeLp
+            if (!landscape && !infoAlignPosted) {
+                infoAlignPosted = true
+                val seen = labelBottom
+                binding.root.post {
+                    infoAlignPosted = false
+                    val now = bottomInParent(binding.orientationLabel, binding.root)
+                    if (now > 0 && now != seen) layoutChrome()
+                }
+            }
             val scrim = binding.bottomScrim.layoutParams
             val scrimHeight = dp(if (landscape) 180 else 280)
             if (scrim.height != scrimHeight) {
@@ -729,6 +746,20 @@ class FeedAdapter(
                 binding.sideScroller.visibility = View.VISIBLE
                 placeRail(hidden = !show)
             }
+        }
+
+        private fun bottomInParent(view: View, ancestor: View): Int {
+            if (view.height <= 0) return -1
+            var top = 0
+            var current: View? = view
+            while (current != null && current !== ancestor) {
+                top += current.top
+                val parent = current.parent as? View ?: return -1
+                if (parent is android.widget.ScrollView) top -= parent.scrollY
+                current = parent
+            }
+            if (current !== ancestor) return -1
+            return top + view.height
         }
 
         private fun railButtons(): List<View> {

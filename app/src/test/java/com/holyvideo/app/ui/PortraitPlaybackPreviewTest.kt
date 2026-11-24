@@ -95,7 +95,7 @@ class PortraitPlaybackPreviewTest {
         val inset = bar.measuredHeight.coerceAtLeast((96 * activity.resources.displayMetrics.density).toInt())
         adapter.bottomInset = inset
         adapter.topInset = (48 * activity.resources.displayMetrics.density).toInt()
-        repeat(2) {
+        repeat(3) {
             holder.itemView.measure(widthSpec, heightSpec)
             holder.itemView.layout(0, 0, width, height)
             holder.layoutChrome()

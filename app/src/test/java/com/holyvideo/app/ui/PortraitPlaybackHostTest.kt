@@ -14,6 +14,7 @@ import com.holyvideo.app.data.ClipEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,6 +23,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
+import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = android.app.Application::class, qualifiers = "port-xxhdpi")
@@ -190,6 +192,64 @@ class PortraitPlaybackHostTest {
     }
 
     @Test
+    fun scrubClockIsCenteredOnTheWholeFrameWhileTheRailStaysOnTheRight() {
+        listOf(480 to 800, 720 to 1280, 1080 to 1920, 1080 to 2400, 1440 to 2560).forEach { (width, height) ->
+            val stage = stage(
+                width = width,
+                height = height,
+                bottomInsetDp = 48,
+                caption = "短",
+            )
+            stage.adapter.startInset = 0
+            stage.adapter.endInset = (36 * stage.activity.resources.displayMetrics.density).toInt()
+            stage.relayout()
+            assertInfoOnLandscapeLabel(stage)
+            showClock(stage, "0:09 / 0:19")
+            assertClockCentered(stage, "${width}x$height")
+        }
+    }
+
+    @Test
+    fun clockStaysCenteredAfterInsetsFontAndCopyChange() {
+        val stage = stage(width = 1080, height = 1920, bottomInsetDp = 64)
+        stage.adapter.startInset = (20 * stage.activity.resources.displayMetrics.density).toInt()
+        stage.adapter.endInset = (72 * stage.activity.resources.displayMetrics.density).toInt()
+        stage.relayout()
+        assertInfoOnLandscapeLabel(stage)
+        showClock(stage, "0:02 / 1:05:09")
+        assertClockCentered(stage, "asymmetric insets")
+        val seek = stage.view(R.id.seek) as SeekBar
+        dispatch(seek, MotionEvent.ACTION_CANCEL, seek.width * 0.4f, seek.height / 2f)
+        stage.adapter.bottomInset = (140 * stage.activity.resources.displayMetrics.density).toInt()
+        stage.adapter.endInset = (12 * stage.activity.resources.displayMetrics.density).toInt()
+        stage.text(R.id.orientationLabel).textSize = 22f
+        stage.text(R.id.sensitive).textSize = 18f
+        stage.relayout()
+        assertInfoOnLandscapeLabel(stage)
+        showClock(stage, "12:34:56 / 23:59:59")
+        assertClockCentered(stage, "after inset and type change")
+        val time = stage.text(R.id.portraitScrubTime)
+        val params = time.layoutParams as FrameLayout.LayoutParams
+        assertEquals(0, params.marginStart)
+        assertEquals(0, params.marginEnd)
+        val seekTop = stage.view(R.id.seekColumn).top + stage.view(R.id.seek).top
+        assertTrue("time=${time.bottom} seek=$seekTop", time.bottom <= seekTop)
+    }
+
+    @Test
+    @Config(sdk = [33], fontScale = 1.3f, qualifiers = "port-xxhdpi")
+    fun largeFontStillCentersTheClockAndMeetsTheLandscapeWord() {
+        val stage = stage(width = 1080, height = 2400, bottomInsetDp = 72, sensitive = false, caption = "很长的占位说明".repeat(30))
+        stage.text(R.id.caption).maxLines = 12
+        stage.adapter.endInset = (24 * stage.activity.resources.displayMetrics.density).toInt()
+        stage.relayout()
+        assertEquals(View.GONE, stage.view(R.id.sensitive).visibility)
+        assertInfoOnLandscapeLabel(stage)
+        showClock(stage, "0:09 / 0:19")
+        assertClockCentered(stage, "font 1.3")
+    }
+
+    @Test
     fun settingsCopyNoLongerClaimsAPortraitSoundButton() {
         val settings = File(repoRoot(), "app/src/main/java/com/holyvideo/app/ui/compose/SettingsScreen.kt").readText()
         assertTrue(settings.contains("关闭视频声音，横屏按钮与此相同"))
@@ -204,23 +264,89 @@ class PortraitPlaybackHostTest {
     }
 
     private fun assertAligned(stage: Stage) {
-        val block = stage.view(R.id.bottomBlock)
+        assertInfoOnLandscapeLabel(stage)
         val time = stage.view(R.id.portraitScrubTime)
         val margin = (time.layoutParams as FrameLayout.LayoutParams).bottomMargin
-        assertEquals(block.paddingBottom, margin)
+        assertEquals(0, (time.layoutParams as FrameLayout.LayoutParams).marginStart)
+        assertEquals(0, (time.layoutParams as FrameLayout.LayoutParams).marginEnd)
         assertTrue(margin > stage.adapter.bottomInset)
         val gap = (PlayerChrome.PORTRAIT_TIME_GAP_DP * stage.activity.resources.displayMetrics.density).toInt()
-        val seekTop = stage.adapter.bottomInset +
+        val seekClear = stage.adapter.bottomInset +
             (PlayerChrome.SEEK_COLUMN_PADDING_BOTTOM_DP * stage.activity.resources.displayMetrics.density).toInt() +
             (PlayerChrome.SEEK_BAR_DP * stage.activity.resources.displayMetrics.density).toInt()
-        assertEquals(seekTop + gap, margin)
-        if (stage.view(R.id.sensitive).visibility == View.VISIBLE) {
-            val sensitive = stage.view(R.id.sensitive)
-            assertEquals(block.height - block.paddingBottom, sensitive.bottom)
-        } else {
-            val meta = stage.view(R.id.meta)
-            assertEquals(block.height - block.paddingBottom, meta.bottom)
+        assertEquals(seekClear + gap, margin)
+    }
+
+    private fun showClock(stage: Stage, label: String) {
+        val seek = stage.view(R.id.seek) as SeekBar
+        dispatch(seek, MotionEvent.ACTION_DOWN, seek.width * 0.4f, seek.height / 2f)
+        stage.text(R.id.portraitScrubTime).text = label
+        stage.relayout()
+    }
+
+    private fun assertClockCentered(stage: Stage, label: String) {
+        val time = stage.text(R.id.portraitScrubTime)
+        val root = stage.holder.itemView
+        val textLayout = time.layout
+        assertNotNull("$label has no text layout", textLayout)
+        val lineLeft = time.totalPaddingLeft + textLayout!!.getLineLeft(0)
+        val lineRight = time.totalPaddingLeft + textLayout.getLineRight(0)
+        val center = time.left + (lineLeft + lineRight) / 2f
+        val frame = root.width / 2f
+        assertTrue(
+            "$label center=$center frame=$frame view=${time.left}+${time.width} root=${root.width}",
+            abs(center - frame) <= 1f,
+        )
+        val density = stage.activity.resources.displayMetrics.density
+        val oldStart = stage.adapter.startInset + (16 * density).toInt()
+        val oldEnd = stage.adapter.endInset + (80 * density).toInt()
+        val inner = (root.width - oldStart - oldEnd).coerceAtLeast(0)
+        val oldCenter = oldStart + inner / 2f
+        if (abs(oldCenter - frame) > 2f) {
+            assertTrue(
+                "$label center=$center still sits in the inset box at $oldCenter",
+                abs(center - frame) + 1f < abs(center - oldCenter),
+            )
         }
+        val rail = stage.view(R.id.sideScroller)
+        val endGap = root.width - rail.right
+        val expectedEnd = stage.adapter.endInset + (8 * density).toInt()
+        assertTrue(
+            "$label rail ${rail.left}-${rail.right} endGap=$endGap expected=$expectedEnd",
+            rail.width > 0 && rail.visibility == View.VISIBLE && abs(endGap - expectedEnd) <= 2,
+        )
+    }
+
+    private fun assertInfoOnLandscapeLabel(stage: Stage) {
+        val root = stage.holder.itemView
+        val last = if (stage.view(R.id.sensitive).visibility == View.VISIBLE) {
+            stage.view(R.id.sensitive)
+        } else {
+            stage.view(R.id.meta)
+        }
+        val label = stage.text(R.id.orientationLabel)
+        assertEquals("横屏", label.text.toString())
+        val lastBottom = bottomIn(last, root)
+        val labelBottom = bottomIn(label, root)
+        assertTrue("last=$lastBottom label=$labelBottom", lastBottom > 0 && labelBottom > 0)
+        assertTrue(
+            "last=$lastBottom label=$labelBottom",
+            abs(lastBottom - labelBottom) <= 1,
+        )
+    }
+
+    private fun bottomIn(view: View, ancestor: View): Int {
+        if (view.height <= 0) return -1
+        var top = 0
+        var current: View? = view
+        while (current != null && current !== ancestor) {
+            top += current.top
+            val parent = current.parent as? View ?: return -1
+            if (parent is android.widget.ScrollView) top -= parent.scrollY
+            current = parent
+        }
+        if (current !== ancestor) return -1
+        return top + view.height
     }
 
     private fun stage(
@@ -327,7 +453,7 @@ class PortraitPlaybackHostTest {
         fun relayout() {
             val widthSpec = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
             val heightSpec = View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
-            repeat(2) {
+            repeat(3) {
                 holder.itemView.measure(widthSpec, heightSpec)
                 holder.itemView.layout(0, 0, width, height)
                 holder.layoutChrome()
