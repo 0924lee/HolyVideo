@@ -147,7 +147,7 @@ class SnapSliderHostTest {
                             )
                             SettingSliderRow(
                                 title = "横屏自动隐藏",
-                                summary = "竖屏仍用右上角的显示按钮",
+                                summary = "竖屏用右侧隐藏按钮",
                                 value = PlayerSettings.hideLabel(PlayerSettings.HIDE_OPTIONS_MS[hide.intValue]),
                                 icon = HolyIcons.Landscape,
                                 index = hide.intValue,
@@ -243,7 +243,7 @@ class SnapSliderHostTest {
                     )
                     SettingSliderRow(
                         title = "横屏自动隐藏",
-                        summary = "竖屏仍用右上角的显示按钮",
+                        summary = "竖屏用右侧隐藏按钮",
                         value = PlayerSettings.hideLabel(PlayerSettings.HIDE_OPTIONS_MS[hide.intValue]),
                         icon = HolyIcons.Landscape,
                         index = hide.intValue,
@@ -289,7 +289,7 @@ class SnapSliderHostTest {
             HolyTheme(Appearance()) {
                 SettingSliderRow(
                     title = "横屏自动隐藏",
-                    summary = "竖屏仍用右上角的显示按钮",
+                    summary = "竖屏用右侧隐藏按钮",
                     value = "不隐藏",
                     icon = HolyIcons.Landscape,
                     index = 4,

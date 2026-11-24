@@ -14,6 +14,10 @@ object PlayerChrome {
     const val SEEK_COLUMN_PADDING_BOTTOM_DP = 4
     const val PORTRAIT_TOP_BAR_DP = 56
     const val LANDSCAPE_TOP_BAR_DP = 60
+    /** Gap between the portrait scrub time and the top of the seek bar. */
+    const val PORTRAIT_TIME_GAP_DP = 10
+    /** Reserved row used to park the portrait rail while the time label is hidden. */
+    const val PORTRAIT_TIME_SLOT_DP = 28
     const val RAIL_BUTTON_COUNT = 5
 
     data class PanelFrame(
@@ -43,6 +47,41 @@ object PlayerChrome {
     }
 
     fun seekShown(chromeVisible: Boolean, scrubbing: Boolean): Boolean = chromeVisible || scrubbing
+
+    /** Portrait shows the clock only while the finger is on the seek bar. Landscape keeps it. */
+    fun elapsedShown(landscape: Boolean, scrubbing: Boolean): Boolean = landscape || scrubbing
+
+    /** Portrait tucks the account block away for the scrub clock. Landscape leaves it. */
+    fun metaShown(landscape: Boolean, chromeVisible: Boolean, scrubbing: Boolean): Boolean {
+        if (!chromeVisible) return false
+        return landscape || !scrubbing
+    }
+
+    fun topBarShown(landscape: Boolean): Boolean = landscape
+
+    fun soundButtonShown(landscape: Boolean): Boolean = landscape
+
+    /**
+     * Distance from the bottom of the screen to the bottom of the portrait
+     * scrub clock. The account block uses the same inset, so its last line
+     * sits on that clock.
+     */
+    fun portraitMetaBottomPx(
+        bottomInsetPx: Int,
+        seekBarPx: Int,
+        seekPaddingBottomPx: Int,
+        gapPx: Int,
+    ): Int {
+        return bottomInsetPx.coerceAtLeast(0) +
+            seekPaddingBottomPx.coerceAtLeast(0) +
+            seekBarPx.coerceAtLeast(0) +
+            gapPx.coerceAtLeast(0)
+    }
+
+    /** Keep the hide button in the sound slot after the actions below it are gone. */
+    fun portraitHiddenRailBottomPx(alignedBottomPx: Int, tailPx: Int): Int {
+        return alignedBottomPx.coerceAtLeast(0) + tailPx.coerceAtLeast(0)
+    }
 
     fun showChromeOnEnterLandscape(): Boolean = true
 

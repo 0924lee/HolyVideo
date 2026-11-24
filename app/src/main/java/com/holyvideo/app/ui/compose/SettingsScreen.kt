@@ -132,7 +132,7 @@ fun SettingsScreen(
 
         SectionLabel("声音")
         GroupCard {
-            ToggleRow("静音", "与画面声音按钮相同", soundOff, icon = HolyIcons.Mute) {
+            ToggleRow("静音", "关闭视频声音，横屏按钮与此相同", soundOff, icon = HolyIcons.Mute) {
                 soundOff = it
                 ScreenLog.action("settings", "mute")
                 onMuted(it)
@@ -174,7 +174,7 @@ fun SettingsScreen(
             val hideIndex = hides.indexOf(PlayerSettings.coerceHideMs(current.landscapeHideMs)).coerceAtLeast(0)
             SettingSliderRow(
                 title = "横屏自动隐藏",
-                summary = "竖屏仍用右上角按钮",
+                summary = "竖屏用右侧隐藏按钮",
                 value = PlayerSettings.hideLabel(hides[hideIndex]),
                 icon = HolyIcons.Landscape,
                 index = hideIndex,

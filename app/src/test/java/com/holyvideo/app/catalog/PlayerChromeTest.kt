@@ -28,6 +28,34 @@ class PlayerChromeTest {
     }
 
     @Test
+    fun portraitClockAppearsOnlyWhileScrubbingAndLinesUpWithTheMeta() {
+        assertFalse(PlayerChrome.elapsedShown(landscape = false, scrubbing = false))
+        assertTrue(PlayerChrome.elapsedShown(landscape = false, scrubbing = true))
+        assertTrue(PlayerChrome.elapsedShown(landscape = true, scrubbing = false))
+        assertTrue(PlayerChrome.elapsedShown(landscape = true, scrubbing = true))
+        assertTrue(PlayerChrome.metaShown(landscape = false, chromeVisible = true, scrubbing = false))
+        assertFalse(PlayerChrome.metaShown(landscape = false, chromeVisible = true, scrubbing = true))
+        assertFalse(PlayerChrome.metaShown(landscape = false, chromeVisible = false, scrubbing = false))
+        assertFalse(PlayerChrome.metaShown(landscape = false, chromeVisible = false, scrubbing = true))
+        assertTrue(PlayerChrome.metaShown(landscape = true, chromeVisible = true, scrubbing = true))
+        assertFalse(PlayerChrome.topBarShown(landscape = false))
+        assertTrue(PlayerChrome.topBarShown(landscape = true))
+        assertFalse(PlayerChrome.soundButtonShown(landscape = false))
+        assertTrue(PlayerChrome.soundButtonShown(landscape = true))
+        val seekTop = 120 + 12 + 144
+        val bottom = PlayerChrome.portraitMetaBottomPx(
+            bottomInsetPx = 120,
+            seekBarPx = 144,
+            seekPaddingBottomPx = 12,
+            gapPx = 30,
+        )
+        assertEquals(seekTop + 30, bottom)
+        assertTrue(bottom > 120)
+        assertEquals(bottom + 400, PlayerChrome.portraitHiddenRailBottomPx(bottom, 400))
+        assertEquals(20, PlayerChrome.portraitHiddenRailBottomPx(-5, 20))
+    }
+
+    @Test
     fun seekStaysAvailableWhileScrubbing() {
         assertTrue(PlayerChrome.seekShown(chromeVisible = true, scrubbing = false))
         assertTrue(PlayerChrome.seekShown(chromeVisible = false, scrubbing = true))

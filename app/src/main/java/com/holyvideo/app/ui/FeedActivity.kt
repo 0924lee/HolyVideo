@@ -184,6 +184,7 @@ class FeedActivity : AppCompatActivity() {
             onToggleOrientation = { lockOrientation(!landscape) },
             onVideoTap = { onVideoSurfaceTap() },
             onChromeNudged = { touchChrome() },
+            onToggleChrome = { setChromeVisible(!chromeVisible) },
         )
     }
 
@@ -362,6 +363,7 @@ class FeedActivity : AppCompatActivity() {
         }
         if (landscape) setLandscape(true) else updatePagerInput()
         applyTopChipWidths()
+        applyTopChrome()
         scheduleAutoHide()
         binding.pageShell.setBackgroundColor(0)
         binding.playBar.setBackgroundColor(0)
@@ -1242,6 +1244,7 @@ class FeedActivity : AppCompatActivity() {
     private fun applyOrientationUi() {
         updatePagerInput()
         applyTopChipWidths()
+        applyTopChrome()
         visibleHolders().forEach { it.updatePresentation() }
         applyPlaybackInset()
     }
@@ -1278,17 +1281,20 @@ class FeedActivity : AppCompatActivity() {
         if (delay != null) chromeHandler.postDelayed(hideChrome, delay)
     }
 
+    private fun applyTopChrome() {
+        FeedTopBar.apply(binding.topBar, landscape, chromeVisible)
+        binding.chromeLabel.text = if (chromeVisible) "隐藏" else "显示"
+        binding.chromeToggle.contentDescription = if (chromeVisible) "隐藏界面" else "显示界面"
+        if (landscape) {
+            binding.topBar.gravity = Gravity.CENTER_VERTICAL or if (chromeVisible) Gravity.START else Gravity.END
+        }
+    }
+
     private fun setChromeVisible(visible: Boolean) {
         chromeVisible = visible
         adapter.chromeVisible = visible
-        val show = if (visible) View.VISIBLE else View.GONE
-        binding.catalogButton.visibility = show
-        binding.accountButton.visibility = show
-        binding.counter.visibility = show
-        binding.chromeLabel.text = if (visible) "隐藏" else "显示"
-        binding.chromeToggle.contentDescription = if (visible) "隐藏界面" else "显示界面"
-        binding.topBar.gravity = Gravity.CENTER_VERTICAL or if (visible) Gravity.START else Gravity.END
-        visibleHolders().forEach { it.applyChromeVisibility() }
+        applyTopChrome()
+        visibleHolders().forEach { it.layoutChrome() }
         applyPlaybackInset()
         scheduleAutoHide()
     }
@@ -1427,5 +1433,17 @@ class FeedActivity : AppCompatActivity() {
         private const val STATE_TAB = "feed.tab"
         private const val STATE_PAGE = "feed.page"
         private const val STATE_TAB_PAUSED = "feed.tabPaused"
+    }
+}
+
+internal object FeedTopBar {
+    fun apply(bar: android.widget.LinearLayout, landscape: Boolean, chromeVisible: Boolean) {
+        bar.visibility = if (PlayerChrome.topBarShown(landscape)) android.view.View.VISIBLE else android.view.View.GONE
+        val chips = if (landscape && chromeVisible) android.view.View.VISIBLE else android.view.View.GONE
+        bar.findViewById<android.view.View>(com.holyvideo.app.R.id.catalogButton).visibility = chips
+        bar.findViewById<android.view.View>(com.holyvideo.app.R.id.accountButton).visibility = chips
+        bar.findViewById<android.view.View>(com.holyvideo.app.R.id.counter).visibility = chips
+        bar.findViewById<android.view.View>(com.holyvideo.app.R.id.chromeToggle).visibility =
+            if (landscape) android.view.View.VISIBLE else android.view.View.GONE
     }
 }

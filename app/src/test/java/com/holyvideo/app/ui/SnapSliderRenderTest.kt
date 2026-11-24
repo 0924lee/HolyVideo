@@ -63,7 +63,7 @@ class SnapSliderRenderTest {
                         )
                         Hairline()
                         SettingSliderRow(
-                            title = "横屏自动隐藏", summary = "竖屏仍用右上角的显示按钮", value = "4 秒",
+                            title = "横屏自动隐藏", summary = "竖屏用右侧隐藏按钮", value = "4 秒",
                             icon = HolyIcons.Landscape, index = 1, count = 5, ticks = true, onIndex = {},
                         )
                         Hairline()
