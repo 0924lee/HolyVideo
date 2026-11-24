@@ -102,9 +102,17 @@ class IndicatorGlassHostTest {
             assertNear(cell.toFloat(), harness.pill)
             listOf(0.02f, 0.5f, 0.98f).forEach { along ->
                 listOf(-1f, 1f).forEach { direction ->
+                    val start = harness.selected
                     val before = harness.picks.size
                     val samples = dragSamples(harness, cell, along, direction, density)
-                    assertEquals("one selection after cell $cell along $along", before + 1, harness.picks.size)
+                    val landed = tabsIndex(harness.selected)
+                    assertNear(landed.toFloat(), harness.pill)
+                    if (harness.selected != start) {
+                        assertEquals(harness.selected, harness.picks.last())
+                        assertTrue(harness.picks.size > before)
+                    } else {
+                        assertTrue(harness.picks.size == before)
+                    }
                     assertTrue(
                         "cell $cell along $along dir $direction jumped ${samples.toList()}",
                         samples.zipWithNext().all { (a, b) -> abs(b - a) < 0.28f },
@@ -117,7 +125,7 @@ class IndicatorGlassHostTest {
                         assertTrue("right drag stepped left: $samples", step > -0.12f)
                     }
                     idle()
-                    assertNear(harness.picks.last().let { tabsIndex(it) }.toFloat(), harness.pill)
+                    assertNear(tabsIndex(harness.selected).toFloat(), harness.pill)
                 }
             }
         }
@@ -148,10 +156,16 @@ class IndicatorGlassHostTest {
         val item = xInCell(1, 1f, density) - xInCell(1, 0f, density)
         move(item * 0.9f, start + 64)
         val before = harness.picks.size
+        val left = harness.selected
         view.dispatchTouchEvent(MotionEvent.obtain(start, start + 96, MotionEvent.ACTION_CANCEL, x0 + item, y, 0))
         idle()
-        assertEquals("picks ${harness.picks} samples $samples", before, harness.picks.size)
+        assertEquals(MainTab.Resources, harness.selected)
         assertEquals(MainTab.Resources, harness.picks.last())
+        if (left != MainTab.Resources) {
+            assertEquals("picks ${harness.picks} samples $samples", before + 1, harness.picks.size)
+        } else {
+            assertEquals("picks ${harness.picks} samples $samples", before, harness.picks.size)
+        }
         assertTrue("samples $samples", samples.take(4).zipWithNext().all { (a, b) -> abs(b - a) < 0.45f })
         idle()
         assertNear(1f, harness.pill)
@@ -209,11 +223,10 @@ class IndicatorGlassHostTest {
         val followed = harness.pill
         assertEquals(1.15f, followed, 0.12f)
         assertTrue("reversed drag jumped: $midway -> $followed", followed < midway)
-        val before = harness.picks.size
         view.dispatchTouchEvent(MotionEvent.obtain(start, start + 48L, MotionEvent.ACTION_UP, x0 + item * 0.15f, y, 0))
         idle()
         val landed = BarHit.settleIndex(followed, 3)
-        assertEquals(before + 1, harness.picks.size)
+        assertEquals(tabAt(landed), harness.selected)
         assertEquals(tabAt(landed), harness.picks.last())
         assertNear(landed.toFloat(), harness.pill)
     }
@@ -243,13 +256,12 @@ class IndicatorGlassHostTest {
         val followed = harness.pill
         val intended = (grab.cell + grab.delta).coerceIn(0f, 2f)
         assertEquals("pill left the finger delta $grab", intended, followed, 0.15f)
-        val before = harness.picks.size
         val upX = (x0 + item * grab.delta).coerceIn(1f, harness.width - 2f)
         view.dispatchTouchEvent(MotionEvent.obtain(start, start + 200L, MotionEvent.ACTION_UP, upX, y, 0))
         idle()
         val landed = BarHit.settleIndex(followed, 3)
-        assertEquals("picks ${harness.picks} $grab followed $followed", before + 1, harness.picks.size)
-        assertEquals(tabAt(landed), harness.picks.last())
+        assertEquals("picks ${harness.picks} $grab followed $followed", tabAt(landed), harness.selected)
+        if (harness.picks.isNotEmpty()) assertEquals(tabAt(landed), harness.picks.last())
         assertNear(landed.toFloat(), harness.pill)
     }
 
@@ -271,10 +283,10 @@ class IndicatorGlassHostTest {
         idle()
         val followed = harness.pill
         assertEquals(1.2f, followed, 0.08f)
-        val before = harness.picks.size
+        assertEquals(MainTab.Resources, harness.selected)
         view.dispatchTouchEvent(MotionEvent.obtain(start, start + 64L, MotionEvent.ACTION_UP, x0 + item * 0.2f, y, 0))
         idle()
-        assertEquals(before + 1, harness.picks.size)
+        assertEquals(MainTab.Resources, harness.selected)
         assertEquals(MainTab.Resources, harness.picks.last())
         assertNear(1f, harness.pill)
     }

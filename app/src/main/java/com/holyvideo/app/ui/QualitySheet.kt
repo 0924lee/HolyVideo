@@ -3,7 +3,6 @@ package com.holyvideo.app.ui
 import android.app.Dialog
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -20,7 +19,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.holyvideo.app.HolyVideoApp
-import com.holyvideo.app.R
 import com.holyvideo.app.catalog.PlayerChrome
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.catalog.SourceVariant
@@ -88,10 +86,7 @@ object QualitySheet {
             setViewTreeSavedStateRegistryOwner(activity)
             addView(compose)
         }
-        panel.background = GradientDrawable().apply {
-            setColor(activity.getColor(R.color.ink))
-            cornerRadius = dp(16).toFloat()
-        }
+        panel.background = null
         panel.isClickable = true
         val params = FrameLayout.LayoutParams(dp(frame.widthDp), ViewGroup.LayoutParams.WRAP_CONTENT)
         val travel = if (frame.anchorEnd) metrics.widthPixels.toFloat() else metrics.heightPixels.toFloat()
@@ -107,7 +102,10 @@ object QualitySheet {
             panel.translationY = travel
         }
         dialog.setContentView(panel, params)
-        dialog.findViewById<View>(android.R.id.content)?.setOnClickListener { dialog.dismiss() }
+        dialog.findViewById<View>(android.R.id.content)?.apply {
+            background = null
+            setOnClickListener { dialog.dismiss() }
+        }
         dialog.setOnDismissListener { onDismiss() }
         val motion = PanelMotion(
             view = panel,
@@ -122,6 +120,7 @@ object QualitySheet {
         dialog.window?.apply {
             setWindowAnimations(0)
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            decorView.background = null
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             decorView.setPadding(0, 0, 0, 0)
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
