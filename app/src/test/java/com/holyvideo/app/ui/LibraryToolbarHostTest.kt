@@ -6,23 +6,42 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.View.MeasureSpec
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsConfiguration
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
 import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.data.CatalogEntity
 import com.holyvideo.app.shell.Appearance
+import com.holyvideo.app.shell.BarSurface
+import com.holyvideo.app.shell.MainTab
+import com.holyvideo.app.shell.ShellNavigation
 import com.holyvideo.app.shell.ThemeChoice
 import com.holyvideo.app.ui.compose.FileImportForm
+import com.holyvideo.app.ui.compose.GroupedSurface
 import com.holyvideo.app.ui.compose.HolyTheme
 import com.holyvideo.app.ui.compose.ImportMethod
 import com.holyvideo.app.ui.compose.ImportPage
 import com.holyvideo.app.ui.compose.LibraryBody
+import com.holyvideo.app.ui.compose.MainTabBar
 import com.holyvideo.app.ui.compose.SettingsScreen
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -167,14 +186,8 @@ class LibraryToolbarHostTest {
             height = 1200,
         )
         try {
-            org.robolectric.shadows.ShadowChoreographer.setPaused(false)
             val before = draw(page)
-            val node = nodes(page).firstOrNull { scrollBy(it) != null } ?: error("no scroll")
-            repeat(4) { scrollBy(node)?.invoke(0f, 4000f) }
-            repeat(8) {
-                shadowOf(Looper.getMainLooper()).idleFor(16, java.util.concurrent.TimeUnit.MILLISECONDS)
-            }
-            settle(page)
+            scrollToEnd(page)
             val after = draw(page)
             val footerTop = blueBand(after).first
             var padding = 0
@@ -203,6 +216,7 @@ class LibraryToolbarHostTest {
         org.robolectric.RuntimeEnvironment.setFontScale(1.6f)
         try {
             val counts = Counts()
+            org.robolectric.shadows.ShadowChoreographer.setPaused(false)
             val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
             val page = ComposeView(activity)
             activity.setContentView(page)
@@ -235,7 +249,209 @@ class LibraryToolbarHostTest {
     }
 
     @Test
+    fun productionShellLetsCardsPassTheButtonsAndTheRealBar() {
+        val counts = Counts()
+        val tabs = TabSink()
+        val page = shell(ThemeChoice.Light, catalogs(8), counts = counts, tabs = tabs, height = 1600)
+        try {
+            org.robolectric.shadows.ShadowChoreographer.setPaused(false)
+            val before = draw(page)
+            val update = button(page, "更新")
+            val imports = button(page, "导入")
+            val export = button(page, "导出")
+            val settings = tabLabel(page, "设置")
+            assertOrder(update, imports, export)
+            assertAboveBar(page, imports, settings)
+            val scroll = hitOf(scrollNode(page))
+            assertTrue(
+                "list viewport ${scroll.bottom} ends above the buttons ${imports.bottom}",
+                scroll.bottom > imports.bottom + 8f,
+            )
+            assertTrue(
+                "list viewport ${scroll.bottom} ends above the bar ${settings.top}",
+                scroll.bottom > settings.top,
+            )
+            scrollBy(scrollNode(page))?.invoke(0f, 900f)
+            repeat(6) { shadowOf(Looper.getMainLooper()).idleFor(16, java.util.concurrent.TimeUnit.MILLISECONDS) }
+            settle(page)
+            val mid = draw(page)
+            assertTrue("mid scroll did not move the list", !sameStrip(before, mid, 180, imports.top.toInt() - 40))
+            val shown = cardThroughGap(mid, update, imports)
+            assertTrue("a card is not visible in the button gap, pixel=${shown.second}", shown.first)
+            val beside = cardBesideBar(mid, settings, page.resources.displayMetrics.density, light = true)
+            assertTrue("a card is not visible beside the bar", beside)
+            val plays = counts.plays
+            tap(page, update)
+            assertEquals(1, counts.updates)
+            assertEquals(plays, counts.plays)
+            val gapX = (update.right + imports.left) / 2f
+            val gapY = (update.top + update.bottom) / 2f
+            assertFalse(contains(update, gapX, gapY))
+            assertFalse(contains(imports, gapX, gapY))
+            assertFalse(contains(export, gapX, gapY))
+            val cardBefore = counts.cardActions()
+            tap(page, gapX, gapY)
+            assertEquals(1, counts.updates)
+            assertEquals(0, counts.imports)
+            assertEquals(0, counts.exports)
+            assertEquals("the button gap did not reach the card", cardBefore + 1, counts.cardActions())
+            tap(page, settings)
+            assertEquals(MainTab.Settings, tabs.tab)
+            assertEquals(1, counts.updates)
+            assertEquals(0, counts.imports)
+            assertEquals(0, counts.exports)
+            absent(page)
+        } finally {
+            release(page)
+        }
+    }
+
+    @Test
+    fun productionShellScrollClearsTheLastCard() {
+        val page = shell(ThemeChoice.Light, catalogs(6), height = 1400)
+        try {
+            org.robolectric.shadows.ShadowChoreographer.setPaused(false)
+            val footer = button(page, "导入")
+            val settings = tabLabel(page, "设置")
+            scrollToEnd(page)
+            settle(page)
+            val title = placedText(page, "末卡") ?: error("last title was not placed: ${dumpNodes(page)}")
+            val file = placedText(page, "kept-file-name.json") ?: error("last file name was not placed")
+            val play = placedActions(page, "播放").filter { it.bottom <= footer.top + 1f }.maxByOrNull { it.top }
+                ?: error("last play action was not placed above the buttons")
+            assertTrue("title ${title.bottom} buttons ${footer.top}", title.bottom <= footer.top + 1f)
+            assertTrue("file ${file.bottom} buttons ${footer.top}", file.bottom <= footer.top + 1f)
+            assertTrue("play ${play.bottom} buttons ${footer.top}", play.bottom <= footer.top + 1f)
+            assertTrue(play.bottom < settings.top)
+            val bitmap = draw(page)
+            val footerTop = blueBand(bitmap).first
+            var padding = 0
+            var y = footerTop - 1
+            while (y >= 0 && isPage(bitmap.getPixel(bitmap.width / 2, y))) {
+                padding += 1
+                y -= 1
+            }
+            assertTrue("page padding above the buttons was $padding", padding >= 8)
+            assertAboveBar(page, button(page, "导入"), tabLabel(page, "设置"))
+        } finally {
+            release(page)
+        }
+    }
+
+    @Test
+    fun productionShellEmptyShortAndGestureInsets() {
+        val counts = Counts()
+        val empty = shell(ThemeChoice.Light, emptyList(), counts = counts, height = 1600)
+        try {
+            val note = placedText(empty, "还没有目录") ?: error("empty copy missing")
+            val imports = button(empty, "导入")
+            val settings = tabLabel(empty, "设置")
+            assertTrue(note.top < 500f)
+            assertTrue("empty copy was pushed to the buttons", imports.top - note.bottom > 240f)
+            assertAboveBar(empty, imports, settings)
+            assertTrue(hitOf(scrollNode(empty)).bottom > imports.bottom)
+            assertTrue(isDisabled(empty, "更新"))
+            assertTrue(isDisabled(empty, "导出"))
+            tap(empty, button(empty, "更新"))
+            tap(empty, imports)
+            assertEquals(0, counts.updates)
+            assertEquals(1, counts.imports)
+        } finally {
+            release(empty)
+        }
+        val short = shell(ThemeChoice.Dark, catalogs(1), height = 1600)
+        try {
+            val title = placedText(short, "末卡") ?: error("short title missing")
+            val imports = button(short, "导入")
+            assertTrue("short card started too low: ${title.top}", title.top < 700f)
+            assertTrue(title.bottom < imports.top)
+            assertTrue(hitOf(scrollNode(short)).bottom > imports.bottom + 8f)
+            assertAboveBar(short, imports, tabLabel(short, "设置"))
+            val bitmap = draw(short)
+            write("rendered-preview-library-shell-short-dark-not-a-phone.png", bitmap)
+        } finally {
+            release(short)
+        }
+        val system = shell(ThemeChoice.System, catalogs(3), height = 1600)
+        try {
+            val imports = button(system, "导入")
+            val settings = tabLabel(system, "设置")
+            assertAboveBar(system, imports, settings)
+            assertTrue(hitOf(scrollNode(system)).bottom > imports.bottom)
+            assertEquals(width(button(system, "更新")), width(imports), 3f)
+            assertEquals(width(imports), width(button(system, "导出")), 3f)
+        } finally {
+            release(system)
+        }
+        val insetCounts = Counts()
+        val inset = shell(ThemeChoice.Light, catalogs(5), counts = insetCounts, height = 1800)
+        try {
+            dispatchBars(inset, status = 96, nav = 144)
+            layout(inset, 1080, 1801, frames = 3)
+            layout(inset, 1080, 1800, frames = 4)
+            val title = headerTitle(inset)
+            val imports = button(inset, "导入")
+            val settings = tabLabel(inset, "设置")
+            assertTrue(
+                "status inset did not move the page, title=${title.top} holder=${statusTop(inset)}",
+                title.top >= 88f,
+            )
+            assertAboveBar(inset, imports, settings)
+            assertTrue(hitOf(scrollNode(inset)).bottom > imports.bottom)
+            assertTrue(
+                "nav inset left a hole above the bar",
+                settings.top - imports.bottom < 96f * inset.resources.displayMetrics.density,
+            )
+            tap(inset, imports)
+            assertEquals(1, insetCounts.imports)
+            assertEquals(0, insetCounts.plays)
+        } finally {
+            release(inset)
+        }
+    }
+
+    @Test
+    fun productionShellNarrowLargeType() {
+        val previousQualifiers = org.robolectric.RuntimeEnvironment.getQualifiers()
+        val previousFont = org.robolectric.RuntimeEnvironment.getFontScale()
+        org.robolectric.RuntimeEnvironment.setQualifiers("sw320dp-port-xxhdpi")
+        org.robolectric.RuntimeEnvironment.setFontScale(1.6f)
+        try {
+            val counts = Counts()
+            val density = org.robolectric.RuntimeEnvironment.getApplication().resources.displayMetrics.density
+            val page = shell(
+                ThemeChoice.Light,
+                catalogs(4),
+                counts = counts,
+                width = (320f * density).toInt().coerceAtLeast(320),
+                height = (700f * density).toInt(),
+            )
+            try {
+                val update = button(page, "更新")
+                val imports = button(page, "导入")
+                val export = button(page, "导出")
+                assertOrder(update, imports, export)
+                assertEquals(width(update), width(imports), 4f)
+                assertEquals(width(imports), width(export), 4f)
+                assertAboveBar(page, imports, tabLabel(page, "设置"))
+                tap(page, update)
+                assertEquals(1, counts.updates)
+                assertEquals(0, counts.plays)
+            } finally {
+                release(page)
+            }
+        } finally {
+            org.robolectric.RuntimeEnvironment.setQualifiers(previousQualifiers)
+            org.robolectric.RuntimeEnvironment.setFontScale(previousFont)
+        }
+    }
+
+    @Test
     fun lightAndDarkHostPreviews() {
+        saveShell("rendered-preview-library-shell-mid-light-not-a-phone.png", ThemeChoice.Light, toEnd = false)
+        saveShell("rendered-preview-library-shell-mid-dark-not-a-phone.png", ThemeChoice.Dark, toEnd = false)
+        saveShell("rendered-preview-library-shell-end-light-not-a-phone.png", ThemeChoice.Light, toEnd = true)
+        saveShell("rendered-preview-library-shell-end-dark-not-a-phone.png", ThemeChoice.Dark, toEnd = true)
         saveLibrary("rendered-preview-library-light-not-a-phone.png", ThemeChoice.Light)
         saveLibrary("rendered-preview-library-dark-not-a-phone.png", ThemeChoice.Dark)
         saveImport("rendered-preview-import-light-not-a-phone.png", ThemeChoice.Light)
@@ -245,10 +461,12 @@ class LibraryToolbarHostTest {
     }
 
     private fun saveLibrary(name: String, choice: ThemeChoice) {
-        val page = mount(Appearance(choice = choice), catalogs(3), extraBottom = 72.dp, height = 1920)
+        val page = shell(choice, catalogs(6), height = 1920)
         try {
+            val imports = button(page, "导入")
             assertTrue(texts(page).any { it == "资源" })
-            assertTrue(texts(page).any { it == "更新" && button(page, "更新").top > 400f })
+            assertTrue(imports.top > 400f)
+            assertAboveBar(page, imports, tabLabel(page, "设置"))
             write(name, draw(page))
         } finally {
             release(page)
@@ -256,6 +474,7 @@ class LibraryToolbarHostTest {
     }
 
     private fun saveImport(name: String, choice: ThemeChoice) {
+        org.robolectric.shadows.ShadowChoreographer.setPaused(false)
         val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
         val page = ComposeView(activity)
         activity.setContentView(page)
@@ -281,6 +500,7 @@ class LibraryToolbarHostTest {
     }
 
     private fun saveSettings(name: String, choice: ThemeChoice) {
+        org.robolectric.shadows.ShadowChoreographer.setPaused(false)
         val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
         val page = ComposeView(activity)
         activity.setContentView(page)
@@ -311,6 +531,7 @@ class LibraryToolbarHostTest {
         status: String = "",
         height: Int = 1800,
     ): ComposeView {
+        org.robolectric.shadows.ShadowChoreographer.setPaused(false)
         val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
         val page = ComposeView(activity)
         activity.setContentView(page)
@@ -330,11 +551,12 @@ class LibraryToolbarHostTest {
                     onCancelRefresh = { counts.cancels += 1 },
                     onPlay = { counts.plays += 1 },
                     onUpdate = { counts.oneUpdates += 1 },
-                    onRename = {},
-                    onDelete = {},
+                    onRename = { counts.renames += 1 },
+                    onDelete = { counts.deletes += 1 },
                 )
             }
         }
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true)
         layout(page, 1080, height)
         return page
     }
@@ -349,6 +571,7 @@ class LibraryToolbarHostTest {
         counts: Counts = Counts(),
         height: Int = 1800,
     ): ComposeView {
+        org.robolectric.shadows.ShadowChoreographer.setPaused(false)
         val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
         val page = ComposeView(activity)
         activity.setContentView(page)
@@ -357,6 +580,7 @@ class LibraryToolbarHostTest {
                 body(catalogs, extraBottom, refreshing, importing, refreshStatus, counts)
             }
         }
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true)
         layout(page, 1080, height)
         return page
     }
@@ -384,9 +608,246 @@ class LibraryToolbarHostTest {
             onCancelRefresh = { counts.cancels += 1 },
             onPlay = { counts.plays += 1 },
             onUpdate = { counts.oneUpdates += 1 },
-            onRename = {},
-            onDelete = {},
+            onRename = { counts.renames += 1 },
+            onDelete = { counts.deletes += 1 },
         )
+    }
+
+    private fun shell(
+        choice: ThemeChoice,
+        catalogs: List<CatalogEntity>,
+        counts: Counts = Counts(),
+        refreshing: Boolean = false,
+        importing: Boolean = false,
+        width: Int = 1080,
+        height: Int = 1800,
+        tabs: TabSink = TabSink(),
+    ): ComposeView {
+        org.robolectric.shadows.ShadowChoreographer.setPaused(false)
+        val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
+        val page = ComposeView(activity)
+        activity.setContentView(page)
+        page.setContent {
+            ShellChrome(
+                choice = choice,
+                catalogs = catalogs,
+                counts = counts,
+                refreshing = refreshing,
+                importing = importing,
+                onTab = { tabs.tab = it },
+            )
+        }
+        layout(page, width, height, frames = 8)
+        return page
+    }
+
+    @Composable
+    private fun ShellChrome(
+        choice: ThemeChoice,
+        catalogs: List<CatalogEntity>,
+        counts: Counts,
+        refreshing: Boolean,
+        importing: Boolean,
+        onTab: (MainTab) -> Unit,
+    ) {
+        HolyTheme(Appearance(choice = choice, floatingBar = true)) {
+            val density = LocalDensity.current
+            val navPx = WindowInsets.navigationBars.getBottom(density)
+            var barPx by remember { mutableIntStateOf(0) }
+            val extra = with(density) { ShellNavigation.pageExtraBottomPx(navPx, barPx, barPx > 0).toDp() }
+            Box(Modifier.fillMaxSize().background(GroupedSurface.page(MiuixTheme.colorScheme))) {
+                LibraryBody(
+                    catalogs = catalogs,
+                    loading = false,
+                    importing = importing,
+                    refreshing = refreshing,
+                    refreshStatus = "",
+                    previews = false,
+                    extraBottom = extra,
+                    onImport = { counts.imports += 1 },
+                    onExportAll = { counts.exports += 1 },
+                    onUpdateAll = { counts.updates += 1 },
+                    onCancelRefresh = { counts.cancels += 1 },
+                    onPlay = { counts.plays += 1 },
+                    onUpdate = { counts.oneUpdates += 1 },
+                    onRename = { counts.renames += 1 },
+                    onDelete = { counts.deletes += 1 },
+                )
+                MainTabBar(
+                    selected = MainTab.Resources,
+                    floating = true,
+                    surface = BarSurface.Solid,
+                    backdrop = null,
+                    onSelect = onTab,
+                    onHeight = { px -> if (px != barPx) barPx = px },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
+        }
+    }
+
+    private fun saveShell(name: String, choice: ThemeChoice, toEnd: Boolean) {
+        val page = shell(choice, catalogs(8), height = 1920)
+        try {
+            org.robolectric.shadows.ShadowChoreographer.setPaused(false)
+            if (toEnd) {
+                scrollToEnd(page)
+            } else {
+                scrollBy(scrollNode(page))?.invoke(0f, 900f)
+                repeat(6) { shadowOf(Looper.getMainLooper()).idleFor(16, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                settle(page)
+            }
+            val imports = button(page, "导入")
+            val settings = tabLabel(page, "设置")
+            assertAboveBar(page, imports, settings)
+            val bitmap = draw(page)
+            if (!toEnd) {
+                val update = button(page, "更新")
+                if (choice == ThemeChoice.Light) {
+                    assertTrue(cardThroughGap(bitmap, update, imports).first)
+                } else {
+                    val gapX = ((update.right + imports.left) / 2f).toInt()
+                    val gapY = ((update.top + update.bottom) / 2f).toInt()
+                    val edge = bitmap.getPixel(4, gapY.coerceIn(0, bitmap.height - 1))
+                    val gap = bitmap.getPixel(gapX.coerceIn(0, bitmap.width - 1), gapY.coerceIn(0, bitmap.height - 1))
+                    assertTrue("dark gap matched the page plate", channelGap(edge, gap) >= 18)
+                    assertFalse(isBlue(gap))
+                }
+                assertTrue(
+                    cardBesideBar(
+                        bitmap,
+                        settings,
+                        page.resources.displayMetrics.density,
+                        light = choice == ThemeChoice.Light,
+                    ),
+                )
+            } else {
+                val title = placedText(page, "末卡") ?: error("last title missing in $name")
+                assertTrue("${title.bottom} vs ${imports.top}", title.bottom <= imports.top + 1f)
+            }
+            assertTrue(texts(page).any { it == "资源" })
+            assertTrue(texts(page).any { it == "设置" })
+            write(name, bitmap)
+        } finally {
+            release(page)
+        }
+    }
+
+    private fun assertOrder(update: Hit, imports: Hit, export: Hit) {
+        assertTrue(update.left < imports.left && imports.left < export.left)
+        assertTrue(update.right <= imports.left && imports.right <= export.left)
+        assertEquals(width(update), width(imports), 3f)
+        assertEquals(width(imports), width(export), 3f)
+        assertEquals(height(update), height(imports), 3f)
+    }
+
+    private fun assertAboveBar(host: View, button: Hit, tab: Hit) {
+        val density = host.resources.displayMetrics.density
+        val gap = tab.top - button.bottom
+        assertTrue("button overlaps the bar, gap=$gap", gap > 8f * density)
+        assertTrue("buttons sit too far above the bar, gap=$gap", gap < 96f * density)
+    }
+
+    private fun tabLabel(host: View, label: String): Hit {
+        return nodes(host)
+            .filter { textOf(it) == label }
+            .map { hitOf(it) }
+            .filter { it.bottom - it.top > 2f }
+            .maxByOrNull { it.top }
+            ?: error("missing tab $label")
+    }
+
+    private fun scrollNode(host: View): Any {
+        return nodes(host).filter { scrollBy(it) != null }.maxByOrNull { height(hitOf(it)) }
+            ?: error("no scroll")
+    }
+
+    private fun cardThroughGap(bitmap: Bitmap, left: Hit, right: Hit): Pair<Boolean, Int> {
+        val x = ((left.right + right.left) / 2f).toInt().coerceIn(0, bitmap.width - 1)
+        var sample = bitmap.getPixel(x, ((left.top + left.bottom) / 2f).toInt().coerceIn(0, bitmap.height - 1))
+        var y = left.top.toInt() + 2
+        val end = left.bottom.toInt() - 2
+        while (y < end) {
+            val pixel = bitmap.getPixel(x, y.coerceIn(0, bitmap.height - 1))
+            if (isCard(pixel)) return true to pixel
+            sample = pixel
+            y += 3
+        }
+        return false to sample
+    }
+
+    private fun cardBesideBar(bitmap: Bitmap, tab: Hit, density: Float, light: Boolean): Boolean {
+        val x = (40f * density).toInt().coerceIn(0, bitmap.width - 1)
+        var y = tab.top.toInt()
+        val end = tab.bottom.toInt().coerceAtMost(bitmap.height - 1)
+        while (y <= end) {
+            val pixel = bitmap.getPixel(x, y.coerceIn(0, bitmap.height - 1))
+            val edge = bitmap.getPixel(2, y.coerceIn(0, bitmap.height - 1))
+            val card = if (light) isCard(pixel) else channelGap(edge, pixel) >= 18 && !isBlue(pixel)
+            if (card) return true
+            y += 3
+        }
+        return false
+    }
+
+    private fun channelGap(first: Int, second: Int): Int {
+        return abs(android.graphics.Color.red(first) - android.graphics.Color.red(second)) +
+            abs(android.graphics.Color.green(first) - android.graphics.Color.green(second)) +
+            abs(android.graphics.Color.blue(first) - android.graphics.Color.blue(second))
+    }
+
+    private fun contains(hit: Hit, x: Float, y: Float): Boolean {
+        return x in hit.left..hit.right && y in hit.top..hit.bottom
+    }
+
+    private fun dumpNodes(host: View): String {
+        return nodes(host).mapNotNull { node ->
+            val text = textOf(node)
+            val scroll = scrollBy(node) != null
+            if (text == null && !scroll) return@mapNotNull null
+            val hit = hitOf(node)
+            "$text@[${hit.top.toInt()},${hit.bottom.toInt()}]" + if (scroll) " scroll" else ""
+        }.joinToString(" ; ")
+    }
+
+    private fun holderFor(view: View): Any {
+        val companion = Class.forName("androidx.compose.foundation.layout.WindowInsetsHolder")
+            .getField("Companion")
+            .get(null)
+        return companion.javaClass.getMethod("getOrCreateFor", View::class.java).invoke(companion, view) as Any
+    }
+
+    private fun writeInsets(holder: Any, status: Int, nav: Int) {
+        fun apply(getter: String, insets: Insets) {
+            val bars = holder.javaClass.getMethod(getter).invoke(holder)
+            val setter = bars.javaClass.methods.first { it.name.startsWith("setInsets") && it.parameterCount == 1 }
+            setter.invoke(bars, insets)
+            bars.javaClass.getMethod("setVisible", Boolean::class.javaPrimitiveType).invoke(bars, true)
+        }
+        apply("getStatusBars", Insets.of(0, status, 0, 0))
+        apply("getNavigationBars", Insets.of(0, 0, 0, nav))
+        apply("getSystemBars", Insets.of(0, status, 0, nav))
+        apply("getSystemGestures", Insets.of(0, 0, 0, nav))
+        apply("getTappableElement", Insets.of(0, 0, 0, nav))
+    }
+
+    private fun dispatchBars(view: View, status: Int, nav: Int) {
+        val seen = ArrayList<View>()
+        fun walk(current: View) {
+            seen += current
+            if (current is android.view.ViewGroup) {
+                for (index in 0 until current.childCount) walk(current.getChildAt(index))
+            }
+        }
+        walk(view.rootView)
+        seen.distinct().forEach { writeInsets(holderFor(it), status, nav) }
+    }
+
+    private fun statusTop(view: View): String {
+        val compose = findComposeView(view) ?: view
+        val bars = holderFor(compose).javaClass.getMethod("getStatusBars").invoke(holderFor(compose))
+        val insets = bars.javaClass.methods.first { it.name.startsWith("getInsets") && it.parameterCount == 0 }.invoke(bars)
+        return insets?.toString() ?: "null"
     }
 
     private fun catalogs(count: Int): List<CatalogEntity> {
@@ -417,10 +878,40 @@ class LibraryToolbarHostTest {
     }
 
     private fun scrollToEnd(host: View) {
-        val node = nodes(host).firstOrNull { scrollBy(it) != null } ?: error("no scroll")
-        val action = scrollBy(node) ?: error("no scroll action")
-        repeat(6) { action.invoke(0f, 6000f) }
+        org.robolectric.shadows.ShadowChoreographer.setPaused(false)
+        val scrolling = nodes(host).filter { scrollBy(it) != null }
+        check(scrolling.isNotEmpty()) { "no scroll" }
+        scrolling.forEach { node ->
+            val action = scrollBy(node) ?: return@forEach
+            repeat(6) { action.invoke(0f, 4000f) }
+        }
+        repeat(8) { shadowOf(Looper.getMainLooper()).idleFor(16, java.util.concurrent.TimeUnit.MILLISECONDS) }
+        if (placedText(host, "末卡") == null) {
+            val limit = runCatching { button(host, "导入").top }.getOrDefault(host.height * 0.72f)
+            val from = (limit - 90f).coerceAtLeast(220f)
+            repeat(10) { dragUp(host, from, 180f) }
+        }
         settle(host)
+    }
+
+    private fun dragUp(host: View, fromY: Float, toY: Float) {
+        val x = host.width * 0.42f
+        val start = SystemClock.uptimeMillis()
+        host.dispatchTouchEvent(MotionEvent.obtain(start, start, MotionEvent.ACTION_DOWN, x, fromY, 0))
+        var y = fromY
+        var time = start
+        while (y - 48f > toY) {
+            y -= 48f
+            time += 16
+            host.dispatchTouchEvent(MotionEvent.obtain(start, time, MotionEvent.ACTION_MOVE, x, y, 0))
+            shadowOf(Looper.getMainLooper()).idleFor(16, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
+        host.dispatchTouchEvent(MotionEvent.obtain(start, time + 16, MotionEvent.ACTION_UP, x, toY, 0))
+        pump()
+    }
+
+    private fun pump() {
+        shadowOf(Looper.getMainLooper()).idleFor(32, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     private fun scrollBy(node: Any): ((Float, Float) -> Boolean)? {
@@ -491,9 +982,10 @@ class LibraryToolbarHostTest {
     }
 
     private fun button(host: View, label: String): Hit {
-        val labeled = nodes(host).filter { textOf(it) == label }.maxByOrNull { hitOf(it).top }
-            ?: error("missing $label")
-        return clickableAround(labeled)
+        val hits = nodes(host).filter { textOf(it) == label }.map { clickableAround(it) }.distinct()
+        check(hits.isNotEmpty()) { "missing $label" }
+        val widest = hits.maxOf { width(it) }
+        return hits.filter { width(it) >= widest - 2f }.maxBy { it.top }
     }
 
     private fun buttonAbove(host: View, label: String, top: Float): Hit {
@@ -513,7 +1005,7 @@ class LibraryToolbarHostTest {
     }
 
     private fun isDisabled(host: View, label: String): Boolean {
-        val labeled = nodes(host).filter { textOf(it) == label }.maxByOrNull { hitOf(it).top } ?: return false
+        val labeled = nodes(host).filter { textOf(it) == label }.maxByOrNull { width(clickableAround(it)) } ?: return false
         var current: Any? = labeled
         while (current != null) {
             val config = current.javaClass.getMethod("getConfig").invoke(current) as SemanticsConfiguration
@@ -524,32 +1016,34 @@ class LibraryToolbarHostTest {
     }
 
     private fun tap(host: View, hit: Hit) {
-        val x = (hit.left + hit.right) / 2f
-        val y = (hit.top + hit.bottom) / 2f
+        tap(host, (hit.left + hit.right) / 2f, (hit.top + hit.bottom) / 2f)
+    }
+
+    private fun tap(host: View, x: Float, y: Float) {
         val down = SystemClock.uptimeMillis()
         host.dispatchTouchEvent(MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, x, y, 0))
-        shadowOf(Looper.getMainLooper()).idle()
+        pump()
         host.dispatchTouchEvent(MotionEvent.obtain(down, down + 80L, MotionEvent.ACTION_UP, x, y, 0))
-        shadowOf(Looper.getMainLooper()).idle()
+        pump()
     }
 
     private fun settle(host: View) {
-        shadowOf(Looper.getMainLooper()).idle()
+        pump()
         host.measure(
             MeasureSpec.makeMeasureSpec(host.width, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(host.height, MeasureSpec.EXACTLY),
         )
         host.layout(0, 0, host.width, host.height)
-        shadowOf(Looper.getMainLooper()).idle()
+        pump()
     }
 
-    private fun layout(page: ComposeView, width: Int, height: Int) {
-        repeat(3) {
-            shadowOf(Looper.getMainLooper()).idle()
+    private fun layout(page: ComposeView, width: Int, height: Int, frames: Int = 3) {
+        repeat(frames) {
+            pump()
             page.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
             page.layout(0, 0, width, height)
         }
-        shadowOf(Looper.getMainLooper()).idle()
+        pump()
     }
 
     private fun draw(page: ComposeView): Bitmap {
@@ -570,6 +1064,7 @@ class LibraryToolbarHostTest {
             if (context is android.app.Activity) context.finish()
         }
         shadowOf(Looper.getMainLooper()).idleFor(32, java.util.concurrent.TimeUnit.MILLISECONDS)
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true)
     }
 
     private fun texts(host: View): List<String> = nodes(host).mapNotNull { textOf(it) }
@@ -638,6 +1133,19 @@ class LibraryToolbarHostTest {
 
     private data class Hit(val left: Float, val top: Float, val right: Float, val bottom: Float)
 
+    private fun headerTitle(host: View): Hit {
+        return nodes(host)
+            .filter { textOf(it) == "资源" }
+            .map { hitOf(it) }
+            .filter { it.bottom - it.top > 2f }
+            .minByOrNull { it.top }
+            ?: error("missing header")
+    }
+
+    private class TabSink {
+        var tab = MainTab.Resources
+    }
+
     private class Counts {
         var imports = 0
         var exports = 0
@@ -645,5 +1153,9 @@ class LibraryToolbarHostTest {
         var cancels = 0
         var plays = 0
         var oneUpdates = 0
+        var renames = 0
+        var deletes = 0
+
+        fun cardActions(): Int = plays + oneUpdates + renames + deletes
     }
 }

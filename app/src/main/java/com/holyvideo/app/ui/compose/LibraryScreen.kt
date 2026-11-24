@@ -199,6 +199,7 @@ internal fun LibraryBody(
         title = title,
         onBack = onBack,
         extraBottom = extraBottom,
+        overlayFooter = true,
         footer = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FooterButton(
