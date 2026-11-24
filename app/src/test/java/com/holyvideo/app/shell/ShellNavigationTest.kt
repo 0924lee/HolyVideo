@@ -39,6 +39,7 @@ class ShellNavigationTest {
         assertFalse(ShellNavigation.showBar(resources, landscape = false, chromeVisible = true, keyboardOpen = true))
         assertFalse(ShellNavigation.showBar(theme, landscape = false, chromeVisible = true, keyboardOpen = false))
         assertFalse(ShellNavigation.showBar(ShellNavigation.openImport(), landscape = false, chromeVisible = true, keyboardOpen = false))
+        assertFalse(ShellNavigation.showBar(ShellNavigation.openAbout(), landscape = false, chromeVisible = true, keyboardOpen = false))
         assertTrue(ShellNavigation.showBar(resources, landscape = false, chromeVisible = false, keyboardOpen = false))
     }
 
@@ -132,6 +133,9 @@ class ShellNavigationTest {
         assertNull(ShellNavigation.switchTab(import, MainTab.Resources))
         val theme = ShellNavigation.openTheme()
         assertNull(ShellNavigation.switchTab(theme, MainTab.Play))
+        val about = ShellNavigation.openAbout()
+        assertNull(ShellNavigation.switchTab(about, MainTab.Play))
+        assertEquals(ShellPlace(MainTab.Settings), ShellNavigation.back(about))
     }
 
     @Test

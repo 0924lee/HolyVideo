@@ -845,6 +845,8 @@ class FeedActivity : AppCompatActivity() {
             onTab = ::selectTab,
             onOpenTheme = { showPlace(ShellNavigation.openTheme(), resumePlayback = false) },
             onBackTheme = { showPlace(ShellPlace(MainTab.Settings), resumePlayback = false) },
+            onOpenAbout = { showPlace(ShellNavigation.openAbout(), resumePlayback = false) },
+            onBackAbout = { showPlace(ShellPlace(MainTab.Settings), resumePlayback = false) },
             onAppearance = { value ->
                 val shown = appearanceState.value
                 val next = appearanceLatch.edit(shown, value.normalized())

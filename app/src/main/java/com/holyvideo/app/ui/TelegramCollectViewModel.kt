@@ -29,7 +29,7 @@ data class TelegramCollectUi(
 )
 
 class TelegramCollectViewModel(app: Application) : AndroidViewModel(app) {
-    private val graph = app as HolyVideoApp
+    private val graph get() = getApplication<HolyVideoApp>()
     private val client = TelegramClient.get(app)
     private val _ui = MutableStateFlow(TelegramCollectUi())
     val ui: StateFlow<TelegramCollectUi> = _ui.asStateFlow()

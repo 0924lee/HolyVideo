@@ -15,6 +15,11 @@ object XCollectCopy {
     const val limitHint = "条数，可留空"
     const val handleHint = "用户名或主页链接"
     const val saved = "已记住登录，留空即可。"
+    const val signedIn = "已登录"
+
+    fun cookieLabel(typed: String, savedLogin: Boolean): String {
+        return if (typed.isEmpty() && savedLogin) signedIn else cookieHint
+    }
     const val help =
         "贴上你自己的整段 cookie，读取一个公开账号的原视频，写成目录。不下载视频。应用不会读取浏览器，也不会把 cookie 写进目录。登录没失效之前，不用再贴。\n" +
             "\n" +

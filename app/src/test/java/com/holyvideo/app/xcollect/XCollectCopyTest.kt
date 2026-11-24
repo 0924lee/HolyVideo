@@ -1,5 +1,6 @@
 package com.holyvideo.app.xcollect
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,6 +34,13 @@ class XCollectCopyTest {
         assertFalse(visible.contains("3200"))
         assertFalse(visible.contains("cookies.txt"))
         assertFalse(visible.contains("接口停止"))
+    }
+
+    @Test
+    fun cookiePlaceholderFollowsTheSavedLoginAndNeverUsesTheSavedSecret() {
+        assertEquals("已登录", XCollectCopy.cookieLabel("", savedLogin = true))
+        assertEquals(XCollectCopy.cookieHint, XCollectCopy.cookieLabel("", savedLogin = false))
+        assertEquals(XCollectCopy.cookieHint, XCollectCopy.cookieLabel("pasted", savedLogin = true))
     }
 
     @Test

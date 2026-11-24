@@ -54,6 +54,8 @@ fun AppShell(
     onTab: (MainTab) -> Unit,
     onOpenTheme: () -> Unit,
     onBackTheme: () -> Unit,
+    onOpenAbout: () -> Unit,
+    onBackAbout: () -> Unit,
     onAppearance: (Appearance) -> Unit,
     onSettings: (PlayerSettings) -> Unit,
     onMuted: (Boolean) -> Unit,
@@ -102,6 +104,8 @@ fun AppShell(
                 onTab = onTab,
                 onOpenTheme = onOpenTheme,
                 onBackTheme = onBackTheme,
+                onOpenAbout = onOpenAbout,
+                onBackAbout = onBackAbout,
                 onAppearance = onAppearance,
                 onSettings = onSettings,
                 onMuted = onMuted,
@@ -120,6 +124,58 @@ fun AppShell(
 }
 
 @Composable
+internal fun CatalogTabPager(
+    place: ShellPlace,
+    onTab: (MainTab) -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable (Int) -> Unit,
+) {
+    val pager = rememberPagerState(
+        initialPage = if (place.tab == MainTab.Settings) 1 else 0,
+        pageCount = { 2 },
+    )
+    val motion = rememberAnimatorScale() > 0f
+    val follow = remember { CatalogFollow(if (place.tab == MainTab.Settings) 1 else 0) }
+    val beginGesture = remember(follow) { { follow.beginGesture() } }
+    var catalogTab by remember { mutableStateOf(place.tab) }
+    LaunchedEffect(place.tab, place.page) {
+        val previous = catalogTab
+        catalogTab = place.tab
+        if (place.tab == MainTab.Play || place.page != ShellPage.Root) return@LaunchedEffect
+        val target = if (place.tab == MainTab.Settings) 1 else 0
+        val fromCatalog = previous == MainTab.Resources || previous == MainTab.Settings
+        if (fromCatalog && motion) ScreenLog.action("tab", "spring")
+        driveCatalogPager(pager, follow, target, animate = fromCatalog && motion)
+    }
+    LaunchedEffect(pager.settledPage) {
+        if (place.tab == MainTab.Play || place.page != ShellPage.Root) return@LaunchedEffect
+        val page = follow.gestureSettled(pager.settledPage) ?: return@LaunchedEffect
+        val tab = if (page == 0) MainTab.Resources else MainTab.Settings
+        if (tab != place.tab) onTab(tab)
+    }
+    val scroll = place.page == ShellPage.Root && place.tab != MainTab.Play
+    HorizontalPager(
+        modifier = modifier
+            .fillMaxSize()
+            .catalogPageSwipe(
+                pager = pager,
+                enabled = scroll,
+                rightToLeft = LocalLayoutDirection.current == LayoutDirection.Rtl,
+                onGesture = beginGesture,
+            ),
+        state = pager,
+        beyondViewportPageCount = 1,
+        userScrollEnabled = false,
+        flingBehavior = PagerDefaults.flingBehavior(
+            state = pager,
+            snapAnimationSpec = pacedCatalogSpring(),
+        ),
+    ) { page ->
+        content(page)
+    }
+}
+
+@Composable
 private fun CatalogPager(
     place: ShellPlace,
     player: PlayerSettings,
@@ -130,6 +186,8 @@ private fun CatalogPager(
     onTab: (MainTab) -> Unit,
     onOpenTheme: () -> Unit,
     onBackTheme: () -> Unit,
+    onOpenAbout: () -> Unit,
+    onBackAbout: () -> Unit,
     onAppearance: (Appearance) -> Unit,
     onSettings: (PlayerSettings) -> Unit,
     onMuted: (Boolean) -> Unit,
@@ -143,48 +201,7 @@ private fun CatalogPager(
     onExportGenerated: (String, String) -> Unit,
     onExportAll: () -> Unit,
 ) {
-    val pager = rememberPagerState(
-        initialPage = if (place.tab == MainTab.Settings) 1 else 0,
-        pageCount = { 2 },
-    )
-    val motion = rememberAnimatorScale() > 0f
-    var catalogTab by remember { mutableStateOf(place.tab) }
-    LaunchedEffect(place.tab) {
-        val previous = catalogTab
-        catalogTab = place.tab
-        if (place.tab == MainTab.Play) return@LaunchedEffect
-        val target = if (place.tab == MainTab.Settings) 1 else 0
-        if (pager.currentPage == target || pager.isScrollInProgress) return@LaunchedEffect
-        val fromCatalog = previous == MainTab.Resources || previous == MainTab.Settings
-        if (fromCatalog && motion) {
-            ScreenLog.action("tab", "spring")
-            pager.animateScrollToPage(target, animationSpec = pacedCatalogSpring())
-        } else {
-            pager.scrollToPage(target)
-        }
-    }
-    LaunchedEffect(pager.settledPage) {
-        if (place.tab == MainTab.Play || place.page != ShellPage.Root) return@LaunchedEffect
-        val tab = if (pager.settledPage == 0) MainTab.Resources else MainTab.Settings
-        if (tab != place.tab) onTab(tab)
-    }
-    val scroll = place.page == ShellPage.Root && place.tab != MainTab.Play
-    HorizontalPager(
-        modifier = Modifier
-            .fillMaxSize()
-            .catalogPageSwipe(
-                pager = pager,
-                enabled = scroll,
-                rightToLeft = LocalLayoutDirection.current == LayoutDirection.Rtl,
-            ),
-        state = pager,
-        beyondViewportPageCount = 1,
-        userScrollEnabled = false,
-        flingBehavior = PagerDefaults.flingBehavior(
-            state = pager,
-            snapAnimationSpec = pacedCatalogSpring(),
-        ),
-    ) { page ->
+    CatalogTabPager(place = place, onTab = onTab) { page ->
         if (page == 0) {
             LibraryScreen(
                 model = library,
@@ -202,12 +219,14 @@ private fun CatalogPager(
                 onClearCache = onClearCache,
                 onExportDebug = onExportDebug,
                 onOpenTheme = onOpenTheme,
+                onOpenAbout = onOpenAbout,
                 extraBottom = extraBottom,
             )
         }
     }
-    val themeOpen = place.tab == MainTab.Settings && place.page == ShellPage.Theme
+    val motion = rememberAnimatorScale() > 0f
     val ease = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+    val themeOpen = place.tab == MainTab.Settings && place.page == ShellPage.Theme
     AnimatedVisibility(
         visible = themeOpen,
         modifier = Modifier.fillMaxSize(),
@@ -253,6 +272,23 @@ private fun CatalogPager(
             onExport = onExportGenerated,
             onPlay = { id -> library.play(id) },
         )
+    }
+    val aboutOpen = place.tab == MainTab.Settings && place.page == ShellPage.About
+    AnimatedVisibility(
+        visible = aboutOpen,
+        modifier = Modifier.fillMaxSize(),
+        enter = if (motion) {
+            slideInHorizontally(animationSpec = tween(durationMillis = MotionPace.tweenMs(320), easing = ease)) { it }
+        } else {
+            EnterTransition.None
+        },
+        exit = if (motion) {
+            slideOutHorizontally(animationSpec = tween(durationMillis = MotionPace.tweenMs(260), easing = ease)) { it }
+        } else {
+            ExitTransition.None
+        },
+    ) {
+        AboutScreen(onBack = onBackAbout, extraBottom = extraBottom)
     }
 }
 

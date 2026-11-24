@@ -75,6 +75,7 @@ internal fun Modifier.catalogPageSwipe(
     pager: PagerState,
     enabled: Boolean,
     rightToLeft: Boolean = false,
+    onGesture: () -> Unit = {},
 ): Modifier {
     if (!enabled) return this
     return pointerInput(pager, rightToLeft) {
@@ -106,6 +107,7 @@ internal fun Modifier.catalogPageSwipe(
                         when (catalogDragAxis(totalX, totalY, slop)) {
                             CatalogDragAxis.Page -> {
                                 paging = true
+                                onGesture()
                                 change.consume()
                                 scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                     pager.scroll(MutatePriority.UserInput) {

@@ -37,10 +37,7 @@ fun XCollectScreen(
 ) {
     val state by model.ui.collectAsStateWithLifecycle()
     var handle by remember { mutableStateOf("") }
-    var userId by remember { mutableStateOf("") }
     var cookie by remember { mutableStateOf("") }
-    var token by remember { mutableStateOf("") }
-    var ct0 by remember { mutableStateOf("") }
     var rememberLogin by remember { mutableStateOf(true) }
     var skipReplies by remember { mutableStateOf(false) }
     var includeRetweets by remember { mutableStateOf(false) }
@@ -49,16 +46,11 @@ fun XCollectScreen(
     var help by remember { mutableStateOf(false) }
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
-    val saved = remember(state.hasSavedLogin, state.clearPaste) {
-        if (state.hasSavedLogin) model.savedHint() ?: XCollectCopy.saved else null
-    }
     LaunchedEffect(active) { if (active) ScreenLog.open("x-collect") }
     LaunchedEffect(state.clearPaste) {
         if (state.clearPaste != seenClear) {
             seenClear = state.clearPaste
             cookie = ""
-            token = ""
-            ct0 = ""
         }
     }
     val actions: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
@@ -66,10 +58,10 @@ fun XCollectScreen(
                 ScreenLog.action("x-collect", "start")
                 model.start(
                     handle = handle,
-                    userId = userId,
+                    userId = "",
                     cookiePaste = cookie,
-                    authToken = token,
-                    ct0 = ct0,
+                    authToken = "",
+                    ct0 = "",
                     remember = rememberLogin,
                     skipReplies = skipReplies,
                     includeRetweets = includeRetweets,
@@ -98,48 +90,28 @@ fun XCollectScreen(
                 }
             }
         }
+    val cookieLabel = XCollectCopy.cookieLabel(cookie, state.hasSavedLogin)
     val fields: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
-        SectionLabel("账号")
+        SectionHeading("账号") {
+            TextAction(XCollectCopy.helpButton, emphasize = true, onClick = { help = true })
+        }
         GroupCard {
-            Column(Modifier.padding(16.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.padding(12.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
                 TextField(value = handle, onValueChange = { handle = it }, modifier = Modifier.fillMaxWidth(), label = XCollectCopy.handleHint, singleLine = true)
-                TextField(
-                    value = userId,
-                    onValueChange = { userId = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = "用户 id，可选",
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                )
                 TextField(
                     value = cookie,
                     onValueChange = { cookie = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = XCollectCopy.cookieHint,
-                    visualTransformation = PasswordVisualTransformation(),
-                )
-                TextField(
-                    value = token,
-                    onValueChange = { token = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = XCollectCopy.tokenHint,
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                )
-                TextField(
-                    value = ct0,
-                    onValueChange = { ct0 = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = XCollectCopy.ct0Hint,
-                    singleLine = true,
+                    label = cookieLabel,
                     visualTransformation = PasswordVisualTransformation(),
                 )
             }
         }
-        if (!saved.isNullOrBlank()) {
-            Footnote(saved)
-        }
-        SectionLabel("范围")
+        TextAction("忘记登录状态", destructive = true, onClick = {
+            ScreenLog.action("x-collect", "forget")
+            model.forget()
+        })
+        SectionHeading("范围")
         GroupCard {
             ToggleRow(XCollectCopy.remember, "失效前不用再贴", rememberLogin) { rememberLogin = it }
             Hairline()
@@ -147,7 +119,7 @@ fun XCollectScreen(
             Hairline()
             ToggleRow(XCollectCopy.includeRetweets, "默认不包含", includeRetweets) { includeRetweets = it }
             Hairline()
-            Column(Modifier.padding(16.dp)) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                 TextField(
                     value = limit,
                     onValueChange = { limit = it },
@@ -158,10 +130,6 @@ fun XCollectScreen(
                 )
             }
         }
-        TextAction("忘记登录状态", destructive = true, onClick = {
-            ScreenLog.action("x-collect", "forget")
-            model.forget()
-        })
         if (state.running) {
             InfiniteProgressIndicator(modifier = Modifier.padding(top = 12.dp).align(Alignment.CenterHorizontally))
         }
@@ -170,10 +138,7 @@ fun XCollectScreen(
         }
     }
     if (embedded) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End) {
-                TextAction(XCollectCopy.helpButton, emphasize = true, onClick = { help = true })
-            }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
             fields()
             actions()
         }
@@ -181,8 +146,6 @@ fun XCollectScreen(
         HolyPage(
             title = "从 X 生成",
             onBack = onBack,
-            actionLabel = XCollectCopy.helpButton,
-            onAction = { help = true },
             footer = { actions() },
         ) {
             fields()
