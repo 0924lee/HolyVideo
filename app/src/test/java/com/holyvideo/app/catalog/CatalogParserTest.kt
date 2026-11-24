@@ -8,28 +8,14 @@ import java.io.File
 
 class CatalogParserTest {
     @Test
-    fun bundledAssetFilesMatchTheCollectedCatalogs() {
-        val naimi = CatalogParsers.parseFile("naimi.json", asset("naimi.json"))
-        val naimiClips = CatalogJoiner.build(naimi.posts).clips
-        assertEquals("奶咪", naimi.suggestedName)
-        assertEquals(197, naimi.posts.size)
-        assertEquals(200, naimiClips.size)
-        assertEquals(200, naimiClips.count { it.playable })
-        assertTrue(naimiClips.all { clip ->
-            if (clip.playable) clip.variants.size == 1 && clip.variants[0].url == clip.mp4Url
-            else clip.variants.isEmpty()
-        })
-        assertEquals(setOf("Anaimiya", "Anaimiya2"), naimi.posts.map { it.account }.toSet())
-
-        val fx = CatalogParsers.parseFile("fxhmrw.json", asset("fxhmrw.json"))
-        val fxClips = CatalogJoiner.build(fx.posts).clips
-        assertEquals("FXHMRW", fx.suggestedName)
-        assertEquals(666, fx.posts.size)
-        assertEquals(666, fxClips.count { it.playable })
-        assertTrue(fxClips.all { clip ->
-            clip.playable && clip.variants.size == 1 && clip.variants[0].url == clip.mp4Url
-        })
-        assertTrue(fxClips.all { it.account.equals("FXHMRW", ignoreCase = true) })
+    fun shippedAssetsContainNoCatalogJson() {
+        val root = repoRoot()
+        val assets = File(root, "app/src/main/assets")
+        val json = assets.walkTopDown().filter { it.isFile && it.extension.equals("json", true) }.toList()
+        assertTrue(json.toString(), json.isEmpty())
+        val source = File(root, "app/src/main/java/com/holyvideo/app/data/LibraryRepository.kt").readText()
+        assertFalse(source.contains("assets.list(\"catalogs\")"))
+        assertFalse(source.contains("assets.open(\"catalogs"))
     }
 
     @Test
@@ -119,13 +105,14 @@ class CatalogParserTest {
         assertEquals("Anaimiya" to "67", CatalogParsers.parseStatus("https://mobile.twitter.com/Anaimiya/status/67"))
     }
 
-    private fun asset(name: String): String {
-        val candidates = listOf(
-            File("src/main/assets/catalogs/$name"),
-            File("app/src/main/assets/catalogs/$name"),
-        )
-        val file = candidates.firstOrNull { it.isFile } ?: error("找不到 $name")
-        return file.readText()
+    private fun repoRoot(): File {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        repeat(6) {
+            val current = dir ?: return@repeat
+            if (File(current, "settings.gradle.kts").isFile && File(current, "app").isDirectory) return current
+            dir = current.parentFile
+        }
+        error("repo root not found from ${System.getProperty("user.dir")}")
     }
 
     private companion object {

@@ -1,7 +1,10 @@
 package com.holyvideo.app.ui.compose
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.drawable.BitmapDrawable
 import android.widget.Toast
+import com.holyvideo.app.R
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,6 +36,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -40,6 +44,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -148,11 +153,7 @@ fun LibraryScreen(
         }
         is LibraryDialog.Delete -> {
             val catalog = shown.catalog
-            val message = if (catalog.sourceKind == "bundled") {
-                "从这台手机移除「${catalog.displayTitle()}」。不会自动加回来。想再看，用原来的 JSON 重新导入。其它目录还在。"
-            } else {
-                "只从这台手机删掉这份目录，不会删除原帖。"
-            }
+            val message = "只从这台手机删掉这份目录，不会删除原帖。"
             PromptDialog(
                 title = "移除「${catalog.displayTitle()}」",
                 message = message,
@@ -200,6 +201,11 @@ internal fun LibraryBody(
         onBack = onBack,
         extraBottom = extraBottom,
         overlayFooter = true,
+        decoration = if (!loading && catalogs.isEmpty()) {
+            { EmptyLibraryMark() }
+        } else {
+            null
+        },
         footer = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FooterButton(
@@ -248,14 +254,6 @@ internal fun LibraryBody(
         if (loading || importing) {
             InfiniteProgressIndicator(modifier = Modifier.padding(vertical = 16.dp).align(Alignment.CenterHorizontally))
         }
-        if (!loading && catalogs.isEmpty()) {
-            Text(
-                "还没有目录",
-                modifier = Modifier.padding(vertical = 32.dp),
-                color = colors.onSurfaceVariantSummary,
-                style = styles.body1,
-            )
-        }
         catalogs.forEach { item ->
             CatalogCard(
                 item = item,
@@ -278,11 +276,72 @@ private sealed interface LibraryDialog {
     data class Delete(val catalog: CatalogEntity) : LibraryDialog
 }
 
+internal const val SourceMarkScale = 0.58f
+
 internal fun catalogCoverSide(cardWidth: Dp): Dp {
     if (cardWidth <= 0.dp) return 0.dp
     val wanted = minOf(cardWidth * 0.38f, 180.dp)
     val textFloor = minOf(168.dp, cardWidth * 0.58f)
     return wanted.coerceAtMost((cardWidth - textFloor).coerceAtLeast(0.dp))
+}
+
+internal fun sourceMarkSize(cardWidth: Dp): Dp = catalogCoverSide(cardWidth) * SourceMarkScale
+
+internal fun emptyLibraryMarkSize(cardWidth: Dp): Dp = sourceMarkSize(cardWidth) * 2f
+
+internal fun launcherGlyph(source: Bitmap): Bitmap {
+    val copy = source.copy(Bitmap.Config.ARGB_8888, true)
+    val pixels = IntArray(copy.width * copy.height)
+    copy.getPixels(pixels, 0, copy.width, 0, 0, copy.width, copy.height)
+    for (index in pixels.indices) {
+        val pixel = pixels[index]
+        val light = (
+            android.graphics.Color.red(pixel) +
+                android.graphics.Color.green(pixel) +
+                android.graphics.Color.blue(pixel)
+            ) / 3
+        pixels[index] = android.graphics.Color.argb(light, 255, 255, 255)
+    }
+    copy.setPixels(pixels, 0, copy.width, 0, 0, copy.width, copy.height)
+    return copy
+}
+
+@Composable
+internal fun EmptyLibraryMark() {
+    val colors = MiuixTheme.colorScheme
+    val styles = MiuixTheme.textStyles
+    val context = LocalContext.current
+    val glyph = remember {
+        BitmapFactory.decodeResource(context.resources, R.drawable.ic_launcher_monochrome)
+            ?.let { launcherGlyph(it).asImageBitmap() }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val wanted = emptyLibraryMarkSize(maxWidth)
+        val room = minOf(maxWidth - 32.dp, maxHeight - 48.dp).coerceAtLeast(0.dp)
+        val mark = wanted.coerceAtMost(room)
+        Column(
+            Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (glyph != null && mark > 0.dp) {
+                Image(
+                    glyph,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(mark)
+                        .testTag("empty-library-mark")
+                        .fadedMark(),
+                    colorFilter = ColorFilter.tint(colors.onSurface),
+                )
+            }
+            Text(
+                "还没有目录",
+                modifier = Modifier.padding(top = 8.dp),
+                color = colors.onSurfaceVariantSummary,
+                style = styles.body2,
+            )
+        }
+    }
 }
 
 internal fun catalogMark(platform: String): ImageVector = when (platform) {
@@ -313,7 +372,7 @@ internal fun CatalogCard(
     var failed by remember(item.id, remote, telegramKey) { mutableStateOf(false) }
     val telegramFile = telegramStill(item.id, telegramKey, previews && telegramKey.isNotEmpty(), source)
     val showPhoto = previews && !failed && (preview != null || remote.isNotEmpty() || telegramFile != null)
-    val kind = if (item.sourceKind == "bundled") "内置 · 可移除" else "导入"
+    val kind = "导入"
     val missing = (item.clipCount - item.playableCount).coerceAtLeast(0)
     val detail = if (missing == 0) "$kind · ${item.clipCount} 条可播放" else "$kind · ${item.clipCount} 条 · $missing 条暂无直链"
     Column(Modifier.padding(top = 12.dp)) {
@@ -419,7 +478,7 @@ private fun CatalogCoverPane(
             )
         } else {
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                val mark = minOf(maxWidth, maxHeight) * 0.58f
+                val mark = minOf(maxWidth, maxHeight) * SourceMarkScale
                 Icon(
                     catalogMark(platform),
                     contentDescription = null,

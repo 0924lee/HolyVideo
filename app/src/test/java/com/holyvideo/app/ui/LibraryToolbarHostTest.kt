@@ -33,6 +33,7 @@ import com.holyvideo.app.shell.BarSurface
 import com.holyvideo.app.shell.MainTab
 import com.holyvideo.app.shell.ShellNavigation
 import com.holyvideo.app.shell.ThemeChoice
+import com.holyvideo.app.ui.compose.emptyLibraryMarkSize
 import com.holyvideo.app.ui.compose.FileImportForm
 import com.holyvideo.app.ui.compose.GroupedSurface
 import com.holyvideo.app.ui.compose.HolyTheme
@@ -344,10 +345,12 @@ class LibraryToolbarHostTest {
         val empty = shell(ThemeChoice.Light, emptyList(), counts = counts, height = 1600)
         try {
             val note = placedText(empty, "还没有目录") ?: error("empty copy missing")
+            val mark = tagged(empty, "empty-library-mark") ?: error("empty mark missing")
             val imports = button(empty, "导入")
             val settings = tabLabel(empty, "设置")
-            assertTrue(note.top < 500f)
-            assertTrue("empty copy was pushed to the buttons", imports.top - note.bottom > 240f)
+            assertTrue("mark ${mark.bottom} buttons ${imports.top}", mark.bottom < imports.top)
+            assertTrue("copy ${note.top} mark ${mark.bottom}", note.top >= mark.top)
+            assertTrue("copy was covered by the buttons", imports.top - note.bottom > 8f)
             assertAboveBar(empty, imports, settings)
             assertTrue(hitOf(scrollNode(empty)).bottom > imports.bottom)
             assertTrue(isDisabled(empty, "更新"))
@@ -443,6 +446,62 @@ class LibraryToolbarHostTest {
         } finally {
             org.robolectric.RuntimeEnvironment.setQualifiers(previousQualifiers)
             org.robolectric.RuntimeEnvironment.setFontScale(previousFont)
+        }
+    }
+
+    @Test
+    fun emptyMarkIsAboutTwiceTheSourceIconAndOnlyShowsWhenEmpty() {
+        val counts = Counts()
+        val light = shell(ThemeChoice.Light, emptyList(), counts = counts, height = 1600)
+        try {
+            assertEmptyMark(light)
+            val before = counts.imports
+            val mark = tagged(light, "empty-library-mark") ?: error("empty mark missing")
+            tap(light, mark)
+            assertEquals(before, counts.imports)
+            tap(light, button(light, "导入"))
+            assertEquals(before + 1, counts.imports)
+            val lightBitmap = draw(light)
+            write("rendered-preview-library-empty-light-not-a-phone.png", lightBitmap)
+            assertWatermark(lightBitmap, mark)
+        } finally {
+            release(light)
+        }
+        val dark = shell(ThemeChoice.Dark, emptyList(), height = 1600)
+        try {
+            assertEmptyMark(dark)
+            val mark = tagged(dark, "empty-library-mark") ?: error("empty mark missing")
+            assertWatermark(draw(dark), mark)
+            write("rendered-preview-library-empty-dark-not-a-phone.png", draw(dark))
+        } finally {
+            release(dark)
+        }
+        val filled = shell(ThemeChoice.Light, catalogs(2), height = 1600)
+        try {
+            assertTrue(tagged(filled, "empty-library-mark") == null)
+            assertFalse(texts(filled).any { it == "还没有目录" })
+            assertTrue(button(filled, "导入").top > 400f)
+        } finally {
+            release(filled)
+        }
+        val previousQualifiers = org.robolectric.RuntimeEnvironment.getQualifiers()
+        org.robolectric.RuntimeEnvironment.setQualifiers("sw320dp-port-xxhdpi")
+        try {
+            val density = org.robolectric.RuntimeEnvironment.getApplication().resources.displayMetrics.density
+            val narrow = shell(
+                ThemeChoice.Light,
+                emptyList(),
+                width = (320f * density).toInt().coerceAtLeast(320),
+                height = (700f * density).toInt(),
+            )
+            try {
+                assertEmptyMark(narrow)
+                assertAboveBar(narrow, button(narrow, "导入"), tabLabel(narrow, "设置"))
+            } finally {
+                release(narrow)
+            }
+        } finally {
+            org.robolectric.RuntimeEnvironment.setQualifiers(previousQualifiers)
         }
     }
 
@@ -972,6 +1031,81 @@ class LibraryToolbarHostTest {
             .filter { (hit, text) -> text == label && hit.bottom - hit.top > 2f }
             .map { it.first }
             .sortedBy { it.top }
+    }
+
+    private fun assertEmptyMark(page: ComposeView) {
+        val mark = tagged(page, "empty-library-mark") ?: error("empty mark missing: ${dumpNodes(page)}")
+        val note = placedText(page, "还没有目录") ?: error("empty copy missing")
+        val title = headerTitle(page)
+        val imports = button(page, "导入")
+        val density = page.resources.displayMetrics.density
+        val cardWidth = page.width / density - 32f
+        val expected = emptyLibraryMarkSize(cardWidth.dp).value * density
+        assertEquals(expected, width(mark), 8f)
+        assertEquals(expected, height(mark), 8f)
+        assertTrue("mark top ${mark.top} title ${title.bottom}", mark.top > title.bottom + 4f)
+        assertTrue("mark bottom ${mark.bottom} buttons ${imports.top}", mark.bottom < imports.top - 4f)
+        assertTrue(note.top >= mark.bottom - 8f)
+        assertTrue(note.bottom < imports.top)
+        assertEquals(page.width / 2f, (mark.left + mark.right) / 2f, 24f)
+        val groupMid = (mark.top + note.bottom) / 2f
+        val regionMid = (title.bottom + imports.top) / 2f
+        val slack = ((imports.top - title.bottom) * 0.16f).coerceAtLeast(36f)
+        assertTrue("group $groupMid region $regionMid", abs(groupMid - regionMid) <= slack)
+        assertFalse(markIsClickable(page))
+    }
+
+    private fun assertWatermark(bitmap: Bitmap, mark: Hit) {
+        val sampleY = ((mark.top + mark.bottom) / 2f).toInt().coerceIn(0, bitmap.height - 1)
+        val page = bitmap.getPixel(6, sampleY)
+        var strongest = 0
+        var ink = page
+        val left = mark.left.toInt().coerceAtLeast(0)
+        val right = mark.right.toInt().coerceAtMost(bitmap.width - 1)
+        val top = mark.top.toInt().coerceAtLeast(0)
+        val bottom = mark.bottom.toInt().coerceAtMost(bitmap.height - 1)
+        var y = top
+        while (y <= bottom) {
+            var x = left
+            while (x <= right) {
+                val pixel = bitmap.getPixel(x, y)
+                val gap = channelGap(page, pixel)
+                if (gap > strongest) {
+                    strongest = gap
+                    ink = pixel
+                }
+                x += 4
+            }
+            y += 4
+        }
+        val corner = bitmap.getPixel(
+            (mark.left + 3f).toInt().coerceIn(0, bitmap.width - 1),
+            (mark.top + 3f).toInt().coerceIn(0, bitmap.height - 1),
+        )
+        val spread = maxOf(
+            abs(android.graphics.Color.red(ink) - android.graphics.Color.green(ink)),
+            abs(android.graphics.Color.green(ink) - android.graphics.Color.blue(ink)),
+        )
+        assertTrue(
+            "watermark contrast $strongest page=${Integer.toHexString(page)} ink=${Integer.toHexString(ink)}",
+            strongest in 24..520,
+        )
+        assertTrue("ink is tinted, spread $spread", spread < 18)
+        assertTrue("icon plate gap ${channelGap(page, corner)}", channelGap(page, corner) < 28)
+    }
+
+    private fun markIsClickable(host: View): Boolean {
+        val node = nodes(host).firstOrNull { tagOf(it) == "empty-library-mark" } ?: return false
+        return clickOf(node) != null
+    }
+
+    private fun tagged(host: View, tag: String): Hit? {
+        return nodes(host).firstOrNull { tagOf(it) == tag }?.let { hitOf(it) }
+    }
+
+    private fun tagOf(node: Any): String? {
+        val config = node.javaClass.getMethod("getConfig").invoke(node) as SemanticsConfiguration
+        return config.getOrNull(SemanticsProperties.TestTag)
     }
 
     private fun placedText(host: View, label: String): Hit? {

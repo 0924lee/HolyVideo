@@ -41,8 +41,6 @@ object CatalogRefresh {
     const val RATE_LIMIT_BACKOFF_MS = 8_000L
     const val RATE_LIMIT_RETRIES = 1
 
-    fun bundledContentStays(refreshedAt: Long): Boolean = refreshedAt > 0L
-
     /**
      * A complete successful fetch replaces the catalog, even when the new list is empty.
      * Anything short of that returns null and the caller must leave the old rows in place.

@@ -209,7 +209,7 @@ private fun ResourcesPage() {
             GroupCard {
                 Column(Modifier.fillMaxWidth().padding(16.dp)) {
                     Text("奶咪")
-                    Text("内置 · 可移除 · 193 条可播放")
+                    Text("导入 · 193 条可播放")
                 }
             }
         }

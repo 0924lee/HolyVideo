@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import androidx.room.Room
 import androidx.room.withTransaction
 import com.holyvideo.app.catalog.BundledSeed
+import com.holyvideo.app.catalog.InstalledCatalog
 import com.holyvideo.app.catalog.CatalogExport
 import com.holyvideo.app.catalog.CatalogNames
 import com.holyvideo.app.catalog.CatalogRefresh
@@ -70,11 +71,12 @@ data class ImportSummary(
 class LibraryRepository(
     context: Context,
     private val settings: SettingsStore,
+    databaseName: String = "holyvideo.db",
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val ready = CompletableDeferred<Unit>()
-    private val db = Room.databaseBuilder(appContext, HolyVideoDatabase::class.java, "holyvideo.db")
+    private val db = Room.databaseBuilder(appContext, HolyVideoDatabase::class.java, databaseName)
         .addMigrations(
             HolyVideoDatabase.MIGRATION_1_2,
             HolyVideoDatabase.MIGRATION_2_3,
@@ -89,7 +91,7 @@ class LibraryRepository(
     fun start() {
         scope.launch {
             try {
-                seedBundledIfNeeded()
+                retireBundledSeeds()
                 rememberResolvedSources()
             } finally {
                 ready.complete(Unit)
@@ -551,70 +553,19 @@ class LibraryRepository(
         }
     }
 
-    private suspend fun seedBundledIfNeeded() {
-        val names = appContext.assets.list("catalogs")?.sorted().orEmpty()
-            .filter { it.endsWith(".json", ignoreCase = true) }
-        val signature = names.joinToString("|") { name ->
-            val size = appContext.assets.open("catalogs/$name").use { it.readBytes().size }
-            "$name:$size"
-        }
-        val shipped = names.associateWith { BundledSeed.idFor(it) }
-        val existing = db.catalogs().all().filter { it.sourceKind == "bundled" }.map { it.id }.toSet()
-        val plan = BundledSeed.plan(
-            shippedIds = shipped.values.toSet(),
-            existingBundledIds = existing,
-            dismissedIds = settings.dismissedBundled(),
-            signatureMatches = signature == settings.seedSignature(),
-        )
+    private suspend fun retireBundledSeeds() {
+        val plan = BundledSeed.retire(db.catalogs().all().map { it.toInstalled() })
         if (!plan.idle) {
             db.withTransaction {
-                for (id in plan.removeIds) {
-                    dropBundled(id, purgeUnusedPlayables = id in plan.purgePlayablesFor)
-                }
-                for ((name, id) in shipped) {
-                    if (id !in plan.upsertIds) continue
-                    val previous = db.catalogs().get(id)
-                    if (previous != null && CatalogRefresh.bundledContentStays(previous.refreshedAt)) continue
-                    val text = appContext.assets.open("catalogs/$name").bufferedReader().use { it.readText() }
-                    val parsed = CatalogParsers.parseFile(name, text)
-                    if (parsed.format == "json") {
-                        db.playables().upsertAll(playableRows(parsed.posts))
+                for (id in plan.removeIds) dropBundled(id, purgeUnusedPlayables = true)
+                for (id in plan.adoptIds) {
+                    val row = db.catalogs().get(id) ?: continue
+                    if (row.sourceKind == "bundled") {
+                        db.catalogs().upsert(row.copy(sourceKind = "imported"))
                     }
-                    db.clips().deleteCatalog(id)
-                    val clips = CatalogJoiner.build(parsed.posts, playableIndex()).clips.map { it.toEntity(id) }
-                    db.clips().upsertAll(clips)
-                    val resolved = CatalogSource.resolve(
-                        SourceDocument(
-                            rawText = text,
-                            posts = parsed.posts,
-                            displayTitle = previous?.displayTitle() ?: parsed.suggestedName,
-                            catalogName = parsed.suggestedName,
-                            storedPlatform = previous?.sourcePlatform.orEmpty(),
-                            storedAccounts = previous?.sourceAccounts.orEmpty(),
-                        ),
-                        preferStored = true,
-                    )
-                    db.catalogs().upsert(
-                        CatalogEntity(
-                            id = id,
-                            name = parsed.suggestedName,
-                            sourceKind = "bundled",
-                            fileName = name,
-                            storedPath = "",
-                            importedAt = previous?.importedAt ?: 0L,
-                            clipCount = clips.size,
-                            playableCount = clips.count { it.canPlay() },
-                            customName = previous?.customName.orEmpty(),
-                            sourcePlatform = resolved.platform,
-                            sourceAccounts = CatalogSource.encodeAccounts(resolved.handles),
-                            refreshedAt = previous?.refreshedAt ?: 0L,
-                            coverUrl = CatalogCover.fromFirst(clips),
-                        ),
-                    )
                 }
             }
         }
-        if (signature != settings.seedSignature()) settings.setSeedSignature(signature)
         ensureSelection()
     }
 
@@ -676,6 +627,14 @@ class LibraryRepository(
         }
         return uri.lastPathSegment?.substringAfterLast('/') ?: "import"
     }
+
+    private fun CatalogEntity.toInstalled() = InstalledCatalog(
+        id = id,
+        sourceKind = sourceKind,
+        customName = customName,
+        refreshedAt = refreshedAt,
+        storedPath = storedPath,
+    )
 
     private fun preferredCatalogId(catalogs: List<CatalogEntity>): String {
         return BundledSeed.preferredId(
