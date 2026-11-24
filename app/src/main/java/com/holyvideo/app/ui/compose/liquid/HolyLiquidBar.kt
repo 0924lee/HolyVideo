@@ -38,7 +38,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
@@ -289,7 +288,6 @@ internal fun HolyLiquidCapsule(
     val pointer = remember { FloatArray(1) }
     val dragOrigin = remember { FloatArray(1) }
     val dragPx = remember { FloatArray(1) }
-    val spot = remember { PressSpot() }
     val dampedDrag = remember(animationScope, tabs.size, isLtr) {
         DampedDragAnimation(
             animationScope = animationScope,
@@ -305,7 +303,6 @@ internal fun HolyLiquidCapsule(
                 dragging = true
                 pulling = false
                 dragPx[0] = 0f
-                spot.show()
                 updateValue(clock.glide.position)
             },
             onDragStopped = {
@@ -329,7 +326,6 @@ internal fun HolyLiquidCapsule(
                 clock.place(from)
                 aim = target.toFloat()
                 kick++
-                spot.hide()
                 onSelectUpdated(tabs[target])
                 updateValue(target.toFloat())
             },
@@ -339,7 +335,6 @@ internal fun HolyLiquidCapsule(
                 dragging = false
                 clock.place(from)
                 kick++
-                spot.hide()
                 updateValue(tabs.indexOf(selectedUpdated).coerceAtLeast(0).toFloat())
             },
             onDrag = { _, dragAmount ->
@@ -363,17 +358,11 @@ internal fun HolyLiquidCapsule(
         )
     }
     val shown = (if (motion && dragging && pulling) finger else resting).coerceIn(0f, last)
-    val shownHolder = remember { FloatArray(1) }
-    shownHolder[0] = shown
     SideEffect { onPill(shown) }
-    val interactiveHighlight = remember(animationScope, isLtr, dampedDrag) {
-        InteractiveHighlight(animationScope) { layerSize, _ ->
-            val along = (shownHolder[0] + 0.5f) * tabWidthPx
-            val x = if (isLtr) along else layerSize.width - along
-            Offset(x, layerSize.height / 2f)
-        }
-    }
-    spot.highlight = interactiveHighlight
+    // The Miuix press spot fills its layout rectangle and adds white on top.
+    // Officially that draw sits inside the capsule's offscreen clip. Here the icon
+    // row is a sibling of the clip, so the rectangle's corners stick out, and a
+    // light page clamps the add to an opaque plate. The press scale and the drag stay.
     val baseHighlight = rememberGravityRotatedHighlight(indicatorSpecular, extraDegrees = -45f)
     val pillHighlight = rememberGravityRotatedHighlight(indicatorSpecular, extraDegrees = 90f)
     val pageBackdrop = backdrop
@@ -446,13 +435,7 @@ internal fun HolyLiquidCapsule(
                     totalWidthPx = size.width.toFloat()
                     tabWidthPx = ((totalWidthPx - paddingPx * 2f) / tabs.size).coerceAtLeast(0f)
                 }
-                .then(
-                    if (motion) {
-                        interactiveHighlight.modifier.then(dampedDrag.modifier)
-                    } else {
-                        Modifier
-                    },
-                )
+                .then(if (motion) dampedDrag.modifier else Modifier)
                 .height(FloatingBarSpec.CAPSULE_DP.dp)
                 .padding(FloatingBarSpec.INNER_DP.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -485,7 +468,6 @@ internal fun HolyLiquidCapsule(
                     effects = glassEffects,
                     onDrawSurface = glassSurface,
                 )
-                .then(if (motion) interactiveHighlight.modifier else Modifier)
                 .height(FloatingBarSpec.PILL_DP.dp)
                 .padding(horizontal = FloatingBarSpec.INNER_DP.dp)
                 .align(Alignment.CenterStart),
@@ -558,6 +540,7 @@ internal fun HolyLiquidCapsule(
                     Box(
                         Modifier
                             .fillMaxSize()
+                            .graphicsLayer(pillScale)
                             .background(paint.pill.copy(alpha = paint.pill.alpha * pillAlpha), CircleShape),
                     )
                 }
@@ -586,12 +569,6 @@ internal fun HolyLiquidCapsule(
             }
         }
     }
-}
-
-private class PressSpot {
-    var highlight: InteractiveHighlight? = null
-    fun show() { highlight?.showPress() }
-    fun hide() { highlight?.releasePress() }
 }
 
 @Composable

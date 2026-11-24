@@ -2,6 +2,7 @@ package com.holyvideo.app.ui
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.Looper
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
@@ -35,6 +36,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowChoreographer
+import java.util.concurrent.TimeUnit
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 
@@ -352,6 +355,131 @@ class SharedBarHostTest {
     }
 
     @Test
+    fun pressDoesNotPaintARectangleOutsideTheCapsule() {
+        val modes = listOf(
+            Appearance(choice = ThemeChoice.Light, liquidGlass = true, floatingBar = true) to 0f,
+            Appearance(choice = ThemeChoice.Light, liquidGlass = true, floatingBar = true) to 1f,
+            Appearance(choice = ThemeChoice.Dark, liquidGlass = true, floatingBar = true) to 0f,
+            Appearance(choice = ThemeChoice.Dark, liquidGlass = true, floatingBar = true) to 1f,
+            Appearance(choice = ThemeChoice.Light, blur = true, floatingBar = true) to 1f,
+            Appearance(choice = ThemeChoice.Light, floatingBar = true) to 1f,
+        )
+        modes.forEach { (appearance, mix) ->
+            val picks = mutableListOf<MainTab>()
+            val mounted = mountedBar(appearance, mix, picks)
+            val label = "glass=${appearance.liquidGlass} blur=${appearance.blur} theme=${appearance.choice} mix=$mix"
+            val rest = rasterOf(mounted.bar)
+            val restBox = opaqueBox(rest)
+            assertCapsuleCornersClear(rest, restBox, "$label rest")
+            val density = mounted.bar.resources.displayMetrics.density
+            val metrics = FloatingBarSpec.metrics(3, mounted.bar.width / density, 48f)
+            val y = FloatingBarSpec.CAPSULE_DP * density / 2f
+            val x0 = (metrics.sideDp + metrics.innerDp + metrics.itemDp * 0.5f) * density
+            val x1 = (metrics.sideDp + metrics.innerDp + metrics.itemDp * 1.5f) * density
+            val down = SystemClock.uptimeMillis()
+            ShadowChoreographer.setPaused(false)
+            mounted.bar.dispatchTouchEvent(MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, x0, y, 0))
+            frames(mounted.root, 360)
+            val held = rasterOf(mounted.bar)
+            val heldBox = opaqueBox(held)
+            assertCapsuleCornersClear(held, heldBox, "$label press")
+            if (appearance.liquidGlass) {
+                assertTrue(
+                    "$label press did not grow the pill (${restBox.height} -> ${heldBox.height})",
+                    heldBox.height > restBox.height + 8,
+                )
+            }
+            if (mix == 0f && appearance.liquidGlass && appearance.choice == ThemeChoice.Light) {
+                save(held, "bar-1757-press-play-host-not-a-phone.png")
+            }
+            if (mix == 1f && appearance.liquidGlass && appearance.choice == ThemeChoice.Light) {
+                save(held, "bar-1757-press-catalog-host-not-a-phone.png")
+            }
+            mounted.bar.dispatchTouchEvent(MotionEvent.obtain(down, down + 400, MotionEvent.ACTION_MOVE, x1, y, 0))
+            frames(mounted.root, 80)
+            val dragged = rasterOf(mounted.bar)
+            assertCapsuleCornersClear(dragged, opaqueBox(dragged), "$label drag")
+            if (mix == 0f && appearance.liquidGlass && appearance.choice == ThemeChoice.Light) {
+                save(dragged, "bar-1757-drag-host-not-a-phone.png")
+            }
+            mounted.bar.dispatchTouchEvent(MotionEvent.obtain(down, down + 500, MotionEvent.ACTION_CANCEL, x1, y, 0))
+            frames(mounted.root, 80)
+            val cancelled = rasterOf(mounted.bar)
+            if (appearance.liquidGlass) {
+                assertTrue("$label cancel selected $picks", picks.isEmpty())
+            }
+            assertCapsuleCornersClear(cancelled, opaqueBox(cancelled), "$label cancel")
+            cancelled.recycle()
+            rest.recycle()
+            held.recycle()
+            dragged.recycle()
+        }
+
+        val picks = mutableListOf<MainTab>()
+        var place by mutableStateOf(ShellPlace(MainTab.Play))
+        val activity = Robolectric.buildActivity(androidx.appcompat.app.AppCompatActivity::class.java).setup().get()
+        val root = FrameLayout(activity)
+        val bar = ComposeView(activity)
+        activity.setContentView(root)
+        root.addView(bar, FrameLayout.LayoutParams(1080, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        bar.setContent {
+            SharedTabBar(
+                place = place,
+                appearance = Appearance(choice = ThemeChoice.Light, liquidGlass = true, floatingBar = true),
+                landscape = false,
+                chromeVisible = true,
+                slot = CatalogBackdropSlot(),
+                onTab = { picks += it },
+                onBarHeight = {},
+                onKeyboard = {},
+                catalogMix = 0f,
+            )
+        }
+        settle(root, 1080, 800)
+        val density = bar.resources.displayMetrics.density
+        val metrics = FloatingBarSpec.metrics(3, bar.width / density, 48f)
+        val y = FloatingBarSpec.CAPSULE_DP * density / 2f
+        val x1 = (metrics.sideDp + metrics.innerDp + metrics.itemDp * 1.5f) * density
+        val down = SystemClock.uptimeMillis()
+        ShadowChoreographer.setPaused(false)
+        bar.dispatchTouchEvent(MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, x1, y, 0))
+        frames(root, 200)
+        place = ShellPlace(MainTab.Settings)
+        frames(root, 80)
+        val interrupted = rasterOf(bar)
+        assertCapsuleCornersClear(interrupted, opaqueBox(interrupted), "interrupt")
+        interrupted.recycle()
+        bar.dispatchTouchEvent(MotionEvent.obtain(down, down + 300, MotionEvent.ACTION_CANCEL, x1, y, 0))
+        frames(root, 80)
+        assertTrue("interrupt selected $picks", picks.isEmpty())
+
+        val released = mutableListOf<MainTab>()
+        val upBar = mountedBar(
+            Appearance(choice = ThemeChoice.Dark, liquidGlass = true, floatingBar = true),
+            0f,
+            released,
+        )
+        val upDensity = upBar.bar.resources.displayMetrics.density
+        val upMetrics = FloatingBarSpec.metrics(3, upBar.bar.width / upDensity, 48f)
+        val upY = FloatingBarSpec.CAPSULE_DP * upDensity / 2f
+        val from = (upMetrics.sideDp + upMetrics.innerDp + upMetrics.itemDp * 0.5f) * upDensity
+        val to = (upMetrics.sideDp + upMetrics.innerDp + upMetrics.itemDp * 1.5f) * upDensity
+        val start = SystemClock.uptimeMillis()
+        ShadowChoreographer.setPaused(false)
+        upBar.bar.dispatchTouchEvent(MotionEvent.obtain(start, start, MotionEvent.ACTION_DOWN, from, upY, 0))
+        frames(upBar.root, 120)
+        upBar.bar.dispatchTouchEvent(MotionEvent.obtain(start, start + 140, MotionEvent.ACTION_MOVE, to, upY, 0))
+        frames(upBar.root, 80)
+        upBar.bar.dispatchTouchEvent(MotionEvent.obtain(start, start + 240, MotionEvent.ACTION_UP, to, upY, 0))
+        frames(upBar.root, 200)
+        val after = rasterOf(upBar.bar)
+        save(after, "bar-1757-release-host-not-a-phone.png")
+        assertCapsuleCornersClear(after, opaqueBox(after), "release")
+        assertEquals(listOf(MainTab.Resources), released.toList())
+        after.recycle()
+    }
+
+    @Test
     fun solidAndGlassLookKeepTheEndsWithoutAVideoShader() {
         val solid = tones(Appearance(choice = ThemeChoice.Light, floatingBar = true))
         assertTrue("solid play ${hex(solid[0])}", lum(solid[0]) < 0.45f)
@@ -360,6 +488,94 @@ class SharedBarHostTest {
         assertTrue("glass look play ${hex(glass[0])}", lum(glass[0]) < 0.45f)
         assertTrue("glass look catalog ${hex(glass[1])}", lum(glass[1]) > 0.7f)
         assertTrue(kotlin.math.abs(lum(glass[0]) - lum(solid[0])) < 0.2f)
+    }
+
+    private class MountedBar(val root: FrameLayout, val bar: ComposeView)
+
+    private fun mountedBar(appearance: Appearance, mix: Float, picks: MutableList<MainTab>): MountedBar {
+        val activity = Robolectric.buildActivity(androidx.appcompat.app.AppCompatActivity::class.java).setup().get()
+        val root = FrameLayout(activity)
+        val bar = ComposeView(activity)
+        activity.setContentView(root)
+        root.addView(bar, FrameLayout.LayoutParams(1080, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        bar.setContent {
+            SharedTabBar(
+                place = ShellPlace(if (mix <= 0f) MainTab.Play else MainTab.Resources),
+                appearance = appearance,
+                landscape = false,
+                chromeVisible = true,
+                slot = CatalogBackdropSlot(),
+                onTab = { picks += it },
+                onBarHeight = {},
+                onKeyboard = {},
+                catalogMix = mix,
+            )
+        }
+        settle(root, 1080, 800)
+        return MountedBar(root, bar)
+    }
+
+    private fun frames(root: View, millis: Long) {
+        ShadowChoreographer.setPaused(false)
+        val width = MeasureSpec.makeMeasureSpec(1080, MeasureSpec.EXACTLY)
+        val height = MeasureSpec.makeMeasureSpec(800, MeasureSpec.EXACTLY)
+        val steps = (millis / 16L).toInt().coerceAtLeast(1)
+        repeat(steps) {
+            root.measure(width, height)
+            root.layout(0, 0, 1080, 800)
+            shadowOf(Looper.getMainLooper()).idleFor(16, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    private fun rasterOf(view: View): Bitmap {
+        val bitmap = Bitmap.createBitmap(view.width.coerceAtLeast(1), view.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        view.draw(android.graphics.Canvas(bitmap))
+        return bitmap
+    }
+
+    private data class OpaqueBox(val minX: Int, val minY: Int, val maxX: Int, val maxY: Int, val count: Int) {
+        val height: Int get() = maxY - minY
+    }
+
+    private fun opaqueBox(bitmap: Bitmap): OpaqueBox {
+        val width = bitmap.width
+        val height = bitmap.height
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        var minX = width
+        var maxX = 0
+        var minY = height
+        var maxY = 0
+        var count = 0
+        for (y in 0 until height) {
+            val row = y * width
+            for (x in 0 until width) {
+                if (Color.alpha(pixels[row + x]) > 40) {
+                    count++
+                    if (x < minX) minX = x
+                    if (x > maxX) maxX = x
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
+                }
+            }
+        }
+        return OpaqueBox(minX, minY, maxX, maxY, count)
+    }
+
+    private fun assertCapsuleCornersClear(bitmap: Bitmap, box: OpaqueBox, label: String) {
+        assertTrue("$label drew nothing", box.count > 100 && box.maxX > box.minX && box.maxY > box.minY)
+        listOf(
+            box.minX to box.minY,
+            box.maxX to box.minY,
+            box.minX to box.maxY,
+            box.maxX to box.maxY,
+        ).forEach { (x, y) ->
+            val pixel = bitmap.getPixel(x, y)
+            assertTrue(
+                "$label corner ($x,$y) ${hex(pixel)} is filled",
+                Color.alpha(pixel) < 24,
+            )
+        }
     }
 
     private fun tabBar(appearance: Appearance, onTab: (MainTab) -> Unit): ComposeView {
