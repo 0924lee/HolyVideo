@@ -756,8 +756,8 @@ class FeedActivity : AppCompatActivity() {
     }
 
     private fun selectTab(tab: MainTab) {
-        if (tab == place.tab && place.page == ShellPage.Root) return
-        showPlace(ShellNavigation.select(tab), resumePlayback = tab == MainTab.Play)
+        val next = ShellNavigation.switchTab(place, tab) ?: return
+        showPlace(next, resumePlayback = next.tab == MainTab.Play)
     }
 
     private fun showPlace(next: ShellPlace, resumePlayback: Boolean) {
@@ -845,6 +845,8 @@ class FeedActivity : AppCompatActivity() {
             onTab = ::selectTab,
             onOpenTheme = { showPlace(ShellNavigation.openTheme(), resumePlayback = false) },
             onBackTheme = { showPlace(ShellPlace(MainTab.Settings), resumePlayback = false) },
+            onOpenAbout = { showPlace(ShellNavigation.openAbout(), resumePlayback = false) },
+            onBackAbout = { showPlace(ShellPlace(MainTab.Settings), resumePlayback = false) },
             onAppearance = { value ->
                 val shown = appearanceState.value
                 val next = appearanceLatch.edit(shown, value.normalized())

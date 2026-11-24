@@ -80,9 +80,14 @@ fun LibraryScreen(
     onExportAll: () -> Unit,
     title: String = "资源",
     extraBottom: Dp = 0.dp,
+    active: Boolean = true,
 ) {
     val state by model.ui.collectAsStateWithLifecycle()
     var prompt by remember { mutableStateOf<LibraryDialog?>(null) }
+    DisposableEffect(active) {
+        model.setResourcesVisible(active)
+        onDispose { model.setResourcesVisible(false) }
+    }
     LaunchedEffect(Unit) { ScreenLog.open("library") }
     LaunchedEffect(Unit) {
         model.prompts.collect { incoming ->

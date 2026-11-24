@@ -39,6 +39,7 @@ class ShellNavigationTest {
         assertFalse(ShellNavigation.showBar(resources, landscape = false, chromeVisible = true, keyboardOpen = true))
         assertFalse(ShellNavigation.showBar(theme, landscape = false, chromeVisible = true, keyboardOpen = false))
         assertFalse(ShellNavigation.showBar(ShellNavigation.openImport(), landscape = false, chromeVisible = true, keyboardOpen = false))
+        assertFalse(ShellNavigation.showBar(ShellNavigation.openAbout(), landscape = false, chromeVisible = true, keyboardOpen = false))
         assertTrue(ShellNavigation.showBar(resources, landscape = false, chromeVisible = false, keyboardOpen = false))
     }
 
@@ -122,5 +123,26 @@ class ShellNavigationTest {
         val snapPlay = ShellMotion.slide(false, false, 1f, width, 0f, true)
         assertEquals(ShellPresence.Parked, snapPlay.presence)
         assertEquals(width.toFloat(), snapPlay.translationX)
+    }
+
+    @Test
+    fun aSubpageIgnoresATabSelection() {
+        val import = ShellNavigation.openImport()
+        assertNull(ShellNavigation.switchTab(import, MainTab.Play))
+        assertNull(ShellNavigation.switchTab(import, MainTab.Settings))
+        assertNull(ShellNavigation.switchTab(import, MainTab.Resources))
+        val theme = ShellNavigation.openTheme()
+        assertNull(ShellNavigation.switchTab(theme, MainTab.Play))
+        val about = ShellNavigation.openAbout()
+        assertNull(ShellNavigation.switchTab(about, MainTab.Play))
+        assertEquals(ShellPlace(MainTab.Settings), ShellNavigation.back(about))
+    }
+
+    @Test
+    fun theRootStillSwitchesAndIgnoresTheSameTab() {
+        val resources = ShellPlace(MainTab.Resources)
+        assertEquals(ShellPlace(MainTab.Play), ShellNavigation.switchTab(resources, MainTab.Play))
+        assertEquals(ShellPlace(MainTab.Settings), ShellNavigation.switchTab(resources, MainTab.Settings))
+        assertNull(ShellNavigation.switchTab(resources, MainTab.Resources))
     }
 }

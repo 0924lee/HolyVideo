@@ -20,13 +20,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.appcompat.app.AppCompatActivity
 import com.holyvideo.app.catalog.PlayerSettings
-import com.holyvideo.app.ui.DeveloperDetailSheet
 import com.holyvideo.app.catalog.ScaleMode
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Slider
@@ -45,13 +42,13 @@ fun SettingsScreen(
     onExportDebug: () -> Unit,
     onClose: (() -> Unit)? = null,
     onOpenTheme: (() -> Unit)? = null,
+    onOpenAbout: (() -> Unit)? = null,
     extraBottom: Dp = 0.dp,
 ) {
     var baseline by remember { mutableStateOf(settings.normalized()) }
     var current by remember { mutableStateOf(settings.normalized()) }
     var muteBase by remember { mutableStateOf(muted) }
     var soundOff by remember { mutableStateOf(muted) }
-    val activity = LocalContext.current as? AppCompatActivity
     LaunchedEffect(Unit) { ScreenLog.open("settings") }
     LaunchedEffect(settings) {
         val incoming = settings.normalized()
@@ -213,7 +210,6 @@ fun SettingsScreen(
                 onClearCache()
             })
         }
-        Footnote("下次启动生效，不改正在播放的地址。")
 
         SectionLabel("调试")
         GroupCard {
@@ -225,12 +221,15 @@ fun SettingsScreen(
                 ScreenLog.action("settings", "export-debug")
                 onExportDebug()
             })
-        }
-        Footnote("保存到你选的位置，不分享、不上传。没有音量条、亮度或滑动快进。")
-
-        DeveloperSection { developer ->
-            val host = activity ?: return@DeveloperSection
-            DeveloperDetailSheet.show(host, developer)
+            if (onOpenAbout != null) {
+                Hairline()
+                NavRow(
+                    title = "关于",
+                    summary = "",
+                    icon = HolyIcons.Info,
+                    onClick = onOpenAbout,
+                )
+            }
         }
     }
 }

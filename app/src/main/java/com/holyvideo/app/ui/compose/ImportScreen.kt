@@ -126,12 +126,7 @@ internal fun ImportPage(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
         ) { _ ->
             HolyPage(title = "导入", onBack = onBack) {
-                Text(
-                    "选择一种方式。切换只换表单，不采集、不选文件。",
-                    color = colors.onSurfaceVariantSummary,
-                    style = MiuixTheme.textStyles.footnote1,
-                )
-                Column(Modifier.padding(top = 12.dp)) {
+                Column(Modifier.padding(top = 4.dp)) {
                     GroupCard {
                         OverlayDropdownPreference(
                             title = "导入方式",

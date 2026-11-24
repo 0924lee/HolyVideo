@@ -141,6 +141,20 @@ internal object HolyIcons {
         lineTo(13.2f, 12f)
         close()
     }
+    val Info: ImageVector = drawn("Info") {
+        path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
+            disc(12f, 12f, 9f)
+            disc(12f, 12f, 7.1f)
+        }
+        path(fill = SolidColor(Color.Black)) {
+            disc(12f, 8.15f, 1.05f)
+            moveTo(10.95f, 10.6f)
+            lineTo(13.05f, 10.6f)
+            lineTo(13.05f, 16.7f)
+            lineTo(10.95f, 16.7f)
+            close()
+        }
+    }
     // Apache-2.0 Material Icons settings glyph.
     val Settings: ImageVector = ImageVector.Builder("Settings", 24.dp, 24.dp, 24f, 24f).apply {
         addPath(
@@ -715,11 +729,12 @@ internal fun HolyPage(
     footer: @Composable (ColumnScope.() -> Unit)? = null,
     overlayFooter: Boolean = false,
     decoration: (@Composable () -> Unit)? = null,
+    canvas: Color? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (footer != null && overlayFooter) {
         OverlayHolyPage(
-            title, onBack, actionLabel, onAction, reserveInsets, extraBottom, footer, decoration, content,
+            title, onBack, actionLabel, onAction, reserveInsets, extraBottom,             footer, decoration, canvas, content,
         )
         return
     }
@@ -733,7 +748,7 @@ internal fun HolyPage(
     Column(
         Modifier
             .fillMaxSize()
-            .background(GroupedSurface.page(colors))
+            .background(canvas ?: GroupedSurface.page(colors))
             .then(inset),
     ) {
         Row(
@@ -794,6 +809,7 @@ private fun OverlayHolyPage(
     extraBottom: androidx.compose.ui.unit.Dp,
     footer: @Composable ColumnScope.() -> Unit,
     decoration: (@Composable () -> Unit)?,
+    canvas: Color?,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -811,7 +827,7 @@ private fun OverlayHolyPage(
     Box(
         Modifier
             .fillMaxSize()
-            .background(GroupedSurface.page(colors))
+            .background(canvas ?: GroupedSurface.page(colors))
             .then(inset),
     ) {
         Column(Modifier.fillMaxSize()) {
@@ -905,6 +921,27 @@ internal fun SectionLabel(title: String) {
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )
+}
+
+@Composable
+internal fun SectionHeading(
+    title: String,
+    action: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 4.dp, top = 8.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            title,
+            modifier = Modifier.weight(1f),
+            color = MiuixTheme.colorScheme.primary,
+            style = MiuixTheme.textStyles.footnote1,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (action != null) action()
+    }
 }
 
 @Composable
@@ -1187,10 +1224,11 @@ internal fun RowScope.FooterButton(
     onClick: () -> Unit,
     enabled: Boolean = true,
     primary: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     top.yukonga.miuix.kmp.basic.Button(
         onClick = onClick,
-        modifier = Modifier.weight(1f),
+        modifier = modifier.weight(1f),
         enabled = enabled,
         colors = if (primary) {
             top.yukonga.miuix.kmp.basic.ButtonDefaults.buttonColorsPrimary()

@@ -6,7 +6,7 @@ package com.holyvideo.app.shell
  */
 enum class MainTab { Play, Resources, Settings }
 
-enum class ShellPage { Root, Theme, Import }
+enum class ShellPage { Root, Theme, Import, About }
 
 data class ShellPlace(
     val tab: MainTab = MainTab.Play,
@@ -24,9 +24,22 @@ object ShellNavigation {
 
     fun select(tab: MainTab): ShellPlace = ShellPlace(tab, ShellPage.Root)
 
+    /**
+     * A bar or pager selection on the root.
+     * Import and theme own the route until they close. A selection that
+     * arrives because the bar was removed must not replace them.
+     */
+    fun switchTab(place: ShellPlace, tab: MainTab): ShellPlace? {
+        if (place.page != ShellPage.Root) return null
+        if (place.tab == tab) return null
+        return select(tab)
+    }
+
     fun openTheme(): ShellPlace = ShellPlace(MainTab.Settings, ShellPage.Theme)
 
     fun openImport(): ShellPlace = ShellPlace(MainTab.Resources, ShellPage.Import)
+
+    fun openAbout(): ShellPlace = ShellPlace(MainTab.Settings, ShellPage.About)
 
     /**
      * Subpages return to their parent. Resources and settings return to playback.

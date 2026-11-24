@@ -63,6 +63,16 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private var refreshJob: Job? = null
     @Volatile private var refreshAlive = false
     private var pendingIds: List<String> = emptyList()
+    private val notice = RefreshNotice()
+
+    fun setResourcesVisible(visible: Boolean) {
+        if (notice.setVisible(visible)) publishNotice()
+    }
+
+    private fun publishNotice() {
+        val (refreshing, status) = notice.snapshot()
+        _ui.update { it.copy(refreshing = refreshing, refreshStatus = status) }
+    }
 
     init {
         viewModelScope.launch {
@@ -186,7 +196,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private fun begin(ids: List<String>) {
         if (ids.isEmpty() || _ui.value.refreshing || refreshJob?.isActive == true) return
         refreshJob = viewModelScope.launch {
-            _ui.update { it.copy(refreshing = true, refreshStatus = "正在确认来源") }
+            val gen = notice.begin()
+            publishNotice()
             try {
                 val prepared = ids.map { id -> id to repository.inspectSource(id) }
                 if (ids.size == 1) {
@@ -194,18 +205,18 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     val title = titleOf(id)
                     when (source.kind) {
                         SourceKind.NeedsConfig -> {
-                            _ui.update { it.copy(refreshStatus = "") }
+                            notice.result(gen, "")
                             _prompts.emit(LibraryPrompt.Configure(id, title, source.message))
                             return@launch
                         }
                         SourceKind.Unsupported -> {
-                            _ui.update { it.copy(refreshStatus = "") }
+                            notice.result(gen, "")
                             _prompts.emit(LibraryPrompt.Notice(title, source.message))
                             return@launch
                         }
                         SourceKind.Telegram -> {
                             if (!TelegramCredentialStore(getApplication()).isReady()) {
-                                _ui.update { it.copy(refreshStatus = "") }
+                                notice.result(gen, "")
                                 _prompts.emit(LibraryPrompt.Notice(title, "请先打开「导入」，用「从 Telegram 生成」登录后再更新。没有改这份目录。"))
                                 return@launch
                             }
@@ -216,7 +227,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     val message = prepared.joinToString("\n") { (id, source) ->
                         "${titleOf(id)}：${source.message}"
                     }
-                    _ui.update { it.copy(refreshStatus = "") }
+                    notice.result(gen, "")
                     _prompts.emit(LibraryPrompt.Notice("无法更新", message))
                     return@launch
                 }
@@ -224,18 +235,19 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 val needsX = prepared.any { it.second.kind == SourceKind.X }
                 val needsTelegram = prepared.any { it.second.kind == SourceKind.Telegram }
                 if (needsX && savedSession() == null && !needsTelegram) {
-                    _ui.update { it.copy(refreshStatus = "需要 X 登录后才能更新。") }
+                    notice.result(gen, "需要 X 登录后才能更新。")
                     _prompts.emit(LibraryPrompt.Login("更新需要 X 登录。贴上 cookie 后继续，cookie 不会写进目录。"))
                     return@launch
                 }
-                runRefresh(ids)
+                runRefresh(ids, gen)
             } finally {
-                _ui.update { it.copy(refreshing = false) }
+                notice.idle(gen)
+                publishNotice()
             }
         }
     }
 
-    private suspend fun runRefresh(ids: List<String>) {
+    private suspend fun runRefresh(ids: List<String>, gen: Int) {
         val session = savedSession()
         refreshAlive = true
         var progress = BatchProgress()
@@ -248,7 +260,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val title = titleOf(id)
                 val source = repository.inspectSource(id)
-                _ui.update { it.copy(refreshStatus = "${index + 1}/${ids.size} $title") }
+                notice.progress(gen, "${index + 1}/${ids.size} $title")
+                publishNotice()
                 if (source.kind == SourceKind.Telegram) {
                     if (!TelegramCredentialStore(getApplication()).isReady()) {
                         progress = CatalogRefresh.note(progress, RefreshKind.Skipped)
@@ -262,7 +275,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                         },
                         shouldContinue = { refreshAlive },
                         onProgress = { line ->
-                            _ui.update { it.copy(refreshStatus = "${index + 1}/${ids.size} $title · $line") }
+                            notice.progress(gen, "${index + 1}/${ids.size} $title · $line")
+                            publishNotice()
                         },
                     )
                     progress = CatalogRefresh.note(progress, result.kind)
@@ -290,7 +304,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     transport = transport,
                     shouldContinue = { refreshAlive },
                     onProgress = { line ->
-                        _ui.update { it.copy(refreshStatus = "${index + 1}/${ids.size} $title · $line") }
+                        notice.progress(gen, "${index + 1}/${ids.size} $title · $line")
+                        publishNotice()
                     },
                     sleeper = { millis -> kotlinx.coroutines.delay(millis) },
                 )
@@ -327,7 +342,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             val status = listOf(progress.summary(), tail, notes.takeLast(4).joinToString("\n"))
                 .filter { it.isNotBlank() }
                 .joinToString("\n")
-            _ui.update { it.copy(refreshStatus = status) }
+            notice.finish(gen, status)
         }
     }
 

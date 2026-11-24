@@ -32,7 +32,7 @@ data class XCollectUi(
 )
 
 class XCollectViewModel(app: Application) : AndroidViewModel(app) {
-    private val graph = app as HolyVideoApp
+    private val graph get() = getApplication<HolyVideoApp>()
     private val cookies = XCookieStore(app)
     private val _ui = MutableStateFlow(XCollectUi())
     val ui: StateFlow<XCollectUi> = _ui.asStateFlow()

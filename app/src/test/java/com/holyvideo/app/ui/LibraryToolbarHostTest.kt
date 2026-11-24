@@ -552,7 +552,7 @@ class LibraryToolbarHostTest {
             }
         }
         layout(page, 1080, 1920)
-        assertTrue(texts(page).any { it.contains("不采集、不选文件") })
+        assertFalse(texts(page).any { it.contains("不采集、不选文件") })
         assertTrue(texts(page).any { it.contains("点按钮才打开文件选择") })
         write(name, draw(page))
         release(page)
@@ -577,7 +577,8 @@ class LibraryToolbarHostTest {
         }
         layout(page, 1080, 2400)
         assertTrue(texts(page).any { it == "滑到就播" })
-        assertTrue(texts(page).any { it == "下次启动生效，不改正在播放的地址。" })
+        assertFalse(texts(page).any { it.contains("下次启动生效") })
+        assertFalse(texts(page).any { it.contains("保存到你选的位置") })
         write(name, draw(page))
         release(page)
     }

@@ -66,6 +66,17 @@ class PillFollowTest {
     }
 
     @Test
+    fun cancelAfterTheFingerIsUpStaysOnTheChosenPage() {
+        val follow = PillFollow(3, 0)
+        follow.press(1)
+        assertEquals(1, follow.release())
+        assertEquals(1, follow.cancel())
+        assertEquals(1, follow.page)
+        assertEquals(1f, follow.aim, 0f)
+        assertFalse(follow.dragging)
+    }
+
+    @Test
     fun rapidReverseRetargetsWithoutWaitingForThePreviousCell() {
         val follow = PillFollow(3, 0)
         follow.press(2)

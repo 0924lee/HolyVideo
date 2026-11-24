@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
@@ -152,14 +153,14 @@ fun TelegramCollectScreen(
                 }
             }
         }
+    val helpAction: @Composable () -> Unit = {
+        TextAction("说明", emphasize = true, onClick = { help = true })
+    }
     val fields: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
-        Text(
-            "api_id 和 api_hash 在 my.telegram.org 用自己的账号申请。",
-            color = colors.onSurfaceVariantSummary,
-            style = styles.footnote1,
-        )
+        var helpOnSection = false
         if (state.phase == TelegramPhase.NeedCredentials) {
-            SectionLabel("密钥")
+            SectionHeading("密钥", helpAction)
+            helpOnSection = true
             GroupCard {
                 Column(Modifier.padding(16.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
                     TextField(
@@ -200,7 +201,8 @@ fun TelegramCollectScreen(
             } else {
                 VisualTransformation.None
             }
-            SectionLabel("验证")
+            SectionHeading("验证", if (helpOnSection) null else helpAction)
+            if (!helpOnSection) helpOnSection = true
             GroupCard {
                 TextField(
                     value = secret,
@@ -214,7 +216,8 @@ fun TelegramCollectScreen(
             }
         }
         if (ready) {
-            SectionLabel("频道")
+            SectionHeading("频道", helpAction)
+            helpOnSection = true
             GroupCard {
                 TextField(
                     value = channel,
@@ -225,13 +228,17 @@ fun TelegramCollectScreen(
                 )
             }
         }
-        Text(status, modifier = Modifier.padding(top = 16.dp), color = colors.onSurface, style = styles.body2)
+        if (helpOnSection) {
+            Text(status, modifier = Modifier.padding(top = 8.dp), color = colors.onSurface, style = styles.body2)
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(status, modifier = Modifier.weight(1f), color = colors.onSurface, style = styles.body2)
+                helpAction()
+            }
+        }
     }
     if (embedded) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End) {
-                TextAction("说明", emphasize = true, onClick = { help = true })
-            }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
             fields()
             actions()
         }
@@ -239,8 +246,6 @@ fun TelegramCollectScreen(
         HolyPage(
             title = "从 Telegram 生成",
             onBack = onBack,
-            actionLabel = "说明",
-            onAction = { help = true },
             footer = { actions() },
         ) {
             fields()

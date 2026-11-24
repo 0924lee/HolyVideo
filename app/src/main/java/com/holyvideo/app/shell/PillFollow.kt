@@ -53,10 +53,15 @@ class PillFollow(count: Int, start: Int) {
         dragging = false
         aim = target.toFloat()
         page = target
+        origin = page
         return page
     }
 
     fun cancel(): Int {
+        // The bar is removed when import or theme hides it. That cancellation
+        // arrives with no finger down. It is not a cancelled press, and must
+        // not walk back to the page from before the last finished press.
+        if (!dragging) return page
         pulling = false
         dragging = false
         aim = origin.toFloat()

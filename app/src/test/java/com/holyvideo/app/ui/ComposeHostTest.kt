@@ -80,6 +80,7 @@ class ComposeHostTest {
             "ActionRow(\"清除播放缓存\"",
             "ToggleRow(\"调试日志\"",
             "ActionRow(\"导出调试日志\"",
+            "title = \"关于\"",
         ).forEach { marker -> assertIconNear(screen, marker) }
         val theme = source("ThemeScreen.kt")
         listOf(
@@ -104,7 +105,12 @@ class ComposeHostTest {
         assertTrue(bar.contains("tabPress"))
         assertFalse(bar.contains(".shadow("))
         assertFalse(bar.contains("barHighlight"))
-        assertTrue(screen.contains("DeveloperSection"))
+        assertFalse(screen.contains("DeveloperSection"))
+        assertTrue(source("AboutScreen.kt").contains("DeveloperSection"))
+        assertTrue(source("AboutScreen.kt").contains("versionName"))
+        assertFalse(source("AboutScreen.kt").contains("1.7.62"))
+        assertFalse(screen.contains("下次启动生效"))
+        assertFalse(screen.contains("保存到你选的位置"))
         val developers = source("DeveloperWall.kt")
         assertTrue(developers.contains("开发者"))
         assertFalse(developers.contains("DUCK"))
@@ -141,8 +147,12 @@ class ComposeHostTest {
         assertFalse(importer.contains("导入 JSON 并播放"))
         assertTrue(importer.contains("ImportMethod.initial"))
         val x = source("XCollectScreen.kt")
-        listOf("开始生成", "忘记登录状态", "播放目录", "导出 JSON", "导出 Markdown", "用户 id，可选").forEach {
+        listOf("开始生成", "忘记登录状态", "播放目录", "导出 JSON", "导出 Markdown", "cookieLabel").forEach {
             assertTrue(it, x.contains(it))
+        }
+        assertTrue(source("XCollectCopy.kt").contains("已登录"))
+        listOf("用户 id，可选", "或只填 auth_token", "或只填 ct0", "已记住登录，留空即可。").forEach {
+            assertFalse(it, x.contains(it))
         }
         val telegram = source("TelegramCollectScreen.kt")
         listOf("已加入", "退出登录", "清除密钥", "取消", "加入并读取", "api_id", "api_hash").forEach {
@@ -156,8 +166,8 @@ class ComposeHostTest {
         val catalog = repoFile("gradle/libs.versions.toml")
         assertTrue(gradle.contains("minSdk = 26"))
         assertTrue(gradle.contains("applicationId = \"com.holyvideo.app\""))
-        assertTrue(gradle.contains("versionName = \"1.7.60\""))
-        assertTrue(gradle.contains("versionCode = 84"))
+        assertTrue(gradle.contains("versionName = \"1.7.63\""))
+        assertTrue(gradle.contains("versionCode = 87"))
         assertTrue(gradle.contains("libs.miuix.preference"))
         assertTrue(catalog.contains("miuix-preference-android"))
         val quality = source("QualitySheet.kt")
