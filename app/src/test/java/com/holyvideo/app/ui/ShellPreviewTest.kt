@@ -233,7 +233,7 @@ class ShellPreviewTest {
                     GroupCard {
                         ChoiceBlock("倍速", "正在播放的这条马上换速", listOf("1×", "1.25×", "1.5×"), 0, HolyIcons.Speed) {}
                         ToggleRow("循环当前", "播完从头再播。关掉则停住", true, icon = HolyIcons.Loop) {}
-                        ToggleRow("静音", "关闭视频声音，横屏按钮与此相同", false, icon = HolyIcons.Mute) {}
+                        ToggleRow("静音", "关闭视频声音", false, icon = HolyIcons.Mute) {}
                         ActionRow("清除播放缓存", onClick = {}, icon = HolyIcons.Trash)
                     }
                     SectionLabel("外观")

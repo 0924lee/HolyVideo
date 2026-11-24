@@ -103,11 +103,11 @@ class PortraitPlaybackHostTest {
         stage.relayout()
         assertFalse(stage.scrubbing)
         assertEquals(View.GONE, stage.view(R.id.portraitScrubTime).visibility)
-        assertEquals(View.VISIBLE, stage.text(R.id.positionText).visibility)
+        assertEquals(View.GONE, stage.text(R.id.positionText).visibility)
         assertEquals(View.VISIBLE, stage.view(R.id.bottomBlock).visibility)
-        assertEquals(View.VISIBLE, stage.view(R.id.muteButton).visibility)
-        assertEquals(View.GONE, stage.view(R.id.portraitChromeButton).visibility)
-        assertTrue(stage.text(R.id.positionText).text.toString().isNotEmpty())
+        assertEquals(View.GONE, stage.view(R.id.muteButton).visibility)
+        assertEquals(View.VISIBLE, stage.view(R.id.portraitChromeButton).visibility)
+        assertEquals("竖屏", stage.text(R.id.orientationLabel).text.toString())
 
         stage.adapter.screenLandscape = false
         stage.holder.updatePresentation()
@@ -116,6 +116,7 @@ class PortraitPlaybackHostTest {
         assertEquals(View.GONE, stage.view(R.id.portraitScrubTime).visibility)
         assertEquals(View.GONE, stage.view(R.id.muteButton).visibility)
         assertEquals(View.VISIBLE, stage.view(R.id.portraitChromeButton).visibility)
+        assertEquals("横屏", stage.text(R.id.orientationLabel).text.toString())
     }
 
     @Test
@@ -135,7 +136,7 @@ class PortraitPlaybackHostTest {
         assertEquals(View.VISIBLE, stage.view(R.id.portraitChromeButton).visibility)
         assertEquals(View.GONE, stage.view(R.id.playlistButton).visibility)
         assertEquals("显示", stage.text(R.id.portraitChromeLabel).text.toString())
-        val hiddenLift = (stage.view(R.id.sideScroller).layoutParams as FrameLayout.LayoutParams).bottomMargin
+        val hiddenLift = (stage.view(R.id.sideColumn).layoutParams as FrameLayout.LayoutParams).bottomMargin
         dispatch(seek, MotionEvent.ACTION_CANCEL, seek.width * 0.3f, seek.height / 2f)
         stage.relayout()
         assertEquals(View.GONE, stage.view(R.id.portraitScrubTime).visibility)
@@ -145,7 +146,7 @@ class PortraitPlaybackHostTest {
         stage.adapter.chromeVisible = true
         stage.holder.layoutChrome()
         stage.relayout()
-        val shown = (stage.view(R.id.sideScroller).layoutParams as FrameLayout.LayoutParams).bottomMargin
+        val shown = (stage.view(R.id.sideColumn).layoutParams as FrameLayout.LayoutParams).bottomMargin
         assertTrue("hidden=$hiddenLift shown=$shown", hiddenLift > shown)
         assertEquals("隐藏", stage.text(R.id.portraitChromeLabel).text.toString())
         assertEquals(View.VISIBLE, stage.view(R.id.playlistButton).visibility)
@@ -168,27 +169,68 @@ class PortraitPlaybackHostTest {
     }
 
     @Test
-    fun landscapeKeepsTheSoundButtonAndTheAlwaysOnClock() {
-        val stage = stage(width = 1920, height = 1080, landscape = true, bottomInsetDp = 24)
-        assertEquals(View.VISIBLE, stage.view(R.id.muteButton).visibility)
-        assertEquals(View.GONE, stage.view(R.id.portraitChromeButton).visibility)
-        assertEquals(View.VISIBLE, stage.text(R.id.positionText).visibility)
+    fun landscapeMatchesThePortraitClockAndHideButton() {
+        listOf(1920 to 1080, 1280 to 720, 960 to 400).forEach { (width, height) ->
+            val stage = stage(
+                width = width,
+                height = height,
+                landscape = true,
+                bottomInsetDp = 24,
+                caption = if (height < 500) "很长的横屏占位说明".repeat(20) else "厂房航拍占位，不是真实片源",
+            )
+            stage.adapter.startInset = (18 * stage.activity.resources.displayMetrics.density).toInt()
+            stage.adapter.endInset = (40 * stage.activity.resources.displayMetrics.density).toInt()
+            if (height < 500) stage.text(R.id.caption).maxLines = 8
+            stage.relayout()
+            assertEquals(View.GONE, stage.view(R.id.muteButton).visibility)
+            assertEquals(View.VISIBLE, stage.view(R.id.portraitChromeButton).visibility)
+            stage.assertInside(R.id.portraitChromeButton, "hide ${width}x$height")
+            stage.assertInside(R.id.orientationLabel, "direction ${width}x$height")
+            assertEquals(View.GONE, stage.text(R.id.positionText).visibility)
+            assertEquals(View.GONE, stage.view(R.id.portraitScrubTime).visibility)
+            assertEquals(View.GONE, stage.view(R.id.scrubPreview).visibility)
+            assertEquals("竖屏", stage.text(R.id.orientationLabel).text.toString())
+            assertInfoOnLandscapeLabel(stage)
+            val block = stage.view(R.id.bottomBlock)
+            val seekTop = stage.view(R.id.seekColumn).top
+            assertTrue("$width x $height last above seek", block.bottom - block.paddingBottom <= seekTop + 1)
+            showClock(stage, "0:09 / 0:19")
+            assertEquals(View.GONE, stage.view(R.id.bottomBlock).visibility)
+            assertEquals(View.GONE, stage.view(R.id.scrubPreview).visibility)
+            assertClockCentered(stage, "landscape ${width}x$height")
+            val seek = stage.view(R.id.seek) as SeekBar
+            dispatch(seek, MotionEvent.ACTION_CANCEL, seek.width * 0.4f, seek.height / 2f)
+            stage.relayout()
+            assertEquals(View.VISIBLE, stage.view(R.id.bottomBlock).visibility)
+            assertEquals(View.GONE, stage.view(R.id.portraitScrubTime).visibility)
+            assertInfoOnLandscapeLabel(stage)
+        }
+    }
+
+    @Test
+    fun landscapeHideRestoresAndAShortScrubDoesNotLeak() {
+        val stage = stage(width = 1920, height = 1080, landscape = true, bottomInsetDp = 20, sensitive = false)
+        stage.adapter.chromeVisible = false
+        stage.holder.layoutChrome()
+        stage.relayout()
+        assertEquals(View.VISIBLE, stage.view(R.id.portraitChromeButton).visibility)
+        stage.assertInside(R.id.portraitChromeButton, "hidden landscape")
+        assertEquals(View.GONE, stage.view(R.id.orientationButton).visibility)
+        assertEquals("显示", stage.text(R.id.portraitChromeLabel).text.toString())
+        val hidden = (stage.view(R.id.sideColumn).layoutParams as FrameLayout.LayoutParams).bottomMargin
+        stage.adapter.chromeVisible = true
+        stage.holder.layoutChrome()
+        stage.relayout()
+        val shown = (stage.view(R.id.sideColumn).layoutParams as FrameLayout.LayoutParams).bottomMargin
+        assertTrue("hidden=$hidden shown=$shown", hidden > shown)
+        assertEquals("隐藏", stage.text(R.id.portraitChromeLabel).text.toString())
+        showClock(stage, "1:02 / 3:40")
+        assertClockCentered(stage, "landscape after restore")
+        stage.holder.bind(sample(itemKey = "next", caption = "下一条", sensitive = false), false)
+        stage.relayout()
+        assertFalse(stage.scrubbing)
         assertEquals(View.GONE, stage.view(R.id.portraitScrubTime).visibility)
         assertEquals(View.VISIBLE, stage.view(R.id.bottomBlock).visibility)
-        val before = stage.text(R.id.positionText).text.toString()
-        assertTrue(before.contains(" / "))
-        val seek = stage.view(R.id.seek) as SeekBar
-        dispatch(seek, MotionEvent.ACTION_DOWN, seek.width * 0.6f, seek.height / 2f)
-        stage.relayout()
-        assertEquals(View.VISIBLE, stage.view(R.id.scrubPreview).visibility)
-        assertEquals(View.VISIBLE, stage.text(R.id.positionText).visibility)
-        assertEquals(View.VISIBLE, stage.view(R.id.bottomBlock).visibility)
-        assertEquals(View.GONE, stage.view(R.id.portraitScrubTime).visibility)
-        dispatch(seek, MotionEvent.ACTION_CANCEL, seek.width * 0.6f, seek.height / 2f)
-        stage.relayout()
-        assertEquals(View.GONE, stage.view(R.id.scrubPreview).visibility)
-        assertEquals(View.VISIBLE, stage.text(R.id.positionText).visibility)
-        assertNotEquals("", stage.text(R.id.positionText).text.toString())
     }
 
     @Test
@@ -252,8 +294,10 @@ class PortraitPlaybackHostTest {
     @Test
     fun settingsCopyNoLongerClaimsAPortraitSoundButton() {
         val settings = File(repoRoot(), "app/src/main/java/com/holyvideo/app/ui/compose/SettingsScreen.kt").readText()
-        assertTrue(settings.contains("关闭视频声音，横屏按钮与此相同"))
-        assertTrue(settings.contains("竖屏用右侧隐藏按钮"))
+        assertTrue(settings.contains("关闭视频声音"))
+        assertTrue(settings.contains("到时收起横屏界面"))
+        assertFalse(settings.contains("横屏按钮与此相同"))
+        assertFalse(settings.contains("竖屏用右侧隐藏按钮"))
         assertFalse(settings.contains("与画面声音按钮相同"))
         assertFalse(settings.contains("竖屏仍用右上角"))
         assertFalse(settings.contains("声音按钮"))
@@ -308,9 +352,10 @@ class PortraitPlaybackHostTest {
                 abs(center - frame) + 1f < abs(center - oldCenter),
             )
         }
-        val rail = stage.view(R.id.sideScroller)
+        val rail = stage.view(R.id.sideColumn)
         val endGap = root.width - rail.right
-        val expectedEnd = stage.adapter.endInset + (8 * density).toInt()
+        val railEndDp = if (stage.adapter.screenLandscape) 4 else 8
+        val expectedEnd = stage.adapter.endInset + (railEndDp * density).toInt()
         assertTrue(
             "$label rail ${rail.left}-${rail.right} endGap=$endGap expected=$expectedEnd",
             rail.width > 0 && rail.visibility == View.VISIBLE && abs(endGap - expectedEnd) <= 2,
@@ -325,7 +370,8 @@ class PortraitPlaybackHostTest {
             stage.view(R.id.meta)
         }
         val label = stage.text(R.id.orientationLabel)
-        assertEquals("横屏", label.text.toString())
+        val word = if (stage.adapter.screenLandscape) "竖屏" else "横屏"
+        assertEquals(word, label.text.toString())
         val lastBottom = bottomIn(last, root)
         val labelBottom = bottomIn(label, root)
         assertTrue("last=$lastBottom label=$labelBottom", lastBottom > 0 && labelBottom > 0)
@@ -447,6 +493,19 @@ class PortraitPlaybackHostTest {
             set(value) = toggleOf(value)
 
         fun view(id: Int): View = holder.itemView.findViewById(id)
+
+        fun assertInside(id: Int, label: String) {
+            val target = view(id)
+            val targetAt = IntArray(2)
+            val rootAt = IntArray(2)
+            target.getLocationInWindow(targetAt)
+            holder.itemView.getLocationInWindow(rootAt)
+            val top = targetAt[1] - rootAt[1]
+            assertTrue(
+                "$label top=$top height=${target.height} root=${holder.itemView.height}",
+                target.height > 0 && top >= 0 && top + target.height <= holder.itemView.height,
+            )
+        }
 
         fun text(id: Int): TextView = view(id) as TextView
 

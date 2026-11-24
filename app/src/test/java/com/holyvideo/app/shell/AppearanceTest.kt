@@ -27,6 +27,25 @@ class AppearanceTest {
     }
 
     @Test
+    fun qualitySheetStaysOnTheFixedDarkScheme() {
+        listOf(
+            Appearance(ThemeChoice.Light, monet = true),
+            Appearance(ThemeChoice.System, monet = true),
+            Appearance(ThemeChoice.Dark, monet = true, blur = true, liquidGlass = true),
+        ).forEach { source ->
+            val sheet = source.forQualitySheet()
+            assertEquals(ThemeChoice.Dark, sheet.choice)
+            assertFalse(sheet.monet)
+            assertEquals(source.blur, sheet.blur)
+            assertEquals(ThemeChoice.Dark, source.forPlaybackChrome().choice)
+            assertEquals(source.choice, source.choice)
+        }
+        val catalog = Appearance(ThemeChoice.Light, monet = true)
+        assertEquals(ThemeChoice.Light, catalog.choice)
+        assertTrue(catalog.monet)
+    }
+
+    @Test
     fun monetBlurAndGlassStayOffWhenTheSystemCannotDoThem() {
         val asking = Appearance(ThemeChoice.Dark, monet = true, blur = true, floatingBar = true, liquidGlass = true)
         val old = AppearancePolicy.effective(asking, sdk = 26)

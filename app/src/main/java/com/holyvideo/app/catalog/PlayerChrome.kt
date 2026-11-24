@@ -48,23 +48,23 @@ object PlayerChrome {
 
     fun seekShown(chromeVisible: Boolean, scrubbing: Boolean): Boolean = chromeVisible || scrubbing
 
-    /** Portrait shows the clock only while the finger is on the seek bar. Landscape keeps it. */
-    fun elapsedShown(landscape: Boolean, scrubbing: Boolean): Boolean = landscape || scrubbing
+    /** Both orientations show the clock only while the finger is on the seek bar. */
+    fun elapsedShown(landscape: Boolean, scrubbing: Boolean): Boolean = scrubbing
 
-    /** Portrait tucks the account block away for the scrub clock. Landscape leaves it. */
+    /** Both orientations tuck the account block away while that clock is showing. */
     fun metaShown(landscape: Boolean, chromeVisible: Boolean, scrubbing: Boolean): Boolean {
         if (!chromeVisible) return false
-        return landscape || !scrubbing
+        return !scrubbing
     }
 
-    fun topBarShown(landscape: Boolean): Boolean = landscape
+    fun topBarShown(landscape: Boolean): Boolean = false
 
-    fun soundButtonShown(landscape: Boolean): Boolean = landscape
+    fun soundButtonShown(landscape: Boolean): Boolean = false
 
     /**
-     * Distance from the bottom of the screen to the bottom of the portrait
-     * scrub clock. The clock stays above the seek bar. The account block does
-     * not use this inset; its last line follows the portrait side-button label.
+     * Distance from the bottom of the screen to the bottom of the scrub clock.
+     * The clock stays above the seek bar in both orientations. The account
+     * block does not use this inset; its last line follows the direction label.
      */
     fun portraitMetaBottomPx(
         bottomInsetPx: Int,

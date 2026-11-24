@@ -31,17 +31,18 @@ class PlayerChromeTest {
     fun portraitClockAppearsOnlyWhileScrubbingAndLinesUpWithTheMeta() {
         assertFalse(PlayerChrome.elapsedShown(landscape = false, scrubbing = false))
         assertTrue(PlayerChrome.elapsedShown(landscape = false, scrubbing = true))
-        assertTrue(PlayerChrome.elapsedShown(landscape = true, scrubbing = false))
+        assertFalse(PlayerChrome.elapsedShown(landscape = true, scrubbing = false))
         assertTrue(PlayerChrome.elapsedShown(landscape = true, scrubbing = true))
         assertTrue(PlayerChrome.metaShown(landscape = false, chromeVisible = true, scrubbing = false))
         assertFalse(PlayerChrome.metaShown(landscape = false, chromeVisible = true, scrubbing = true))
         assertFalse(PlayerChrome.metaShown(landscape = false, chromeVisible = false, scrubbing = false))
         assertFalse(PlayerChrome.metaShown(landscape = false, chromeVisible = false, scrubbing = true))
-        assertTrue(PlayerChrome.metaShown(landscape = true, chromeVisible = true, scrubbing = true))
+        assertFalse(PlayerChrome.metaShown(landscape = true, chromeVisible = true, scrubbing = true))
+        assertTrue(PlayerChrome.metaShown(landscape = true, chromeVisible = true, scrubbing = false))
         assertFalse(PlayerChrome.topBarShown(landscape = false))
-        assertTrue(PlayerChrome.topBarShown(landscape = true))
+        assertFalse(PlayerChrome.topBarShown(landscape = true))
         assertFalse(PlayerChrome.soundButtonShown(landscape = false))
-        assertTrue(PlayerChrome.soundButtonShown(landscape = true))
+        assertFalse(PlayerChrome.soundButtonShown(landscape = true))
         val seekTop = 120 + 12 + 144
         val bottom = PlayerChrome.portraitMetaBottomPx(
             bottomInsetPx = 120,

@@ -1438,12 +1438,13 @@ class FeedActivity : AppCompatActivity() {
 
 internal object FeedTopBar {
     fun apply(bar: android.widget.LinearLayout, landscape: Boolean, chromeVisible: Boolean) {
-        bar.visibility = if (PlayerChrome.topBarShown(landscape)) android.view.View.VISIBLE else android.view.View.GONE
-        val chips = if (landscape && chromeVisible) android.view.View.VISIBLE else android.view.View.GONE
+        val shown = PlayerChrome.topBarShown(landscape)
+        bar.visibility = if (shown) android.view.View.VISIBLE else android.view.View.GONE
+        val chips = if (shown && chromeVisible) android.view.View.VISIBLE else android.view.View.GONE
         bar.findViewById<android.view.View>(com.holyvideo.app.R.id.catalogButton).visibility = chips
         bar.findViewById<android.view.View>(com.holyvideo.app.R.id.accountButton).visibility = chips
         bar.findViewById<android.view.View>(com.holyvideo.app.R.id.counter).visibility = chips
         bar.findViewById<android.view.View>(com.holyvideo.app.R.id.chromeToggle).visibility =
-            if (landscape) android.view.View.VISIBLE else android.view.View.GONE
+            if (shown) android.view.View.VISIBLE else android.view.View.GONE
     }
 }

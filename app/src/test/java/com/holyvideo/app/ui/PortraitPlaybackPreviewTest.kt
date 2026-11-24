@@ -48,9 +48,19 @@ class PortraitPlaybackPreviewTest {
         }
     }
 
-    private fun draw(choice: ThemeChoice, scrubbing: Boolean): Bitmap {
-        val width = 1080
-        val height = 1920
+    @Test
+    fun landscapeNormalAndScrub() {
+        save(draw(ThemeChoice.Dark, scrubbing = false, width = 1920, height = 1080, landscape = true), "landscape-play-normal-host-not-a-phone.png")
+        save(draw(ThemeChoice.Light, scrubbing = true, width = 1920, height = 1080, landscape = true), "landscape-play-scrub-host-not-a-phone.png")
+    }
+
+    private fun draw(
+        choice: ThemeChoice,
+        scrubbing: Boolean,
+        width: Int = 1080,
+        height: Int = 1920,
+        landscape: Boolean = false,
+    ): Bitmap {
         val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
         val root = FrameLayout(activity)
         activity.setContentView(root)
@@ -67,6 +77,7 @@ class PortraitPlaybackPreviewTest {
             onChromeNudged = {},
             onToggleChrome = {},
         )
+        adapter.screenLandscape = landscape
         val holder = adapter.onCreateViewHolder(root, 0)
         root.addView(holder.itemView, FrameLayout.LayoutParams(width, height))
         holder.bind(sample(), mutedNow = false)
