@@ -7,6 +7,8 @@ import com.holyvideo.app.catalog.SourceDocument
 import com.holyvideo.app.catalog.SourceKind
 import com.holyvideo.app.catalog.directlyPlayable
 import com.holyvideo.app.player.PlaybackDebugLog
+import com.holyvideo.app.ui.pikpakImportWrites
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -107,15 +109,130 @@ class PikPakImportTest {
         assertTrue(stopped.videos.isNotEmpty())
         val message = PikPakWalk.message("片子", stopped)
         assertTrue(message.contains("没有列完"))
-        assertTrue(message.contains("文件夹"))
+        assertTrue(message.contains("没有写入"))
+        assertFalse(message.contains("已写入"))
+        assertFalse(pikpakImportWrites(stopped.stop, stopped.videos.size))
         val cancelled = PikPakWalk.collect(
             rootId = "",
             list = { parent -> tree[parent].orEmpty() },
             shouldContinue = { false },
         )
         assertEquals(PikPakWalkStop.Cancelled, cancelled.stop)
-        assertTrue(PikPakWalk.message("片子", cancelled).contains("已取消"))
-        assertFalse(com.holyvideo.app.ui.pikpakImportWrites(cancelled.stop))
+        assertEquals(0, cancelled.foldersListed)
+        val cancelText = PikPakWalk.message("片子", cancelled)
+        assertTrue(cancelText.contains("已取消"))
+        assertFalse(cancelText.contains("已经列完"))
+        assertFalse(cancelText.contains("没有视频"))
+        assertFalse(pikpakImportWrites(cancelled.stop, cancelled.videos.size))
+        val empty = PikPakWalk.collect(
+            rootId = "gone",
+            list = { emptyList() },
+        )
+        assertNull(empty.stop)
+        assertEquals(0, empty.videos.size)
+        assertEquals(1, empty.foldersListed)
+        val emptyText = PikPakWalk.message("片子", empty)
+        assertTrue(emptyText.contains("没有视频"))
+        assertFalse(emptyText.contains("已取消"))
+        assertFalse(pikpakImportWrites(empty.stop, empty.videos.size))
+    }
+
+    @Test
+    fun nestedVideosSurvivePagingAndMixedFiles() = runBlocking {
+        val pages = mapOf(
+            "root" to listOf(
+                PikPakPageBatch(
+                    listOf(PikPakNode("sub", "子文件夹", folder = true), PikPakNode("note", "说明.txt", folder = false)),
+                    "page-2",
+                ),
+                PikPakPageBatch(listOf(video("later")), ""),
+            ),
+            "sub" to listOf(PikPakPageBatch(listOf(video("inside")), "")),
+        )
+        val seen = mutableMapOf<String, Int>()
+        val result = PikPakWalk.collect(
+            rootId = "root",
+            list = { parent ->
+                val batches = pages[parent].orEmpty()
+                val gathered = PikPakPages.gather(
+                    load = { token ->
+                        val index = if (token.isEmpty()) 0 else token.removePrefix("page-").toInt() - 1
+                        batches[index]
+                    },
+                )
+                seen[parent] = gathered.pages
+                assertNull(gathered.stop)
+                gathered.nodes
+            },
+        )
+        assertNull(result.stop)
+        assertEquals(setOf("hash-later", "hash-inside"), result.videos.map { it.hash }.toSet())
+        assertEquals(2, seen["root"])
+        assertEquals(1, seen["sub"])
+        assertTrue(pikpakImportWrites(result.stop, result.videos.size))
+        val text = PikPakWalk.message("片子", result)
+        assertTrue(text.contains("收入 2 个视频"))
+        assertFalse(text.contains("已取消"))
+    }
+
+    @Test
+    fun pageGatherStopsOnRepeatTokenAndOnCancel() = runBlocking {
+        val repeated = PikPakPages.gather(
+            load = { PikPakPageBatch(listOf(video("only")), "again") },
+            maxPages = 5,
+        )
+        assertEquals(PikPakWalkStop.Error, repeated.stop)
+        assertEquals(2, repeated.pages)
+        var calls = 0
+        val cancelled = PikPakPages.gather(
+            load = {
+                calls += 1
+                PikPakPageBatch(listOf(video("one")), "next")
+            },
+            shouldContinue = { calls == 0 },
+        )
+        assertEquals(PikPakWalkStop.Cancelled, cancelled.stop)
+        assertEquals(1, cancelled.pages)
+        var pageNumber = 0
+        val capped = PikPakPages.gather(
+            load = {
+                pageNumber += 1
+                PikPakPageBatch(listOf(video("page$pageNumber")), "token-$pageNumber")
+            },
+            maxPages = 2,
+        )
+        assertEquals(PikPakWalkStop.Pages, capped.stop)
+        assertEquals(2, capped.pages)
+        assertFalse(PikPakWalk.message("片子", PikPakWalkResult(emptyList(), 0, PikPakWalkStop.Pages)).contains("已写入"))
+    }
+
+    @Test
+    fun finishedListingJobDoesNotCancelTheNextImport() {
+        val finished = Job()
+        finished.complete()
+        val run = PikPakImportRun()
+        val token = run.tryStart()
+        assertTrue(token != null)
+        assertFalse(finished.isActive)
+        assertTrue(run.allow(token!!))
+        assertNull(run.tryStart())
+        run.cancel()
+        assertFalse(run.allow(token))
+        assertFalse(run.running())
+        run.finish(token)
+        val again = run.tryStart()
+        assertTrue(again != null)
+        assertTrue(run.allow(again!!))
+        run.finish(again)
+    }
+
+    @Test
+    fun videoDetectionKeepsDurationWithoutAMime() {
+        val bare = PikPakNode("id", "无后缀", folder = false, durationSec = 12, hash = "abc")
+        val text = PikPakNode("id2", "说明.txt", folder = false, mime = "text/plain")
+        assertTrue(PikPakWalk.isVideo(bare))
+        assertFalse(PikPakWalk.isVideo(text))
+        assertFalse(PikPakWalk.isVideo(PikPakNode("id3", "目录", folder = true)))
     }
 
     @Test

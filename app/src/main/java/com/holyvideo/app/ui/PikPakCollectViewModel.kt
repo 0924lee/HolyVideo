@@ -9,7 +9,9 @@ import com.holyvideo.app.pikpak.PikPakBusyException
 import com.holyvideo.app.pikpak.PikPakErrors
 import com.holyvideo.app.pikpak.PikPakFolder
 import com.holyvideo.app.pikpak.PikPakHub
+import com.holyvideo.app.pikpak.PikPakImportRun
 import com.holyvideo.app.pikpak.PikPakWalkStop
+import com.holyvideo.app.player.PlaybackDebug
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,11 +37,13 @@ class PikPakCollectViewModel(app: Application) : AndroidViewModel(app) {
     private val hub = PikPakHub.get(app)
     private val _ui = MutableStateFlow(PikPakCollectUi())
     val ui: StateFlow<PikPakCollectUi> = _ui.asStateFlow()
-    private var job: Job? = null
+    private var browseJob: Job? = null
+    private var importJob: Job? = null
+    private val imports = PikPakImportRun()
     private var catalogId: String? = null
 
     init {
-        job = viewModelScope.launch {
+        browseJob = viewModelScope.launch {
             _ui.update { it.copy(busy = true, status = "正在恢复登录") }
             val restored = runCatching { hub.restore() }.getOrNull()
             if (restored.isNullOrBlank()) {
@@ -54,11 +58,11 @@ class PikPakCollectViewModel(app: Application) : AndroidViewModel(app) {
     fun catalogId(): String? = catalogId
 
     fun login(account: String, password: String, remember: Boolean) {
-        if (job?.isActive == true || hub.loginInFlight()) {
+        if (browseJob?.isActive == true || hub.loginInFlight()) {
             _ui.update { it.copy(status = "正在登录", failed = false) }
             return
         }
-        job = viewModelScope.launch {
+        browseJob = viewModelScope.launch {
             _ui.update { it.copy(busy = true, failed = false, status = "正在登录", canPlay = false) }
             try {
                 val sub = hub.login(account, password, remember)
@@ -78,8 +82,8 @@ class PikPakCollectViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun logout() {
-        if (job?.isActive == true) return
-        job = viewModelScope.launch {
+        if (imports.running() || browseJob?.isActive == true) return
+        browseJob = viewModelScope.launch {
             hub.logout()
             catalogId = null
             _ui.value = PikPakCollectUi(status = "已退出。这台手机上的登录状态已删除。")
@@ -87,8 +91,8 @@ class PikPakCollectViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun forget() {
-        if (job?.isActive == true) return
-        job = viewModelScope.launch {
+        if (imports.running() || browseJob?.isActive == true) return
+        browseJob = viewModelScope.launch {
             hub.forget()
             catalogId = null
             _ui.value = PikPakCollectUi(status = "已清除这台手机上保存的登录。目录里的文件编号不受影响。")
@@ -106,61 +110,100 @@ class PikPakCollectViewModel(app: Application) : AndroidViewModel(app) {
         openParent(path.lastOrNull()?.id.orEmpty(), path)
     }
 
+    fun retry() {
+        if (_ui.value.importing) return
+        openParent(_ui.value.path.lastOrNull()?.id.orEmpty(), _ui.value.path)
+    }
+
     fun importHere() {
-        if (job?.isActive == true) {
+        if (_ui.value.busy && !imports.running()) return
+        val token = imports.tryStart()
+        if (token == null) {
             _ui.update { it.copy(status = "正在导入", failed = false) }
             return
         }
         val state = _ui.value
-        if (!state.loggedIn) return
+        if (!state.loggedIn) {
+            imports.finish(token)
+            return
+        }
         val folderId = state.path.lastOrNull()?.id.orEmpty()
         val title = state.path.joinToString("/") { it.name }.ifBlank { "网盘根目录" }
-        job = viewModelScope.launch {
+        importJob = viewModelScope.launch {
             _ui.update { it.copy(importing = true, busy = true, failed = false, canPlay = false, status = "正在列出") }
             try {
                 val outcome = hub.collect(
                     folderId = folderId,
                     title = title,
                     onProgress = { line -> _ui.update { current -> current.copy(status = line) } },
-                    shouldContinue = { job?.isActive == true },
+                    shouldContinue = { imports.allow(token) },
                 )
-                if (outcome.message.contains("已取消")) {
-                    _ui.update { it.copy(importing = false, busy = false, status = outcome.message, failed = false) }
+                if (!imports.allow(token) || outcome.stop == PikPakWalkStop.Cancelled) {
+                    PlaybackDebug.note("pp-scan", "step" to "cancel", "reason" to "flag")
+                    _ui.update { it.copy(importing = false, busy = false, failed = false, canPlay = false, status = outcome.message) }
                     return@launch
                 }
-                if (outcome.kept == 0) {
-                    _ui.update { it.copy(importing = false, busy = false, failed = true, status = outcome.message) }
+                if (outcome.stop != null || outcome.kept == 0 || outcome.json.isBlank()) {
+                    _ui.update {
+                        it.copy(
+                            importing = false,
+                            busy = false,
+                            failed = outcome.stop != null,
+                            canPlay = false,
+                            status = outcome.message,
+                        )
+                    }
                     return@launch
                 }
                 val summary = graph.repository.import(
                     listOf(ImportFile("$title.json", outcome.json.toByteArray(Charsets.UTF_8))),
                 )
                 catalogId = summary.catalogIds.firstOrNull()
-                val extra = if (!outcome.complete) "\n${outcome.message}" else ""
                 _ui.update {
                     it.copy(
                         importing = false,
                         busy = false,
                         failed = false,
                         canPlay = catalogId != null,
-                        status = "已写入 ${outcome.kept} 个视频。$extra".trim(),
+                        status = "已写入 ${outcome.kept} 个视频。",
                     )
                 }
             } catch (error: CancellationException) {
-                _ui.update { it.copy(importing = false, busy = false, status = "已取消，这次没有写入目录。", failed = false) }
+                PlaybackDebug.note("pp-scan", "step" to "cancel", "reason" to "scope")
+                _ui.update {
+                    it.copy(
+                        importing = false,
+                        busy = false,
+                        failed = false,
+                        canPlay = false,
+                        status = "「$title」已取消，这次没有写入目录。",
+                    )
+                }
             } catch (error: Exception) {
                 _ui.update {
-                    it.copy(importing = false, busy = false, failed = true, status = PikPakErrors.userMessage(error))
+                    it.copy(importing = false, busy = false, failed = true, canPlay = false, status = PikPakErrors.userMessage(error))
                 }
+            } finally {
+                imports.finish(token)
             }
         }
     }
 
     fun cancel() {
-        val running = job
-        if (running == null || !running.isActive) return
-        running.cancel()
-        _ui.update { it.copy(importing = false, busy = false, status = "已取消，这次没有写入目录。", failed = false) }
+        if (!imports.running()) return
+        imports.cancel()
+        importJob?.cancel()
+        PlaybackDebug.note("pp-scan", "step" to "cancel", "reason" to "button")
+        val title = _ui.value.path.joinToString("/") { it.name }.ifBlank { "这个文件夹" }
+        _ui.update {
+            it.copy(
+                importing = false,
+                busy = false,
+                failed = false,
+                canPlay = false,
+                status = "「$title」已取消，这次没有写入目录。",
+            )
+        }
     }
 
     private fun openParent(
@@ -168,22 +211,38 @@ class PikPakCollectViewModel(app: Application) : AndroidViewModel(app) {
         path: List<PikPakFolder> = _ui.value.path,
         cancelCurrent: Boolean = true,
     ) {
-        if (cancelCurrent) job?.cancel()
-        job = viewModelScope.launch {
+        if (_ui.value.importing) return
+        if (cancelCurrent) browseJob?.cancel()
+        browseJob = viewModelScope.launch {
             _ui.update { it.copy(busy = true, failed = false, path = path, status = "正在读取文件夹") }
             try {
                 val folders = hub.listFolders(parentId)
-                val empty = if (folders.isEmpty()) "这个位置没有子文件夹。仍可以用它导入里面的视频。" else ""
-                _ui.update {
-                    it.copy(busy = false, folders = folders, path = path, status = empty, failed = false, loggedIn = true)
+                val empty = ""
+                _ui.update { current ->
+                    if (current.importing) current.copy(folders = folders, path = path) else current.copy(
+                        busy = false,
+                        folders = folders,
+                        path = path,
+                        status = empty,
+                        failed = false,
+                        loggedIn = true,
+                    )
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                _ui.update { it.copy(busy = false, failed = true, folders = emptyList(), status = PikPakErrors.userMessage(error)) }
+                _ui.update { current ->
+                    if (current.importing) current else current.copy(
+                        busy = false,
+                        failed = true,
+                        folders = emptyList(),
+                        status = PikPakErrors.userMessage(error),
+                    )
+                }
             }
         }
     }
 }
 
-internal fun pikpakImportWrites(stop: PikPakWalkStop?): Boolean = stop != PikPakWalkStop.Cancelled
+internal fun pikpakImportWrites(stop: PikPakWalkStop?, videos: Int): Boolean =
+    stop == null && videos > 0

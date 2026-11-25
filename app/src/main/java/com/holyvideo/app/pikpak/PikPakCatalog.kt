@@ -17,6 +17,7 @@ data class PikPakCollectResult(
     val message: String,
     val folderId: String,
     val accountId: String,
+    val stop: PikPakWalkStop? = null,
 )
 
 object PikPakCatalog {

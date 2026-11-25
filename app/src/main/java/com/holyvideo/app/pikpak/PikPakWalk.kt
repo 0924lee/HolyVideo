@@ -28,6 +28,7 @@ enum class PikPakWalkStop {
     Folders,
     Depth,
     Time,
+    Pages,
     Cancelled,
     Error,
 }
@@ -52,12 +53,21 @@ object PikPakWalk {
 
     fun isVideo(node: PikPakNode): Boolean {
         if (node.folder) return false
-        if (node.mime.startsWith("video/", ignoreCase = true)) return true
-        val ext = node.extension.lowercase().removePrefix(".")
-        if (ext in extensions) return true
-        val named = node.name.substringAfterLast('.', "").lowercase()
-        if (named in extensions && node.name.contains('.')) return true
-        return node.variants.any { !it.original && it.mediaId?.isNotBlank() == true }
+        val mime = node.mime.lowercase()
+        if (mime.startsWith("video/")) return true
+        if (mime.contains("matroska") || mime.contains("mp4") || mime.contains("mpeg")) return true
+        if (extensionOf(node) in extensions) return true
+        if (node.durationSec > 0L) return true
+        if (node.width > 0 && node.height > 0) return true
+        return node.variants.any { it.original || it.mediaId?.isNotBlank() == true }
+    }
+
+    fun extensionOf(node: PikPakNode): String {
+        val direct = node.extension.lowercase().removePrefix(".")
+        if (direct.isNotBlank() && direct.length <= 5 && '.' !in direct) return direct
+        val named = node.name.substringAfterLast('.', "")
+        if (named.isBlank() || named == node.name || named.length > 5) return ""
+        return named.lowercase()
     }
 
     suspend fun collect(
@@ -91,8 +101,11 @@ object PikPakWalk {
             }
             val children = try {
                 list(parent)
-            } catch (_: kotlinx.coroutines.CancellationException) {
-                return PikPakWalkResult(videos, listed, PikPakWalkStop.Cancelled, skipped)
+            } catch (halt: PikPakScanHalt) {
+                return PikPakWalkResult(videos, listed, halt.stop, skipped)
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                // A real coroutine cancel is not an empty folder and must not be written.
+                throw error
             } catch (_: Exception) {
                 return PikPakWalkResult(videos, listed, PikPakWalkStop.Error, skipped)
             }
@@ -117,20 +130,105 @@ object PikPakWalk {
 
     fun message(title: String, result: PikPakWalkResult): String {
         val name = title.ifBlank { "这个文件夹" }
-        val count = "收入 ${result.videos.size} 个视频，列出 ${result.foldersListed} 个文件夹。"
-        val tail = when (result.stop) {
-            null -> "这个文件夹和子文件夹已经列完。"
-            PikPakWalkStop.Folders -> "文件夹数量到了上限，没有列完。已经看到的视频会写入，剩下的这次没有。"
-            PikPakWalkStop.Depth -> "子文件夹层数到了上限，没有列完。已经看到的视频会写入。"
-            PikPakWalkStop.Time -> "列出时间到了，没有列完。已经看到的视频会写入。"
-            PikPakWalkStop.Cancelled -> "已取消，这次没有写入目录。"
-            PikPakWalkStop.Error -> "有一个文件夹没有读到，没有列完。已经看到的视频会写入。"
+        if (result.stop == PikPakWalkStop.Cancelled) {
+            return "「$name」已取消，这次没有写入目录。"
         }
+        val seen = "看到 ${result.videos.size} 个视频，列出 ${result.foldersListed} 个文件夹。"
         val skipped = if (result.skippedWithoutHash > 0) {
             "另有 ${result.skippedWithoutHash} 个视频没有内容编号，没有收入。"
         } else {
             ""
         }
-        return listOf("「$name」", count, tail, skipped).filter { it.isNotBlank() }.joinToString("\n")
+        if (result.stop == null) {
+            val body = if (result.videos.isEmpty()) {
+                "「$name」这个文件夹和子文件夹已经列完。没有视频。"
+            } else {
+                "「$name」这个文件夹和子文件夹已经列完。收入 ${result.videos.size} 个视频。"
+            }
+            return listOf(body, skipped).filter { it.isNotBlank() }.joinToString("\n")
+        }
+        val why = when (result.stop) {
+            PikPakWalkStop.Folders -> "文件夹数量到了上限，没有列完。"
+            PikPakWalkStop.Depth -> "子文件夹层数到了上限，没有列完。"
+            PikPakWalkStop.Time -> "列出时间到了，没有列完。"
+            PikPakWalkStop.Pages -> "有一个文件夹的页数到了上限，没有列完。"
+            PikPakWalkStop.Error -> "有一个文件夹没有读到，没有列完。"
+            PikPakWalkStop.Cancelled -> "已取消。"
+        }
+        return listOf(
+            "「$name」$why",
+            seen,
+            "这次没有写入目录，原来的目录还在。",
+            skipped,
+        ).filter { it.isNotBlank() }.joinToString("\n")
+    }
+}
+
+/** Stops a walk without looking like a successful empty folder. */
+class PikPakScanHalt(val stop: PikPakWalkStop) : Exception()
+
+data class PikPakPageBatch(val nodes: List<PikPakNode>, val nextToken: String)
+
+data class PikPakPageGather(
+    val nodes: List<PikPakNode>,
+    val pages: Int,
+    val folders: Int,
+    val videos: Int,
+    val other: Int,
+    val stop: PikPakWalkStop?,
+)
+
+object PikPakPages {
+    suspend fun gather(
+        load: suspend (token: String) -> PikPakPageBatch,
+        shouldContinue: () -> Boolean = { true },
+        maxPages: Int = 200,
+    ): PikPakPageGather {
+        val nodes = mutableListOf<PikPakNode>()
+        val seen = HashSet<String>()
+        var token = ""
+        var pages = 0
+        while (true) {
+            if (!shouldContinue()) {
+                return packed(nodes, pages, PikPakWalkStop.Cancelled)
+            }
+            if (!seen.add(token)) {
+                return packed(nodes, pages, PikPakWalkStop.Error)
+            }
+            val batch = try {
+                load(token)
+            } catch (halt: PikPakScanHalt) {
+                return packed(nodes, pages, halt.stop)
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                return packed(nodes, pages, PikPakWalkStop.Error)
+            }
+            pages += 1
+            nodes += batch.nodes
+            val next = batch.nextToken
+            if (next.isEmpty()) return packed(nodes, pages, null)
+            if (seen.contains(next)) return packed(nodes, pages, PikPakWalkStop.Error)
+            if (pages >= maxPages) return packed(nodes, pages, PikPakWalkStop.Pages)
+            token = next
+        }
+    }
+
+    private fun packed(
+        nodes: List<PikPakNode>,
+        pages: Int,
+        stop: PikPakWalkStop?,
+    ): PikPakPageGather {
+        var folders = 0
+        var videos = 0
+        var other = 0
+        for (node in nodes) {
+            when {
+                node.folder -> folders += 1
+                PikPakWalk.isVideo(node) -> videos += 1
+                else -> other += 1
+            }
+        }
+        return PikPakPageGather(nodes, pages, folders, videos, other, stop)
     }
 }

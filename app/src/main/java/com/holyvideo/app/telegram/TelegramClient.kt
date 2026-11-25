@@ -1600,7 +1600,7 @@ class TelegramClient private constructor(context: Context) {
             "zh-CN",
             Build.MODEL.orEmpty().ifBlank { "Android" },
             Build.VERSION.RELEASE.orEmpty().ifBlank { "Android" },
-            "1.7.66",
+            "1.7.67",
         )
     }
 

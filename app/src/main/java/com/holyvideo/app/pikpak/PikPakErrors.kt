@@ -28,6 +28,15 @@ object PikPakErrors {
     }
 }
 
+internal fun scanDetail(error: Throwable): String {
+    val text = PikPakSecrets.redact(error.message.orEmpty())
+    val lower = text.lowercase()
+    if (lower.contains("http") || lower.contains("token") || lower.contains("@") || lower.contains("bearer")) {
+        return error.javaClass.simpleName
+    }
+    return text.take(80).ifBlank { error.javaClass.simpleName }
+}
+
 object PikPakSecrets {
     private val assignment = Regex(
         "(?i)(access[_-]?token|refresh[_-]?token|client[_-]?secret|captcha[_-]?token|password|api[_-]?hash|auth[_-]?token)" +

@@ -132,6 +132,15 @@ internal object HolyIcons {
             close()
         }
     }
+    val Folder: ImageVector = icon("Folder") {
+        moveTo(3f, 6.2f)
+        lineTo(9.2f, 6.2f)
+        lineTo(11f, 8.2f)
+        lineTo(21f, 8.2f)
+        lineTo(21f, 19.2f)
+        lineTo(3f, 19.2f)
+        close()
+    }
     val Chevron: ImageVector = icon("Chevron") {
         moveTo(8.6f, 7.4f)
         lineTo(10f, 6f)

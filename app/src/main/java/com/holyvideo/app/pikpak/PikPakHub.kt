@@ -12,6 +12,7 @@ import io.github.nihildigit.pikpak.PikPakStreamReader
 import io.github.nihildigit.pikpak.StreamRole
 import io.github.nihildigit.pikpak.fileHandle
 import io.github.nihildigit.pikpak.getFile
+import com.holyvideo.app.player.PlaybackDebug
 import io.github.nihildigit.pikpak.listFiles
 import io.github.nihildigit.pikpak.listFilesPaged
 import java.util.concurrent.ConcurrentHashMap
@@ -143,17 +144,37 @@ class PikPakHub private constructor(context: Context) {
         val current = requireClient()
         val session = current.login()
         val accountId = session.sub.ifBlank { accountName }
-        val result = PikPakWalk.collect(
-            rootId = folderId,
-            list = { parent ->
-                if (!shouldContinue()) throw kotlinx.coroutines.CancellationException()
-                onProgress("正在列出")
-                pageNodes(current, parent, shouldContinue)
-            },
-            shouldContinue = shouldContinue,
-        )
+        scan("start")
+        val result = try {
+            PikPakWalk.collect(
+                rootId = folderId,
+                list = { parent ->
+                    if (!shouldContinue()) throw PikPakScanHalt(PikPakWalkStop.Cancelled)
+                    onProgress("正在列出")
+                    pageNodes(current, parent, shouldContinue)
+                },
+                shouldContinue = shouldContinue,
+            )
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            scan("cancel", "reason" to "scope")
+            throw error
+        } catch (error: Exception) {
+            scan("error", "type" to scanDetail(error))
+            throw error
+        }
         val path = title.ifBlank { "网盘" }
-        val json = PikPakCatalog.document(path, accountId, folderId, path, result.videos)
+        scan(
+            "end",
+            "stop" to (result.stop?.name ?: "done"),
+            "videos" to result.videos.size.toString(),
+            "folders" to result.foldersListed.toString(),
+            "skipped" to result.skippedWithoutHash.toString(),
+        )
+        val json = if (result.stop == null && result.videos.isNotEmpty()) {
+            PikPakCatalog.document(path, accountId, folderId, path, result.videos)
+        } else {
+            ""
+        }
         return PikPakCollectResult(
             json = json,
             title = path,
@@ -162,6 +183,7 @@ class PikPakHub private constructor(context: Context) {
             message = PikPakWalk.message(path, result),
             folderId = folderId,
             accountId = accountId,
+            stop = result.stop,
         )
     }
 
@@ -240,15 +262,27 @@ class PikPakHub private constructor(context: Context) {
         parentId: String,
         shouldContinue: () -> Boolean,
     ): List<PikPakNode> {
-        val all = mutableListOf<PikPakNode>()
-        var token = ""
-        do {
-            if (!shouldContinue()) throw kotlinx.coroutines.CancellationException()
-            val page = current.listFilesPaged(parentId, pageToken = token)
-            all += page.files.map { it.toNode() }
-            token = page.nextPageToken
-        } while (token.isNotEmpty())
-        return all
+        val gathered = PikPakPages.gather(
+            load = { token ->
+                val page = current.listFilesPaged(parentId, pageToken = token)
+                PikPakPageBatch(page.files.map { it.toNode() }, page.nextPageToken)
+            },
+            shouldContinue = shouldContinue,
+        )
+        scan(
+            "page",
+            "pages" to gathered.pages.toString(),
+            "folders" to gathered.folders.toString(),
+            "videos" to gathered.videos.toString(),
+            "other" to gathered.other.toString(),
+            "stop" to (gathered.stop?.name ?: "more"),
+        )
+        if (gathered.stop != null) throw PikPakScanHalt(gathered.stop)
+        return gathered.nodes
+    }
+
+    private fun scan(step: String, vararg fields: Pair<String, String>) {
+        PlaybackDebug.note("pp-scan", "step" to step, *fields)
     }
 
     private suspend fun cacheFor(gcid: String, fileId: String, mediaId: String?): Opened {
