@@ -18,8 +18,8 @@ android {
         applicationId = "com.holyvideo.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 93
-        versionName = "1.7.69"
+        versionCode = 94
+        versionName = "1.7.70"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
     }

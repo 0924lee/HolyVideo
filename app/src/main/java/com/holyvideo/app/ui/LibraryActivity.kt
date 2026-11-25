@@ -37,6 +37,7 @@ class LibraryActivity : AppCompatActivity() {
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (!uris.isNullOrEmpty()) model.import(uris, playJson = false)
+        else model.importPickerDismissed()
     }
     private val exportAll = registerForActivityResult(ActivityResultContracts.CreateDocument(DocumentSave.PLAYLIST_MIME)) { uri ->
         if (uri != null) model.exportAll(uri)

@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -114,6 +115,7 @@ fun ImportScreen(
             FileImportForm(
                 importing = libraryState.importing,
                 message = libraryState.importMessage,
+                dismissed = libraryState.importDismissed,
                 enabled = !libraryState.importing,
                 onPick = {
                     ScreenLog.action("import", "pick-file")
@@ -181,12 +183,30 @@ internal fun FileImportForm(
     importing: Boolean,
     message: String,
     enabled: Boolean,
+    dismissed: Int = 0,
     onPick: () -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
     val context = LocalContext.current
     val motion = remember(context) { importMotionMs(animatorDurationScale(context)) }
+    var successPulse by remember { mutableIntStateOf(0) }
+    var failurePulse by remember { mutableIntStateOf(0) }
+    var sawImport by remember { mutableStateOf(false) }
+    var seenDismissed by remember { mutableIntStateOf(dismissed) }
+    LaunchedEffect(importing, message) {
+        if (importing) {
+            sawImport = true
+        } else if (sawImport) {
+            sawImport = false
+            if (FieldChecks.importFailed(message)) failurePulse += 1 else successPulse += 1
+        }
+    }
+    LaunchedEffect(dismissed) {
+        if (dismissed == seenDismissed) return@LaunchedEffect
+        seenDismissed = dismissed
+        if (!importing) failurePulse += 1
+    }
     val stage = when {
         importing -> "import"
         message.isNotBlank() -> "message"
@@ -199,7 +219,19 @@ internal fun FileImportForm(
             style = styles.footnote1,
         )
         Column(Modifier.padding(top = 12.dp)) {
-            FullButton("选择文件", enabled = enabled, primary = true, onClick = onPick)
+            GuideButton(
+                label = "选择文件",
+                successCopy = "已导入",
+                failureCopy = message.lineSequence().firstOrNull()?.take(36)?.ifBlank { null } ?: "没有选择文件",
+                successPulse = successPulse,
+                failurePulse = failurePulse,
+                enabled = enabled,
+                primary = true,
+                onClick = {
+                    onPick()
+                    true
+                },
+            )
         }
         ImportFade(target = stage, label = "file-progress") { shown ->
             if (shown == "import") {

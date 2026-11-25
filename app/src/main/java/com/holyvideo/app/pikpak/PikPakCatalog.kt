@@ -203,6 +203,17 @@ object PikPakQualities {
     }
 
     /**
+     * The line under the quality button. 「原文件 1080P」 shows as the
+     * resolution alone. A bare 「原文件」 and transcode names stay as they are.
+     */
+    fun playingLabel(option: PikPakQuality): String = stripOriginalResolution(compact(option))
+
+    fun stripOriginalResolution(label: String): String {
+        val match = Regex("""^原文件\s+(\d{3,4}[pP])$""").matchEntire(label.trim()) ?: return label
+        return match.groupValues[1]
+    }
+
+    /**
      * Only rows the API actually returned. A missing 720p is not added.
      * [includeUnlinked] is for tests that already decided a row is real.
      */

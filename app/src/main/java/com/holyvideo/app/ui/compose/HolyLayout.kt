@@ -1026,7 +1026,7 @@ internal fun ToggleRow(
                 )
             }
         }
-        top.yukonga.miuix.kmp.basic.Switch(
+        HolySwitch(
             checked = checked,
             onCheckedChange = if (enabled) onCheckedChange else null,
             enabled = enabled,

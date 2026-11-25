@@ -36,6 +36,7 @@ data class LibraryUi(
     val refreshing: Boolean = false,
     val refreshStatus: String = "",
     val importMessage: String = "",
+    val importDismissed: Int = 0,
     val catalogs: List<CatalogEntity> = emptyList(),
     val coverPreviews: Boolean? = null,
 )
@@ -86,6 +87,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 _ui.update { it.copy(loading = false, catalogs = catalogs) }
             }
         }
+    }
+
+    fun importPickerDismissed() {
+        if (_ui.value.importing) return
+        _ui.update { it.copy(importDismissed = it.importDismissed + 1, importMessage = "没有选择文件") }
     }
 
     fun import(uris: List<Uri>, playJson: Boolean) {
