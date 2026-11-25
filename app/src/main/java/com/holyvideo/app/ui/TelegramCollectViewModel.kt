@@ -5,10 +5,13 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.holyvideo.app.HolyVideoApp
 import com.holyvideo.app.data.ImportFile
-import com.holyvideo.app.telegram.TelegramAuth
+import com.holyvideo.app.telegram.TelegramChannelList
+import com.holyvideo.app.telegram.TelegramAuthGuide
 import com.holyvideo.app.telegram.TelegramChatChoice
 import com.holyvideo.app.telegram.TelegramClient
 import com.holyvideo.app.telegram.TelegramException
+import com.holyvideo.app.telegram.TelegramInput
+import com.holyvideo.app.telegram.TelegramLoginGuide
 import com.holyvideo.app.telegram.TelegramPhase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -20,12 +23,17 @@ import kotlinx.coroutines.launch
 
 data class TelegramCollectUi(
     val running: Boolean = false,
+    val busy: Boolean = false,
     val status: String = "",
+    val failed: Boolean = false,
     val phase: TelegramPhase = TelegramPhase.NeedCredentials,
-    val primary: String = "继续",
+    val guide: TelegramLoginGuide = TelegramAuthGuide.credentials(),
     val canPlay: Boolean = false,
     val showCancel: Boolean = false,
     val pendingJoin: String = "",
+    val hasApi: Boolean = false,
+    val listingChannels: Boolean = false,
+    val channels: List<TelegramChatChoice>? = null,
 )
 
 class TelegramCollectViewModel(app: Application) : AndroidViewModel(app) {
@@ -34,39 +42,86 @@ class TelegramCollectViewModel(app: Application) : AndroidViewModel(app) {
     private val _ui = MutableStateFlow(TelegramCollectUi())
     val ui: StateFlow<TelegramCollectUi> = _ui.asStateFlow()
     private var job: Job? = null
+    private var channelJob: Job? = null
     private var catalogId: String? = null
     private var allowJoin = false
 
     init {
         viewModelScope.launch {
-            client.phase.collect { phase ->
-                _ui.update {
-                    it.copy(
-                        phase = phase,
-                        status = if (it.running) it.status else TelegramAuth.prompt(phase),
-                        primary = primaryFor(phase, it.running),
+            client.guide.collect { guide ->
+                _ui.update { current ->
+                    val moved = current.phase != guide.phase || current.guide.field != guide.field
+                    current.copy(
+                        phase = guide.phase,
+                        guide = guide,
+                        hasApi = client.hasCredentials(),
+                        failed = if (moved) false else current.failed,
+                        status = when {
+                            current.running || current.listingChannels -> current.status
+                            !moved && current.failed -> current.status
+                            else -> guide.body
+                        },
                     )
                 }
             }
         }
         viewModelScope.launch {
+            _ui.update { it.copy(busy = true) }
             runCatching { client.start() }.onFailure { error ->
-                _ui.update { it.copy(status = error.message ?: "Telegram 没有启动。") }
+                _ui.update { it.copy(failed = true, status = error.message ?: "Telegram 没有启动。") }
             }
+            _ui.update { it.copy(busy = false, hasApi = client.hasCredentials()) }
         }
     }
 
     fun catalogId(): String? = catalogId
 
     fun saveApi(apiId: String, apiHash: String) {
-        launch {
-            client.saveCredentials(apiId.trim().toIntOrNull() ?: 0, apiHash)
-            _ui.update { it.copy(status = TelegramAuth.prompt(client.phase.value)) }
+        if (!guard()) return
+        val id = apiId.trim().toIntOrNull()
+        if (id == null || id <= 0 || apiHash.isBlank()) {
+            fail("api_id 和 api_hash 都要填。api_id 是数字。")
+            return
+        }
+        launchBusy {
+            client.saveCredentials(id, apiHash)
         }
     }
 
     fun submitSecret(value: String) {
-        launch { client.submit(value) }
+        if (!guard()) return
+        val text = value.trim()
+        val guide = _ui.value.guide
+        if (guide.field == TelegramInput.Phone && !phoneLooksDialable(text)) {
+            fail("需要国际区号，例如 +8613800138000。")
+            return
+        }
+        if (text.isBlank()) {
+            fail("这里还空着。")
+            return
+        }
+        launchBusy { client.submit(text) }
+    }
+
+    fun resend() {
+        if (!guard()) return
+        if (_ui.value.guide.resendLabel == null) return
+        launchBusy { client.resend() }
+    }
+
+    fun sendRecovery() {
+        if (!guard()) return
+        launchBusy { client.sendPasswordRecovery() }
+    }
+
+    fun retryAuthorization() {
+        if (!guard()) return
+        launchBusy { client.retryAuthorization() }
+    }
+
+    fun restartLogin() {
+        if (!guard()) return
+        launchBusy { client.logout() }
     }
 
     fun startRead(target: String) {
@@ -90,26 +145,99 @@ class TelegramCollectViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun logout() {
-        launch {
+        if (!guard()) return
+        launchBusy {
             client.logout()
             catalogId = null
-            _ui.update { it.copy(canPlay = false, status = "已退出，这台手机上的 Telegram 会话已删除。") }
+            _ui.update { it.copy(canPlay = false, failed = false, status = "已退出。这台手机上的 Telegram 会话已删除，应用密钥还在。") }
         }
     }
 
     fun forgetApi() {
-        launch {
+        if (!guard()) return
+        launchBusy {
             client.forgetCredentials()
-            _ui.update { it.copy(canPlay = false, status = "已清除本机的 api_id、api_hash 和会话。") }
+            catalogId = null
+            _ui.update { it.copy(canPlay = false, failed = false, status = "已清除本机的 api_id、api_hash 和会话。目录没有改。") }
         }
     }
 
-    suspend fun channels(): List<TelegramChatChoice> = client.joinedChannels()
+    fun loadChannels() {
+        if (!TelegramChannelList.start(channelJob?.isActive == true)) {
+            _ui.update { it.copy(listingChannels = true, status = TelegramChannelList.LISTING) }
+            return
+        }
+        channelJob = viewModelScope.launch {
+            _ui.update {
+                it.copy(listingChannels = true, failed = false, channels = null, status = TelegramChannelList.LISTING)
+            }
+            try {
+                val choices = client.joinedChannels()
+                _ui.update { current ->
+                    current.copy(
+                        listingChannels = false,
+                        channels = choices.takeIf { found -> found.isNotEmpty() },
+                        failed = false,
+                        status = when {
+                            current.running -> current.status
+                            choices.isEmpty() -> TelegramChannelList.EMPTY
+                            else -> "已列出 ${choices.size} 个频道。"
+                        },
+                    )
+                }
+            } catch (error: CancellationException) {
+                _ui.update { current ->
+                    current.copy(
+                        listingChannels = false,
+                        channels = null,
+                        failed = false,
+                        status = when {
+                            current.running -> current.status
+                            current.status == TelegramChannelList.LISTING -> current.guide.body
+                            else -> current.status
+                        },
+                    )
+                }
+                throw error
+            } catch (error: Exception) {
+                val message = TelegramChannelList.visibleFailure(error) ?: return@launch
+                _ui.update { current ->
+                    current.copy(
+                        listingChannels = false,
+                        channels = null,
+                        failed = !current.running,
+                        status = if (current.running) current.status else message,
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissChannels() {
+        _ui.update { it.copy(channels = null) }
+    }
+
+    fun cancelChannelList() {
+        channelJob?.cancel()
+        channelJob = null
+        _ui.update { current ->
+            current.copy(
+                listingChannels = false,
+                channels = null,
+                failed = false,
+                status = when {
+                    current.running -> current.status
+                    current.status == TelegramChannelList.LISTING -> current.guide.body
+                    else -> current.status
+                },
+            )
+        }
+    }
 
     private fun read(target: String) {
         job?.cancel()
         job = viewModelScope.launch {
-            _ui.update { it.copy(running = true, showCancel = true, canPlay = false, status = "开始读取", primary = "读取中") }
+            _ui.update { it.copy(running = true, showCancel = true, canPlay = false, status = "开始读取") }
             try {
                 val outcome = client.collect(target, allowJoin, { line ->
                     _ui.update { it.copy(status = line) }
@@ -122,13 +250,12 @@ class TelegramCollectViewModel(app: Application) : AndroidViewModel(app) {
                             showCancel = false,
                             status = outcome.message,
                             pendingJoin = join,
-                            primary = primaryFor(client.phase.value, false),
                         )
                     }
                     return@launch
                 }
                 if (outcome.kept == 0) {
-                    _ui.update { it.copy(running = false, showCancel = false, status = outcome.message, primary = primaryFor(client.phase.value, false)) }
+                    _ui.update { it.copy(running = false, showCancel = false, status = outcome.message) }
                     return@launch
                 }
                 val summary = graph.repository.import(
@@ -142,7 +269,6 @@ class TelegramCollectViewModel(app: Application) : AndroidViewModel(app) {
                         showCancel = false,
                         canPlay = catalogId != null,
                         status = "${outcome.message}\n${summary.message()}",
-                        primary = primaryFor(client.phase.value, false),
                     )
                 }
             } catch (error: CancellationException) {
@@ -155,6 +281,12 @@ class TelegramCollectViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun guard(): Boolean = !_ui.value.busy && !_ui.value.running
+
+    private fun fail(message: String) {
+        _ui.update { it.copy(failed = true, status = message) }
+    }
+
     private fun launch(block: suspend () -> Unit) {
         viewModelScope.launch {
             try {
@@ -162,19 +294,33 @@ class TelegramCollectViewModel(app: Application) : AndroidViewModel(app) {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: TelegramException) {
-                _ui.update { it.copy(status = error.message ?: "没有完成。") }
+                _ui.update { it.copy(failed = true, status = error.message ?: "没有完成。") }
             } catch (_: Exception) {
-                _ui.update { it.copy(status = "没有完成。") }
+                _ui.update { it.copy(failed = true, status = "没有完成。") }
             }
         }
     }
 
-    private fun primaryFor(phase: TelegramPhase, running: Boolean): String {
-        if (running) return "读取中"
-        return when (phase) {
-            TelegramPhase.NeedCredentials -> "保存密钥"
-            TelegramPhase.Ready -> "读取频道"
-            else -> "提交"
+    private fun launchBusy(block: suspend () -> Unit) {
+        if (!guard()) return
+        _ui.update { it.copy(busy = true, failed = false) }
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: TelegramException) {
+                _ui.update { it.copy(failed = true, status = error.message ?: "没有完成。") }
+            } catch (_: Exception) {
+                _ui.update { it.copy(failed = true, status = "没有完成。") }
+            } finally {
+                _ui.update { it.copy(busy = false, hasApi = client.hasCredentials()) }
+            }
         }
+    }
+
+    private fun phoneLooksDialable(text: String): Boolean {
+        if (!text.startsWith("+")) return false
+        return text.count { it.isDigit() } >= 8
     }
 }

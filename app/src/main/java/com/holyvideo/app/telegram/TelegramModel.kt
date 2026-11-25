@@ -121,6 +121,8 @@ object TelegramFlood {
 
 enum class TelegramPhase {
     NeedCredentials,
+    Connecting,
+    ParametersFailed,
     NeedPhone,
     NeedCode,
     NeedEmail,
@@ -128,6 +130,7 @@ enum class TelegramPhase {
     NeedPassword,
     NeedOtherDevice,
     NeedRegistration,
+    NeedPremium,
     Ready,
     LoggingOut,
     Closed,
@@ -136,7 +139,7 @@ enum class TelegramPhase {
 
 object TelegramAuth {
     fun phase(updateName: String): TelegramPhase? = when (updateName) {
-        "authorizationStateWaitTdlibParameters" -> null
+        "authorizationStateWaitTdlibParameters" -> TelegramPhase.Connecting
         "authorizationStateWaitPhoneNumber" -> TelegramPhase.NeedPhone
         "authorizationStateWaitCode" -> TelegramPhase.NeedCode
         "authorizationStateWaitEmailAddress" -> TelegramPhase.NeedEmail
@@ -144,6 +147,7 @@ object TelegramAuth {
         "authorizationStateWaitPassword" -> TelegramPhase.NeedPassword
         "authorizationStateWaitOtherDeviceConfirmation" -> TelegramPhase.NeedOtherDevice
         "authorizationStateWaitRegistration" -> TelegramPhase.NeedRegistration
+        "authorizationStateWaitPremiumPurchase" -> TelegramPhase.NeedPremium
         "authorizationStateReady" -> TelegramPhase.Ready
         "authorizationStateLoggingOut",
         "authorizationStateClosing",
@@ -152,20 +156,7 @@ object TelegramAuth {
         else -> null
     }
 
-    fun prompt(phase: TelegramPhase): String = when (phase) {
-        TelegramPhase.NeedCredentials -> "先填写你自己在 my.telegram.org 申请的 api_id 和 api_hash。"
-        TelegramPhase.NeedPhone -> "输入带国际区号的手机号。验证码不一定是短信。"
-        TelegramPhase.NeedCode -> "输入 Telegram 发来的验证码。"
-        TelegramPhase.NeedEmail -> "Telegram 要求邮箱。这里不会替你跳过。"
-        TelegramPhase.NeedEmailCode -> "输入邮箱验证码。"
-        TelegramPhase.NeedPassword -> "这个账号开了两步验证。输入密码。"
-        TelegramPhase.NeedOtherDevice -> "请在已经登录的设备上确认。"
-        TelegramPhase.NeedRegistration -> "这个号码还没有 Telegram 账号。这里不会替你注册。"
-        TelegramPhase.Ready -> "已登录。"
-        TelegramPhase.LoggingOut -> "正在退出。"
-        TelegramPhase.Closed -> "已退出。"
-        TelegramPhase.Unsupported -> "Telegram 还要求这一步，这个版本先停在这里。"
-    }
+    fun prompt(phase: TelegramPhase): String = TelegramAuthGuide.forPhase(phase).body
 }
 
 object TelegramHistory {
