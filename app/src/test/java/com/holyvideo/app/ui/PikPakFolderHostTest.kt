@@ -51,6 +51,15 @@ class PikPakFolderHostTest {
     }
 
     @Test
+    fun loginFormIsTheStageBeforeTheFolderList() {
+        val light = render("pikpak-login-light-not-a-phone.png", light = true, loggedIn = false)
+        val dark = render("pikpak-login-dark-not-a-phone.png", light = false, loggedIn = false)
+        assertTrue(light, light.contains("登录"))
+        assertTrue(light, !light.contains("用这个文件夹"))
+        assertTrue(dark, dark.contains("账号"))
+    }
+
+    @Test
     fun darkFolderCardKeepsTheSameActions() {
         val text = render("pikpak-folders-dark.png", light = false)
         assertTrue(text, text.contains("用这个文件夹"))
@@ -58,12 +67,12 @@ class PikPakFolderHostTest {
         assertTrue(text.contains("2512225421313"))
     }
 
-    private fun render(name: String, light: Boolean): String {
+    private fun render(name: String, light: Boolean, loggedIn: Boolean = true): String {
         val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
         val page = ComposeView(activity)
         activity.setContentView(page)
         val state = PikPakCollectUi(
-            loggedIn = true,
+            loggedIn = loggedIn,
             account = "账号",
             path = listOf(PikPakFolder("pack", "Pack From Shared"), PikPakFolder("nested", "当前文件夹")),
             folders = listOf(

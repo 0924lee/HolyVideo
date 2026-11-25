@@ -352,6 +352,7 @@ internal fun EmptyLibraryMark() {
 internal fun catalogMark(platform: String): ImageVector = when (platform) {
     "x" -> HolyIcons.SourceX
     "telegram" -> HolyIcons.SourceTelegram
+    "pikpak" -> HolyIcons.SourcePikPak
     else -> HolyIcons.Resources
 }
 

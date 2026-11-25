@@ -1,5 +1,7 @@
 package com.holyvideo.app.ui.compose
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,11 +16,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.holyvideo.app.ui.XCollectViewModel
+import com.holyvideo.app.ui.animatorDurationScale
 import com.holyvideo.app.xcollect.XCollectCopy
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Switch
@@ -44,6 +48,15 @@ fun XCollectScreen(
     var limit by remember { mutableStateOf("") }
     var seenClear by remember { mutableIntStateOf(0) }
     var help by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val motion = remember(context) { importMotionMs(animatorDurationScale(context)) }
+    val stage = when {
+        state.running -> "run"
+        state.canPlay -> "ready"
+        state.canExport -> "export"
+        state.status.isNotBlank() -> "status"
+        else -> "idle"
+    }
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
     LaunchedEffect(active) { if (active) ScreenLog.open("x-collect") }
@@ -130,15 +143,20 @@ fun XCollectScreen(
                 )
             }
         }
-        if (state.running) {
-            InfiniteProgressIndicator(modifier = Modifier.padding(top = 12.dp).align(Alignment.CenterHorizontally))
-        }
-        if (state.status.isNotBlank()) {
-            Text(state.status, modifier = Modifier.padding(top = 8.dp), color = colors.onSurface, style = styles.body2)
+        ImportFade(target = stage, label = "x-progress") { shown ->
+            if (shown == "run") {
+                InfiniteProgressIndicator(modifier = Modifier.padding(top = 12.dp).align(Alignment.CenterHorizontally))
+            }
+            if (shown != "idle" && state.status.isNotBlank()) {
+                Text(state.status, modifier = Modifier.padding(top = 8.dp), color = colors.onSurface, style = styles.body2)
+            }
         }
     }
     if (embedded) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+        Column(
+            Modifier.fillMaxWidth().animateContentSize(tween(motion)),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+        ) {
             fields()
             actions()
         }
@@ -148,7 +166,9 @@ fun XCollectScreen(
             onBack = onBack,
             footer = { actions() },
         ) {
-            fields()
+            Column(Modifier.fillMaxWidth().animateContentSize(tween(motion))) {
+                fields()
+            }
         }
     }
     if (help) {

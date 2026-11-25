@@ -102,6 +102,18 @@ internal object HolyIcons {
             close()
         }
     }
+    val SourcePikPak: ImageVector = icon("SourcePikPak") {
+        moveTo(4f, 6.4f)
+        lineTo(20f, 6.4f)
+        lineTo(20f, 8.8f)
+        lineTo(4f, 8.8f)
+        close()
+        moveTo(6.2f, 10.8f)
+        lineTo(17.8f, 10.8f)
+        lineTo(17.8f, 18.6f)
+        lineTo(6.2f, 18.6f)
+        close()
+    }
     val SourceTelegram: ImageVector = icon("SourceTelegram") {
         moveTo(3.1f, 11.2f)
         lineTo(20.9f, 3.4f)

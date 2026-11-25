@@ -1,5 +1,7 @@
 package com.holyvideo.app.ui.compose
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -25,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.holyvideo.app.pikpak.PikPakFolder
 import com.holyvideo.app.ui.PikPakCollectUi
+import com.holyvideo.app.ui.animatorDurationScale
 import com.holyvideo.app.ui.PikPakCollectViewModel
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
@@ -79,9 +83,19 @@ internal fun PikPakCollectForm(
     var password by remember { mutableStateOf("") }
     var rememberPassword by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+    val context = LocalContext.current
+    val motion = remember(context) { importMotionMs(animatorDurationScale(context)) }
+    val progress = when {
+        state.importing -> "import"
+        state.canPlay -> "ready"
+        state.failed -> "error"
+        state.status.isNotBlank() -> "status"
+        else -> "idle"
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp).animateContentSize(tween(motion))) {
         Text(HELP, color = colors.onSurfaceVariantSummary, style = styles.footnote1)
-        if (!state.loggedIn) {
+        ImportFade(target = state.loggedIn, label = "pikpak-session") { loggedIn ->
+            if (!loggedIn) {
             TextField(
                 value = account,
                 onValueChange = { account = it },
@@ -113,7 +127,7 @@ internal fun PikPakCollectForm(
                     password = ""
                 },
             )
-        } else {
+            } else {
             val where = state.path.joinToString(" / ") { it.name }.ifBlank { "网盘根目录" }
             GroupCard {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -211,17 +225,22 @@ internal fun PikPakCollectForm(
                 Hairline()
                 ActionRow("清除登录", destructive = true, icon = HolyIcons.Trash, onClick = { confirm = "forget" })
             }
+            }
         }
-        if (state.busy && state.importing) {
-            InfiniteProgressIndicator(Modifier.padding(top = 16.dp))
-        }
-        if (state.status.isNotBlank() && !(state.loggedIn && state.failed && !state.importing)) {
-            Text(
-                state.status,
-                modifier = Modifier.padding(top = 8.dp),
-                color = if (state.failed) colors.error else colors.onSurfaceVariantSummary,
-                style = styles.footnote1,
-            )
+        ImportFade(target = progress, label = "pikpak-progress") { stage ->
+            if (stage == "import" && state.busy) {
+                InfiniteProgressIndicator(Modifier.padding(top = 16.dp))
+            }
+            val showStatus = stage == "import" || stage == "ready" || stage == "status" ||
+                (stage == "error" && !state.loggedIn)
+            if (showStatus && state.status.isNotBlank()) {
+                Text(
+                    state.status,
+                    modifier = Modifier.padding(top = 8.dp),
+                    color = if (state.failed) colors.error else colors.onSurfaceVariantSummary,
+                    style = styles.footnote1,
+                )
+            }
         }
         if (confirm == "logout") {
             Text("退出登录会删除这台手机上的登录状态。目录不受影响。", color = colors.onSurface, style = styles.footnote1)

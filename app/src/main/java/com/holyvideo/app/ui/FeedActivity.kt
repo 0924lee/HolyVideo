@@ -747,37 +747,61 @@ class FeedActivity : AppCompatActivity() {
         }
         resolvingKey = clip.itemKey
         pikpakJob?.cancel()
-        holder?.showBufferNote("正在连接网盘")
+        val hub = com.holyvideo.app.pikpak.PikPakHub.get(this)
+        val tier = model.ui.value.qualityTier
+        val stored = com.holyvideo.app.pikpak.PikPakQualities.select(pikpakOptions(clip.mediaKey), tier)
+        val firstMedia = stored?.mediaId ?: ref.mediaId
+        val firstUrl = com.holyvideo.app.pikpak.PikPakPlayback.streamUrl(ref.gcid, ref.fileId, firstMedia)
+        val ready = hub.account().isNotBlank()
+        if (ready) {
+            holder?.playFile(firstUrl, seekMs.coerceAtLeast(0L), stayPaused)
+        } else {
+            holder?.showBufferNote("正在连接网盘")
+        }
         pikpakJob = lifecycleScope.launch {
             try {
-                val hub = com.holyvideo.app.pikpak.PikPakHub.get(this@FeedActivity)
-                runCatching { hub.restore() }
-                val options = runCatching { hub.loadQualities(ref.fileId, ref.gcid) }.getOrElse { error ->
-                    val stored = pikpakOptions(clip.mediaKey)
-                    if (stored.isEmpty()) throw error
-                    stored
+                if (!ready) {
+                    runCatching { hub.restore() }
+                    if (hub.account().isBlank()) {
+                        if (stillPikPak(clip)) {
+                            visibleHolders().firstOrNull { it.boundClip()?.itemKey == clip.itemKey }
+                                ?.showReadFailure("请先登录网盘。")
+                        }
+                        return@launch
+                    }
+                    if (stillPikPak(clip)) {
+                        visibleHolders().firstOrNull { it.boundClip()?.itemKey == clip.itemKey }
+                            ?.playFile(firstUrl, seekMs.coerceAtLeast(0L), stayPaused)
+                    }
                 }
-                val current = model.ui.value.clips.getOrNull(binding.pager.currentItem)
-                if (current?.itemKey != clip.itemKey) return@launch
-                val chosen = com.holyvideo.app.pikpak.PikPakQualities.select(options, model.ui.value.qualityTier)
-                val url = com.holyvideo.app.pikpak.PikPakPlayback.streamUrl(
-                    ref.gcid,
-                    ref.fileId,
-                    chosen?.mediaId ?: ref.mediaId,
-                )
-                visibleHolders().firstOrNull { it.boundClip()?.itemKey == clip.itemKey }
-                    ?.playFile(url, seekMs.coerceAtLeast(0L), stayPaused)
+                val options = runCatching { hub.loadQualities(ref.fileId, ref.gcid) }.getOrNull()
+                if (!stillPikPak(clip)) return@launch
+                val chosen = options?.let {
+                    com.holyvideo.app.pikpak.PikPakQualities.select(it, model.ui.value.qualityTier)
+                }
+                val media = chosen?.mediaId ?: firstMedia
+                if (media != firstMedia) {
+                    val playing = visibleHolders().firstOrNull { it.boundClip()?.itemKey == clip.itemKey }
+                    val position = playing?.playbackPosition()?.coerceAtLeast(seekMs) ?: seekMs
+                    val url = com.holyvideo.app.pikpak.PikPakPlayback.streamUrl(ref.gcid, ref.fileId, media)
+                    playing?.playFile(url, position.coerceAtLeast(0L), stayPaused)
+                }
                 warmPikPak(binding.pager.currentItem, clip, model.ui.value.player.prefetch)
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
-                if (model.ui.value.clips.getOrNull(binding.pager.currentItem)?.itemKey != clip.itemKey) return@launch
-                visibleHolders().firstOrNull { it.boundClip()?.itemKey == clip.itemKey }
-                    ?.showReadFailure(com.holyvideo.app.pikpak.PikPakErrors.userMessage(error))
+                if (stillPikPak(clip) && !ready) {
+                    visibleHolders().firstOrNull { it.boundClip()?.itemKey == clip.itemKey }
+                        ?.showReadFailure(com.holyvideo.app.pikpak.PikPakErrors.userMessage(error))
+                }
             } finally {
                 if (resolvingKey == clip.itemKey) resolvingKey = null
             }
         }
+    }
+
+    private fun stillPikPak(clip: ClipEntity): Boolean {
+        return model.ui.value.clips.getOrNull(binding.pager.currentItem)?.itemKey == clip.itemKey
     }
 
     private fun resolveTelegram(clip: ClipEntity, seekMs: Long, stayPaused: Boolean, strict: Boolean) {

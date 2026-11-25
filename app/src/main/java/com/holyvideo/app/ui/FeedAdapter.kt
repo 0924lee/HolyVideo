@@ -29,7 +29,9 @@ import com.holyvideo.app.data.canPlay
 import com.holyvideo.app.data.playbackUrl
 import com.holyvideo.app.data.playbackVariants
 import com.holyvideo.app.databinding.ItemFeedBinding
+import com.holyvideo.app.pikpak.PikPakPlayback
 import com.holyvideo.app.player.MediaHeaders
+import com.holyvideo.app.player.PlaybackAddress
 import com.holyvideo.app.player.PlaybackDebug
 import com.holyvideo.app.player.XBoundPlayback
 import com.holyvideo.app.player.XBufferIndicator
@@ -911,12 +913,16 @@ class FeedAdapter(
         ) {
             val item = clip ?: return
             val forced = forcedUrl.orEmpty()
-            val direct = TelegramPlayback.localPlaybackUrl(forced) ?: forced.takeIf { TelegramPlayback.isStreamUrl(it) }
-            val url = direct ?: item.playbackUrl(qualityTier)
-            if (direct == null && !url.startsWith("http")) {
+            val url = PlaybackAddress.resolve(forced, item.playbackUrl(qualityTier))
+            if (url == null) {
+                if (item.mediaType == "pikpak") {
+                    onPikPak?.invoke(item, seekMs.coerceAtLeast(0L), stayPaused)
+                    return
+                }
                 showMissing()
                 return
             }
+            val direct = TelegramPlayback.localPlaybackUrl(url)
             attempt = nextAttempt
             if (xBound != null) abandonX("replay")
             val token = ++session
@@ -924,10 +930,20 @@ class FeedAdapter(
             wantsPause = stayPaused
             if (seekMs > 0L) lastPositionMs = seekMs
             updatePresentation()
-            val stream = TelegramPlayback.isStreamUrl(url)
+            val telegramStream = TelegramPlayback.isStreamUrl(url)
+            val pikpakStream = PikPakPlayback.isStreamUrl(url)
+            val stream = telegramStream || pikpakStream
             binding.player.onFrameKnown = { width, height, rotation ->
                 if (token == session && width > 0 && height > 0) {
-                    if (stream) noteRendered(item, "video-size") else sawFrame = true
+                    if (telegramStream) {
+                        noteRendered(item, "video-size")
+                    } else {
+                        sawFrame = true
+                        if (pikpakStream) {
+                            binding.cover.visibility = View.GONE
+                            binding.buffering.visibility = View.GONE
+                        }
+                    }
                     val changed = width != reportedW || height != reportedH || rotation != reportedRot
                     if (changed) {
                         reportedW = width
@@ -938,9 +954,9 @@ class FeedAdapter(
                 }
             }
             binding.player.onRendered = {
-                if (token == session && stream) noteRendered(item, "rendering-start")
+                if (token == session && telegramStream) noteRendered(item, "rendering-start")
             }
-            if (stream) showTapTrace() else hideStatus()
+            if (telegramStream) showTapTrace() else hideStatus()
             val cover = item.previewImageUrl.ifBlank { previewOf?.invoke(item.mediaKey).orEmpty() }
             keepCover = stream && cover.isNotBlank()
             showCover(cover)
@@ -1025,8 +1041,11 @@ class FeedAdapter(
                     }
                 }
             })
-            if (stream) {
+            if (telegramStream) {
                 PlaybackDebug.note("player-attach", "kind" to "telegram", "clip" to item.itemKey)
+            }
+            if (pikpakStream) {
+                PlaybackDebug.note("player-attach", "kind" to "pikpak", "clip" to item.itemKey)
             }
             val started = binding.player.playUrl(
                 url = url,
@@ -1045,6 +1064,17 @@ class FeedAdapter(
         private fun onFailed(token: Int) {
             if (token != session) return
             val playing = startedUrl.orEmpty()
+            if (PikPakPlayback.isStreamUrl(playing)) {
+                binding.buffering.visibility = View.GONE
+                binding.cover.visibility = View.VISIBLE
+                showStatus(
+                    title = "没能播出来",
+                    body = "这一条没有从网盘播出来。可以重试。",
+                    retry = true,
+                    rematch = false,
+                )
+                return
+            }
             if (TelegramPlayback.isStreamUrl(playing)) {
                 val item = clip
                 if (!telegramFullTried && !sawFrame && item != null) {
@@ -1381,7 +1411,7 @@ class FeedAdapter(
             val cover = item?.previewImageUrl.orEmpty().ifBlank {
                 previewOf?.invoke(item?.mediaKey.orEmpty()).orEmpty()
             }
-            if (item?.mediaType == "telegram" && cover.isNotBlank()) {
+            if ((item?.mediaType == "telegram" || item?.mediaType == "pikpak") && cover.isNotBlank()) {
                 keepCover = true
                 showCover(cover)
                 hideStatus()
