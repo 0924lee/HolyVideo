@@ -163,7 +163,20 @@ object CatalogExport {
         if (video.previewImageUrl.startsWith("http://") || video.previewImageUrl.startsWith("https://")) {
             put("preview_image_url", video.previewImageUrl)
         }
-        if (video.mediaType == "telegram") {
+        if (video.mediaType == "pikpak") {
+            val ref = com.holyvideo.app.pikpak.PikPakRef.parse(video.mediaKey)
+            if (ref != null) {
+                put(
+                    "pikpak",
+                    buildJsonObject {
+                        put("gcid", ref.gcid)
+                        put("file_id", ref.fileId)
+                        put("folder_id", ref.folderId)
+                        if (!ref.mediaId.isNullOrBlank()) put("media_id", ref.mediaId)
+                    },
+                )
+            }
+        } else if (video.mediaType == "telegram") {
             val ref = com.holyvideo.app.telegram.TelegramRef.parseMediaKey(video.mediaKey)
             if (ref != null) {
                 put(
@@ -182,10 +195,17 @@ object CatalogExport {
             "variants",
             buildJsonArray {
                 video.variants.forEach { variant ->
-                    if (!variant.url.startsWith("http://") && !variant.url.startsWith("https://")) return@forEach
+                    val http = variant.url.startsWith("http://") || variant.url.startsWith("https://")
+                    val pikpak = video.mediaType == "pikpak" && variant.url.startsWith("holyvideo-pp://")
+                    if (!http && !pikpak) return@forEach
                     add(
                         buildJsonObject {
-                            put("url", variant.url)
+                            if (http) put("url", variant.url)
+                            if (pikpak) {
+                                val media = com.holyvideo.app.pikpak.PikPakPlayback.parse(variant.url)?.third.orEmpty()
+                                put("media_id", media)
+                                put("original", media.isBlank())
+                            }
                             put("width", variant.width)
                             put("height", variant.height)
                             put("bitRate", variant.bitRate)

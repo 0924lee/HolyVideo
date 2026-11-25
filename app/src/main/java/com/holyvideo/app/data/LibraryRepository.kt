@@ -266,6 +266,7 @@ class LibraryRepository(
             SourceKind.Unsupported -> return@withContext RefreshItemResult(RefreshKind.Skipped, resolved.message)
             SourceKind.NeedsConfig -> return@withContext RefreshItemResult(RefreshKind.Skipped, resolved.message)
             SourceKind.Telegram -> return@withContext RefreshItemResult(RefreshKind.Skipped, "这份目录来自 Telegram，不会用 X 更新。")
+            SourceKind.PikPak -> return@withContext RefreshItemResult(RefreshKind.Skipped, "这份目录来自网盘，不会用 X 更新。")
             SourceKind.X -> Unit
         }
         val existing = db.clips().forCatalog(catalog.id)
@@ -343,6 +344,58 @@ class LibraryRepository(
         val existing = db.clips().forCatalog(catalog.id)
         val fetched = try {
             fetch(target, onProgress, shouldContinue)
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            return@withContext RefreshItemResult(RefreshKind.Failed, error.message ?: "没有读完。原来的 ${existing.size} 条还在。")
+        }
+        if (!shouldContinue() || !fetched.complete) {
+            return@withContext RefreshItemResult(
+                if (!shouldContinue()) RefreshKind.Cancelled else RefreshKind.Failed,
+                "没有替换。原来的 ${existing.size} 条还在。\n${fetched.message}",
+            )
+        }
+        val incoming = clipsFromJson(catalog.id, fetched.json)
+        val write = CatalogRefresh.writeFor(existing, incoming, complete = true, kind = RefreshKind.Updated)
+        val replacement = write.clips ?: return@withContext RefreshItemResult(RefreshKind.Failed, "没有替换。原来的 ${existing.size} 条还在。")
+        val posts = CatalogExport.postsOf(replacement)
+        val removedPosts = existing.map { it.postId }.toSet() - replacement.map { it.postId }.toSet()
+        db.withTransaction {
+            db.clips().deleteCatalog(catalog.id)
+            if (replacement.isNotEmpty()) db.clips().upsertAll(replacement)
+            val playable = playableRows(posts)
+            if (playable.isNotEmpty()) db.playables().upsertAll(playable)
+            for (postId in removedPosts) {
+                if (db.clips().countForPost(postId) == 0) db.playables().deleteForPost(postId)
+            }
+            db.catalogs().upsert(CatalogRefresh.rowAfter(catalog, replacement, System.currentTimeMillis()))
+        }
+        RefreshItemResult(RefreshKind.Updated, fetched.message.ifBlank { "已换成这次读到的 ${replacement.size} 条。" })
+    }
+
+    suspend fun refreshPikPak(
+        id: String,
+        fetch: suspend (folderId: String, onProgress: (String) -> Unit, shouldContinue: () -> Boolean) -> com.holyvideo.app.pikpak.PikPakCollectResult,
+        shouldContinue: () -> Boolean = { true },
+        onProgress: (String) -> Unit = {},
+    ): RefreshItemResult = withContext(Dispatchers.IO) {
+        awaitReady()
+        if (!shouldContinue()) return@withContext RefreshItemResult(RefreshKind.Cancelled, "已取消，这份目录没有改。")
+        val catalog = db.catalogs().get(id)
+            ?: return@withContext RefreshItemResult(RefreshKind.Skipped, "这份目录已经不在了。")
+        val resolved = sourceOf(catalog)
+        if (resolved.kind != SourceKind.PikPak) {
+            return@withContext RefreshItemResult(RefreshKind.Skipped, "这份目录不是网盘。")
+        }
+        val folderId = db.clips().forCatalog(catalog.id).firstNotNullOfOrNull { clip ->
+            com.holyvideo.app.pikpak.PikPakRef.parse(clip.mediaKey)?.folderId?.takeIf { it.isNotBlank() }
+        }.orEmpty()
+        if (folderId.isBlank()) {
+            return@withContext RefreshItemResult(RefreshKind.Skipped, "看不出要更新哪个文件夹。")
+        }
+        val existing = db.clips().forCatalog(catalog.id)
+        val fetched = try {
+            fetch(folderId, onProgress, shouldContinue)
         } catch (error: kotlinx.coroutines.CancellationException) {
             throw error
         } catch (error: Exception) {

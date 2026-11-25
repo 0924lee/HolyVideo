@@ -9,6 +9,7 @@ import kotlinx.serialization.json.contentOrNull
 enum class SourceKind {
     X,
     Telegram,
+    PikPak,
     Unsupported,
     NeedsConfig,
 }
@@ -22,6 +23,7 @@ data class ResolvedSource(
         get() = when (kind) {
             SourceKind.X -> "x"
             SourceKind.Telegram -> "telegram"
+            SourceKind.PikPak -> "pikpak"
             SourceKind.Unsupported -> "unsupported"
             SourceKind.NeedsConfig -> ""
         }
@@ -53,7 +55,7 @@ object CatalogSource {
         if (preferStored && stored != null) return stored
         val inferred = infer(document)
         if (!preferStored && inferred.kind != SourceKind.NeedsConfig) return inferred
-        if (stored != null && (stored.kind == SourceKind.X || stored.kind == SourceKind.Telegram)) return stored
+        if (stored != null && (stored.kind == SourceKind.X || stored.kind == SourceKind.Telegram || stored.kind == SourceKind.PikPak)) return stored
         if (preferStored && document.storedPlatform == "unsupported") {
             return unsupported(document.rawText)
         }
@@ -72,6 +74,8 @@ object CatalogSource {
     fun label(platform: String, handles: List<String>): String = when {
         platform == "unsupported" -> "不是 X 目录，无法更新"
         platform == "telegram" && handles.isNotEmpty() -> "来源 Telegram ${handles.first()}"
+        platform == "pikpak" && handles.isNotEmpty() -> "来源 PikPak ${handles.first()}"
+        platform == "pikpak" -> "来源 PikPak"
         platform == "x" && handles.isNotEmpty() -> {
             val shown = handles.take(3).joinToString(" ") { "@$it" }
             val extra = if (handles.size > 3) " 等${handles.size}个" else ""
@@ -94,10 +98,16 @@ object CatalogSource {
         if (platform == "telegram" && accounts.isNotBlank()) {
             return ResolvedSource(SourceKind.Telegram, listOf(accounts.trim()), "")
         }
+        if (platform == "pikpak" && accounts.isNotBlank()) {
+            val account = accounts.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+            if (account.isBlank()) return null
+            return ResolvedSource(SourceKind.PikPak, listOf(account), "")
+        }
         return null
     }
 
     private fun infer(document: SourceDocument): ResolvedSource {
+        pikpakSource(document)?.let { return it }
         telegramSource(document)?.let { return it }
         val urls = linkedSetOf<String>()
         urlPattern.findAll(document.rawText).forEach { urls += it.value.trimEnd('.', ',', ';') }
@@ -161,6 +171,16 @@ object CatalogSource {
             "这份目录的地址不是 X，不能用 X 更新。显示名不会被当成用户名。"
         }
         return ResolvedSource(SourceKind.Unsupported, emptyList(), message)
+    }
+
+    private fun pikpakSource(document: SourceDocument): ResolvedSource? {
+        val declared = metaField(document.rawText, "source")
+        val pikpakPosts = document.posts.any { post -> post.videos.any { it.mediaType.equals("pikpak", true) } }
+        if (declared != "pikpak" && !pikpakPosts) return null
+        val account = metaField(document.rawText, "account").ifBlank {
+            document.posts.firstOrNull { it.account.isNotBlank() }?.account.orEmpty()
+        }.ifBlank { "pikpak" }
+        return ResolvedSource(SourceKind.PikPak, listOf(account), "")
     }
 
     private fun telegramSource(document: SourceDocument): ResolvedSource? {

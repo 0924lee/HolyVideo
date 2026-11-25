@@ -1,5 +1,7 @@
 package com.holyvideo.app.catalog
 
+import com.holyvideo.app.pikpak.PikPakPlayback
+import com.holyvideo.app.pikpak.PikPakRef
 import com.holyvideo.app.telegram.TelegramRef
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -102,14 +104,20 @@ object CatalogParsers {
                     val width = video.long("width").toInt().coerceAtLeast(0)
                     val height = video.long("height").toInt().coerceAtLeast(0)
                     val bitRate = video.long("best_mp4_bit_rate", "bitrate", "bit_rate").toInt().coerceAtLeast(0)
-                    val rawVariants = video.variantArrays().flatMap { array ->
-                        array.mapNotNull { element -> (element as? JsonObject)?.let(::readVariant) }
-                    }
                     val telegram = telegramRef(video.obj("telegram"))
+                    val pikpak = video.obj("pikpak")
                     val declared = video.string("media_type", "type").orEmpty()
                     val telegramItem = telegram != null || declared.equals("telegram", true)
-                    val variants = SourceVariants.normalize(rawVariants, mp4, width, height, bitRate)
-                    val playback = if (telegramItem) {
+                    val pikpakItem = !telegramItem && (pikpak != null || declared.equals("pikpak", true))
+                    val rawVariants = if (pikpakItem) {
+                        readPikPakVariants(video, pikpak)
+                    } else {
+                        video.variantArrays().flatMap { array ->
+                            array.mapNotNull { element -> (element as? JsonObject)?.let(::readVariant) }
+                        }
+                    }
+                    val variants = SourceVariants.normalize(rawVariants, if (pikpakItem) "" else mp4, width, height, bitRate)
+                    val playback = if (telegramItem || pikpakItem) {
                         ""
                     } else if (mp4.startsWith("http://") || mp4.startsWith("https://")) {
                         mp4
@@ -117,11 +125,19 @@ object CatalogParsers {
                         variants.firstOrNull()?.url.orEmpty()
                     }
                     val mediaKey = video.string("media_key", "key").orEmpty().ifBlank {
-                        telegram?.let { (chat, message) -> TelegramRef.mediaKey(chat, message) }.orEmpty()
+                        when {
+                            telegram != null -> TelegramRef.mediaKey(telegram.first, telegram.second)
+                            pikpakItem -> pikpakMediaKey(pikpak)
+                            else -> ""
+                        }
                     }
                     VideoAsset(
                         mediaKey = mediaKey,
-                        mediaType = if (telegramItem) "telegram" else declared.ifBlank { "video" },
+                        mediaType = when {
+                            telegramItem -> "telegram"
+                            pikpakItem -> "pikpak"
+                            else -> declared.ifBlank { "video" }
+                        },
                         durationMs = durationMs,
                         durationLabel = durationLabel.ifBlank { formatClock(durationMs) }.takeIf { durationMs > 0 || durationLabel.isNotBlank() }.orEmpty(),
                         width = width,
@@ -433,6 +449,47 @@ object CatalogParsers {
         array("sources"),
         obj("video_info")?.array("variants"),
     )
+
+    private fun pikpakMediaKey(pikpak: JsonObject?): String {
+        val gcid = pikpak?.string("gcid", "hash").orEmpty()
+        val fileId = pikpak?.string("file_id", "fileId").orEmpty()
+        if (gcid.isBlank() || fileId.isBlank()) return ""
+        val media = pikpak?.string("media_id", "mediaId").orEmpty()
+        val folder = pikpak?.string("folder_id", "folderId").orEmpty()
+        return PikPakRef(gcid, fileId, media.ifBlank { null }, folder).mediaKey()
+    }
+
+    private fun readPikPakVariants(video: JsonObject, pikpak: JsonObject?): List<SourceVariant> {
+        val ref = PikPakRef.parse(video.string("media_key", "key").orEmpty())
+            ?: PikPakRef.parse(pikpakMediaKey(pikpak))
+            ?: return emptyList()
+        val rows = video.array("variants") ?: JsonArray(emptyList())
+        val built = rows.mapNotNull { element ->
+            val row = element as? JsonObject ?: return@mapNotNull null
+            val media = row.string("media_id", "mediaId").orEmpty()
+            val original = row.bool("original") || media.isBlank() && row.string("label", "name").orEmpty() == "原文件"
+            val label = row.string("label", "name", "quality_label").orEmpty().ifBlank {
+                if (original) "原文件" else ""
+            }
+            SourceVariant(
+                url = PikPakPlayback.streamUrl(ref.gcid, ref.fileId, media.ifBlank { null }),
+                width = row.long("width").toInt().coerceAtLeast(0),
+                height = row.long("height").toInt().coerceAtLeast(0),
+                bitRate = row.long("bit_rate", "bitrate", "bitRate").toInt().coerceAtLeast(0),
+                contentType = if (original) "video/mp4" else "video/mp2t",
+                label = SourceVariants.cleanLabel(label).ifBlank { label.take(24) },
+            )
+        }
+        if (built.isNotEmpty()) return built
+        return listOf(
+            SourceVariant(
+                url = PikPakPlayback.streamUrl(ref.gcid, ref.fileId, ref.mediaId),
+                width = video.long("width").toInt().coerceAtLeast(0),
+                height = video.long("height").toInt().coerceAtLeast(0),
+                label = "原文件",
+            ),
+        )
+    }
 
     private fun readVariant(video: JsonObject): SourceVariant? {
         val url = video.string("url", "mp4_url", "src", "playback_url").orEmpty()

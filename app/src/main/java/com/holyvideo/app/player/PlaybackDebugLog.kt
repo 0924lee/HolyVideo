@@ -209,6 +209,7 @@ internal class PlaybackDebugLog(
         fun sanitize(value: String): String {
             var text = value.replace('\n', ' ').replace('\r', ' ').trim()
             if (text.startsWith("holyvideo-tg:") || text.startsWith("holyvideo-tg://")) return "redacted"
+            text = com.holyvideo.app.pikpak.PikPakSecrets.redact(text)
             text = USERINFO.replace(text, "$1")
             val query = text.indexOf('?')
             val fragment = text.indexOf('#')
@@ -226,8 +227,9 @@ internal class PlaybackDebugLog(
         }
 
         private fun scrubLine(line: String): String {
-            if (!SECRET.containsMatchIn(line) && !line.contains("holyvideo-tg:")) return line
-            return SECRET.replace(line.replace("holyvideo-tg:", "redacted:"), "redacted")
+            val redacted = com.holyvideo.app.pikpak.PikPakSecrets.redact(line)
+            if (redacted == line && !SECRET.containsMatchIn(line) && !line.contains("holyvideo-tg:")) return line
+            return SECRET.replace(redacted.replace("holyvideo-tg:", "redacted:"), "redacted")
         }
     }
 }

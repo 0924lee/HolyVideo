@@ -401,7 +401,14 @@ internal fun CatalogCard(
                         )
                         Text(detail, modifier = Modifier.padding(top = 2.dp), color = colors.onSurfaceVariantSummary, style = styles.footnote1)
                         Text(
-                            CatalogSource.label(item.sourcePlatform, item.sourceHandles()),
+                            CatalogSource.label(
+                                item.sourcePlatform,
+                                if (item.sourcePlatform == "pikpak") {
+                                    item.sourceAccounts.lineSequence().filter { it.isNotBlank() }.map { it.trim() }.toList()
+                                } else {
+                                    item.sourceHandles()
+                                },
+                            ),
                             modifier = Modifier.padding(top = 2.dp),
                             color = colors.onSurfaceVariantSummary,
                             style = styles.footnote1,

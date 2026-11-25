@@ -168,6 +168,9 @@ class FeedActivity : AppCompatActivity() {
     private var telegramJob: Job? = null
     private var telegramPreload: Job? = null
     private var telegramBooted = false
+    private var pikpakJob: Job? = null
+    private var pikpakBooted = false
+    private var pikpakWarmKey: String = ""
     private var resolvingKey: String? = null
     private var warmKey: String = ""
 
@@ -258,13 +261,24 @@ class FeedActivity : AppCompatActivity() {
         binding.root.clipToPadding = false
         adapter.onTelegram = { clip, seek, paused -> resolveTelegram(clip, seek, paused, strict = false) }
         adapter.onTelegramFull = { clip, seek, paused -> resolveTelegram(clip, seek, paused, strict = true) }
+        adapter.onPikPak = { clip, seek, paused -> resolvePikPak(clip, seek, paused) }
         adapter.previewOf = { key -> TelegramClient.get(this).cachedPreview(key) }
         adapter.requestPreview = { key, onReady ->
-            TelegramClient.get(this).requestPreview(key) { path ->
-                if (!isFinishing) runOnUiThread { onReady(path) }
+            if (com.holyvideo.app.pikpak.PikPakRef.parse(key) != null) {
+                lifecycleScope.launch {
+                    val path = runCatching {
+                        com.holyvideo.app.pikpak.PikPakHub.get(this@FeedActivity).refreshThumbnail(key)
+                    }.getOrDefault("")
+                    if (!isFinishing && path.isNotBlank()) runOnUiThread { onReady(path) }
+                }
+            } else {
+                TelegramClient.get(this).requestPreview(key) { path ->
+                    if (!isFinishing) runOnUiThread { onReady(path) }
+                }
             }
         }
         adapter.telegramQualities = { key -> TelegramClient.get(this).qualities(key) }
+        adapter.pikpakQualities = { key -> pikpakOptions(key) }
         xEngine.onPrepared = { slot, generation -> xPlayback.onPrepared(slot, generation) }
         xEngine.onFailed = { slot, generation -> xPlayback.onFailed(slot, generation) }
         adapter.xFeed = xEngine
@@ -420,6 +434,7 @@ class FeedActivity : AppCompatActivity() {
 
     private fun render(state: FeedUi) {
         bootTelegram(state.clips)
+        bootPikPak(state.clips)
         binding.loading.visibility = if (state.loading && state.clips.isEmpty()) View.VISIBLE else View.GONE
         binding.empty.visibility = if (!state.loading && state.clips.isEmpty()) View.VISIBLE else View.GONE
         binding.emptyText.text = state.emptyHint
@@ -512,7 +527,18 @@ class FeedActivity : AppCompatActivity() {
             warmTelegram(position, clip, state.player.prefetch)
             return
         }
+        val keepPikPak = clip.mediaType == "pikpak" && com.holyvideo.app.pikpak.PikPakPlayback.keep(
+            sameClip = current.boundClip()?.itemKey == clip.itemKey,
+            playerStarted = current.isActiveItem(clip.itemKey),
+            resolving = resolvingKey == clip.itemKey,
+            restoreSeek = restoreSeekMs >= 0L,
+        )
+        if (keepPikPak) {
+            warmPikPak(position, clip, state.player.prefetch)
+            return
+        }
         if (clip.mediaType != "telegram") telegramJob?.cancel()
+        if (clip.mediaType != "pikpak") pikpakJob?.cancel()
         if (clip.mp4Url.startsWith("http") && current.isActiveItem(clip.itemKey) && restoreSeekMs < 0L) {
             warmTelegram(position, clip, state.player.prefetch)
             current.renderMute(muted)
@@ -607,6 +633,7 @@ class FeedActivity : AppCompatActivity() {
             }
         }
         warmTelegram(position, clip, state.player.prefetch)
+        warmPikPak(position, clip, state.player.prefetch)
         httpNeighbors.prepare(
             clipKey = clip.itemKey,
             httpClip = http,
@@ -656,6 +683,99 @@ class FeedActivity : AppCompatActivity() {
         telegramPreload = lifecycleScope.launch {
             listOfNotNull(next, ahead, previous).forEach { key ->
                 launch { runCatching { client.preload(key, tier) } }
+            }
+        }
+    }
+
+    private fun warmPikPak(position: Int, clip: ClipEntity, prefetch: Boolean) {
+        val hub = com.holyvideo.app.pikpak.PikPakHub.get(this)
+        if (clip.mediaType != "pikpak" || !prefetch) {
+            if (pikpakWarmKey.isNotEmpty()) {
+                pikpakWarmKey = ""
+                hub.cancelWarm()
+            }
+            return
+        }
+        val clips = model.ui.value.clips
+        val tier = model.ui.value.qualityTier
+        val neighbors = listOf(
+            clips.getOrNull(position + 1) to (3L * 1024L * 1024L),
+            clips.getOrNull(position - 1) to (1L * 1024L * 1024L),
+        )
+        val warm = neighbors.mapNotNull { (neighbor, bytes) ->
+            if (neighbor == null || neighbor.mediaType != "pikpak") return@mapNotNull null
+            val ref = com.holyvideo.app.pikpak.PikPakRef.parse(neighbor.mediaKey) ?: return@mapNotNull null
+            val media = com.holyvideo.app.pikpak.PikPakQualities.select(pikpakOptions(neighbor.mediaKey), tier)?.mediaId
+                ?: ref.mediaId
+            com.holyvideo.app.pikpak.PikPakWarm(ref, media, bytes)
+        }
+        val signature = listOf(tier.encode(), clip.mediaKey) + warm.map { it.ref.mediaKey() + ":" + it.mediaId.orEmpty() }
+        val key = signature.joinToString("|")
+        if (key == pikpakWarmKey) return
+        pikpakWarmKey = key
+        hub.warm(warm)
+    }
+
+    private fun pikpakOptions(mediaKey: String): List<com.holyvideo.app.pikpak.PikPakQuality> {
+        val ref = com.holyvideo.app.pikpak.PikPakRef.parse(mediaKey) ?: return emptyList()
+        val live = com.holyvideo.app.pikpak.PikPakHub.get(this).cachedQualities(ref.fileId)
+        if (live.isNotEmpty()) return live
+        val clip = model.ui.value.clips.firstOrNull { it.mediaKey == mediaKey } ?: return emptyList()
+        return com.holyvideo.app.pikpak.PikPakQualities.fromDrafts(storedPikPakDrafts(clip))
+    }
+
+    private fun storedPikPakDrafts(clip: ClipEntity): List<com.holyvideo.app.pikpak.PikPakVariantDraft> {
+        return clip.playbackVariants().map { variant ->
+            val media = com.holyvideo.app.pikpak.PikPakPlayback.parse(variant.url)?.third
+            com.holyvideo.app.pikpak.PikPakVariantDraft(
+                mediaId = media,
+                label = variant.label.ifBlank { if (media == null) "原文件" else "" },
+                width = variant.width,
+                height = variant.height,
+                bitRate = variant.bitRate,
+                original = media == null,
+            )
+        }
+    }
+
+    private fun resolvePikPak(clip: ClipEntity, seekMs: Long, stayPaused: Boolean) {
+        val ref = com.holyvideo.app.pikpak.PikPakRef.parse(clip.mediaKey)
+        val holder = visibleHolders().firstOrNull { it.boundClip()?.itemKey == clip.itemKey }
+        if (ref == null) {
+            holder?.showReadFailure("这一条没有网盘文件编号。")
+            return
+        }
+        resolvingKey = clip.itemKey
+        pikpakJob?.cancel()
+        holder?.showBufferNote("正在连接网盘")
+        pikpakJob = lifecycleScope.launch {
+            try {
+                val hub = com.holyvideo.app.pikpak.PikPakHub.get(this@FeedActivity)
+                runCatching { hub.restore() }
+                val options = runCatching { hub.loadQualities(ref.fileId, ref.gcid) }.getOrElse { error ->
+                    val stored = pikpakOptions(clip.mediaKey)
+                    if (stored.isEmpty()) throw error
+                    stored
+                }
+                val current = model.ui.value.clips.getOrNull(binding.pager.currentItem)
+                if (current?.itemKey != clip.itemKey) return@launch
+                val chosen = com.holyvideo.app.pikpak.PikPakQualities.select(options, model.ui.value.qualityTier)
+                val url = com.holyvideo.app.pikpak.PikPakPlayback.streamUrl(
+                    ref.gcid,
+                    ref.fileId,
+                    chosen?.mediaId ?: ref.mediaId,
+                )
+                visibleHolders().firstOrNull { it.boundClip()?.itemKey == clip.itemKey }
+                    ?.playFile(url, seekMs.coerceAtLeast(0L), stayPaused)
+                warmPikPak(binding.pager.currentItem, clip, model.ui.value.player.prefetch)
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (model.ui.value.clips.getOrNull(binding.pager.currentItem)?.itemKey != clip.itemKey) return@launch
+                visibleHolders().firstOrNull { it.boundClip()?.itemKey == clip.itemKey }
+                    ?.showReadFailure(com.holyvideo.app.pikpak.PikPakErrors.userMessage(error))
+            } finally {
+                if (resolvingKey == clip.itemKey) resolvingKey = null
             }
         }
     }
@@ -1018,6 +1138,14 @@ class FeedActivity : AppCompatActivity() {
         visibleHolders().forEach { it.layoutChrome() }
     }
 
+    private fun bootPikPak(clips: List<ClipEntity>) {
+        if (pikpakBooted || clips.none { it.mediaType == "pikpak" }) return
+        pikpakBooted = true
+        lifecycleScope.launch {
+            runCatching { com.holyvideo.app.pikpak.PikPakHub.get(this@FeedActivity).restore() }
+        }
+    }
+
     private fun bootTelegram(clips: List<ClipEntity>) {
         if (telegramBooted || clips.none { it.mediaType == "telegram" }) return
         telegramBooted = true
@@ -1028,6 +1156,40 @@ class FeedActivity : AppCompatActivity() {
 
     private fun showQuality() {
         val clip = model.ui.value.clips.getOrNull(binding.pager.currentItem) ?: return
+        if (clip.mediaType == "pikpak") {
+            beginMenu()
+            lifecycleScope.launch {
+                val ref = com.holyvideo.app.pikpak.PikPakRef.parse(clip.mediaKey)
+                val options = if (ref == null) {
+                    emptyList()
+                } else {
+                    runCatching {
+                        com.holyvideo.app.pikpak.PikPakHub.get(this@FeedActivity).loadQualities(ref.fileId, ref.gcid)
+                    }.getOrElse { pikpakOptions(clip.mediaKey) }
+                }
+                if (isFinishing) return@launch
+                visibleHolders().forEach { it.refreshQuality() }
+                val variants = if (ref == null) {
+                    emptyList()
+                } else {
+                    com.holyvideo.app.pikpak.PikPakQualities.asVariants(ref.gcid, ref.fileId, options)
+                }
+                openDialog = QualitySheet.show(
+                    activity = this@FeedActivity,
+                    variants = variants,
+                    tier = model.ui.value.qualityTier,
+                    landscape = landscape,
+                    topInsetPx = adapter.topInset,
+                    bottomInsetPx = adapter.bottomInset,
+                    startInsetPx = adapter.startInset,
+                    endInsetPx = adapter.endInset,
+                    onPick = { model.setQualityTier(it) },
+                    onDismiss = ::endMenu,
+                    pikpak = true,
+                )
+            }
+            return
+        }
         if (clip.mediaType == "telegram" && !clip.mp4Url.startsWith("http")) {
             beginMenu()
             lifecycleScope.launch {

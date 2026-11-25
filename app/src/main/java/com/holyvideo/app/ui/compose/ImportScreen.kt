@@ -25,8 +25,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import com.holyvideo.app.ui.LibraryViewModel
+import com.holyvideo.app.ui.PikPakCollectViewModel
 import com.holyvideo.app.ui.TelegramCollectViewModel
 import com.holyvideo.app.ui.XCollectViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.compose.ui.platform.LocalContext
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -35,12 +39,13 @@ import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * The three ways a catalog can be brought in. The first visit starts on X.
+ * The ways a catalog can be brought in. The first visit starts on X.
  * Choosing another way only changes which form is shown.
  */
 enum class ImportMethod(val label: String) {
     X("从 X 生成"),
     Telegram("从 Telegram 生成"),
+    PikPak("从PikPak生成"),
     File("导入文件"),
     ;
 
@@ -65,6 +70,8 @@ fun ImportScreen(
 ) {
     var method by remember { mutableStateOf(ImportMethod.initial) }
     val libraryState by library.ui.collectAsStateWithLifecycle()
+    val pikpakOwner = LocalContext.current as ViewModelStoreOwner
+    val pikpak = remember(pikpakOwner) { ViewModelProvider(pikpakOwner)[PikPakCollectViewModel::class.java] }
     LaunchedEffect(Unit) { ScreenLog.open("import") }
     ImportPage(
         method = method,
@@ -92,6 +99,14 @@ fun ImportScreen(
                 active = method == ImportMethod.Telegram,
             )
         },
+        pikpak = {
+            PikPakCollectScreen(
+                model = pikpak,
+                onPlay = onPlay,
+                embedded = true,
+                active = method == ImportMethod.PikPak,
+            )
+        },
         file = {
             FileImportForm(
                 importing = libraryState.importing,
@@ -114,6 +129,7 @@ internal fun ImportPage(
     onExpanded: (Boolean) -> Unit = {},
     x: @Composable () -> Unit,
     telegram: @Composable () -> Unit,
+    pikpak: @Composable () -> Unit = {},
     file: @Composable () -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -150,6 +166,7 @@ internal fun ImportPage(
                 }
                 Retained(method == ImportMethod.X, x)
                 Retained(method == ImportMethod.Telegram, telegram)
+                Retained(method == ImportMethod.PikPak, pikpak)
                 Retained(method == ImportMethod.File, file)
             }
         }

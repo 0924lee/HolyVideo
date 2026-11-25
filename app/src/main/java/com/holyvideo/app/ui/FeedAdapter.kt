@@ -80,6 +80,7 @@ class FeedAdapter(
     var endInset: Int = 0
     var onTelegram: ((ClipEntity, Long, Boolean) -> Unit)? = null
     var onTelegramFull: ((ClipEntity, Long, Boolean) -> Unit)? = null
+    var onPikPak: ((ClipEntity, Long, Boolean) -> Unit)? = null
     var onHttpPlaying: ((String) -> Unit)? = null
     var onHttpFailed: ((String) -> Unit)? = null
     var onHttpStalled: ((String) -> Unit)? = null
@@ -89,6 +90,7 @@ class FeedAdapter(
     var previewOf: ((String) -> String?)? = null
     var requestPreview: ((String, (String) -> Unit) -> Unit)? = null
     var telegramQualities: ((String) -> List<TelegramQualityOption>)? = null
+    var pikpakQualities: ((String) -> List<com.holyvideo.app.pikpak.PikPakQuality>)? = null
     var showDebugTrace: Boolean = false
 
     fun submit(clips: List<ClipEntity>) {
@@ -214,6 +216,9 @@ class FeedAdapter(
                     telegramFullTried = false
                     sawFrame = false
                     onTelegram?.invoke(item, pendingSeekMs.coerceAtLeast(0L), wantsPause)
+                } else if (item != null && item.mediaType == "pikpak") {
+                    sawFrame = false
+                    onPikPak?.invoke(item, pendingSeekMs.coerceAtLeast(0L), wantsPause)
                 } else {
                     replay(0)
                 }
@@ -297,6 +302,14 @@ class FeedAdapter(
                     keepCover = true
                     showCover(path)
                     if (binding.statusTitle.text == "正在缓冲") hideStatus()
+                }
+            }
+            if (item.mediaType == "pikpak" && item.mediaKey.isNotBlank() &&
+                com.holyvideo.app.pikpak.PikPakLinks.expired(item.previewImageUrl)
+            ) {
+                requestPreview?.invoke(item.mediaKey) { path ->
+                    if (clip?.itemKey != item.itemKey || path.isBlank()) return@invoke
+                    showCover(path)
                 }
             }
             hideStatus()
@@ -495,6 +508,13 @@ class FeedAdapter(
                 onTelegram?.invoke(item, if (seekMs >= 0L) seekMs else 0L, stayPaused)
                 return
             }
+            if (item.mediaType == "pikpak") {
+                sawFrame = false
+                binding.buffering.visibility = View.VISIBLE
+                hideStatus()
+                onPikPak?.invoke(item, if (seekMs >= 0L) seekMs else 0L, stayPaused)
+                return
+            }
             if (!item.mp4Url.startsWith("http")) {
                 showMissing()
                 return
@@ -561,6 +581,24 @@ class FeedAdapter(
                 val paused = wantsPause || binding.player.currentState == GSYVideoView.CURRENT_STATE_PAUSE
                 val position = binding.player.currentPositionWhenPlaying.toLong().coerceAtLeast(lastPositionMs)
                 onTelegram?.invoke(item, position.coerceAtLeast(0L), paused)
+                return true
+            }
+            if (item.mediaType == "pikpak") {
+                val ref = com.holyvideo.app.pikpak.PikPakRef.parse(item.mediaKey)
+                val chosen = com.holyvideo.app.pikpak.PikPakQualities.select(
+                    pikpakQualities?.invoke(item.mediaKey).orEmpty(),
+                    qualityTier,
+                )
+                val url = if (ref != null) {
+                    com.holyvideo.app.pikpak.PikPakPlayback.streamUrl(ref.gcid, ref.fileId, chosen?.mediaId ?: ref.mediaId)
+                } else {
+                    null
+                }
+                val playing = binding.player.currentState in FeedViewModel.playingStates
+                if (url != null && url == startedUrl && playing) return false
+                val paused = wantsPause || binding.player.currentState == GSYVideoView.CURRENT_STATE_PAUSE
+                val position = binding.player.currentPositionWhenPlaying.toLong().coerceAtLeast(lastPositionMs)
+                onPikPak?.invoke(item, position.coerceAtLeast(0L), paused)
                 return true
             }
             if (!item.mp4Url.startsWith("http")) return false
@@ -1127,6 +1165,10 @@ class FeedAdapter(
                 onTelegram?.invoke(item, target, !resume)
                 return
             }
+            if (item.mediaType == "pikpak" && startedUrl == null) {
+                onPikPak?.invoke(item, target, !resume)
+                return
+            }
             pendingSeekMs = target
             pendingSeekAt = SystemClock.elapsedRealtime()
             lastPositionMs = target
@@ -1295,6 +1337,13 @@ class FeedAdapter(
                         qualityTier,
                     )
                     if (option == null) "清晰度" else TelegramQualities.compact(option)
+                }
+                item?.mediaType == "pikpak" -> {
+                    val option = com.holyvideo.app.pikpak.PikPakQualities.select(
+                        pikpakQualities?.invoke(item.mediaKey).orEmpty(),
+                        qualityTier,
+                    )
+                    if (option == null) "清晰度" else com.holyvideo.app.pikpak.PikPakQualities.compact(option)
                 }
                 item == null || !item.mp4Url.startsWith("http") -> "清晰度"
                 chosen == null -> "清晰度"

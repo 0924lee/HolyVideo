@@ -111,7 +111,7 @@ object SourceVariants {
         val merged = linkedMapOf<String, SourceVariant>()
         fun add(variant: SourceVariant) {
             val enriched = enrich(variant)
-            if (!enriched.url.startsWith("http://") && !enriched.url.startsWith("https://")) return
+            if (!retained(enriched.url)) return
             val previous = merged[enriched.url]
             merged[enriched.url] = if (previous == null) enriched else richer(previous, enriched)
         }
@@ -171,8 +171,14 @@ object SourceVariants {
 
     private fun playableReference(url: String): Boolean {
         if (url.startsWith("http://") || url.startsWith("https://")) return true
+        if (url.startsWith("holyvideo-pp://")) return true
         if (!url.startsWith("holyvideo-tg://")) return false
         return url.removePrefix("holyvideo-tg://").substringBefore('/').toIntOrNull()?.let { it > 0 } == true
+    }
+
+    private fun retained(url: String): Boolean {
+        if (url.startsWith("http://") || url.startsWith("https://")) return true
+        return url.startsWith("holyvideo-pp://")
     }
 
     fun encode(variants: List<SourceVariant>): String {
@@ -311,7 +317,8 @@ object SourceVariants {
      * Short line under the quality choices. The long [limitation] text stays for callers
      * that still want the full explanation.
      */
-    fun sheetNote(variants: List<SourceVariant>, tier: QualityTier, telegram: Boolean = false): String {
+    fun sheetNote(variants: List<SourceVariant>, tier: QualityTier, telegram: Boolean = false, pikpak: Boolean = false): String {
+        if (pikpak) return pikpakSheetNote(variants, tier)
         if (telegram || (variants.isNotEmpty() && variants.all { playableReference(it.url) && !it.url.startsWith("http") })) {
             return telegramSheetNote(variants, tier)
         }
@@ -320,6 +327,15 @@ object SourceVariants {
         val base = "这些是目录里的真实地址。默认最高，切换保留进度和播放状态。"
         val resolved = select(variants, tier)
         val missed = tier.kind != QualityTier.MAX && resolved != null && !exactTier(tier, resolved)
+        return if (missed) "$base 记住的档这条没有，改播现有最接近的。" else base
+    }
+
+    private fun pikpakSheetNote(variants: List<SourceVariant>, tier: QualityTier): String {
+        if (variants.isEmpty()) return "网盘没有返回这条的清晰度。这里不会编造档位。"
+        if (variants.size == 1) return "这条只有网盘返回的一个清晰度，不会编造其它档。"
+        val base = "这些是网盘返回的清晰度。默认最高，切换保留进度。"
+        val resolved = choose(variants, tier)
+        val missed = tier.kind == QualityTier.SIDE && resolved != null && resolved.shortSide != tier.value
         return if (missed) "$base 记住的档这条没有，改播现有最接近的。" else base
     }
 

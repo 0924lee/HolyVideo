@@ -18,8 +18,8 @@ android {
         applicationId = "com.holyvideo.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 89
-        versionName = "1.7.65"
+        versionCode = 90
+        versionName = "1.7.66"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
     }
@@ -93,6 +93,9 @@ dependencies {
     implementation(libs.coil)
     implementation(libs.gsy.java)
     implementation(libs.gsy.exo2)
+    // MIT SDK. Do not replace this with the AGPL piko application.
+    implementation(libs.pikpak)
+    implementation(libs.ktor.okhttp)
     testImplementation(libs.junit)
     testImplementation("org.robolectric:robolectric:4.14.1")
 }
