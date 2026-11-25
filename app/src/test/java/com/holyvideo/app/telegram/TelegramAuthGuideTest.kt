@@ -1,5 +1,6 @@
 package com.holyvideo.app.telegram
 
+import kotlinx.coroutines.CancellationException
 import org.drinkless.tdlib.TdApi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -176,5 +177,26 @@ class TelegramAuthGuideTest {
         assertEquals("读取频道", TelegramAuthGuide.ready().submitLabel)
         assertEquals(TelegramPhase.Connecting, TelegramAuth.phase("authorizationStateWaitTdlibParameters"))
         assertEquals(TelegramPhase.NeedPremium, TelegramAuth.phase("authorizationStateWaitPremiumPurchase"))
+    }
+
+    @Test
+    fun repeatedJoinedTapsKeepOneRequestAndLeavingIsNotShown() {
+        var running = false
+        var started = 0
+        repeat(7) {
+            if (TelegramChannelList.start(running)) {
+                running = true
+                started += 1
+            }
+        }
+        assertEquals(1, started)
+        assertEquals(TelegramChannelList.LISTING, "正在列出已加入的频道。")
+        val left = CancellationException("rememberCoroutineScope left the composition")
+        assertNull(TelegramChannelList.visibleFailure(left))
+        val wrapped = RuntimeException("rememberCoroutineScope left the composition")
+        assertEquals(TelegramChannelList.FAILED, TelegramChannelList.visibleFailure(wrapped))
+        assertFalse(TelegramChannelList.visibleFailure(wrapped)!!.contains("rememberCoroutineScope"))
+        assertFalse(TelegramChannelList.visibleFailure(wrapped)!!.contains("ForgottenCoroutineScope"))
+        assertEquals("频道暂时列不出来。", TelegramChannelList.visibleFailure(TelegramException("频道暂时列不出来。")))
     }
 }

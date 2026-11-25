@@ -1,7 +1,6 @@
 package com.holyvideo.app.ui.compose
 
 import android.content.Intent
-import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
@@ -17,12 +16,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -32,7 +31,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.holyvideo.app.telegram.TelegramAuthGuide
-import com.holyvideo.app.telegram.TelegramChatChoice
 import com.holyvideo.app.telegram.TelegramInput
 import com.holyvideo.app.telegram.TelegramLoginGuide
 import com.holyvideo.app.telegram.TelegramPhase
@@ -40,7 +38,6 @@ import com.holyvideo.app.ui.TelegramCollectUi
 import com.holyvideo.app.ui.TelegramCollectViewModel
 import com.holyvideo.app.ui.animatorDurationScale
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
@@ -81,7 +78,9 @@ fun TelegramCollectScreen(
         onForget = model::forgetApi,
         onRead = model::startRead,
         onCancel = model::cancel,
-        onChannels = { model.channels() },
+        onListChannels = model::loadChannels,
+        onDismissChannels = model::dismissChannels,
+        onLeaveChannels = model::cancelChannelList,
         onConfirmJoin = model::confirmJoin,
         onConsumeJoin = model::consumeJoin,
         onPlay = { model.catalogId()?.let(onPlay) },
@@ -105,7 +104,9 @@ internal fun TelegramCollectForm(
     onForget: () -> Unit,
     onRead: (String) -> Unit,
     onCancel: () -> Unit,
-    onChannels: suspend () -> List<TelegramChatChoice>,
+    onListChannels: () -> Unit,
+    onDismissChannels: () -> Unit,
+    onLeaveChannels: () -> Unit,
     onConfirmJoin: (String) -> Unit,
     onConsumeJoin: () -> Unit,
     onPlay: () -> Unit,
@@ -121,9 +122,7 @@ internal fun TelegramCollectForm(
     var help by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<TelegramConfirm?>(null) }
     var join by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var channels by remember { mutableStateOf<List<TelegramChatChoice>?>(null) }
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
     val motion = remember(context) {
@@ -132,6 +131,9 @@ internal fun TelegramCollectForm(
     }
     val guide = state.guide
     LaunchedEffect(active) { if (active) ScreenLog.open("telegram-collect") }
+    DisposableEffect(Unit) {
+        onDispose { onLeaveChannels() }
+    }
     LaunchedEffect(state.phase) {
         if (state.phase == TelegramPhase.NeedCredentials) {
             apiId = ""
@@ -261,7 +263,7 @@ internal fun TelegramCollectForm(
                     style = styles.body2,
                 )
             }
-            if (state.busy || state.running) {
+                if (state.busy || state.running || state.listingChannels) {
                 InfiniteProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             }
             val submit = guide.submitLabel
@@ -313,26 +315,17 @@ internal fun TelegramCollectForm(
             }
             FlowRow(modifier = Modifier.fillMaxWidth()) {
                 if (guide.phase == TelegramPhase.Ready) {
-                    FullButton("已加入", enabled = !state.running && !state.busy, onClick = {
-                        ScreenLog.action("telegram-collect", "channels")
-                        scope.launch {
-                            val started = System.nanoTime()
-                            val choices = runCatching { onChannels() }.getOrElse { error ->
-                                ScreenLog.fail(
-                                    "telegram-collect",
-                                    error.javaClass.simpleName,
-                                    (System.nanoTime() - started) / 1_000_000,
-                                )
-                                Toast.makeText(context, error.message ?: "没有列出频道", Toast.LENGTH_SHORT).show()
-                                return@launch
-                            }
-                            if (choices.isEmpty()) {
-                                Toast.makeText(context, "还没有已加入的频道。", Toast.LENGTH_SHORT).show()
-                            } else {
-                                channels = choices
-                            }
-                        }
-                    })
+                    FullButton(
+                        if (state.listingChannels) "正在列出" else "已加入",
+                        enabled = !state.running && !state.busy,
+                        onClick = {
+                            ScreenLog.action(
+                                "telegram-collect",
+                                if (state.listingChannels) "channels-wait" else "channels",
+                            )
+                            onListChannels()
+                        },
+                    )
                 }
             }
             FlowRow(modifier = Modifier.fillMaxWidth()) {
@@ -446,14 +439,14 @@ internal fun TelegramCollectForm(
             onDismiss = { join = null },
         )
     }
-    channels?.let { choices ->
+    state.channels?.let { choices ->
         PromptDialog(
             title = "已加入的频道",
             message = "",
             confirm = "关闭",
             dismiss = null,
-            onConfirm = { channels = null },
-            onDismiss = { channels = null },
+            onConfirm = onDismissChannels,
+            onDismiss = onDismissChannels,
         ) {
             Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                 choices.forEach { choice ->
@@ -463,7 +456,7 @@ internal fun TelegramCollectForm(
                         channel = shown
                         ScreenLog.action("telegram-collect", "start-read")
                         onRead(shown)
-                        channels = null
+                        onDismissChannels()
                     })
                 }
             }

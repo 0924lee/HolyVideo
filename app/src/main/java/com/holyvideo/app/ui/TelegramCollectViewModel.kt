@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.holyvideo.app.HolyVideoApp
 import com.holyvideo.app.data.ImportFile
+import com.holyvideo.app.telegram.TelegramChannelList
 import com.holyvideo.app.telegram.TelegramAuthGuide
 import com.holyvideo.app.telegram.TelegramChatChoice
 import com.holyvideo.app.telegram.TelegramClient
@@ -31,6 +32,8 @@ data class TelegramCollectUi(
     val showCancel: Boolean = false,
     val pendingJoin: String = "",
     val hasApi: Boolean = false,
+    val listingChannels: Boolean = false,
+    val channels: List<TelegramChatChoice>? = null,
 )
 
 class TelegramCollectViewModel(app: Application) : AndroidViewModel(app) {
@@ -39,6 +42,7 @@ class TelegramCollectViewModel(app: Application) : AndroidViewModel(app) {
     private val _ui = MutableStateFlow(TelegramCollectUi())
     val ui: StateFlow<TelegramCollectUi> = _ui.asStateFlow()
     private var job: Job? = null
+    private var channelJob: Job? = null
     private var catalogId: String? = null
     private var allowJoin = false
 
@@ -53,7 +57,7 @@ class TelegramCollectViewModel(app: Application) : AndroidViewModel(app) {
                         hasApi = client.hasCredentials(),
                         failed = if (moved) false else current.failed,
                         status = when {
-                            current.running -> current.status
+                            current.running || current.listingChannels -> current.status
                             !moved && current.failed -> current.status
                             else -> guide.body
                         },
@@ -158,7 +162,77 @@ class TelegramCollectViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    suspend fun channels(): List<TelegramChatChoice> = client.joinedChannels()
+    fun loadChannels() {
+        if (!TelegramChannelList.start(channelJob?.isActive == true)) {
+            _ui.update { it.copy(listingChannels = true, status = TelegramChannelList.LISTING) }
+            return
+        }
+        channelJob = viewModelScope.launch {
+            _ui.update {
+                it.copy(listingChannels = true, failed = false, channels = null, status = TelegramChannelList.LISTING)
+            }
+            try {
+                val choices = client.joinedChannels()
+                _ui.update { current ->
+                    current.copy(
+                        listingChannels = false,
+                        channels = choices.takeIf { found -> found.isNotEmpty() },
+                        failed = false,
+                        status = when {
+                            current.running -> current.status
+                            choices.isEmpty() -> TelegramChannelList.EMPTY
+                            else -> "已列出 ${choices.size} 个频道。"
+                        },
+                    )
+                }
+            } catch (error: CancellationException) {
+                _ui.update { current ->
+                    current.copy(
+                        listingChannels = false,
+                        channels = null,
+                        failed = false,
+                        status = when {
+                            current.running -> current.status
+                            current.status == TelegramChannelList.LISTING -> current.guide.body
+                            else -> current.status
+                        },
+                    )
+                }
+                throw error
+            } catch (error: Exception) {
+                val message = TelegramChannelList.visibleFailure(error) ?: return@launch
+                _ui.update { current ->
+                    current.copy(
+                        listingChannels = false,
+                        channels = null,
+                        failed = !current.running,
+                        status = if (current.running) current.status else message,
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissChannels() {
+        _ui.update { it.copy(channels = null) }
+    }
+
+    fun cancelChannelList() {
+        channelJob?.cancel()
+        channelJob = null
+        _ui.update { current ->
+            current.copy(
+                listingChannels = false,
+                channels = null,
+                failed = false,
+                status = when {
+                    current.running -> current.status
+                    current.status == TelegramChannelList.LISTING -> current.guide.body
+                    else -> current.status
+                },
+            )
+        }
+    }
 
     private fun read(target: String) {
         job?.cancel()

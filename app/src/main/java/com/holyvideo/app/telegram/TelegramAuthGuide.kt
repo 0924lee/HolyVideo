@@ -1,5 +1,6 @@
 package com.holyvideo.app.telegram
 
+import kotlinx.coroutines.CancellationException
 import org.drinkless.tdlib.TdApi
 
 /**
@@ -33,6 +34,22 @@ data class TelegramLoginGuide(
     val maskField: Boolean = false,
 ) {
     val resendKey: String = "$phase:$field:$resendLabel:$resendWaitSeconds:$footnote"
+}
+
+object TelegramChannelList {
+    const val LISTING = "正在列出已加入的频道。"
+    const val EMPTY = "还没有已加入的频道。"
+    const val FAILED = "没有列出频道。"
+
+    /** A second tap keeps the request already running. */
+    fun start(alreadyRunning: Boolean): Boolean = !alreadyRunning
+
+    /** Leaving the screen cancels the request. That is not a message for the user. */
+    fun visibleFailure(error: Throwable): String? = when (error) {
+        is CancellationException -> null
+        is TelegramException -> error.message?.takeIf { it.isNotBlank() } ?: FAILED
+        else -> FAILED
+    }
 }
 
 object TelegramAuthGuide {

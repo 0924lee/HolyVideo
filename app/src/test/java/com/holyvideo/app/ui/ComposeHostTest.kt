@@ -158,6 +158,10 @@ class ComposeHostTest {
         listOf("已加入", "退出登录", "清除密钥", "取消", "加入并读取", "api_id", "api_hash").forEach {
             assertTrue(it, telegram.contains(it))
         }
+        assertFalse(telegram.contains("rememberCoroutineScope"))
+        val collectModel = source("TelegramCollectViewModel.kt")
+        assertTrue(collectModel.contains("fun loadChannels()"))
+        assertTrue(collectModel.contains("fun cancelChannelList()"))
     }
 
     @Test
@@ -166,8 +170,8 @@ class ComposeHostTest {
         val catalog = repoFile("gradle/libs.versions.toml")
         assertTrue(gradle.contains("minSdk = 26"))
         assertTrue(gradle.contains("applicationId = \"com.holyvideo.app\""))
-        assertTrue(gradle.contains("versionName = \"1.7.64\""))
-        assertTrue(gradle.contains("versionCode = 88"))
+        assertTrue(gradle.contains("versionName = \"1.7.65\""))
+        assertTrue(gradle.contains("versionCode = 89"))
         assertTrue(gradle.contains("libs.miuix.preference"))
         assertTrue(catalog.contains("miuix-preference-android"))
         val quality = source("QualitySheet.kt")
