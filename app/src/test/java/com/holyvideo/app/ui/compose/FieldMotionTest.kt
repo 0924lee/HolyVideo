@@ -27,13 +27,17 @@ class FieldMotionTest {
 
     @Test
     fun focusBorderIsPrimaryAndErrorReplacesIt() {
-        assertNull(FieldMotion.border(focused = false, error = false))
-        assertEquals(FieldMotion.FOCUS, FieldMotion.border(focused = true, error = false))
-        assertEquals(FieldMotion.ERROR, FieldMotion.border(focused = true, error = true))
-        assertEquals(FieldMotion.ERROR, FieldMotion.border(focused = false, error = true))
-        assertEquals(0xFF3482FF, FieldMotion.FOCUS)
-        assertEquals(0xFFE24B4A, FieldMotion.ERROR)
+        assertEquals(FieldTone.Rest, FieldMotion.tone(focused = false, error = false))
+        assertEquals(FieldTone.Focus, FieldMotion.tone(focused = true, error = false))
+        assertEquals(FieldTone.Error, FieldMotion.tone(focused = true, error = true))
+        assertEquals(FieldTone.Error, FieldMotion.tone(focused = false, error = true))
         assertTrue(FieldMotion.FLOAT_MS in 200..250)
+        val fields = File(repoRoot(), "app/src/main/java/com/holyvideo/app/ui/compose/HolyFields.kt").readText()
+        assertTrue(fields.contains("colors.primary"))
+        assertTrue(fields.contains("colors.error"))
+        assertFalse(fields.contains("0xFF3482FF"))
+        assertFalse(fields.contains("0xFFE24B4A"))
+        assertTrue(fields.contains("0xFF2F9E62"))
     }
 
     @Test
@@ -106,6 +110,27 @@ class FieldMotionTest {
         assertEquals(1f, if (checked) 1f else 0f, 0.001f)
         assertTrue(SwitchSquash.scaleDuring(0.4f, 1f, 1f).isCircle())
         assertTrue(SwitchSquash.afterTaps(startChecked = true, taps = 4).second.isCircle())
+        assertEquals(0.42f, SwitchSquash.EASE_X1, 0.001f)
+        assertEquals(0.58f, SwitchSquash.EASE_X2, 0.001f)
+    }
+
+    @Test
+    fun switchTrackFollowsTravelAndRestartsFromTheShownColor() {
+        val off = 0xFF8A8A8A.toInt()
+        val on = 0xFF3482FF.toInt()
+        assertEquals(off, SwitchTrack.mix(0f, off, on))
+        assertEquals(on, SwitchTrack.mix(1f, off, on))
+        assertEquals(off, SwitchTrack.mix(-0.2f, off, on))
+        assertEquals(on, SwitchTrack.mix(1.4f, off, on))
+        val shown = SwitchTrack.mix(0.35f, off, on)
+        assertNotEquals(off, shown)
+        assertNotEquals(on, shown)
+        assertEquals(shown, SwitchTrack.mix(0f, shown, off))
+        assertEquals(off, SwitchTrack.mix(1f, shown, off))
+        val fields = File(repoRoot(), "app/src/main/java/com/holyvideo/app/ui/compose/HolyFields.kt").readText()
+        assertTrue(fields.contains("SwitchTrack.mix"))
+        assertTrue(fields.contains("colors.disabledSecondary"))
+        assertTrue(fields.contains("switchTravel()"))
     }
 
     @Test

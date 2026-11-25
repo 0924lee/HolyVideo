@@ -3,6 +3,7 @@ package com.holyvideo.app.ui.compose
 import android.os.SystemClock
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -41,6 +42,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.VisualTransformation
@@ -59,6 +61,15 @@ import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+private val SwitchEase = CubicBezierEasing(
+    SwitchSquash.EASE_X1,
+    SwitchSquash.EASE_Y1,
+    SwitchSquash.EASE_X2,
+    SwitchSquash.EASE_Y2,
+)
+
+private fun switchTravel() = tween<Float>(SwitchSquash.DURATION_MS, easing = SwitchEase)
 
 /**
  * Miuix [TextField] plus a label that also lifts on focus, a primary glow, and
@@ -96,7 +107,12 @@ internal fun HolyTextField(
         shake.animateTo(1f, tween(FieldMotion.SHAKE_MS, easing = LinearEasing))
     }
     val showError = !error.isNullOrBlank()
-    val border = FieldMotion.border(focused, showError)
+    val tone = FieldMotion.tone(focused, showError)
+    val border = when (tone) {
+        FieldTone.Error -> colors.error
+        FieldTone.Focus -> colors.primary
+        FieldTone.Rest -> null
+    }
     val shift = FieldMotion.shakeOffset(shake.value)
     Column(modifier.offset { IntOffset(shift.roundToInt(), 0) }) {
         Box(Modifier.fillMaxWidth()) {
@@ -108,7 +124,7 @@ internal fun HolyTextField(
                     .fieldGlow(border)
                     .squircleBorder(
                         width = if (border != null) 2.dp else 0.dp,
-                        color = Color(border ?: FieldMotion.FOCUS),
+                        color = border ?: colors.primary,
                         cornerRadius = TextFieldDefaults.CornerRadius,
                     ),
                 insideMargin = DpSize(16.dp, lerp(16f, 22f, place).dp),
@@ -125,7 +141,7 @@ internal fun HolyTextField(
                 keyboardOptions = keyboardOptions,
                 keyboardActions = keyboardActions,
                 interactionSource = focus,
-                cursorBrush = SolidColor(Color(if (showError) FieldMotion.ERROR else FieldMotion.FOCUS)),
+                cursorBrush = SolidColor(border ?: colors.primary),
             )
             if (label.isNotEmpty()) {
                 Text(
@@ -134,11 +150,7 @@ internal fun HolyTextField(
                         .align(Alignment.TopStart)
                         .padding(start = 16.dp, end = 16.dp, top = lerp(14f, 3f, place).dp)
                         .fillMaxWidth(),
-                    color = when {
-                        showError -> Color(FieldMotion.ERROR)
-                        focused -> Color(FieldMotion.FOCUS)
-                        else -> colors.onSecondaryContainer
-                    },
+                    color = border ?: colors.onSecondaryContainer,
                     fontSize = lerp(17f, 10f, place).sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -149,16 +161,16 @@ internal fun HolyTextField(
             Text(
                 error.orEmpty(),
                 modifier = Modifier.padding(start = 4.dp, top = 4.dp, end = 4.dp),
-                color = Color(FieldMotion.ERROR),
+                color = colors.error,
                 style = MiuixTheme.textStyles.footnote1,
             )
         }
     }
 }
 
-private fun Modifier.fieldGlow(border: Long?): Modifier {
+private fun Modifier.fieldGlow(border: Color?): Modifier {
     if (border == null) return this
-    val glow = Color(border)
+    val glow = border
     return drawBehind {
         val spread = 5.dp.toPx()
         drawRoundRect(
@@ -192,15 +204,17 @@ internal fun HolySwitch(
         origin = travel.value
         travel.animateTo(
             targetValue = if (checked) 1f else 0f,
-            animationSpec = tween(SwitchSquash.DURATION_MS),
+            animationSpec = switchTravel(),
         )
     }
     val target = if (checked) 1f else 0f
     val scale = if (dragging) SwitchSquash.Scale(1f, 1f) else SwitchSquash.scaleDuring(origin, target, travel.value)
-    val track = when {
-        !enabled -> colors.disabledSecondary
-        checked -> colors.primary
-        else -> colors.secondary
+    val track = if (!enabled) {
+        colors.disabledSecondary
+    } else {
+        Color(
+            SwitchTrack.mix(travel.value, colors.secondary.toArgb(), colors.primary.toArgb()).toLong() and 0xFFFFFFFFL,
+        )
     }
     val thumb = if (checked) colors.onPrimary else colors.onSecondary
     val canToggle = enabled && onCheckedChange != null
@@ -233,7 +247,7 @@ internal fun HolySwitch(
                         onCheckedChange?.invoke(end)
                     } else {
                         origin = travel.value
-                        travel.animateTo(if (checked) 1f else 0f, tween(SwitchSquash.DURATION_MS))
+                        travel.animateTo(if (checked) 1f else 0f, switchTravel())
                     }
                 },
             ),
@@ -301,8 +315,9 @@ internal fun GuideButton(
     val background = when (state.phase) {
         GuidePhase.Default -> if (primary) colors.primary else colors.secondaryVariant
         GuidePhase.Loading -> (if (primary) colors.primary else colors.secondaryVariant).copy(alpha = 0.72f)
+        // Miuix 0.9.4 has no success role. This fill is app-owned.
         GuidePhase.Success -> Color(0xFF2F9E62)
-        GuidePhase.Failure -> Color(FieldMotion.ERROR)
+        GuidePhase.Failure -> colors.error
     }
     val animated by animateColorAsState(background, tween(GuideButtonMotion.COLOR_MS), label = "guide-fill")
     val on = if (primary || state.phase == GuidePhase.Success || state.phase == GuidePhase.Failure) {

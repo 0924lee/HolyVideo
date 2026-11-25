@@ -4,6 +4,7 @@ import com.holyvideo.app.telegram.TelegramInput
 import com.holyvideo.app.telegram.TelegramLoginGuide
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
@@ -16,13 +17,13 @@ import kotlin.math.sin
  * helpers add that missing timing. The composables wrap the Miuix widgets
  * instead of copying the Apache-2.0 library.
  */
+internal enum class FieldTone { Rest, Focus, Error }
+
 internal object FieldMotion {
     const val FLOAT_MS = 220
     const val SHAKE_MS = 500
     const val SHAKE_AMPLITUDE_PX = 6f
     const val SHAKE_CYCLES = 3.5f
-    const val FOCUS: Long = 0xFF3482FF
-    const val ERROR: Long = 0xFFE24B4A
 
     /** Focus, or the first character, lifts the label. Empty and blurred puts it back. */
     fun floated(focused: Boolean, text: String): Boolean = focused || text.isNotEmpty()
@@ -36,10 +37,11 @@ internal object FieldMotion {
     /** The lifted label sits in the top band, above where the typed text starts. */
     fun floatedLabelClearsText(): Boolean = labelTopDp(true) + labelHeightDp(true) <= textTopDp(true)
 
-    fun border(focused: Boolean, error: Boolean): Long? = when {
-        error -> ERROR
-        focused -> FOCUS
-        else -> null
+    /** Focus and error colors come from the theme. Error wins over focus. */
+    fun tone(focused: Boolean, error: Boolean): FieldTone = when {
+        error -> FieldTone.Error
+        focused -> FieldTone.Focus
+        else -> FieldTone.Rest
     }
 
     fun eased(t: Float): Float {
@@ -68,6 +70,12 @@ internal object SwitchSquash {
     const val DURATION_MS = 400
     const val STRETCH_X = 1.35f
     const val STRETCH_Y = 0.82f
+
+    /** CSS ease-in-out. Travel and the track fill share this curve. */
+    const val EASE_X1 = 0.42f
+    const val EASE_Y1 = 0f
+    const val EASE_X2 = 0.58f
+    const val EASE_Y2 = 1f
 
     data class Scale(val x: Float, val y: Float) {
         fun isCircle(epsilon: Float = 0.001f): Boolean = abs(x - 1f) < epsilon && abs(y - 1f) < epsilon
@@ -115,6 +123,29 @@ internal object SwitchSquash {
             x = start.x + (end.x - start.x) * t,
             y = start.y + (end.y - start.y) * t,
         )
+    }
+}
+
+/**
+ * Track fill follows the thumb. 0 is the off color, 1 is the on color.
+ * A retarget uses the color already on screen as the next start, so a tap
+ * in the middle does not jump, and both ends are exact.
+ */
+internal object SwitchTrack {
+    fun mix(travel: Float, off: Int, on: Int): Int {
+        val t = travel.coerceIn(0f, 1f)
+        if (t <= 0f) return off
+        if (t >= 1f) return on
+        return (channel(off, on, 24, t) shl 24) or
+            (channel(off, on, 16, t) shl 16) or
+            (channel(off, on, 8, t) shl 8) or
+            channel(off, on, 0, t)
+    }
+
+    private fun channel(from: Int, to: Int, shift: Int, t: Float): Int {
+        val start = (from ushr shift) and 0xFF
+        val end = (to ushr shift) and 0xFF
+        return (start + ((end - start) * t).roundToInt()).coerceIn(0, 255)
     }
 }
 
