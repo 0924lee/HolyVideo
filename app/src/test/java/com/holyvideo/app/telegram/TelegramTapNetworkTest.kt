@@ -30,7 +30,7 @@ class TelegramTapNetworkTest {
         have = 8_000L
         played(182_000L)
         assertEquals(
-            listOf(size - TelegramStreamPlan.TAIL, TelegramStreamPlan.alignDown(180_000L)),
+            listOf(TelegramStreamPlan.alignDown(size - 80L), TelegramStreamPlan.alignDown(180_000L)),
             requests,
         )
     }
@@ -145,10 +145,10 @@ class TelegramTapNetworkTest {
         TelegramTapTrace.mark("request", 1_090L)
         TelegramTapTrace.mark("byte", 1_400L)
         val waiting = TelegramTapTrace.line()
-        assertEquals("会话 12ms · 消息 40ms · 请求 90ms · 首字节 400ms · 首帧 …", waiting)
+        assertEquals("会话 12 · 消息 40 · 请求 90 · 首字节 400 · 开流 … · 读取 … · 尺寸 … · 首帧 … (ms)", waiting)
         TelegramTapTrace.mark("frame", 1_900L)
         val done = TelegramTapTrace.line()
-        assertEquals("会话 12ms · 消息 40ms · 请求 90ms · 首字节 400ms · 首帧 900ms", done)
+        assertEquals("会话 12 · 消息 40 · 请求 90 · 首字节 400 · 开流 … · 读取 … · 尺寸 … · 首帧 900 (ms)", done)
         assertFalse(done.contains("api"))
         assertFalse(done.contains("session"))
         assertFalse(done.contains("http"))

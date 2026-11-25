@@ -29,8 +29,23 @@ object TelegramThumbPlan {
     /** Thumbnail cancellation must not hit the file the player is reading. */
     fun canCancel(fileId: Int, playingFileId: Int): Boolean = fileId > 0 && fileId != playingFileId
 
-    /** Length is part of the key so a later still image does not reuse the mini bitmap. */
-    fun coilKey(path: String, length: Long, modified: Long): String = "$path:$length:$modified"
+    /**
+     * Length and stage are the key, so a later still never reuses the mini
+     * bitmap. The modified time is not: the cache touches a still to keep it
+     * in the LRU, and that must not turn a memory hit into a fresh decode.
+     */
+    fun coilKey(path: String, length: Long, still: Boolean): String = "$path:$length:${if (still) "s" else "m"}"
+
+    fun coilKey(file: java.io.File): String {
+        val marked = java.io.File(file.parentFile, file.nameWithoutExtension + ".still").isFile
+        val still = marked || file.length() > TelegramThumbs.MINI_MAX_BYTES
+        return coilKey(file.absolutePath, file.length(), still)
+    }
+
+    /** Touch a still for the LRU at most this often, not on every bind. */
+    const val TOUCH_MS = 10L * 60L * 1000L
+
+    fun shouldTouch(modified: Long, now: Long): Boolean = now - modified >= TOUCH_MS
 
     data class MessageBatch(val chatId: Long, val keys: List<String>, val messageIds: LongArray)
 

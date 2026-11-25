@@ -8,6 +8,7 @@ import com.shuyu.gsyvideoplayer.utils.GSYVideoType
 import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.data.LibraryRepository
 import com.holyvideo.app.data.SettingsStore
+import com.holyvideo.app.pikpak.PikPakStreamSource
 import com.holyvideo.app.player.NeighborPreloader
 import com.holyvideo.app.player.PlaybackDebug
 import com.holyvideo.app.player.TwimgHttpFactory
@@ -27,6 +28,7 @@ class HolyVideoApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        PikPakStreamSource.appContext = this
         PlaybackDebug.install(File(filesDir, "debug-log"))
         Debuger.disable()
         PlayerFactory.setPlayManager(Exo2PlayerManager::class.java)

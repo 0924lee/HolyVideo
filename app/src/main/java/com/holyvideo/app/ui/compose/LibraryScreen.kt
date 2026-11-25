@@ -352,6 +352,7 @@ internal fun EmptyLibraryMark() {
 internal fun catalogMark(platform: String): ImageVector = when (platform) {
     "x" -> HolyIcons.SourceX
     "telegram" -> HolyIcons.SourceTelegram
+    "pikpak" -> HolyIcons.SourcePikPak
     else -> HolyIcons.Resources
 }
 
@@ -401,7 +402,14 @@ internal fun CatalogCard(
                         )
                         Text(detail, modifier = Modifier.padding(top = 2.dp), color = colors.onSurfaceVariantSummary, style = styles.footnote1)
                         Text(
-                            CatalogSource.label(item.sourcePlatform, item.sourceHandles()),
+                            CatalogSource.label(
+                                item.sourcePlatform,
+                                if (item.sourcePlatform == "pikpak") {
+                                    item.sourceAccounts.lineSequence().filter { it.isNotBlank() }.map { it.trim() }.toList()
+                                } else {
+                                    item.sourceHandles()
+                                },
+                            ),
                             modifier = Modifier.padding(top = 2.dp),
                             color = colors.onSurfaceVariantSummary,
                             style = styles.footnote1,
@@ -448,7 +456,7 @@ internal fun CatalogCard(
                             {
                                 CoverImage(
                                     model = telegramFile,
-                                    cacheKey = telegramFile.absolutePath + ":" + telegramFile.length() + ":" + telegramFile.lastModified(),
+                                    cacheKey = com.holyvideo.app.telegram.TelegramThumbPlan.coilKey(telegramFile),
                                 ) { failed = true }
                             }
                         }

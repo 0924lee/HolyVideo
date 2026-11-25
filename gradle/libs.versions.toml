@@ -17,6 +17,8 @@ coroutines = "1.9.0"
 serialization = "1.7.3"
 coil = "2.7.0"
 gsy = "14.1.0"
+pikpak = "3.0.0"
+ktor = "3.5.2"
 junit = "4.13.2"
 security = "1.1.0-alpha06"
 navigationevent = "1.1.2"
@@ -45,6 +47,8 @@ serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-jso
 coil = { module = "io.coil-kt:coil", version.ref = "coil" }
 gsy-java = { module = "io.github.carguo:gsyvideoplayer-java", version.ref = "gsy" }
 gsy-exo2 = { module = "io.github.carguo:gsyvideoplayer-exo2", version.ref = "gsy" }
+pikpak = { module = "io.github.nihildigit:pikpak-kotlin", version.ref = "pikpak" }
+ktor-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
 junit = { module = "junit:junit", version.ref = "junit" }
 androidx-security = { module = "androidx.security:security-crypto", version.ref = "security" }
 

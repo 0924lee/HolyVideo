@@ -221,9 +221,16 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                                 return@launch
                             }
                         }
+                        SourceKind.PikPak -> {
+                            if (!com.holyvideo.app.pikpak.PikPakCredentialStore(getApplication()).hasSession()) {
+                                notice.result(gen, "")
+                                _prompts.emit(LibraryPrompt.Notice(title, "请先打开「导入」，用「从PikPak生成」登录后再更新。没有改这份目录。"))
+                                return@launch
+                            }
+                        }
                         SourceKind.X -> Unit
                     }
-                } else if (prepared.none { it.second.kind == SourceKind.X || it.second.kind == SourceKind.Telegram }) {
+                } else if (prepared.none { it.second.kind == SourceKind.X || it.second.kind == SourceKind.Telegram || it.second.kind == SourceKind.PikPak }) {
                     val message = prepared.joinToString("\n") { (id, source) ->
                         "${titleOf(id)}：${source.message}"
                     }
@@ -234,7 +241,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 pendingIds = ids
                 val needsX = prepared.any { it.second.kind == SourceKind.X }
                 val needsTelegram = prepared.any { it.second.kind == SourceKind.Telegram }
-                if (needsX && savedSession() == null && !needsTelegram) {
+                val needsPikPak = prepared.any { it.second.kind == SourceKind.PikPak }
+                if (needsX && savedSession() == null && !needsTelegram && !needsPikPak) {
                     notice.result(gen, "需要 X 登录后才能更新。")
                     _prompts.emit(LibraryPrompt.Login("更新需要 X 登录。贴上 cookie 后继续，cookie 不会写进目录。"))
                     return@launch
@@ -262,6 +270,37 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 val source = repository.inspectSource(id)
                 notice.progress(gen, "${index + 1}/${ids.size} $title")
                 publishNotice()
+                if (source.kind == SourceKind.PikPak) {
+                    if (!com.holyvideo.app.pikpak.PikPakCredentialStore(getApplication()).hasSession()) {
+                        progress = CatalogRefresh.note(progress, RefreshKind.Skipped)
+                        notes += "$title：还没有网盘登录，没有改。"
+                        return@forEachIndexed
+                    }
+                    val result = repository.refreshPikPak(
+                        id = id,
+                        fetch = { folderId, line, cont ->
+                            com.holyvideo.app.pikpak.PikPakHub.get(getApplication()).collect(
+                                folderId = folderId,
+                                title = title,
+                                onProgress = line,
+                                shouldContinue = cont,
+                            )
+                        },
+                        shouldContinue = { refreshAlive },
+                        onProgress = { line ->
+                            notice.progress(gen, "${index + 1}/${ids.size} $title · $line")
+                            publishNotice()
+                        },
+                    )
+                    progress = CatalogRefresh.note(progress, result.kind)
+                    notes += "$title：${result.message}"
+                    if (result.kind == RefreshKind.Cancelled) {
+                        refreshAlive = false
+                        return
+                    }
+                    if (refreshAlive && index < ids.lastIndex) kotlinx.coroutines.delay(CatalogRefresh.BETWEEN_CATALOGS_MS)
+                    return@forEachIndexed
+                }
                 if (source.kind == SourceKind.Telegram) {
                     if (!TelegramCredentialStore(getApplication()).isReady()) {
                         progress = CatalogRefresh.note(progress, RefreshKind.Skipped)

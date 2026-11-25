@@ -29,7 +29,9 @@ import com.holyvideo.app.data.canPlay
 import com.holyvideo.app.data.playbackUrl
 import com.holyvideo.app.data.playbackVariants
 import com.holyvideo.app.databinding.ItemFeedBinding
+import com.holyvideo.app.pikpak.PikPakPlayback
 import com.holyvideo.app.player.MediaHeaders
+import com.holyvideo.app.player.PlaybackAddress
 import com.holyvideo.app.player.PlaybackDebug
 import com.holyvideo.app.player.XBoundPlayback
 import com.holyvideo.app.player.XBufferIndicator
@@ -80,6 +82,7 @@ class FeedAdapter(
     var endInset: Int = 0
     var onTelegram: ((ClipEntity, Long, Boolean) -> Unit)? = null
     var onTelegramFull: ((ClipEntity, Long, Boolean) -> Unit)? = null
+    var onPikPak: ((ClipEntity, Long, Boolean) -> Unit)? = null
     var onHttpPlaying: ((String) -> Unit)? = null
     var onHttpFailed: ((String) -> Unit)? = null
     var onHttpStalled: ((String) -> Unit)? = null
@@ -89,6 +92,7 @@ class FeedAdapter(
     var previewOf: ((String) -> String?)? = null
     var requestPreview: ((String, (String) -> Unit) -> Unit)? = null
     var telegramQualities: ((String) -> List<TelegramQualityOption>)? = null
+    var pikpakQualities: ((String) -> List<com.holyvideo.app.pikpak.PikPakQuality>)? = null
     var showDebugTrace: Boolean = false
 
     fun submit(clips: List<ClipEntity>) {
@@ -214,6 +218,9 @@ class FeedAdapter(
                     telegramFullTried = false
                     sawFrame = false
                     onTelegram?.invoke(item, pendingSeekMs.coerceAtLeast(0L), wantsPause)
+                } else if (item != null && item.mediaType == "pikpak") {
+                    sawFrame = false
+                    onPikPak?.invoke(item, pendingSeekMs.coerceAtLeast(0L), wantsPause)
                 } else {
                     replay(0)
                 }
@@ -297,6 +304,14 @@ class FeedAdapter(
                     keepCover = true
                     showCover(path)
                     if (binding.statusTitle.text == "正在缓冲") hideStatus()
+                }
+            }
+            if (item.mediaType == "pikpak" && item.mediaKey.isNotBlank() &&
+                com.holyvideo.app.pikpak.PikPakLinks.expired(item.previewImageUrl)
+            ) {
+                requestPreview?.invoke(item.mediaKey) { path ->
+                    if (clip?.itemKey != item.itemKey || path.isBlank()) return@invoke
+                    showCover(path)
                 }
             }
             hideStatus()
@@ -495,6 +510,13 @@ class FeedAdapter(
                 onTelegram?.invoke(item, if (seekMs >= 0L) seekMs else 0L, stayPaused)
                 return
             }
+            if (item.mediaType == "pikpak") {
+                sawFrame = false
+                binding.buffering.visibility = View.VISIBLE
+                hideStatus()
+                onPikPak?.invoke(item, if (seekMs >= 0L) seekMs else 0L, stayPaused)
+                return
+            }
             if (!item.mp4Url.startsWith("http")) {
                 showMissing()
                 return
@@ -561,6 +583,24 @@ class FeedAdapter(
                 val paused = wantsPause || binding.player.currentState == GSYVideoView.CURRENT_STATE_PAUSE
                 val position = binding.player.currentPositionWhenPlaying.toLong().coerceAtLeast(lastPositionMs)
                 onTelegram?.invoke(item, position.coerceAtLeast(0L), paused)
+                return true
+            }
+            if (item.mediaType == "pikpak") {
+                val ref = com.holyvideo.app.pikpak.PikPakRef.parse(item.mediaKey)
+                val chosen = com.holyvideo.app.pikpak.PikPakQualities.select(
+                    pikpakQualities?.invoke(item.mediaKey).orEmpty(),
+                    qualityTier,
+                )
+                val url = if (ref != null) {
+                    com.holyvideo.app.pikpak.PikPakPlayback.streamUrl(ref.gcid, ref.fileId, chosen?.mediaId ?: ref.mediaId)
+                } else {
+                    null
+                }
+                val playing = binding.player.currentState in FeedViewModel.playingStates
+                if (url != null && url == startedUrl && playing) return false
+                val paused = wantsPause || binding.player.currentState == GSYVideoView.CURRENT_STATE_PAUSE
+                val position = binding.player.currentPositionWhenPlaying.toLong().coerceAtLeast(lastPositionMs)
+                onPikPak?.invoke(item, position.coerceAtLeast(0L), paused)
                 return true
             }
             if (!item.mp4Url.startsWith("http")) return false
@@ -873,12 +913,16 @@ class FeedAdapter(
         ) {
             val item = clip ?: return
             val forced = forcedUrl.orEmpty()
-            val direct = TelegramPlayback.localPlaybackUrl(forced) ?: forced.takeIf { TelegramPlayback.isStreamUrl(it) }
-            val url = direct ?: item.playbackUrl(qualityTier)
-            if (direct == null && !url.startsWith("http")) {
+            val url = PlaybackAddress.resolve(forced, item.playbackUrl(qualityTier))
+            if (url == null) {
+                if (item.mediaType == "pikpak") {
+                    onPikPak?.invoke(item, seekMs.coerceAtLeast(0L), stayPaused)
+                    return
+                }
                 showMissing()
                 return
             }
+            val direct = TelegramPlayback.localPlaybackUrl(url)
             attempt = nextAttempt
             if (xBound != null) abandonX("replay")
             val token = ++session
@@ -886,10 +930,22 @@ class FeedAdapter(
             wantsPause = stayPaused
             if (seekMs > 0L) lastPositionMs = seekMs
             updatePresentation()
-            val stream = TelegramPlayback.isStreamUrl(url)
+            val telegramStream = TelegramPlayback.isStreamUrl(url)
+            val pikpakStream = PikPakPlayback.isStreamUrl(url)
+            val stream = telegramStream || pikpakStream
             binding.player.onFrameKnown = { width, height, rotation ->
                 if (token == session && width > 0 && height > 0) {
-                    if (stream) noteRendered(item, "video-size") else sawFrame = true
+                    if (telegramStream) {
+                        TelegramTapTrace.mark("size")
+                        TelegramTapTrace.detail("dim", "${width}x$height")
+                        noteRendered(item, "video-size")
+                    } else {
+                        sawFrame = true
+                        if (pikpakStream) {
+                            binding.cover.visibility = View.GONE
+                            binding.buffering.visibility = View.GONE
+                        }
+                    }
                     val changed = width != reportedW || height != reportedH || rotation != reportedRot
                     if (changed) {
                         reportedW = width
@@ -900,9 +956,14 @@ class FeedAdapter(
                 }
             }
             binding.player.onRendered = {
-                if (token == session && stream) noteRendered(item, "rendering-start")
+                if (token == session && telegramStream) {
+                    TelegramTapTrace.mark("frame")
+                    TelegramTapTrace.takeReport("frame")?.let { PlaybackDebug.note("tg-trace", *it.toTypedArray()) }
+                    noteRendered(item, "rendering-start")
+                    showTapTrace()
+                }
             }
-            if (stream) showTapTrace() else hideStatus()
+            if (telegramStream) showTapTrace() else hideStatus()
             val cover = item.previewImageUrl.ifBlank { previewOf?.invoke(item.mediaKey).orEmpty() }
             keepCover = stream && cover.isNotBlank()
             showCover(cover)
@@ -987,8 +1048,11 @@ class FeedAdapter(
                     }
                 }
             })
-            if (stream) {
+            if (telegramStream) {
                 PlaybackDebug.note("player-attach", "kind" to "telegram", "clip" to item.itemKey)
+            }
+            if (pikpakStream) {
+                PlaybackDebug.note("player-attach", "kind" to "pikpak", "clip" to item.itemKey)
             }
             val started = binding.player.playUrl(
                 url = url,
@@ -1007,6 +1071,17 @@ class FeedAdapter(
         private fun onFailed(token: Int) {
             if (token != session) return
             val playing = startedUrl.orEmpty()
+            if (PikPakPlayback.isStreamUrl(playing)) {
+                binding.buffering.visibility = View.GONE
+                binding.cover.visibility = View.VISIBLE
+                showStatus(
+                    title = "没能播出来",
+                    body = "这一条没有从网盘播出来。可以重试。",
+                    retry = true,
+                    rematch = false,
+                )
+                return
+            }
             if (TelegramPlayback.isStreamUrl(playing)) {
                 val item = clip
                 if (!telegramFullTried && !sawFrame && item != null) {
@@ -1125,6 +1200,10 @@ class FeedAdapter(
             if (!item.canPlay()) return
             if (item.mediaType == "telegram" && startedUrl == null) {
                 onTelegram?.invoke(item, target, !resume)
+                return
+            }
+            if (item.mediaType == "pikpak" && startedUrl == null) {
+                onPikPak?.invoke(item, target, !resume)
                 return
             }
             pendingSeekMs = target
@@ -1296,6 +1375,14 @@ class FeedAdapter(
                     )
                     if (option == null) "清晰度" else TelegramQualities.compact(option)
                 }
+                item?.mediaType == "pikpak" -> {
+                    val option = com.holyvideo.app.pikpak.PikPakQualities.shown(
+                        pikpakQualities?.invoke(item.mediaKey).orEmpty(),
+                        qualityTier,
+                        startedUrl,
+                    )
+                    if (option == null) "清晰度" else com.holyvideo.app.pikpak.PikPakQualities.compact(option)
+                }
                 item == null || !item.mp4Url.startsWith("http") -> "清晰度"
                 chosen == null -> "清晰度"
                 else -> SourceVariants.compact(chosen)
@@ -1321,7 +1408,6 @@ class FeedAdapter(
                 "signal" to signal,
                 "clip" to item.itemKey,
             )
-            TelegramTapTrace.mark("frame")
             showTapTrace()
         }
 
@@ -1332,7 +1418,7 @@ class FeedAdapter(
             val cover = item?.previewImageUrl.orEmpty().ifBlank {
                 previewOf?.invoke(item?.mediaKey.orEmpty()).orEmpty()
             }
-            if (item?.mediaType == "telegram" && cover.isNotBlank()) {
+            if ((item?.mediaType == "telegram" || item?.mediaType == "pikpak") && cover.isNotBlank()) {
                 keepCover = true
                 showCover(cover)
                 hideStatus()
@@ -1385,7 +1471,7 @@ class FeedAdapter(
         private fun loadCoverFile(file: java.io.File) {
             binding.cover.load(file) {
                 crossfade(false)
-                memoryCacheKey(file.absolutePath + ":" + file.length() + ":" + file.lastModified())
+                memoryCacheKey(com.holyvideo.app.telegram.TelegramThumbPlan.coilKey(file))
             }
         }
 

@@ -54,7 +54,8 @@ data class FeedClip(
 }
 
 fun directlyPlayable(mediaType: String, url: String): Boolean {
-    return url.startsWith("http://") || url.startsWith("https://") || mediaType == "telegram"
+    return url.startsWith("http://") || url.startsWith("https://") ||
+        mediaType == "telegram" || mediaType == "pikpak"
 }
 
 data class ParsedFile(

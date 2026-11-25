@@ -29,12 +29,13 @@ fun QualityScreen(
     variants: List<SourceVariant>,
     tier: QualityTier,
     telegram: Boolean,
+    pikpak: Boolean = false,
     maxHeightDp: Int,
     onPick: (QualityTier) -> Unit,
 ) {
     val resolved = SourceVariants.choose(variants, tier)
     val showHighest = variants.size > 1 || tier.kind != QualityTier.MAX
-    val note = SourceVariants.sheetNote(variants, tier, telegram)
+    val note = SourceVariants.sheetNote(variants, tier, telegram, pikpak)
     DisposableEffect(Unit) {
         ScreenLog.action("quality", "shown")
         onDispose { ScreenLog.action("quality", "close") }

@@ -14,7 +14,7 @@ class TelegramTapStartTest {
         val size = 4_000_000L
         val head = TelegramPlayback.START_PREFIX
         val tailNeed = size - 100L
-        assertEquals(size - TelegramStreamPlan.TAIL, TelegramStreamPlan.retarget(tailNeed, size, 0L, head))
+        assertEquals(TelegramStreamPlan.alignDown(tailNeed), TelegramStreamPlan.retarget(tailNeed, size, 0L, head))
         val middle = 1_500_000L
         val jumped = TelegramStreamPlan.retarget(middle, size, 0L, head)
         assertEquals(TelegramStreamPlan.alignDown(middle), jumped)

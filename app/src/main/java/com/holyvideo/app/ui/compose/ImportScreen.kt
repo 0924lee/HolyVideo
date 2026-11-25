@@ -1,5 +1,7 @@
 package com.holyvideo.app.ui.compose
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -16,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
@@ -25,8 +28,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import com.holyvideo.app.ui.LibraryViewModel
+import com.holyvideo.app.ui.animatorDurationScale
+import com.holyvideo.app.ui.PikPakCollectViewModel
 import com.holyvideo.app.ui.TelegramCollectViewModel
 import com.holyvideo.app.ui.XCollectViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStoreOwner
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -35,12 +42,13 @@ import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * The three ways a catalog can be brought in. The first visit starts on X.
+ * The ways a catalog can be brought in. The first visit starts on X.
  * Choosing another way only changes which form is shown.
  */
 enum class ImportMethod(val label: String) {
     X("从 X 生成"),
     Telegram("从 Telegram 生成"),
+    PikPak("从PikPak生成"),
     File("导入文件"),
     ;
 
@@ -65,6 +73,8 @@ fun ImportScreen(
 ) {
     var method by remember { mutableStateOf(ImportMethod.initial) }
     val libraryState by library.ui.collectAsStateWithLifecycle()
+    val pikpakOwner = LocalContext.current as ViewModelStoreOwner
+    val pikpak = remember(pikpakOwner) { ViewModelProvider(pikpakOwner)[PikPakCollectViewModel::class.java] }
     LaunchedEffect(Unit) { ScreenLog.open("import") }
     ImportPage(
         method = method,
@@ -92,6 +102,14 @@ fun ImportScreen(
                 active = method == ImportMethod.Telegram,
             )
         },
+        pikpak = {
+            PikPakCollectScreen(
+                model = pikpak,
+                onPlay = onPlay,
+                embedded = true,
+                active = method == ImportMethod.PikPak,
+            )
+        },
         file = {
             FileImportForm(
                 importing = libraryState.importing,
@@ -114,6 +132,7 @@ internal fun ImportPage(
     onExpanded: (Boolean) -> Unit = {},
     x: @Composable () -> Unit,
     telegram: @Composable () -> Unit,
+    pikpak: @Composable () -> Unit = {},
     file: @Composable () -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -150,6 +169,7 @@ internal fun ImportPage(
                 }
                 Retained(method == ImportMethod.X, x)
                 Retained(method == ImportMethod.Telegram, telegram)
+                Retained(method == ImportMethod.PikPak, pikpak)
                 Retained(method == ImportMethod.File, file)
             }
         }
@@ -165,7 +185,14 @@ internal fun FileImportForm(
 ) {
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
-    Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+    val context = LocalContext.current
+    val motion = remember(context) { importMotionMs(animatorDurationScale(context)) }
+    val stage = when {
+        importing -> "import"
+        message.isNotBlank() -> "message"
+        else -> "idle"
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp).animateContentSize(tween(motion))) {
         Text(
             "Markdown、CSV、JSON。点按钮才打开文件选择。",
             color = colors.onSurfaceVariantSummary,
@@ -174,18 +201,20 @@ internal fun FileImportForm(
         Column(Modifier.padding(top = 12.dp)) {
             FullButton("选择文件", enabled = enabled, primary = true, onClick = onPick)
         }
-        if (importing) {
-            InfiniteProgressIndicator(
-                modifier = Modifier.padding(top = 16.dp).align(Alignment.CenterHorizontally),
-            )
-        }
-        if (message.isNotBlank()) {
-            Text(
-                message,
-                modifier = Modifier.padding(top = 12.dp),
-                color = colors.onSurface,
-                style = styles.body2,
-            )
+        ImportFade(target = stage, label = "file-progress") { shown ->
+            if (shown == "import") {
+                InfiniteProgressIndicator(
+                    modifier = Modifier.padding(top = 16.dp).align(Alignment.CenterHorizontally),
+                )
+            }
+            if (shown == "message" && message.isNotBlank()) {
+                Text(
+                    message,
+                    modifier = Modifier.padding(top = 12.dp),
+                    color = colors.onSurface,
+                    style = styles.body2,
+                )
+            }
         }
     }
 }

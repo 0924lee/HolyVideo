@@ -11,6 +11,8 @@ import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.extractor.DefaultExtractorsFactory
+import com.holyvideo.app.pikpak.PikPakPlayback
+import com.holyvideo.app.pikpak.PikPakStreamSource
 import com.holyvideo.app.telegram.TelegramPlayback
 import com.holyvideo.app.telegram.TelegramStreamSource
 import tv.danmaku.ijk.media.exo2.ExoMediaSourceInterceptListener
@@ -40,8 +42,13 @@ object TwimgHttpFactory : ExoMediaSourceInterceptListener {
         cacheDir: File?,
     ): MediaSource? {
         val url = dataSource ?: return null
-        if (!TelegramPlayback.isStreamUrl(url)) return null
         val item = MediaItem.fromUri(Uri.parse(url))
+        if (PikPakPlayback.isStreamUrl(url)) {
+            val context = PikPakStreamSource.appContext ?: return null
+            return ProgressiveMediaSource.Factory(PikPakStreamSource.Factory(context), DefaultExtractorsFactory())
+                .createMediaSource(item)
+        }
+        if (!TelegramPlayback.isStreamUrl(url)) return null
         return ProgressiveMediaSource.Factory(TelegramStreamSource.Factory(), DefaultExtractorsFactory())
             .createMediaSource(item)
     }

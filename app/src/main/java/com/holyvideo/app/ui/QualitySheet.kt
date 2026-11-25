@@ -40,6 +40,7 @@ object QualitySheet {
         onPick: (QualityTier) -> Unit,
         onDismiss: () -> Unit = {},
         telegram: Boolean = false,
+        pikpak: Boolean = false,
     ): Dialog {
         val density = activity.resources.displayMetrics.density
         val dp = { value: Int -> (value * density).toInt() }
@@ -69,6 +70,7 @@ object QualitySheet {
                         variants = variants,
                         tier = tier,
                         telegram = telegram,
+                        pikpak = pikpak,
                         maxHeightDp = frame.heightDp,
                         onPick = { picked ->
                             ScreenLog.action("quality", "pick-${picked.kind}")

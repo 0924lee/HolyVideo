@@ -57,9 +57,22 @@ class CatalogCoverHostTest {
     fun marksFollowTheStoredPlatformOnly() {
         assertTrue(catalogMark("x") === HolyIcons.SourceX)
         assertTrue(catalogMark("telegram") === HolyIcons.SourceTelegram)
+        assertTrue(catalogMark("pikpak") === HolyIcons.SourcePikPak)
+        assertTrue(catalogMark("pikpak") !== HolyIcons.Resources)
+        assertTrue(catalogMark("pikpak") !== HolyIcons.Folder)
         assertTrue(catalogMark("") === HolyIcons.Resources)
         assertTrue(catalogMark("unsupported") === HolyIcons.Resources)
         assertTrue(catalogMark("mixed") === HolyIcons.Resources)
+    }
+
+    @Test
+    fun pikpakCardUsesItsOwnMark() {
+        render("pikpak-source-mark-light-not-a-phone.png", Appearance(choice = ThemeChoice.Light), 900) {
+            card(platform = "pikpak", cover = "", title = "网盘目录", preview = null)
+        }
+        render("pikpak-source-mark-dark-not-a-phone.png", Appearance(choice = ThemeChoice.Dark), 900) {
+            card(platform = "pikpak", cover = "", title = "网盘目录", preview = null)
+        }
     }
 
     @Test
