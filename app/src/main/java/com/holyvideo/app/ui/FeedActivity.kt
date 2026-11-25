@@ -687,7 +687,7 @@ class FeedActivity : AppCompatActivity() {
         }
     }
 
-    private fun warmPikPak(position: Int, clip: ClipEntity, prefetch: Boolean) {
+    private fun warmPikPak(position: Int, clip: ClipEntity, prefetch: Boolean, force: Boolean = false) {
         val hub = com.holyvideo.app.pikpak.PikPakHub.get(this)
         if (clip.mediaType != "pikpak" || !prefetch) {
             if (pikpakWarmKey.isNotEmpty()) {
@@ -709,11 +709,16 @@ class FeedActivity : AppCompatActivity() {
                 ?: ref.mediaId
             com.holyvideo.app.pikpak.PikPakWarm(ref, media, bytes)
         }
+        val playing = com.holyvideo.app.pikpak.PikPakRef.parse(clip.mediaKey)?.let { ref ->
+            val media = com.holyvideo.app.pikpak.PikPakQualities.select(pikpakOptions(clip.mediaKey), tier)?.mediaId
+                ?: ref.mediaId
+            com.holyvideo.app.pikpak.PikPakWarm(ref, media, 0L)
+        }
         val signature = listOf(tier.encode(), clip.mediaKey) + warm.map { it.ref.mediaKey() + ":" + it.mediaId.orEmpty() }
         val key = signature.joinToString("|")
-        if (key == pikpakWarmKey) return
+        if (key == pikpakWarmKey && !force) return
         pikpakWarmKey = key
-        hub.warm(warm)
+        hub.warm(playing, warm)
     }
 
     private fun pikpakOptions(mediaKey: String): List<com.holyvideo.app.pikpak.PikPakQuality> {
@@ -769,24 +774,16 @@ class FeedActivity : AppCompatActivity() {
                         }
                         return@launch
                     }
-                    if (stillPikPak(clip)) {
-                        visibleHolders().firstOrNull { it.boundClip()?.itemKey == clip.itemKey }
-                            ?.playFile(firstUrl, seekMs.coerceAtLeast(0L), stayPaused)
-                    }
+                    if (!stillPikPak(clip)) return@launch
+                    visibleHolders().firstOrNull { it.boundClip()?.itemKey == clip.itemKey }
+                        ?.playFile(firstUrl, seekMs.coerceAtLeast(0L), stayPaused)
+                    warmPikPak(binding.pager.currentItem, clip, model.ui.value.player.prefetch, force = true)
                 }
-                val options = runCatching { hub.loadQualities(ref.fileId, ref.gcid) }.getOrNull()
+                // The player keeps the variant it was handed. A refreshed list only
+                // relabels it; another pick applies on a quality change or the next open.
+                runCatching { hub.loadQualities(ref.fileId, ref.gcid) }
                 if (!stillPikPak(clip)) return@launch
-                val chosen = options?.let {
-                    com.holyvideo.app.pikpak.PikPakQualities.select(it, model.ui.value.qualityTier)
-                }
-                val media = chosen?.mediaId ?: firstMedia
-                if (media != firstMedia) {
-                    val playing = visibleHolders().firstOrNull { it.boundClip()?.itemKey == clip.itemKey }
-                    val position = playing?.playbackPosition()?.coerceAtLeast(seekMs) ?: seekMs
-                    val url = com.holyvideo.app.pikpak.PikPakPlayback.streamUrl(ref.gcid, ref.fileId, media)
-                    playing?.playFile(url, position.coerceAtLeast(0L), stayPaused)
-                }
-                warmPikPak(binding.pager.currentItem, clip, model.ui.value.player.prefetch)
+                visibleHolders().firstOrNull { it.boundClip()?.itemKey == clip.itemKey }?.refreshQuality()
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -809,20 +806,25 @@ class FeedActivity : AppCompatActivity() {
         val client = TelegramClient.get(this)
         val generation = client.bumpPlayback()
         telegramJob?.cancel()
+        TelegramTapTrace.takeReport("left")?.let { PlaybackDebug.note("tg-trace", *it.toTypedArray()) }
         TelegramTapTrace.begin()
         val holder = visibleHolders().firstOrNull { it.boundClip()?.itemKey == clip.itemKey }
         val promoted = if (strict) null else client.promoteIfReady(clip.mediaKey, model.ui.value.qualityTier)
         if (promoted != null) {
+            client.releaseAllSideLoads()
             TelegramTapTrace.mark("ready")
             TelegramTapTrace.mark("message")
             TelegramTapTrace.mark("request")
             TelegramTapTrace.mark("byte")
+            TelegramTapTrace.detail("path", "warm")
+            traceStart(promoted)
             holder?.showTapTrace()
             PlaybackDebug.note("telegram-prepare", "clip" to clip.itemKey)
             holder?.playFile(promoted, TelegramPlayback.seekAfterBuffer(seekMs), stayPaused)
             return
         }
-        client.holdSideLoads()
+        client.holdSideLoads(generation)
+        TelegramTapTrace.detail("path", "cold")
         telegramJob = lifecycleScope.launch {
             try {
                 holder?.showBufferNote(TelegramPlayback.bufferLabel(0, 0, strict))
@@ -842,8 +844,10 @@ class FeedActivity : AppCompatActivity() {
                     val current = model.ui.value.clips.getOrNull(binding.pager.currentItem)
                     if (current?.itemKey != clip.itemKey) return@launch
                     PlaybackDebug.note("telegram-prepare", "clip" to clip.itemKey)
+                    traceStart(url)
                     holder?.playFile(url, TelegramPlayback.seekAfterBuffer(seekMs), stayPaused)
                     holder?.showTapTrace()
+                    client.awaitPlaybackHead(generation)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: TelegramException) {
@@ -861,9 +865,14 @@ class FeedActivity : AppCompatActivity() {
                     }
                 }
             } finally {
-                client.releaseSideLoads()
+                client.releaseSideLoads(generation)
             }
         }
+    }
+
+    private fun traceStart(url: String) {
+        TelegramPlayback.fileIdOfStream(url)?.let { TelegramTapTrace.bind(it) }
+        TelegramTapTrace.mark("play")
     }
 
     private fun visibleHolders(): List<FeedAdapter.Holder> {

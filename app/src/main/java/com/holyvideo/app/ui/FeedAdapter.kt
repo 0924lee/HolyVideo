@@ -936,6 +936,8 @@ class FeedAdapter(
             binding.player.onFrameKnown = { width, height, rotation ->
                 if (token == session && width > 0 && height > 0) {
                     if (telegramStream) {
+                        TelegramTapTrace.mark("size")
+                        TelegramTapTrace.detail("dim", "${width}x$height")
                         noteRendered(item, "video-size")
                     } else {
                         sawFrame = true
@@ -954,7 +956,12 @@ class FeedAdapter(
                 }
             }
             binding.player.onRendered = {
-                if (token == session && telegramStream) noteRendered(item, "rendering-start")
+                if (token == session && telegramStream) {
+                    TelegramTapTrace.mark("frame")
+                    TelegramTapTrace.takeReport("frame")?.let { PlaybackDebug.note("tg-trace", *it.toTypedArray()) }
+                    noteRendered(item, "rendering-start")
+                    showTapTrace()
+                }
             }
             if (telegramStream) showTapTrace() else hideStatus()
             val cover = item.previewImageUrl.ifBlank { previewOf?.invoke(item.mediaKey).orEmpty() }
@@ -1369,9 +1376,10 @@ class FeedAdapter(
                     if (option == null) "清晰度" else TelegramQualities.compact(option)
                 }
                 item?.mediaType == "pikpak" -> {
-                    val option = com.holyvideo.app.pikpak.PikPakQualities.select(
+                    val option = com.holyvideo.app.pikpak.PikPakQualities.shown(
                         pikpakQualities?.invoke(item.mediaKey).orEmpty(),
                         qualityTier,
+                        startedUrl,
                     )
                     if (option == null) "清晰度" else com.holyvideo.app.pikpak.PikPakQualities.compact(option)
                 }
@@ -1400,7 +1408,6 @@ class FeedAdapter(
                 "signal" to signal,
                 "clip" to item.itemKey,
             )
-            TelegramTapTrace.mark("frame")
             showTapTrace()
         }
 
@@ -1464,7 +1471,7 @@ class FeedAdapter(
         private fun loadCoverFile(file: java.io.File) {
             binding.cover.load(file) {
                 crossfade(false)
-                memoryCacheKey(file.absolutePath + ":" + file.length() + ":" + file.lastModified())
+                memoryCacheKey(com.holyvideo.app.telegram.TelegramThumbPlan.coilKey(file))
             }
         }
 

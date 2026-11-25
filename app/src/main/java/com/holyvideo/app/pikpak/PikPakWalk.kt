@@ -183,6 +183,7 @@ object PikPakPages {
         load: suspend (token: String) -> PikPakPageBatch,
         shouldContinue: () -> Boolean = { true },
         maxPages: Int = 200,
+        onPage: (PikPakPageBatch) -> Unit = {},
     ): PikPakPageGather {
         val nodes = mutableListOf<PikPakNode>()
         val seen = HashSet<String>()
@@ -206,6 +207,7 @@ object PikPakPages {
             }
             pages += 1
             nodes += batch.nodes
+            onPage(batch)
             val next = batch.nextToken
             if (next.isEmpty()) return packed(nodes, pages, null)
             if (seen.contains(next)) return packed(nodes, pages, PikPakWalkStop.Error)
@@ -231,4 +233,63 @@ object PikPakPages {
         }
         return PikPakPageGather(nodes, pages, folders, videos, other, stop)
     }
+}
+
+/** What a running import has read so far. One walk updates it from one coroutine. */
+class PikPakProgress {
+    var pages = 0
+        private set
+    var folders = 0
+        private set
+    var videos = 0
+        private set
+
+    fun page(batch: PikPakPageBatch) {
+        pages += 1
+        videos += batch.nodes.count { PikPakWalk.isVideo(it) }
+    }
+
+    fun folderDone() {
+        folders += 1
+    }
+
+    fun line(): String {
+        if (pages == 0) return "正在列出"
+        return "正在列出：已读 $pages 页、$folders 个文件夹，看到 $videos 个视频"
+    }
+}
+
+/**
+ * Folder picker listing. Each page is shown as it arrives, in arrival order,
+ * and the finished list is sorted by name. A repeated page token stops the
+ * listing as an error instead of looping.
+ */
+object PikPakFolderPages {
+    const val PAGE_SIZE = 200
+    const val MAX_PAGES = 200
+
+    suspend fun collect(
+        load: suspend (token: String) -> Pair<List<PikPakFolder>, String>,
+        onPage: (shown: List<PikPakFolder>, more: Boolean) -> Unit = { _, _ -> },
+        maxPages: Int = MAX_PAGES,
+    ): List<PikPakFolder> {
+        val shown = mutableListOf<PikPakFolder>()
+        val ids = HashSet<String>()
+        val tokens = HashSet<String>()
+        var token = ""
+        var pages = 0
+        while (true) {
+            if (!tokens.add(token)) throw IllegalStateException("文件夹列表重复翻页，没有列完。")
+            val (folders, next) = load(token)
+            pages += 1
+            folders.forEach { if (ids.add(it.id)) shown += it }
+            val more = next.isNotEmpty() && pages < maxPages
+            onPage(shown.toList(), more)
+            if (!more) break
+            token = next
+        }
+        return sorted(shown)
+    }
+
+    fun sorted(folders: List<PikPakFolder>): List<PikPakFolder> = folders.sortedBy { it.name.lowercase() }
 }

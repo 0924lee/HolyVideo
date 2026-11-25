@@ -74,8 +74,11 @@ class TelegramClient private constructor(context: Context) {
     private val playbackGate = TelegramPlaybackGate()
     private var currentFileId = 0
     private val streamCursor = HashMap<Int, Long>()
+    /** Next item fetching its MP4 tail: file id to tail start. Guarded by playbackLock. */
+    private val neighborTail = HashMap<Int, Long>()
     @Volatile private var neighborsArmed = false
     @Volatile private var playbackOpening = false
+    private var sideLoadHold = 0L
 
     init {
         TelegramFiles.onGap = { fileId, position -> ensureStream(fileId, position) }
@@ -92,13 +95,46 @@ class TelegramClient private constructor(context: Context) {
     /** The newest tap. Older playback work must stop before it moves a download. */
     fun bumpPlayback(): Long = playbackGate.bump()
 
-    /** Thumbnails and neighbor messages wait until this tap has asked for its file. */
-    fun holdSideLoads() {
-        playbackOpening = true
+    /**
+     * Thumbnails and neighbor messages wait while this tap opens its file.
+     * The hold belongs to one tap: a cancelled tap finishing late cannot
+     * release the hold of the tap after it.
+     */
+    fun holdSideLoads(generation: Long) {
+        synchronized(playbackLock) {
+            sideLoadHold = generation
+            playbackOpening = true
+        }
     }
 
-    fun releaseSideLoads() {
-        playbackOpening = false
+    fun releaseSideLoads(generation: Long) {
+        synchronized(playbackLock) {
+            if (sideLoadHold != generation) return
+            sideLoadHold = 0L
+            playbackOpening = false
+        }
+    }
+
+    /** A tap whose file already has its head needs no hold, and drops an older one. */
+    fun releaseAllSideLoads() {
+        synchronized(playbackLock) {
+            sideLoadHold = 0L
+            playbackOpening = false
+        }
+    }
+
+    /** Returns when the playing file has its 256KB head, a newer tap starts, or [waitMs] passes. */
+    suspend fun awaitPlaybackHead(generation: Long, waitMs: Long = TelegramSideLoad.HEAD_HOLD_MS) {
+        val deadline = SystemClock.elapsedRealtime() + waitMs
+        while (playbackGate.isCurrent(generation) && SystemClock.elapsedRealtime() < deadline) {
+            if (playbackHeadReady()) return
+            val fileId = synchronized(playbackLock) { currentFileId }
+            if (fileId > 0) {
+                withContext(Dispatchers.IO) { TelegramFiles.awaitChange(fileId, 200) }
+            } else {
+                delay(100)
+            }
+        }
     }
 
     fun hasCredentials(): Boolean = store.hasApi()
@@ -614,7 +650,6 @@ class TelegramClient private constructor(context: Context) {
             }
             throw TelegramException("已取消。")
         } finally {
-            playbackOpening = false
             if (fileId != 0 && slotOf(mediaKey) != TelegramSlot.Current) {
                 releaseIfOutside(mediaKey, fileId)
             }
@@ -653,6 +688,52 @@ class TelegramClient private constructor(context: Context) {
             TelegramPlayback.downloadLimit(now, opened.expected),
         )
         TelegramFiles.update(toSnapshot(file))
+        if (now == TelegramSlot.Next) warmTail(mediaKey, opened.fileId, opened.expected)
+    }
+
+    /**
+     * For the next item only: once its head is warm, if that head shows the MP4
+     * index after the video body, fetch the tail too, then go back to the head.
+     * Without it the first open after the swipe moves TDLib's single cursor to
+     * the tail and waits for the index there. Only download cursors move here.
+     */
+    private suspend fun warmTail(mediaKey: String, fileId: Int, expected: Long) {
+        if (expected <= 0L) return
+        val deadline = SystemClock.elapsedRealtime() + TAIL_WARM_WAIT_MS
+        val need = minOf(TelegramPlayback.NEIGHBOR_READY, expected)
+        while (TelegramFiles.localBytes(fileId, 0L) < need) {
+            if (slotOf(mediaKey) != TelegramSlot.Next || SystemClock.elapsedRealtime() > deadline) return
+            if (TelegramFiles.peek(fileId).complete) return
+            withContext(Dispatchers.IO) { TelegramFiles.awaitChange(fileId, 400) }
+        }
+        val snapshot = TelegramFiles.peek(fileId)
+        if (snapshot.complete || snapshot.path.isBlank()) return
+        val head = TelegramFiles.localBytes(fileId, 0L)
+        val start = withContext(Dispatchers.IO) {
+            TelegramMp4Layout.tailAfterMdat(TelegramMp4Layout.fileReader(snapshot.path), head, expected)
+        } ?: return
+        val from = TelegramStreamPlan.alignDown(start)
+        val limit = TelegramMp4Layout.tailLimit(from, expected, TelegramFiles.localBytes(fileId, from)) ?: return
+        if (slotOf(mediaKey) != TelegramSlot.Next) return
+        synchronized(playbackLock) { neighborTail[fileId] = from }
+        try {
+            requestDownloadAsync(fileId, TelegramPlayback.priority(TelegramSlot.Next, yielding), limit, from)
+            while (TelegramFiles.localBytes(fileId, from) < limit) {
+                if (slotOf(mediaKey) != TelegramSlot.Next || SystemClock.elapsedRealtime() > deadline) break
+                withContext(Dispatchers.IO) { TelegramFiles.awaitChange(fileId, 400) }
+            }
+        } finally {
+            synchronized(playbackLock) { neighborTail.remove(fileId) }
+            val slot = slotOf(mediaKey)
+            if (slot != null && slot != TelegramSlot.Current) {
+                requestDownloadAsync(
+                    fileId,
+                    TelegramPlayback.priority(slot, yielding),
+                    TelegramPlayback.downloadLimit(slot, expected),
+                    0L,
+                )
+            }
+        }
     }
 
     private suspend fun openChat(target: TelegramTarget, allowJoin: Boolean): TdApi.Chat {
@@ -979,15 +1060,16 @@ class TelegramClient private constructor(context: Context) {
             val fileId = synchronized(playbackLock) { tracked[key] } ?: return@forEach
             if (slot != TelegramSlot.Current && !playbackHeadReady()) return@forEach
             val snapshot = TelegramFiles.peek(fileId)
-            val limit = if (slot == TelegramSlot.Current) {
-                TelegramPlayback.gridHoldLimit(snapshot.prefix, snapshot.expected, holding)
-            } else {
-                TelegramPlayback.downloadLimit(slot, snapshot.expected)
+            val tail = if (slot == TelegramSlot.Current) null else synchronized(playbackLock) { neighborTail[fileId] }
+            val limit = when {
+                slot == TelegramSlot.Current -> TelegramPlayback.gridHoldLimit(snapshot.prefix, snapshot.expected, holding)
+                tail != null && snapshot.expected > tail -> snapshot.expected - tail
+                else -> TelegramPlayback.downloadLimit(slot, snapshot.expected)
             }
-            val offset = if (slot == TelegramSlot.Current) {
-                synchronized(playbackLock) { streamCursor[fileId] ?: 0L }
-            } else {
-                0L
+            val offset = when {
+                slot == TelegramSlot.Current -> synchronized(playbackLock) { streamCursor[fileId] ?: 0L }
+                tail != null && snapshot.expected > tail -> tail
+                else -> 0L
             }
             requestDownloadAsync(fileId, TelegramPlayback.slotPriority(slot, yielding, holding), limit, offset)
         }
@@ -997,7 +1079,11 @@ class TelegramClient private constructor(context: Context) {
         val dir = thumbDir()
         val path = TelegramThumbs.existing(dir, mediaKey) ?: return null
         if (TelegramThumbs.stage(dir, mediaKey) == ThumbStage.STILL) {
-            runCatching { File(path).setLastModified(System.currentTimeMillis()) }
+            runCatching {
+                val file = File(path)
+                val now = System.currentTimeMillis()
+                if (TelegramThumbPlan.shouldTouch(file.lastModified(), now)) file.setLastModified(now)
+            }
         }
         return path
     }
@@ -1323,7 +1409,8 @@ class TelegramClient private constructor(context: Context) {
         }
         val readable = if (fileId > 0) TelegramFiles.localBytes(fileId, cursor) else 0L
         val complete = fileId > 0 && TelegramFiles.peek(fileId).complete
-        return TelegramSideLoad.shouldWait(fileId, complete, readable, opening)
+        val headReady = fileId <= 0 || complete || playbackHeadReady()
+        return TelegramSideLoad.shouldWait(fileId, complete, readable, opening, headReady)
     }
 
     private suspend fun waitForPlaybackTurn() {
@@ -1334,7 +1421,15 @@ class TelegramClient private constructor(context: Context) {
                 Triple(currentFileId, streamCursor[currentFileId] ?: 0L, playbackOpening)
             }
             if (fileId > 0 && !opening) {
-                withContext(Dispatchers.IO) { TelegramFiles.awaitLocal(fileId, cursor, 200) }
+                // awaitLocal returns at once when the cursor has a byte, which would
+                // spin while the head is still short. Wait for the next file update.
+                withContext(Dispatchers.IO) {
+                    if (TelegramFiles.localBytes(fileId, cursor) > 0L) {
+                        TelegramFiles.awaitChange(fileId, 200)
+                    } else {
+                        TelegramFiles.awaitLocal(fileId, cursor, 200)
+                    }
+                }
             } else {
                 delay(40)
             }
@@ -1600,7 +1695,7 @@ class TelegramClient private constructor(context: Context) {
             "zh-CN",
             Build.MODEL.orEmpty().ifBlank { "Android" },
             Build.VERSION.RELEASE.orEmpty().ifBlank { "Android" },
-            "1.7.68",
+            "1.7.69",
         )
     }
 
@@ -1643,6 +1738,7 @@ class TelegramClient private constructor(context: Context) {
 
     companion object {
         private const val STALL_MS = 25_000L
+        private const val TAIL_WARM_WAIT_MS = 20_000L
         @Volatile private var instance: TelegramClient? = null
 
         fun get(context: Context): TelegramClient {

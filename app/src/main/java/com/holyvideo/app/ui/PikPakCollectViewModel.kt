@@ -214,9 +214,17 @@ class PikPakCollectViewModel(app: Application) : AndroidViewModel(app) {
         if (_ui.value.importing) return
         if (cancelCurrent) browseJob?.cancel()
         browseJob = viewModelScope.launch {
-            _ui.update { it.copy(busy = true, failed = false, path = path, status = "正在读取文件夹") }
+            _ui.update { it.copy(busy = true, failed = false, path = path, folders = emptyList(), status = "正在读取文件夹") }
             try {
-                val folders = hub.listFolders(parentId)
+                val folders = hub.listFolders(parentId) { shown, more ->
+                    if (!more) return@listFolders
+                    _ui.update { current ->
+                        if (current.importing || current.path != path) current else current.copy(
+                            folders = shown,
+                            status = pikpakFolderProgress(shown.size),
+                        )
+                    }
+                }
                 val empty = ""
                 _ui.update { current ->
                     if (current.importing) current.copy(folders = folders, path = path) else current.copy(
@@ -246,3 +254,5 @@ class PikPakCollectViewModel(app: Application) : AndroidViewModel(app) {
 
 internal fun pikpakImportWrites(stop: PikPakWalkStop?, videos: Int): Boolean =
     stop == null && videos > 0
+
+internal fun pikpakFolderProgress(listed: Int): String = "正在读取文件夹：已列出 $listed 个"

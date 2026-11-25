@@ -178,6 +178,19 @@ object PikPakQualities {
         return ranked.first()
     }
 
+    /**
+     * The label names the variant the player was handed. A refreshed list can
+     * rank another one first; that one is used only after the user picks it or
+     * on the next open.
+     */
+    fun shown(options: List<PikPakQuality>, tier: QualityTier, startedUrl: String?): PikPakQuality? {
+        val started = startedUrl?.let { PikPakPlayback.parse(it) }
+        if (started != null) {
+            options.firstOrNull { it.mediaId == started.third }?.let { return it }
+        }
+        return select(options, tier)
+    }
+
     fun asVariants(gcid: String, fileId: String, options: List<PikPakQuality>): List<SourceVariant> {
         return options.map { it.variant(gcid, fileId) }
     }

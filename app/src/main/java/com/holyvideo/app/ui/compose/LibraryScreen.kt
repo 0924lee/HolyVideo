@@ -456,7 +456,7 @@ internal fun CatalogCard(
                             {
                                 CoverImage(
                                     model = telegramFile,
-                                    cacheKey = telegramFile.absolutePath + ":" + telegramFile.length() + ":" + telegramFile.lastModified(),
+                                    cacheKey = com.holyvideo.app.telegram.TelegramThumbPlan.coilKey(telegramFile),
                                 ) { failed = true }
                             }
                         }

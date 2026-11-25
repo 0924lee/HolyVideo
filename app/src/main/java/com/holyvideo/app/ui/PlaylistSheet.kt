@@ -209,8 +209,7 @@ object PlaylistSheet {
                 binding.thumb.load(file) {
                     crossfade(false)
                     size(360)
-                    val key = TelegramThumbPlan.coilKey(file.absolutePath, file.length(), file.lastModified())
-                    memoryCacheKey(key)
+                    memoryCacheKey(TelegramThumbPlan.coilKey(file))
                     diskCachePolicy(CachePolicy.DISABLED)
                     placeholder(shown ?: binding.root.context.getDrawable(R.drawable.bg_thumb))
                     error(R.drawable.bg_thumb)
@@ -276,8 +275,7 @@ object PlaylistSheet {
                     crossfade(false)
                     size(240)
                     if (data is File) {
-                        val key = TelegramThumbPlan.coilKey(data.absolutePath, data.length(), data.lastModified())
-                        memoryCacheKey(key)
+                        memoryCacheKey(TelegramThumbPlan.coilKey(data))
                         diskCachePolicy(CachePolicy.DISABLED)
                     }
                     placeholder(shown ?: binding.root.context.getDrawable(R.drawable.bg_thumb))

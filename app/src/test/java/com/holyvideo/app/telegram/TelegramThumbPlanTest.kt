@@ -26,8 +26,8 @@ class TelegramThumbPlanTest {
         assertTrue(File(sharp).length() > 8_000L)
         assertFalse(File(dir, File(sharp).name + ".part").exists())
         assertNotEquals(
-            TelegramThumbPlan.coilKey(sharp, 84L, 1L),
-            TelegramThumbPlan.coilKey(sharp, File(sharp).length(), 2L),
+            TelegramThumbPlan.coilKey(sharp, 84L, still = false),
+            TelegramThumbPlan.coilKey(File(sharp)),
         )
     }
 
