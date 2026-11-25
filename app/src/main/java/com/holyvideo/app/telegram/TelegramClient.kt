@@ -36,7 +36,8 @@ class TelegramClient private constructor(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val gate = Mutex()
     private val updates = Channel<TdApi.Object>(Channel.UNLIMITED)
-    private val phaseFlow = MutableStateFlow(initialPhase())
+    private val guideFlow = MutableStateFlow(initialGuide())
+    private val phaseFlow = MutableStateFlow(guideFlow.value.phase)
     private val liveReady = MutableStateFlow(false)
     private var client: Client? = null
     private var pumping = false
@@ -86,6 +87,7 @@ class TelegramClient private constructor(context: Context) {
     }
 
     val phase: StateFlow<TelegramPhase> = phaseFlow
+    val guide: StateFlow<TelegramLoginGuide> = guideFlow
 
     /** The newest tap. Older playback work must stop before it moves a download. */
     fun bumpPlayback(): Long = playbackGate.bump()
@@ -106,7 +108,7 @@ class TelegramClient private constructor(context: Context) {
     suspend fun start() {
         TelegramNative.requireLoaded()
         if (!store.hasApi()) {
-            phaseFlow.value = TelegramPhase.NeedCredentials
+            publish(TelegramAuthGuide.credentials())
             return
         }
         ensureClient()
@@ -116,7 +118,7 @@ class TelegramClient private constructor(context: Context) {
 
     suspend fun saveCredentials(apiId: Int, apiHash: String) {
         store.saveApi(apiId, apiHash)
-        phaseFlow.value = TelegramPhase.NeedPhone
+        publish(TelegramAuthGuide.phone())
         start()
     }
 
@@ -142,10 +144,40 @@ class TelegramClient private constructor(context: Context) {
             TelegramPhase.NeedCode -> send(TdApi.CheckAuthenticationCode(text))
             TelegramPhase.NeedEmail -> send(TdApi.SetAuthenticationEmailAddress(text))
             TelegramPhase.NeedEmailCode -> send(TdApi.CheckAuthenticationEmailCode(TdApi.EmailAddressAuthenticationCode(text)))
-            TelegramPhase.NeedPassword -> send(TdApi.CheckAuthenticationPassword(text))
-            else -> throw TelegramException(TelegramAuth.prompt(phaseFlow.value))
+            TelegramPhase.NeedPassword -> when (guideFlow.value.field) {
+                TelegramInput.RecoveryCode -> send(TdApi.CheckAuthenticationPasswordRecoveryCode(text))
+                else -> send(TdApi.CheckAuthenticationPassword(text))
+            }
+            else -> throw TelegramException(guideFlow.value.body)
         }.let { result ->
             if (result is TdApi.Error) throw explain(result)
+        }
+    }
+
+    suspend fun resend() {
+        val phase = phaseFlow.value
+        if (phase != TelegramPhase.NeedCode && phase != TelegramPhase.NeedEmailCode) {
+            throw TelegramException("现在不能重发。")
+        }
+        if (guideFlow.value.resendLabel == null) throw TelegramException("Telegram 没有提供可重发的方式。")
+        val result = send(TdApi.ResendAuthenticationCode(null))
+        if (result is TdApi.Error) throw explain(result)
+    }
+
+    suspend fun sendPasswordRecovery() {
+        if (phaseFlow.value != TelegramPhase.NeedPassword || guideFlow.value.field != TelegramInput.Password) {
+            throw TelegramException("现在不能发送恢复邮件。")
+        }
+        val result = send(TdApi.RequestAuthenticationPasswordRecovery())
+        if (result is TdApi.Error) throw explain(result)
+    }
+
+    suspend fun retryAuthorization() {
+        ensureClient()
+        val result = send(parameters())
+        if (result is TdApi.Error) {
+            publish(TelegramAuthGuide.parametersFailed(result.code, result.message.orEmpty()))
+            throw explain(result)
         }
     }
 
@@ -153,7 +185,11 @@ class TelegramClient private constructor(context: Context) {
         val current = client
         if (current != null && phaseFlow.value == TelegramPhase.Ready) {
             runCatching { send(TdApi.LogOut()) }
-            withTimeoutOrNull(15_000) { phaseFlow.first { it == TelegramPhase.Closed } }
+            withTimeoutOrNull(15_000) {
+                phaseFlow.first {
+                    it == TelegramPhase.Closed || it == TelegramPhase.NeedPhone || it == TelegramPhase.NeedCredentials
+                }
+            }
         }
         client = null
         balanceJob?.cancel()
@@ -189,13 +225,13 @@ class TelegramClient private constructor(context: Context) {
         TelegramFiles.clear()
         deleteFiles()
         store.clearSession()
-        phaseFlow.value = if (store.hasApi()) TelegramPhase.NeedPhone else TelegramPhase.NeedCredentials
+        publish(if (store.hasApi()) TelegramAuthGuide.phone() else TelegramAuthGuide.credentials())
     }
 
     suspend fun forgetCredentials() {
         logout()
         store.clearApi()
-        phaseFlow.value = TelegramPhase.NeedCredentials
+        publish(TelegramAuthGuide.credentials())
     }
 
     suspend fun joinedChannels(): List<TelegramChatChoice> {
@@ -1465,10 +1501,15 @@ class TelegramClient private constructor(context: Context) {
         }
     }
 
-    private fun initialPhase(): TelegramPhase = when {
-        !store.hasApi() -> TelegramPhase.NeedCredentials
-        store.isReady() -> TelegramPhase.Ready
-        else -> TelegramPhase.NeedPhone
+    private fun initialGuide(): TelegramLoginGuide = when {
+        !store.hasApi() -> TelegramAuthGuide.credentials()
+        store.isReady() -> TelegramAuthGuide.ready()
+        else -> TelegramAuthGuide.phone()
+    }
+
+    private fun publish(guide: TelegramLoginGuide) {
+        guideFlow.value = guide
+        phaseFlow.value = guide.phase
     }
 
     private suspend fun ensureClient() {
@@ -1507,36 +1548,38 @@ class TelegramClient private constructor(context: Context) {
 
     private fun onAuthorization(state: TdApi.AuthorizationState) {
         if (state !is TdApi.AuthorizationStateReady) liveReady.value = false
+        if (state !is TdApi.AuthorizationStateReady &&
+            state !is TdApi.AuthorizationStateWaitTdlibParameters &&
+            state !is TdApi.AuthorizationStateLoggingOut &&
+            state !is TdApi.AuthorizationStateClosing
+        ) {
+            store.markReady(false)
+        }
         when (state) {
-            is TdApi.AuthorizationStateWaitTdlibParameters -> client?.send(parameters(), { result ->
-                if (result is TdApi.Error) phaseFlow.value = TelegramPhase.Unsupported
-            }, null)
-            is TdApi.AuthorizationStateWaitPhoneNumber -> phaseFlow.value = TelegramPhase.NeedPhone
-            is TdApi.AuthorizationStateWaitCode -> phaseFlow.value = TelegramPhase.NeedCode
-            is TdApi.AuthorizationStateWaitEmailAddress -> phaseFlow.value = TelegramPhase.NeedEmail
-            is TdApi.AuthorizationStateWaitEmailCode -> phaseFlow.value = TelegramPhase.NeedEmailCode
-            is TdApi.AuthorizationStateWaitPassword -> phaseFlow.value = TelegramPhase.NeedPassword
-            is TdApi.AuthorizationStateWaitOtherDeviceConfirmation -> phaseFlow.value = TelegramPhase.NeedOtherDevice
-            is TdApi.AuthorizationStateWaitRegistration -> phaseFlow.value = TelegramPhase.NeedRegistration
+            is TdApi.AuthorizationStateWaitTdlibParameters -> {
+                publish(TelegramAuthGuide.fromAuthorization(state))
+                client?.send(parameters(), { result ->
+                    if (result is TdApi.Error) {
+                        publish(TelegramAuthGuide.parametersFailed(result.code, result.message.orEmpty()))
+                    }
+                }, null)
+            }
             is TdApi.AuthorizationStateReady -> {
                 store.markReady(true)
                 liveReady.value = true
-                phaseFlow.value = TelegramPhase.Ready
+                publish(TelegramAuthGuide.ready())
                 previewsEnabled = true
                 scope.launch {
                     val me = runCatching { send(TdApi.GetMe()) }.getOrNull()
                     if (me is TdApi.User) rememberAccount(me.id)
                 }
             }
-            is TdApi.AuthorizationStateLoggingOut,
-            is TdApi.AuthorizationStateClosing,
-            -> phaseFlow.value = TelegramPhase.LoggingOut
             is TdApi.AuthorizationStateClosed -> {
                 client = null
                 liveReady.value = false
-                phaseFlow.value = TelegramPhase.Closed
+                publish(if (store.hasApi()) TelegramAuthGuide.phone() else TelegramAuthGuide.credentials())
             }
-            else -> phaseFlow.value = TelegramPhase.Unsupported
+            else -> publish(TelegramAuthGuide.fromAuthorization(state))
         }
     }
 
@@ -1557,7 +1600,7 @@ class TelegramClient private constructor(context: Context) {
             "zh-CN",
             Build.MODEL.orEmpty().ifBlank { "Android" },
             Build.VERSION.RELEASE.orEmpty().ifBlank { "Android" },
-            "1.7.63",
+            "1.7.64",
         )
     }
 
@@ -1588,6 +1631,8 @@ class TelegramClient private constructor(context: Context) {
             message.contains("PHONE_CODE_INVALID") -> TelegramException("验证码不对。")
             message.contains("PHONE_NUMBER_INVALID") -> TelegramException("手机号格式不对。需要国际区号。")
             message.contains("PASSWORD_HASH_INVALID") -> TelegramException("两步验证密码不对。")
+            message.contains("API_ID_INVALID") || message.contains("API_HASH_INVALID") ->
+                TelegramException("应用密钥不被接受。请核对 my.telegram.org 上的 api_id 和 api_hash。")
             message.contains("CHANNEL_PRIVATE") -> TelegramException("这个频道当前账号读不到。", needsJoin = true)
             message.contains("INVITE_HASH") -> TelegramException("这个邀请链接无效。")
             else -> TelegramException("Telegram 没有完成这次请求（${error.code}）。")

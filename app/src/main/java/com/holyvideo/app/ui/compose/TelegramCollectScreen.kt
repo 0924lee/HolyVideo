@@ -1,21 +1,29 @@
 package com.holyvideo.app.ui.compose
 
+import android.content.Intent
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
@@ -23,10 +31,15 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.holyvideo.app.telegram.TelegramAuth
+import com.holyvideo.app.telegram.TelegramAuthGuide
 import com.holyvideo.app.telegram.TelegramChatChoice
+import com.holyvideo.app.telegram.TelegramInput
+import com.holyvideo.app.telegram.TelegramLoginGuide
 import com.holyvideo.app.telegram.TelegramPhase
+import com.holyvideo.app.ui.TelegramCollectUi
 import com.holyvideo.app.ui.TelegramCollectViewModel
+import com.holyvideo.app.ui.animatorDurationScale
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
@@ -34,9 +47,17 @@ import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private const val HELP =
-    "用你自己的 Telegram 登录。验证码可能出现在 Telegram 里，不一定是短信。\n\n" +
-        "只读取你已经能看的频道。邀请链接和未加入的私有频道会先问你，不会自动加入。\n\n" +
-        "目录只保存频道和消息编号。登录、密钥和视频文件不会写进目录。换一台手机要重新登录。"
+    "分三步：先保存 my.telegram.org 的应用密钥，再登录你的 Telegram 账号，最后选择频道生成目录。\n\n" +
+        "应用密钥不是验证码、密码或机器人 token。已保存的密钥和已登录的会话会跳过对应的一步。\n\n" +
+        "验证码按 Telegram 的返回说明渠道。这里不猜测，也不编造倒计时。\n\n" +
+        "退出登录只删除这台手机上的会话。清除密钥会连 api_id 和 api_hash 一起删除。目录里的频道编号不受影响。"
+
+private enum class TelegramConfirm {
+    Logout,
+    Forget,
+    Restart,
+    EditApi,
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -48,208 +69,320 @@ fun TelegramCollectScreen(
     active: Boolean = true,
 ) {
     val state by model.ui.collectAsStateWithLifecycle()
+    TelegramCollectForm(
+        state = state,
+        onSaveApi = model::saveApi,
+        onSubmit = model::submitSecret,
+        onResend = model::resend,
+        onRecovery = model::sendRecovery,
+        onRetry = model::retryAuthorization,
+        onRestart = model::restartLogin,
+        onLogout = model::logout,
+        onForget = model::forgetApi,
+        onRead = model::startRead,
+        onCancel = model::cancel,
+        onChannels = { model.channels() },
+        onConfirmJoin = model::confirmJoin,
+        onConsumeJoin = model::consumeJoin,
+        onPlay = { model.catalogId()?.let(onPlay) },
+        embedded = embedded,
+        active = active,
+        onBack = onBack,
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun TelegramCollectForm(
+    state: TelegramCollectUi,
+    onSaveApi: (String, String) -> Unit,
+    onSubmit: (String) -> Unit,
+    onResend: () -> Unit,
+    onRecovery: () -> Unit,
+    onRetry: () -> Unit,
+    onRestart: () -> Unit,
+    onLogout: () -> Unit,
+    onForget: () -> Unit,
+    onRead: (String) -> Unit,
+    onCancel: () -> Unit,
+    onChannels: suspend () -> List<TelegramChatChoice>,
+    onConfirmJoin: (String) -> Unit,
+    onConsumeJoin: () -> Unit,
+    onPlay: () -> Unit,
+    embedded: Boolean,
+    active: Boolean,
+    onBack: () -> Unit,
+) {
     var apiId by remember { mutableStateOf("") }
     var apiHash by remember { mutableStateOf("") }
     var secret by remember { mutableStateOf("") }
+    var phoneDraft by remember { mutableStateOf("") }
     var channel by remember { mutableStateOf("") }
     var help by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf<TelegramConfirm?>(null) }
     var join by remember { mutableStateOf<Pair<String, String>?>(null) }
     var channels by remember { mutableStateOf<List<TelegramChatChoice>?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
-    val needsSecret = state.phase == TelegramPhase.NeedPhone ||
-        state.phase == TelegramPhase.NeedCode ||
-        state.phase == TelegramPhase.NeedEmail ||
-        state.phase == TelegramPhase.NeedEmailCode ||
-        state.phase == TelegramPhase.NeedPassword
-    val ready = state.phase == TelegramPhase.Ready
-    val status = state.status.ifBlank { TelegramAuth.prompt(state.phase) }
+    val motion = remember(context) {
+        val scale = animatorDurationScale(context)
+        if (scale <= 0f) 0 else 220
+    }
+    val guide = state.guide
     LaunchedEffect(active) { if (active) ScreenLog.open("telegram-collect") }
-    LaunchedEffect(state.phase) { secret = "" }
+    LaunchedEffect(state.phase) {
+        if (state.phase == TelegramPhase.NeedCredentials) {
+            apiId = ""
+            apiHash = ""
+        }
+    }
+    LaunchedEffect(guide.field) {
+        secret = if (guide.field == TelegramInput.Phone) phoneDraft else ""
+    }
     LaunchedEffect(state.pendingJoin) {
         if (state.pendingJoin.isNotBlank()) {
             val target = state.pendingJoin
-            model.consumeJoin()
+            onConsumeJoin()
             join = target to state.status
         }
     }
-    val actions: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
-            if (state.running) {
-                InfiniteProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-            FullButton(state.primary, enabled = !state.running, primary = true, onClick = {
-                when (state.phase) {
-                    TelegramPhase.NeedCredentials -> {
-                        ScreenLog.action("telegram-collect", "save-api")
-                        model.saveApi(apiId, apiHash)
+    var resendLeft by remember(guide.resendKey) { mutableIntStateOf(guide.resendWaitSeconds) }
+    LaunchedEffect(guide.resendKey) {
+        var left = guide.resendWaitSeconds
+        resendLeft = left
+        while (left > 0) {
+            delay(1000)
+            left -= 1
+            resendLeft = left
+        }
+    }
+    val body: @Composable ColumnScope.() -> Unit = {
+        Column(Modifier.fillMaxWidth().animateContentSize(tween(motion))) {
+            AnimatedContent(
+                targetState = guide.step to guide.phase to guide.field,
+                transitionSpec = {
+                    if (motion == 0) {
+                        fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                    } else {
+                        fadeIn(tween(motion)) togetherWith fadeOut(tween(motion))
                     }
-                    TelegramPhase.Ready -> {
-                        if (channel.contains("t.me/+") || channel.contains("joinchat/")) {
-                            ScreenLog.action("telegram-collect", "confirm-invite")
-                            join = channel to "这是邀请链接。加入后才会读取。"
-                        } else {
-                            ScreenLog.action("telegram-collect", "start-read")
-                            model.startRead(channel)
+                },
+                label = "telegram-step",
+            ) { _ ->
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionHeading(guide.title) {
+                        TextAction("说明", emphasize = true, onClick = { help = true })
+                    }
+                    Text(
+                        "第 ${guide.step} 步，共 3 步",
+                        color = colors.onSurfaceVariantSummary,
+                        style = styles.footnote1,
+                    )
+                    if (guide.step > 1 && state.hasApi) {
+                        Text(
+                            "应用密钥已保存在这台手机上，这一步已跳过。",
+                            color = colors.onSurfaceVariantSummary,
+                            style = styles.footnote1,
+                        )
+                    }
+                    Text(guide.body, color = colors.onSurface, style = styles.body2)
+                    when (guide.field) {
+                        TelegramInput.Credentials -> GroupCard {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                TextField(
+                                    value = apiId,
+                                    onValueChange = { apiId = it },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    label = "api_id",
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                )
+                                TextField(
+                                    value = apiHash,
+                                    onValueChange = { apiHash = it },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    label = "api_hash",
+                                    singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation(),
+                                )
+                            }
                         }
-                    }
-                    TelegramPhase.NeedPhone,
-                    TelegramPhase.NeedCode,
-                    TelegramPhase.NeedEmail,
-                    TelegramPhase.NeedEmailCode,
-                    TelegramPhase.NeedPassword,
-                    -> {
-                        ScreenLog.action("telegram-collect", "submit-secret")
-                        model.submitSecret(secret)
-                        secret = ""
-                    }
-                    else -> Unit
-                }
-            })
-            if (ready) {
-                FullButton("已加入", enabled = !state.running, onClick = {
-                    ScreenLog.action("telegram-collect", "channels")
-                    scope.launch {
-                        val started = System.nanoTime()
-                        val choices = runCatching { model.channels() }.getOrElse { error ->
-                            ScreenLog.fail(
-                                "telegram-collect",
-                                error.javaClass.simpleName,
-                                (System.nanoTime() - started) / 1_000_000,
+                        TelegramInput.Channel -> GroupCard {
+                            TextField(
+                                value = channel,
+                                onValueChange = { channel = it },
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                label = guide.fieldLabel,
+                                singleLine = true,
                             )
-                            Toast.makeText(context, error.message ?: "没有列出频道", Toast.LENGTH_SHORT).show()
-                            return@launch
                         }
-                        if (choices.isEmpty()) {
-                            Toast.makeText(context, "还没有已加入的频道。", Toast.LENGTH_SHORT).show()
-                        } else {
-                            channels = choices
+                        TelegramInput.None -> Unit
+                        else -> GroupCard {
+                            TextField(
+                                value = secret,
+                                onValueChange = {
+                                    secret = it
+                                    if (guide.field == TelegramInput.Phone) phoneDraft = it
+                                },
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                label = guide.fieldLabel,
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = keyboardFor(guide)),
+                                visualTransformation = if (guide.maskField) {
+                                    PasswordVisualTransformation()
+                                } else {
+                                    VisualTransformation.None
+                                },
+                            )
                         }
                     }
-                })
+                    if (guide.footnote.isNotBlank()) {
+                        Text(guide.footnote, color = colors.onSurfaceVariantSummary, style = styles.footnote1)
+                    }
+                    val link = fragmentLink(guide.footnote)
+                    if (link != null) {
+                        TextAction("打开 Fragment", emphasize = true, onClick = {
+                            ScreenLog.action("telegram-collect", "open-fragment")
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }
+                        })
+                    }
+                }
+            }
+            val statusColor = if (state.failed) colors.error else colors.onSurface
+            if (state.status.isNotBlank() && state.status != guide.body) {
+                Text(
+                    state.status,
+                    modifier = Modifier.padding(top = 8.dp),
+                    color = statusColor,
+                    style = styles.body2,
+                )
+            }
+            if (state.busy || state.running) {
+                InfiniteProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            }
+            val submit = guide.submitLabel
+            if (submit != null) {
+                val label = if (state.running && guide.phase == TelegramPhase.Ready) "读取中" else submit
+                FullButton(
+                    label,
+                    enabled = TelegramAuthGuide.allowSubmit(guide, state.busy, state.running),
+                    primary = true,
+                    onClick = {
+                        if (!TelegramAuthGuide.allowSubmit(guide, state.busy, state.running)) return@FullButton
+                        when (guide.phase) {
+                            TelegramPhase.NeedCredentials -> {
+                                ScreenLog.action("telegram-collect", "save-api")
+                                onSaveApi(apiId, apiHash)
+                            }
+                            TelegramPhase.ParametersFailed -> {
+                                ScreenLog.action("telegram-collect", "retry-auth")
+                                onRetry()
+                            }
+                            TelegramPhase.Ready -> {
+                                if (channel.contains("t.me/+") || channel.contains("joinchat/")) {
+                                    ScreenLog.action("telegram-collect", "confirm-invite")
+                                    join = channel to "这是邀请链接。加入后才会读取。"
+                                } else {
+                                    ScreenLog.action("telegram-collect", "start-read")
+                                    onRead(channel)
+                                }
+                            }
+                            else -> {
+                                ScreenLog.action("telegram-collect", "submit-secret")
+                                onSubmit(secret)
+                            }
+                        }
+                    },
+                )
+            }
+            if (guide.resendLabel != null) {
+                val ready = resendLeft <= 0
+                FullButton(
+                    if (ready) guide.resendLabel else "$resendLeft 秒后可${guide.resendLabel}",
+                    enabled = ready && !state.busy && !state.running,
+                    onClick = {
+                        if (!ready || state.busy || state.running) return@FullButton
+                        ScreenLog.action("telegram-collect", "resend")
+                        onResend()
+                    },
+                )
             }
             FlowRow(modifier = Modifier.fillMaxWidth()) {
-                if (state.canPlay) {
-                    TextAction("播放", emphasize = true, onClick = {
-                        val id = model.catalogId() ?: return@TextAction
-                        ScreenLog.action("telegram-collect", "play")
-                        onPlay(id)
+                if (guide.phase == TelegramPhase.Ready) {
+                    FullButton("已加入", enabled = !state.running && !state.busy, onClick = {
+                        ScreenLog.action("telegram-collect", "channels")
+                        scope.launch {
+                            val started = System.nanoTime()
+                            val choices = runCatching { onChannels() }.getOrElse { error ->
+                                ScreenLog.fail(
+                                    "telegram-collect",
+                                    error.javaClass.simpleName,
+                                    (System.nanoTime() - started) / 1_000_000,
+                                )
+                                Toast.makeText(context, error.message ?: "没有列出频道", Toast.LENGTH_SHORT).show()
+                                return@launch
+                            }
+                            if (choices.isEmpty()) {
+                                Toast.makeText(context, "还没有已加入的频道。", Toast.LENGTH_SHORT).show()
+                            } else {
+                                channels = choices
+                            }
+                        }
                     })
                 }
-                TextAction("退出登录", onClick = {
-                    ScreenLog.action("telegram-collect", "logout")
-                    model.logout()
-                })
-                TextAction("清除密钥", destructive = true, onClick = {
-                    ScreenLog.action("telegram-collect", "forget-api")
-                    model.forgetApi()
-                })
+            }
+            FlowRow(modifier = Modifier.fillMaxWidth()) {
+                val recovery = TelegramAuthGuide.recoveryAction(guide)
+                if (recovery != null) {
+                    TextAction(recovery, enabled = !state.busy && !state.running, onClick = {
+                        ScreenLog.action("telegram-collect", "password-recovery")
+                        onRecovery()
+                    })
+                }
+                if (guide.alternateLabel != null) {
+                    TextAction(guide.alternateLabel, enabled = !state.busy && !state.running, onClick = {
+                        confirm = if (guide.alternateLabel == "修改应用密钥") TelegramConfirm.EditApi else TelegramConfirm.Restart
+                    })
+                }
+                if (state.canPlay) {
+                    TextAction("播放", emphasize = true, onClick = {
+                        ScreenLog.action("telegram-collect", "play")
+                        onPlay()
+                    })
+                }
                 if (state.showCancel) {
                     TextAction("取消", onClick = {
                         ScreenLog.action("telegram-collect", "cancel")
-                        model.cancel()
+                        onCancel()
                     })
                 }
             }
-        }
-    val helpAction: @Composable () -> Unit = {
-        TextAction("说明", emphasize = true, onClick = { help = true })
-    }
-    val fields: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
-        var helpOnSection = false
-        if (state.phase == TelegramPhase.NeedCredentials) {
-            SectionHeading("密钥", helpAction)
-            helpOnSection = true
-            GroupCard {
-                Column(Modifier.padding(16.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
-                    TextField(
-                        value = apiId,
-                        onValueChange = { apiId = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = "api_id",
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    )
-                    TextField(
-                        value = apiHash,
-                        onValueChange = { apiHash = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = "api_hash",
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                    )
+            if (state.hasApi || guide.step > 1) {
+                Text(
+                    "退出登录只删除这台手机上的 Telegram 会话，应用密钥还在。清除密钥会连 api_id 和 api_hash 一起删除。目录里的频道编号都不受影响。",
+                    modifier = Modifier.padding(top = 8.dp),
+                    color = colors.onSurfaceVariantSummary,
+                    style = styles.footnote1,
+                )
+                FlowRow(modifier = Modifier.fillMaxWidth()) {
+                    TextAction("退出登录", enabled = !state.busy && !state.running, onClick = {
+                        confirm = TelegramConfirm.Logout
+                    })
+                    TextAction("清除密钥", destructive = true, enabled = !state.busy && !state.running, onClick = {
+                        confirm = TelegramConfirm.Forget
+                    })
                 }
-            }
-        }
-        if (needsSecret) {
-            val secretLabel = when (state.phase) {
-                TelegramPhase.NeedPhone -> "手机号，含国际区号"
-                TelegramPhase.NeedCode -> "验证码"
-                TelegramPhase.NeedEmail -> "邮箱"
-                TelegramPhase.NeedEmailCode -> "邮箱验证码"
-                TelegramPhase.NeedPassword -> "两步验证密码"
-                else -> ""
-            }
-            val keyboard = when (state.phase) {
-                TelegramPhase.NeedPhone -> KeyboardType.Phone
-                TelegramPhase.NeedEmail -> KeyboardType.Email
-                else -> KeyboardType.Text
-            }
-            val mask = if (state.phase == TelegramPhase.NeedPassword) {
-                PasswordVisualTransformation()
-            } else {
-                VisualTransformation.None
-            }
-            SectionHeading("验证", if (helpOnSection) null else helpAction)
-            if (!helpOnSection) helpOnSection = true
-            GroupCard {
-                TextField(
-                    value = secret,
-                    onValueChange = { secret = it },
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    label = secretLabel,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = keyboard),
-                    visualTransformation = mask,
-                )
-            }
-        }
-        if (ready) {
-            SectionHeading("频道", helpAction)
-            helpOnSection = true
-            GroupCard {
-                TextField(
-                    value = channel,
-                    onValueChange = { channel = it },
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    label = "@用户名 或 t.me 链接",
-                    singleLine = true,
-                )
-            }
-        }
-        if (helpOnSection) {
-            Text(status, modifier = Modifier.padding(top = 8.dp), color = colors.onSurface, style = styles.body2)
-        } else {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(status, modifier = Modifier.weight(1f), color = colors.onSurface, style = styles.body2)
-                helpAction()
             }
         }
     }
     if (embedded) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-            fields()
-            actions()
-        }
+        Column(Modifier.fillMaxWidth(), content = body)
     } else {
-        HolyPage(
-            title = "从 Telegram 生成",
-            onBack = onBack,
-            footer = { actions() },
-        ) {
-            fields()
-        }
+        HolyPage(title = "从 Telegram 生成", onBack = onBack, content = body)
     }
     if (help) {
         PromptDialog(
@@ -261,6 +394,45 @@ fun TelegramCollectScreen(
             onDismiss = { help = false },
         )
     }
+    confirm?.let { which ->
+        val (title, message, ok) = when (which) {
+            TelegramConfirm.Logout -> Triple(
+                "退出登录",
+                "只删除这台手机上的 Telegram 登录和本地会话。应用密钥还留着。目录不会改。",
+                "退出登录",
+            )
+            TelegramConfirm.Forget -> Triple(
+                "清除密钥",
+                "会删除应用密钥，以及这台手机上的 Telegram 登录。目录里已经保存的频道和消息编号不会删。",
+                "清除密钥",
+            )
+            TelegramConfirm.Restart -> Triple(
+                "回到手机号",
+                "会放弃当前这次登录，回到填写手机号。应用密钥还在。目录不会改。",
+                "回到手机号",
+            )
+            TelegramConfirm.EditApi -> Triple(
+                "修改应用密钥",
+                "会删除已保存的应用密钥和这台手机上的登录。目录不会改。需要重新填写 api_id 和 api_hash。",
+                "修改应用密钥",
+            )
+        }
+        PromptDialog(
+            title = title,
+            message = message,
+            confirm = ok,
+            destructive = which == TelegramConfirm.Forget,
+            onConfirm = {
+                ScreenLog.action("telegram-collect", "confirm-${which.name}")
+                when (which) {
+                    TelegramConfirm.Logout, TelegramConfirm.Restart -> onRestart.takeIf { which == TelegramConfirm.Restart } ?: onLogout
+                    TelegramConfirm.Forget, TelegramConfirm.EditApi -> onForget
+                }.invoke()
+                confirm = null
+            },
+            onDismiss = { confirm = null },
+        )
+    }
     join?.let { (target, message) ->
         PromptDialog(
             title = "加入频道",
@@ -268,7 +440,7 @@ fun TelegramCollectScreen(
             confirm = "加入并读取",
             onConfirm = {
                 ScreenLog.action("telegram-collect", "confirm-join")
-                model.confirmJoin(target)
+                onConfirmJoin(target)
                 join = null
             },
             onDismiss = { join = null },
@@ -290,11 +462,27 @@ fun TelegramCollectScreen(
                         val shown = if (choice.username.isNotBlank()) "@${choice.username}" else choice.chatId.toString()
                         channel = shown
                         ScreenLog.action("telegram-collect", "start-read")
-                        model.startRead(shown)
+                        onRead(shown)
                         channels = null
                     })
                 }
             }
         }
     }
+}
+
+private fun keyboardFor(guide: TelegramLoginGuide): KeyboardType = when (guide.field) {
+    TelegramInput.Phone -> KeyboardType.Phone
+    TelegramInput.Email -> KeyboardType.Email
+    TelegramInput.Code, TelegramInput.EmailCode, TelegramInput.RecoveryCode -> KeyboardType.Number
+    else -> KeyboardType.Text
+}
+
+private fun fragmentLink(footnote: String): String? {
+    val marker = "打开 "
+    val start = footnote.indexOf(marker)
+    if (start < 0) return null
+    val link = footnote.substring(start + marker.length).trim().trimEnd('。')
+    if (!link.startsWith("https://")) return null
+    return link
 }
