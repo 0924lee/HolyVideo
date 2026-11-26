@@ -70,10 +70,10 @@ class LibraryToolbarHostTest {
         val counts = Counts()
         val page = mount(Appearance(choice = ThemeChoice.Light), catalogs(3), extraBottom = 72.dp, counts = counts)
         try {
-            assertFalse(texts(page).any { it == "导出" })
-            val update = batch(page, "更新")
-            val imports = batch(page, "导入")
-            val export = batch(page, "导出")
+            assertFalse(texts(page).any { it == "资源导出" })
+            val update = batch(page, "资源更新")
+            val imports = batch(page, "资源导入")
+            val export = batch(page, "资源导出")
             assertTrue(
                 "order u=${update.top}/${update.bottom}/${update.left} i=${imports.top}/${imports.left} e=${export.top}/${export.left}",
                 update.top < imports.top && imports.top < export.top,
@@ -84,15 +84,15 @@ class LibraryToolbarHostTest {
             assertEquals(width(imports), width(export), 6f)
             val minHeight = 36f * page.resources.displayMetrics.density
             assertTrue("item height ${height(update)}", height(update) >= minHeight)
-            assertFalse(batchDisabled(page, "更新"))
-            activate(page, "更新")
-            activate(page, "导入")
-            activate(page, "导出")
+            assertFalse(batchDisabled(page, "资源更新"))
+            activate(page, "资源更新")
+            activate(page, "资源导入")
+            activate(page, "资源导出")
             assertEquals(1, counts.updates)
             assertEquals(1, counts.imports)
             assertEquals(1, counts.exports)
             assertEquals(0, counts.oneUpdates)
-            activate(page, "更新")
+            activate(page, "资源更新")
             assertEquals(2, counts.updates)
             assertEquals(0, counts.oneUpdates)
             val play = button(page, "播放")
@@ -111,12 +111,12 @@ class LibraryToolbarHostTest {
         val empty = open(emptyList(), refreshing = false, importing = false, counts = counts)
         try {
             assertTrue(texts(empty).any { it == "还没有目录" })
-            assertTrue(batchDisabled(empty, "更新"))
-            assertTrue(batchDisabled(empty, "导出"))
-            assertFalse(batchDisabled(empty, "导入"))
-            activate(empty, "更新")
-            activate(empty, "导出")
-            activate(empty, "导入")
+            assertTrue(batchDisabled(empty, "资源更新"))
+            assertTrue(batchDisabled(empty, "资源导出"))
+            assertFalse(batchDisabled(empty, "资源导入"))
+            activate(empty, "资源更新")
+            activate(empty, "资源导出")
+            activate(empty, "资源导入")
             assertEquals(0, counts.updates)
             assertEquals(0, counts.exports)
             assertEquals(1, counts.imports)
@@ -138,10 +138,10 @@ class LibraryToolbarHostTest {
         val busy = open(catalogs(2), refreshing = true, importing = false, counts = counts, status = "2/4")
         try {
             assertTrue(texts(busy).joinToString(" | "), texts(busy).any { it == "2/4" })
-            assertTrue(batchDisabled(busy, "更新"))
-            assertTrue(batchDisabled(busy, "导出"))
-            assertFalse(batchDisabled(busy, "导入"))
-            activate(busy, "更新")
+            assertTrue(batchDisabled(busy, "资源更新"))
+            assertTrue(batchDisabled(busy, "资源导出"))
+            assertFalse(batchDisabled(busy, "资源导入"))
+            activate(busy, "资源更新")
             assertTrue(invokeMenu(busy, "取消"))
             assertEquals(0, counts.updates)
             assertEquals(1, counts.cancels)
@@ -151,8 +151,8 @@ class LibraryToolbarHostTest {
         }
         val ready = open(catalogs(2), refreshing = false, importing = false, counts = counts)
         try {
-            activate(ready, "更新")
-            activate(ready, "导出")
+            activate(ready, "资源更新")
+            activate(ready, "资源导出")
             assertEquals(1, counts.updates)
             assertEquals(1, counts.exports)
             assertEquals(0, counts.oneUpdates)
@@ -219,17 +219,17 @@ class LibraryToolbarHostTest {
                 }
             }
             layout(page, width, (640f * density).toInt())
-            val update = batch(page, "更新")
-            val imports = batch(page, "导入")
-            val export = batch(page, "导出")
+            val update = batch(page, "资源更新")
+            val imports = batch(page, "资源导入")
+            val export = batch(page, "资源导出")
             assertEquals(width(update), width(imports), 6f)
             assertEquals(width(imports), width(export), 6f)
             assertTrue(update.top < imports.top && imports.top < export.top)
-            assertTrue(texts(page).any { it == "更新" })
-            assertTrue(texts(page).any { it == "导入" })
-            assertTrue(texts(page).any { it == "导出" })
+            assertTrue(texts(page).any { it == "资源更新" })
+            assertTrue(texts(page).any { it == "资源导入" })
+            assertTrue(texts(page).any { it == "资源导出" })
             assertTrue(texts(page).any { it == "资源" })
-            activate(page, "更新")
+            activate(page, "资源更新")
             assertEquals(1, counts.updates)
             absent(page)
             release(page)
@@ -248,7 +248,7 @@ class LibraryToolbarHostTest {
             org.robolectric.shadows.ShadowChoreographer.setPaused(false)
             val before = draw(page)
             val settings = tabLabel(page, "设置")
-            assertFalse(texts(page).any { it == "导出" })
+            assertFalse(texts(page).any { it == "资源导出" })
             val scroll = hitOf(scrollNode(page))
             assertTrue(
                 "list viewport ${scroll.bottom} ends above the bar ${settings.top}",
@@ -262,7 +262,7 @@ class LibraryToolbarHostTest {
             val beside = cardBesideBar(mid, settings, page.resources.displayMetrics.density, light = true)
             assertTrue("a card is not visible beside the bar", beside)
             val plays = counts.plays
-            activate(page, "更新")
+            activate(page, "资源更新")
             assertEquals(1, counts.updates)
             assertEquals(plays, counts.plays)
             assertEquals(0, counts.imports)
@@ -311,10 +311,10 @@ class LibraryToolbarHostTest {
             assertTrue("copy ${note.top} mark ${mark.bottom}", note.top >= mark.top)
             assertTrue("copy was covered by the bar", settings.top - note.bottom > 8f)
             assertTrue(hitOf(scrollNode(empty)).bottom > settings.top - 8f)
-            assertTrue(batchDisabled(empty, "更新"))
-            assertTrue(batchDisabled(empty, "导出"))
-            activate(empty, "更新")
-            activate(empty, "导入")
+            assertTrue(batchDisabled(empty, "资源更新"))
+            assertTrue(batchDisabled(empty, "资源导出"))
+            activate(empty, "资源更新")
+            activate(empty, "资源导入")
             assertEquals(0, counts.updates)
             assertEquals(1, counts.imports)
         } finally {
@@ -336,9 +336,9 @@ class LibraryToolbarHostTest {
         try {
             val settings = tabLabel(system, "设置")
             assertTrue(hitOf(scrollNode(system)).bottom > settings.top - 8f)
-            val update = batch(system, "更新")
-            val imports = batch(system, "导入")
-            val export = batch(system, "导出")
+            val update = batch(system, "资源更新")
+            val imports = batch(system, "资源导入")
+            val export = batch(system, "资源导出")
             assertEquals(width(update), width(imports), 6f)
             assertEquals(width(imports), width(export), 6f)
         } finally {
@@ -357,7 +357,7 @@ class LibraryToolbarHostTest {
                 title.top >= 88f,
             )
             assertTrue(hitOf(scrollNode(inset)).bottom > settings.top - 8f)
-            activate(inset, "导入")
+            activate(inset, "资源导入")
             assertEquals(1, insetCounts.imports)
             assertEquals(0, insetCounts.plays)
         } finally {
@@ -382,13 +382,13 @@ class LibraryToolbarHostTest {
                 height = (700f * density).toInt(),
             )
             try {
-                val update = batch(page, "更新")
-                val imports = batch(page, "导入")
-                val export = batch(page, "导出")
+                val update = batch(page, "资源更新")
+                val imports = batch(page, "资源导入")
+                val export = batch(page, "资源导出")
                 assertTrue(update.top < imports.top && imports.top < export.top)
                 assertEquals(width(update), width(imports), 8f)
                 assertEquals(width(imports), width(export), 8f)
-                activate(page, "更新")
+                activate(page, "资源更新")
                 assertEquals(1, counts.updates)
                 assertEquals(0, counts.plays)
             } finally {
@@ -410,7 +410,7 @@ class LibraryToolbarHostTest {
             val mark = tagged(light, "empty-library-mark") ?: error("empty mark missing")
             tap(light, mark)
             assertEquals(before, counts.imports)
-            activate(light, "导入")
+            activate(light, "资源导入")
             assertEquals(before + 1, counts.imports)
             val lightBitmap = draw(light)
             write("rendered-preview-library-empty-light-not-a-phone.png", lightBitmap)
@@ -432,7 +432,7 @@ class LibraryToolbarHostTest {
             assertTrue(tagged(filled, "empty-library-mark") == null)
             assertFalse(texts(filled).any { it == "还没有目录" })
             assertTrue(described(filled, "目录操作") != null)
-            assertFalse(texts(filled).any { it == "导出" })
+            assertFalse(texts(filled).any { it == "资源导出" })
         } finally {
             release(filled)
         }
@@ -476,7 +476,7 @@ class LibraryToolbarHostTest {
         try {
             assertTrue(texts(page).any { it == "资源" })
             assertTrue(described(page, "目录操作") != null)
-            assertFalse(texts(page).any { it == "导出" })
+            assertFalse(texts(page).any { it == "资源导出" })
             write(name, draw(page))
         } finally {
             release(page)
@@ -1054,7 +1054,7 @@ class LibraryToolbarHostTest {
     }
 
     private fun openCatalogMenu(host: View) {
-        if (texts(host).any { it == "导出" }) return
+        if (texts(host).any { it == "资源导出" }) return
         val opened = invokeDescribed(host, "目录操作")
         check(opened) { "missing catalog menu\n${dumpNodes(host)}" }
         layoutNow(host)
@@ -1142,7 +1142,7 @@ class LibraryToolbarHostTest {
         openCatalogMenu(host)
         val hits = nodes(host).filter { textOf(it) == label }.map { clickableAround(it) }.distinct()
         check(hits.isNotEmpty()) { "missing $label in the catalog menu\n${dumpNodes(host)}" }
-        val export = nodes(host).filter { textOf(it) == "导出" }.map { clickableAround(it) }.maxByOrNull { width(it) }
+        val export = nodes(host).filter { textOf(it) == "资源导出" }.map { clickableAround(it) }.maxByOrNull { width(it) }
         return if (export == null) {
             hits.maxBy { width(it) }
         } else {

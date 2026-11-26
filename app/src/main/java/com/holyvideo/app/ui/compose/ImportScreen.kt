@@ -272,7 +272,7 @@ internal fun FileImportForm(
     }
     Column(Modifier.fillMaxWidth().padding(top = 12.dp).animateContentSize(tween(motion))) {
         Text(
-            "Markdown、CSV、JSON。点按钮才打开文件选择。",
+            "支持 Markdown、CSV、JSON。点按钮才打开文件选择。",
             color = colors.onSurfaceVariantSummary,
             style = styles.footnote1,
         )

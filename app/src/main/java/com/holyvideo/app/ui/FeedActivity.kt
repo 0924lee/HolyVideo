@@ -1106,7 +1106,7 @@ class FeedActivity : AppCompatActivity() {
         if (!redraw) return
         binding.playBar.invalidate()
         val appearance = appearanceState.value
-        if (appearance.blur || appearance.liquidGlass) shell.invalidate()
+        if (appearance.blur || appearance.liquidGlass || !appearance.floatingBar) shell.invalidate()
     }
 
     private fun syncShellVisibility(slideOverlay: Boolean = false) {

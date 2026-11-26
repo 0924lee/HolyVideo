@@ -79,7 +79,6 @@ fun SettingsScreen(
         extraBottom = extraBottom,
         pageGlass = true,
         glassHeader = true,
-        glassHeaderInsets = onClose == null,
         headerActions = {
             if (onClose != null) {
                 Text(

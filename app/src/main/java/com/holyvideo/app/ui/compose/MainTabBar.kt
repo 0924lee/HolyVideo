@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.captionBar
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
@@ -30,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
@@ -127,7 +129,7 @@ fun MainTabBar(
             OfficialTabs(
                 selected = selected,
                 backdrop = backdrop?.takeIf { Build.VERSION.SDK_INT >= Appearance.GLASS_SDK },
-                dark = paint?.dark == true,
+                dark = MiuixTheme.colorScheme.background.luminance() < 0.5f,
                 onSelect = onSelect,
                 onHeight = onHeight,
                 modifier = modifier,
@@ -154,6 +156,18 @@ private fun OfficialTabs(
     val scheme = MiuixTheme.colorScheme
     val selectedColor = scheme.onSurface
     val unselectedColor = selectedColor.copy(alpha = 0.62f)
+    val density = LocalDensity.current
+    val bottom = with(density) {
+        val systemBottom = maxOf(
+            WindowInsets.navigationBars.getBottom(this),
+            WindowInsets.captionBar.getBottom(this),
+        ).toDp()
+        when {
+            systemBottom <= 16.dp -> 20.dp
+            systemBottom >= 28.dp -> systemBottom
+            else -> 12.dp + systemBottom
+        }
+    }
     GlassNavigationBar(
         items = tabs.map { tab ->
             GlassNavigationItem(
@@ -165,9 +179,10 @@ private fun OfficialTabs(
         selectedIndex = index,
         onSelect = { onSelect(tabs[it]) },
         backdrop = backdrop,
+        defaultWindowInsetsPadding = false,
         modifier = modifier
-            .padding(horizontal = 12.dp)
-            .onSizeChanged { onHeight(it.height) },
+            .onSizeChanged { onHeight(it.height) }
+            .padding(start = 12.dp, end = 12.dp, bottom = bottom),
         style = GlassDefaults.style(dark),
         selectedColor = selectedColor,
         unselectedColor = unselectedColor,

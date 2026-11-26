@@ -7,7 +7,13 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -24,6 +30,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -31,6 +41,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.holyvideo.app.telegram.TelegramAuthGuide
+import com.holyvideo.app.telegram.TelegramChatChoice
 import com.holyvideo.app.telegram.TelegramInput
 import com.holyvideo.app.telegram.TelegramLoginGuide
 import com.holyvideo.app.telegram.TelegramPhase
@@ -38,15 +49,30 @@ import com.holyvideo.app.ui.TelegramCollectUi
 import com.holyvideo.app.ui.TelegramCollectViewModel
 import com.holyvideo.app.ui.animatorDurationScale
 import kotlinx.coroutines.delay
+import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-private const val HELP =
-    "分三步：先保存 my.telegram.org 的应用密钥，再登录你的 Telegram 账号，最后选择频道生成目录。\n\n" +
-        "应用密钥不是验证码、密码或机器人 token。已保存的密钥和已登录的会话会跳过对应的一步。\n\n" +
-        "验证码按 Telegram 的返回说明渠道。这里不猜测，也不编造倒计时。\n\n" +
-        "退出登录只删除这台手机上的会话。清除密钥会连 api_id 和 api_hash 一起删除。目录里的频道编号不受影响。"
+private val HELP_NOTES = listOf(
+    "三步" to listOf(
+        "先保存 my.telegram.org 的应用密钥。",
+        "再登录你的 Telegram 账号。",
+        "最后选择频道，生成目录。",
+    ),
+    "密钥" to listOf(
+        "不是验证码、密码或机器人 token。",
+        "已保存的密钥和已登录的会话会跳过对应的一步。",
+    ),
+    "验证码" to listOf(
+        "渠道以 Telegram 的返回为准。这里不猜测，也不编造倒计时。",
+    ),
+    "退出" to listOf(
+        "退出登录只删除这台手机上的会话。",
+        "清除密钥会连 api_id 和 api_hash 一起删除。目录里的频道编号不受影响。",
+    ),
+)
 
 private enum class TelegramConfirm {
     Logout,
@@ -417,7 +443,7 @@ internal fun TelegramCollectForm(
             }
             if (state.hasApi || guide.step > 1) {
                 Text(
-                    "退出登录只删除这台手机上的 Telegram 会话，应用密钥还在。清除密钥会连 api_id 和 api_hash 一起删除。目录里的频道编号都不受影响。",
+                    "退出登录只删这台手机上的会话，密钥还在。清除密钥会连 api_id 和 api_hash 一起删。目录里的频道编号不改。",
                     modifier = Modifier.padding(top = 8.dp),
                     color = colors.onSurfaceVariantSummary,
                     style = styles.footnote1,
@@ -441,7 +467,8 @@ internal fun TelegramCollectForm(
     if (help) {
         PromptDialog(
             title = "Telegram",
-            message = HELP,
+            message = "",
+            notes = HELP_NOTES,
             confirm = "知道了",
             dismiss = null,
             onConfirm = { help = false },
@@ -501,24 +528,73 @@ internal fun TelegramCollectForm(
         )
     }
     state.channels?.let { choices ->
-        PromptDialog(
-            title = "已加入的频道",
-            message = "",
-            confirm = "关闭",
-            dismiss = null,
-            onConfirm = onDismissChannels,
+        JoinedChannelDialog(
+            choices = choices,
+            onPick = { choice ->
+                val shown = if (choice.username.isNotBlank()) "@${choice.username}" else choice.chatId.toString()
+                channel = shown
+                ScreenLog.action("telegram-collect", "start-read")
+                onRead(shown)
+                onDismissChannels()
+            },
             onDismiss = onDismissChannels,
-        ) {
-            Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                choices.forEach { choice ->
-                    val label = choice.title.ifBlank { choice.username }.ifBlank { choice.chatId.toString() }
-                    ActionRow(label, onClick = {
-                        val shown = if (choice.username.isNotBlank()) "@${choice.username}" else choice.chatId.toString()
-                        channel = shown
-                        ScreenLog.action("telegram-collect", "start-read")
-                        onRead(shown)
-                        onDismissChannels()
-                    })
+        )
+    }
+}
+
+@Composable
+private fun JoinedChannelDialog(
+    choices: List<TelegramChatChoice>,
+    onPick: (TelegramChatChoice) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val styles = MiuixTheme.textStyles
+    val scroll = rememberScrollState()
+    Dialog(onDismissRequest = onDismiss) {
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+            val listMax = if (maxHeight == Dp.Infinity) {
+                360.dp
+            } else {
+                (maxHeight * 0.55f).coerceIn(160.dp, 420.dp)
+            }
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
+                    Text("已加入的频道", color = colors.onSurface, style = styles.title4)
+                    Column(
+                        Modifier
+                            .padding(top = 12.dp)
+                            .heightIn(max = listMax)
+                            .verticalScroll(scroll),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        choices.forEach { choice ->
+                            val label = choice.title.ifBlank { choice.username }.ifBlank { choice.chatId.toString() }
+                            GlassCard(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onPick(choice) },
+                            ) {
+                                Text(
+                                    label,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 12.dp),
+                                    color = colors.onSurface,
+                                    style = styles.body1,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 12.dp),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextAction("关闭", onClick = onDismiss)
+                    }
                 }
             }
         }

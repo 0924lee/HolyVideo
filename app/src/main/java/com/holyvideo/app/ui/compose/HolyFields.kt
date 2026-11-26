@@ -123,7 +123,7 @@ internal fun HolyTextField(
                     .fillMaxWidth()
                     .fieldGlow(border)
                     .squircleBorder(
-                        width = if (border != null) 2.dp else 0.dp,
+                        width = if (border != null) 0.8.dp else 0.dp,
                         color = border ?: colors.primary,
                         cornerRadius = TextFieldDefaults.CornerRadius,
                     ),
@@ -172,7 +172,7 @@ private fun Modifier.fieldGlow(border: Color?): Modifier {
     if (border == null) return this
     val glow = border
     return drawBehind {
-        val spread = 5.dp.toPx()
+        val spread = 2.dp.toPx()
         drawRoundRect(
             color = glow.copy(alpha = 0.28f),
             topLeft = Offset(-spread, -spread),

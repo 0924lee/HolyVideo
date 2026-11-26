@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
@@ -50,6 +51,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -73,8 +77,9 @@ import java.time.Instant
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.glass.GlassIconButton
-import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.GlassPopupSizing
 import top.yukonga.miuix.kmp.glass.GlassTransformPopup
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
@@ -219,6 +224,7 @@ internal fun LibraryBody(
         title = title,
         extraBottom = extraBottom,
         canvas = if (catalogPageSamplesGlass()) Color.Transparent else null,
+        pageGlass = true,
         glassHeader = true,
         navigationIcon = null,
         headerActions = {
@@ -239,39 +245,42 @@ internal fun LibraryBody(
                 show = menu,
                 onDismissRequest = { menu = false },
                 anchor = menuAnchor,
-                backdrop = LocalCatalogPageBackdrop.current,
+                backdrop = LocalCatalogContentBackdrop.current ?: LocalCatalogPageBackdrop.current,
+                sizing = GlassPopupSizing(minWidth = 156.dp, maxWidth = 188.dp),
                 anchorContent = {
                     Icon(HolyIcons.Menu, contentDescription = null, modifier = Modifier.size(22.dp), tint = colors.onSurface)
                 },
             ) {
-                GlassPopupItem(
-                    text = "更新",
-                    enabled = canUpdate,
-                    onClick = {
-                        menu = false
-                        onUpdateAll()
-                    },
-                )
-                GlassPopupItem(
-                    text = "导入",
-                    enabled = catalogBatchEnabled(locked, busy, catalogs.isNotEmpty(), "导入"),
-                    onClick = {
-                        menu = false
-                        onImport()
-                    },
-                )
-                GlassPopupItem(
-                    text = "导出",
-                    enabled = canExport,
-                    onClick = {
-                        menu = false
-                        if (catalogs.isEmpty()) {
-                            Toast.makeText(context, "还没有可导出的目录", Toast.LENGTH_SHORT).show()
-                        } else {
-                            onExportAll()
-                        }
-                    },
-                )
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    CatalogMenuRow(
+                        text = "资源更新",
+                        enabled = canUpdate,
+                        onClick = {
+                            menu = false
+                            onUpdateAll()
+                        },
+                    )
+                    CatalogMenuRow(
+                        text = "资源导入",
+                        enabled = catalogBatchEnabled(locked, busy, catalogs.isNotEmpty(), "导入"),
+                        onClick = {
+                            menu = false
+                            onImport()
+                        },
+                    )
+                    CatalogMenuRow(
+                        text = "资源导出",
+                        enabled = canExport,
+                        onClick = {
+                            menu = false
+                            if (catalogs.isEmpty()) {
+                                Toast.makeText(context, "还没有可导出的目录", Toast.LENGTH_SHORT).show()
+                            } else {
+                                onExportAll()
+                            }
+                        },
+                    )
+                }
             }
         },
     ) {
@@ -341,6 +350,32 @@ internal fun catalogCoverSide(cardWidth: Dp): Dp {
 }
 
 internal fun sourceMarkSize(cardWidth: Dp): Dp = catalogCoverSide(cardWidth) * SourceMarkScale
+
+@Composable
+private fun CatalogMenuRow(
+    text: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Text(
+        text,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .then(
+                if (enabled) {
+                    Modifier.clickable(onClick = onClick)
+                } else {
+                    Modifier.semantics { disabled() }
+                },
+            )
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        color = MiuixTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.4f),
+        textAlign = TextAlign.Center,
+        style = MiuixTheme.textStyles.body1,
+        maxLines = 1,
+    )
+}
 
 internal fun catalogBatchEnabled(
     importing: Boolean,
@@ -755,7 +790,8 @@ private fun LoginDialog(message: String, onDismiss: () -> Unit, onContinue: (Str
     if (help) {
         PromptDialog(
             title = XCollectCopy.helpTitle,
-            message = XCollectCopy.help,
+            message = "",
+            notes = XCollectCopy.helpSections,
             confirm = "知道了",
             dismiss = null,
             onConfirm = { help = false },

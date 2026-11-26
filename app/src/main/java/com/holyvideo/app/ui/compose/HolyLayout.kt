@@ -48,6 +48,10 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.os.Build
+import com.holyvideo.app.shell.Appearance
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
@@ -781,7 +785,6 @@ internal fun HolyPage(
     navigationIcon: (@Composable () -> Unit)? = null,
     headerActions: @Composable RowScope.() -> Unit = {},
     pageOverlay: @Composable BoxScope.() -> Unit = {},
-    glassHeaderInsets: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (footer != null && overlayFooter) {
@@ -806,20 +809,32 @@ internal fun HolyPage(
     val scroll = rememberScrollState()
     var barHeight by remember { mutableStateOf(0.dp) }
     var viewport by remember { mutableStateOf(0.dp) }
+    val contentBackdrop = if (glassHeader && Build.VERSION.SDK_INT >= Appearance.BLUR_SDK) {
+        rememberLayerBackdrop()
+    } else {
+        null
+    }
+    // Horizontal safe-drawing stays off. ColorOS reports a right cutout or
+    // navigation inset, and applying it left a full-height wash strip beside
+    // the pages and the docked bar. The top inset belongs to the glass bar.
     val inset = when {
         !reserveInsets -> Modifier.imePadding()
         glassHeader -> Modifier
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
             .imePadding()
         else -> Modifier.windowInsetsPadding(WindowInsets.safeDrawing).imePadding()
     }
     Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(if (contentBackdrop != null) Modifier.layerBackdrop(contentBackdrop) else Modifier),
+        ) {
         Box(Modifier.fillMaxSize().pagePlate(pageGlass, canvas))
         Column(
             Modifier
                 .fillMaxSize()
-                .then(inset)
-                .padding(top = if (glassHeader) barHeight else 0.dp),
+                .then(inset),
         ) {
         if (!glassHeader) {
             Row(
@@ -848,11 +863,13 @@ internal fun HolyPage(
             Modifier
                 .weight(1f)
                 .onSizeChanged { size ->
-                    if (viewport == 0.dp && size.height > 0) {
-                        viewport = with(density) { size.height.toDp() }
-                    }
+                    if (size.height <= 0) return@onSizeChanged
+                    val raw = with(density) { size.height.toDp() }
+                    val body = (raw - if (glassHeader) barHeight else 0.dp).coerceAtLeast(1.dp)
+                    if (body != viewport) viewport = body
                 }
                 .verticalScroll(scroll)
+                .padding(top = if (glassHeader) barHeight else 0.dp)
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 20.dp + if (footer == null) extraBottom else 0.dp),
         ) {
@@ -884,23 +901,26 @@ internal fun HolyPage(
                 decoration()
             }
         }
-        if (glassHeader) {
-            CatalogGlassHeader(
-                title = title,
-                scrolled = scroll.canScrollBackward,
-                insets = glassHeaderInsets,
-                navigationIcon = navigationIcon,
-                actions = headerActions,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .onSizeChanged { size ->
-                        if (barHeight == 0.dp && size.height > 0) {
-                            barHeight = with(density) { size.height.toDp() }
-                        }
-                    },
-            )
         }
-        pageOverlay()
+        CompositionLocalProvider(LocalCatalogContentBackdrop provides contentBackdrop) {
+            if (glassHeader) {
+                CatalogGlassHeader(
+                    title = title,
+                    scrolled = scroll.canScrollBackward,
+                    backdrop = contentBackdrop,
+                    navigationIcon = navigationIcon,
+                    actions = headerActions,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .onSizeChanged { size ->
+                            if (barHeight == 0.dp && size.height > 0) {
+                                barHeight = with(density) { size.height.toDp() }
+                            }
+                        },
+                )
+            }
+            pageOverlay()
+        }
     }
 }
 

@@ -8,11 +8,9 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -21,7 +19,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassCard
-import top.yukonga.miuix.kmp.glass.GlassCardDefaults
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.glass.glassPress
@@ -32,9 +29,15 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * Backdrop recorded from the fixed catalog wash only.
- * Official glass reads this. The self-built bar reads the shell layer instead.
+ * Page glass and cards read this. The self-built bar reads the shell layer instead.
  */
 internal val LocalCatalogPageBackdrop = staticCompositionLocalOf<Backdrop?> { null }
+
+/**
+ * Backdrop recorded from one page's scrolling content, including the page plate.
+ * [GlassTopAppBar] samples this. It is not the shell layer the bar samples.
+ */
+internal val LocalCatalogContentBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 
 @Composable
 internal fun catalogPageSamplesGlass(): Boolean {
@@ -110,84 +113,53 @@ internal fun CatalogGlassCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 /**
- * Resource card body. Samples the page wash.
- * [press] drives the official glass press on the play targets only.
- *
- * The glass is drawn a little larger than the card and clipped to one rounded
- * rectangle. On 1.7.74 the effect sat inside the layout, so the start corner
- * stayed empty and jagged and the end edge showed a vertical band.
+ * Resource card body. Same translucent [GlassCard] as the settings groups.
+ * It does not sample its own backdrop, so the shader fringe on the start
+ * corner is not drawn. [press] drives the official glass press on the play targets.
  */
 @Composable
 internal fun CatalogGlassPanel(
     press: InteractionSource?,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val backdrop = LocalCatalogPageBackdrop.current
-    if (backdrop == null || !isRuntimeShaderSupported()) {
+    if (!catalogPageSamplesGlass()) {
         GroupCard(content)
         return
     }
-    val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
-    val corner = GlassCardDefaults.CornerRadius
-    Box(
-        Modifier
+    GlassCard(
+        modifier = Modifier
             .fillMaxWidth()
-            .then(if (press != null) Modifier.glassPress(press) else Modifier)
-            .clip(RoundedCornerShape(corner)),
-    ) {
-        Box(
-            Modifier
-                .matchParentSize()
-                .coverCardEdge()
-                .glassPanel(
-                    backdrop = backdrop,
-                    shape = GlassShape(0.dp),
-                    style = GlassDefaults.style(dark),
-                    shadow = null,
-                    shading = true,
-                ),
-        )
-        Column(Modifier.fillMaxWidth(), content = content)
-    }
-}
-
-/** Pulls the card glass past the clipped edge so the shader margin is not visible. */
-private fun Modifier.coverCardEdge(): Modifier = layout { measurable, constraints ->
-    val extra = 16.dp.roundToPx()
-    val width = constraints.maxWidth
-    val height = constraints.maxHeight
-    if (width == Constraints.Infinity || height == Constraints.Infinity) {
-        val placeable = measurable.measure(constraints)
-        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
-    } else {
-        val placeable = measurable.measure(
-            Constraints.fixed(width + extra * 2, height + extra * 2),
-        )
-        layout(width, height) { placeable.place(-extra, -extra) }
-    }
+            .then(if (press != null) Modifier.glassPress(press) else Modifier),
+        content = content,
+    )
 }
 
 /**
  * Official glass header for the resource, settings, and import pages.
- * It samples the wash backdrop, not the bar's layer.
+ * Compact title. Horizontal cutout and navigation insets stay off: ColorOS
+ * reports a right inset that left a full-height wash strip. The top system
+ * inset is still applied by the bar. [backdrop] is the scrolling page, so
+ * content can show through the progressive blur. It is not the bar's layer.
  */
 @Composable
 internal fun CatalogGlassHeader(
     title: String,
     scrolled: Boolean,
-    insets: Boolean,
+    backdrop: Backdrop?,
     navigationIcon: (@Composable () -> Unit)?,
     actions: @Composable RowScope.() -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
+    val sample = backdrop ?: LocalCatalogPageBackdrop.current
     GlassTopAppBar(
         title = title,
         isContentScrolled = scrolled,
         expandable = false,
-        backdrop = LocalCatalogPageBackdrop.current,
+        progressiveBlur = sample != null && isRuntimeShaderSupported(),
+        backdrop = sample,
         style = GlassDefaults.style(dark),
-        defaultWindowInsetsPadding = insets,
+        defaultWindowInsetsPadding = false,
         modifier = modifier,
         navigationIcon = { navigationIcon?.invoke() },
         actions = actions,
