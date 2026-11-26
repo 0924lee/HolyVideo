@@ -1,5 +1,6 @@
 package com.holyvideo.app.ui.compose
 
+import android.graphics.Bitmap
 import android.os.Build
 import android.view.TextureView
 import android.view.View
@@ -20,6 +21,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import com.holyvideo.app.R
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -46,13 +48,16 @@ internal fun PlayBarVideoPlate() {
     val view = LocalView.current
     var frame by remember { mutableStateOf<PlayBarFrame?>(null) }
     LaunchedEffect(view) {
+        frame = null
         if (Build.FINGERPRINT.contains("robolectric", ignoreCase = true)) {
-            frame = capturePlayBarFrame(view)
+            frame = keptBarFrame(video = true, previous = null, captured = capturePlayBarFrame(view))
             return@LaunchedEffect
         }
+        var held: PlayBarFrame? = null
         while (isActive) {
             val shot = capturePlayBarFrame(view)
-            if (shot != null) frame = shot
+            held = keptBarFrame(video = true, previous = held, captured = shot)
+            frame = held
             delay(120)
         }
     }
@@ -61,6 +66,47 @@ internal fun PlayBarVideoPlate() {
         drawRect(Color(0xFF121212))
         if (shot != null) drawPlayBarFrame(shot)
     }
+}
+
+/**
+ * Draws the page that is actually under the official bar into the bar's own
+ * layer. The catalog shell's backdrop is not the sample: that layer moves
+ * with [android.view.View.setTranslationX]. A shell that has slid off the bar
+ * does not overlap it, so it is not drawn. Leaving play composes this plate
+ * instead of [PlayBarVideoPlate], and a page copy never keeps the previous
+ * video frame.
+ */
+@Composable
+internal fun PageBarPlate() {
+    val view = LocalView.current
+    var frame by remember { mutableStateOf<PlayBarFrame?>(null) }
+    LaunchedEffect(view) {
+        frame = null
+        if (Build.FINGERPRINT.contains("robolectric", ignoreCase = true)) {
+            frame = keptBarFrame(video = false, previous = null, captured = capturePageBand(view))
+            return@LaunchedEffect
+        }
+        var held: PlayBarFrame? = null
+        while (isActive) {
+            val shot = capturePageBand(view)
+            held = keptBarFrame(video = false, previous = held, captured = shot)
+            frame = held
+            delay(120)
+        }
+    }
+    val shot = frame ?: return
+    Canvas(Modifier.fillMaxSize()) {
+        drawPlayBarFrame(shot)
+    }
+}
+
+/**
+ * Play keeps the last video frame when a copy misses. Every other page takes
+ * only the copy just made, so a video frame cannot ride along after play.
+ */
+internal fun keptBarFrame(video: Boolean, previous: PlayBarFrame?, captured: PlayBarFrame?): PlayBarFrame? {
+    if (!video) return captured
+    return captured ?: previous
 }
 
 internal fun capturePlayBarFrame(bar: View): PlayBarFrame? {
@@ -111,6 +157,71 @@ internal fun textureBehind(bar: View): TextureView? {
     }
     walk(root)
     return best
+}
+
+private var drawingPage = false
+
+/**
+ * The catalog shell when its window rect overlaps the bar. Official glass
+ * never receives this view. The copy is drawn into the bar's own layer.
+ * A shell parked off screen does not overlap, so it is not the sample.
+ */
+internal fun pageUnderBar(bar: View): View? {
+    val root = bar.rootView ?: return null
+    val shell = root.findViewById<View>(R.id.pageShell) ?: return null
+    if (shell === bar || !shell.isShown || shell.width < 2 || shell.height < 2) return null
+    if (bar.isDescendantOf(shell)) return null
+    if (windowOverlap(shell, bar) <= 0) return null
+    return shell
+}
+
+internal fun capturePageBand(bar: View): PlayBarFrame? {
+    if (drawingPage || bar.width < 2 || bar.height < 2) return null
+    val shell = pageUnderBar(bar) ?: return null
+    drawingPage = true
+    return try {
+        val outW = 240
+        val outH = (outW.toFloat() * bar.height / bar.width).toInt().coerceIn(2, 180)
+        val bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        val barLoc = IntArray(2)
+        val shellLoc = IntArray(2)
+        bar.getLocationInWindow(barLoc)
+        shell.getLocationInWindow(shellLoc)
+        canvas.scale(outW.toFloat() / bar.width, outH.toFloat() / bar.height)
+        canvas.clipRect(0f, 0f, bar.width.toFloat(), bar.height.toFloat())
+        canvas.translate(
+            (shellLoc[0] - barLoc[0]).toFloat(),
+            (shellLoc[1] - barLoc[1]).toFloat(),
+        )
+        shell.draw(canvas)
+        PlayBarFrame(bitmap.asImageBitmap(), 0f, 1f)
+    } catch (_: RuntimeException) {
+        null
+    } finally {
+        drawingPage = false
+    }
+}
+
+private fun View.isDescendantOf(ancestor: View): Boolean {
+    var current: View? = this
+    while (current != null) {
+        if (current === ancestor) return true
+        current = current.parent as? View
+    }
+    return false
+}
+
+private fun windowOverlap(content: View, bar: View): Int {
+    val contentLoc = IntArray(2)
+    val barLoc = IntArray(2)
+    content.getLocationInWindow(contentLoc)
+    bar.getLocationInWindow(barLoc)
+    val left = maxOf(contentLoc[0], barLoc[0])
+    val right = minOf(contentLoc[0] + content.width, barLoc[0] + bar.width)
+    val top = maxOf(contentLoc[1], barLoc[1])
+    val bottom = minOf(contentLoc[1] + content.height, barLoc[1] + bar.height)
+    return (right - left).coerceAtLeast(0) * (bottom - top).coerceAtLeast(0)
 }
 
 internal fun bandFractions(texture: TextureView, bar: View): Pair<Float, Float> {

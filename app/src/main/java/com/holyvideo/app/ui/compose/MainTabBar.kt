@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -174,10 +175,12 @@ private fun OfficialTabs(
     }
     // The catalog shell slides with setTranslationX. Sampling that layer leaves
     // the capsule's two sides on different pixels after the shell settles.
-    // Catalog pages record the stationary wash in this view. The play page
-    // records a TextureView copy in the same view. Neither samples the shell.
+    // Official glass samples this view's own layer. Play draws a TextureView
+    // copy into it. Other pages draw the pixels currently under the bar, from
+    // the shell's window position, into the same layer. The shell backdrop is
+    // not passed in. key() drops the previous recording when play is left.
     // The recorded layer is clipped to the capsule so it does not cover the page.
-    val local = rememberLayerBackdrop()
+    val local = key(videoSample) { rememberLayerBackdrop() }
     val record = videoSample || backdrop != null
     Box(modifier.onSizeChanged { onHeight(it.height) }) {
         if (record) {
@@ -191,13 +194,16 @@ private fun OfficialTabs(
                 if (videoSample) {
                     PlayBarVideoPlate()
                 } else {
-                    Box(
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(900.dp),
-                    ) {
-                        CatalogWash()
+                    Box(Modifier.fillMaxSize()) {
+                        Box(
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(900.dp),
+                        ) {
+                            CatalogWash()
+                        }
+                        PageBarPlate()
                     }
                 }
             }

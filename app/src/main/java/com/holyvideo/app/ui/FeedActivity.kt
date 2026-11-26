@@ -1087,15 +1087,12 @@ class FeedActivity : AppCompatActivity() {
     }
 
     /**
-     * The shell moves by [android.view.View.setTranslationX]. Compose caches the
-     * root's window position in layout, and miuix samples with that position.
-     * Invalidating the shell redraws the same layer where it was last laid out,
-     * which is the off-screen park, so the official bar keeps a shifted sample:
-     * one side of the capsule reads a different part of the page than the other.
-     * [android.view.View.requestLayout] runs before the next draw and refreshes
-     * the window position. The play page does not sample this shell. It copies
-     * the TextureView under the bar into the bar's own layer.
-     * A resting frame does neither.
+     * The shell moves by [android.view.View.setTranslationX]. Official glass
+     * does not sample this shell. Play copies the TextureView under the bar
+     * into the bar's own layer. Catalog and settings copy the pixels that
+     * currently sit under the bar, using the shell's window position, so a
+     * page that has slid aside is not that copy. The floating bar still
+     * advances its sample while the shell is moving. A resting frame does neither.
      */
     private fun onShellFrame() {
         val shell = binding.pageShell
