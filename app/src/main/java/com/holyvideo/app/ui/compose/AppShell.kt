@@ -78,8 +78,7 @@ fun AppShell(
         val showBar = ShellNavigation.showBar(place, landscape, chromeVisible, ime > 0)
         val sdk = android.os.Build.VERSION.SDK_INT
         val surface = AppearancePolicy.barSurface(place, appearance, sdk)
-        val colorsForBar = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
-        val catalogBackdrop = rememberCatalogBackdrop(GroupedSurface.page(colorsForBar))
+        val catalogBackdrop = rememberCatalogBackdrop()
         val layer = catalogBackdrop?.takeIf { AppearancePolicy.recordsBackdrop(surface) }
         SideEffect { slot.backdrop = layer }
         DisposableEffect(catalogBackdrop) {
@@ -90,16 +89,17 @@ fun AppShell(
         val extraBottom = with(density) { extraBottomPx.toDp() }
         val pageBackdrop = rememberCatalogPageBackdrop()
         CompositionLocalProvider(LocalCatalogPageBackdrop provides pageBackdrop) {
-            Box(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .then(if (layer != null) Modifier.layerBackdrop(layer) else Modifier),
+            ) {
                 Box(
                     Modifier
                         .fillMaxSize()
                         .then(if (pageBackdrop != null) Modifier.layerBackdrop(pageBackdrop) else Modifier),
                 ) {
                     CatalogWash()
-                }
-                if (layer != null) {
-                    Box(Modifier.fillMaxSize().layerBackdrop(layer))
                 }
                 CatalogPager(
                     place = place,

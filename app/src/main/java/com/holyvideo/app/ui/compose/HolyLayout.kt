@@ -778,12 +778,13 @@ internal fun HolyPage(
     } else {
         Modifier
     }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .pagePlate(pageGlass, canvas)
-            .then(inset),
-    ) {
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().pagePlate(pageGlass, canvas))
+        Column(
+            Modifier
+                .fillMaxSize()
+                .then(inset),
+        ) {
         Row(
             Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -823,6 +824,7 @@ internal fun HolyPage(
                 content = footer,
             )
         }
+        }
     }
 }
 
@@ -858,12 +860,13 @@ private fun OverlayHolyPage(
     }
     val clearance = with(density) { overlayPx.toDp() }
     val header = with(density) { headerPx.toDp() }
-    Box(
-        Modifier
-            .fillMaxSize()
-            .pagePlate(pageGlass, canvas)
-            .then(inset),
-    ) {
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().pagePlate(pageGlass, canvas))
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(inset),
+        ) {
         Column(Modifier.fillMaxSize()) {
             Row(
                 Modifier
@@ -923,6 +926,7 @@ private fun OverlayHolyPage(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             content = footer,
         )
+        }
     }
 }
 

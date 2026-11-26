@@ -449,7 +449,6 @@ internal fun CatalogCard(
                 CatalogCoverPane(
                     modifier = Modifier.requiredSize(side).clipToBounds().then(playTarget()),
                     platform = item.sourcePlatform,
-                    surface = GroupedSurface.card(colors),
                     showPhoto = showPhoto,
                     photo = when {
                         !showPhoto -> null
@@ -486,19 +485,19 @@ internal fun CatalogCard(
 @Composable
 private fun CatalogCoverPane(
     platform: String,
-    surface: Color,
     showPhoto: Boolean,
     photo: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier.background(surface)) {
+    Box(modifier) {
         if (showPhoto && photo != null) {
             Box(Modifier.fillMaxSize()) { photo() }
+            val blend = GroupedSurface.card(MiuixTheme.colorScheme)
             Box(
                 Modifier
                     .fillMaxHeight()
                     .fillMaxWidth(0.28f)
-                    .background(Brush.horizontalGradient(listOf(surface, Color.Transparent))),
+                    .background(Brush.horizontalGradient(listOf(blend, Color.Transparent))),
             )
         } else {
             BoxWithConstraints(Modifier.fillMaxSize()) {

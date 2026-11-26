@@ -10,22 +10,26 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.glass.GlassCardDefaults
 import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.glass.glassPress
+import top.yukonga.miuix.kmp.material.GlassDefaults
 import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * Backdrop recorded from the fixed catalog wash only.
- * Official glass reads this. The self-built bar never does.
+ * Official glass reads this. The self-built bar reads the shell layer instead.
  */
 internal val LocalCatalogPageBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 
@@ -37,25 +41,56 @@ internal fun catalogPageSamplesGlass(): Boolean {
 /**
  * Built-in light and dark wash. It is not a wallpaper, and it is not tied to
  * the bar's Monet, blur, floating, or liquid-glass switches.
+ * Top and bottom match, so a missed edge is not a different colour from the
+ * other side. The middle stop is what the glass refracts.
  */
 @Composable
 internal fun CatalogWash() {
     val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
     val colors = if (dark) {
-        listOf(Color(0xFF1B2838), Color(0xFF12141C), Color(0xFF2C2230))
+        listOf(Color(0xFF152033), Color(0xFF2A2438), Color(0xFF152033))
     } else {
-        listOf(Color(0xFFE4F0FA), Color(0xFFF6F3EE), Color(0xFFD5E4F4))
+        listOf(Color(0xFFC5D9EE), Color(0xFFF7F4EE), Color(0xFFC5D9EE))
     }
-    Box(Modifier.fillMaxSize().background(Brush.linearGradient(colors)))
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(colors)))
 }
 
-/** Full-page glass over the wash. No shadow: the page is not a floating card. */
-internal fun Modifier.catalogPageGlass(backdrop: Backdrop): Modifier = glassPanel(
-    backdrop = backdrop,
-    shape = GlassShape(0.dp),
-    shadow = null,
-    shading = true,
-)
+/**
+ * The page glass on 1.7.73 left a raw wash strip along the top and the start
+ * edge, about 16dp on a 1440-wide screen. Draw the effect past that edge so
+ * the strip falls outside the page.
+ */
+private fun Modifier.coverPageEdge(): Modifier = layout { measurable, constraints ->
+    val extra = 24.dp.roundToPx()
+    val width = constraints.maxWidth
+    val height = constraints.maxHeight
+    if (width == Constraints.Infinity || height == Constraints.Infinity) {
+        val placeable = measurable.measure(constraints)
+        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    } else {
+        val placeable = measurable.measure(
+            Constraints.fixed(width + extra * 2, height + extra * 2),
+        )
+        layout(width, height) { placeable.place(-extra, -extra) }
+    }
+}
+
+/**
+ * Full-page glass over the wash. No shadow: the page is not a floating card.
+ * [GlassDefaults.style] follows the theme. The default style is the light one,
+ * which turned a dark page into a pale blue panel.
+ */
+@Composable
+internal fun Modifier.catalogPageGlass(backdrop: Backdrop): Modifier {
+    val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
+    return this.coverPageEdge().glassPanel(
+        backdrop = backdrop,
+        shape = GlassShape(0.dp),
+        style = GlassDefaults.style(dark),
+        shadow = null,
+        shading = true,
+    )
+}
 
 /**
  * Translucent group used on the glass pages. No whole-card click and no sink:
@@ -72,8 +107,10 @@ internal fun CatalogGlassCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 /**
- * Resource card body. Samples the page wash, not the bar's placeholder.
+ * Resource card body. Samples the page wash.
  * [press] drives the official glass press on the play targets only.
+ * Children are clipped to the same shape so a square cover cannot square off
+ * the rounded corner.
  */
 @Composable
 internal fun CatalogGlassPanel(
@@ -85,15 +122,19 @@ internal fun CatalogGlassPanel(
         GroupCard(content)
         return
     }
+    val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
+    val shape = GlassShape(GlassCardDefaults.CornerRadius)
     Column(
         Modifier
             .fillMaxWidth()
             .then(if (press != null) Modifier.glassPress(press) else Modifier)
             .glassPanel(
                 backdrop = backdrop,
-                shape = GlassShape(GlassCardDefaults.CornerRadius),
+                shape = shape,
+                style = GlassDefaults.style(dark),
                 shading = true,
-            ),
+            )
+            .clip(shape),
         content = content,
     )
 }

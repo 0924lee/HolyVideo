@@ -5,9 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.Color
 import com.holyvideo.app.shell.Appearance
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
@@ -40,14 +38,14 @@ class CatalogBackdropSlot {
  * Backdrop for the self-built bar. [rememberLayerBackdrop] is not called below
  * Android 13: the blur path is runtime shaders. Older devices keep a solid bar.
  *
- * The recorded picture is only [placeholder]. The wash and the official glass
- * surfaces stay outside this layer, so the bar cannot sample them.
+ * The layer records the shell that wears it, which is the wash and the pages.
+ * A flat placeholder left the blur and the liquid glass with nothing to refract.
+ * Official glass does not read this layer. It reads [rememberCatalogPageBackdrop].
  */
 @Composable
-internal fun rememberCatalogBackdrop(placeholder: Color): LayerBackdrop? {
+internal fun rememberCatalogBackdrop(): LayerBackdrop? {
     if (Build.VERSION.SDK_INT < Appearance.BLUR_SDK) return null
-    val fill by rememberUpdatedState(placeholder)
-    return rememberLayerBackdrop(onDraw = { drawRect(fill) })
+    return rememberLayerBackdrop()
 }
 
 /**
