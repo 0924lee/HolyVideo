@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
@@ -47,6 +48,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -55,6 +57,7 @@ import androidx.compose.ui.util.lerp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
@@ -267,6 +270,47 @@ internal fun HolySwitch(
 }
 
 /**
+ * Official [GlassTextField] for import pages. The error line sits under the
+ * field. The field itself is not wrapped in another glass surface.
+ */
+@Composable
+internal fun ImportGlassField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    error: String? = null,
+    enabled: Boolean = true,
+    singleLine: Boolean = false,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+) {
+    Column(modifier) {
+        GlassTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier.fillMaxWidth(),
+            label = label,
+            useLabelAsPlaceholder = true,
+            enabled = enabled,
+            singleLine = singleLine,
+            visualTransformation = visualTransformation,
+            keyboardOptions = keyboardOptions,
+            keyboardActions = keyboardActions,
+        )
+        if (!error.isNullOrBlank()) {
+            Text(
+                error,
+                modifier = Modifier.padding(start = 4.dp, top = 4.dp, end = 4.dp),
+                color = MiuixTheme.colorScheme.error,
+                style = MiuixTheme.textStyles.footnote1,
+            )
+        }
+    }
+}
+
+/**
  * Import step button. Clicks move default to loading, then success or failure,
  * then back. A click during success or failure does nothing, so the states
  * never run backwards. [onClick] returns false when the field check refused
@@ -280,9 +324,11 @@ internal fun GuideButton(
     successPulse: Int,
     failurePulse: Int,
     onClick: () -> Boolean,
-    modifier: Modifier = Modifier,
+    modifier: Modifier = Modifier.fillMaxWidth(),
     enabled: Boolean = true,
     primary: Boolean = true,
+    minHeight: Dp = ButtonDefaults.MinHeight,
+    verticalPadding: Dp = 13.dp,
     onPhase: (GuidePhase) -> Unit = {},
 ) {
     val colors = MiuixTheme.colorScheme
@@ -333,7 +379,9 @@ internal fun GuideButton(
             state = GuideButtonMotion.click(state)
             onPhase(state.phase)
         },
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier,
+        minHeight = minHeight,
+        insideMargin = PaddingValues(horizontal = 16.dp, vertical = verticalPadding),
         enabled = state.phase == GuidePhase.Default && enabled,
         colors = if (primary || tinted) {
             ButtonDefaults.buttonColorsPrimary(

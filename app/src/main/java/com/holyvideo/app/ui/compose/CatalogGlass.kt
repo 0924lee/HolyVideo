@@ -104,12 +104,15 @@ internal fun Modifier.catalogPageGlass(backdrop: Backdrop): Modifier {
  * Without a page backdrop this stays the existing solid [GroupCard].
  */
 @Composable
-internal fun CatalogGlassCard(content: @Composable ColumnScope.() -> Unit) {
+internal fun CatalogGlassCard(
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    content: @Composable ColumnScope.() -> Unit,
+) {
     if (!catalogPageSamplesGlass()) {
         GroupCard(content)
         return
     }
-    GlassCard(modifier = Modifier.fillMaxWidth(), content = content)
+    GlassCard(modifier = modifier, content = content)
 }
 
 /**

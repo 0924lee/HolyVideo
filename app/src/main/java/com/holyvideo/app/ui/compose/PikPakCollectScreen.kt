@@ -96,7 +96,6 @@ internal fun PikPakCollectForm(
     var confirm by remember { mutableStateOf("") }
     var accountError by remember { mutableStateOf<String?>(null) }
     var passwordError by remember { mutableStateOf<String?>(null) }
-    var shake by remember { mutableIntStateOf(0) }
     var loginSuccess by remember { mutableIntStateOf(0) }
     var loginFailure by remember { mutableIntStateOf(0) }
     var importSuccess by remember { mutableIntStateOf(0) }
@@ -151,7 +150,7 @@ internal fun PikPakCollectForm(
         }
         ImportFade(target = showLogin, label = "pikpak-session") { signingIn ->
             if (signingIn) {
-            HolyTextField(
+            ImportGlassField(
                 value = account,
                 onValueChange = {
                     account = it
@@ -160,10 +159,9 @@ internal fun PikPakCollectForm(
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                 label = "账号",
                 error = accountError,
-                shakeToken = shake,
                 singleLine = true,
             )
-            HolyTextField(
+            ImportGlassField(
                 value = password,
                 onValueChange = {
                     password = it
@@ -172,7 +170,6 @@ internal fun PikPakCollectForm(
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 label = "密码",
                 error = passwordError,
-                shakeToken = shake,
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -197,7 +194,6 @@ internal fun PikPakCollectForm(
                     accountError = accountProblem
                     passwordError = passwordProblem
                     if (accountProblem != null || passwordProblem != null) {
-                        shake += 1
                         return@GuideButton false
                     }
                     ScreenLog.action("pikpak", "login")

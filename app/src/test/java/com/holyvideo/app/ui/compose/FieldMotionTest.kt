@@ -181,10 +181,16 @@ class FieldMotionTest {
         val files = root.walkTopDown().filter { it.extension == "kt" }.toList()
         val textFields = files.filter { file ->
             file.readText().lineSequence().any { line ->
-                line.contains("TextField(") && !line.contains("HolyTextField(")
+                line.contains("TextField(") &&
+                    !line.contains("HolyTextField(") &&
+                    !line.contains("GlassTextField(")
             }
         }.map { it.relativeTo(root).path }
         assertEquals(listOf("com/holyvideo/app/ui/compose/HolyFields.kt"), textFields)
+        val glass = File(root, "com/holyvideo/app/ui/compose/HolyFields.kt").readText()
+        assertTrue(glass.contains("fun ImportGlassField("))
+        assertTrue(glass.contains("GlassTextField("))
+        assertTrue(glass.contains("useLabelAsPlaceholder = true"))
         val switches = files.filter { file ->
             file.readText().contains("top.yukonga.miuix.kmp.basic.Switch(")
         }

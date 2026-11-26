@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
@@ -33,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
@@ -153,7 +155,6 @@ internal fun TelegramCollectForm(
     var hashError by remember { mutableStateOf<String?>(null) }
     var secretError by remember { mutableStateOf<String?>(null) }
     var channelError by remember { mutableStateOf<String?>(null) }
-    var shake by remember { mutableIntStateOf(0) }
     var successPulse by remember { mutableIntStateOf(0) }
     var failurePulse by remember { mutableIntStateOf(0) }
     var sawBusy by remember { mutableStateOf(false) }
@@ -267,7 +268,7 @@ internal fun TelegramCollectForm(
                     when (guide.field) {
                         TelegramInput.Credentials -> CatalogGlassCard {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                HolyTextField(
+                                ImportGlassField(
                                     value = apiId,
                                     onValueChange = {
                                         apiId = it
@@ -276,11 +277,10 @@ internal fun TelegramCollectForm(
                                     modifier = Modifier.fillMaxWidth(),
                                     label = "api_id",
                                     error = apiError,
-                                    shakeToken = shake,
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 )
-                                HolyTextField(
+                                ImportGlassField(
                                     value = apiHash,
                                     onValueChange = {
                                         apiHash = it
@@ -289,14 +289,13 @@ internal fun TelegramCollectForm(
                                     modifier = Modifier.fillMaxWidth(),
                                     label = "api_hash",
                                     error = hashError,
-                                    shakeToken = shake,
                                     singleLine = true,
                                     visualTransformation = PasswordVisualTransformation(),
                                 )
                             }
                         }
                         TelegramInput.Channel -> CatalogGlassCard {
-                            HolyTextField(
+                            ImportGlassField(
                                 value = channel,
                                 onValueChange = {
                                     channel = it
@@ -305,13 +304,12 @@ internal fun TelegramCollectForm(
                                 modifier = Modifier.fillMaxWidth().padding(16.dp),
                                 label = guide.fieldLabel,
                                 error = channelError,
-                                shakeToken = shake,
                                 singleLine = true,
                             )
                         }
                         TelegramInput.None -> Unit
                         else -> CatalogGlassCard {
-                            HolyTextField(
+                            ImportGlassField(
                                 value = secret,
                                 onValueChange = {
                                     secret = it
@@ -321,7 +319,6 @@ internal fun TelegramCollectForm(
                                 modifier = Modifier.fillMaxWidth().padding(16.dp),
                                 label = guide.fieldLabel,
                                 error = secretError,
-                                shakeToken = shake,
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = keyboardFor(guide)),
                                 visualTransformation = if (guide.maskField) {
@@ -359,54 +356,101 @@ internal fun TelegramCollectForm(
                 InfiniteProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             }
             val submit = guide.submitLabel
-            if (submit != null) {
-                val idle = if (state.running && guide.phase == TelegramPhase.Ready) "读取中" else submit
+            val submitClick: () -> Boolean = {
+                if (!TelegramAuthGuide.allowSubmit(guide, state.busy, state.running)) {
+                    false
+                } else {
+                    val problem = telegramFieldProblem(guide, apiId, apiHash, secret, channel)
+                    if (problem != null) {
+                        apiError = problem.apiId
+                        hashError = problem.apiHash
+                        secretError = problem.secret
+                        channelError = problem.channel
+                        false
+                    } else {
+                        when (guide.phase) {
+                            TelegramPhase.NeedCredentials -> {
+                                ScreenLog.action("telegram-collect", "save-api")
+                                onSaveApi(apiId, apiHash)
+                                true
+                            }
+                            TelegramPhase.ParametersFailed -> {
+                                ScreenLog.action("telegram-collect", "retry-auth")
+                                onRetry()
+                                true
+                            }
+                            TelegramPhase.Ready -> {
+                                if (channel.contains("t.me/+") || channel.contains("joinchat/")) {
+                                    ScreenLog.action("telegram-collect", "confirm-invite")
+                                    join = channel to "这是邀请链接。加入后才会读取。"
+                                    false
+                                } else {
+                                    ScreenLog.action("telegram-collect", "start-read")
+                                    onRead(channel)
+                                    true
+                                }
+                            }
+                            else -> {
+                                ScreenLog.action("telegram-collect", "submit-secret")
+                                onSubmit(secret)
+                                true
+                            }
+                        }
+                    }
+                }
+            }
+            if (submit != null && guide.phase == TelegramPhase.Ready) {
+                // The full-width button is the 40.dp minimum plus 13.dp of vertical
+                // inset, about 46.dp. This row is 90% of that.
+                val rowHeight = 41.dp
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GuideButton(
+                        label = if (state.running) "读取中" else submit,
+                        successCopy = "已开始读取",
+                        failureCopy = state.status.lineSequence().firstOrNull()?.take(36)?.ifBlank { null } ?: "没有完成",
+                        successPulse = successPulse,
+                        failurePulse = failurePulse,
+                        modifier = Modifier.weight(1f).height(rowHeight),
+                        minHeight = rowHeight,
+                        verticalPadding = 8.dp,
+                        enabled = TelegramAuthGuide.allowSubmit(guide, state.busy, state.running),
+                        primary = true,
+                        onPhase = { submitPhase = it },
+                        onClick = submitClick,
+                    )
+                    CatalogGlassCard(Modifier.weight(1f).height(rowHeight)) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(rowHeight)
+                                .glassPopupAnchorRow(channelAnchor)
+                                .onGloballyPositioned { channelHolder.bounds = it.boundsInWindow() }
+                                .clickable(enabled = !state.running && !state.busy) {
+                                    ScreenLog.action("telegram-collect", "channels")
+                                    onListChannels()
+                                }
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("已加入", color = colors.onSurface, style = styles.body1)
+                        }
+                    }
+                }
+            } else if (submit != null) {
                 GuideButton(
-                    label = idle,
-                    successCopy = if (guide.phase == TelegramPhase.Ready) "已开始读取" else "已提交",
+                    label = submit,
+                    successCopy = "已提交",
                     failureCopy = state.status.lineSequence().firstOrNull()?.take(36)?.ifBlank { null } ?: "没有完成",
                     successPulse = successPulse,
                     failurePulse = failurePulse,
                     enabled = TelegramAuthGuide.allowSubmit(guide, state.busy, state.running),
                     primary = true,
                     onPhase = { submitPhase = it },
-                    onClick = {
-                        if (!TelegramAuthGuide.allowSubmit(guide, state.busy, state.running)) return@GuideButton false
-                        val problem = telegramFieldProblem(guide, apiId, apiHash, secret, channel)
-                        if (problem != null) {
-                            apiError = problem.apiId
-                            hashError = problem.apiHash
-                            secretError = problem.secret
-                            channelError = problem.channel
-                            shake += 1
-                            return@GuideButton false
-                        }
-                        when (guide.phase) {
-                            TelegramPhase.NeedCredentials -> {
-                                ScreenLog.action("telegram-collect", "save-api")
-                                onSaveApi(apiId, apiHash)
-                            }
-                            TelegramPhase.ParametersFailed -> {
-                                ScreenLog.action("telegram-collect", "retry-auth")
-                                onRetry()
-                            }
-                            TelegramPhase.Ready -> {
-                                if (channel.contains("t.me/+") || channel.contains("joinchat/")) {
-                                    ScreenLog.action("telegram-collect", "confirm-invite")
-                                    join = channel to "这是邀请链接。加入后才会读取。"
-                                    return@GuideButton false
-                                } else {
-                                    ScreenLog.action("telegram-collect", "start-read")
-                                    onRead(channel)
-                                }
-                            }
-                            else -> {
-                                ScreenLog.action("telegram-collect", "submit-secret")
-                                onSubmit(secret)
-                            }
-                        }
-                        true
-                    },
+                    onClick = submitClick,
                 )
             }
             if (guide.resendLabel != null) {
@@ -420,24 +464,6 @@ internal fun TelegramCollectForm(
                         onResend()
                     },
                 )
-            }
-            if (guide.phase == TelegramPhase.Ready) {
-                CatalogGlassCard {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .glassPopupAnchorRow(channelAnchor)
-                            .onGloballyPositioned { channelHolder.bounds = it.boundsInWindow() }
-                            .clickable(enabled = !state.running && !state.busy) {
-                                ScreenLog.action("telegram-collect", "channels")
-                                onListChannels()
-                            }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("已加入", color = colors.onSurface, style = styles.body1)
-                    }
-                }
             }
             FlowRow(modifier = Modifier.fillMaxWidth()) {
                 val recovery = TelegramAuthGuide.recoveryAction(guide)
@@ -574,11 +600,12 @@ private fun BoxScope.JoinedChannelPopup(holder: JoinedChannelHolder) {
         anchor = anchor,
         backdrop = LocalCatalogPageBackdrop.current,
     ) {
-        Text(
+            Text(
             "已加入的频道",
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
             color = colors.onSurface,
             style = styles.title4,
+            textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

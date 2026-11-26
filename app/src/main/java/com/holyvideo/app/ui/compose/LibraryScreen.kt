@@ -118,6 +118,7 @@ fun LibraryScreen(
         title = title,
         extraBottom = extraBottom,
         onBack = onBack,
+        active = active,
         onImport = {
             ScreenLog.action("library", "import")
             onImport()
@@ -197,6 +198,7 @@ internal fun LibraryBody(
     title: String = "资源",
     extraBottom: Dp = 0.dp,
     onBack: (() -> Unit)? = null,
+    active: Boolean = true,
     onImport: () -> Unit,
     onExportAll: () -> Unit,
     onUpdateAll: () -> Unit,
@@ -213,6 +215,9 @@ internal fun LibraryBody(
     val locked = importing
     val menuAnchor = rememberGlassPopupAnchor()
     var menu by remember { mutableStateOf(false) }
+    LaunchedEffect(active) {
+        if (!active) menu = false
+    }
     val canUpdate = catalogBatchEnabled(locked, busy, catalogs.isNotEmpty(), "更新")
     val canExport = catalogBatchEnabled(locked, busy, catalogs.isNotEmpty(), "导出")
     HolyPage(

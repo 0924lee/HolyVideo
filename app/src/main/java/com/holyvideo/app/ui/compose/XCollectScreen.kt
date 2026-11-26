@@ -49,7 +49,6 @@ fun XCollectScreen(
     var handleError by remember { mutableStateOf<String?>(null) }
     var cookieError by remember { mutableStateOf<String?>(null) }
     var limitError by remember { mutableStateOf<String?>(null) }
-    var shake by remember { mutableIntStateOf(0) }
     var successPulse by remember { mutableIntStateOf(0) }
     var failurePulse by remember { mutableIntStateOf(0) }
     var sawRun by remember { mutableStateOf(false) }
@@ -103,7 +102,6 @@ fun XCollectScreen(
                     cookieError = cookieProblem
                     limitError = limitProblem
                     if (handleProblem != null || cookieProblem != null || limitProblem != null) {
-                        shake += 1
                         return@GuideButton false
                     }
                     ScreenLog.action("x-collect", "start")
@@ -150,7 +148,7 @@ fun XCollectScreen(
         }
         CatalogGlassCard {
             Column(Modifier.padding(12.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-                HolyTextField(
+                ImportGlassField(
                     value = handle,
                     onValueChange = {
                         handle = it
@@ -159,10 +157,9 @@ fun XCollectScreen(
                     modifier = Modifier.fillMaxWidth(),
                     label = XCollectCopy.handleHint,
                     error = handleError,
-                    shakeToken = shake,
                     singleLine = true,
                 )
-                HolyTextField(
+                ImportGlassField(
                     value = cookie,
                     onValueChange = {
                         cookie = it
@@ -171,7 +168,6 @@ fun XCollectScreen(
                     modifier = Modifier.fillMaxWidth(),
                     label = cookieLabel,
                     error = cookieError,
-                    shakeToken = shake,
                     visualTransformation = PasswordVisualTransformation(),
                 )
             }
@@ -189,7 +185,7 @@ fun XCollectScreen(
             ToggleRow(XCollectCopy.includeRetweets, "默认关闭", includeRetweets) { includeRetweets = it }
             Hairline()
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                HolyTextField(
+                ImportGlassField(
                     value = limit,
                     onValueChange = {
                         limit = it
@@ -198,7 +194,6 @@ fun XCollectScreen(
                     modifier = Modifier.fillMaxWidth(),
                     label = XCollectCopy.limitHint,
                     error = limitError,
-                    shakeToken = shake,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 )
