@@ -41,7 +41,7 @@ class TelegramLoginFlowHostTest {
         val busy = labels(TelegramCollectUi(guide = TelegramAuthGuide.phone(), phase = TelegramPhase.NeedPhone, busy = true, hasApi = true))
         assertTrue(busy.any { it == "发送验证码" })
         assertFalse(busy.any { it.contains("应用密钥已保存") })
-        assertTrue(busy.any { it.contains("第 2 步，共 3 步") })
+        assertTrue(busy.any { it == "第2步/共3步" })
         assertFalse(busy.any { it == "api_id" })
     }
 
@@ -146,7 +146,7 @@ class TelegramLoginFlowHostTest {
             val root = page.formRoot() ?: error("$choice form did not compose")
             val labels = collect(root)
             assertTrue(labels.any { it == "应用密钥" })
-            assertTrue(labels.any { it == "第 1 步，共 3 步" })
+            assertTrue(labels.any { it == "第1步/共3步" })
             assertFalse(labels.any { it.contains("my.telegram.org") })
             assertTrue(labels.any { it == "保存并继续" })
             assertFalse(labels.any { it == "提交" })

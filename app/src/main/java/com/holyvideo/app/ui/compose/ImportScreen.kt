@@ -221,7 +221,7 @@ internal fun ImportPage(
                                 Text("从哪里加入目录", color = colors.onSurfaceVariantSummary, style = styles.body2)
                             }
                             Text(
-                                method.label,
+                                method.menuLabel,
                                 modifier = Modifier.glassPopupAnchorValue(methodAnchor),
                                 color = colors.onSurfaceVariantSummary,
                                 style = styles.body2,

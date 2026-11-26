@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import android.os.Build
 import com.holyvideo.app.shell.Appearance
@@ -1073,10 +1074,10 @@ internal fun HeaderAction(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-internal fun SectionLabel(title: String) {
+internal fun SectionLabel(title: String, top: Dp = 18.dp) {
     Text(
         title,
-        modifier = Modifier.padding(start = 4.dp, top = 18.dp, bottom = 8.dp),
+        modifier = Modifier.padding(start = 4.dp, top = top, bottom = 8.dp),
         color = MiuixTheme.colorScheme.primary,
         style = MiuixTheme.textStyles.footnote1,
         maxLines = 1,

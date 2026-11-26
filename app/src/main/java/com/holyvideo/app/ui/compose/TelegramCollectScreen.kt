@@ -248,21 +248,17 @@ internal fun TelegramCollectForm(
                 SectionHeading(guide.title) {
                     TextAction("说明", emphasize = true, onClick = { help = true })
                 }
-                Row(
+                Text(
+                    "第${guide.step}步/共${stepCount}步",
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    LinearProgressIndicator(
-                        progress = stepProgress,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        "第 ${guide.step} 步，共 $stepCount 步",
-                        modifier = Modifier.padding(start = 12.dp),
-                        color = colors.onSurface,
-                        style = styles.footnote1,
-                    )
-                }
+                    color = colors.onSurface,
+                    style = styles.footnote1,
+                    textAlign = TextAlign.Center,
+                )
+                LinearProgressIndicator(
+                    progress = stepProgress,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
             AnimatedContent(
                 targetState = guide.step to guide.phase to guide.field,
@@ -419,7 +415,7 @@ internal fun TelegramCollectForm(
                 // inset, about 46.dp. This row is 90% of that.
                 val rowHeight = 41.dp
                 Row(
-                    Modifier.fillMaxWidth(),
+                    Modifier.fillMaxWidth().padding(top = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -462,6 +458,7 @@ internal fun TelegramCollectForm(
             } else if (submit != null) {
                 GuideButton(
                     label = submit,
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                     successCopy = "已提交",
                     failureCopy = state.status.lineSequence().firstOrNull()?.take(36)?.ifBlank { null } ?: "没有完成",
                     successPulse = successPulse,
@@ -511,6 +508,7 @@ internal fun TelegramCollectForm(
                 }
             }
             if (state.hasApi || guide.step > 1) {
+                SectionLabel("登录", top = 12.dp)
                 CatalogGlassCard {
                     ActionRow("退出登录", icon = HolyIcons.Export, onClick = {
                         if (!state.busy && !state.running) confirm = TelegramConfirm.Logout

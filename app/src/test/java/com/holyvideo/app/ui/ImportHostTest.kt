@@ -31,6 +31,7 @@ import com.holyvideo.app.ui.compose.ImportMethod
 import com.holyvideo.app.ui.compose.ImportPage
 import com.holyvideo.app.ui.compose.SectionLabel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -112,6 +113,8 @@ class ImportHostTest {
         assertEquals(ImportMethod.Telegram, method.value)
         assertEquals(1, picks.intValue)
         val whileTelegram = visibleText(page)
+        assertTrue(whileTelegram, whileTelegram.contains("Telegram"))
+        assertFalse(whileTelegram, whileTelegram.contains("从 Telegram 生成"))
         assertTrue(whileTelegram, whileTelegram.contains("kept-channel"))
         assertTrue(whileTelegram, whileTelegram.contains("kept-handle"))
         openMethodMenu(page)
