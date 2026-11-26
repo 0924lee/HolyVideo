@@ -112,7 +112,8 @@ class TelegramLoginFlowHostTest {
     @Test
     fun listedChannelsOpenTheChooser() {
         val guide = TelegramAuthGuide.ready()
-        show(
+        val reads = ArrayList<String>()
+        val page = show(
             TelegramCollectUi(
                 guide = guide,
                 phase = guide.phase,
@@ -121,18 +122,19 @@ class TelegramLoginFlowHostTest {
                 status = "已列出 1 个频道。",
             ),
             ThemeChoice.Light,
+            onRead = { reads += it },
         )
         val dialog = Class.forName("org.robolectric.shadows.ShadowDialog")
             .getMethod("getLatestDialog")
             .invoke(null) as? android.app.Dialog
-        assertTrue(dialog?.isShowing == true)
-        val root = dialog!!.window!!.decorView.formRoot() ?: error("channel dialog did not compose")
+        assertTrue(dialog?.isShowing != true)
+        val root = page.formRoot() ?: error("channel popup did not compose")
         val labels = collect(root)
-        assertTrue(labels.any { it == "已加入的频道" })
-        assertTrue(labels.any { it == "红果演示" })
+        assertTrue(labels.joinToString(" | "), labels.any { it == "已加入的频道" })
+        assertTrue(labels.joinToString(" | "), labels.any { it == "红果演示" })
         assertFalse(labels.any { it.contains("rememberCoroutineScope") || it.contains("left the composition") })
-        dialog.dismiss()
-        pump()
+        click(page, "红果演示")
+        assertEquals(listOf("@HuStleBunny28"), reads)
     }
 
     @Test
@@ -154,7 +156,11 @@ class TelegramLoginFlowHostTest {
         return collect(root)
     }
 
-    private fun show(state: TelegramCollectUi, choice: ThemeChoice): ComposeView {
+    private fun show(
+        state: TelegramCollectUi,
+        choice: ThemeChoice,
+        onRead: (String) -> Unit = {},
+    ): ComposeView {
         val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
         val page = ComposeView(activity)
         activity.setContentView(page)
@@ -170,7 +176,7 @@ class TelegramLoginFlowHostTest {
                     onRestart = {},
                     onLogout = {},
                     onForget = {},
-                    onRead = {},
+                    onRead = onRead,
                     onCancel = {},
                     onListChannels = {},
                     onDismissChannels = {},
@@ -194,11 +200,24 @@ class TelegramLoginFlowHostTest {
         repeat(4) {
             page.measure(width, height)
             page.layout(0, 0, 1080, 2400)
+            composeView(page)?.javaClass?.methods?.firstOrNull {
+                it.name == "measureAndLayoutForTest" && it.parameterCount == 0
+            }?.invoke(composeView(page))
             pump()
         }
     }
 
     /** A few queued frames, then stop. An endless progress frame must not keep the looper running. */
+    private fun composeView(view: View): View? {
+        if (view.javaClass.name == "androidx.compose.ui.platform.AndroidComposeView") return view
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) {
+                composeView(view.getChildAt(index))?.let { return it }
+            }
+        }
+        return null
+    }
+
     private fun pump(times: Int = 8) {
         val looper = shadowOf(Looper.getMainLooper())
         repeat(times) {

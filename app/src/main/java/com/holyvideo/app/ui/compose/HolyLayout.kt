@@ -750,6 +750,26 @@ internal fun glyphInk(icon: ImageVector): GlyphInk {
 /** Height of the scrolling page body, so an empty library can center its mark. */
 internal val LocalHolyViewport = staticCompositionLocalOf { 0.dp }
 
+/**
+ * A child inside the scrolling page can publish one overlay drawn with the
+ * page chrome, outside the scroll. The scroll's height is unbounded, so a
+ * glass popup composed in the list would be clipped or stretched.
+ */
+internal class PageOverlaySlot {
+    var revision by mutableIntStateOf(0)
+        private set
+    var content: (@Composable BoxScope.() -> Unit)? = null
+        private set
+
+    fun install(layer: @Composable BoxScope.() -> Unit) {
+        if (content != null) return
+        content = layer
+        revision++
+    }
+}
+
+internal val LocalPageOverlaySlot = staticCompositionLocalOf<PageOverlaySlot?> { null }
+
 @Composable
 private fun Modifier.pagePlate(pageGlass: Boolean, canvas: Color?): Modifier {
     val backdrop = if (pageGlass) LocalCatalogPageBackdrop.current else null
@@ -814,16 +834,20 @@ internal fun HolyPage(
     } else {
         null
     }
-    // Horizontal safe-drawing stays off. ColorOS reports a right cutout or
-    // navigation inset, and applying it left a full-height wash strip beside
-    // the pages and the docked bar. The top inset belongs to the glass bar.
+    // 1.7.76 stopped applying horizontal safe-drawing. The column still called
+    // imePadding(), which pads every side of the IME inset. On the 1.7.76
+    // screenshots the cards start 16dp from the left and stop 24dp from the
+    // right, and the wash itself reaches both physical edges. That extra 8dp
+    // is the only horizontal inset this column still applied. Keyboard clearance
+    // stays on the bottom: safe-drawing already includes the IME bottom.
     val inset = when {
         !reserveInsets -> Modifier.imePadding()
         glassHeader -> Modifier
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
-            .imePadding()
         else -> Modifier.windowInsetsPadding(WindowInsets.safeDrawing).imePadding()
     }
+    val overlaySlot = remember { PageOverlaySlot() }
+    CompositionLocalProvider(LocalPageOverlaySlot provides overlaySlot) {
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
@@ -920,7 +944,10 @@ internal fun HolyPage(
                 )
             }
             pageOverlay()
+            val overlayRevision = overlaySlot.revision
+            if (overlayRevision > 0) overlaySlot.content?.invoke(this)
         }
+    }
     }
 }
 

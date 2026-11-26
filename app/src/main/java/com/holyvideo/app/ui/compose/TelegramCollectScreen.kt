@@ -7,13 +7,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -27,13 +24,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -49,10 +47,13 @@ import com.holyvideo.app.ui.TelegramCollectUi
 import com.holyvideo.app.ui.TelegramCollectViewModel
 import com.holyvideo.app.ui.animatorDurationScale
 import kotlinx.coroutines.delay
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.glass.GlassCard
+import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
+import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorRow
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private val HELP_NOTES = listOf(
@@ -156,6 +157,8 @@ internal fun TelegramCollectForm(
     var sawBusy by remember { mutableStateOf(false) }
     var submitPhase by remember { mutableStateOf(GuidePhase.Default) }
     var join by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val channelHolder = remember { JoinedChannelHolder() }
+    val channelAnchor = rememberGlassPopupAnchor()
     val context = LocalContext.current
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
@@ -164,6 +167,20 @@ internal fun TelegramCollectForm(
         if (scale <= 0f) 0 else 220
     }
     val guide = state.guide
+    val channelLayer: @Composable BoxScope.() -> Unit = { JoinedChannelPopup(channelHolder) }
+    SideEffect {
+        channelHolder.anchor = channelAnchor
+        channelHolder.show = state.channels != null
+        if (state.channels != null) channelHolder.choices = state.channels
+        channelHolder.onDismiss = onDismissChannels
+        channelHolder.onPick = { choice ->
+            val shown = if (choice.username.isNotBlank()) "@${choice.username}" else choice.chatId.toString()
+            channel = shown
+            ScreenLog.action("telegram-collect", "start-read")
+            onRead(shown)
+            onDismissChannels()
+        }
+    }
     LaunchedEffect(active) { if (active) ScreenLog.open("telegram-collect") }
     DisposableEffect(Unit) {
         onDispose { onLeaveChannels() }
@@ -214,6 +231,8 @@ internal fun TelegramCollectForm(
         }
     }
     val body: @Composable ColumnScope.() -> Unit = {
+        val channelOverlay = LocalPageOverlaySlot.current
+        SideEffect { channelOverlay?.install(channelLayer) }
         Column(Modifier.fillMaxWidth().animateContentSize(tween(motion))) {
             AnimatedContent(
                 targetState = guide.step to guide.phase to guide.field,
@@ -402,17 +421,24 @@ internal fun TelegramCollectForm(
             }
             FlowRow(modifier = Modifier.fillMaxWidth()) {
                 if (guide.phase == TelegramPhase.Ready) {
-                    FullButton(
-                        if (state.listingChannels) "正在列出" else "已加入",
-                        enabled = !state.running && !state.busy,
-                        onClick = {
-                            ScreenLog.action(
-                                "telegram-collect",
-                                if (state.listingChannels) "channels-wait" else "channels",
-                            )
-                            onListChannels()
-                        },
-                    )
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .glassPopupAnchorRow(channelAnchor)
+                            .onGloballyPositioned { channelHolder.bounds = it.boundsInWindow() },
+                    ) {
+                        FullButton(
+                            if (state.listingChannels) "正在列出" else "已加入",
+                            enabled = !state.running && !state.busy,
+                            onClick = {
+                                ScreenLog.action(
+                                    "telegram-collect",
+                                    if (state.listingChannels) "channels-wait" else "channels",
+                                )
+                                onListChannels()
+                            },
+                        )
+                    }
                 }
             }
             FlowRow(modifier = Modifier.fillMaxWidth()) {
@@ -527,76 +553,44 @@ internal fun TelegramCollectForm(
             onDismiss = { join = null },
         )
     }
-    state.channels?.let { choices ->
-        JoinedChannelDialog(
-            choices = choices,
-            onPick = { choice ->
-                val shown = if (choice.username.isNotBlank()) "@${choice.username}" else choice.chatId.toString()
-                channel = shown
-                ScreenLog.action("telegram-collect", "start-read")
-                onRead(shown)
-                onDismissChannels()
-            },
-            onDismiss = onDismissChannels,
-        )
-    }
+}
+
+private class JoinedChannelHolder {
+    var show by mutableStateOf(false)
+    var bounds by mutableStateOf(Rect.Zero)
+    var choices by mutableStateOf<List<TelegramChatChoice>>(emptyList())
+    var onPick: (TelegramChatChoice) -> Unit = {}
+    var onDismiss: () -> Unit = {}
+    var anchor: GlassPopupAnchor? = null
 }
 
 @Composable
-private fun JoinedChannelDialog(
-    choices: List<TelegramChatChoice>,
-    onPick: (TelegramChatChoice) -> Unit,
-    onDismiss: () -> Unit,
-) {
+private fun BoxScope.JoinedChannelPopup(holder: JoinedChannelHolder) {
+    val anchor = holder.anchor ?: return
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
-    val scroll = rememberScrollState()
-    Dialog(onDismissRequest = onDismiss) {
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-            val listMax = if (maxHeight == Dp.Infinity) {
-                360.dp
-            } else {
-                (maxHeight * 0.55f).coerceIn(160.dp, 420.dp)
-            }
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
-                    Text("已加入的频道", color = colors.onSurface, style = styles.title4)
-                    Column(
-                        Modifier
-                            .padding(top = 12.dp)
-                            .heightIn(max = listMax)
-                            .verticalScroll(scroll),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        choices.forEach { choice ->
-                            val label = choice.title.ifBlank { choice.username }.ifBlank { choice.chatId.toString() }
-                            GlassCard(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onPick(choice) },
-                            ) {
-                                Text(
-                                    label,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 8.dp, vertical = 12.dp),
-                                    color = colors.onSurface,
-                                    style = styles.body1,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 12.dp),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        TextAction("关闭", onClick = onDismiss)
-                    }
-                }
-            }
+    GlassDropdownPopup(
+        show = holder.show,
+        onDismissRequest = { holder.onDismiss() },
+        anchorBounds = holder.bounds,
+        anchor = anchor,
+        backdrop = LocalCatalogContentBackdrop.current ?: LocalCatalogPageBackdrop.current,
+    ) {
+        Text(
+            "已加入的频道",
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+            color = colors.onSurface,
+            style = styles.title4,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        holder.choices.forEachIndexed { index, choice ->
+            if (index > 0) Hairline()
+            val label = choice.title.ifBlank { choice.username }.ifBlank { choice.chatId.toString() }
+            GlassPopupItem(
+                text = label,
+                onClick = { holder.onPick(choice) },
+            )
         }
     }
 }
