@@ -193,7 +193,7 @@ internal fun PikPakCollectForm(
             )
             } else {
             val where = state.path.joinToString(" / ") { it.name }.ifBlank { "网盘根目录" }
-            GroupCard {
+            CatalogGlassCard {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Text(
                         "已登录 ${state.account}",
@@ -214,7 +214,7 @@ internal fun PikPakCollectForm(
             }
             if (state.path.isNotEmpty()) {
                 Column(Modifier.padding(top = 8.dp)) {
-                    GroupCard {
+                    CatalogGlassCard {
                         ActionRow("上一级", icon = HolyIcons.Back, onClick = onUp)
                     }
                 }
@@ -252,7 +252,7 @@ internal fun PikPakCollectForm(
                     InfiniteProgressIndicator(Modifier.padding(vertical = 8.dp))
                 }
                 state.failed && !state.importing -> {
-                    GroupCard {
+                    CatalogGlassCard {
                         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                             Text(state.status, color = colors.error, style = styles.body2, maxLines = 4, overflow = TextOverflow.Ellipsis)
                         }
@@ -261,7 +261,7 @@ internal fun PikPakCollectForm(
                     }
                 }
                 state.folders.isEmpty() -> {
-                    GroupCard {
+                    CatalogGlassCard {
                         Text(
                             "这个位置没有子文件夹。上面的按钮仍会导入这里的视频。",
                             modifier = Modifier.padding(16.dp),
@@ -272,7 +272,7 @@ internal fun PikPakCollectForm(
                 }
                 else -> {
                     val rows = state.folders.size.coerceAtMost(6)
-                    GroupCard {
+                    CatalogGlassCard {
                         LazyColumn(Modifier.height((rows * 64).dp)) {
                             itemsIndexed(state.folders, key = { _, folder -> folder.id }) { index, folder ->
                                 FolderRow(
@@ -290,7 +290,7 @@ internal fun PikPakCollectForm(
                 }
             }
             SectionLabel("登录")
-            GroupCard {
+            CatalogGlassCard {
                 ActionRow("退出登录", icon = HolyIcons.Export, onClick = { confirm = "logout" })
                 Hairline()
                 ActionRow("清除登录", destructive = true, icon = HolyIcons.Trash, onClick = { confirm = "forget" })

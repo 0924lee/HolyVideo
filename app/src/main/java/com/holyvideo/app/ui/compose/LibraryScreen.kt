@@ -8,6 +8,7 @@ import com.holyvideo.app.R
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -208,6 +209,7 @@ internal fun LibraryBody(
         onBack = onBack,
         extraBottom = extraBottom,
         overlayFooter = true,
+        canvas = if (catalogPageSamplesGlass()) Color.Transparent else null,
         decoration = if (!loading && catalogs.isEmpty()) {
             { EmptyLibraryMark() }
         } else {
@@ -383,8 +385,15 @@ internal fun CatalogCard(
     val kind = "导入"
     val missing = (item.clipCount - item.playableCount).coerceAtLeast(0)
     val detail = if (missing == 0) "$kind · ${item.clipCount} 条可播放" else "$kind · ${item.clipCount} 条 · $missing 条暂无直链"
+    val glass = catalogPageSamplesGlass()
+    val playPress = remember { MutableInteractionSource() }
+    fun playTarget(): Modifier = if (glass) {
+        Modifier.clickable(interactionSource = playPress, indication = null, enabled = !busy, onClick = onPlay)
+    } else {
+        Modifier.clickable(enabled = !busy, onClick = onPlay)
+    }
     Column(Modifier.padding(top = 12.dp)) {
-        GroupCard {
+        CatalogGlassPanel(press = if (glass) playPress else null) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val side = catalogCoverSide(maxWidth)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
@@ -393,7 +402,7 @@ internal fun CatalogCard(
                         Modifier
                             .fillMaxWidth()
                             .padding(start = 16.dp, top = 12.dp, end = 8.dp)
-                            .clickable(enabled = !busy, onClick = onPlay),
+                            .then(playTarget()),
                     ) {
                         Text(
                             item.displayTitle(),
@@ -438,7 +447,7 @@ internal fun CatalogCard(
                     }
                 }
                 CatalogCoverPane(
-                    modifier = Modifier.requiredSize(side).clipToBounds().clickable(enabled = !busy, onClick = onPlay),
+                    modifier = Modifier.requiredSize(side).clipToBounds().then(playTarget()),
                     platform = item.sourcePlatform,
                     surface = GroupedSurface.card(colors),
                     showPhoto = showPhoto,
@@ -482,7 +491,7 @@ private fun CatalogCoverPane(
     photo: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier) {
+    Box(modifier.background(surface)) {
         if (showPhoto && photo != null) {
             Box(Modifier.fillMaxSize()) { photo() }
             Box(

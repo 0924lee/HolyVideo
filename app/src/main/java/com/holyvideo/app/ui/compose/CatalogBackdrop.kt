@@ -5,7 +5,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import com.holyvideo.app.shell.Appearance
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
@@ -35,12 +37,25 @@ class CatalogBackdropSlot {
 }
 
 /**
- * Backdrop for the catalog pages. [rememberLayerBackdrop] is not called below
- * Android 13: miuix-blur's Android archive declares minSdk 33 and its blur path
- * is runtime shaders. Older devices keep a solid bar.
+ * Backdrop for the self-built bar. [rememberLayerBackdrop] is not called below
+ * Android 13: the blur path is runtime shaders. Older devices keep a solid bar.
+ *
+ * The recorded picture is only [placeholder]. The wash and the official glass
+ * surfaces stay outside this layer, so the bar cannot sample them.
  */
 @Composable
-internal fun rememberCatalogBackdrop(): LayerBackdrop? {
+internal fun rememberCatalogBackdrop(placeholder: Color): LayerBackdrop? {
+    if (Build.VERSION.SDK_INT < Appearance.BLUR_SDK) return null
+    val fill by rememberUpdatedState(placeholder)
+    return rememberLayerBackdrop(onDraw = { drawRect(fill) })
+}
+
+/**
+ * Backdrop for official page glass. Records whatever composable wears
+ * [top.yukonga.miuix.kmp.blur.layerBackdrop] with this instance, which is the wash.
+ */
+@Composable
+internal fun rememberCatalogPageBackdrop(): LayerBackdrop? {
     if (Build.VERSION.SDK_INT < Appearance.BLUR_SDK) return null
     return rememberLayerBackdrop()
 }

@@ -218,7 +218,7 @@ internal fun TelegramCollectForm(
                     }
                     Text(guide.body, color = colors.onSurface, style = styles.body2)
                     when (guide.field) {
-                        TelegramInput.Credentials -> GroupCard {
+                        TelegramInput.Credentials -> CatalogGlassCard {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 HolyTextField(
                                     value = apiId,
@@ -248,7 +248,7 @@ internal fun TelegramCollectForm(
                                 )
                             }
                         }
-                        TelegramInput.Channel -> GroupCard {
+                        TelegramInput.Channel -> CatalogGlassCard {
                             HolyTextField(
                                 value = channel,
                                 onValueChange = {
@@ -263,7 +263,7 @@ internal fun TelegramCollectForm(
                             )
                         }
                         TelegramInput.None -> Unit
-                        else -> GroupCard {
+                        else -> CatalogGlassCard {
                             HolyTextField(
                                 value = secret,
                                 onValueChange = {
@@ -436,7 +436,7 @@ internal fun TelegramCollectForm(
     if (embedded) {
         Column(Modifier.fillMaxWidth(), content = body)
     } else {
-        HolyPage(title = "从 Telegram 生成", onBack = onBack, content = body)
+        HolyPage(title = "从 Telegram 生成", onBack = onBack, pageGlass = true, content = body)
     }
     if (help) {
         PromptDialog(

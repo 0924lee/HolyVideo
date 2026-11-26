@@ -49,6 +49,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal object HolyIcons {
@@ -731,6 +732,16 @@ internal fun glyphInk(icon: ImageVector): GlyphInk {
     return GlyphInk(left, top, right, bottom)
 }
 
+@Composable
+private fun Modifier.pagePlate(pageGlass: Boolean, canvas: Color?): Modifier {
+    val backdrop = if (pageGlass) LocalCatalogPageBackdrop.current else null
+    return if (backdrop != null && isRuntimeShaderSupported()) {
+        catalogPageGlass(backdrop)
+    } else {
+        background(canvas ?: GroupedSurface.page(MiuixTheme.colorScheme))
+    }
+}
+
 /**
  * Fixed header, scrolling body, optional footer.
  * Activity pages keep status, navigation and keyboard insets outside that scroll.
@@ -751,11 +762,12 @@ internal fun HolyPage(
     overlayFooter: Boolean = false,
     decoration: (@Composable () -> Unit)? = null,
     canvas: Color? = null,
+    pageGlass: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (footer != null && overlayFooter) {
         OverlayHolyPage(
-            title, onBack, actionLabel, onAction, reserveInsets, extraBottom,             footer, decoration, canvas, content,
+            title, onBack, actionLabel, onAction, reserveInsets, extraBottom, footer, decoration, canvas, pageGlass, content,
         )
         return
     }
@@ -769,7 +781,7 @@ internal fun HolyPage(
     Column(
         Modifier
             .fillMaxSize()
-            .background(canvas ?: GroupedSurface.page(colors))
+            .pagePlate(pageGlass, canvas)
             .then(inset),
     ) {
         Row(
@@ -831,6 +843,7 @@ private fun OverlayHolyPage(
     footer: @Composable ColumnScope.() -> Unit,
     decoration: (@Composable () -> Unit)?,
     canvas: Color?,
+    pageGlass: Boolean,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -848,7 +861,7 @@ private fun OverlayHolyPage(
     Box(
         Modifier
             .fillMaxSize()
-            .background(canvas ?: GroupedSurface.page(colors))
+            .pagePlate(pageGlass, canvas)
             .then(inset),
     ) {
         Column(Modifier.fillMaxSize()) {

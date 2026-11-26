@@ -148,7 +148,7 @@ fun XCollectScreen(
         SectionHeading("账号") {
             TextAction(XCollectCopy.helpButton, emphasize = true, onClick = { help = true })
         }
-        GroupCard {
+        CatalogGlassCard {
             Column(Modifier.padding(12.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
                 HolyTextField(
                     value = handle,
@@ -181,7 +181,7 @@ fun XCollectScreen(
             model.forget()
         })
         SectionHeading("范围")
-        GroupCard {
+        CatalogGlassCard {
             ToggleRow(XCollectCopy.remember, "失效前不用再贴", rememberLogin) { rememberLogin = it }
             Hairline()
             ToggleRow(XCollectCopy.skipReplies, "不收录回复", skipReplies) { skipReplies = it }
@@ -226,6 +226,7 @@ fun XCollectScreen(
             title = "从 X 生成",
             onBack = onBack,
             footer = { actions() },
+            pageGlass = true,
         ) {
             Column(Modifier.fillMaxWidth().animateContentSize(tween(motion))) {
                 fields()

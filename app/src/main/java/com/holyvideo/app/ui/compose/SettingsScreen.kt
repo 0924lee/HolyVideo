@@ -76,10 +76,11 @@ fun SettingsScreen(
         onAction = onClose,
         reserveInsets = onClose == null,
         extraBottom = extraBottom,
+        pageGlass = true,
     ) {
         if (onOpenTheme != null) {
             SectionLabel("外观")
-            GroupCard {
+            CatalogGlassCard {
                 NavRow(
                     title = "主题设置",
                     summary = "更多主题选项",
@@ -89,7 +90,7 @@ fun SettingsScreen(
             }
         }
         SectionLabel("播放")
-        GroupCard {
+        CatalogGlassCard {
             SettingSliderRow(
                 title = "倍速",
                 summary = "当前这条立即换速",
@@ -128,7 +129,7 @@ fun SettingsScreen(
         }
 
         SectionLabel("声音")
-        GroupCard {
+        CatalogGlassCard {
             ToggleRow("静音", "关闭视频声音", soundOff, icon = HolyIcons.Mute) {
                 soundOff = it
                 ScreenLog.action("settings", "mute")
@@ -145,7 +146,7 @@ fun SettingsScreen(
         }
 
         SectionLabel("画面")
-        GroupCard {
+        CatalogGlassCard {
             val scales = listOf(ScaleMode.AUTO, ScaleMode.CONTAIN, ScaleMode.COVER)
             val scaleLabels = listOf("自动", "完整", "铺满")
             SettingSliderRow(
@@ -162,7 +163,7 @@ fun SettingsScreen(
         }
 
         SectionLabel("界面")
-        GroupCard {
+        CatalogGlassCard {
             ToggleRow("资源预览图", "关闭后只显示来源图标", current.coverPreviews, icon = HolyIcons.Cover) {
                 push(current.copy(coverPreviews = it), "cover-previews")
             }
@@ -191,14 +192,14 @@ fun SettingsScreen(
         }
 
         SectionLabel("清晰度")
-        GroupCard {
+        CatalogGlassCard {
             ToggleRow("记住清晰度", "下次沿用这次的选择", current.rememberQuality, icon = HolyIcons.Sliders) {
                 push(current.copy(rememberQuality = it), "quality")
             }
         }
 
         SectionLabel("缓存")
-        GroupCard {
+        CatalogGlassCard {
             CacheLimit(
                 mb = current.cacheLimitMb,
                 onChange = { mb -> push(current.copy(cacheLimitMb = mb), null) },
@@ -212,7 +213,7 @@ fun SettingsScreen(
         }
 
         SectionLabel("调试")
-        GroupCard {
+        CatalogGlassCard {
             ToggleRow("调试日志", "打开后记在本机并显示耗时", current.debugLog, icon = HolyIcons.Log) {
                 push(current.copy(debugLog = it), "debug-log")
             }

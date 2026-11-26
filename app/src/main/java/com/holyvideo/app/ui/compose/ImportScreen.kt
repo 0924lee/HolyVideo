@@ -146,9 +146,9 @@ internal fun ImportPage(
             containerColor = Color.Transparent,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
         ) { _ ->
-            HolyPage(title = "导入", onBack = onBack) {
+            HolyPage(title = "导入", onBack = onBack, pageGlass = true) {
                 Column(Modifier.padding(top = 4.dp)) {
-                    GroupCard {
+                    CatalogGlassCard {
                         OverlayDropdownPreference(
                             title = "导入方式",
                             summary = "从哪里加入目录",

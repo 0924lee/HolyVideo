@@ -7,7 +7,6 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +15,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -78,7 +78,8 @@ fun AppShell(
         val showBar = ShellNavigation.showBar(place, landscape, chromeVisible, ime > 0)
         val sdk = android.os.Build.VERSION.SDK_INT
         val surface = AppearancePolicy.barSurface(place, appearance, sdk)
-        val catalogBackdrop = rememberCatalogBackdrop()
+        val colorsForBar = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
+        val catalogBackdrop = rememberCatalogBackdrop(GroupedSurface.page(colorsForBar))
         val layer = catalogBackdrop?.takeIf { AppearancePolicy.recordsBackdrop(surface) }
         SideEffect { slot.backdrop = layer }
         DisposableEffect(catalogBackdrop) {
@@ -87,38 +88,45 @@ fun AppShell(
             }
         }
         val extraBottom = with(density) { extraBottomPx.toDp() }
-        val colors = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
-        Box(
-            Modifier
-                .fillMaxSize()
-                .then(if (layer != null) Modifier.layerBackdrop(layer) else Modifier)
-                .background(GroupedSurface.page(colors)),
-        ) {
-            CatalogPager(
-                place = place,
-                player = player,
-                muted = muted,
-                library = library,
-                appearance = appearance,
-                extraBottom = if (showBar) extraBottom else 0.dp,
-                onTab = onTab,
-                onOpenTheme = onOpenTheme,
-                onBackTheme = onBackTheme,
-                onOpenAbout = onOpenAbout,
-                onBackAbout = onBackAbout,
-                onAppearance = onAppearance,
-                onSettings = onSettings,
-                onMuted = onMuted,
-                onClearCache = onClearCache,
-                onExportDebug = onExportDebug,
-                xCollect = xCollect,
-                telegramCollect = telegramCollect,
-                onOpenImport = onOpenImport,
-                onBackImport = onBackImport,
-                onPickFile = onPickFile,
-                onExportGenerated = onExportGenerated,
-                onExportAll = onExportAll,
-            )
+        val pageBackdrop = rememberCatalogPageBackdrop()
+        CompositionLocalProvider(LocalCatalogPageBackdrop provides pageBackdrop) {
+            Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .then(if (pageBackdrop != null) Modifier.layerBackdrop(pageBackdrop) else Modifier),
+                ) {
+                    CatalogWash()
+                }
+                if (layer != null) {
+                    Box(Modifier.fillMaxSize().layerBackdrop(layer))
+                }
+                CatalogPager(
+                    place = place,
+                    player = player,
+                    muted = muted,
+                    library = library,
+                    appearance = appearance,
+                    extraBottom = if (showBar) extraBottom else 0.dp,
+                    onTab = onTab,
+                    onOpenTheme = onOpenTheme,
+                    onBackTheme = onBackTheme,
+                    onOpenAbout = onOpenAbout,
+                    onBackAbout = onBackAbout,
+                    onAppearance = onAppearance,
+                    onSettings = onSettings,
+                    onMuted = onMuted,
+                    onClearCache = onClearCache,
+                    onExportDebug = onExportDebug,
+                    xCollect = xCollect,
+                    telegramCollect = telegramCollect,
+                    onOpenImport = onOpenImport,
+                    onBackImport = onBackImport,
+                    onPickFile = onPickFile,
+                    onExportGenerated = onExportGenerated,
+                    onExportAll = onExportAll,
+                )
+            }
         }
     }
 }
