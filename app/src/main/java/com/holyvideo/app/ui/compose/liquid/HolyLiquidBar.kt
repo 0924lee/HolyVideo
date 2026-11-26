@@ -3,7 +3,8 @@
 
 package com.holyvideo.app.ui.compose.liquid
 
-// Adapted from compose-miuix-ui example LiquidGlassNavigationBar.kt at tag v0.9.4.
+// Adapted from compose-miuix-ui example LiquidGlassNavigationBar.kt.
+// The capsule layout follows tag v0.9.4. The rim follows tag v0.9.5-rc01 EdgeStroke.
 // That example is adapted from Kyant0/AndroidLiquidGlass — https://github.com/Kyant0/AndroidLiquidGlass (Apache 2.0).
 // HolyVideo layout only. Not taken from a GPL-3.0 manager tree.
 
@@ -75,13 +76,13 @@ import top.yukonga.miuix.kmp.blur.BackdropEffectScope
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.blur
 import top.yukonga.miuix.kmp.blur.drawBackdrop
-import top.yukonga.miuix.kmp.blur.highlight.BloomStroke
-import top.yukonga.miuix.kmp.blur.highlight.Highlight
-import top.yukonga.miuix.kmp.blur.highlight.LightPosition
-import top.yukonga.miuix.kmp.blur.highlight.LightSource
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.blur.sensor.rememberDeviceTilt
+import top.yukonga.miuix.kmp.material.EdgeLightSource
+import top.yukonga.miuix.kmp.material.EdgePeak
+import top.yukonga.miuix.kmp.material.EdgeStroke
+import top.yukonga.miuix.kmp.material.drawEdgeStroke
+import top.yukonga.miuix.kmp.material.sensor.rememberDeviceTilt
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -90,24 +91,27 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private val indicatorSpecular: Highlight = Highlight(
+private val indicatorSpecular: EdgeStroke = EdgeStroke(
     width = 1.dp,
-    alpha = 1f,
-    style = BloomStroke(
-        color = Color.White.copy(alpha = 0.12f),
-        innerBlurRadius = 2.0.dp,
-        primaryLight = LightSource(
-            position = LightPosition(0.5f, -0.3f, -0.05f),
-            color = Color.White,
-            intensity = 1f,
-        ),
-        secondaryLight = LightSource(
-            position = LightPosition(0.5f, 0.8f, -0.5f),
-            color = Color.White,
-            intensity = 0.4f,
-        ),
-        dualPeak = true,
+    bevel = 2.0.dp,
+    color = Color.White.copy(alpha = 0.12f),
+    primary = EdgeLightSource(
+        x = 0.5f,
+        y = -0.3f,
+        z = -0.05f,
+        color = Color.White,
+        intensity = 1f,
     ),
+    secondary = EdgeLightSource(
+        x = 0.5f,
+        y = 0.8f,
+        z = -0.5f,
+        color = Color.White,
+        intensity = 0.4f,
+    ),
+    // Gravity-rotated lights sweep horizontally. Axial follows each light's own XY direction,
+    // which is how v0.9.5-rc01 replaces the removed BloomStroke dualPeak.
+    peak = EdgePeak.Axial,
 )
 
 private const val LIGHT_REF_X = 0.5f
@@ -132,22 +136,20 @@ private fun rememberQuantizedGravityAngle(): State<Float> {
 }
 
 @Composable
-private fun rememberGravityRotatedHighlight(base: Highlight, extraDegrees: Float): State<Highlight> {
+private fun rememberGravityRotatedStroke(base: EdgeStroke, extraDegrees: Float): State<EdgeStroke> {
     val gravityAngle = rememberQuantizedGravityAngle()
     return remember(gravityAngle, base, extraDegrees) {
         derivedStateOf {
-            val baseStyle = base.style as BloomStroke
-            val primary = baseStyle.primaryLight
             val rad = gravityAngle.value + (extraDegrees * PI / 180.0).toFloat()
+            val opposite = rad + PI.toFloat()
             base.copy(
-                style = baseStyle.copy(
-                    primaryLight = primary.copy(
-                        position = LightPosition(
-                            x = LIGHT_REF_X + cos(rad),
-                            y = LIGHT_REF_Y + sin(rad),
-                            z = primary.position.z,
-                        ),
-                    ),
+                primary = base.primary.copy(
+                    x = LIGHT_REF_X + cos(rad),
+                    y = LIGHT_REF_Y + sin(rad),
+                ),
+                secondary = base.secondary.copy(
+                    x = LIGHT_REF_X + cos(opposite),
+                    y = LIGHT_REF_Y + sin(opposite),
                 ),
             )
         }
@@ -205,19 +207,19 @@ internal fun pillDrawGutterDp(): Float {
     return (pastCapsule + 4f).coerceAtLeast(0f)
 }
 
-/** Library blur and highlight, without the example lens. */
+/** Library blur and a zero-width rim, without the example lens. */
 internal fun Modifier.catalogBlur(
     backdrop: Backdrop,
     shape: Shape,
     tint: Color,
-    highlight: Highlight,
+    highlight: EdgeStroke,
     radius: Dp,
     observe: () -> Int = { 0 },
 ): Modifier = drawBackdrop(
     backdrop = backdrop,
     shape = { shape },
     effects = { blur(radius.toPx(), radius.toPx()) },
-    highlight = { highlight },
+    onDrawFront = { drawEdgeStroke(shape, highlight) },
     onDrawSurface = {
         observe()
         drawRect(tint)
@@ -225,12 +227,18 @@ internal fun Modifier.catalogBlur(
 )
 
 /**
- * Blur fills the capsule and stops there. The card-sized glass stroke follows
- * [androidx.compose.foundation.shape.CircleShape] on a short wide capsule and
- * draws an elliptical ring plus a dirty halo. Width 0 and alpha 0 keep the
- * blurred fill without that ring. The liquid-glass specular is separate.
+ * Blur fills the capsule and stops there. A positive edge stroke on
+ * [androidx.compose.foundation.shape.CircleShape] over a short wide capsule
+ * draws an elliptical ring. Width 0 makes [drawEdgeStroke] skip that ring.
+ * The liquid-glass specular is separate.
  */
-internal val BlurFillHighlight = Highlight(width = 0.dp, alpha = 0f)
+internal val BlurFillHighlight = EdgeStroke(
+    width = 0.dp,
+    bevel = 0.dp,
+    color = Color.Transparent,
+    primary = EdgeLightSource(0.5f, 0.7f, 0f, intensity = 0f),
+    secondary = EdgeLightSource(0.5f, 0.7f, 0f, intensity = 0f),
+)
 
 internal val BlurOnlyRadius = 16.dp
 
@@ -359,8 +367,8 @@ internal fun HolyLiquidCapsule(
     // Officially that draw sits inside the capsule's offscreen clip. Here the icon
     // row is a sibling of the clip, so the rectangle's corners stick out, and a
     // light page clamps the add to an opaque plate. The press scale and the drag stay.
-    val baseHighlight = rememberGravityRotatedHighlight(indicatorSpecular, extraDegrees = -45f)
-    val pillHighlight = rememberGravityRotatedHighlight(indicatorSpecular, extraDegrees = 90f)
+    val baseStroke = rememberGravityRotatedStroke(indicatorSpecular, extraDegrees = -45f)
+    val pillStroke = rememberGravityRotatedStroke(indicatorSpecular, extraDegrees = 90f)
     val pageBackdrop = backdrop
     val combined = if (pageBackdrop == null) tabsBackdrop else rememberCombinedBackdrop(pageBackdrop, tabsBackdrop)
     val glassEffects: BackdropEffectScope.() -> Unit = remember { { liquidGlass() } }
@@ -370,8 +378,10 @@ internal fun HolyLiquidCapsule(
             drawRect(chrome?.glassTint ?: tint)
         }
     }
-    val bodyHighlight: BackdropEffectScope.() -> Highlight? = remember(baseHighlight) {
-        { baseHighlight.value.copy(alpha = 0.75f) }
+    val bodyFront: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = remember(baseStroke, pillShape) {
+        {
+            drawEdgeStroke(shape = pillShape, stroke = baseStroke.value, alpha = 0.75f)
+        }
     }
     val bodyScale: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit = remember(motion, dampedDrag) {
         {
@@ -411,7 +421,7 @@ internal fun HolyLiquidCapsule(
                         backdrop = pageBackdrop,
                         shape = shapeOf,
                         effects = glassEffects,
-                        highlight = bodyHighlight,
+                        onDrawFront = bodyFront,
                         layerBlock = bodyScale,
                         onDrawSurface = glassSurface,
                     ),
@@ -500,8 +510,10 @@ internal fun HolyLiquidCapsule(
                     )
                 }
             }
-            val pillHighlightOf: BackdropEffectScope.() -> Highlight? = remember(pillHighlight, pressStep) {
-                { pillHighlight.value.copy(alpha = press) }
+            val pillFront: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = remember(pillStroke, pillShape, pressStep) {
+                {
+                    drawEdgeStroke(shape = pillShape, stroke = pillStroke.value, alpha = press)
+                }
             }
             val pillSurface: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = remember(chrome, darkBar, pressStep, observeSample) {
                 {
@@ -543,7 +555,7 @@ internal fun HolyLiquidCapsule(
                                 backdrop = combined,
                                 shape = shapeOf,
                                 effects = pillEffects,
-                                highlight = pillHighlightOf,
+                                onDrawFront = pillFront,
                                 layerBlock = pillScale,
                                 onDrawSurface = pillSurface,
                             )

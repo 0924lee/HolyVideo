@@ -229,9 +229,10 @@ class DatabaseCompatibilityTest {
     fun testClasspathResolvesKotlinAndMiuixFromThisUpgrade() {
         assertEquals("2.4.21", KotlinVersion.CURRENT.toString())
         val merged = buildReport("manifest-merger-debug-report.txt")
-        assertTrue(merged.contains("top.yukonga.miuix.kmp:miuix-ui-android:0.9.4"))
-        assertTrue(merged.contains("top.yukonga.miuix.kmp:miuix-blur-android:0.9.4"))
-        assertTrue(merged.contains("top.yukonga.miuix.kmp:miuix-shader-android:0.9.4"))
+        assertTrue(merged.contains("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc01"))
+        assertTrue(merged.contains("top.yukonga.miuix.kmp:miuix-blur-android:0.9.5-rc01"))
+        assertTrue(merged.contains("top.yukonga.miuix.kmp:miuix-material-android:0.9.5-rc01"))
+        assertFalse(merged.contains("miuix-shader-android"))
         assertFalse(merged.contains("miuix-ui-android:0.9.1"))
     }
 

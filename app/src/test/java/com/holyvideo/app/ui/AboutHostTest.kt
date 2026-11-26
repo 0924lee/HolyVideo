@@ -27,7 +27,7 @@ import com.holyvideo.app.ui.compose.aboutDeveloperBlur
 import com.holyvideo.app.ui.compose.developerCardUsesBlur
 import com.holyvideo.app.ui.compose.effect.bgEffectDraws
 import com.holyvideo.app.ui.compose.effect.bgEffectLoopStarts
-import top.yukonga.miuix.kmp.blur.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import com.holyvideo.app.ui.compose.SettingsScreen
 import com.holyvideo.app.ui.compose.aboutWashColor
 import com.holyvideo.app.ui.compose.aboutWashFrames

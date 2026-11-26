@@ -32,7 +32,7 @@ data class Appearance(
     companion object {
         const val ACCENT: Long = 0xFF3482FF
         const val MONET_SDK = 31
-        // miuix-blur 0.9.4 ships runtime shaders and declares Android minSdk 33.
+        // miuix-blur 0.9.5-rc01 ships runtime shaders and declares Android minSdk 33.
         const val BLUR_SDK = 33
         const val GLASS_SDK = 33
 
