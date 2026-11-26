@@ -45,6 +45,7 @@ import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
+import top.yukonga.miuix.kmp.glass.GlassPopupSizing
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorRow
@@ -56,11 +57,11 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * The ways a catalog can be brought in. The first visit starts on X.
  * Choosing another way only changes which form is shown.
  */
-enum class ImportMethod(val label: String) {
-    X("从 X 生成"),
-    Telegram("从 Telegram 生成"),
-    PikPak("从PikPak生成"),
-    File("导入文件"),
+enum class ImportMethod(val label: String, val menuLabel: String) {
+    X("从 X 生成", "X"),
+    Telegram("从 Telegram 生成", "Telegram"),
+    PikPak("从PikPak生成", "PikPak"),
+    File("导入文件", "文件"),
     ;
 
     companion object {
@@ -179,10 +180,11 @@ internal fun ImportPage(
                         anchorBounds = anchorBounds,
                         anchor = methodAnchor,
                         backdrop = LocalCatalogPageBackdrop.current,
+                        sizing = GlassPopupSizing(minWidth = 112.dp),
                     ) {
                         ImportMethod.entries.forEach { entry ->
                             GlassPopupItem(
-                                text = entry.label,
+                                text = entry.menuLabel,
                                 selected = entry == method,
                                 onClick = {
                                     menu = false

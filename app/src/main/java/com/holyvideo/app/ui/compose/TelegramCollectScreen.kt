@@ -3,11 +3,11 @@ package com.holyvideo.app.ui.compose
 import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -52,6 +52,7 @@ import com.holyvideo.app.ui.TelegramCollectViewModel
 import com.holyvideo.app.ui.animatorDurationScale
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
 import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
@@ -170,6 +171,12 @@ internal fun TelegramCollectForm(
         if (scale <= 0f) 0 else 220
     }
     val guide = state.guide
+    val stepCount = 3
+    val stepProgress by animateFloatAsState(
+        targetValue = (guide.step.coerceIn(0, stepCount).toFloat() / stepCount.toFloat()).coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = motion),
+        label = "telegram-step-progress",
+    )
     val channelLayer: @Composable BoxScope.() -> Unit = { JoinedChannelPopup(channelHolder) }
     SideEffect {
         channelHolder.anchor = channelAnchor
@@ -237,6 +244,26 @@ internal fun TelegramCollectForm(
         val channelOverlay = LocalPageOverlaySlot.current
         SideEffect { channelOverlay?.install(channelLayer) }
         Column(Modifier.fillMaxWidth().animateContentSize(tween(motion))) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionHeading(guide.title) {
+                    TextAction("说明", emphasize = true, onClick = { help = true })
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LinearProgressIndicator(
+                        progress = stepProgress,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        "第 ${guide.step} 步，共 $stepCount 步",
+                        modifier = Modifier.padding(start = 12.dp),
+                        color = colors.onSurface,
+                        style = styles.footnote1,
+                    )
+                }
+            }
             AnimatedContent(
                 targetState = guide.step to guide.phase to guide.field,
                 transitionSpec = {
@@ -249,22 +276,9 @@ internal fun TelegramCollectForm(
                 label = "telegram-step",
             ) { _ ->
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionHeading(guide.title) {
-                        TextAction("说明", emphasize = true, onClick = { help = true })
+                    if (guide.field == TelegramInput.None && guide.body.isNotBlank()) {
+                        Text(guide.body, color = colors.onSurface, style = styles.body2)
                     }
-                    Text(
-                        "第 ${guide.step} 步，共 3 步",
-                        color = colors.onSurfaceVariantSummary,
-                        style = styles.footnote1,
-                    )
-                    if (guide.step > 1 && state.hasApi) {
-                        Text(
-                            "应用密钥已保存在这台手机上，这一步已跳过。",
-                            color = colors.onSurfaceVariantSummary,
-                            style = styles.footnote1,
-                        )
-                    }
-                    Text(guide.body, color = colors.onSurface, style = styles.body2)
                     when (guide.field) {
                         TelegramInput.Credentials -> CatalogGlassCard {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -344,7 +358,8 @@ internal fun TelegramCollectForm(
                 }
             }
             val statusColor = if (state.failed) colors.error else colors.onSurface
-            if (state.status.isNotBlank() && state.status != guide.body) {
+            val listedOnPage = state.status.startsWith("已列出") || state.status == com.holyvideo.app.telegram.TelegramChannelList.EMPTY
+            if (state.status.isNotBlank() && state.status != guide.body && !listedOnPage) {
                 Text(
                     state.status,
                     modifier = Modifier.padding(top = 8.dp),
@@ -422,23 +437,27 @@ internal fun TelegramCollectForm(
                         onPhase = { submitPhase = it },
                         onClick = submitClick,
                     )
-                    CatalogGlassCard(Modifier.weight(1f).height(rowHeight)) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(rowHeight)
-                                .glassPopupAnchorRow(channelAnchor)
-                                .onGloballyPositioned { channelHolder.bounds = it.boundsInWindow() }
-                                .clickable(enabled = !state.running && !state.busy) {
-                                    ScreenLog.action("telegram-collect", "channels")
-                                    onListChannels()
-                                }
-                                .padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("已加入", color = colors.onSurface, style = styles.body1)
-                        }
-                    }
+                    GuideButton(
+                        label = "选择频道",
+                        successCopy = "选择频道",
+                        failureCopy = "选择频道",
+                        successPulse = 0,
+                        failurePulse = 0,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(rowHeight)
+                            .glassPopupAnchorRow(channelAnchor)
+                            .onGloballyPositioned { channelHolder.bounds = it.boundsInWindow() },
+                        minHeight = rowHeight,
+                        verticalPadding = 8.dp,
+                        enabled = !state.running && !state.busy,
+                        primary = true,
+                        onClick = {
+                            ScreenLog.action("telegram-collect", "channels")
+                            onListChannels()
+                            false
+                        },
+                    )
                 }
             } else if (submit != null) {
                 GuideButton(
@@ -492,18 +511,13 @@ internal fun TelegramCollectForm(
                 }
             }
             if (state.hasApi || guide.step > 1) {
-                Text(
-                    "退出登录只删这台手机上的会话，密钥还在。清除密钥会连 api_id 和 api_hash 一起删。目录里的频道编号不改。",
-                    modifier = Modifier.padding(top = 8.dp),
-                    color = colors.onSurfaceVariantSummary,
-                    style = styles.footnote1,
-                )
-                FlowRow(modifier = Modifier.fillMaxWidth()) {
-                    TextAction("退出登录", enabled = !state.busy && !state.running, onClick = {
-                        confirm = TelegramConfirm.Logout
+                CatalogGlassCard {
+                    ActionRow("退出登录", icon = HolyIcons.Export, onClick = {
+                        if (!state.busy && !state.running) confirm = TelegramConfirm.Logout
                     })
-                    TextAction("清除密钥", destructive = true, enabled = !state.busy && !state.running, onClick = {
-                        confirm = TelegramConfirm.Forget
+                    Hairline()
+                    ActionRow("清除密钥", destructive = true, icon = HolyIcons.Trash, onClick = {
+                        if (!state.busy && !state.running) confirm = TelegramConfirm.Forget
                     })
                 }
             }
@@ -601,7 +615,7 @@ private fun BoxScope.JoinedChannelPopup(holder: JoinedChannelHolder) {
         backdrop = LocalCatalogPageBackdrop.current,
     ) {
             Text(
-            "已加入的频道",
+            "已加入${holder.choices.size}个频道",
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
             color = colors.onSurface,
             style = styles.title4,

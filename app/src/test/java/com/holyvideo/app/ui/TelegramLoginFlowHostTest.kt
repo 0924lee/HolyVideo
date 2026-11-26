@@ -40,7 +40,8 @@ class TelegramLoginFlowHostTest {
 
         val busy = labels(TelegramCollectUi(guide = TelegramAuthGuide.phone(), phase = TelegramPhase.NeedPhone, busy = true, hasApi = true))
         assertTrue(busy.any { it == "发送验证码" })
-        assertTrue(busy.any { it.contains("应用密钥已保存") })
+        assertFalse(busy.any { it.contains("应用密钥已保存") })
+        assertTrue(busy.any { it.contains("第 2 步，共 3 步") })
         assertFalse(busy.any { it == "api_id" })
     }
 
@@ -99,10 +100,10 @@ class TelegramLoginFlowHostTest {
         }
         settle(page)
         val labels = collect(page.formRoot() ?: error("listing form did not compose"))
-        assertTrue(labels.any { it == "已加入" })
+        assertTrue(labels.any { it == "选择频道" })
         assertTrue(labels.any { it == TelegramChannelList.LISTING })
         assertFalse(labels.any { it.contains("rememberCoroutineScope") || it.contains("left the composition") })
-        click(page, "已加入")
+        click(page, "选择频道")
         assertEquals(1, taps)
         activity.setContentView(View(activity))
         pump()
@@ -130,7 +131,8 @@ class TelegramLoginFlowHostTest {
         assertTrue(dialog?.isShowing != true)
         val root = page.formRoot() ?: error("channel popup did not compose")
         val labels = collect(root)
-        assertTrue(labels.joinToString(" | "), labels.any { it == "已加入的频道" })
+        assertTrue(labels.joinToString(" | "), labels.any { it == "已加入1个频道" })
+        assertFalse(labels.any { it == "已列出 1 个频道。" })
         assertTrue(labels.joinToString(" | "), labels.any { it == "红果演示" })
         assertFalse(labels.any { it.contains("rememberCoroutineScope") || it.contains("left the composition") })
         click(page, "红果演示")
@@ -144,7 +146,8 @@ class TelegramLoginFlowHostTest {
             val root = page.formRoot() ?: error("$choice form did not compose")
             val labels = collect(root)
             assertTrue(labels.any { it == "应用密钥" })
-            assertTrue(labels.any { it.contains("my.telegram.org") })
+            assertTrue(labels.any { it == "第 1 步，共 3 步" })
+            assertFalse(labels.any { it.contains("my.telegram.org") })
             assertTrue(labels.any { it == "保存并继续" })
             assertFalse(labels.any { it == "提交" })
         }
