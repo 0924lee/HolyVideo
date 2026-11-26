@@ -51,7 +51,9 @@ class BarFloatRenderTest {
         val gap = FloatingBarSpec.bottomGapDp(0) * density
         val capsule = FloatingBarSpec.CAPSULE_DP * density
         val metrics = FloatingBarSpec.metrics(3, bitmap.width / density.toFloat(), 0f)
-        val y = bitmap.height - gap - capsule / 2
+        // The vertical center of the middle tab is the resources glyph. Sample the card
+        // fill just inside the capsule's bottom edge, below the icon and the label.
+        val y = bitmap.height - gap - 16
         val margin = bitmap.getPixel(8, y)
         val body = bitmap.getPixel(bitmap.width / 2, y)
         val selectedX = ((metrics.sideDp + FloatingBarSpec.INNER_DP + metrics.itemDp * 2.5f) * density).toInt()
@@ -75,7 +77,7 @@ class BarFloatRenderTest {
     fun blurRequestOnApi31StaysASolidCapsule() {
         val bitmap = draw(floating = true, surface = BarSurface.Blur, name = "rendered-preview-api31-blur-fallback-not-a-phone.png")
         val density = 3
-        val y = bitmap.height - FloatingBarSpec.bottomGapDp(0) * density - FloatingBarSpec.CAPSULE_DP * density / 2
+        val y = bitmap.height - FloatingBarSpec.bottomGapDp(0) * density - 16
         val capsule = bitmap.getPixel(bitmap.width / 2, y)
         assertTrue(
             "api 31 capsule ${hex(capsule)} stays a solid card; this host does not run the glass shader",

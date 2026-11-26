@@ -62,7 +62,7 @@ import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.BackdropEffectScope
 import top.yukonga.miuix.kmp.blur.blur
 import top.yukonga.miuix.kmp.blur.drawBackdrop
-import top.yukonga.miuix.kmp.blur.highlight.Highlight
+import top.yukonga.miuix.kmp.material.drawEdgeStroke
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -246,7 +246,6 @@ private fun PlainCapsule(
             drawRect(chrome?.glassTint ?: Color.Transparent)
         }
     }
-    val blurHighlight: BackdropEffectScope.() -> Highlight? = remember { { BlurFillHighlight } }
     val shapeOf = remember(shape) { { shape } }
     val drawnPill = paint?.pill ?: pill
     val glyph = paint?.onSurface ?: colors.onSurface
@@ -285,7 +284,7 @@ private fun PlainCapsule(
                         backdrop = backdrop,
                         shape = shapeOf,
                         effects = blurEffects,
-                        highlight = blurHighlight,
+                        onDrawFront = { drawEdgeStroke(shape, BlurFillHighlight) },
                         onDrawSurface = blurSurface,
                     ),
             )

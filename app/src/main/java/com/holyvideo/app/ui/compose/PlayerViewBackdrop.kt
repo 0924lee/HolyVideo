@@ -50,7 +50,7 @@ internal class PlayerViewBackdrop(
         density: Density,
         coordinates: LayoutCoordinates?,
         layerBlock: (GraphicsLayerScope.() -> Unit)?,
-        downscaleFactor: Int,
+        downscaleFactor: Float,
     ) {
         val frame = sample.frame
         val coordinates = coordinates

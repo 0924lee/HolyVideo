@@ -10,8 +10,8 @@ import androidx.compose.ui.platform.LocalContext
 import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.ui.compose.effect.BgEffectBackground
 import com.holyvideo.app.ui.compose.effect.OS3_BG_FRAG
-import top.yukonga.miuix.kmp.blur.RuntimeShader
-import top.yukonga.miuix.kmp.blur.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.material.RuntimeShader
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 
 /** True when the about page is driving a per-frame loop. A zero duration scale leaves this false. */
 internal var aboutBackdropPlaying: Boolean = true

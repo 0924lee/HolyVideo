@@ -435,6 +435,6 @@ private object QuietBackdrop : Backdrop {
         density: Density,
         coordinates: LayoutCoordinates?,
         layerBlock: (GraphicsLayerScope.() -> Unit)?,
-        downscaleFactor: Int,
+        downscaleFactor: Float,
     ) = Unit
 }

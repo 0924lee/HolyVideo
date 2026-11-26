@@ -88,14 +88,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.ui.compose.effect.AboutCardBlend
-import com.holyvideo.app.ui.compose.liquid.BlurFillHighlight
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.BlurDefaults
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
-import top.yukonga.miuix.kmp.blur.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.max
@@ -219,7 +218,6 @@ private fun DeveloperAvatarCard(
                     AboutCardBlend.PuredRegularLight
                 },
             ),
-            highlight = BlurFillHighlight,
         )
     } else {
         Modifier
