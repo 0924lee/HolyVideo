@@ -37,10 +37,20 @@ import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-private const val HELP =
-    "登录你的网盘账号，选一个文件夹，导入这个文件夹和子文件夹里的视频。\n\n" +
-        "这不是 PikPak 官方客户端。登录状态保存在这台手机上，下次不用重新输入。默认不保存密码。\n\n" +
-        "退出登录只删除登录状态。清除登录还会删掉这台手机上记住的密码。目录里的文件编号不受影响。"
+private val HELP_NOTES = listOf(
+    "做什么" to listOf(
+        "登录你的网盘账号，选一个文件夹。",
+        "导入这个文件夹和子文件夹里的视频。",
+    ),
+    "登录" to listOf(
+        "这不是 PikPak 官方客户端。",
+        "登录状态保存在这台手机上，下次不用重新输入。默认不保存密码。",
+    ),
+    "退出" to listOf(
+        "退出登录只删除登录状态。",
+        "清除登录还会删掉这台手机上记住的密码。目录里的文件编号不受影响。",
+    ),
+)
 
 @Composable
 fun PikPakCollectScreen(
@@ -133,7 +143,12 @@ internal fun PikPakCollectForm(
         else -> "idle"
     }
     Column(Modifier.fillMaxWidth().padding(top = 12.dp).animateContentSize(tween(motion))) {
-        Text(HELP, color = colors.onSurfaceVariantSummary, style = styles.footnote1)
+        HELP_NOTES.forEach { (heading, lines) ->
+            Text(heading, color = colors.onSurface, style = styles.footnote1)
+            lines.forEach { line ->
+                Text(line, color = colors.onSurfaceVariantSummary, style = styles.footnote2)
+            }
+        }
         ImportFade(target = showLogin, label = "pikpak-session") { signingIn ->
             if (signingIn) {
             HolyTextField(
@@ -193,7 +208,7 @@ internal fun PikPakCollectForm(
             )
             } else {
             val where = state.path.joinToString(" / ") { it.name }.ifBlank { "网盘根目录" }
-            GroupCard {
+            CatalogGlassCard {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Text(
                         "已登录 ${state.account}",
@@ -214,7 +229,7 @@ internal fun PikPakCollectForm(
             }
             if (state.path.isNotEmpty()) {
                 Column(Modifier.padding(top = 8.dp)) {
-                    GroupCard {
+                    CatalogGlassCard {
                         ActionRow("上一级", icon = HolyIcons.Back, onClick = onUp)
                     }
                 }
@@ -252,7 +267,7 @@ internal fun PikPakCollectForm(
                     InfiniteProgressIndicator(Modifier.padding(vertical = 8.dp))
                 }
                 state.failed && !state.importing -> {
-                    GroupCard {
+                    CatalogGlassCard {
                         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                             Text(state.status, color = colors.error, style = styles.body2, maxLines = 4, overflow = TextOverflow.Ellipsis)
                         }
@@ -261,7 +276,7 @@ internal fun PikPakCollectForm(
                     }
                 }
                 state.folders.isEmpty() -> {
-                    GroupCard {
+                    CatalogGlassCard {
                         Text(
                             "这个位置没有子文件夹。上面的按钮仍会导入这里的视频。",
                             modifier = Modifier.padding(16.dp),
@@ -272,7 +287,7 @@ internal fun PikPakCollectForm(
                 }
                 else -> {
                     val rows = state.folders.size.coerceAtMost(6)
-                    GroupCard {
+                    CatalogGlassCard {
                         LazyColumn(Modifier.height((rows * 64).dp)) {
                             itemsIndexed(state.folders, key = { _, folder -> folder.id }) { index, folder ->
                                 FolderRow(
@@ -290,7 +305,7 @@ internal fun PikPakCollectForm(
                 }
             }
             SectionLabel("登录")
-            GroupCard {
+            CatalogGlassCard {
                 ActionRow("退出登录", icon = HolyIcons.Export, onClick = { confirm = "logout" })
                 Hairline()
                 ActionRow("清除登录", destructive = true, icon = HolyIcons.Trash, onClick = { confirm = "forget" })
@@ -313,7 +328,7 @@ internal fun PikPakCollectForm(
             }
         }
         if (confirm == "logout") {
-            Text("退出登录会删除这台手机上的登录状态。目录不受影响。", color = colors.onSurface, style = styles.footnote1)
+            Text("退出登录只删这台手机上的登录。目录不改。", color = colors.onSurface, style = styles.footnote1)
             TextAction("确认退出", destructive = true, onClick = {
                 confirm = ""
                 onLogout()
@@ -321,7 +336,7 @@ internal fun PikPakCollectForm(
             TextAction("取消", onClick = { confirm = "" })
         }
         if (confirm == "forget") {
-            Text("清除登录会连记住的密码一起删除。目录不受影响。", color = colors.onSurface, style = styles.footnote1)
+            Text("清除登录会连记住的密码一起删。目录不改。", color = colors.onSurface, style = styles.footnote1)
             TextAction("确认清除", destructive = true, onClick = {
                 confirm = ""
                 onForget()

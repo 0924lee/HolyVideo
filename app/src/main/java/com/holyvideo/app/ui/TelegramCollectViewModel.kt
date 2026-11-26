@@ -43,6 +43,7 @@ class TelegramCollectViewModel(app: Application) : AndroidViewModel(app) {
     val ui: StateFlow<TelegramCollectUi> = _ui.asStateFlow()
     private var job: Job? = null
     private var channelJob: Job? = null
+    private var knownChannels: List<TelegramChatChoice> = emptyList()
     private var catalogId: String? = null
     private var allowJoin = false
 
@@ -163,16 +164,15 @@ class TelegramCollectViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadChannels() {
-        if (!TelegramChannelList.start(channelJob?.isActive == true)) {
-            _ui.update { it.copy(listingChannels = true, status = TelegramChannelList.LISTING) }
-            return
+        val known = knownChannels
+        if (known.isNotEmpty()) {
+            _ui.update { it.copy(channels = known, listingChannels = false) }
         }
+        if (!TelegramChannelList.start(channelJob?.isActive == true)) return
         channelJob = viewModelScope.launch {
-            _ui.update {
-                it.copy(listingChannels = true, failed = false, channels = null, status = TelegramChannelList.LISTING)
-            }
             try {
                 val choices = client.joinedChannels()
+                knownChannels = choices
                 _ui.update { current ->
                     current.copy(
                         listingChannels = false,
@@ -202,9 +202,10 @@ class TelegramCollectViewModel(app: Application) : AndroidViewModel(app) {
             } catch (error: Exception) {
                 val message = TelegramChannelList.visibleFailure(error) ?: return@launch
                 _ui.update { current ->
+                    val kept = knownChannels.takeIf { it.isNotEmpty() }
                     current.copy(
                         listingChannels = false,
-                        channels = null,
+                        channels = kept,
                         failed = !current.running,
                         status = if (current.running) current.status else message,
                     )

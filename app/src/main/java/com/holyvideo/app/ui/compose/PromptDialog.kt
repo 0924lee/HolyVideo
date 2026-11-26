@@ -26,6 +26,7 @@ internal fun PromptDialog(
     destructive: Boolean = false,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    notes: List<Pair<String, List<String>>>? = null,
     extra: @Composable () -> Unit = {},
 ) {
     val colors = MiuixTheme.colorScheme
@@ -40,7 +41,24 @@ internal fun PromptDialog(
                         .verticalScroll(rememberScrollState())
                         .padding(top = 8.dp),
                 ) {
-                    if (message.isNotBlank()) {
+                    if (notes != null) {
+                        notes.forEachIndexed { index, (heading, lines) ->
+                            Text(
+                                heading,
+                                modifier = Modifier.padding(top = if (index == 0) 4.dp else 12.dp),
+                                color = colors.onSurface,
+                                style = styles.body1,
+                            )
+                            lines.forEach { line ->
+                                Text(
+                                    line,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                    color = colors.onSurfaceVariantSummary,
+                                    style = styles.body2,
+                                )
+                            }
+                        }
+                    } else if (message.isNotBlank()) {
                         Text(message, color = colors.onSurfaceVariantSummary, style = styles.body2)
                     }
                     extra()

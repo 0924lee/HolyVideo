@@ -39,7 +39,7 @@ fun ThemeScreen(
     onBack: () -> Unit,
     extraBottom: Dp = 0.dp,
 ) {
-    HolyPage(title = "主题设置", onBack = onBack, extraBottom = extraBottom) {
+    HolyPage(title = "主题设置", onBack = onBack, extraBottom = extraBottom, pageGlass = true) {
         ThemeSettingsBody(appearance, onAppearance)
     }
 }
@@ -85,7 +85,7 @@ internal fun ThemeSettingsBody(
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            GroupCard {
+            CatalogGlassCard {
                 ToggleRow(
                     title = "Monet 颜色",
                     summary = effect.monetNote ?: "用系统强调色",
@@ -94,7 +94,7 @@ internal fun ThemeSettingsBody(
                     icon = HolyIcons.Palette,
                 ) { onAppearance(appearance.copy(monet = it)) }
             }
-            GroupCard {
+            CatalogGlassCard {
                 ToggleRow(
                     title = "模糊",
                     summary = effect.blurNote ?: "资源和设置模糊底栏后面的页面。播放页是深色玻璃外观，透出视频，不折射画面",
@@ -103,7 +103,7 @@ internal fun ThemeSettingsBody(
                     icon = HolyIcons.Blur,
                 ) { onAppearance(appearance.copy(blur = it)) }
             }
-            GroupCard {
+            CatalogGlassCard {
                 ToggleRow(
                     title = "悬浮底栏",
                     summary = "底栏收成圆角胶囊",
@@ -111,7 +111,7 @@ internal fun ThemeSettingsBody(
                     icon = HolyIcons.Capsule,
                 ) { onAppearance(appearance.copy(floatingBar = it)) }
             }
-            GroupCard {
+            CatalogGlassCard {
                 ToggleRow(
                     title = "液态玻璃",
                     summary = effect.glassNote ?: "资源和设置折射底栏后面的页面。播放页是深色玻璃外观，透出视频，不折射画面",

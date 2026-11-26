@@ -148,7 +148,7 @@ fun XCollectScreen(
         SectionHeading("账号") {
             TextAction(XCollectCopy.helpButton, emphasize = true, onClick = { help = true })
         }
-        GroupCard {
+        CatalogGlassCard {
             Column(Modifier.padding(12.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
                 HolyTextField(
                     value = handle,
@@ -181,12 +181,12 @@ fun XCollectScreen(
             model.forget()
         })
         SectionHeading("范围")
-        GroupCard {
-            ToggleRow(XCollectCopy.remember, "失效前不用再贴", rememberLogin) { rememberLogin = it }
+        CatalogGlassCard {
+            ToggleRow(XCollectCopy.remember, "失效前可留空", rememberLogin) { rememberLogin = it }
             Hairline()
             ToggleRow(XCollectCopy.skipReplies, "不收录回复", skipReplies) { skipReplies = it }
             Hairline()
-            ToggleRow(XCollectCopy.includeRetweets, "默认不包含", includeRetweets) { includeRetweets = it }
+            ToggleRow(XCollectCopy.includeRetweets, "默认关闭", includeRetweets) { includeRetweets = it }
             Hairline()
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                 HolyTextField(
@@ -226,6 +226,7 @@ fun XCollectScreen(
             title = "从 X 生成",
             onBack = onBack,
             footer = { actions() },
+            pageGlass = true,
         ) {
             Column(Modifier.fillMaxWidth().animateContentSize(tween(motion))) {
                 fields()
@@ -235,7 +236,8 @@ fun XCollectScreen(
     if (help) {
         PromptDialog(
             title = XCollectCopy.helpTitle,
-            message = XCollectCopy.help,
+            message = "",
+            notes = XCollectCopy.helpSections,
             confirm = "知道了",
             dismiss = null,
             onConfirm = { help = false },

@@ -35,12 +35,25 @@ class CatalogBackdropSlot {
 }
 
 /**
- * Backdrop for the catalog pages. [rememberLayerBackdrop] is not called below
- * Android 13: miuix-blur's Android archive declares minSdk 33 and its blur path
- * is runtime shaders. Older devices keep a solid bar.
+ * Backdrop for the self-built bar. [rememberLayerBackdrop] is not called below
+ * Android 13: the blur path is runtime shaders. Older devices keep a solid bar.
+ *
+ * The layer records the shell that wears it, which is the wash and the pages.
+ * A flat placeholder left the blur and the liquid glass with nothing to refract.
+ * Official glass does not read this layer. It reads [rememberCatalogPageBackdrop].
  */
 @Composable
 internal fun rememberCatalogBackdrop(): LayerBackdrop? {
+    if (Build.VERSION.SDK_INT < Appearance.BLUR_SDK) return null
+    return rememberLayerBackdrop()
+}
+
+/**
+ * Backdrop for official page glass. Records whatever composable wears
+ * [top.yukonga.miuix.kmp.blur.layerBackdrop] with this instance, which is the wash.
+ */
+@Composable
+internal fun rememberCatalogPageBackdrop(): LayerBackdrop? {
     if (Build.VERSION.SDK_INT < Appearance.BLUR_SDK) return null
     return rememberLayerBackdrop()
 }

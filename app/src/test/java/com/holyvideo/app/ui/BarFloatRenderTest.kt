@@ -135,16 +135,20 @@ class BarFloatRenderTest {
             appearance = forced.copy(floatingBar = false),
             videoUnderlay = true,
         )
-        val edge = docked.getPixel(24, docked.height - 176)
+        val capsuleY = (docked.height - (20 + 27) * density).coerceIn(0, docked.height - 1)
+        val capX = ((12 + 18) * density).coerceIn(0, docked.width - 1)
+        val edge = docked.getPixel(capX, capsuleY)
         assertTrue("docked play ${hex(edge)} stays dark", lum(edge) < 0.45f)
     }
 
     @Test
-    fun dockedBarReachesTheScreenEdge() {
+    fun dockedBarIsAnInsetCapsule() {
         val bitmap = draw(floating = false, name = "rendered-preview-docked-bar-light-not-a-phone.png")
-        val edge = bitmap.getPixel(4, bitmap.height - 8)
-        val gap = bitmap.getPixel(8, bitmap.height - 8)
-        assertTrue("docked edge ${hex(edge)} / ${hex(gap)}", channel(edge, gap) < 24)
+        val density = 3f
+        val corner = bitmap.getPixel(4, bitmap.height - 8)
+        val y = (bitmap.height - (20f + 27f) * density).toInt().coerceIn(0, bitmap.height - 1)
+        val capsule = bitmap.getPixel(bitmap.width / 2, y)
+        assertTrue("inset capsule corner ${hex(corner)} body ${hex(capsule)}", channel(corner, capsule) > 12)
     }
 
     @Test

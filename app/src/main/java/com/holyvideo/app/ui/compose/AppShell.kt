@@ -7,7 +7,6 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +15,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -24,6 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -79,7 +80,12 @@ fun AppShell(
         val sdk = android.os.Build.VERSION.SDK_INT
         val surface = AppearancePolicy.barSurface(place, appearance, sdk)
         val catalogBackdrop = rememberCatalogBackdrop()
-        val layer = catalogBackdrop?.takeIf { AppearancePolicy.recordsBackdrop(surface) }
+        // The floating bar samples this layer only while blur or liquid glass is on.
+        // The official bar, used when floating is off, samples the same layer. It sits in
+        // another view, so it does not share a backdrop with the page glass.
+        val layer = catalogBackdrop?.takeIf {
+            !appearance.floatingBar || AppearancePolicy.recordsBackdrop(surface)
+        }
         SideEffect { slot.backdrop = layer }
         DisposableEffect(catalogBackdrop) {
             onDispose {
@@ -87,38 +93,46 @@ fun AppShell(
             }
         }
         val extraBottom = with(density) { extraBottomPx.toDp() }
-        val colors = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
-        Box(
-            Modifier
-                .fillMaxSize()
-                .then(if (layer != null) Modifier.layerBackdrop(layer) else Modifier)
-                .background(GroupedSurface.page(colors)),
-        ) {
-            CatalogPager(
-                place = place,
-                player = player,
-                muted = muted,
-                library = library,
-                appearance = appearance,
-                extraBottom = if (showBar) extraBottom else 0.dp,
-                onTab = onTab,
-                onOpenTheme = onOpenTheme,
-                onBackTheme = onBackTheme,
-                onOpenAbout = onOpenAbout,
-                onBackAbout = onBackAbout,
-                onAppearance = onAppearance,
-                onSettings = onSettings,
-                onMuted = onMuted,
-                onClearCache = onClearCache,
-                onExportDebug = onExportDebug,
-                xCollect = xCollect,
-                telegramCollect = telegramCollect,
-                onOpenImport = onOpenImport,
-                onBackImport = onBackImport,
-                onPickFile = onPickFile,
-                onExportGenerated = onExportGenerated,
-                onExportAll = onExportAll,
-            )
+        val pageBackdrop = rememberCatalogPageBackdrop()
+        CompositionLocalProvider(LocalCatalogPageBackdrop provides pageBackdrop) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .then(if (layer != null) Modifier.layerBackdrop(layer) else Modifier),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .then(if (pageBackdrop != null) Modifier.layerBackdrop(pageBackdrop) else Modifier),
+                ) {
+                    CatalogWash()
+                }
+                CatalogPager(
+                    place = place,
+                    player = player,
+                    muted = muted,
+                    library = library,
+                    appearance = appearance,
+                    extraBottom = if (showBar) extraBottom else 0.dp,
+                    onTab = onTab,
+                    onOpenTheme = onOpenTheme,
+                    onBackTheme = onBackTheme,
+                    onOpenAbout = onOpenAbout,
+                    onBackAbout = onBackAbout,
+                    onAppearance = onAppearance,
+                    onSettings = onSettings,
+                    onMuted = onMuted,
+                    onClearCache = onClearCache,
+                    onExportDebug = onExportDebug,
+                    xCollect = xCollect,
+                    telegramCollect = telegramCollect,
+                    onOpenImport = onOpenImport,
+                    onBackImport = onBackImport,
+                    onPickFile = onPickFile,
+                    onExportGenerated = onExportGenerated,
+                    onExportAll = onExportAll,
+                )
+            }
         }
     }
 }
@@ -171,7 +185,11 @@ internal fun CatalogTabPager(
             snapAnimationSpec = pacedCatalogSpring(),
         ),
     ) { page ->
-        content(page)
+        // Each page's glass is drawn 24dp past its own edge. Without this clip
+        // the next page's left edge stays painted on top of the current page.
+        Box(Modifier.fillMaxSize().clipToBounds()) {
+            content(page)
+        }
     }
 }
 

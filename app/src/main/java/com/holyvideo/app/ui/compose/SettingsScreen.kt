@@ -1,5 +1,6 @@
 package com.holyvideo.app.ui.compose
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Column
@@ -70,16 +71,30 @@ fun SettingsScreen(
         if (step != null) ScreenLog.action("settings", step)
         onSettings(current)
     }
+    val colors = MiuixTheme.colorScheme
+    val styles = MiuixTheme.textStyles
     HolyPage(
         title = "设置",
-        actionLabel = if (onClose != null) "关闭" else null,
-        onAction = onClose,
         reserveInsets = onClose == null,
         extraBottom = extraBottom,
+        pageGlass = true,
+        glassHeader = true,
+        headerActions = {
+            if (onClose != null) {
+                Text(
+                    "关闭",
+                    modifier = Modifier
+                        .clickable(onClick = onClose)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    color = colors.primary,
+                    style = styles.body1,
+                )
+            }
+        },
     ) {
         if (onOpenTheme != null) {
             SectionLabel("外观")
-            GroupCard {
+            CatalogGlassCard {
                 NavRow(
                     title = "主题设置",
                     summary = "更多主题选项",
@@ -89,7 +104,7 @@ fun SettingsScreen(
             }
         }
         SectionLabel("播放")
-        GroupCard {
+        CatalogGlassCard {
             SettingSliderRow(
                 title = "倍速",
                 summary = "当前这条立即换速",
@@ -128,7 +143,7 @@ fun SettingsScreen(
         }
 
         SectionLabel("声音")
-        GroupCard {
+        CatalogGlassCard {
             ToggleRow("静音", "关闭视频声音", soundOff, icon = HolyIcons.Mute) {
                 soundOff = it
                 ScreenLog.action("settings", "mute")
@@ -145,7 +160,7 @@ fun SettingsScreen(
         }
 
         SectionLabel("画面")
-        GroupCard {
+        CatalogGlassCard {
             val scales = listOf(ScaleMode.AUTO, ScaleMode.CONTAIN, ScaleMode.COVER)
             val scaleLabels = listOf("自动", "完整", "铺满")
             SettingSliderRow(
@@ -162,7 +177,7 @@ fun SettingsScreen(
         }
 
         SectionLabel("界面")
-        GroupCard {
+        CatalogGlassCard {
             ToggleRow("资源预览图", "关闭后只显示来源图标", current.coverPreviews, icon = HolyIcons.Cover) {
                 push(current.copy(coverPreviews = it), "cover-previews")
             }
@@ -191,14 +206,14 @@ fun SettingsScreen(
         }
 
         SectionLabel("清晰度")
-        GroupCard {
+        CatalogGlassCard {
             ToggleRow("记住清晰度", "下次沿用这次的选择", current.rememberQuality, icon = HolyIcons.Sliders) {
                 push(current.copy(rememberQuality = it), "quality")
             }
         }
 
         SectionLabel("缓存")
-        GroupCard {
+        CatalogGlassCard {
             CacheLimit(
                 mb = current.cacheLimitMb,
                 onChange = { mb -> push(current.copy(cacheLimitMb = mb), null) },
@@ -212,7 +227,7 @@ fun SettingsScreen(
         }
 
         SectionLabel("调试")
-        GroupCard {
+        CatalogGlassCard {
             ToggleRow("调试日志", "打开后记在本机并显示耗时", current.debugLog, icon = HolyIcons.Log) {
                 push(current.copy(debugLog = it), "debug-log")
             }

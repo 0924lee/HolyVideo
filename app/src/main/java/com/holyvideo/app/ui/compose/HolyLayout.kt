@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -23,8 +25,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,10 +43,15 @@ import androidx.compose.ui.graphics.vector.VectorGroup
 import androidx.compose.ui.graphics.vector.VectorNode
 import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.os.Build
+import com.holyvideo.app.shell.Appearance
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
@@ -49,6 +59,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal object HolyIcons {
@@ -85,6 +96,11 @@ internal object HolyIcons {
         lineTo(21.2f, 20.6f)
         lineTo(2.8f, 20.6f)
         close()
+    }
+    val Menu: ImageVector = icon("Menu") {
+        disc(12f, 5.2f, 1.6f)
+        disc(12f, 12f, 1.6f)
+        disc(12f, 18.8f, 1.6f)
     }
     val SourceX: ImageVector = drawn("SourceX") {
         path(fill = SolidColor(Color.Black)) {
@@ -731,6 +747,39 @@ internal fun glyphInk(icon: ImageVector): GlyphInk {
     return GlyphInk(left, top, right, bottom)
 }
 
+/** Height of the scrolling page body, so an empty library can center its mark. */
+internal val LocalHolyViewport = staticCompositionLocalOf { 0.dp }
+
+/**
+ * A child inside the scrolling page can publish one overlay drawn with the
+ * page chrome, outside the scroll. The scroll's height is unbounded, so a
+ * glass popup composed in the list would be clipped or stretched.
+ */
+internal class PageOverlaySlot {
+    var revision by mutableIntStateOf(0)
+        private set
+    var content: (@Composable BoxScope.() -> Unit)? = null
+        private set
+
+    fun install(layer: @Composable BoxScope.() -> Unit) {
+        if (content != null) return
+        content = layer
+        revision++
+    }
+}
+
+internal val LocalPageOverlaySlot = staticCompositionLocalOf<PageOverlaySlot?> { null }
+
+@Composable
+private fun Modifier.pagePlate(pageGlass: Boolean, canvas: Color?): Modifier {
+    val backdrop = if (pageGlass) LocalCatalogPageBackdrop.current else null
+    return if (backdrop != null && isRuntimeShaderSupported()) {
+        catalogPageGlass(backdrop)
+    } else {
+        background(canvas ?: GroupedSurface.page(MiuixTheme.colorScheme))
+    }
+}
+
 /**
  * Fixed header, scrolling body, optional footer.
  * Activity pages keep status, navigation and keyboard insets outside that scroll.
@@ -751,56 +800,108 @@ internal fun HolyPage(
     overlayFooter: Boolean = false,
     decoration: (@Composable () -> Unit)? = null,
     canvas: Color? = null,
+    pageGlass: Boolean = false,
+    glassHeader: Boolean = false,
+    navigationIcon: (@Composable () -> Unit)? = null,
+    headerActions: @Composable RowScope.() -> Unit = {},
+    pageOverlay: @Composable BoxScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (footer != null && overlayFooter) {
         OverlayHolyPage(
-            title, onBack, actionLabel, onAction, reserveInsets, extraBottom,             footer, decoration, canvas, content,
+            title = title,
+            onBack = onBack,
+            actionLabel = actionLabel,
+            onAction = onAction,
+            reserveInsets = reserveInsets,
+            extraBottom = extraBottom,
+            footer = footer,
+            decoration = decoration,
+            canvas = canvas,
+            pageGlass = pageGlass,
+            content = content,
         )
         return
     }
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
-    val inset = if (reserveInsets) {
-        Modifier.windowInsetsPadding(WindowInsets.safeDrawing).imePadding()
+    val density = LocalDensity.current
+    val scroll = rememberScrollState()
+    var barHeight by remember { mutableStateOf(0.dp) }
+    var viewport by remember { mutableStateOf(0.dp) }
+    val contentBackdrop = if (glassHeader && Build.VERSION.SDK_INT >= Appearance.BLUR_SDK) {
+        rememberLayerBackdrop()
     } else {
-        Modifier
+        null
     }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(canvas ?: GroupedSurface.page(colors))
-            .then(inset),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+    // 1.7.76 stopped applying horizontal safe-drawing. The column still called
+    // imePadding(), which pads every side of the IME inset. On the 1.7.76
+    // screenshots the cards start 16dp from the left and stop 24dp from the
+    // right, and the wash itself reaches both physical edges. That extra 8dp
+    // is the only horizontal inset this column still applied. Keyboard clearance
+    // stays on the bottom: safe-drawing already includes the IME bottom.
+    val inset = when {
+        !reserveInsets -> Modifier.imePadding()
+        glassHeader -> Modifier
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+        else -> Modifier.windowInsetsPadding(WindowInsets.safeDrawing).imePadding()
+    }
+    val overlaySlot = remember { PageOverlaySlot() }
+    CompositionLocalProvider(LocalPageOverlaySlot provides overlaySlot) {
+    Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(if (contentBackdrop != null) Modifier.layerBackdrop(contentBackdrop) else Modifier),
         ) {
-            if (onBack != null) {
-                IconButton(onClick = onBack) {
-                    Icon(HolyIcons.Back, contentDescription = "返回", tint = colors.onSurface)
+        Box(Modifier.fillMaxSize().pagePlate(pageGlass, canvas))
+        Column(
+            Modifier
+                .fillMaxSize()
+                .then(inset),
+        ) {
+        if (!glassHeader) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack) {
+                        Icon(HolyIcons.Back, contentDescription = "返回", tint = colors.onSurface)
+                    }
                 }
-            }
-            Text(
-                title,
-                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                color = colors.onSurface,
-                style = styles.title2,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (actionLabel != null && onAction != null) {
-                HeaderAction(actionLabel, onAction)
+                Text(
+                    title,
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                    color = colors.onSurface,
+                    style = styles.title2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (actionLabel != null && onAction != null) {
+                    HeaderAction(actionLabel, onAction)
+                }
             }
         }
         Column(
             Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
+                .onSizeChanged { size ->
+                    if (size.height <= 0) return@onSizeChanged
+                    val raw = with(density) { size.height.toDp() }
+                    val body = (raw - if (glassHeader) barHeight else 0.dp).coerceAtLeast(1.dp)
+                    if (body != viewport) viewport = body
+                }
+                .verticalScroll(scroll)
+                .padding(top = if (glassHeader) barHeight else 0.dp)
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 20.dp + if (footer == null) extraBottom else 0.dp),
-            content = content,
-        )
+        ) {
+            val scope = this
+            CompositionLocalProvider(LocalHolyViewport provides viewport) {
+                scope.content()
+            }
+        }
         if (footer != null) {
             Column(
                 Modifier
@@ -811,6 +912,42 @@ internal fun HolyPage(
                 content = footer,
             )
         }
+        }
+        if (decoration != null) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(top = if (glassHeader) barHeight else 0.dp)
+                    .then(inset)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                decoration()
+            }
+        }
+        }
+        CompositionLocalProvider(LocalCatalogContentBackdrop provides contentBackdrop) {
+            if (glassHeader) {
+                CatalogGlassHeader(
+                    title = title,
+                    scrolled = scroll.canScrollBackward,
+                    backdrop = contentBackdrop,
+                    navigationIcon = navigationIcon,
+                    actions = headerActions,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .onSizeChanged { size ->
+                            if (barHeight == 0.dp && size.height > 0) {
+                                barHeight = with(density) { size.height.toDp() }
+                            }
+                        },
+                )
+            }
+            pageOverlay()
+            val overlayRevision = overlaySlot.revision
+            if (overlayRevision > 0) overlaySlot.content?.invoke(this)
+        }
+    }
     }
 }
 
@@ -831,6 +968,7 @@ private fun OverlayHolyPage(
     footer: @Composable ColumnScope.() -> Unit,
     decoration: (@Composable () -> Unit)?,
     canvas: Color?,
+    pageGlass: Boolean,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -845,12 +983,13 @@ private fun OverlayHolyPage(
     }
     val clearance = with(density) { overlayPx.toDp() }
     val header = with(density) { headerPx.toDp() }
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(canvas ?: GroupedSurface.page(colors))
-            .then(inset),
-    ) {
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().pagePlate(pageGlass, canvas))
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(inset),
+        ) {
         Column(Modifier.fillMaxSize()) {
             Row(
                 Modifier
@@ -910,6 +1049,7 @@ private fun OverlayHolyPage(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             content = footer,
         )
+        }
     }
 }
 

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.captionBar
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
@@ -30,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
@@ -43,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.shell.AppearancePolicy
 import com.holyvideo.app.shell.BarSurface
 import com.holyvideo.app.shell.BarTone
@@ -52,7 +55,6 @@ import com.holyvideo.app.shell.ShellMotion
 import com.holyvideo.app.shell.ShellNavigation
 import com.holyvideo.app.ui.compose.liquid.BlurFillHighlight
 import com.holyvideo.app.ui.compose.liquid.BlurOnlyRadius
-import com.holyvideo.app.ui.compose.liquid.DockBlurShape
 import com.holyvideo.app.ui.compose.liquid.HolyLiquidCapsule
 import com.holyvideo.app.ui.compose.liquid.pillDrawGutterDp
 import com.holyvideo.app.ui.compose.liquid.playGlassPlate
@@ -62,6 +64,11 @@ import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.BackdropEffectScope
 import top.yukonga.miuix.kmp.blur.blur
 import top.yukonga.miuix.kmp.blur.drawBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassNavigationBar
+import top.yukonga.miuix.kmp.glass.GlassNavigationItem
+import top.yukonga.miuix.kmp.material.GlassDefaults
 import top.yukonga.miuix.kmp.material.drawEdgeStroke
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -108,18 +115,101 @@ fun MainTabBar(
             modifier = modifier,
         )
     } else {
-        DockedTabs(
-            selected = selected,
-            chain = chain,
-            backdrop = backdrop,
-            motion = motion,
-            videoUnderlay = videoUnderlay,
-            chrome = chrome,
-            paint = paint,
-            observeSample = observeSample,
-            onSelect = onSelect,
-            onHeight = onHeight,
-            modifier = modifier,
+        val onPlay = videoUnderlay || (paint?.catalog ?: 1f) < 0.5f
+        if (onPlay) {
+            HolyTheme(Appearance().forPlayBar()) {
+                OfficialTabs(
+                    selected = selected,
+                    backdrop = null,
+                    dark = true,
+                    onSelect = onSelect,
+                    onHeight = onHeight,
+                    modifier = modifier,
+                )
+            }
+        } else {
+            OfficialTabs(
+                selected = selected,
+                backdrop = backdrop?.takeIf { Build.VERSION.SDK_INT >= Appearance.GLASS_SDK },
+                dark = MiuixTheme.colorScheme.background.luminance() < 0.5f,
+                onSelect = onSelect,
+                onHeight = onHeight,
+                modifier = modifier,
+            )
+        }
+    }
+}
+
+/**
+ * Official Miuix glass bar used only while the floating bar is off.
+ * The floating path stays on [FloatingTabs].
+ */
+@Composable
+private fun OfficialTabs(
+    selected: MainTab,
+    backdrop: Backdrop?,
+    dark: Boolean,
+    onSelect: (MainTab) -> Unit,
+    onHeight: (Int) -> Unit,
+    modifier: Modifier,
+) {
+    val tabs = ShellNavigation.tabs
+    val index = tabs.indexOf(selected).coerceAtLeast(0)
+    val scheme = MiuixTheme.colorScheme
+    val selectedColor = scheme.onSurface
+    val unselectedColor = selectedColor.copy(alpha = 0.62f)
+    val density = LocalDensity.current
+    val bottom = with(density) {
+        val systemBottom = maxOf(
+            WindowInsets.navigationBars.getBottom(this),
+            WindowInsets.captionBar.getBottom(this),
+        ).toDp()
+        when {
+            systemBottom <= 16.dp -> 20.dp
+            systemBottom >= 28.dp -> systemBottom
+            else -> 12.dp + systemBottom
+        }
+    }
+    // The catalog shell slides with setTranslationX. Sampling that layer leaves
+    // the capsule's two sides on different pixels after the shell settles.
+    // This wash sits in the bar's own view, which does not translate, and is
+    // clipped to the capsule so it does not cover the page around the bar.
+    val local = if (backdrop != null) rememberLayerBackdrop() else null
+    Box(modifier.onSizeChanged { onHeight(it.height) }) {
+        if (local != null) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .padding(start = 12.dp, end = 12.dp, bottom = bottom)
+                    .clip(CircleShape)
+                    .layerBackdrop(local),
+            ) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(900.dp),
+                ) {
+                    CatalogWash()
+                }
+            }
+        }
+        GlassNavigationBar(
+            items = tabs.map { tab ->
+                GlassNavigationItem(
+                    icon = tabIcon(tab),
+                    label = ShellNavigation.label(tab),
+                    contentDescription = ShellNavigation.label(tab),
+                )
+            },
+            selectedIndex = index,
+            onSelect = { onSelect(tabs[it]) },
+            backdrop = local,
+            defaultWindowInsetsPadding = false,
+            modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = bottom),
+            style = GlassDefaults.style(dark),
+            selectedColor = selectedColor,
+            unselectedColor = unselectedColor,
         )
     }
 }
@@ -359,106 +449,6 @@ private fun widestLabelDp(): Float {
         ).size.width
     }
     return with(density) { widest.toDp().value }
-}
-
-@Composable
-private fun DockedTabs(
-    selected: MainTab,
-    chain: String,
-    backdrop: Backdrop?,
-    motion: Boolean,
-    videoUnderlay: Boolean,
-    chrome: BarChrome?,
-    paint: BarPaint?,
-    observeSample: () -> Int,
-    onSelect: (MainTab) -> Unit,
-    onHeight: (Int) -> Unit,
-    modifier: Modifier,
-) {
-    val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
-    val slop = LocalViewConfiguration.current.touchSlop
-    val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    var totalWidthPx by remember { mutableFloatStateOf(0f) }
-    val colors = MiuixTheme.colorScheme
-    val captured = when {
-        paint != null -> if (paint.blur && paint.catalog >= 1f) backdrop else null
-        !videoUnderlay && chain == "miuix-blur" -> backdrop
-        else -> null
-    }
-    val bar = paint?.surface ?: when {
-        videoUnderlay -> colors.surface.copy(alpha = 0.62f)
-        captured != null -> Color.Transparent
-        else -> colors.surface
-    }
-    val hairline = paint?.divider ?: if (videoUnderlay) Color.White.copy(alpha = 0.28f) else colors.dividerLine
-    val tabs = ShellNavigation.tabs
-    Column(
-        modifier
-            .fillMaxWidth()
-            .onSizeChanged { onHeight(it.height) }
-            .then(
-                if (captured != null) {
-                    Modifier.catalogBlur(
-                        backdrop = captured,
-                        shape = DockBlurShape,
-                        tint = colors.surface.copy(alpha = 0.55f),
-                        highlight = BlurFillHighlight,
-                        radius = BlurOnlyRadius,
-                        observe = observeSample,
-                    )
-                } else {
-                    Modifier.background(bar)
-                },
-            )
-            .padding(bottom = nav),
-    ) {
-        val shownPaint = paint
-        val playVeil = shownPaint != null && shownPaint.veil && shownPaint.catalog < 1f
-        if (captured == null && !playVeil) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(hairline),
-            )
-        }
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .height(FloatingBarSpec.CAPSULE_DP.dp)
-                .onSizeChanged { totalWidthPx = it.width.toFloat() }
-                .tabPress(
-                    enabled = motion,
-                    count = tabs.size,
-                    tabWidthPx = { (totalWidthPx / tabs.size).coerceAtLeast(0f) },
-                    totalWidthPx = { totalWidthPx },
-                    paddingPx = 0f,
-                    isLtr = isLtr,
-                    slopPx = slop,
-                    onIndex = { index -> onSelect(tabs[index]) },
-                )
-                .selectableGroup(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            tabs.forEach { tab ->
-                TabFace(
-                    tab = tab,
-                    color = if (paint != null) {
-                        if (tab == selected) paint.primary else paint.onSurface
-                    } else if (tab == selected) {
-                        colors.primary
-                    } else {
-                        colors.onSurface
-                    },
-                    selected = tab == selected,
-                    scale = 1f,
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                    onClick = if (motion) null else ({ onSelect(tab) }),
-                    onActivate = { onSelect(tab) },
-                )
-            }
-        }
-    }
 }
 
 internal fun tabIcon(tab: MainTab): ImageVector = when (tab) {

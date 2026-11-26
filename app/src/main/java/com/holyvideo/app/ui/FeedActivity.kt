@@ -1087,12 +1087,13 @@ class FeedActivity : AppCompatActivity() {
     }
 
     /**
-     * The shell moves by translation. That does not update Compose layout
-     * coordinates, so miuix keeps sampling where the shell was when the backdrop
-     * node last drew. [CatalogBackdropSlot.advanceSample] is read inside that
-     * draw. The bar view is invalidated so the frame actually runs. While blur
-     * or liquid glass is on, the shell view is invalidated too, so a layer that
-     * was recorded off-screen is recorded again at the translation of this frame.
+     * The shell moves by [android.view.View.setTranslationX]. Compose caches the
+     * root's window position in layout, and miuix samples with that position.
+     * Invalidating the shell redraws the same layer where it was last laid out,
+     * which is the off-screen park, so the official bar keeps a shifted sample:
+     * one side of the capsule reads a different part of the page than the other.
+     * [android.view.View.requestLayout] runs before the next draw and refreshes
+     * the window position. The play page still passes a null backdrop.
      * A resting frame does neither.
      */
     private fun onShellFrame() {
@@ -1106,7 +1107,11 @@ class FeedActivity : AppCompatActivity() {
         if (!redraw) return
         binding.playBar.invalidate()
         val appearance = appearanceState.value
-        if (appearance.blur || appearance.liquidGlass) shell.invalidate()
+        if (appearance.blur || appearance.liquidGlass || !appearance.floatingBar) {
+            shell.invalidate()
+            shell.requestLayout()
+            binding.playBar.requestLayout()
+        }
     }
 
     private fun syncShellVisibility(slideOverlay: Boolean = false) {

@@ -7,7 +7,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -21,9 +25,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -31,6 +41,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.holyvideo.app.telegram.TelegramAuthGuide
+import com.holyvideo.app.telegram.TelegramChatChoice
 import com.holyvideo.app.telegram.TelegramInput
 import com.holyvideo.app.telegram.TelegramLoginGuide
 import com.holyvideo.app.telegram.TelegramPhase
@@ -40,13 +51,31 @@ import com.holyvideo.app.ui.animatorDurationScale
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
+import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorRow
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-private const val HELP =
-    "分三步：先保存 my.telegram.org 的应用密钥，再登录你的 Telegram 账号，最后选择频道生成目录。\n\n" +
-        "应用密钥不是验证码、密码或机器人 token。已保存的密钥和已登录的会话会跳过对应的一步。\n\n" +
-        "验证码按 Telegram 的返回说明渠道。这里不猜测，也不编造倒计时。\n\n" +
-        "退出登录只删除这台手机上的会话。清除密钥会连 api_id 和 api_hash 一起删除。目录里的频道编号不受影响。"
+private val HELP_NOTES = listOf(
+    "三步" to listOf(
+        "先保存 my.telegram.org 的应用密钥。",
+        "再登录你的 Telegram 账号。",
+        "最后选择频道，生成目录。",
+    ),
+    "密钥" to listOf(
+        "不是验证码、密码或机器人 token。",
+        "已保存的密钥和已登录的会话会跳过对应的一步。",
+    ),
+    "验证码" to listOf(
+        "渠道以 Telegram 的返回为准。这里不猜测，也不编造倒计时。",
+    ),
+    "退出" to listOf(
+        "退出登录只删除这台手机上的会话。",
+        "清除密钥会连 api_id 和 api_hash 一起删除。目录里的频道编号不受影响。",
+    ),
+)
 
 private enum class TelegramConfirm {
     Logout,
@@ -130,6 +159,8 @@ internal fun TelegramCollectForm(
     var sawBusy by remember { mutableStateOf(false) }
     var submitPhase by remember { mutableStateOf(GuidePhase.Default) }
     var join by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val channelHolder = remember { JoinedChannelHolder() }
+    val channelAnchor = rememberGlassPopupAnchor()
     val context = LocalContext.current
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
@@ -138,6 +169,20 @@ internal fun TelegramCollectForm(
         if (scale <= 0f) 0 else 220
     }
     val guide = state.guide
+    val channelLayer: @Composable BoxScope.() -> Unit = { JoinedChannelPopup(channelHolder) }
+    SideEffect {
+        channelHolder.anchor = channelAnchor
+        channelHolder.show = state.channels != null
+        if (state.channels != null) channelHolder.choices = state.channels
+        channelHolder.onDismiss = onDismissChannels
+        channelHolder.onPick = { choice ->
+            val shown = if (choice.username.isNotBlank()) "@${choice.username}" else choice.chatId.toString()
+            channel = shown
+            ScreenLog.action("telegram-collect", "start-read")
+            onRead(shown)
+            onDismissChannels()
+        }
+    }
     LaunchedEffect(active) { if (active) ScreenLog.open("telegram-collect") }
     DisposableEffect(Unit) {
         onDispose { onLeaveChannels() }
@@ -188,6 +233,8 @@ internal fun TelegramCollectForm(
         }
     }
     val body: @Composable ColumnScope.() -> Unit = {
+        val channelOverlay = LocalPageOverlaySlot.current
+        SideEffect { channelOverlay?.install(channelLayer) }
         Column(Modifier.fillMaxWidth().animateContentSize(tween(motion))) {
             AnimatedContent(
                 targetState = guide.step to guide.phase to guide.field,
@@ -218,7 +265,7 @@ internal fun TelegramCollectForm(
                     }
                     Text(guide.body, color = colors.onSurface, style = styles.body2)
                     when (guide.field) {
-                        TelegramInput.Credentials -> GroupCard {
+                        TelegramInput.Credentials -> CatalogGlassCard {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 HolyTextField(
                                     value = apiId,
@@ -248,7 +295,7 @@ internal fun TelegramCollectForm(
                                 )
                             }
                         }
-                        TelegramInput.Channel -> GroupCard {
+                        TelegramInput.Channel -> CatalogGlassCard {
                             HolyTextField(
                                 value = channel,
                                 onValueChange = {
@@ -263,7 +310,7 @@ internal fun TelegramCollectForm(
                             )
                         }
                         TelegramInput.None -> Unit
-                        else -> GroupCard {
+                        else -> CatalogGlassCard {
                             HolyTextField(
                                 value = secret,
                                 onValueChange = {
@@ -308,7 +355,7 @@ internal fun TelegramCollectForm(
                     style = styles.body2,
                 )
             }
-                if (state.busy || state.running || state.listingChannels) {
+            if (state.busy || state.running) {
                 InfiniteProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             }
             val submit = guide.submitLabel
@@ -374,19 +421,22 @@ internal fun TelegramCollectForm(
                     },
                 )
             }
-            FlowRow(modifier = Modifier.fillMaxWidth()) {
-                if (guide.phase == TelegramPhase.Ready) {
-                    FullButton(
-                        if (state.listingChannels) "正在列出" else "已加入",
-                        enabled = !state.running && !state.busy,
-                        onClick = {
-                            ScreenLog.action(
-                                "telegram-collect",
-                                if (state.listingChannels) "channels-wait" else "channels",
-                            )
-                            onListChannels()
-                        },
-                    )
+            if (guide.phase == TelegramPhase.Ready) {
+                CatalogGlassCard {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .glassPopupAnchorRow(channelAnchor)
+                            .onGloballyPositioned { channelHolder.bounds = it.boundsInWindow() }
+                            .clickable(enabled = !state.running && !state.busy) {
+                                ScreenLog.action("telegram-collect", "channels")
+                                onListChannels()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("已加入", color = colors.onSurface, style = styles.body1)
+                    }
                 }
             }
             FlowRow(modifier = Modifier.fillMaxWidth()) {
@@ -417,7 +467,7 @@ internal fun TelegramCollectForm(
             }
             if (state.hasApi || guide.step > 1) {
                 Text(
-                    "退出登录只删除这台手机上的 Telegram 会话，应用密钥还在。清除密钥会连 api_id 和 api_hash 一起删除。目录里的频道编号都不受影响。",
+                    "退出登录只删这台手机上的会话，密钥还在。清除密钥会连 api_id 和 api_hash 一起删。目录里的频道编号不改。",
                     modifier = Modifier.padding(top = 8.dp),
                     color = colors.onSurfaceVariantSummary,
                     style = styles.footnote1,
@@ -436,12 +486,13 @@ internal fun TelegramCollectForm(
     if (embedded) {
         Column(Modifier.fillMaxWidth(), content = body)
     } else {
-        HolyPage(title = "从 Telegram 生成", onBack = onBack, content = body)
+        HolyPage(title = "从 Telegram 生成", onBack = onBack, pageGlass = true, content = body)
     }
     if (help) {
         PromptDialog(
             title = "Telegram",
-            message = HELP,
+            message = "",
+            notes = HELP_NOTES,
             confirm = "知道了",
             dismiss = null,
             onConfirm = { help = false },
@@ -500,27 +551,44 @@ internal fun TelegramCollectForm(
             onDismiss = { join = null },
         )
     }
-    state.channels?.let { choices ->
-        PromptDialog(
-            title = "已加入的频道",
-            message = "",
-            confirm = "关闭",
-            dismiss = null,
-            onConfirm = onDismissChannels,
-            onDismiss = onDismissChannels,
-        ) {
-            Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                choices.forEach { choice ->
-                    val label = choice.title.ifBlank { choice.username }.ifBlank { choice.chatId.toString() }
-                    ActionRow(label, onClick = {
-                        val shown = if (choice.username.isNotBlank()) "@${choice.username}" else choice.chatId.toString()
-                        channel = shown
-                        ScreenLog.action("telegram-collect", "start-read")
-                        onRead(shown)
-                        onDismissChannels()
-                    })
-                }
-            }
+}
+
+private class JoinedChannelHolder {
+    var show by mutableStateOf(false)
+    var bounds by mutableStateOf(Rect.Zero)
+    var choices by mutableStateOf<List<TelegramChatChoice>>(emptyList())
+    var onPick: (TelegramChatChoice) -> Unit = {}
+    var onDismiss: () -> Unit = {}
+    var anchor: GlassPopupAnchor? = null
+}
+
+@Composable
+private fun BoxScope.JoinedChannelPopup(holder: JoinedChannelHolder) {
+    val anchor = holder.anchor ?: return
+    val colors = MiuixTheme.colorScheme
+    val styles = MiuixTheme.textStyles
+    GlassDropdownPopup(
+        show = holder.show,
+        onDismissRequest = { holder.onDismiss() },
+        anchorBounds = holder.bounds,
+        anchor = anchor,
+        backdrop = LocalCatalogPageBackdrop.current,
+    ) {
+        Text(
+            "已加入的频道",
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+            color = colors.onSurface,
+            style = styles.title4,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        holder.choices.forEachIndexed { index, choice ->
+            if (index > 0) Hairline()
+            val label = choice.title.ifBlank { choice.username }.ifBlank { choice.chatId.toString() }
+            GlassPopupItem(
+                text = label,
+                onClick = { holder.onPick(choice) },
+            )
         }
     }
 }
