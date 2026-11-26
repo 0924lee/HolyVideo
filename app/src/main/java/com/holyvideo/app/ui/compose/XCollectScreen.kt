@@ -25,9 +25,7 @@ import com.holyvideo.app.ui.XCollectViewModel
 import com.holyvideo.app.ui.animatorDurationScale
 import com.holyvideo.app.xcollect.XCollectCopy
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
-import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -48,6 +46,14 @@ fun XCollectScreen(
     var limit by remember { mutableStateOf("") }
     var seenClear by remember { mutableIntStateOf(0) }
     var help by remember { mutableStateOf(false) }
+    var handleError by remember { mutableStateOf<String?>(null) }
+    var cookieError by remember { mutableStateOf<String?>(null) }
+    var limitError by remember { mutableStateOf<String?>(null) }
+    var shake by remember { mutableIntStateOf(0) }
+    var successPulse by remember { mutableIntStateOf(0) }
+    var failurePulse by remember { mutableIntStateOf(0) }
+    var sawRun by remember { mutableStateOf(false) }
+    var startPhase by remember { mutableStateOf(GuidePhase.Default) }
     val context = LocalContext.current
     val motion = remember(context) { importMotionMs(animatorDurationScale(context)) }
     val stage = when {
@@ -66,21 +72,55 @@ fun XCollectScreen(
             cookie = ""
         }
     }
+    LaunchedEffect(startPhase) {
+        if (startPhase != GuidePhase.Loading) return@LaunchedEffect
+        kotlinx.coroutines.delay(800)
+        if (startPhase == GuidePhase.Loading && !state.running) failurePulse += 1
+    }
+    LaunchedEffect(state.running) {
+        if (state.running) {
+            sawRun = true
+        } else if (sawRun) {
+            sawRun = false
+            if (state.canPlay || state.canExport) successPulse += 1 else failurePulse += 1
+        }
+    }
     val actions: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
-            FullButton("开始生成", enabled = !state.running, primary = true, onClick = {
-                ScreenLog.action("x-collect", "start")
-                model.start(
-                    handle = handle,
-                    userId = "",
-                    cookiePaste = cookie,
-                    authToken = "",
-                    ct0 = "",
-                    remember = rememberLogin,
-                    skipReplies = skipReplies,
-                    includeRetweets = includeRetweets,
-                    limit = limit.trim().toIntOrNull() ?: 0,
-                )
-            })
+            GuideButton(
+                label = "开始生成",
+                successCopy = "已加入目录",
+                failureCopy = state.status.lineSequence().firstOrNull()?.take(36)?.ifBlank { null } ?: "没有生成",
+                successPulse = successPulse,
+                failurePulse = failurePulse,
+                enabled = !state.running,
+                primary = true,
+                onPhase = { startPhase = it },
+                onClick = {
+                    val handleProblem = FieldChecks.xHandle(handle)
+                    val cookieProblem = FieldChecks.xCookie(cookie, state.hasSavedLogin)
+                    val limitProblem = FieldChecks.xLimit(limit)
+                    handleError = handleProblem
+                    cookieError = cookieProblem
+                    limitError = limitProblem
+                    if (handleProblem != null || cookieProblem != null || limitProblem != null) {
+                        shake += 1
+                        return@GuideButton false
+                    }
+                    ScreenLog.action("x-collect", "start")
+                    model.start(
+                        handle = handle,
+                        userId = "",
+                        cookiePaste = cookie,
+                        authToken = "",
+                        ct0 = "",
+                        remember = rememberLogin,
+                        skipReplies = skipReplies,
+                        includeRetweets = includeRetweets,
+                        limit = limit.trim().toIntOrNull() ?: 0,
+                    )
+                    true
+                },
+            )
             if (state.canPlay) {
                 FullButton("播放目录", primary = true, onClick = {
                     val id = model.catalogId() ?: return@FullButton
@@ -110,12 +150,28 @@ fun XCollectScreen(
         }
         GroupCard {
             Column(Modifier.padding(12.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-                TextField(value = handle, onValueChange = { handle = it }, modifier = Modifier.fillMaxWidth(), label = XCollectCopy.handleHint, singleLine = true)
-                TextField(
+                HolyTextField(
+                    value = handle,
+                    onValueChange = {
+                        handle = it
+                        handleError = null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = XCollectCopy.handleHint,
+                    error = handleError,
+                    shakeToken = shake,
+                    singleLine = true,
+                )
+                HolyTextField(
                     value = cookie,
-                    onValueChange = { cookie = it },
+                    onValueChange = {
+                        cookie = it
+                        cookieError = null
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     label = cookieLabel,
+                    error = cookieError,
+                    shakeToken = shake,
                     visualTransformation = PasswordVisualTransformation(),
                 )
             }
@@ -133,11 +189,16 @@ fun XCollectScreen(
             ToggleRow(XCollectCopy.includeRetweets, "默认不包含", includeRetweets) { includeRetweets = it }
             Hairline()
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                TextField(
+                HolyTextField(
                     value = limit,
-                    onValueChange = { limit = it },
+                    onValueChange = {
+                        limit = it
+                        limitError = null
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     label = XCollectCopy.limitHint,
+                    error = limitError,
+                    shakeToken = shake,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 )

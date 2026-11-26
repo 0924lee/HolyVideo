@@ -212,6 +212,7 @@ class FeedActivity : AppCompatActivity() {
     }
     private val libraryPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (!uris.isNullOrEmpty()) libraryModel.import(uris, playJson = false)
+        else libraryModel.importPickerDismissed()
     }
     private var pendingGenerated: String? = null
     private val saveGenerated = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->

@@ -40,7 +40,6 @@ import com.holyvideo.app.ui.animatorDurationScale
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private const val HELP =
@@ -121,6 +120,15 @@ internal fun TelegramCollectForm(
     var channel by remember { mutableStateOf("") }
     var help by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<TelegramConfirm?>(null) }
+    var apiError by remember { mutableStateOf<String?>(null) }
+    var hashError by remember { mutableStateOf<String?>(null) }
+    var secretError by remember { mutableStateOf<String?>(null) }
+    var channelError by remember { mutableStateOf<String?>(null) }
+    var shake by remember { mutableIntStateOf(0) }
+    var successPulse by remember { mutableIntStateOf(0) }
+    var failurePulse by remember { mutableIntStateOf(0) }
+    var sawBusy by remember { mutableStateOf(false) }
+    var submitPhase by remember { mutableStateOf(GuidePhase.Default) }
     var join by remember { mutableStateOf<Pair<String, String>?>(null) }
     val context = LocalContext.current
     val colors = MiuixTheme.colorScheme
@@ -140,7 +148,26 @@ internal fun TelegramCollectForm(
             apiHash = ""
         }
     }
+    LaunchedEffect(state.busy, state.running, state.failed, state.canPlay) {
+        val busy = state.busy || state.running
+        if (busy) {
+            sawBusy = true
+        } else if (sawBusy) {
+            sawBusy = false
+            val ok = !state.failed && (guide.phase != TelegramPhase.Ready || state.canPlay)
+            if (ok) successPulse += 1 else failurePulse += 1
+        }
+    }
+    LaunchedEffect(submitPhase) {
+        if (submitPhase != GuidePhase.Loading) return@LaunchedEffect
+        delay(800)
+        if (submitPhase == GuidePhase.Loading && !state.busy && !state.running) failurePulse += 1
+    }
     LaunchedEffect(guide.field) {
+        apiError = null
+        hashError = null
+        secretError = null
+        channelError = null
         secret = if (guide.field == TelegramInput.Phone) phoneDraft else ""
     }
     LaunchedEffect(state.pendingJoin) {
@@ -193,43 +220,61 @@ internal fun TelegramCollectForm(
                     when (guide.field) {
                         TelegramInput.Credentials -> GroupCard {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                TextField(
+                                HolyTextField(
                                     value = apiId,
-                                    onValueChange = { apiId = it },
+                                    onValueChange = {
+                                        apiId = it
+                                        apiError = null
+                                    },
                                     modifier = Modifier.fillMaxWidth(),
                                     label = "api_id",
+                                    error = apiError,
+                                    shakeToken = shake,
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 )
-                                TextField(
+                                HolyTextField(
                                     value = apiHash,
-                                    onValueChange = { apiHash = it },
+                                    onValueChange = {
+                                        apiHash = it
+                                        hashError = null
+                                    },
                                     modifier = Modifier.fillMaxWidth(),
                                     label = "api_hash",
+                                    error = hashError,
+                                    shakeToken = shake,
                                     singleLine = true,
                                     visualTransformation = PasswordVisualTransformation(),
                                 )
                             }
                         }
                         TelegramInput.Channel -> GroupCard {
-                            TextField(
+                            HolyTextField(
                                 value = channel,
-                                onValueChange = { channel = it },
+                                onValueChange = {
+                                    channel = it
+                                    channelError = null
+                                },
                                 modifier = Modifier.fillMaxWidth().padding(16.dp),
                                 label = guide.fieldLabel,
+                                error = channelError,
+                                shakeToken = shake,
                                 singleLine = true,
                             )
                         }
                         TelegramInput.None -> Unit
                         else -> GroupCard {
-                            TextField(
+                            HolyTextField(
                                 value = secret,
                                 onValueChange = {
                                     secret = it
+                                    secretError = null
                                     if (guide.field == TelegramInput.Phone) phoneDraft = it
                                 },
                                 modifier = Modifier.fillMaxWidth().padding(16.dp),
                                 label = guide.fieldLabel,
+                                error = secretError,
+                                shakeToken = shake,
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = keyboardFor(guide)),
                                 visualTransformation = if (guide.maskField) {
@@ -268,13 +313,27 @@ internal fun TelegramCollectForm(
             }
             val submit = guide.submitLabel
             if (submit != null) {
-                val label = if (state.running && guide.phase == TelegramPhase.Ready) "读取中" else submit
-                FullButton(
-                    label,
+                val idle = if (state.running && guide.phase == TelegramPhase.Ready) "读取中" else submit
+                GuideButton(
+                    label = idle,
+                    successCopy = if (guide.phase == TelegramPhase.Ready) "已开始读取" else "已提交",
+                    failureCopy = state.status.lineSequence().firstOrNull()?.take(36)?.ifBlank { null } ?: "没有完成",
+                    successPulse = successPulse,
+                    failurePulse = failurePulse,
                     enabled = TelegramAuthGuide.allowSubmit(guide, state.busy, state.running),
                     primary = true,
+                    onPhase = { submitPhase = it },
                     onClick = {
-                        if (!TelegramAuthGuide.allowSubmit(guide, state.busy, state.running)) return@FullButton
+                        if (!TelegramAuthGuide.allowSubmit(guide, state.busy, state.running)) return@GuideButton false
+                        val problem = telegramFieldProblem(guide, apiId, apiHash, secret, channel)
+                        if (problem != null) {
+                            apiError = problem.apiId
+                            hashError = problem.apiHash
+                            secretError = problem.secret
+                            channelError = problem.channel
+                            shake += 1
+                            return@GuideButton false
+                        }
                         when (guide.phase) {
                             TelegramPhase.NeedCredentials -> {
                                 ScreenLog.action("telegram-collect", "save-api")
@@ -288,6 +347,7 @@ internal fun TelegramCollectForm(
                                 if (channel.contains("t.me/+") || channel.contains("joinchat/")) {
                                     ScreenLog.action("telegram-collect", "confirm-invite")
                                     join = channel to "这是邀请链接。加入后才会读取。"
+                                    return@GuideButton false
                                 } else {
                                     ScreenLog.action("telegram-collect", "start-read")
                                     onRead(channel)
@@ -298,6 +358,7 @@ internal fun TelegramCollectForm(
                                 onSubmit(secret)
                             }
                         }
+                        true
                     },
                 )
             }

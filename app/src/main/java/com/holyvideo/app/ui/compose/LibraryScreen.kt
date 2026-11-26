@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -64,11 +65,12 @@ import com.holyvideo.app.data.CatalogEntity
 import com.holyvideo.app.ui.LibraryPrompt
 import com.holyvideo.app.ui.LibraryViewModel
 import com.holyvideo.app.xcollect.XCollectCopy
+import com.holyvideo.app.xcollect.XCollectException
+import com.holyvideo.app.xcollect.XCookiePaste
+import java.time.Instant
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
-import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.foundation.text.KeyboardOptions
 
@@ -597,18 +599,38 @@ private fun Modifier.fadedMark(): Modifier = this
 @Composable
 private fun RenameDialog(catalog: CatalogEntity, onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var name by remember(catalog.id) { mutableStateOf(catalog.displayTitle()) }
+    var error by remember(catalog.id) { mutableStateOf<String?>(null) }
+    var shake by remember(catalog.id) { mutableIntStateOf(0) }
     PromptDialog(
         title = "改名",
         message = "",
         confirm = "保存",
-        onConfirm = { onSave(name) },
+        onConfirm = {
+            val problem = try {
+                CatalogNames.apply(catalog, name)
+                null
+            } catch (invalid: IllegalArgumentException) {
+                invalid.message ?: "名称不符合要求。"
+            }
+            if (problem != null) {
+                error = problem
+                shake += 1
+            } else {
+                onSave(name)
+            }
+        },
         onDismiss = onDismiss,
     ) {
-        TextField(
+        HolyTextField(
             value = name,
-            onValueChange = { name = it.take(CatalogNames.MAX) },
+            onValueChange = {
+                name = it.take(CatalogNames.MAX)
+                error = null
+            },
             modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
             label = "显示名称",
+            error = error,
+            shakeToken = shake,
             singleLine = true,
         )
     }
@@ -619,18 +641,38 @@ private fun LoginDialog(message: String, onDismiss: () -> Unit, onContinue: (Str
     var paste by remember { mutableStateOf("") }
     var rememberLogin by remember { mutableStateOf(true) }
     var help by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var shake by remember { mutableIntStateOf(0) }
     PromptDialog(
         title = "X 登录",
         message = message,
         confirm = "继续",
-        onConfirm = { onContinue(paste, rememberLogin) },
+        onConfirm = {
+            val problem = try {
+                XCookiePaste.choose(paste, "", "", null, rememberLogin, Instant.now())
+                null
+            } catch (invalid: XCollectException) {
+                invalid.message ?: "需要登录 cookie。"
+            }
+            if (problem != null) {
+                error = problem
+                shake += 1
+            } else {
+                onContinue(paste, rememberLogin)
+            }
+        },
         onDismiss = onDismiss,
     ) {
-        TextField(
+        HolyTextField(
             value = paste,
-            onValueChange = { paste = it },
+            onValueChange = {
+                paste = it
+                error = null
+            },
             modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
             label = XCollectCopy.cookieHint,
+            error = error,
+            shakeToken = shake,
             visualTransformation = PasswordVisualTransformation(),
         )
         Row(
@@ -638,7 +680,7 @@ private fun LoginDialog(message: String, onDismiss: () -> Unit, onContinue: (Str
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(XCollectCopy.remember, modifier = Modifier.weight(1f), color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body1)
-            Switch(checked = rememberLogin, onCheckedChange = { rememberLogin = it })
+            HolySwitch(checked = rememberLogin, onCheckedChange = { rememberLogin = it })
         }
         TextAction(XCollectCopy.helpButton, emphasize = true, onClick = { help = true })
     }
@@ -657,18 +699,38 @@ private fun LoginDialog(message: String, onDismiss: () -> Unit, onContinue: (Str
 @Composable
 private fun SourceDialog(prompt: LibraryDialog.Configure, onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var handles by remember(prompt.id) { mutableStateOf("") }
+    var error by remember(prompt.id) { mutableStateOf<String?>(null) }
+    var shake by remember(prompt.id) { mutableIntStateOf(0) }
     PromptDialog(
         title = "设置「${prompt.title}」的来源",
         message = prompt.message,
         confirm = "保存并更新",
-        onConfirm = { onSave(handles) },
+        onConfirm = {
+            val problem = try {
+                CatalogSource.configure(handles)
+                null
+            } catch (invalid: IllegalArgumentException) {
+                invalid.message ?: "用户名不符合 X 账号格式。"
+            }
+            if (problem != null) {
+                error = problem
+                shake += 1
+            } else {
+                onSave(handles)
+            }
+        },
         onDismiss = onDismiss,
     ) {
-        TextField(
+        HolyTextField(
             value = handles,
-            onValueChange = { handles = it },
+            onValueChange = {
+                handles = it
+                error = null
+            },
             modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
             label = "X 用户名，多个用空格",
+            error = error,
+            shakeToken = shake,
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
         )

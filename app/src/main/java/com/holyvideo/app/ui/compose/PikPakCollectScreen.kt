@@ -14,7 +14,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -33,7 +35,6 @@ import com.holyvideo.app.ui.PikPakCollectViewModel
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private const val HELP =
@@ -83,8 +84,47 @@ internal fun PikPakCollectForm(
     var password by remember { mutableStateOf("") }
     var rememberPassword by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf("") }
+    var accountError by remember { mutableStateOf<String?>(null) }
+    var passwordError by remember { mutableStateOf<String?>(null) }
+    var shake by remember { mutableIntStateOf(0) }
+    var loginSuccess by remember { mutableIntStateOf(0) }
+    var loginFailure by remember { mutableIntStateOf(0) }
+    var importSuccess by remember { mutableIntStateOf(0) }
+    var importFailure by remember { mutableIntStateOf(0) }
+    var sawBusy by remember { mutableStateOf(false) }
+    var sawImport by remember { mutableStateOf(false) }
+    var loginPhase by remember { mutableStateOf(GuidePhase.Default) }
+    var importPhase by remember { mutableStateOf(GuidePhase.Default) }
     val context = LocalContext.current
     val motion = remember(context) { importMotionMs(animatorDurationScale(context)) }
+    LaunchedEffect(state.busy, state.loggedIn, state.failed, state.importing) {
+        if (state.importing) return@LaunchedEffect
+        if (state.busy) {
+            sawBusy = true
+        } else if (sawBusy) {
+            sawBusy = false
+            if (state.loggedIn && !state.failed) loginSuccess += 1 else loginFailure += 1
+        }
+    }
+    LaunchedEffect(loginPhase) {
+        if (loginPhase != GuidePhase.Loading) return@LaunchedEffect
+        kotlinx.coroutines.delay(800)
+        if (loginPhase == GuidePhase.Loading && !state.busy && !state.importing) loginFailure += 1
+    }
+    LaunchedEffect(importPhase) {
+        if (importPhase != GuidePhase.Loading) return@LaunchedEffect
+        kotlinx.coroutines.delay(800)
+        if (importPhase == GuidePhase.Loading && !state.importing) importFailure += 1
+    }
+    LaunchedEffect(state.importing, state.failed, state.canPlay) {
+        if (state.importing) {
+            sawImport = true
+        } else if (sawImport) {
+            sawImport = false
+            if (!state.failed && state.canPlay) importSuccess += 1 else importFailure += 1
+        }
+    }
+    val showLogin = !state.loggedIn || loginPhase != GuidePhase.Default
     val progress = when {
         state.importing -> "import"
         state.canPlay -> "ready"
@@ -94,20 +134,30 @@ internal fun PikPakCollectForm(
     }
     Column(Modifier.fillMaxWidth().padding(top = 12.dp).animateContentSize(tween(motion))) {
         Text(HELP, color = colors.onSurfaceVariantSummary, style = styles.footnote1)
-        ImportFade(target = state.loggedIn, label = "pikpak-session") { loggedIn ->
-            if (!loggedIn) {
-            TextField(
+        ImportFade(target = showLogin, label = "pikpak-session") { signingIn ->
+            if (signingIn) {
+            HolyTextField(
                 value = account,
-                onValueChange = { account = it },
+                onValueChange = {
+                    account = it
+                    accountError = null
+                },
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                 label = "账号",
+                error = accountError,
+                shakeToken = shake,
                 singleLine = true,
             )
-            TextField(
+            HolyTextField(
                 value = password,
-                onValueChange = { password = it },
+                onValueChange = {
+                    password = it
+                    passwordError = null
+                },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 label = "密码",
+                error = passwordError,
+                shakeToken = shake,
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -117,14 +167,28 @@ internal fun PikPakCollectForm(
                 enabled = !state.busy,
                 onClick = { rememberPassword = !rememberPassword },
             )
-            FullButton(
-                "登录",
-                enabled = !state.busy && account.isNotBlank() && password.isNotBlank(),
+            GuideButton(
+                label = "登录",
+                successCopy = "已登录",
+                failureCopy = state.status.lineSequence().firstOrNull()?.take(36)?.ifBlank { null } ?: "没有登录",
+                successPulse = loginSuccess,
+                failurePulse = loginFailure,
+                enabled = !state.busy,
                 primary = true,
+                onPhase = { loginPhase = it },
                 onClick = {
+                    val accountProblem = FieldChecks.required(account, "请填写账号。")
+                    val passwordProblem = FieldChecks.required(password, "请填写密码。")
+                    accountError = accountProblem
+                    passwordError = passwordProblem
+                    if (accountProblem != null || passwordProblem != null) {
+                        shake += 1
+                        return@GuideButton false
+                    }
                     ScreenLog.action("pikpak", "login")
                     onLogin(account, password, rememberPassword)
                     password = ""
+                    true
                 },
             )
             } else {
@@ -156,13 +220,19 @@ internal fun PikPakCollectForm(
                 }
             }
             Column(Modifier.padding(top = 12.dp)) {
-                FullButton(
-                    "用这个文件夹",
+                GuideButton(
+                    label = "用这个文件夹",
+                    successCopy = "已导入",
+                    failureCopy = state.status.lineSequence().firstOrNull()?.take(36)?.ifBlank { null } ?: "没有导入",
+                    successPulse = importSuccess,
+                    failurePulse = importFailure,
                     enabled = !state.busy,
                     primary = true,
+                    onPhase = { importPhase = it },
                     onClick = {
                         ScreenLog.action("pikpak", "import")
                         onImport()
+                        true
                     },
                 )
             }

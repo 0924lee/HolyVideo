@@ -1381,7 +1381,7 @@ class FeedAdapter(
                         qualityTier,
                         startedUrl,
                     )
-                    if (option == null) "清晰度" else com.holyvideo.app.pikpak.PikPakQualities.compact(option)
+                    if (option == null) "清晰度" else com.holyvideo.app.pikpak.PikPakQualities.playingLabel(option)
                 }
                 item == null || !item.mp4Url.startsWith("http") -> "清晰度"
                 chosen == null -> "清晰度"
