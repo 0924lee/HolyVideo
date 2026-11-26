@@ -99,10 +99,10 @@ class TelegramLoginFlowHostTest {
         }
         settle(page)
         val labels = collect(page.formRoot() ?: error("listing form did not compose"))
-        assertTrue(labels.any { it == "正在列出" })
+        assertTrue(labels.any { it == "已加入" })
         assertTrue(labels.any { it == TelegramChannelList.LISTING })
         assertFalse(labels.any { it.contains("rememberCoroutineScope") || it.contains("left the composition") })
-        click(page, "正在列出")
+        click(page, "已加入")
         assertEquals(1, taps)
         activity.setContentView(View(activity))
         pump()

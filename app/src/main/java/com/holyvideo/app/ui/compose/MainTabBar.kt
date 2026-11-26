@@ -64,6 +64,8 @@ import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.BackdropEffectScope
 import top.yukonga.miuix.kmp.blur.blur
 import top.yukonga.miuix.kmp.blur.drawBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.material.GlassDefaults
@@ -168,25 +170,48 @@ private fun OfficialTabs(
             else -> 12.dp + systemBottom
         }
     }
-    GlassNavigationBar(
-        items = tabs.map { tab ->
-            GlassNavigationItem(
-                icon = tabIcon(tab),
-                label = ShellNavigation.label(tab),
-                contentDescription = ShellNavigation.label(tab),
-            )
-        },
-        selectedIndex = index,
-        onSelect = { onSelect(tabs[it]) },
-        backdrop = backdrop,
-        defaultWindowInsetsPadding = false,
-        modifier = modifier
-            .onSizeChanged { onHeight(it.height) }
-            .padding(start = 12.dp, end = 12.dp, bottom = bottom),
-        style = GlassDefaults.style(dark),
-        selectedColor = selectedColor,
-        unselectedColor = unselectedColor,
-    )
+    // The catalog shell slides with setTranslationX. Sampling that layer leaves
+    // the capsule's two sides on different pixels after the shell settles.
+    // This wash sits in the bar's own view, which does not translate, and is
+    // clipped to the capsule so it does not cover the page around the bar.
+    val local = if (backdrop != null) rememberLayerBackdrop() else null
+    Box(modifier.onSizeChanged { onHeight(it.height) }) {
+        if (local != null) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .padding(start = 12.dp, end = 12.dp, bottom = bottom)
+                    .clip(CircleShape)
+                    .layerBackdrop(local),
+            ) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(900.dp),
+                ) {
+                    CatalogWash()
+                }
+            }
+        }
+        GlassNavigationBar(
+            items = tabs.map { tab ->
+                GlassNavigationItem(
+                    icon = tabIcon(tab),
+                    label = ShellNavigation.label(tab),
+                    contentDescription = ShellNavigation.label(tab),
+                )
+            },
+            selectedIndex = index,
+            onSelect = { onSelect(tabs[it]) },
+            backdrop = local,
+            defaultWindowInsetsPadding = false,
+            modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = bottom),
+            style = GlassDefaults.style(dark),
+            selectedColor = selectedColor,
+            unselectedColor = unselectedColor,
+        )
+    }
 }
 
 @Composable

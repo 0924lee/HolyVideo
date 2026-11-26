@@ -24,6 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -184,7 +185,11 @@ internal fun CatalogTabPager(
             snapAnimationSpec = pacedCatalogSpring(),
         ),
     ) { page ->
-        content(page)
+        // Each page's glass is drawn 24dp past its own edge. Without this clip
+        // the next page's left edge stays painted on top of the current page.
+        Box(Modifier.fillMaxSize().clipToBounds()) {
+            content(page)
+        }
     }
 }
 

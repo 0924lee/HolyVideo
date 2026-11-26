@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -27,6 +28,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
@@ -353,7 +355,7 @@ internal fun TelegramCollectForm(
                     style = styles.body2,
                 )
             }
-                if (state.busy || state.running || state.listingChannels) {
+            if (state.busy || state.running) {
                 InfiniteProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             }
             val submit = guide.submitLabel
@@ -419,25 +421,21 @@ internal fun TelegramCollectForm(
                     },
                 )
             }
-            FlowRow(modifier = Modifier.fillMaxWidth()) {
-                if (guide.phase == TelegramPhase.Ready) {
-                    Box(
+            if (guide.phase == TelegramPhase.Ready) {
+                CatalogGlassCard {
+                    Row(
                         Modifier
                             .fillMaxWidth()
                             .glassPopupAnchorRow(channelAnchor)
-                            .onGloballyPositioned { channelHolder.bounds = it.boundsInWindow() },
-                    ) {
-                        FullButton(
-                            if (state.listingChannels) "正在列出" else "已加入",
-                            enabled = !state.running && !state.busy,
-                            onClick = {
-                                ScreenLog.action(
-                                    "telegram-collect",
-                                    if (state.listingChannels) "channels-wait" else "channels",
-                                )
+                            .onGloballyPositioned { channelHolder.bounds = it.boundsInWindow() }
+                            .clickable(enabled = !state.running && !state.busy) {
+                                ScreenLog.action("telegram-collect", "channels")
                                 onListChannels()
-                            },
-                        )
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("已加入", color = colors.onSurface, style = styles.body1)
                     }
                 }
             }
@@ -574,7 +572,7 @@ private fun BoxScope.JoinedChannelPopup(holder: JoinedChannelHolder) {
         onDismissRequest = { holder.onDismiss() },
         anchorBounds = holder.bounds,
         anchor = anchor,
-        backdrop = LocalCatalogContentBackdrop.current ?: LocalCatalogPageBackdrop.current,
+        backdrop = LocalCatalogPageBackdrop.current,
     ) {
         Text(
             "已加入的频道",
