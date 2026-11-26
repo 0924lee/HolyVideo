@@ -69,6 +69,7 @@ fun SharedTabBar(
         val surface = AppearancePolicy.barSurface(place, appearance, sdk)
         val catalog = slot.backdrop
         val sample = mix > 0f && catalog != null && AppearancePolicy.recordsBackdrop(surface)
+        val officialSample = !appearance.floatingBar && mix >= 0.5f && catalog != null
         val material = BarTone.material(paint.glass, paint.blur, mix)
         val label = if (mix <= 0f && showsVideoThrough) "play-clear" else material
         LaunchedEffect(label, appearance.floatingBar, appearance.liquidGlass, appearance.blur) {
@@ -81,7 +82,11 @@ fun SharedTabBar(
             selected = place.tab,
             floating = appearance.floatingBar,
             surface = surface,
-            backdrop = if (sample) catalog else null,
+            backdrop = when {
+                appearance.floatingBar -> if (sample) catalog else null
+                officialSample -> catalog
+                else -> null
+            },
             onSelect = onTab,
             onHeight = onBarHeight,
             chrome = chrome,

@@ -79,7 +79,12 @@ fun AppShell(
         val sdk = android.os.Build.VERSION.SDK_INT
         val surface = AppearancePolicy.barSurface(place, appearance, sdk)
         val catalogBackdrop = rememberCatalogBackdrop()
-        val layer = catalogBackdrop?.takeIf { AppearancePolicy.recordsBackdrop(surface) }
+        // The floating bar samples this layer only while blur or liquid glass is on.
+        // The official bar, used when floating is off, samples the same layer. It sits in
+        // another view, so it does not share a backdrop with the page glass.
+        val layer = catalogBackdrop?.takeIf {
+            !appearance.floatingBar || AppearancePolicy.recordsBackdrop(surface)
+        }
         SideEffect { slot.backdrop = layer }
         DisposableEffect(catalogBackdrop) {
             onDispose {

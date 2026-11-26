@@ -133,17 +133,20 @@ class ComposeHostTest {
         listOf("播放全部", "导出全部", "更新全部", "SettingsStore.ALL", "点「导入」").forEach {
             assertFalse(it, library.contains(it))
         }
-        val footer = library.substring(library.indexOf("footer = {"), library.indexOf("catalogs.forEach"))
-        assertTrue(footer.indexOf("\"更新\"") < footer.indexOf("\"导入\""))
-        assertTrue(footer.indexOf("\"导入\"") < footer.indexOf("\"导出\""))
-        assertTrue(footer.contains("onUpdateAll"))
-        assertFalse(footer.contains("refreshOne"))
+        val menu = library.substring(library.indexOf("GlassTransformPopup("), library.indexOf("catalogs.forEach"))
+        assertTrue(menu.indexOf("\"更新\"") < menu.indexOf("\"导入\""))
+        assertTrue(menu.indexOf("\"导入\"") < menu.indexOf("\"导出\""))
+        assertTrue(menu.contains("onUpdateAll"))
+        assertFalse(menu.contains("refreshOne"))
+        assertTrue(library.contains("GlassTopAppBar") || source("CatalogGlass.kt").contains("GlassTopAppBar"))
+        assertTrue(source("MainTabBar.kt").contains("GlassNavigationBar"))
+        assertTrue(source("MainTabBar.kt").contains("HolyLiquidCapsule") || source("MainTabBar.kt").contains("FloatingTabs"))
         assertTrue(library.contains("model.refreshAll()"))
         assertTrue(library.contains("model.refreshOne(item.id)"))
         assertFalse(library.contains("导入 JSON 并播放"))
         assertFalse(library.contains("从 X 生成"))
         val importer = source("ImportScreen.kt")
-        listOf("导入方式", "从 X 生成", "从 Telegram 生成", "导入文件", "选择文件", "OverlayDropdownPreference").forEach {
+        listOf("导入方式", "从 X 生成", "从 Telegram 生成", "导入文件", "选择文件", "GlassDropdownPopup").forEach {
             assertTrue(it, importer.contains(it))
         }
         assertFalse(importer.contains("BottomSheet"))
@@ -173,8 +176,8 @@ class ComposeHostTest {
         val catalog = repoFile("gradle/libs.versions.toml")
         assertTrue(gradle.contains("minSdk = 26"))
         assertTrue(gradle.contains("applicationId = \"com.holyvideo.app\""))
-        assertTrue(gradle.contains("versionName = \"1.7.74\""))
-        assertTrue(gradle.contains("versionCode = 98"))
+        assertTrue(gradle.contains("versionName = \"1.7.75\""))
+        assertTrue(gradle.contains("versionCode = 99"))
         assertTrue(gradle.contains("libs.miuix.preference"))
         assertTrue(catalog.contains("miuix-preference-android"))
         val quality = source("QualitySheet.kt")

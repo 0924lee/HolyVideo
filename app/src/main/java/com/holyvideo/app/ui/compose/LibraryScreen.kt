@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
@@ -72,6 +73,12 @@ import java.time.Instant
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.GlassTransformPopup
+import top.yukonga.miuix.kmp.glass.glassPopupAnchor
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.foundation.text.KeyboardOptions
 
@@ -204,36 +211,60 @@ internal fun LibraryBody(
     val styles = MiuixTheme.textStyles
     val busy = refreshing
     val locked = importing
+    val menuAnchor = rememberGlassPopupAnchor()
+    var menu by remember { mutableStateOf(false) }
+    val canUpdate = catalogBatchEnabled(locked, busy, catalogs.isNotEmpty(), "更新")
+    val canExport = catalogBatchEnabled(locked, busy, catalogs.isNotEmpty(), "导出")
     HolyPage(
         title = title,
-        onBack = onBack,
         extraBottom = extraBottom,
-        overlayFooter = true,
         canvas = if (catalogPageSamplesGlass()) Color.Transparent else null,
-        decoration = if (!loading && catalogs.isEmpty()) {
-            { EmptyLibraryMark() }
-        } else {
-            null
+        glassHeader = true,
+        navigationIcon = null,
+        headerActions = {
+            GlassIconButton(
+                onClick = { menu = true },
+                modifier = Modifier.glassPopupAnchor(menuAnchor, cornerRadius = 22.dp),
+            ) {
+                Icon(
+                    HolyIcons.Menu,
+                    contentDescription = "目录操作",
+                    modifier = Modifier.size(22.dp).glassPopupAnchorContent(menuAnchor),
+                    tint = colors.onSurface,
+                )
+            }
         },
-        footer = {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FooterButton(
-                    "更新",
-                    enabled = !locked && !busy && catalogs.isNotEmpty(),
-                    primary = true,
-                    onClick = onUpdateAll,
-                )
-                FooterButton(
-                    "导入",
-                    enabled = !locked,
-                    primary = true,
-                    onClick = onImport,
-                )
-                FooterButton(
-                    "导出",
-                    enabled = !locked && !busy && catalogs.isNotEmpty(),
-                    primary = true,
+        pageOverlay = {
+            GlassTransformPopup(
+                show = menu,
+                onDismissRequest = { menu = false },
+                anchor = menuAnchor,
+                backdrop = LocalCatalogPageBackdrop.current,
+                anchorContent = {
+                    Icon(HolyIcons.Menu, contentDescription = null, modifier = Modifier.size(22.dp), tint = colors.onSurface)
+                },
+            ) {
+                GlassPopupItem(
+                    text = "更新",
+                    enabled = canUpdate,
                     onClick = {
+                        menu = false
+                        onUpdateAll()
+                    },
+                )
+                GlassPopupItem(
+                    text = "导入",
+                    enabled = catalogBatchEnabled(locked, busy, catalogs.isNotEmpty(), "导入"),
+                    onClick = {
+                        menu = false
+                        onImport()
+                    },
+                )
+                GlassPopupItem(
+                    text = "导出",
+                    enabled = canExport,
+                    onClick = {
+                        menu = false
                         if (catalogs.isEmpty()) {
                             Toast.makeText(context, "还没有可导出的目录", Toast.LENGTH_SHORT).show()
                         } else {
@@ -261,7 +292,22 @@ internal fun LibraryBody(
             }
         }
         if (loading || importing) {
-            InfiniteProgressIndicator(modifier = Modifier.padding(vertical = 16.dp).align(Alignment.CenterHorizontally))
+            InfiniteProgressIndicator(
+                modifier = Modifier
+                    .padding(vertical = 16.dp)
+                    .align(Alignment.CenterHorizontally)
+                    .testTag("library-busy"),
+            )
+        }
+        if (!loading && catalogs.isEmpty()) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height((LocalHolyViewport.current - 32.dp).coerceAtLeast(1.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                EmptyLibraryMark()
+            }
         }
         catalogs.forEach { item ->
             CatalogCard(
@@ -295,6 +341,20 @@ internal fun catalogCoverSide(cardWidth: Dp): Dp {
 }
 
 internal fun sourceMarkSize(cardWidth: Dp): Dp = catalogCoverSide(cardWidth) * SourceMarkScale
+
+internal fun catalogBatchEnabled(
+    importing: Boolean,
+    refreshing: Boolean,
+    hasCatalogs: Boolean,
+    action: String,
+): Boolean {
+    val canUpdate = !importing && !refreshing && hasCatalogs
+    return when (action) {
+        "更新", "导出" -> canUpdate
+        "导入" -> !importing
+        else -> false
+    }
+}
 
 internal fun emptyLibraryMarkSize(cardWidth: Dp): Dp = sourceMarkSize(cardWidth) * 2f
 

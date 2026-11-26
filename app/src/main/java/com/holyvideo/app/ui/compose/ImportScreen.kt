@@ -2,8 +2,10 @@ package com.holyvideo.app.ui.compose
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,6 +21,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
@@ -39,7 +44,12 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
+import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorRow
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorValue
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -138,35 +148,83 @@ internal fun ImportPage(
     file: @Composable () -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
+    val styles = MiuixTheme.textStyles
     val focus = LocalFocusManager.current
     val navigationOwner = rememberNavigationEventDispatcherOwner(parent = null)
+    var menu by remember { mutableStateOf(false) }
+    var anchorBounds by remember { mutableStateOf(Rect.Zero) }
+    val methodAnchor = rememberGlassPopupAnchor()
     LaunchedEffect(method) { focus.clearFocus() }
     CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides navigationOwner) {
         Scaffold(
             containerColor = Color.Transparent,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
         ) { _ ->
-            HolyPage(title = "导入", onBack = onBack, pageGlass = true) {
+            HolyPage(
+                title = "导入",
+                pageGlass = true,
+                glassHeader = true,
+                navigationIcon = {
+                    GlassIconButton(onClick = onBack) {
+                        Icon(HolyIcons.Back, contentDescription = "返回", tint = colors.onSurface)
+                    }
+                },
+                pageOverlay = {
+                    GlassDropdownPopup(
+                        show = menu,
+                        onDismissRequest = {
+                            menu = false
+                            onExpanded(false)
+                        },
+                        anchorBounds = anchorBounds,
+                        anchor = methodAnchor,
+                        backdrop = LocalCatalogPageBackdrop.current,
+                    ) {
+                        ImportMethod.entries.forEach { entry ->
+                            GlassPopupItem(
+                                text = entry.label,
+                                selected = entry == method,
+                                onClick = {
+                                    menu = false
+                                    onExpanded(false)
+                                    onMethod(entry)
+                                },
+                            )
+                        }
+                    }
+                },
+            ) {
                 Column(Modifier.padding(top = 4.dp)) {
                     CatalogGlassCard {
-                        OverlayDropdownPreference(
-                            title = "导入方式",
-                            summary = "从哪里加入目录",
-                            items = ImportMethod.entries.map { it.label },
-                            selectedIndex = method.ordinal,
-                            startAction = {
-                                Icon(
-                                    HolyIcons.Import,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(24.dp),
-                                    tint = colors.onSurface,
-                                )
-                            },
-                            onExpandedChange = onExpanded,
-                            onSelectedIndexChange = { index ->
-                                onMethod(ImportMethod.fromIndex(index, method))
-                            },
-                        )
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .glassPopupAnchorRow(methodAnchor)
+                                .onGloballyPositioned { anchorBounds = it.boundsInWindow() }
+                                .clickable {
+                                    menu = true
+                                    onExpanded(true)
+                                }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                HolyIcons.Import,
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp),
+                                tint = colors.onSurface,
+                            )
+                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                Text("导入方式", color = colors.onSurface, style = styles.body1)
+                                Text("从哪里加入目录", color = colors.onSurfaceVariantSummary, style = styles.body2)
+                            }
+                            Text(
+                                method.label,
+                                modifier = Modifier.glassPopupAnchorValue(methodAnchor),
+                                color = colors.onSurfaceVariantSummary,
+                                style = styles.body2,
+                            )
+                        }
                     }
                 }
                 Retained(method == ImportMethod.X, x)

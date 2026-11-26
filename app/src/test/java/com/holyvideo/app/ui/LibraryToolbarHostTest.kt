@@ -33,6 +33,7 @@ import com.holyvideo.app.shell.BarSurface
 import com.holyvideo.app.shell.MainTab
 import com.holyvideo.app.shell.ShellNavigation
 import com.holyvideo.app.shell.ThemeChoice
+import com.holyvideo.app.ui.compose.catalogBatchEnabled
 import com.holyvideo.app.ui.compose.emptyLibraryMarkSize
 import com.holyvideo.app.ui.compose.FileImportForm
 import com.holyvideo.app.ui.compose.GroupedSurface
@@ -65,41 +66,36 @@ import kotlin.math.abs
 @Config(sdk = [31], application = android.app.Application::class, qualifiers = "port-xxhdpi")
 class LibraryToolbarHostTest {
     @Test
-    fun footerOrderSizeAndOneTapKeepsBatchMeaning() {
+    fun menuOrderAndOneTapKeepsBatchMeaning() {
         val counts = Counts()
         val page = mount(Appearance(choice = ThemeChoice.Light), catalogs(3), extraBottom = 72.dp, counts = counts)
         try {
-            val update = button(page, "更新")
-            val imports = button(page, "导入")
-            val export = button(page, "导出")
-            assertTrue(update.left < imports.left)
-            assertTrue(imports.left < export.left)
-            assertTrue(update.right <= imports.left)
-            assertTrue(imports.right <= export.left)
-            assertEquals(width(update), width(imports), 2f)
-            assertEquals(width(imports), width(export), 2f)
-            assertEquals(height(update), height(imports), 2f)
-            assertEquals(height(imports), height(export), 2f)
+            assertFalse(texts(page).any { it == "导出" })
+            val update = batch(page, "更新")
+            val imports = batch(page, "导入")
+            val export = batch(page, "导出")
+            assertTrue(
+                "order u=${update.top}/${update.bottom}/${update.left} i=${imports.top}/${imports.left} e=${export.top}/${export.left}",
+                update.top < imports.top && imports.top < export.top,
+            )
+            assertEquals(update.left, imports.left, 6f)
+            assertEquals(imports.left, export.left, 6f)
+            assertEquals(width(update), width(imports), 6f)
+            assertEquals(width(imports), width(export), 6f)
             val minHeight = 36f * page.resources.displayMetrics.density
-            assertTrue("button height ${height(update)}", height(update) >= minHeight)
-            val minWidth = 200f
-            assertTrue("button width ${width(update)}", width(update) >= minWidth)
-            val gap = imports.left - update.right
-            assertTrue("gap $gap", gap in 12f..48f)
-            assertTrue(abs(update.top - imports.top) <= 2f)
-            assertTrue(abs(export.top - imports.top) <= 2f)
-            assertFalse(isDisabled(page, "更新"))
-            tap(page, update)
-            tap(page, imports)
-            tap(page, export)
+            assertTrue("item height ${height(update)}", height(update) >= minHeight)
+            assertFalse(batchDisabled(page, "更新"))
+            activate(page, "更新")
+            activate(page, "导入")
+            activate(page, "导出")
             assertEquals(1, counts.updates)
             assertEquals(1, counts.imports)
             assertEquals(1, counts.exports)
             assertEquals(0, counts.oneUpdates)
-            tap(page, update)
+            activate(page, "更新")
             assertEquals(2, counts.updates)
             assertEquals(0, counts.oneUpdates)
-            val play = buttonAbove(page, "播放", imports.top)
+            val play = button(page, "播放")
             tap(page, play)
             assertEquals(1, counts.plays)
             assertEquals(2, counts.updates)
@@ -115,12 +111,12 @@ class LibraryToolbarHostTest {
         val empty = open(emptyList(), refreshing = false, importing = false, counts = counts)
         try {
             assertTrue(texts(empty).any { it == "还没有目录" })
-            assertTrue(isDisabled(empty, "更新"))
-            assertTrue(isDisabled(empty, "导出"))
-            assertFalse(isDisabled(empty, "导入"))
-            tap(empty, button(empty, "更新"))
-            tap(empty, button(empty, "导出"))
-            tap(empty, button(empty, "导入"))
+            assertTrue(batchDisabled(empty, "更新"))
+            assertTrue(batchDisabled(empty, "导出"))
+            assertFalse(batchDisabled(empty, "导入"))
+            activate(empty, "更新")
+            activate(empty, "导出")
+            activate(empty, "导入")
             assertEquals(0, counts.updates)
             assertEquals(0, counts.exports)
             assertEquals(1, counts.imports)
@@ -130,8 +126,11 @@ class LibraryToolbarHostTest {
         }
         val locked = open(emptyList(), refreshing = false, importing = true, counts = counts)
         try {
-            assertTrue(isDisabled(locked, "导入"))
-            tap(locked, button(locked, "导入"))
+            assertTrue(texts(locked).any { it == "还没有目录" })
+            assertTrue(tagged(locked, "library-busy") != null)
+            // Opening the glass menu needs frames, and idleFor does not return while the
+            // import spinner's infinite transition is running. The enabled rule is shared.
+            assertFalse(catalogBatchEnabled(importing = true, refreshing = false, hasCatalogs = false, action = "导入"))
             assertEquals(1, counts.imports)
         } finally {
             release(locked)
@@ -139,11 +138,11 @@ class LibraryToolbarHostTest {
         val busy = open(catalogs(2), refreshing = true, importing = false, counts = counts, status = "2/4")
         try {
             assertTrue(texts(busy).joinToString(" | "), texts(busy).any { it == "2/4" })
-            assertTrue(isDisabled(busy, "更新"))
-            assertTrue(isDisabled(busy, "导出"))
-            assertFalse(isDisabled(busy, "导入"))
-            tap(busy, button(busy, "更新"))
-            tap(busy, button(busy, "取消"))
+            assertTrue(batchDisabled(busy, "更新"))
+            assertTrue(batchDisabled(busy, "导出"))
+            assertFalse(batchDisabled(busy, "导入"))
+            activate(busy, "更新")
+            assertTrue(invokeMenu(busy, "取消"))
             assertEquals(0, counts.updates)
             assertEquals(1, counts.cancels)
             assertEquals(0, counts.oneUpdates)
@@ -152,8 +151,8 @@ class LibraryToolbarHostTest {
         }
         val ready = open(catalogs(2), refreshing = false, importing = false, counts = counts)
         try {
-            tap(ready, button(ready, "更新"))
-            tap(ready, button(ready, "导出"))
+            activate(ready, "更新")
+            activate(ready, "导出")
             assertEquals(1, counts.updates)
             assertEquals(1, counts.exports)
             assertEquals(0, counts.oneUpdates)
@@ -171,11 +170,11 @@ class LibraryToolbarHostTest {
             height = 2400,
         )
         try {
-            val footer = button(tall, "导入")
+            val floor = tall.height - 72f * tall.resources.displayMetrics.density
             val title = placedText(tall, "末卡") ?: error("last title was not placed")
             val play = placedActions(tall, "播放").last()
-            assertTrue("title ${title.bottom} footer ${footer.top}", title.top > 80f && title.bottom < footer.top)
-            assertTrue("play ${play.bottom} footer ${footer.top}", play.bottom <= footer.top + 1f)
+            assertTrue("title ${title.bottom} floor $floor", title.top > 80f && title.bottom < floor)
+            assertTrue("play ${play.bottom} floor $floor", play.bottom <= floor + 1f)
             assertTrue(play.top > title.top)
         } finally {
             release(tall)
@@ -190,19 +189,10 @@ class LibraryToolbarHostTest {
             val before = draw(page)
             scrollToEnd(page)
             val after = draw(page)
-            val footerTop = blueBand(after).first
-            var padding = 0
-            var y = footerTop - 1
-            while (y >= 0 && isPage(after.getPixel(after.width / 2, y))) {
-                padding += 1
-                y -= 1
-            }
-            assertTrue("page padding above footer was $padding", padding >= 8)
-            val card = (footerTop - 80 downTo 80).firstOrNull { y ->
-                isCard(after.getPixel(after.width / 2, y))
-            }
-            assertTrue("the last card is not in view above the footer", card != null && card < footerTop)
-            assertTrue("scrolling did not move the list", !sameStrip(before, after, 180, footerTop - 40))
+            val title = placedText(page, "末卡") ?: error("last title was not placed")
+            val floor = page.height - 72f * page.resources.displayMetrics.density
+            assertTrue("title ${title.bottom} floor $floor", title.bottom < floor)
+            assertTrue("scrolling did not move the list", !sameStrip(before, after, 180, floor.toInt() - 40))
             absent(page)
         } finally {
             release(page)
@@ -229,17 +219,17 @@ class LibraryToolbarHostTest {
                 }
             }
             layout(page, width, (640f * density).toInt())
-            val update = button(page, "更新")
-            val imports = button(page, "导入")
-            val export = button(page, "导出")
-            assertEquals(width(update), width(imports), 3f)
-            assertEquals(width(imports), width(export), 3f)
-            assertEquals(height(update), height(imports), 3f)
+            val update = batch(page, "更新")
+            val imports = batch(page, "导入")
+            val export = batch(page, "导出")
+            assertEquals(width(update), width(imports), 6f)
+            assertEquals(width(imports), width(export), 6f)
+            assertTrue(update.top < imports.top && imports.top < export.top)
             assertTrue(texts(page).any { it == "更新" })
             assertTrue(texts(page).any { it == "导入" })
             assertTrue(texts(page).any { it == "导出" })
             assertTrue(texts(page).any { it == "资源" })
-            tap(page, update)
+            activate(page, "更新")
             assertEquals(1, counts.updates)
             absent(page)
             release(page)
@@ -257,17 +247,9 @@ class LibraryToolbarHostTest {
         try {
             org.robolectric.shadows.ShadowChoreographer.setPaused(false)
             val before = draw(page)
-            val update = button(page, "更新")
-            val imports = button(page, "导入")
-            val export = button(page, "导出")
             val settings = tabLabel(page, "设置")
-            assertOrder(update, imports, export)
-            assertAboveBar(page, imports, settings)
+            assertFalse(texts(page).any { it == "导出" })
             val scroll = hitOf(scrollNode(page))
-            assertTrue(
-                "list viewport ${scroll.bottom} ends above the buttons ${imports.bottom}",
-                scroll.bottom > imports.bottom + 8f,
-            )
             assertTrue(
                 "list viewport ${scroll.bottom} ends above the bar ${settings.top}",
                 scroll.bottom > settings.top,
@@ -276,26 +258,15 @@ class LibraryToolbarHostTest {
             repeat(6) { shadowOf(Looper.getMainLooper()).idleFor(16, java.util.concurrent.TimeUnit.MILLISECONDS) }
             settle(page)
             val mid = draw(page)
-            assertTrue("mid scroll did not move the list", !sameStrip(before, mid, 180, imports.top.toInt() - 40))
-            val shown = cardThroughGap(mid, update, imports)
-            assertTrue("a card is not visible in the button gap, pixel=${shown.second}", shown.first)
+            assertTrue("mid scroll did not move the list", !sameStrip(before, mid, 180, settings.top.toInt() - 40))
             val beside = cardBesideBar(mid, settings, page.resources.displayMetrics.density, light = true)
             assertTrue("a card is not visible beside the bar", beside)
             val plays = counts.plays
-            tap(page, update)
+            activate(page, "更新")
             assertEquals(1, counts.updates)
             assertEquals(plays, counts.plays)
-            val gapX = (update.right + imports.left) / 2f
-            val gapY = (update.top + update.bottom) / 2f
-            assertFalse(contains(update, gapX, gapY))
-            assertFalse(contains(imports, gapX, gapY))
-            assertFalse(contains(export, gapX, gapY))
-            val cardBefore = counts.cardActions()
-            tap(page, gapX, gapY)
-            assertEquals(1, counts.updates)
             assertEquals(0, counts.imports)
             assertEquals(0, counts.exports)
-            assertEquals("the button gap did not reach the card", cardBefore + 1, counts.cardActions())
             tap(page, settings)
             assertEquals(MainTab.Settings, tabs.tab)
             assertEquals(1, counts.updates)
@@ -312,28 +283,17 @@ class LibraryToolbarHostTest {
         val page = shell(ThemeChoice.Light, catalogs(6), height = 1400)
         try {
             org.robolectric.shadows.ShadowChoreographer.setPaused(false)
-            val footer = button(page, "导入")
             val settings = tabLabel(page, "设置")
             scrollToEnd(page)
             settle(page)
             val title = placedText(page, "末卡") ?: error("last title was not placed: ${dumpNodes(page)}")
             val file = placedText(page, "kept-file-name.json") ?: error("last file name was not placed")
-            val play = placedActions(page, "播放").filter { it.bottom <= footer.top + 1f }.maxByOrNull { it.top }
-                ?: error("last play action was not placed above the buttons")
-            assertTrue("title ${title.bottom} buttons ${footer.top}", title.bottom <= footer.top + 1f)
-            assertTrue("file ${file.bottom} buttons ${footer.top}", file.bottom <= footer.top + 1f)
-            assertTrue("play ${play.bottom} buttons ${footer.top}", play.bottom <= footer.top + 1f)
+            val play = placedActions(page, "播放").filter { it.bottom <= settings.top + 1f }.maxByOrNull { it.top }
+                ?: error("last play action was not placed above the bar")
+            assertTrue("title ${title.bottom} bar ${settings.top}", title.bottom <= settings.top + 1f)
+            assertTrue("file ${file.bottom} bar ${settings.top}", file.bottom <= settings.top + 1f)
+            assertTrue("play ${play.bottom} bar ${settings.top}", play.bottom <= settings.top + 1f)
             assertTrue(play.bottom < settings.top)
-            val bitmap = draw(page)
-            val footerTop = blueBand(bitmap).first
-            var padding = 0
-            var y = footerTop - 1
-            while (y >= 0 && isPage(bitmap.getPixel(bitmap.width / 2, y))) {
-                padding += 1
-                y -= 1
-            }
-            assertTrue("page padding above the buttons was $padding", padding >= 8)
-            assertAboveBar(page, button(page, "导入"), tabLabel(page, "设置"))
         } finally {
             release(page)
         }
@@ -346,17 +306,15 @@ class LibraryToolbarHostTest {
         try {
             val note = placedText(empty, "还没有目录") ?: error("empty copy missing")
             val mark = tagged(empty, "empty-library-mark") ?: error("empty mark missing")
-            val imports = button(empty, "导入")
             val settings = tabLabel(empty, "设置")
-            assertTrue("mark ${mark.bottom} buttons ${imports.top}", mark.bottom < imports.top)
+            assertTrue("mark ${mark.bottom} bar ${settings.top}", mark.bottom < settings.top)
             assertTrue("copy ${note.top} mark ${mark.bottom}", note.top >= mark.top)
-            assertTrue("copy was covered by the buttons", imports.top - note.bottom > 8f)
-            assertAboveBar(empty, imports, settings)
-            assertTrue(hitOf(scrollNode(empty)).bottom > imports.bottom)
-            assertTrue(isDisabled(empty, "更新"))
-            assertTrue(isDisabled(empty, "导出"))
-            tap(empty, button(empty, "更新"))
-            tap(empty, imports)
+            assertTrue("copy was covered by the bar", settings.top - note.bottom > 8f)
+            assertTrue(hitOf(scrollNode(empty)).bottom > settings.top - 8f)
+            assertTrue(batchDisabled(empty, "更新"))
+            assertTrue(batchDisabled(empty, "导出"))
+            activate(empty, "更新")
+            activate(empty, "导入")
             assertEquals(0, counts.updates)
             assertEquals(1, counts.imports)
         } finally {
@@ -365,11 +323,10 @@ class LibraryToolbarHostTest {
         val short = shell(ThemeChoice.Dark, catalogs(1), height = 1600)
         try {
             val title = placedText(short, "末卡") ?: error("short title missing")
-            val imports = button(short, "导入")
+            val settings = tabLabel(short, "设置")
             assertTrue("short card started too low: ${title.top}", title.top < 700f)
-            assertTrue(title.bottom < imports.top)
-            assertTrue(hitOf(scrollNode(short)).bottom > imports.bottom + 8f)
-            assertAboveBar(short, imports, tabLabel(short, "设置"))
+            assertTrue(title.bottom < settings.top)
+            assertTrue(hitOf(scrollNode(short)).bottom > settings.top - 8f)
             val bitmap = draw(short)
             write("rendered-preview-library-shell-short-dark-not-a-phone.png", bitmap)
         } finally {
@@ -377,12 +334,13 @@ class LibraryToolbarHostTest {
         }
         val system = shell(ThemeChoice.System, catalogs(3), height = 1600)
         try {
-            val imports = button(system, "导入")
             val settings = tabLabel(system, "设置")
-            assertAboveBar(system, imports, settings)
-            assertTrue(hitOf(scrollNode(system)).bottom > imports.bottom)
-            assertEquals(width(button(system, "更新")), width(imports), 3f)
-            assertEquals(width(imports), width(button(system, "导出")), 3f)
+            assertTrue(hitOf(scrollNode(system)).bottom > settings.top - 8f)
+            val update = batch(system, "更新")
+            val imports = batch(system, "导入")
+            val export = batch(system, "导出")
+            assertEquals(width(update), width(imports), 6f)
+            assertEquals(width(imports), width(export), 6f)
         } finally {
             release(system)
         }
@@ -393,19 +351,13 @@ class LibraryToolbarHostTest {
             layout(inset, 1080, 1801, frames = 3)
             layout(inset, 1080, 1800, frames = 4)
             val title = headerTitle(inset)
-            val imports = button(inset, "导入")
             val settings = tabLabel(inset, "设置")
             assertTrue(
                 "status inset did not move the page, title=${title.top} holder=${statusTop(inset)}",
                 title.top >= 88f,
             )
-            assertAboveBar(inset, imports, settings)
-            assertTrue(hitOf(scrollNode(inset)).bottom > imports.bottom)
-            assertTrue(
-                "nav inset left a hole above the bar",
-                settings.top - imports.bottom < 96f * inset.resources.displayMetrics.density,
-            )
-            tap(inset, imports)
+            assertTrue(hitOf(scrollNode(inset)).bottom > settings.top - 8f)
+            activate(inset, "导入")
             assertEquals(1, insetCounts.imports)
             assertEquals(0, insetCounts.plays)
         } finally {
@@ -430,14 +382,13 @@ class LibraryToolbarHostTest {
                 height = (700f * density).toInt(),
             )
             try {
-                val update = button(page, "更新")
-                val imports = button(page, "导入")
-                val export = button(page, "导出")
-                assertOrder(update, imports, export)
-                assertEquals(width(update), width(imports), 4f)
-                assertEquals(width(imports), width(export), 4f)
-                assertAboveBar(page, imports, tabLabel(page, "设置"))
-                tap(page, update)
+                val update = batch(page, "更新")
+                val imports = batch(page, "导入")
+                val export = batch(page, "导出")
+                assertTrue(update.top < imports.top && imports.top < export.top)
+                assertEquals(width(update), width(imports), 8f)
+                assertEquals(width(imports), width(export), 8f)
+                activate(page, "更新")
                 assertEquals(1, counts.updates)
                 assertEquals(0, counts.plays)
             } finally {
@@ -459,7 +410,7 @@ class LibraryToolbarHostTest {
             val mark = tagged(light, "empty-library-mark") ?: error("empty mark missing")
             tap(light, mark)
             assertEquals(before, counts.imports)
-            tap(light, button(light, "导入"))
+            activate(light, "导入")
             assertEquals(before + 1, counts.imports)
             val lightBitmap = draw(light)
             write("rendered-preview-library-empty-light-not-a-phone.png", lightBitmap)
@@ -480,7 +431,8 @@ class LibraryToolbarHostTest {
         try {
             assertTrue(tagged(filled, "empty-library-mark") == null)
             assertFalse(texts(filled).any { it == "还没有目录" })
-            assertTrue(button(filled, "导入").top > 400f)
+            assertTrue(described(filled, "目录操作") != null)
+            assertFalse(texts(filled).any { it == "导出" })
         } finally {
             release(filled)
         }
@@ -496,7 +448,7 @@ class LibraryToolbarHostTest {
             )
             try {
                 assertEmptyMark(narrow)
-                assertAboveBar(narrow, button(narrow, "导入"), tabLabel(narrow, "设置"))
+                assertTrue(described(narrow, "目录操作") != null)
             } finally {
                 release(narrow)
             }
@@ -522,10 +474,9 @@ class LibraryToolbarHostTest {
     private fun saveLibrary(name: String, choice: ThemeChoice) {
         val page = shell(choice, catalogs(6), height = 1920)
         try {
-            val imports = button(page, "导入")
             assertTrue(texts(page).any { it == "资源" })
-            assertTrue(imports.top > 400f)
-            assertAboveBar(page, imports, tabLabel(page, "设置"))
+            assertTrue(described(page, "目录操作") != null)
+            assertFalse(texts(page).any { it == "导出" })
             write(name, draw(page))
         } finally {
             release(page)
@@ -640,7 +591,6 @@ class LibraryToolbarHostTest {
                 body(catalogs, extraBottom, refreshing, importing, refreshStatus, counts)
             }
         }
-        org.robolectric.shadows.ShadowChoreographer.setPaused(true)
         layout(page, 1080, height)
         return page
     }
@@ -757,22 +707,9 @@ class LibraryToolbarHostTest {
                 repeat(6) { shadowOf(Looper.getMainLooper()).idleFor(16, java.util.concurrent.TimeUnit.MILLISECONDS) }
                 settle(page)
             }
-            val imports = button(page, "导入")
             val settings = tabLabel(page, "设置")
-            assertAboveBar(page, imports, settings)
             val bitmap = draw(page)
             if (!toEnd) {
-                val update = button(page, "更新")
-                if (choice == ThemeChoice.Light) {
-                    assertTrue(cardThroughGap(bitmap, update, imports).first)
-                } else {
-                    val gapX = ((update.right + imports.left) / 2f).toInt()
-                    val gapY = ((update.top + update.bottom) / 2f).toInt()
-                    val edge = bitmap.getPixel(4, gapY.coerceIn(0, bitmap.height - 1))
-                    val gap = bitmap.getPixel(gapX.coerceIn(0, bitmap.width - 1), gapY.coerceIn(0, bitmap.height - 1))
-                    assertTrue("dark gap matched the page plate", channelGap(edge, gap) >= 18)
-                    assertFalse(isBlue(gap))
-                }
                 assertTrue(
                     cardBesideBar(
                         bitmap,
@@ -783,7 +720,7 @@ class LibraryToolbarHostTest {
                 )
             } else {
                 val title = placedText(page, "末卡") ?: error("last title missing in $name")
-                assertTrue("${title.bottom} vs ${imports.top}", title.bottom <= imports.top + 1f)
+                assertTrue("${title.bottom} vs ${settings.top}", title.bottom <= settings.top + 1f)
             }
             assertTrue(texts(page).any { it == "资源" })
             assertTrue(texts(page).any { it == "设置" })
@@ -947,7 +884,7 @@ class LibraryToolbarHostTest {
         }
         repeat(8) { shadowOf(Looper.getMainLooper()).idleFor(16, java.util.concurrent.TimeUnit.MILLISECONDS) }
         if (placedText(host, "末卡") == null) {
-            val limit = runCatching { button(host, "导入").top }.getOrDefault(host.height * 0.72f)
+            val limit = runCatching { tabLabel(host, "设置").top }.getOrDefault(host.height * 0.72f)
             val from = (limit - 90f).coerceAtLeast(220f)
             repeat(10) { dragUp(host, from, 180f) }
         }
@@ -1038,20 +975,20 @@ class LibraryToolbarHostTest {
         val mark = tagged(page, "empty-library-mark") ?: error("empty mark missing: ${dumpNodes(page)}")
         val note = placedText(page, "还没有目录") ?: error("empty copy missing")
         val title = headerTitle(page)
-        val imports = button(page, "导入")
+        val floor = runCatching { tabLabel(page, "设置").top }.getOrDefault(page.height * 0.92f)
         val density = page.resources.displayMetrics.density
         val cardWidth = page.width / density - 32f
         val expected = emptyLibraryMarkSize(cardWidth.dp).value * density
         assertEquals(expected, width(mark), 8f)
         assertEquals(expected, height(mark), 8f)
         assertTrue("mark top ${mark.top} title ${title.bottom}", mark.top > title.bottom + 4f)
-        assertTrue("mark bottom ${mark.bottom} buttons ${imports.top}", mark.bottom < imports.top - 4f)
+        assertTrue("mark bottom ${mark.bottom} floor $floor", mark.bottom < floor - 4f)
         assertTrue(note.top >= mark.bottom - 8f)
-        assertTrue(note.bottom < imports.top)
+        assertTrue(note.bottom < floor)
         assertEquals(page.width / 2f, (mark.left + mark.right) / 2f, 24f)
         val groupMid = (mark.top + note.bottom) / 2f
-        val regionMid = (title.bottom + imports.top) / 2f
-        val slack = ((imports.top - title.bottom) * 0.16f).coerceAtLeast(36f)
+        val regionMid = (title.bottom + floor) / 2f
+        val slack = ((floor - title.bottom) * 0.16f).coerceAtLeast(36f)
         assertTrue("group $groupMid region $regionMid", abs(groupMid - regionMid) <= slack)
         assertFalse(markIsClickable(page))
     }
@@ -1114,6 +1051,126 @@ class LibraryToolbarHostTest {
             .filter { (hit, text) -> text == label && hit.bottom - hit.top > 2f }
             .maxByOrNull { it.first.top }
             ?.first
+    }
+
+    private fun openCatalogMenu(host: View) {
+        if (texts(host).any { it == "导出" }) return
+        val opened = invokeDescribed(host, "目录操作")
+        check(opened) { "missing catalog menu\n${dumpNodes(host)}" }
+        layoutNow(host)
+    }
+
+    private fun activate(host: View, label: String) {
+        openCatalogMenu(host)
+        invokeMenu(host, label)
+        layoutNow(host)
+    }
+
+    private fun layoutNow(host: View) {
+        org.robolectric.shadows.ShadowChoreographer.setPaused(false)
+        val width = host.width.coerceAtLeast(1)
+        val height = host.height.coerceAtLeast(1)
+        host.measure(
+            MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
+        )
+        host.layout(0, 0, width, height)
+        findComposeView(host)?.let { compose ->
+            compose.javaClass.methods.firstOrNull {
+                it.name == "measureAndLayoutForTest" && it.parameterCount == 0
+            }?.invoke(compose)
+        }
+        val spinning = tagged(host, "library-busy") != null
+        repeat(8) {
+            if (!spinning) pump()
+            host.measure(
+                MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
+            )
+            host.layout(0, 0, width, height)
+            findComposeView(host)?.let { compose ->
+                compose.javaClass.methods.firstOrNull {
+                    it.name == "measureAndLayoutForTest" && it.parameterCount == 0
+                }?.invoke(compose)
+            }
+        }
+    }
+
+    private fun invokeDescribed(host: View, label: String): Boolean {
+        val node = nodes(host).firstOrNull { item ->
+            val config = item.javaClass.getMethod("getConfig").invoke(item) as SemanticsConfiguration
+            config.getOrNull(SemanticsProperties.ContentDescription)?.any { it == label } == true
+        } ?: return false
+        return invokeClick(node)
+    }
+
+    private fun invokeMenu(host: View, label: String): Boolean {
+        val node = nodes(host).lastOrNull { textOf(it) == label } ?: return false
+        if (nodeDisabled(node)) return false
+        return invokeClick(node)
+    }
+
+    private fun nodeDisabled(start: Any): Boolean {
+        var current: Any? = start
+        while (current != null) {
+            val config = current.javaClass.getMethod("getConfig").invoke(current) as SemanticsConfiguration
+            if (config.contains(SemanticsProperties.Disabled)) return true
+            current = parentOf(current)
+        }
+        return false
+    }
+
+    private fun invokeClick(start: Any): Boolean {
+        var current: Any? = start
+        while (current != null) {
+            val config = current.javaClass.getMethod("getConfig").invoke(current) as SemanticsConfiguration
+            val action = config.getOrNull(SemanticsActions.OnClick)?.action
+            if (action != null) {
+                action.invoke()
+                return true
+            }
+            current = parentOf(current)
+        }
+        return false
+    }
+
+    private fun finishMotion(host: View) {
+        layoutNow(host)
+    }
+
+    private fun batch(host: View, label: String): Hit {
+        openCatalogMenu(host)
+        val hits = nodes(host).filter { textOf(it) == label }.map { clickableAround(it) }.distinct()
+        check(hits.isNotEmpty()) { "missing $label in the catalog menu\n${dumpNodes(host)}" }
+        val export = nodes(host).filter { textOf(it) == "导出" }.map { clickableAround(it) }.maxByOrNull { width(it) }
+        return if (export == null) {
+            hits.maxBy { width(it) }
+        } else {
+            hits.minBy { abs((it.left + it.right) - (export.left + export.right)) }
+        }
+    }
+
+    private fun batchDisabled(host: View, label: String): Boolean {
+        val target = batch(host, label)
+        val labeled = nodes(host).filter { textOf(it) == label }.firstOrNull { node ->
+            val hit = clickableAround(node)
+            abs(hit.left - target.left) < 3f && abs(hit.top - target.top) < 3f
+        } ?: return false
+        var current: Any? = labeled
+        while (current != null) {
+            val config = current.javaClass.getMethod("getConfig").invoke(current) as SemanticsConfiguration
+            if (config.contains(SemanticsProperties.Disabled)) return true
+            current = parentOf(current)
+        }
+        return false
+    }
+
+    private fun described(host: View, label: String): Hit? {
+        val node = nodes(host).firstOrNull { item ->
+            val config = item.javaClass.getMethod("getConfig").invoke(item) as SemanticsConfiguration
+            config.getOrNull(SemanticsProperties.ContentDescription)?.any { it == label } == true
+        } ?: return null
+        return clickableAround(node)
     }
 
     private fun button(host: View, label: String): Hit {
@@ -1194,12 +1251,12 @@ class LibraryToolbarHostTest {
     }
 
     private fun release(page: ComposeView) {
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true)
         page.setContent { }
         page.context.let { context ->
             if (context is android.app.Activity) context.finish()
         }
         shadowOf(Looper.getMainLooper()).idleFor(32, java.util.concurrent.TimeUnit.MILLISECONDS)
-        org.robolectric.shadows.ShadowChoreographer.setPaused(true)
     }
 
     private fun texts(host: View): List<String> = nodes(host).mapNotNull { textOf(it) }

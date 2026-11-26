@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -23,8 +25,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,6 +43,7 @@ import androidx.compose.ui.graphics.vector.VectorGroup
 import androidx.compose.ui.graphics.vector.VectorNode
 import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
@@ -86,6 +92,11 @@ internal object HolyIcons {
         lineTo(21.2f, 20.6f)
         lineTo(2.8f, 20.6f)
         close()
+    }
+    val Menu: ImageVector = icon("Menu") {
+        disc(12f, 5.2f, 1.6f)
+        disc(12f, 12f, 1.6f)
+        disc(12f, 18.8f, 1.6f)
     }
     val SourceX: ImageVector = drawn("SourceX") {
         path(fill = SolidColor(Color.Black)) {
@@ -732,6 +743,9 @@ internal fun glyphInk(icon: ImageVector): GlyphInk {
     return GlyphInk(left, top, right, bottom)
 }
 
+/** Height of the scrolling page body, so an empty library can center its mark. */
+internal val LocalHolyViewport = staticCompositionLocalOf { 0.dp }
+
 @Composable
 private fun Modifier.pagePlate(pageGlass: Boolean, canvas: Color?): Modifier {
     val backdrop = if (pageGlass) LocalCatalogPageBackdrop.current else null
@@ -763,57 +777,90 @@ internal fun HolyPage(
     decoration: (@Composable () -> Unit)? = null,
     canvas: Color? = null,
     pageGlass: Boolean = false,
+    glassHeader: Boolean = false,
+    navigationIcon: (@Composable () -> Unit)? = null,
+    headerActions: @Composable RowScope.() -> Unit = {},
+    pageOverlay: @Composable BoxScope.() -> Unit = {},
+    glassHeaderInsets: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (footer != null && overlayFooter) {
         OverlayHolyPage(
-            title, onBack, actionLabel, onAction, reserveInsets, extraBottom, footer, decoration, canvas, pageGlass, content,
+            title = title,
+            onBack = onBack,
+            actionLabel = actionLabel,
+            onAction = onAction,
+            reserveInsets = reserveInsets,
+            extraBottom = extraBottom,
+            footer = footer,
+            decoration = decoration,
+            canvas = canvas,
+            pageGlass = pageGlass,
+            content = content,
         )
         return
     }
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
-    val inset = if (reserveInsets) {
-        Modifier.windowInsetsPadding(WindowInsets.safeDrawing).imePadding()
-    } else {
-        Modifier
+    val density = LocalDensity.current
+    val scroll = rememberScrollState()
+    var barHeight by remember { mutableStateOf(0.dp) }
+    var viewport by remember { mutableStateOf(0.dp) }
+    val inset = when {
+        !reserveInsets -> Modifier.imePadding()
+        glassHeader -> Modifier
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+            .imePadding()
+        else -> Modifier.windowInsetsPadding(WindowInsets.safeDrawing).imePadding()
     }
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().pagePlate(pageGlass, canvas))
         Column(
             Modifier
                 .fillMaxSize()
-                .then(inset),
+                .then(inset)
+                .padding(top = if (glassHeader) barHeight else 0.dp),
         ) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (onBack != null) {
-                IconButton(onClick = onBack) {
-                    Icon(HolyIcons.Back, contentDescription = "返回", tint = colors.onSurface)
+        if (!glassHeader) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack) {
+                        Icon(HolyIcons.Back, contentDescription = "返回", tint = colors.onSurface)
+                    }
                 }
-            }
-            Text(
-                title,
-                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                color = colors.onSurface,
-                style = styles.title2,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (actionLabel != null && onAction != null) {
-                HeaderAction(actionLabel, onAction)
+                Text(
+                    title,
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                    color = colors.onSurface,
+                    style = styles.title2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (actionLabel != null && onAction != null) {
+                    HeaderAction(actionLabel, onAction)
+                }
             }
         }
         Column(
             Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
+                .onSizeChanged { size ->
+                    if (viewport == 0.dp && size.height > 0) {
+                        viewport = with(density) { size.height.toDp() }
+                    }
+                }
+                .verticalScroll(scroll)
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 20.dp + if (footer == null) extraBottom else 0.dp),
-            content = content,
-        )
+        ) {
+            val scope = this
+            CompositionLocalProvider(LocalHolyViewport provides viewport) {
+                scope.content()
+            }
+        }
         if (footer != null) {
             Column(
                 Modifier
@@ -825,6 +872,35 @@ internal fun HolyPage(
             )
         }
         }
+        if (decoration != null) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(top = if (glassHeader) barHeight else 0.dp)
+                    .then(inset)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                decoration()
+            }
+        }
+        if (glassHeader) {
+            CatalogGlassHeader(
+                title = title,
+                scrolled = scroll.canScrollBackward,
+                insets = glassHeaderInsets,
+                navigationIcon = navigationIcon,
+                actions = headerActions,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .onSizeChanged { size ->
+                        if (barHeight == 0.dp && size.height > 0) {
+                            barHeight = with(density) { size.height.toDp() }
+                        }
+                    },
+            )
+        }
+        pageOverlay()
     }
 }
 

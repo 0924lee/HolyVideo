@@ -1,5 +1,6 @@
 package com.holyvideo.app.ui.compose
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Column
@@ -70,13 +71,27 @@ fun SettingsScreen(
         if (step != null) ScreenLog.action("settings", step)
         onSettings(current)
     }
+    val colors = MiuixTheme.colorScheme
+    val styles = MiuixTheme.textStyles
     HolyPage(
         title = "设置",
-        actionLabel = if (onClose != null) "关闭" else null,
-        onAction = onClose,
         reserveInsets = onClose == null,
         extraBottom = extraBottom,
         pageGlass = true,
+        glassHeader = true,
+        glassHeaderInsets = onClose == null,
+        headerActions = {
+            if (onClose != null) {
+                Text(
+                    "关闭",
+                    modifier = Modifier
+                        .clickable(onClick = onClose)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    color = colors.primary,
+                    style = styles.body1,
+                )
+            }
+        },
     ) {
         if (onOpenTheme != null) {
             SectionLabel("外观")

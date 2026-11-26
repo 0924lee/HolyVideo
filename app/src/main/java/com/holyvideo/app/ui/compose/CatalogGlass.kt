@@ -5,8 +5,10 @@ import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -20,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.glass.GlassCardDefaults
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.glass.glassPress
 import top.yukonga.miuix.kmp.material.GlassDefaults
@@ -109,8 +112,10 @@ internal fun CatalogGlassCard(content: @Composable ColumnScope.() -> Unit) {
 /**
  * Resource card body. Samples the page wash.
  * [press] drives the official glass press on the play targets only.
- * Children are clipped to the same shape so a square cover cannot square off
- * the rounded corner.
+ *
+ * The glass is drawn a little larger than the card and clipped to one rounded
+ * rectangle. On 1.7.74 the effect sat inside the layout, so the start corner
+ * stayed empty and jagged and the end edge showed a vertical band.
  */
 @Composable
 internal fun CatalogGlassPanel(
@@ -123,18 +128,68 @@ internal fun CatalogGlassPanel(
         return
     }
     val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
-    val shape = GlassShape(GlassCardDefaults.CornerRadius)
-    Column(
+    val corner = GlassCardDefaults.CornerRadius
+    Box(
         Modifier
             .fillMaxWidth()
             .then(if (press != null) Modifier.glassPress(press) else Modifier)
-            .glassPanel(
-                backdrop = backdrop,
-                shape = shape,
-                style = GlassDefaults.style(dark),
-                shading = true,
-            )
-            .clip(shape),
-        content = content,
+            .clip(RoundedCornerShape(corner)),
+    ) {
+        Box(
+            Modifier
+                .matchParentSize()
+                .coverCardEdge()
+                .glassPanel(
+                    backdrop = backdrop,
+                    shape = GlassShape(0.dp),
+                    style = GlassDefaults.style(dark),
+                    shadow = null,
+                    shading = true,
+                ),
+        )
+        Column(Modifier.fillMaxWidth(), content = content)
+    }
+}
+
+/** Pulls the card glass past the clipped edge so the shader margin is not visible. */
+private fun Modifier.coverCardEdge(): Modifier = layout { measurable, constraints ->
+    val extra = 16.dp.roundToPx()
+    val width = constraints.maxWidth
+    val height = constraints.maxHeight
+    if (width == Constraints.Infinity || height == Constraints.Infinity) {
+        val placeable = measurable.measure(constraints)
+        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    } else {
+        val placeable = measurable.measure(
+            Constraints.fixed(width + extra * 2, height + extra * 2),
+        )
+        layout(width, height) { placeable.place(-extra, -extra) }
+    }
+}
+
+/**
+ * Official glass header for the resource, settings, and import pages.
+ * It samples the wash backdrop, not the bar's layer.
+ */
+@Composable
+internal fun CatalogGlassHeader(
+    title: String,
+    scrolled: Boolean,
+    insets: Boolean,
+    navigationIcon: (@Composable () -> Unit)?,
+    actions: @Composable RowScope.() -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
+    GlassTopAppBar(
+        title = title,
+        isContentScrolled = scrolled,
+        expandable = false,
+        backdrop = LocalCatalogPageBackdrop.current,
+        style = GlassDefaults.style(dark),
+        defaultWindowInsetsPadding = insets,
+        modifier = modifier,
+        navigationIcon = { navigationIcon?.invoke() },
+        actions = actions,
     )
 }
