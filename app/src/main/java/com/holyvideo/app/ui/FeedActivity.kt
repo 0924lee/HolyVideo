@@ -1093,7 +1093,8 @@ class FeedActivity : AppCompatActivity() {
      * which is the off-screen park, so the official bar keeps a shifted sample:
      * one side of the capsule reads a different part of the page than the other.
      * [android.view.View.requestLayout] runs before the next draw and refreshes
-     * the window position. The play page still passes a null backdrop.
+     * the window position. The play page does not sample this shell. It copies
+     * the TextureView under the bar into the bar's own layer.
      * A resting frame does neither.
      */
     private fun onShellFrame() {

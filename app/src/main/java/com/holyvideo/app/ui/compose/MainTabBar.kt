@@ -121,6 +121,7 @@ fun MainTabBar(
                 OfficialTabs(
                     selected = selected,
                     backdrop = null,
+                    videoSample = true,
                     dark = true,
                     onSelect = onSelect,
                     onHeight = onHeight,
@@ -152,6 +153,7 @@ private fun OfficialTabs(
     onSelect: (MainTab) -> Unit,
     onHeight: (Int) -> Unit,
     modifier: Modifier,
+    videoSample: Boolean = false,
 ) {
     val tabs = ShellNavigation.tabs
     val index = tabs.indexOf(selected).coerceAtLeast(0)
@@ -172,11 +174,13 @@ private fun OfficialTabs(
     }
     // The catalog shell slides with setTranslationX. Sampling that layer leaves
     // the capsule's two sides on different pixels after the shell settles.
-    // This wash sits in the bar's own view, which does not translate, and is
-    // clipped to the capsule so it does not cover the page around the bar.
-    val local = if (backdrop != null) rememberLayerBackdrop() else null
+    // Catalog pages record the stationary wash in this view. The play page
+    // records a TextureView copy in the same view. Neither samples the shell.
+    // The recorded layer is clipped to the capsule so it does not cover the page.
+    val local = rememberLayerBackdrop()
+    val record = videoSample || backdrop != null
     Box(modifier.onSizeChanged { onHeight(it.height) }) {
-        if (local != null) {
+        if (record) {
             Box(
                 Modifier
                     .matchParentSize()
@@ -184,13 +188,17 @@ private fun OfficialTabs(
                     .clip(CircleShape)
                     .layerBackdrop(local),
             ) {
-                Box(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(900.dp),
-                ) {
-                    CatalogWash()
+                if (videoSample) {
+                    PlayBarVideoPlate()
+                } else {
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(900.dp),
+                    ) {
+                        CatalogWash()
+                    }
                 }
             }
         }
@@ -204,7 +212,7 @@ private fun OfficialTabs(
             },
             selectedIndex = index,
             onSelect = { onSelect(tabs[it]) },
-            backdrop = local,
+            backdrop = if (record) local else null,
             defaultWindowInsetsPadding = false,
             modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = bottom),
             style = GlassDefaults.style(dark),
