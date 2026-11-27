@@ -88,6 +88,7 @@ class ComposeHostTest {
             "title = \"模糊\"",
             "title = \"迷你底栏\"",
             "\"背景\"",
+            "title = \"透明度\"",
             "title = \"液态玻璃\"",
         ).forEach { marker -> assertIconNear(theme, marker) }
         assertTrue(theme.contains("播放页是深色玻璃外观，透出视频，不折射画面"))
@@ -180,8 +181,8 @@ class ComposeHostTest {
         val catalog = repoFile("gradle/libs.versions.toml")
         assertTrue(gradle.contains("minSdk = 26"))
         assertTrue(gradle.contains("applicationId = \"com.holyvideo.app\""))
-        assertTrue(gradle.contains("versionName = \"1.7.87\""))
-        assertTrue(gradle.contains("versionCode = 111"))
+        assertTrue(gradle.contains("versionName = \"1.7.88\""))
+        assertTrue(gradle.contains("versionCode = 112"))
         assertTrue(gradle.contains("libs.miuix.preference"))
         assertTrue(catalog.contains("miuix-preference-android"))
         val quality = source("QualitySheet.kt")

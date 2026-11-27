@@ -66,6 +66,7 @@ internal class DampedDragAnimation(
 
     private var pressJob: Job? = null
     private var releaseJob: Job? = null
+    private var placeJob: Job? = null
 
     private val velocityTracker = VelocityTracker()
 
@@ -130,10 +131,20 @@ internal class DampedDragAnimation(
 
     fun updateValue(value: Float) {
         val targetValue = value.coerceIn(valueRange)
+        placeJob?.cancel()
         // Start in the calling frame so the first drawn frame already has the
         // new target. A later launch leaves that frame as scale-only.
         animationScope.launch(start = CoroutineStart.UNDISPATCHED) {
             valueAnimation.animateTo(targetValue, valueAnimationSpec) { updateVelocity() }
+        }
+    }
+
+    /** Put the pill on [value] without starting the drag spring. */
+    fun placeValue(value: Float) {
+        val target = value.coerceIn(valueRange)
+        placeJob?.cancel()
+        placeJob = animationScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            valueAnimation.snapTo(target)
         }
     }
 

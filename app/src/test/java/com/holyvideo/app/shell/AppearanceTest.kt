@@ -129,6 +129,37 @@ class AppearanceTest {
     }
 
     @Test
+    fun backgroundOpacityStartsOpaqueAndStaysCustomAtZero() {
+        val missing = Appearance.decode(null, null, null, null, null, true, null)
+        assertTrue(missing.customBackground)
+        assertEquals(100, missing.backgroundOpacity)
+        val stored = Appearance(customBackground = true, backgroundOpacity = 40, monet = true)
+        val back = Appearance.decode(
+            stored.choice.stored,
+            stored.monet,
+            stored.blur,
+            stored.floatingBar,
+            stored.liquidGlass,
+            stored.customBackground,
+            stored.backgroundOpacity,
+        )
+        assertEquals(stored, back)
+        assertEquals(0, Appearance(backgroundOpacity = -8).normalized().backgroundOpacity)
+        assertEquals(100, Appearance(backgroundOpacity = 180).normalized().backgroundOpacity)
+        val faded = AppearancePolicy.effective(stored.copy(backgroundOpacity = 0), sdk = 33)
+        assertFalse(faded.monet)
+        assertEquals("自定义背景时不用系统色", faded.monetNote)
+        val merged = Appearance.mergeEdit(
+            stored,
+            stored.copy(backgroundOpacity = 25),
+            stored.copy(choice = ThemeChoice.Dark, backgroundOpacity = 100),
+        )
+        assertEquals(25, merged.backgroundOpacity)
+        assertEquals(ThemeChoice.Dark, merged.choice)
+        assertTrue(merged.customBackground)
+    }
+
+    @Test
     fun accentStaysTheSameBlueUntilMonetReplacesIt() {
         assertEquals(0xFF3482FF, Appearance.ACCENT)
         assertEquals(SchemeKind.Light, AppearancePolicy.scheme(ThemeChoice.Light, monet = false))

@@ -30,6 +30,8 @@ internal class CatalogFollow(start: Int) {
         gestureSerial = serial
     }
 
+    fun ownsGesture(): Boolean = gestureSerial >= 0 && gestureSerial == serial
+
     fun gestureSettled(page: Int): Int? {
         if (gestureSerial != serial) return null
         gestureSerial = -1

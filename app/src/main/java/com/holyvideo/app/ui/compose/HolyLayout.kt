@@ -773,6 +773,7 @@ internal val LocalPageOverlaySlot = staticCompositionLocalOf<PageOverlaySlot?> {
 
 @Composable
 private fun Modifier.pagePlate(pageGlass: Boolean, canvas: Color?): Modifier {
+    if (pageGlass && LocalCatalogBarePage.current) return this
     val backdrop = if (pageGlass) LocalCatalogPageBackdrop.current else null
     return if (backdrop != null && isRuntimeShaderSupported()) {
         catalogPageGlass(backdrop)
@@ -830,7 +831,8 @@ internal fun HolyPage(
     val scroll = rememberScrollState()
     var barHeight by remember { mutableStateOf(0.dp) }
     var viewport by remember { mutableStateOf(0.dp) }
-    val contentBackdrop = if (glassHeader && Build.VERSION.SDK_INT >= Appearance.BLUR_SDK) {
+    val barePage = pageGlass && LocalCatalogBarePage.current
+    val contentBackdrop = if (glassHeader && !barePage && Build.VERSION.SDK_INT >= Appearance.BLUR_SDK) {
         rememberLayerBackdrop()
     } else {
         null

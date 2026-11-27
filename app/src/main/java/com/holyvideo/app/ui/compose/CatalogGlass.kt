@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
@@ -42,6 +43,12 @@ internal val LocalCatalogPageBackdrop = staticCompositionLocalOf<Backdrop?> { nu
  */
 internal val LocalCatalogContentBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 
+/**
+ * Custom background draws no full-page plate. The wash underneath stays opaque.
+ * Cards and the top bar still sample that wash. About does not read this.
+ */
+internal val LocalCatalogBarePage = staticCompositionLocalOf { false }
+
 @Composable
 internal fun catalogPageSamplesGlass(): Boolean {
     return LocalCatalogPageBackdrop.current != null && isRuntimeShaderSupported()
@@ -53,26 +60,35 @@ internal fun catalogPageSamplesGlass(): Boolean {
  * Top and bottom match, so a missed edge is not a different colour from the
  * other side. The middle stop is what the glass refracts.
  *
- * A custom picture replaces the gradient. An opaque plate is drawn first so
- * the top bar and cards still sample a filled layer. The picture is center-cropped
- * to the page. The play page and the about page do not use this wash.
+ * A custom picture is drawn on top of that gradient. [photo] is 0 to hide the
+ * picture and 1 to cover the gradient. The gradient stays opaque either way,
+ * so the top bar, cards, and bar still sample a filled layer. The picture is
+ * center-cropped. This does not rewrite the stored file. The play page and
+ * the about page do not use this wash.
  */
 @Composable
-internal fun CatalogWash(image: ImageBitmap? = null) {
-    val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
-    if (image != null) {
-        val plate = if (dark) Color(0xFF152033) else Color(0xFFF7F4EE)
-        Box(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize().background(plate))
+internal fun CatalogWash(image: ImageBitmap? = null, photo: Float = 1f) {
+    if (image == null) {
+        CatalogGradient()
+        return
+    }
+    val cover = photo.coerceIn(0f, 1f)
+    Box(Modifier.fillMaxSize()) {
+        CatalogGradient()
+        if (cover > 0f) {
             Image(
                 bitmap = image,
                 contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = cover },
                 contentScale = ContentScale.Crop,
             )
         }
-        return
     }
+}
+
+@Composable
+private fun CatalogGradient() {
+    val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
     val colors = if (dark) {
         listOf(Color(0xFF152033), Color(0xFF2A2438), Color(0xFF152033))
     } else {

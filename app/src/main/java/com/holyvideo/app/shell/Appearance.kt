@@ -9,8 +9,17 @@ data class Appearance(
     val floatingBar: Boolean = true,
     val liquidGlass: Boolean = false,
     val customBackground: Boolean = false,
+    val backgroundOpacity: Int = 100,
 ) {
-    fun normalized(): Appearance = decode(choice.stored, monet, blur, floatingBar, liquidGlass, customBackground)
+    fun normalized(): Appearance = decode(
+        choice.stored,
+        monet,
+        blur,
+        floatingBar,
+        liquidGlass,
+        customBackground,
+        backgroundOpacity,
+    )
 
     /**
      * Dark scheme for play-page surfaces other than the resident tab bar.
@@ -44,6 +53,7 @@ data class Appearance(
             floating: Boolean?,
             glass: Boolean?,
             background: Boolean? = null,
+            opacity: Int? = null,
         ): Appearance = Appearance(
             choice = ThemeChoice.entries.firstOrNull { it.stored == choice } ?: ThemeChoice.System,
             monet = monet ?: false,
@@ -51,6 +61,7 @@ data class Appearance(
             floatingBar = floating ?: true,
             liquidGlass = glass ?: false,
             customBackground = background ?: false,
+            backgroundOpacity = (opacity ?: 100).coerceIn(0, 100),
         )
 
         /**
@@ -66,6 +77,7 @@ data class Appearance(
                 floatingBar = pick(base.floatingBar, edited.floatingBar, loaded.floatingBar),
                 liquidGlass = pick(base.liquidGlass, edited.liquidGlass, loaded.liquidGlass),
                 customBackground = pick(base.customBackground, edited.customBackground, loaded.customBackground),
+                backgroundOpacity = pick(base.backgroundOpacity, edited.backgroundOpacity, loaded.backgroundOpacity),
             ).normalized()
         }
     }

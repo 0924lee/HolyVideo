@@ -30,12 +30,15 @@ import com.holyvideo.app.shell.MainTab
 import com.holyvideo.app.shell.ShellNavigation
 import com.holyvideo.app.shell.ShellPlace
 import com.holyvideo.app.shell.ThemeChoice
+import com.holyvideo.app.ui.compose.CatalogBarLink
 import com.holyvideo.app.ui.compose.CatalogTabPager
 import com.holyvideo.app.ui.compose.HolyTheme
 import com.holyvideo.app.ui.compose.liquid.HolyLiquidCapsule
+import com.holyvideo.app.ui.compose.liquid.barFace
 import com.holyvideo.app.ui.compose.liquid.pillDrawGutterDp
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -109,10 +112,65 @@ class CatalogFollowHostTest {
         harness.close()
     }
 
-    private class Harness(start: ShellPlace) {
+    @Test
+    fun aPageDragMovesTheMiniPillBeforeThePageSettles() {
+        pageDragMovesThePill(mini = true)
+    }
+
+    @Test
+    fun aPageDragMovesTheWidePillBeforeThePageSettles() {
+        pageDragMovesThePill(mini = false)
+    }
+
+    @Test
+    fun pressingTheBarMovesThePillWithoutThePageLink() {
+        val harness = Harness(ShellPlace(MainTab.Resources))
+        harness.pumpUntil { abs(harness.pageX[0]) < 24f }
+        harness.frames(4)
+        harness.pressDown(MainTab.Settings)
+        harness.frames(3)
+        assertEquals(MainTab.Settings, harness.route.place.tab)
+        assertFalse(harness.link.tracking)
+        assertTrue("pill ${harness.pill}", harness.pill > 1.2f)
+        harness.releasePress()
+        harness.pumpUntil { abs(harness.pageX[1]) < 24f }
+        harness.frames(8)
+        assertTrue("settled pill ${harness.pill}", abs(harness.pill - 2f) < 0.08f)
+        assertFalse(harness.link.tracking)
+        harness.close()
+    }
+
+    private fun pageDragMovesThePill(mini: Boolean) {
+        val harness = Harness(ShellPlace(MainTab.Resources), mini = mini)
+        harness.pumpUntil { abs(harness.pageX[0]) < 24f }
+        harness.frames(4)
+        val start = harness.pill
+        assertTrue("start pill $start", abs(start - 1f) < 0.2f)
+        harness.dragPage(900f, 280f, 360f, 120L, release = false)
+        assertEquals(MainTab.Resources, harness.route.place.tab)
+        assertTrue(harness.link.tracking)
+        assertTrue("pill ${harness.pill}", harness.pill > 1.15f)
+        assertTrue("pill ${harness.pill}", harness.pill < 2f)
+        harness.releaseDrag(360f, 280f)
+        harness.pumpUntil { harness.route.place.tab == MainTab.Settings && abs(harness.pageX[1]) < 24f }
+        harness.frames(10)
+        val settled = harness.pill
+        assertTrue("settled pill $settled", abs(settled - 2f) < 0.08f)
+        assertFalse(harness.link.tracking)
+        harness.frames(12)
+        assertTrue("pill kept moving ${harness.pill}", abs(harness.pill - settled) < 0.04f)
+        harness.close()
+    }
+
+    private class Harness(start: ShellPlace, mini: Boolean = true) {
         val route = CatalogRoute(start)
+        val link = CatalogBarLink()
         val pageX = floatArrayOf(10_000f, 10_000f)
+        var pill = 0f
         val frame: FrameLayout
+        private var pressDownAt = 0L
+        private var pressX = 0f
+        private var pressY = 0f
         private val density: Float
         private val gutterDp = pillDrawGutterDp()
 
@@ -134,7 +192,7 @@ class CatalogFollowHostTest {
             page.setContent {
                 HolyTheme(Appearance(choice = ThemeChoice.Light, floatingBar = true)) {
                     val place = route.place
-                    CatalogTabPager(place = place, onTab = ::select) { index ->
+                    CatalogTabPager(place = place, onTab = ::select, catalogBar = link) { index ->
                         Box(
                             Modifier.fillMaxSize().onGloballyPositioned { coords ->
                                 pageX[index] = coords.positionInRoot().x
@@ -155,7 +213,10 @@ class CatalogFollowHostTest {
                                     backdrop = null,
                                     motion = true,
                                     onSelect = ::select,
+                                    onPill = { pill = it },
                                     modifier = Modifier.width(capsuleDp().dp),
+                                    face = barFace(mini),
+                                    link = link,
                                 )
                             }
                         }
@@ -174,18 +235,44 @@ class CatalogFollowHostTest {
             press(cellX(tab), cellY(), moveX, holdMs, cancel)
         }
 
-        fun dragPage(x0: Float, y: Float, x1: Float, durationMs: Long) {
+        fun dragPage(x0: Float, y: Float, x1: Float, durationMs: Long, release: Boolean = true) {
             val start = SystemClock.uptimeMillis()
+            pressDownAt = start
+            pressX = x1
+            pressY = y
             frame.dispatchTouchEvent(event(start, start, MotionEvent.ACTION_DOWN, x0, y))
             val steps = 8
             for (step in 1..steps) {
                 val t = step / steps.toFloat()
+                val x = x0 + (x1 - x0) * t
+                pressX = x
                 frame.dispatchTouchEvent(
-                    event(start, start + durationMs * step / steps, MotionEvent.ACTION_MOVE, x0 + (x1 - x0) * t, y),
+                    event(start, start + durationMs * step / steps, MotionEvent.ACTION_MOVE, x, y),
                 )
                 frames(1)
             }
+            if (!release) return
             frame.dispatchTouchEvent(event(start, start + durationMs, MotionEvent.ACTION_UP, x1, y))
+            frames(1)
+        }
+
+        fun releaseDrag(x: Float, y: Float) {
+            frame.dispatchTouchEvent(event(pressDownAt, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x, y))
+            frames(1)
+        }
+
+        fun pressDown(tab: MainTab) {
+            pressDownAt = SystemClock.uptimeMillis()
+            pressX = cellX(tab)
+            pressY = cellY()
+            frame.dispatchTouchEvent(event(pressDownAt, pressDownAt, MotionEvent.ACTION_DOWN, pressX, pressY))
+            frames(1)
+        }
+
+        fun releasePress() {
+            frame.dispatchTouchEvent(
+                event(pressDownAt, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, pressX, pressY),
+            )
             frames(1)
         }
 

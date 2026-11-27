@@ -24,7 +24,7 @@ class ShellHostTest {
         val shell = source("AppShell.kt")
         assertTrue(shell.contains("HorizontalPager"))
         assertTrue(shell.contains("pacedCatalogSpring()"))
-        assertTrue(shell.contains("animateScrollToPage"))
+        assertTrue(source("CatalogFollow.kt").contains("animateScrollToPage"))
     }
 
     @Test
@@ -121,7 +121,14 @@ class ShellHostTest {
         assertFalse(pageShellSource.contains("OfficialGlassBar("))
         assertFalse(pageShellSource.contains("rememberOfficialPageBackdrop"))
         assertFalse(pageShellSource.contains("GlassNavigationBar"))
-        assertTrue(pageShellSource.contains("CatalogWash(image = catalogBackground)"))
+        assertTrue(pageShellSource.contains("CatalogWash("))
+        assertTrue(pageShellSource.contains("photo = appearance.backgroundOpacity / 100f"))
+        assertTrue(pageShellSource.contains("LocalCatalogBarePage provides appearance.customBackground"))
+        assertTrue(source("CatalogGlass.kt").contains("CatalogGradient()"))
+        assertTrue(source("CatalogGlass.kt").contains("graphicsLayer { alpha = cover }"))
+        assertTrue(source("HolyLayout.kt").contains("if (pageGlass && LocalCatalogBarePage.current) return this"))
+        assertTrue(source("ThemeScreen.kt").contains("title = \"透明度\""))
+        assertTrue(source("ThemeScreen.kt").contains("SettingSliderRow("))
         assertTrue(pageShellSource.contains("slot.backdrop = layer"))
         assertFalse(pageShellSource.contains("backdrop = slot.backdrop"))
         assertFalse(source("SharedTabBar.kt").contains("officialBarInShell"))

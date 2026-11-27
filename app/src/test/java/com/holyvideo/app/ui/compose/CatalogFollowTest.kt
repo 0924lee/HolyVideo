@@ -22,7 +22,9 @@ class CatalogFollowTest {
     fun aSwipePublishesOnlyWhenNoBarRequestArrivedAfterItBegan() {
         val follow = CatalogFollow(start = 0)
         follow.beginGesture()
+        assertEquals(true, follow.ownsGesture())
         assertEquals(1, follow.gestureSettled(1))
+        assertEquals(false, follow.ownsGesture())
         assertEquals(1, follow.requested)
         assertNull(follow.gestureSettled(0))
     }

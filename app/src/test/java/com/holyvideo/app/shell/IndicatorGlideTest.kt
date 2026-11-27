@@ -102,7 +102,7 @@ class IndicatorGlideTest {
     }
 
     @Test
-    fun glassBarDoesNotReadThePagerFractionOrTheRubberBand() {
+    fun glassBarPlacesThePublishedIndexAndDoesNotCopyThePageSpring() {
         val root = repoRoot()
         val liquid = File(root, "app/src/main/java/com/holyvideo/app/ui/compose/liquid/HolyLiquidBar.kt").readText()
         val shell = File(root, "app/src/main/java/com/holyvideo/app/ui/compose/AppShell.kt").readText()
@@ -112,9 +112,12 @@ class IndicatorGlideTest {
         assertFalse(liquid.contains("panelOffset"))
         assertFalse(liquid.contains("else -> indicator"))
         assertFalse(shell.contains("catalogIndicator"))
-        assertFalse(shell.contains("currentPageOffsetFraction"))
+        assertFalse(liquid.contains("currentPageOffsetFraction"))
+        assertTrue(liquid.contains("placeValue"))
+        assertTrue(shell.contains("currentPageOffsetFraction"))
+        assertTrue(shell.contains("catalogBar?.track(pagerPosition)"))
         assertTrue(shell.contains("pacedCatalogSpring()"))
-        assertTrue(shell.contains("animateScrollToPage"))
+        assertTrue(File(root, "app/src/main/java/com/holyvideo/app/ui/compose/CatalogFollow.kt").readText().contains("animateScrollToPage"))
         assertFalse(bar.contains("dampingRatio = 0.82"))
         assertTrue(bar.contains("driveIndicator"))
     }

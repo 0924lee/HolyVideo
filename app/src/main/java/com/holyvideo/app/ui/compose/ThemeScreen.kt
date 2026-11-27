@@ -175,6 +175,22 @@ internal fun ThemeSettingsBody(
                         style = MiuixTheme.textStyles.body2,
                     )
                 }
+                if (appearance.customBackground) {
+                    SettingSliderRow(
+                        title = "透明度",
+                        summary = "0 只显示默认渐变，100 铺满这张图",
+                        value = appearance.backgroundOpacity.coerceIn(0, 100).toString(),
+                        icon = HolyIcons.Frame,
+                        index = appearance.backgroundOpacity.coerceIn(0, 100),
+                        count = 101,
+                        ticks = false,
+                        onIndex = { next ->
+                            if (next != appearance.backgroundOpacity) {
+                                onAppearance(appearance.copy(backgroundOpacity = next))
+                            }
+                        },
+                    )
+                }
             }
             CatalogGlassCard {
                 ToggleRow(
