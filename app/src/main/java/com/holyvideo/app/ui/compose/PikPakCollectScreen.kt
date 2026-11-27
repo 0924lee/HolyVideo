@@ -23,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,7 +46,13 @@ fun PikPakCollectScreen(
     active: Boolean = true,
 ) {
     val state by model.ui.collectAsStateWithLifecycle()
-    if (!active && embedded) return
+    // Stay composed while another method is showing. The parent collapses this
+    // form to height 0, and the form's own animateContentSize eases it in the
+    // same way as the other import methods. Login and import still start only
+    // from the buttons.
+    LaunchedEffect(active) {
+        if (active) ScreenLog.open(if (embedded) "pikpak-collect" else "pikpak-page")
+    }
     PikPakCollectForm(
         state = state,
         onLogin = model::login,
@@ -126,7 +133,13 @@ internal fun PikPakCollectForm(
         state.status.isNotBlank() -> "status"
         else -> "idle"
     }
-    Column(Modifier.fillMaxWidth().padding(top = 12.dp).animateContentSize(tween(motion))) {
+    Column(
+        Modifier
+            .testTag("pikpak-form")
+            .fillMaxWidth()
+            .padding(top = 12.dp)
+            .animateContentSize(tween(motion)),
+    ) {
         ImportFade(target = showLogin, label = "pikpak-session") { signingIn ->
             if (signingIn) {
             ImportGlassField(

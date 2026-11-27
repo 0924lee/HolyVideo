@@ -37,6 +37,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -86,6 +87,9 @@ private enum class TelegramConfirm {
     Restart,
     EditApi,
 }
+
+/** Space under the step bar. Matches the button row's top padding. */
+private val TelegramStepGap = 12.dp
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -257,10 +261,11 @@ internal fun TelegramCollectForm(
                 )
                 LinearProgressIndicator(
                     progress = stepProgress,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("telegram-step-progress"),
                 )
             }
             AnimatedContent(
+                modifier = Modifier.padding(top = TelegramStepGap),
                 targetState = guide.step to guide.phase to guide.field,
                 transitionSpec = {
                     if (motion == 0) {
@@ -271,7 +276,10 @@ internal fun TelegramCollectForm(
                 },
                 label = "telegram-step",
             ) { _ ->
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    Modifier.testTag("telegram-step-card"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     if (guide.field == TelegramInput.None && guide.body.isNotBlank()) {
                         Text(guide.body, color = colors.onSurface, style = styles.body2)
                     }
@@ -415,17 +423,17 @@ internal fun TelegramCollectForm(
                 // inset, about 46.dp. This row is 90% of that.
                 val rowHeight = 41.dp
                 Row(
-                    Modifier.fillMaxWidth().padding(top = 12.dp),
+                    Modifier.fillMaxWidth().padding(top = TelegramStepGap),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     GuideButton(
                         label = if (state.running) "读取中" else submit,
+                        modifier = Modifier.weight(1f).height(rowHeight).testTag("telegram-step-button"),
                         successCopy = "已开始读取",
                         failureCopy = state.status.lineSequence().firstOrNull()?.take(36)?.ifBlank { null } ?: "没有完成",
                         successPulse = successPulse,
                         failurePulse = failurePulse,
-                        modifier = Modifier.weight(1f).height(rowHeight),
                         minHeight = rowHeight,
                         verticalPadding = 8.dp,
                         enabled = TelegramAuthGuide.allowSubmit(guide, state.busy, state.running),
@@ -456,18 +464,20 @@ internal fun TelegramCollectForm(
                     )
                 }
             } else if (submit != null) {
-                GuideButton(
-                    label = submit,
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                    successCopy = "已提交",
-                    failureCopy = state.status.lineSequence().firstOrNull()?.take(36)?.ifBlank { null } ?: "没有完成",
-                    successPulse = successPulse,
-                    failurePulse = failurePulse,
-                    enabled = TelegramAuthGuide.allowSubmit(guide, state.busy, state.running),
-                    primary = true,
-                    onPhase = { submitPhase = it },
-                    onClick = submitClick,
-                )
+                Column(Modifier.fillMaxWidth().padding(top = TelegramStepGap)) {
+                    GuideButton(
+                        label = submit,
+                        modifier = Modifier.fillMaxWidth().testTag("telegram-step-button"),
+                        successCopy = "已提交",
+                        failureCopy = state.status.lineSequence().firstOrNull()?.take(36)?.ifBlank { null } ?: "没有完成",
+                        successPulse = successPulse,
+                        failurePulse = failurePulse,
+                        enabled = TelegramAuthGuide.allowSubmit(guide, state.busy, state.running),
+                        primary = true,
+                        onPhase = { submitPhase = it },
+                        onClick = submitClick,
+                    )
+                }
             }
             if (guide.resendLabel != null) {
                 val ready = resendLeft <= 0
