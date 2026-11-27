@@ -55,10 +55,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import com.holyvideo.app.shell.BarHit
+import com.holyvideo.app.shell.DockedBarSpec
 import com.holyvideo.app.shell.FloatingBarSpec
 import com.holyvideo.app.shell.MainTab
 import com.holyvideo.app.shell.PillFollow
@@ -201,10 +203,55 @@ internal fun pillDrawScale(scale: Float): Float {
  * dark edge. This does not change the capsule size or the height reported for
  * insets. The capsule lens stays the short rim; this space is not a bigger lens.
  */
-internal fun pillDrawGutterDp(): Float {
-    val maxHeight = FloatingBarSpec.PILL_DP * (PILL_PRESS_SCALE / (1f - 0.2f))
-    val pastCapsule = (maxHeight - FloatingBarSpec.CAPSULE_DP) / 2f
+internal fun pillDrawGutterDp(
+    capsuleDp: Float = FloatingBarSpec.CAPSULE_DP.toFloat(),
+    pillDp: Float = FloatingBarSpec.PILL_DP.toFloat(),
+): Float {
+    val maxHeight = pillDp * (PILL_PRESS_SCALE / (1f - 0.2f))
+    val pastCapsule = (maxHeight - capsuleDp) / 2f
     return (pastCapsule + 4f).coerceAtLeast(0f)
+}
+
+/** Sizes for one self-built capsule. Mini keeps the short bar. Wide matches the old official bar. */
+internal data class CapsuleFace(
+    val capsule: Dp,
+    val inner: Dp,
+    val pill: Dp,
+    val icon: Dp,
+    val overhang: Dp,
+    val label: TextUnit,
+    val line: TextUnit,
+    val gap: Dp,
+)
+
+@Composable
+internal fun barFace(mini: Boolean): CapsuleFace {
+    if (mini) {
+        return CapsuleFace(
+            capsule = FloatingBarSpec.CAPSULE_DP.dp,
+            inner = FloatingBarSpec.INNER_DP.dp,
+            pill = FloatingBarSpec.PILL_DP.dp,
+            icon = FloatingBarSpec.ICON_DP.dp,
+            overhang = 0.dp,
+            label = FloatingBarSpec.LABEL_SP.sp,
+            line = FloatingBarSpec.LABEL_LINE_SP.sp,
+            gap = FloatingBarSpec.LABEL_GAP_DP.dp,
+        )
+    }
+    val density = LocalDensity.current
+    val large = density.fontScale >= DockedBarSpec.LARGE_FONT_SCALE
+    val labelDp = if (large) DockedBarSpec.LARGE_LABEL_DP else DockedBarSpec.LABEL_DP
+    val lineDp = if (large) DockedBarSpec.LARGE_LABEL_LINE_DP else DockedBarSpec.LABEL_LINE_DP
+    return CapsuleFace(
+        capsule = DockedBarSpec.CAPSULE_DP.dp,
+        inner = DockedBarSpec.INNER_DP.dp,
+        pill = DockedBarSpec.PILL_DP.dp,
+        icon = DockedBarSpec.ICON_DP.dp,
+        overhang = DockedBarSpec.OVERHANG_DP.dp,
+        label = with(density) { labelDp.dp.toSp() },
+        line = with(density) { lineDp.dp.toSp() },
+        gap = DockedBarSpec.LABEL_GAP_DP.dp,
+    )
 }
 
 /** Library blur and a zero-width rim, without the example lens. */
@@ -257,6 +304,7 @@ internal fun HolyLiquidCapsule(
     chrome: BarChrome? = null,
     paint: BarPaint? = null,
     observeSample: () -> Int = { 0 },
+    face: CapsuleFace = barFace(mini = true),
 ) {
     val colors = MiuixTheme.colorScheme
     val isDark = colors.background.luminance() < 0.5f
@@ -268,7 +316,9 @@ internal fun HolyLiquidCapsule(
     val last = (tabs.size - 1).toFloat()
     val tabsBackdrop = rememberLayerBackdrop()
     val density = LocalDensity.current
-    val paddingPx = with(density) { FloatingBarSpec.INNER_DP.dp.toPx() }
+    val paddingPx = with(density) { face.inner.toPx() }
+    val overhangPx = with(density) { face.overhang.toPx() }
+    val lensScale = face.pill.value / FloatingBarSpec.PILL_DP.toFloat()
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
     val animationScope = rememberCoroutineScope()
     val onSelectUpdated by rememberUpdatedState(onSelect)
@@ -412,7 +462,7 @@ internal fun HolyLiquidCapsule(
     // same circle. A parent graphicsLayer alpha would record the pressed scale
     // into the unscaled rectangle and cut the ends into straight corners.
     // Resources and settings keep catalog at 1, so they never took that path.
-    Box(modifier.height(FloatingBarSpec.CAPSULE_DP.dp)) {
+    Box(modifier.height(face.capsule)) {
         if (sample) {
             Box(
                 Modifier
@@ -446,8 +496,8 @@ internal fun HolyLiquidCapsule(
                     tabWidthPx = ((totalWidthPx - paddingPx * 2f) / tabs.size).coerceAtLeast(0f)
                 }
                 .then(if (motion) dampedDrag.modifier else Modifier)
-                .height(FloatingBarSpec.CAPSULE_DP.dp)
-                .padding(FloatingBarSpec.INNER_DP.dp),
+                .height(face.capsule)
+                .padding(face.inner),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             tabs.forEach { tab ->
@@ -463,6 +513,10 @@ internal fun HolyLiquidCapsule(
                         { onSelect(tab) }
                     },
                     onActivate = { onSelectUpdated(tab) },
+                    icon = face.icon,
+                    label = face.label,
+                    line = face.line,
+                    gap = face.gap,
                 )
             }
         }
@@ -478,8 +532,8 @@ internal fun HolyLiquidCapsule(
                     effects = glassEffects,
                     onDrawSurface = glassSurface,
                 )
-                .height(FloatingBarSpec.PILL_DP.dp)
-                .padding(horizontal = FloatingBarSpec.INNER_DP.dp)
+                .height(face.pill)
+                .padding(horizontal = face.inner)
                 .align(Alignment.CenterStart),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -492,6 +546,10 @@ internal fun HolyLiquidCapsule(
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                     onClick = null,
                     onActivate = {},
+                    icon = face.icon,
+                    label = face.label,
+                    line = face.line,
+                    gap = face.gap,
                 )
             }
         }
@@ -499,12 +557,14 @@ internal fun HolyLiquidCapsule(
         if (tabWidthPx > 0f) {
             val pressStep = (press * 20f).toInt()
             val darkBar = paint?.dark ?: isDark
-            val pillEffects: BackdropEffectScope.() -> Unit = remember(dampedDrag, pressStep) {
+            val lensHeight = with(density) { 10.dp.toPx() } * lensScale
+            val lensAmount = with(density) { 14.dp.toPx() } * lensScale
+            val pillEffects: BackdropEffectScope.() -> Unit = remember(dampedDrag, pressStep, lensHeight, lensAmount) {
                 {
                     val pressNow = dampedDrag.pressProgress
                     lens(
-                        refractionHeight = 10.dp.toPx() * pressNow,
-                        refractionAmount = 14.dp.toPx() * pressNow,
+                        refractionHeight = lensHeight * pressNow,
+                        refractionAmount = lensAmount * pressNow,
                         depthEffect = true,
                         chromaticAberration = 0.5f,
                     )
@@ -538,13 +598,14 @@ internal fun HolyLiquidCapsule(
             }
             Box(
                 modifier = Modifier
-                    .padding(horizontal = FloatingBarSpec.INNER_DP.dp)
+                    .padding(horizontal = face.inner)
                     .graphicsLayer {
                         val offset = shown * tabWidthPx
-                        translationX = if (isLtr) offset else -offset
+                        val hung = if (isLtr) offset - overhangPx else -(offset - overhangPx)
+                        translationX = hung
                     }
-                    .height(FloatingBarSpec.PILL_DP.dp)
-                    .width(with(density) { tabWidthPx.toDp() })
+                    .height(face.pill)
+                    .width(with(density) { (tabWidthPx + overhangPx * 2f).toDp() })
                     .align(Alignment.CenterStart),
             ) {
                 if (sample) {
@@ -591,6 +652,10 @@ internal fun TabFace(
     modifier: Modifier,
     onClick: (() -> Unit)?,
     onActivate: () -> Unit,
+    icon: Dp = FloatingBarSpec.ICON_DP.dp,
+    label: TextUnit = FloatingBarSpec.LABEL_SP.sp,
+    line: TextUnit = FloatingBarSpec.LABEL_LINE_SP.sp,
+    gap: Dp = FloatingBarSpec.LABEL_GAP_DP.dp,
 ) {
     Column(
         modifier
@@ -607,20 +672,20 @@ internal fun TabFace(
                 scaleX = scale
                 scaleY = scale
             },
-        verticalArrangement = Arrangement.spacedBy(FloatingBarSpec.LABEL_GAP_DP.dp, Alignment.CenterVertically),
+        verticalArrangement = Arrangement.spacedBy(gap, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(
             tabIcon(tab),
             contentDescription = ShellNavigation.label(tab),
-            modifier = Modifier.size(FloatingBarSpec.ICON_DP.dp),
+            modifier = Modifier.size(icon),
             tint = color,
         )
         Text(
             ShellNavigation.label(tab),
             color = color,
-            fontSize = FloatingBarSpec.LABEL_SP.sp,
-            lineHeight = FloatingBarSpec.LABEL_LINE_SP.sp,
+            fontSize = label,
+            lineHeight = line,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,

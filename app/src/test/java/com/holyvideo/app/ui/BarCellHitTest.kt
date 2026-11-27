@@ -65,7 +65,14 @@ class BarCellHitTest {
 
     @Test
     fun dockedPaddingSelectsThatTab() {
-        val picks = tap(scale = 0f, floating = false, xDp = 8f + 360f / 3f)
+        val activity = activity(scale = 0f)
+        val picks = mutableListOf<MainTab>()
+        val view = bar(activity, floating = false, picks)
+        val density = activity.resources.displayMetrics.density
+        val metrics = com.holyvideo.app.shell.DockedBarSpec.metrics(3, view.width / density)
+        val x = metrics.sideDp + metrics.innerDp + metrics.itemDp * 1.5f
+        val y = view.height - (20f + com.holyvideo.app.shell.DockedBarSpec.CAPSULE_DP / 2f) * density
+        gesture(view, x * density, x * density, y, drag = false)
         assertEquals(listOf(MainTab.Resources), picks)
     }
 

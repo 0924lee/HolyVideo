@@ -31,7 +31,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
@@ -45,17 +44,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.shell.AppearancePolicy
 import com.holyvideo.app.shell.BarSurface
 import com.holyvideo.app.shell.BarTone
+import com.holyvideo.app.shell.DockedBarSpec
 import com.holyvideo.app.shell.FloatingBarSpec
 import com.holyvideo.app.shell.MainTab
 import com.holyvideo.app.shell.ShellMotion
 import com.holyvideo.app.shell.ShellNavigation
 import com.holyvideo.app.ui.compose.liquid.BlurFillHighlight
 import com.holyvideo.app.ui.compose.liquid.BlurOnlyRadius
+import com.holyvideo.app.ui.compose.liquid.CapsuleFace
 import com.holyvideo.app.ui.compose.liquid.HolyLiquidCapsule
+import com.holyvideo.app.ui.compose.liquid.barFace
 import com.holyvideo.app.ui.compose.liquid.pillDrawGutterDp
 import com.holyvideo.app.ui.compose.liquid.playGlassPlate
 import com.holyvideo.app.ui.compose.liquid.TabFace
@@ -64,11 +65,6 @@ import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.BackdropEffectScope
 import top.yukonga.miuix.kmp.blur.blur
 import top.yukonga.miuix.kmp.blur.drawBackdrop
-import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.glass.GlassNavigationBar
-import top.yukonga.miuix.kmp.glass.GlassNavigationItem
-import top.yukonga.miuix.kmp.material.GlassDefaults
 import top.yukonga.miuix.kmp.material.drawEdgeStroke
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -99,67 +95,27 @@ fun MainTabBar(
     LaunchedEffect(chain, floating) {
         ScreenLog.action("bar-chain", "chain=$chain float=$floating sdk=${Build.VERSION.SDK_INT}")
     }
-    if (floating) {
-        FloatingTabs(
-            selected = selected,
-            surface = surface,
-            chain = chain,
-            backdrop = backdrop,
-            motion = motion,
-            videoUnderlay = videoUnderlay,
-            chrome = chrome,
-            paint = paint,
-            observeSample = observeSample,
-            onSelect = onSelect,
-            onHeight = onHeight,
-            modifier = modifier,
-        )
-    } else {
-        val onPlay = videoUnderlay || (paint?.catalog ?: 1f) < 0.5f
-        if (onPlay) {
-            HolyTheme(Appearance().forPlayBar()) {
-                OfficialTabs(
-                    selected = selected,
-                    backdrop = null,
-                    dark = true,
-                    onSelect = onSelect,
-                    onHeight = onHeight,
-                    modifier = modifier,
-                )
-            }
-        } else {
-            OfficialTabs(
-                selected = selected,
-                backdrop = backdrop?.takeIf { Build.VERSION.SDK_INT >= Appearance.GLASS_SDK },
-                dark = MiuixTheme.colorScheme.background.luminance() < 0.5f,
-                onSelect = onSelect,
-                onHeight = onHeight,
-                modifier = modifier,
-            )
-        }
-    }
+    FloatingTabs(
+        mini = floating,
+        selected = selected,
+        surface = surface,
+        chain = chain,
+        backdrop = backdrop,
+        motion = motion,
+        videoUnderlay = videoUnderlay,
+        chrome = chrome,
+        paint = paint,
+        observeSample = observeSample,
+        onSelect = onSelect,
+        onHeight = onHeight,
+        modifier = modifier,
+    )
 }
 
-/**
- * Official Miuix glass bar used only while the floating bar is off.
- * The floating path stays on [FloatingTabs].
- */
 @Composable
-private fun OfficialTabs(
-    selected: MainTab,
-    backdrop: Backdrop?,
-    dark: Boolean,
-    onSelect: (MainTab) -> Unit,
-    onHeight: (Int) -> Unit,
-    modifier: Modifier,
-) {
-    val tabs = ShellNavigation.tabs
-    val index = tabs.indexOf(selected).coerceAtLeast(0)
-    val scheme = MiuixTheme.colorScheme
-    val selectedColor = scheme.onSurface
-    val unselectedColor = selectedColor.copy(alpha = 0.62f)
+private fun officialBarBottomInset(): androidx.compose.ui.unit.Dp {
     val density = LocalDensity.current
-    val bottom = with(density) {
+    return with(density) {
         val systemBottom = maxOf(
             WindowInsets.navigationBars.getBottom(this),
             WindowInsets.captionBar.getBottom(this),
@@ -170,52 +126,11 @@ private fun OfficialTabs(
             else -> 12.dp + systemBottom
         }
     }
-    // The catalog shell slides with setTranslationX. Sampling that layer leaves
-    // the capsule's two sides on different pixels after the shell settles.
-    // This wash sits in the bar's own view, which does not translate, and is
-    // clipped to the capsule so it does not cover the page around the bar.
-    val local = if (backdrop != null) rememberLayerBackdrop() else null
-    Box(modifier.onSizeChanged { onHeight(it.height) }) {
-        if (local != null) {
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .padding(start = 12.dp, end = 12.dp, bottom = bottom)
-                    .clip(CircleShape)
-                    .layerBackdrop(local),
-            ) {
-                Box(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(900.dp),
-                ) {
-                    CatalogWash()
-                }
-            }
-        }
-        GlassNavigationBar(
-            items = tabs.map { tab ->
-                GlassNavigationItem(
-                    icon = tabIcon(tab),
-                    label = ShellNavigation.label(tab),
-                    contentDescription = ShellNavigation.label(tab),
-                )
-            },
-            selectedIndex = index,
-            onSelect = { onSelect(tabs[it]) },
-            backdrop = local,
-            defaultWindowInsetsPadding = false,
-            modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = bottom),
-            style = GlassDefaults.style(dark),
-            selectedColor = selectedColor,
-            unselectedColor = unselectedColor,
-        )
-    }
 }
 
 @Composable
 private fun FloatingTabs(
+    mini: Boolean,
     selected: MainTab,
     surface: BarSurface,
     chain: String,
@@ -235,11 +150,17 @@ private fun FloatingTabs(
     val highlight = driveIndicator(clock, target, motion, kick = 0, paused = false)
     val shape = CircleShape
     val card = GroupedSurface.card(colors)
+    val face = barFace(mini)
     val density = LocalDensity.current
     val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val gap = FloatingBarSpec.bottomGapDp(if (nav > 0.dp) 1 else 0).dp
+    val bottomPad = if (mini) nav + gap else officialBarBottomInset()
     val glassOn = paint?.glass == true || (paint == null && !videoUnderlay && chain == "miuix-glass")
-    val gutterDp = if (glassOn && backdrop != null && (paint == null || paint.catalog > 0f)) pillDrawGutterDp() else 0f
+    val gutterDp = if (glassOn && backdrop != null && (paint == null || paint.catalog > 0f)) {
+        pillDrawGutterDp(face.capsule.value, face.pill.value)
+    } else {
+        0f
+    }
     val gutterPx = with(density) { gutterDp.dp.toPx() }
     val pill = if (videoUnderlay) {
         colors.surfaceContainerHigh.copy(alpha = 0.78f)
@@ -253,14 +174,18 @@ private fun FloatingTabs(
         modifier
             .fillMaxWidth()
             .onSizeChanged { onHeight((it.height - gutterPx).toInt().coerceAtLeast(0)) }
-            .padding(bottom = nav + gap),
+            .padding(bottom = bottomPad),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (gutterDp > 0f) {
             Spacer(Modifier.fillMaxWidth().height(gutterDp.dp))
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val metrics = FloatingBarSpec.metrics(ShellNavigation.tabs.size, maxWidth.value, labelDp)
+            val metrics = if (mini) {
+                FloatingBarSpec.metrics(ShellNavigation.tabs.size, maxWidth.value, labelDp)
+            } else {
+                DockedBarSpec.metrics(ShellNavigation.tabs.size, maxWidth.value)
+            }
             val capsule = Modifier
                 .align(Alignment.Center)
                 .width(metrics.capsuleDp.dp)
@@ -275,6 +200,7 @@ private fun FloatingTabs(
                     chrome = chrome,
                     paint = paint,
                     observeSample = observeSample,
+                    face = face,
                 )
             } else {
                 PlainCapsule(
@@ -294,6 +220,7 @@ private fun FloatingTabs(
                     observeSample = observeSample,
                     onSelect = onSelect,
                     modifier = capsule,
+                    face = face,
                 )
             }
         }
@@ -318,13 +245,15 @@ private fun PlainCapsule(
     observeSample: () -> Int,
     onSelect: (MainTab) -> Unit,
     modifier: Modifier,
+    face: CapsuleFace,
 ) {
     val colors = MiuixTheme.colorScheme
     val item = itemDp.dp
     val density = LocalDensity.current
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
     val slop = LocalViewConfiguration.current.touchSlop
-    val paddingPx = with(density) { FloatingBarSpec.INNER_DP.dp.toPx() }
+    val paddingPx = with(density) { face.inner.toPx() }
+    val overhangPx = with(density) { face.overhang.toPx() }
     var totalWidthPx by remember { mutableFloatStateOf(0f) }
     val tabs = ShellNavigation.tabs
     val veil = colors.surface.copy(alpha = 0.62f)
@@ -346,7 +275,7 @@ private fun PlainCapsule(
     }
     Box(
         modifier
-            .height(FloatingBarSpec.CAPSULE_DP.dp)
+            .height(face.capsule)
             .then(
                 when {
                     paint != null -> Modifier
@@ -393,10 +322,10 @@ private fun PlainCapsule(
             Modifier
                 .align(Alignment.CenterStart)
                 .graphicsLayer {
-                    translationX = FloatingBarSpec.INNER_DP.dp.toPx() + item.toPx() * highlight
+                    translationX = face.inner.toPx() + item.toPx() * highlight - overhangPx
                 }
-                .width(item)
-                .height(FloatingBarSpec.PILL_DP.dp)
+                .width(item + face.overhang * 2)
+                .height(face.pill)
                 .background(drawnPill, CircleShape),
         )
         Row(
@@ -413,7 +342,7 @@ private fun PlainCapsule(
                     slopPx = slop,
                     onIndex = { index -> onSelect(tabs[index]) },
                 )
-                .padding(FloatingBarSpec.INNER_DP.dp)
+                .padding(face.inner)
                 .selectableGroup(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -426,6 +355,10 @@ private fun PlainCapsule(
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                     onClick = if (motion) null else ({ onSelect(tab) }),
                     onActivate = { onSelect(tab) },
+                    icon = face.icon,
+                    label = face.label,
+                    line = face.line,
+                    gap = face.gap,
                 )
             }
         }

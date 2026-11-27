@@ -148,6 +148,38 @@ data class CapsuleMetrics(
 )
 
 /**
+ * Wide capsule used when the mini bar is off.
+ * The numbers match the official bar's size and placement: minimum height 54,
+ * 12dp outside each side, 8dp inside, a 48dp pill that overhangs its slot by
+ * 5dp, a 25dp icon, and an 11dp label (16dp when the font scale is at least 1.6).
+ * The motion stays on the self-built bar. This object only picks the geometry.
+ */
+object DockedBarSpec {
+    const val SIDE_DP = 12
+    const val CAPSULE_DP = 54
+    const val INNER_DP = 8
+    const val ICON_DP = 25
+    const val LABEL_DP = 11
+    const val LARGE_LABEL_DP = 16
+    const val LARGE_FONT_SCALE = 1.6f
+    const val LABEL_LINE_DP = 14
+    const val LARGE_LABEL_LINE_DP = 20
+    const val LABEL_GAP_DP = 1
+    const val PILL_DP = 48
+    const val OVERHANG_DP = 5
+
+    fun metrics(tabCount: Int, availableDp: Float): CapsuleMetrics {
+        val count = tabCount.coerceAtLeast(1)
+        val inner = INNER_DP.toFloat()
+        val side = SIDE_DP.toFloat()
+        val available = availableDp.coerceAtLeast(0f)
+        val capsule = (available - side * 2f).coerceAtLeast(0f)
+        val item = if (capsule <= inner * 2f) 0f else ((capsule - inner * 2f) / count).coerceAtLeast(0f)
+        return CapsuleMetrics(item, inner, item * count + inner * 2f, side)
+    }
+}
+
+/**
  * Leaving the playback tab pauses. Coming back resumes only when this tab
  * change was what paused, and the user had not already paused.
  */

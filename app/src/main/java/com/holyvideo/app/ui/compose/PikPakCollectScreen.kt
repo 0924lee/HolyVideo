@@ -37,21 +37,6 @@ import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-private val HELP_NOTES = listOf(
-    "做什么" to listOf(
-        "登录你的网盘账号，选一个文件夹。",
-        "导入这个文件夹和子文件夹里的视频。",
-    ),
-    "登录" to listOf(
-        "这不是 PikPak 官方客户端。",
-        "登录状态保存在这台手机上，下次不用重新输入。默认不保存密码。",
-    ),
-    "退出" to listOf(
-        "退出登录只删除登录状态。",
-        "清除登录还会删掉这台手机上记住的密码。目录里的文件编号不受影响。",
-    ),
-)
-
 @Composable
 fun PikPakCollectScreen(
     model: PikPakCollectViewModel,
@@ -96,7 +81,6 @@ internal fun PikPakCollectForm(
     var confirm by remember { mutableStateOf("") }
     var accountError by remember { mutableStateOf<String?>(null) }
     var passwordError by remember { mutableStateOf<String?>(null) }
-    var shake by remember { mutableIntStateOf(0) }
     var loginSuccess by remember { mutableIntStateOf(0) }
     var loginFailure by remember { mutableIntStateOf(0) }
     var importSuccess by remember { mutableIntStateOf(0) }
@@ -143,15 +127,9 @@ internal fun PikPakCollectForm(
         else -> "idle"
     }
     Column(Modifier.fillMaxWidth().padding(top = 12.dp).animateContentSize(tween(motion))) {
-        HELP_NOTES.forEach { (heading, lines) ->
-            Text(heading, color = colors.onSurface, style = styles.footnote1)
-            lines.forEach { line ->
-                Text(line, color = colors.onSurfaceVariantSummary, style = styles.footnote2)
-            }
-        }
         ImportFade(target = showLogin, label = "pikpak-session") { signingIn ->
             if (signingIn) {
-            HolyTextField(
+            ImportGlassField(
                 value = account,
                 onValueChange = {
                     account = it
@@ -160,10 +138,9 @@ internal fun PikPakCollectForm(
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                 label = "账号",
                 error = accountError,
-                shakeToken = shake,
                 singleLine = true,
             )
-            HolyTextField(
+            ImportGlassField(
                 value = password,
                 onValueChange = {
                     password = it
@@ -172,7 +149,6 @@ internal fun PikPakCollectForm(
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 label = "密码",
                 error = passwordError,
-                shakeToken = shake,
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -197,7 +173,6 @@ internal fun PikPakCollectForm(
                     accountError = accountProblem
                     passwordError = passwordProblem
                     if (accountProblem != null || passwordProblem != null) {
-                        shake += 1
                         return@GuideButton false
                     }
                     ScreenLog.action("pikpak", "login")

@@ -73,8 +73,9 @@ class ImportFormHostTest {
     @Test
     fun telegramLoggedOutKeepsTheApiFieldsWithoutTheHint() {
         val shown = showTelegram()
-        assertTrue(shown.labels.any { it.contains("my.telegram.org") })
-        assertTrue(shown.labels.any { it.contains("不是验证码") })
+        assertTrue(shown.labels.any { it == "第1步/共3步" })
+        assertFalse(shown.labels.any { it.contains("my.telegram.org") })
+        assertFalse(shown.labels.any { it.contains("不是验证码") })
         assertTrue(shown.labels.any { it == "api_id" })
         assertTrue(shown.labels.any { it == "api_hash" })
         assertTrue(shown.labels.any { it == "说明" })

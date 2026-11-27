@@ -47,9 +47,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -74,7 +78,9 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.GlassPopupSizing
 import top.yukonga.miuix.kmp.glass.GlassTransformPopup
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
@@ -118,6 +124,7 @@ fun LibraryScreen(
         title = title,
         extraBottom = extraBottom,
         onBack = onBack,
+        active = active,
         onImport = {
             ScreenLog.action("library", "import")
             onImport()
@@ -186,6 +193,25 @@ fun LibraryScreen(
     }
 }
 
+/**
+ * Official menus floor their width at 200dp. These four-character labels are
+ * narrower than that, so the floor leaves an empty band on the right.
+ * The item still reserves its check slot, so the panel stays as wide as the
+ * official row. This floor only stops the 200dp minimum from adding more.
+ */
+@Composable
+private fun catalogMenuWidth(): Dp {
+    val style = TextStyle(
+        fontSize = MiuixTheme.textStyles.body1.fontSize,
+        fontWeight = FontWeight.Medium,
+    )
+    val measurer = rememberTextMeasurer()
+    val widest = listOf("资源更新", "资源导入", "资源导出").maxOf { label ->
+        measurer.measure(label, style = style, maxLines = 1, softWrap = false).size.width
+    }
+    return with(LocalDensity.current) { widest.toDp() } + GlassPopupDefaults.ItemPaddingHorizontal * 2 + 2.dp
+}
+
 @Composable
 internal fun LibraryBody(
     catalogs: List<CatalogEntity>,
@@ -197,6 +223,7 @@ internal fun LibraryBody(
     title: String = "资源",
     extraBottom: Dp = 0.dp,
     onBack: (() -> Unit)? = null,
+    active: Boolean = true,
     onImport: () -> Unit,
     onExportAll: () -> Unit,
     onUpdateAll: () -> Unit,
@@ -213,6 +240,9 @@ internal fun LibraryBody(
     val locked = importing
     val menuAnchor = rememberGlassPopupAnchor()
     var menu by remember { mutableStateOf(false) }
+    LaunchedEffect(active) {
+        if (!active) menu = false
+    }
     val canUpdate = catalogBatchEnabled(locked, busy, catalogs.isNotEmpty(), "更新")
     val canExport = catalogBatchEnabled(locked, busy, catalogs.isNotEmpty(), "导出")
     HolyPage(
@@ -240,6 +270,7 @@ internal fun LibraryBody(
                 show = menu,
                 onDismissRequest = { menu = false },
                 anchor = menuAnchor,
+                sizing = GlassPopupSizing(minWidth = catalogMenuWidth()),
                 backdrop = LocalCatalogContentBackdrop.current ?: LocalCatalogPageBackdrop.current,
                 anchorContent = {
                     Icon(HolyIcons.Menu, contentDescription = null, modifier = Modifier.size(22.dp), tint = colors.onSurface)

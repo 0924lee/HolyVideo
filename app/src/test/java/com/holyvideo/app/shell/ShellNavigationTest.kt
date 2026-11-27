@@ -29,6 +29,25 @@ class ShellNavigationTest {
     }
 
     @Test
+    fun miniOffUsesTheWideCapsuleAndMiniKeepsTheShortOne() {
+        val wide = DockedBarSpec.metrics(3, 360f)
+        assertEquals(12f, wide.sideDp, 0.01f)
+        assertEquals(336f, wide.capsuleDp, 0.01f)
+        assertEquals(8f, wide.innerDp, 0.01f)
+        assertEquals(54, DockedBarSpec.CAPSULE_DP)
+        assertEquals(48, DockedBarSpec.PILL_DP)
+        assertEquals(5, DockedBarSpec.OVERHANG_DP)
+        assertEquals(25, DockedBarSpec.ICON_DP)
+        assertEquals(11, DockedBarSpec.LABEL_DP)
+        assertEquals(16, DockedBarSpec.LARGE_LABEL_DP)
+        val mini = FloatingBarSpec.metrics(3, 360f)
+        assertTrue(mini.capsuleDp < wide.capsuleDp)
+        assertTrue(mini.sideDp > wide.sideDp)
+        assertTrue(ShellNavigation.showBar(ShellPlace(MainTab.Resources), false, true, false))
+        assertTrue(ShellNavigation.showBar(ShellPlace(MainTab.Play), false, true, false))
+    }
+
+    @Test
     fun barHidesForLandscapeKeyboardSubpagesAndHiddenChrome() {
         val play = ShellPlace(MainTab.Play)
         val resources = ShellPlace(MainTab.Resources)

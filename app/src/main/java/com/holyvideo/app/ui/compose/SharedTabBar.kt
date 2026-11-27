@@ -20,16 +20,12 @@ import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.ThemeController
 
 /**
- * The only tab bar. It stays in its own ComposeView, above the player and the
- * sliding catalog shell. [catalogMix] is how far that shell covers the bar:
- * 0 is the fixed dark play capsule, 1 is the user's theme on resources or
- * settings. The same composition blends the colors. It does not build a second bar.
+ * One self-built bar, in its own ComposeView, above the player and the page shell.
+ * [catalogMix] is how far the shell covers that view. Switching tabs only changes
+ * the selected item and the tone. The mini switch changes the capsule geometry.
  *
- * Catalog pages pass the shell's [CatalogBackdropSlot] into miuix blur or
- * liquid glass once the shell has started to cover the bar. The play page
- * draws a dark translucent veil so the video shows through. That veil has
- * no rim and no sheen, and it is not a refraction of the video. The liquid
- * slider stays on the play page; only the fill changes with the shell.
+ * The bar reads [CatalogBackdropSlot] once the shell covers it. The play page
+ * uses a dark veil and does not sample the TextureView.
  */
 @Composable
 fun SharedTabBar(
@@ -69,7 +65,6 @@ fun SharedTabBar(
         val surface = AppearancePolicy.barSurface(place, appearance, sdk)
         val catalog = slot.backdrop
         val sample = mix > 0f && catalog != null && AppearancePolicy.recordsBackdrop(surface)
-        val officialSample = !appearance.floatingBar && mix >= 0.5f && catalog != null
         val material = BarTone.material(paint.glass, paint.blur, mix)
         val label = if (mix <= 0f && showsVideoThrough) "play-clear" else material
         LaunchedEffect(label, appearance.floatingBar, appearance.liquidGlass, appearance.blur) {
@@ -82,11 +77,8 @@ fun SharedTabBar(
             selected = place.tab,
             floating = appearance.floatingBar,
             surface = surface,
-            backdrop = when {
-                appearance.floatingBar -> if (sample) catalog else null
-                officialSample -> catalog
-                else -> null
-            },
+            backdrop = if (sample) catalog else null,
+            videoUnderlay = false,
             onSelect = onTab,
             onHeight = onBarHeight,
             chrome = chrome,

@@ -24,6 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -71,6 +72,8 @@ fun AppShell(
     onExportAll: () -> Unit,
     slot: CatalogBackdropSlot,
     onKeyboard: (Boolean) -> Unit,
+    catalogBackground: ImageBitmap? = null,
+    onPickBackground: () -> Unit = {},
 ) {
     HolyTheme(appearance) {
         val density = LocalDensity.current
@@ -80,12 +83,11 @@ fun AppShell(
         val sdk = android.os.Build.VERSION.SDK_INT
         val surface = AppearancePolicy.barSurface(place, appearance, sdk)
         val catalogBackdrop = rememberCatalogBackdrop()
-        // The floating bar samples this layer only while blur or liquid glass is on.
-        // The official bar, used when floating is off, samples the same layer. It sits in
-        // another view, so it does not share a backdrop with the page glass.
-        val layer = catalogBackdrop?.takeIf {
-            !appearance.floatingBar || AppearancePolicy.recordsBackdrop(surface)
-        }
+        // The resident bar samples this layer through CatalogBackdropSlot.
+        // It is recorded only when blur or liquid glass is on. The picture, when
+        // there is one, is already inside the wash, so this is not a second reader
+        // of the shell's window position.
+        val layer = catalogBackdrop?.takeIf { AppearancePolicy.recordsBackdrop(surface) }
         SideEffect { slot.backdrop = layer }
         DisposableEffect(catalogBackdrop) {
             onDispose {
@@ -105,7 +107,7 @@ fun AppShell(
                         .fillMaxSize()
                         .then(if (pageBackdrop != null) Modifier.layerBackdrop(pageBackdrop) else Modifier),
                 ) {
-                    CatalogWash()
+                    CatalogWash(image = catalogBackground)
                 }
                 CatalogPager(
                     place = place,
@@ -131,6 +133,7 @@ fun AppShell(
                     onPickFile = onPickFile,
                     onExportGenerated = onExportGenerated,
                     onExportAll = onExportAll,
+                    onPickBackground = onPickBackground,
                 )
             }
         }
@@ -218,6 +221,7 @@ private fun CatalogPager(
     onPickFile: () -> Unit,
     onExportGenerated: (String, String) -> Unit,
     onExportAll: () -> Unit,
+    onPickBackground: () -> Unit,
 ) {
     CatalogTabPager(place = place, onTab = onTab) { page ->
         if (page == 0) {
@@ -264,6 +268,7 @@ private fun CatalogPager(
             onAppearance = onAppearance,
             onBack = onBackTheme,
             extraBottom = extraBottom,
+            onPickBackground = onPickBackground,
         )
     }
     val importOpen = place.tab == MainTab.Resources && place.page == ShellPage.Import

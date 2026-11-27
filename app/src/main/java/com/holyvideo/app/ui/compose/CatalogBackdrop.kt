@@ -40,7 +40,7 @@ class CatalogBackdropSlot {
  *
  * The layer records the shell that wears it, which is the wash and the pages.
  * A flat placeholder left the blur and the liquid glass with nothing to refract.
- * Official glass does not read this layer. It reads [rememberCatalogPageBackdrop].
+ * The resident bar reads this layer. Page glass reads [rememberCatalogPageBackdrop].
  */
 @Composable
 internal fun rememberCatalogBackdrop(): LayerBackdrop? {

@@ -238,7 +238,7 @@ private fun SettingsPage() {
     ) {
         SectionLabel("外观")
         GroupCard {
-            ToggleRow("悬浮底栏", "底栏收成圆角胶囊", checked = true, onCheckedChange = {})
+            ToggleRow("迷你底栏", "收成短胶囊。关闭后仍是同一条底栏，改成宽扁尺寸", checked = true, onCheckedChange = {})
         }
         SectionLabel("播放")
         GroupCard {

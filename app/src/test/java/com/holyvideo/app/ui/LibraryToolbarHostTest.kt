@@ -82,6 +82,13 @@ class LibraryToolbarHostTest {
             assertEquals(imports.left, export.left, 6f)
             assertEquals(width(update), width(imports), 6f)
             assertEquals(width(imports), width(export), 6f)
+            val label = nodes(page).filter { textOf(it) == "资源更新" }.map { hitOf(it) }.maxBy { width(it) }
+            val density = page.resources.displayMetrics.density
+            assertTrue(
+                "menu ${width(update)} label ${width(label)}",
+                width(update) >= width(label) && width(update) <= width(label) + 72f * density,
+            )
+            assertTrue("menu stays under the 200dp floor ${width(update)}", width(update) < 160f * density)
             val minHeight = 36f * page.resources.displayMetrics.density
             assertTrue("item height ${height(update)}", height(update) >= minHeight)
             assertFalse(batchDisabled(page, "资源更新"))

@@ -85,27 +85,47 @@ class AppearanceTest {
         assertFalse(AppearancePolicy.showsVideoThrough(Appearance(blur = false, liquidGlass = false), 36))
         val dockedBlur = asking.copy(floatingBar = false, liquidGlass = true, blur = true)
         assertTrue(AppearancePolicy.showsVideoThrough(dockedBlur, 33))
-        assertFalse(AppearancePolicy.effective(dockedBlur, 33).glass)
+        assertTrue(AppearancePolicy.effective(dockedBlur, 33).glass)
         val dockedOnly = asking.copy(floatingBar = false, liquidGlass = true, blur = false)
-        assertFalse(AppearancePolicy.showsVideoThrough(dockedOnly, 33))
+        assertTrue(AppearancePolicy.showsVideoThrough(dockedOnly, 33))
     }
 
     @Test
-    fun glassNeedsTheFloatingBarAndRunsOnEveryTab() {
+    fun glassRunsOnEveryTabWithoutTheMiniBar() {
         val docked = Appearance(liquidGlass = true, blur = true, floatingBar = false)
         val effect = AppearancePolicy.effective(docked, sdk = 33)
-        assertFalse(effect.glass)
-        assertEquals("先打开悬浮底栏", effect.glassNote)
+        assertTrue(effect.glass)
+        assertNull(effect.glassNote)
         assertTrue(effect.blur)
-        assertEquals(BarSurface.Blur, AppearancePolicy.barSurface(ShellPlace(MainTab.Settings), docked, 33))
-        assertEquals(BarSurface.Blur, AppearancePolicy.barSurface(ShellPlace(MainTab.Play), docked, 33))
-        val floating = docked.copy(floatingBar = true)
-        assertEquals(BarSurface.Glass, AppearancePolicy.barSurface(ShellPlace(MainTab.Play), floating, 33))
-        assertEquals(BarSurface.Glass, AppearancePolicy.barSurface(ShellPlace(MainTab.Resources), floating, 33))
-        assertEquals(BarSurface.Glass, AppearancePolicy.barSurface(ShellPlace(MainTab.Settings), floating, 33))
+        assertEquals(BarSurface.Glass, AppearancePolicy.barSurface(ShellPlace(MainTab.Settings), docked, 33))
+        assertEquals(BarSurface.Glass, AppearancePolicy.barSurface(ShellPlace(MainTab.Play), docked, 33))
+        assertEquals(BarSurface.Glass, AppearancePolicy.barSurface(ShellPlace(MainTab.Resources), docked, 33))
         assertEquals("miuix-glass", AppearancePolicy.barChain(BarSurface.Glass, 33, true))
         assertTrue(AppearancePolicy.recordsBackdrop(BarSurface.Glass))
         assertTrue(AppearancePolicy.recordsBackdrop(BarSurface.Blur))
+    }
+
+    @Test
+    fun customBackgroundKeepsTheMonetSwitchAndSkipsWallpaperColor() {
+        val custom = Appearance(monet = true, customBackground = true)
+        val effect = AppearancePolicy.effective(custom, sdk = 33)
+        assertTrue(custom.monet)
+        assertFalse(effect.monet)
+        assertEquals(SchemeKind.System, effect.scheme)
+        assertEquals("自定义背景时不用系统色", effect.monetNote)
+        val back = Appearance.decode(
+            custom.choice.stored,
+            custom.monet,
+            custom.blur,
+            custom.floatingBar,
+            custom.liquidGlass,
+            custom.customBackground,
+        )
+        assertEquals(custom, back)
+        val plain = AppearancePolicy.effective(custom.copy(customBackground = false), sdk = 33)
+        assertTrue(plain.monet)
+        assertNull(plain.monetNote)
+        assertEquals(SchemeKind.MonetSystem, plain.scheme)
     }
 
     @Test

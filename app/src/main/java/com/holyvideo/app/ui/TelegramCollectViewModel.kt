@@ -176,13 +176,9 @@ class TelegramCollectViewModel(app: Application) : AndroidViewModel(app) {
                 _ui.update { current ->
                     current.copy(
                         listingChannels = false,
-                        channels = choices.takeIf { found -> found.isNotEmpty() },
+                        channels = choices,
                         failed = false,
-                        status = when {
-                            current.running -> current.status
-                            choices.isEmpty() -> TelegramChannelList.EMPTY
-                            else -> "已列出 ${choices.size} 个频道。"
-                        },
+                        status = if (current.running) current.status else "",
                     )
                 }
             } catch (error: CancellationException) {

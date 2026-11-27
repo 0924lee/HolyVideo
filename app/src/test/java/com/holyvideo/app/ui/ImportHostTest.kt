@@ -31,6 +31,7 @@ import com.holyvideo.app.ui.compose.ImportMethod
 import com.holyvideo.app.ui.compose.ImportPage
 import com.holyvideo.app.ui.compose.SectionLabel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -98,7 +99,7 @@ class ImportHostTest {
         openMethodMenu(page)
         assertTrue(expanded.value)
         assertEquals(0, picks.intValue)
-        assertTrue(visibleText(page), clickText(page, "导入文件"))
+        assertTrue(visibleText(page), clickText(page, "文件"))
         pump(page)
         settle(page)
         assertEquals(ImportMethod.File, method.value)
@@ -107,15 +108,17 @@ class ImportHostTest {
         settle(page)
         assertEquals(1, picks.intValue)
         openMethodMenu(page)
-        assertTrue(clickText(page, "从 Telegram 生成"))
+        assertTrue(clickText(page, "Telegram"))
         settle(page)
         assertEquals(ImportMethod.Telegram, method.value)
         assertEquals(1, picks.intValue)
         val whileTelegram = visibleText(page)
+        assertTrue(whileTelegram, whileTelegram.contains("Telegram"))
+        assertFalse(whileTelegram, whileTelegram.contains("从 Telegram 生成"))
         assertTrue(whileTelegram, whileTelegram.contains("kept-channel"))
         assertTrue(whileTelegram, whileTelegram.contains("kept-handle"))
         openMethodMenu(page)
-        assertTrue(clickText(page, "从 X 生成"))
+        assertTrue(clickText(page, "X"))
         settle(page)
         assertEquals(ImportMethod.X, method.value)
         assertTrue(visibleText(page).contains("kept-handle"))
@@ -150,8 +153,8 @@ class ImportHostTest {
         }
         settle(page, width = 720, height = 1280)
         openMethodMenu(page, width = 720, height = 1280)
-        assertTrue(visibleText(page).contains("从 Telegram 生成"))
-        assertTrue(visibleText(page).contains("导入文件"))
+        assertTrue(visibleText(page).contains("Telegram"))
+        assertTrue(visibleText(page).contains("文件"))
     }
 
     private fun render(name: String, appearance: Appearance, openMenu: Boolean) {
@@ -174,7 +177,7 @@ class ImportHostTest {
         if (openMenu) {
             openMethodMenu(page)
             val shown = visibleText(page)
-            assertTrue(shown, shown.contains("从 Telegram 生成") && shown.contains("导入文件"))
+            assertTrue(shown, shown.contains("Telegram") && shown.contains("文件"))
         }
         val bitmap = Bitmap.createBitmap(1080, 1920, Bitmap.Config.ARGB_8888)
         page.draw(android.graphics.Canvas(bitmap))
@@ -208,7 +211,7 @@ class ImportHostTest {
         val invoked = invokeClicks(host, "导入方式")
         pump(host, width, height)
         settle(host as? ComposeView ?: return, width, height)
-        assertTrue("invoked=$invoked\n${errorLogs()}\n${visibleText(host)}", visibleText(host).contains("从 Telegram 生成"))
+        assertTrue("invoked=$invoked\n${errorLogs()}\n${visibleText(host)}", visibleText(host).contains("Telegram"))
     }
 
     private fun pump(host: View, width: Int = 1080, height: Int = 1920) {
