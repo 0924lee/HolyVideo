@@ -771,14 +771,29 @@ internal class PageOverlaySlot {
 
 internal val LocalPageOverlaySlot = staticCompositionLocalOf<PageOverlaySlot?> { null }
 
+/**
+ * Page fill under the scrolling content.
+ * A custom background paints the same opaque wash as the shell: the gradient,
+ * then the picture at the current opacity. That covers the parent page still
+ * composed underneath. It is drawn inside the header's recorded box, not as
+ * another backdrop layer, so the bar keeps sampling the shell. Full-page glass
+ * and the solid plate stay off. Play and about leave [pageGlass] false, so
+ * they do not take the wash.
+ */
 @Composable
-private fun Modifier.pagePlate(pageGlass: Boolean, canvas: Color?): Modifier {
-    val backdrop = if (pageGlass) LocalCatalogPageBackdrop.current else null
-    return if (backdrop != null && isRuntimeShaderSupported()) {
-        catalogPageGlass(backdrop)
-    } else {
-        background(canvas ?: GroupedSurface.page(MiuixTheme.colorScheme))
+private fun PagePlate(pageGlass: Boolean, canvas: Color?) {
+    if (pageGlass && LocalCatalogBarePage.current) {
+        val paint = LocalCatalogWash.current
+        CatalogWash(image = paint.image, photo = paint.photo)
+        return
     }
+    val backdrop = if (pageGlass) LocalCatalogPageBackdrop.current else null
+    val plate = if (backdrop != null && isRuntimeShaderSupported()) {
+        Modifier.catalogPageGlass(backdrop)
+    } else {
+        Modifier.background(canvas ?: GroupedSurface.page(MiuixTheme.colorScheme))
+    }
+    Box(Modifier.fillMaxSize().then(plate))
 }
 
 /**
@@ -830,6 +845,9 @@ internal fun HolyPage(
     val scroll = rememberScrollState()
     var barHeight by remember { mutableStateOf(0.dp) }
     var viewport by remember { mutableStateOf(0.dp) }
+    // The recorded box holds the opaque page fill and the cards. A custom
+    // background uses that same pad, so the official header can blur the cards
+    // into the picture instead of cropping them on the shell photo.
     val contentBackdrop = if (glassHeader && Build.VERSION.SDK_INT >= Appearance.BLUR_SDK) {
         rememberLayerBackdrop()
     } else {
@@ -855,7 +873,7 @@ internal fun HolyPage(
                 .fillMaxSize()
                 .then(if (contentBackdrop != null) Modifier.layerBackdrop(contentBackdrop) else Modifier),
         ) {
-        Box(Modifier.fillMaxSize().pagePlate(pageGlass, canvas))
+        PagePlate(pageGlass, canvas)
         Column(
             Modifier
                 .fillMaxSize()
@@ -985,7 +1003,7 @@ private fun OverlayHolyPage(
     val clearance = with(density) { overlayPx.toDp() }
     val header = with(density) { headerPx.toDp() }
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().pagePlate(pageGlass, canvas))
+        PagePlate(pageGlass, canvas)
         Box(
             Modifier
                 .fillMaxSize()
@@ -1132,6 +1150,7 @@ internal fun ToggleRow(
     checked: Boolean,
     enabled: Boolean = true,
     icon: ImageVector? = null,
+    summaryMaxLines: Int = 2,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -1162,7 +1181,8 @@ internal fun ToggleRow(
                     modifier = Modifier.padding(top = 2.dp),
                     color = colors.onSurfaceVariantSummary,
                     style = styles.footnote1,
-                    maxLines = 2,
+                    maxLines = summaryMaxLines,
+                    softWrap = summaryMaxLines > 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

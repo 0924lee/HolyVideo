@@ -15,11 +15,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
@@ -42,6 +45,32 @@ internal val LocalCatalogPageBackdrop = staticCompositionLocalOf<Backdrop?> { nu
  */
 internal val LocalCatalogContentBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 
+/**
+ * Custom background draws no full-page glass and no solid plate.
+ * Each catalog page paints [LocalCatalogWash] itself, so a child covers the
+ * parent page that stays composed underneath. About does not read this.
+ */
+internal val LocalCatalogBarePage = staticCompositionLocalOf { false }
+
+/**
+ * The picture and opacity already drawn by the shell wash.
+ * Catalog pages paint the same pair. They do not read the file again.
+ * Play and about do not read this.
+ */
+internal data class CatalogWashPaint(
+    val image: ImageBitmap? = null,
+    val photo: Float = 1f,
+)
+
+internal val LocalCatalogWash = staticCompositionLocalOf { CatalogWashPaint() }
+
+/**
+ * True while a page should keep sampling card glass. The import method stage
+ * sets this to false only for the 220ms reveal, and only around those forms.
+ * Resting pages leave it true.
+ */
+internal val LocalImportMethodGlass = staticCompositionLocalOf { true }
+
 @Composable
 internal fun catalogPageSamplesGlass(): Boolean {
     return LocalCatalogPageBackdrop.current != null && isRuntimeShaderSupported()
@@ -53,26 +82,35 @@ internal fun catalogPageSamplesGlass(): Boolean {
  * Top and bottom match, so a missed edge is not a different colour from the
  * other side. The middle stop is what the glass refracts.
  *
- * A custom picture replaces the gradient. An opaque plate is drawn first so
- * the top bar and cards still sample a filled layer. The picture is center-cropped
- * to the page. The play page and the about page do not use this wash.
+ * A custom picture is drawn on top of that gradient. [photo] is 0 to hide the
+ * picture and 1 to cover the gradient. The gradient stays opaque either way,
+ * so the top bar, cards, and bar still sample a filled layer. The picture is
+ * center-cropped. This does not rewrite the stored file. The play page and
+ * the about page do not use this wash.
  */
 @Composable
-internal fun CatalogWash(image: ImageBitmap? = null) {
-    val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
-    if (image != null) {
-        val plate = if (dark) Color(0xFF152033) else Color(0xFFF7F4EE)
-        Box(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize().background(plate))
+internal fun CatalogWash(image: ImageBitmap? = null, photo: Float = 1f) {
+    if (image == null) {
+        CatalogGradient()
+        return
+    }
+    val cover = photo.coerceIn(0f, 1f)
+    Box(Modifier.fillMaxSize()) {
+        CatalogGradient()
+        if (cover > 0f) {
             Image(
                 bitmap = image,
                 contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = cover },
                 contentScale = ContentScale.Crop,
             )
         }
-        return
     }
+}
+
+@Composable
+private fun CatalogGradient() {
+    val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
     val colors = if (dark) {
         listOf(Color(0xFF152033), Color(0xFF2A2438), Color(0xFF152033))
     } else {
@@ -132,7 +170,32 @@ internal fun CatalogGlassCard(
         GroupCard(content)
         return
     }
+    if (!LocalImportMethodGlass.current) {
+        RevealCard(modifier, content)
+        return
+    }
     GlassCard(modifier = modifier, content = content)
+}
+
+/**
+ * Same slot as [GlassCard], without sampling the page backdrop. Used only while
+ * the import forms are crossfading, so the shader is not rebuilt every frame.
+ */
+@Composable
+private fun RevealCard(
+    modifier: Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    Card(
+        modifier = modifier,
+        colors = CardDefaults.defaultColors(
+            color = colors.surface.copy(alpha = 0.88f),
+            contentColor = colors.onSurface,
+        ),
+    ) {
+        Column(content = content)
+    }
 }
 
 /**
@@ -158,7 +221,7 @@ internal fun CatalogGlassPanel(
 }
 
 /**
- * Official glass header for the resource, settings, and import pages.
+ * Official glass header for the resource, settings, theme, and import pages.
  * Compact title. Horizontal cutout and navigation insets stay off: ColorOS
  * reports a right inset that left a full-height wash strip. The top system
  * inset is still applied by the bar. [backdrop] is the scrolling page, so

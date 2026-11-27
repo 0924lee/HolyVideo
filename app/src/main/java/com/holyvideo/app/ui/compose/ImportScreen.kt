@@ -3,12 +3,10 @@ package com.holyvideo.app.ui.compose
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -25,10 +23,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
@@ -229,10 +225,13 @@ internal fun ImportPage(
                         }
                     }
                 }
-                Retained(method == ImportMethod.X, x)
-                Retained(method == ImportMethod.Telegram, telegram)
-                Retained(method == ImportMethod.PikPak, pikpak)
-                Retained(method == ImportMethod.File, file)
+                ImportMethodStage(
+                    method = method,
+                    x = x,
+                    telegram = telegram,
+                    pikpak = pikpak,
+                    file = file,
+                )
             }
         }
     }
@@ -311,23 +310,3 @@ internal fun FileImportForm(
     }
 }
 
-/**
- * Inactive forms stay composed so typed values survive a switch, but they take
- * no space and are not announced. Nothing here starts an import.
- */
-@Composable
-private fun Retained(visible: Boolean, content: @Composable () -> Unit) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .then(
-                if (visible) {
-                    Modifier
-                } else {
-                    Modifier.height(0.dp).clipToBounds().clearAndSetSemantics { }
-                },
-            ),
-    ) {
-        content()
-    }
-}

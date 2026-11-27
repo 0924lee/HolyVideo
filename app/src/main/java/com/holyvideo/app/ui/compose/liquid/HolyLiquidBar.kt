@@ -30,10 +30,12 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -60,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import com.holyvideo.app.shell.BarHit
+import com.holyvideo.app.ui.compose.CatalogBarLink
 import com.holyvideo.app.shell.DockedBarSpec
 import com.holyvideo.app.shell.FloatingBarSpec
 import com.holyvideo.app.shell.MainTab
@@ -87,6 +90,7 @@ import top.yukonga.miuix.kmp.material.drawEdgeStroke
 import top.yukonga.miuix.kmp.material.sensor.rememberDeviceTilt
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.min
@@ -305,6 +309,7 @@ internal fun HolyLiquidCapsule(
     paint: BarPaint? = null,
     observeSample: () -> Int = { 0 },
     face: CapsuleFace = barFace(mini = true),
+    link: CatalogBarLink? = null,
 ) {
     val colors = MiuixTheme.colorScheme
     val isDark = colors.background.luminance() < 0.5f
@@ -331,13 +336,15 @@ internal fun HolyLiquidCapsule(
     var kick by remember { mutableIntStateOf(0) }
     val selectedIndex = tabs.indexOf(selected).coerceAtLeast(0).toFloat()
     val follow = remember(tabs.size) { PillFollow(tabs.size, initialIndex.toInt()) }
+    var paging by remember { mutableStateOf(false) }
     val resting = driveIndicator(
         clock = clock,
         target = aim,
         motion = motion,
         kick = kick,
-        paused = false,
+        paused = paging,
     )
+    val linkState = rememberUpdatedState(link)
     val dragPx = remember { FloatArray(1) }
     val dampedDrag = remember(animationScope, tabs.size, isLtr) {
         fun choose(page: Int) {
@@ -354,6 +361,8 @@ internal fun HolyLiquidCapsule(
             pressedScale = PILL_PRESS_SCALE,
             canDrag = { position -> position.x in 0f..totalWidthPx },
             onDragStarted = { position ->
+                linkState.value?.abandon()
+                paging = false
                 val cell = BarHit.cellIndex(
                     positionX = position.x,
                     tabWidthPx = tabWidthPx,
@@ -403,11 +412,29 @@ internal fun HolyLiquidCapsule(
             },
         )
     }
-    LaunchedEffect(selectedIndex) {
-        if (!follow.dragging) {
-            follow.sync(selectedIndex.toInt())
-            sent[0] = selectedIndex.toInt()
-            aim = selectedIndex
+    val pageLink = link
+    if (pageLink != null) {
+        LaunchedEffect(pageLink) {
+            snapshotFlow { pageLink.tracking to pageLink.index }.collect { (active, index) ->
+                val followPage = active && !follow.dragging
+                if (paging != followPage) paging = followPage
+                if (!followPage) return@collect
+                clock.place(index)
+                dampedDrag.placeValue(index)
+            }
+        }
+    }
+    LaunchedEffect(selectedIndex, link?.handedOff) {
+        if (follow.dragging) return@LaunchedEffect
+        follow.sync(selectedIndex.toInt())
+        sent[0] = selectedIndex.toInt()
+        val fromPage = link?.takeHandoff() == true
+        aim = selectedIndex
+        val parked = abs(dampedDrag.value - selectedIndex) <= 0.001f
+        if (fromPage || parked) {
+            clock.place(selectedIndex)
+            dampedDrag.placeValue(selectedIndex)
+        } else {
             dampedDrag.updateValue(selectedIndex)
         }
     }

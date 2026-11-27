@@ -39,6 +39,7 @@ fun SharedTabBar(
     onKeyboard: (Boolean) -> Unit,
     catalogMix: Float = if (place.tab == MainTab.Play) 0f else 1f,
     onInstance: (Any) -> Unit = {},
+    catalogBar: CatalogBarLink? = null,
 ) {
     val instance = remember { Any() }
     SideEffect { onInstance(instance) }
@@ -84,6 +85,7 @@ fun SharedTabBar(
             chrome = chrome,
             paint = paint,
             observeSample = observeSample,
+            link = catalogBar,
         )
     }
 }

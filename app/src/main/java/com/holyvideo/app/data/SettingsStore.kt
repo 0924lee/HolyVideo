@@ -149,6 +149,7 @@ class SettingsStore internal constructor(
             floating = prefs[KEY_THEME_FLOATING],
             glass = prefs[KEY_THEME_GLASS],
             background = prefs[KEY_THEME_BACKGROUND],
+            opacity = prefs[KEY_THEME_BACKGROUND_OPACITY],
         )
     }
 
@@ -163,6 +164,7 @@ class SettingsStore internal constructor(
             prefs[KEY_THEME_FLOATING] = stored.floatingBar
             prefs[KEY_THEME_GLASS] = stored.liquidGlass
             prefs[KEY_THEME_BACKGROUND] = stored.customBackground
+            prefs[KEY_THEME_BACKGROUND_OPACITY] = stored.backgroundOpacity
         }
     }
 
@@ -206,5 +208,6 @@ class SettingsStore internal constructor(
         private val KEY_THEME_FLOATING = booleanPreferencesKey("theme_floating")
         private val KEY_THEME_GLASS = booleanPreferencesKey("theme_glass")
         private val KEY_THEME_BACKGROUND = booleanPreferencesKey("theme_background")
+        private val KEY_THEME_BACKGROUND_OPACITY = intPreferencesKey("theme_background_opacity")
     }
 }

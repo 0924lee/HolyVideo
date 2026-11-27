@@ -3,15 +3,16 @@ package com.holyvideo.app.ui
 import android.app.Dialog
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
-import android.view.Gravity
-import android.view.View
+import android.util.DisplayMetrics
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
-import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.ViewCompositionStrategy
@@ -41,9 +42,9 @@ object QualitySheet {
         onDismiss: () -> Unit = {},
         telegram: Boolean = false,
         pikpak: Boolean = false,
+        anchorOnScreen: android.graphics.Rect? = null,
     ): Dialog {
         val density = activity.resources.displayMetrics.density
-        val dp = { value: Int -> (value * density).toInt() }
         val metrics = activity.resources.displayMetrics
         val frame = PlayerChrome.qualityPanel(
             landscape = landscape,
@@ -54,15 +55,16 @@ object QualitySheet {
             startInsetDp = (startInsetPx / density).toInt(),
             endInsetDp = (endInsetPx / density).toInt(),
         )
-        val dialog = MotionDialog(activity, com.google.android.material.R.style.Theme_Material3_Dark_Dialog)
+        val dialog = Dialog(activity, com.google.android.material.R.style.Theme_Material3_Dark_Dialog)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        var anchor by mutableStateOf(fallbackAnchor(metrics.widthPixels.toFloat(), metrics.heightPixels.toFloat(), landscape))
         val compose = ComposeView(activity).apply {
             setViewTreeLifecycleOwner(activity)
             setViewTreeSavedStateRegistryOwner(activity)
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
-            layoutParams = FrameLayout.LayoutParams(
+            layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
             )
             setContent {
                 QualitySheetTheme {
@@ -72,6 +74,8 @@ object QualitySheet {
                         telegram = telegram,
                         pikpak = pikpak,
                         maxHeightDp = frame.heightDp,
+                        anchorInWindow = anchor,
+                        onDismiss = { dialog.dismiss() },
                         onPick = { picked ->
                             ScreenLog.action("quality", "pick-${picked.kind}")
                             onPick(picked)
@@ -81,56 +85,25 @@ object QualitySheet {
                 }
             }
         }
-        val panel = WrapPanel(activity, dp(frame.heightDp)).apply {
-            // The window recomposer looks up the lifecycle on this content root,
-            // not on the child. Tagging only the ComposeView crashes on attach.
-            setViewTreeLifecycleOwner(activity)
-            setViewTreeSavedStateRegistryOwner(activity)
-            addView(compose)
-        }
-        panel.background = null
-        panel.isClickable = true
-        val params = FrameLayout.LayoutParams(dp(frame.widthDp), ViewGroup.LayoutParams.WRAP_CONTENT)
-        val travel = if (frame.anchorEnd) metrics.widthPixels.toFloat() else metrics.heightPixels.toFloat()
-        if (frame.anchorEnd) {
-            params.gravity = Gravity.TOP or Gravity.END
-            params.marginEnd = endInsetPx + dp(8)
-            params.topMargin = topInsetPx + dp(4)
-            panel.translationX = travel
-        } else {
-            params.gravity = Gravity.BOTTOM or Gravity.START
-            params.marginStart = startInsetPx + dp(8)
-            params.bottomMargin = bottomInsetPx
-            panel.translationY = travel
-        }
-        dialog.setContentView(panel, params)
-        dialog.findViewById<View>(android.R.id.content)?.apply {
-            background = null
-            setOnClickListener { dialog.dismiss() }
-        }
-        dialog.setOnDismissListener { onDismiss() }
-        val motion = PanelMotion(
-            view = panel,
-            axis = if (frame.anchorEnd) PanelMotion.Axis.X else PanelMotion.Axis.Y,
-            hidden = travel,
-            shown = 0f,
-            dimTo = 0.35f,
-            onDim = { amount -> dialog.window?.setDimAmount(amount) },
-            durationScale = { animatorDurationScale(activity) },
+        dialog.setContentView(
+            compose,
+            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
-        dialog.motion = motion
+        dialog.setOnDismissListener { onDismiss() }
         dialog.window?.apply {
             setWindowAnimations(0)
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             decorView.background = null
-            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             decorView.setPadding(0, 0, 0, 0)
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setDimAmount(0f)
         }
         ScreenLog.open("quality")
         dialog.show()
-        panel.post { motion.open() }
+        compose.post {
+            anchor = placedAnchor(dialog, anchorOnScreen, metrics, landscape)
+        }
         return dialog
     }
 
@@ -145,27 +118,36 @@ object QualitySheet {
         HolyTheme(appearance.forQualitySheet(), content)
     }
 
-    /**
-     * Measures the sheet at most [maxHeightPx] and reports the content height,
-     * so a short list does not inherit a tall exact window size.
-     */
-    private class WrapPanel(
-        context: android.content.Context,
-        private val maxHeightPx: Int,
-    ) : FrameLayout(context) {
-        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            val width = MeasureSpec.getSize(widthMeasureSpec)
-            val child = getChildAt(0)
-            if (child == null) {
-                setMeasuredDimension(width, 0)
-                return
-            }
-            val cap = maxHeightPx.coerceAtLeast(0)
-            child.measure(
-                MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec(if (cap > 0) cap else MeasureSpec.getSize(heightMeasureSpec), MeasureSpec.AT_MOST),
-            )
-            setMeasuredDimension(width, PlayerChrome.qualityWindowHeightPx(child.measuredHeight, cap))
+    private fun placedAnchor(
+        dialog: Dialog,
+        source: android.graphics.Rect?,
+        metrics: DisplayMetrics,
+        landscape: Boolean,
+    ): Rect {
+        val decor = dialog.window?.decorView
+        val width = (decor?.width?.takeIf { it > 0 } ?: metrics.widthPixels).toFloat()
+        val height = (decor?.height?.takeIf { it > 0 } ?: metrics.heightPixels).toFloat()
+        if (source == null || decor == null || source.width() <= 0 || source.height() <= 0) {
+            return fallbackAnchor(width, height, landscape)
         }
+        val origin = IntArray(2)
+        decor.getLocationOnScreen(origin)
+        return Rect(
+            (source.left - origin[0]).toFloat(),
+            (source.top - origin[1]).toFloat(),
+            (source.right - origin[0]).toFloat(),
+            (source.bottom - origin[1]).toFloat(),
+        )
+    }
+
+    /** Where the quality button usually sits when the caller has no view yet. */
+    private fun fallbackAnchor(width: Float, height: Float, landscape: Boolean): Rect {
+        val buttonWidth = 96f
+        val buttonHeight = 64f
+        val end = (width - 24f).coerceAtLeast(buttonWidth)
+        val start = (end - buttonWidth).coerceAtLeast(0f)
+        val bottom = if (landscape) height * 0.62f else (height - 180f).coerceAtLeast(buttonHeight)
+        val top = (bottom - buttonHeight).coerceAtLeast(0f)
+        return Rect(start, top, end, top + buttonHeight)
     }
 }

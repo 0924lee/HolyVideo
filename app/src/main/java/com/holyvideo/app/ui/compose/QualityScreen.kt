@@ -1,28 +1,29 @@
 package com.holyvideo.app.ui.compose
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.catalog.SourceVariant
 import com.holyvideo.app.catalog.SourceVariants
-import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
+import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.GlassPopupSizing
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
+import top.yukonga.miuix.kmp.material.GlassDefaults
 
 /**
- * Wraps its rows. [maxHeightDp] is only a ceiling; the column does not fill it.
+ * Official dropdown used by the import-method menu, forced dark.
+ * [anchorInWindow] is the quality button in this dialog window.
+ * The popup scrolls once the list passes [maxHeightDp].
  */
 @Composable
 fun QualityScreen(
@@ -31,6 +32,8 @@ fun QualityScreen(
     telegram: Boolean,
     pikpak: Boolean = false,
     maxHeightDp: Int,
+    anchorInWindow: Rect,
+    onDismiss: () -> Unit,
     onPick: (QualityTier) -> Unit,
 ) {
     val resolved = SourceVariants.choose(variants, tier)
@@ -40,68 +43,70 @@ fun QualityScreen(
         ScreenLog.action("quality", "shown")
         onDispose { ScreenLog.action("quality", "close") }
     }
-    Column(
+    Box(
         Modifier
-            .fillMaxWidth()
-            .heightIn(max = maxHeightDp.dp)
+            .fillMaxSize()
             .semantics { contentDescription = "清晰度。$note" },
     ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-        ) {
-            if (showHighest || variants.isNotEmpty()) {
-                GroupCard {
-                    if (showHighest) {
-                        QualityChoice("始终最高可用", selected = tier.kind == QualityTier.MAX, playing = false) {
-                            onPick(QualityTier.HIGHEST)
-                        }
-                    }
-                    variants.forEachIndexed { index, variant ->
-                        if (showHighest || index > 0) Hairline()
-                        val playing = variant.url == resolved?.url
-                        QualityChoice(
-                            title = SourceVariants.menuTitle(variant),
-                            selected = playing,
-                            playing = playing,
-                        ) {
-                            val picked = if (variants.size == 1) QualityTier.HIGHEST else QualityTier.forVariant(variant)
-                            onPick(picked)
-                        }
-                    }
-                }
-            }
-        }
+        QualityDropdown(
+            showHighest = showHighest,
+            variants = variants,
+            tier = tier,
+            resolvedUrl = resolved?.url,
+            maxHeightDp = maxHeightDp,
+            anchorInWindow = anchorInWindow,
+            onDismiss = onDismiss,
+            onPick = onPick,
+        )
     }
 }
 
 @Composable
-private fun QualityChoice(
-    title: String,
-    selected: Boolean,
-    playing: Boolean,
-    onClick: () -> Unit,
+private fun BoxScope.QualityDropdown(
+    showHighest: Boolean,
+    variants: List<SourceVariant>,
+    tier: QualityTier,
+    resolvedUrl: String?,
+    maxHeightDp: Int,
+    anchorInWindow: Rect,
+    onDismiss: () -> Unit,
+    onPick: (QualityTier) -> Unit,
 ) {
-    val colors = MiuixTheme.colorScheme
-    val styles = MiuixTheme.textStyles
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val anchor = rememberGlassPopupAnchor()
+    GlassDropdownPopup(
+        show = true,
+        onDismissRequest = onDismiss,
+        anchorBounds = anchorInWindow,
+        backdrop = null,
+        anchor = anchor,
+        sizing = GlassPopupSizing(
+            minWidth = 220.dp,
+            maxHeight = maxHeightDp.coerceAtLeast(160).dp,
+        ),
+        visuals = GlassPopupDefaults.visuals(
+            style = GlassDefaults.style(isDark = true),
+        ),
     ) {
-        Text(
-            title,
-            modifier = Modifier.weight(1f).padding(end = 12.dp),
-            color = if (selected) colors.primary else colors.onSurface,
-            style = styles.body1,
-        )
-        if (playing) {
-            Text("正在播放", color = colors.primary, style = styles.footnote1)
+        if (showHighest) {
+            GlassPopupItem(
+                text = "始终最高可用",
+                selected = tier.kind == QualityTier.MAX,
+                onClick = { onPick(QualityTier.HIGHEST) },
+            )
+        }
+        variants.forEach { variant ->
+            val playing = variant.url == resolvedUrl
+            GlassPopupItem(
+                text = SourceVariants.menuTitle(variant),
+                summary = if (playing) "正在播放" else null,
+                selected = playing,
+                onClick = { onPick(qualityTierForRow(variants, variant)) },
+            )
         }
     }
+}
+
+/** Same pick as the old sheet: one file stays on the highest tier. */
+internal fun qualityTierForRow(variants: List<SourceVariant>, variant: SourceVariant): QualityTier {
+    return if (variants.size == 1) QualityTier.HIGHEST else QualityTier.forVariant(variant)
 }

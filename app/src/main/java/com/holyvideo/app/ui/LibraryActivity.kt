@@ -68,8 +68,8 @@ class LibraryActivity : AppCompatActivity() {
                     AnimatedVisibility(
                         visible = importing,
                         modifier = Modifier.fillMaxSize(),
-                        enter = slideInHorizontally(animationSpec = tween(durationMillis = 320, easing = ease)) { it },
-                        exit = slideOutHorizontally(animationSpec = tween(durationMillis = 260, easing = ease)) { it },
+                        enter = slideInHorizontally(animationSpec = tween(durationMillis = (320 * 1.5f).toInt(), easing = ease)) { it },
+                        exit = slideOutHorizontally(animationSpec = tween(durationMillis = (260 * 1.5f).toInt(), easing = ease)) { it },
                     ) {
                         ImportScreen(
                             library = model,

@@ -122,6 +122,21 @@ class SettingsPersistTest {
         assertTrue(player.coverPreviews)
         assertTrue(reader.readAppearance().liquidGlass)
         assertTrue(reader.readAppearance().floatingBar)
+        assertEquals(100, reader.readAppearance().backgroundOpacity)
+    }
+
+    @Test
+    fun backgroundOpacityRoundTripsAndAMissingValueStaysOpaque() = runBlocking {
+        val dir = Files.createTempDirectory("hv-opacity").toFile()
+        val writer = open(dir)
+        writer.writeAppearance(Appearance(customBackground = true, backgroundOpacity = 35))
+        val copy = Files.createTempDirectory("hv-opacity-read").toFile()
+        File(dir, "holyvideo.preferences_pb").copyTo(File(copy, "holyvideo.preferences_pb"))
+        val read = open(copy).readAppearance()
+        assertTrue(read.customBackground)
+        assertEquals(35, read.backgroundOpacity)
+        val fresh = Appearance.decode("system", false, false, true, false, true, null)
+        assertEquals(100, fresh.backgroundOpacity)
     }
 
     @Test

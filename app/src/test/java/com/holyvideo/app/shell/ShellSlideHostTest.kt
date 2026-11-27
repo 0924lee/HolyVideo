@@ -91,9 +91,14 @@ class ShellSlideHostTest {
         assertTrue(turnedAnim !== leavingAnim)
         val atRetarget = harness.shell.translationX
         assertTrue("retarget jumped $leaving -> $atRetarget", absClose(atRetarget, leaving))
-        turnedAnim.currentPlayTime = 240
-        val turned = harness.shell.translationX
-        assertTrue("retarget should come back toward zero, was $leaving now $turned", turned < leaving)
+        var play = 0L
+        var turned = harness.shell.translationX
+        while (turned >= leaving && play < 1600L) {
+            play += 80L
+            turnedAnim.currentPlayTime = play
+            turned = harness.shell.translationX
+        }
+        assertTrue("retarget should come back toward zero, was $leaving now $turned at $play", turned < leaving)
         val travel = 400f
         val leavingMix = BarTone.mix(leaving, travel)
         val turnedMix = BarTone.mix(turned, travel)

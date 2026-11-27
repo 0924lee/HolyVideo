@@ -4,8 +4,8 @@ import android.animation.ValueAnimator
 import android.view.View
 
 /**
- * Moves the catalog shell across the player with the catalog pager's spring,
- * slowed by [MotionPace.SCALE].
+ * Moves the catalog shell across the player with the page spring,
+ * 1.5 times the previous 1.10 catalog clock.
  *
  * The old clock was a 320/260ms path whose controls sit at y = 1, so most of
  * the width was gone in the first few frames. The shell is also parked
@@ -38,7 +38,7 @@ class ShellSlideDriver(
     var framePulls: Int = 0
         private set
 
-    private val spring = MotionPace.catalogSpring(threshold = 0.5f, velocityThreshold = 24f)
+    private val spring = MotionPace.pageSpring(threshold = 0.5f, velocityThreshold = 24f)
     private val clock = ViewSpring(spring, ::sample, ::settled)
     private var exitRun = false
 

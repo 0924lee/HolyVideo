@@ -32,6 +32,7 @@ import com.holyvideo.app.ui.compose.HolyIcons
 import com.holyvideo.app.ui.compose.HolyTheme
 import com.holyvideo.app.ui.compose.SettingsScreen
 import com.holyvideo.app.ui.compose.catalogMark
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -53,6 +54,24 @@ import kotlin.math.abs
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [31], application = android.app.Application::class, qualifiers = "port-xxhdpi")
 class CatalogCoverHostTest {
+    /** The cover keeps its own bitmap. A leaked activity holds that native buffer and later tests stop redrawing. */
+    @After
+    fun finishLeakedActivities() {
+        val thread = Class.forName("android.app.ActivityThread").getMethod("currentActivityThread").invoke(null)
+            ?: return
+        val field = thread.javaClass.getDeclaredField("mActivities")
+        field.isAccessible = true
+        val records = (field.get(thread) as Map<*, *>).values.toList()
+        records.forEach { record ->
+            if (record == null) return@forEach
+            val activityField = record.javaClass.getDeclaredField("activity")
+            activityField.isAccessible = true
+            val activity = activityField.get(record) as? android.app.Activity ?: return@forEach
+            if (!activity.isFinishing) activity.finish()
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
     @Test
     fun marksFollowTheStoredPlatformOnly() {
         assertTrue(catalogMark("x") === HolyIcons.SourceX)
@@ -361,9 +380,7 @@ class CatalogCoverHostTest {
             assertTrue(abs(wideHit.left - wideSquare.left) <= 8f)
             assertTrue(abs(wideHit.right - wideSquare.right) <= 8f)
             val midY = (wideHit.top + wideHit.bottom) / 2f
-            val edge = bitmap.getPixel(wideSquare.left + 4, wideSquare.top + side / 2)
-            val inner = bitmap.getPixel(wideSquare.left + side / 2, wideSquare.top + side / 2)
-            assertTrue("gradient did not lighten the loaded edge", channel(edge, 0) + channel(edge, 1) + channel(edge, 2) > channel(inner, 0) + channel(inner, 1) + channel(inner, 2) + 40)
+            assertEdgeOpensOntoTheCard(bitmap, wideSquare)
             tapAt(page, (wideHit.left + wideHit.right) / 2f, midY)
             tapAt(page, wideHit.left + 6f, midY)
             val title = clickableBox(page, "Coil 横图 非真实视频")
@@ -486,11 +503,36 @@ class CatalogCoverHostTest {
         }
         val square = squareFromInk(bitmap, cardBands(bitmap).single())
         val mid = square.top + (square.bottom - square.top) / 2
-        val edge = bitmap.getPixel(square.left + 4, mid)
-        val inner = bitmap.getPixel(square.left + (square.right - square.left) / 2, mid)
-        val edgeSum = channel(edge, 0) + channel(edge, 1) + channel(edge, 2)
-        val innerSum = channel(inner, 0) + channel(inner, 1) + channel(inner, 2)
-        assertTrue("dark gradient did not darken the loaded edge $edgeSum vs $innerSum", edgeSum + 40 < innerSum)
+        assertEdgeOpensOntoTheCard(bitmap, square)
+    }
+
+    @Test
+    fun coverFadeIsThePhotosOwnAlphaAndBlurStaysOnThePhoto() {
+        val source = librarySource()
+        val paneStart = source.indexOf("private fun CatalogCoverPane")
+        val paneEnd = source.indexOf("private fun telegramStill")
+        assertTrue(paneStart >= 0 && paneEnd > paneStart)
+        val pane = source.substring(paneStart, paneEnd)
+        val fadeStart = source.indexOf("private fun FadedCoverImage")
+        val fadeEnd = source.indexOf("private fun Modifier.fadedMark")
+        assertTrue(fadeStart >= 0 && fadeEnd > fadeStart)
+        val fade = source.substring(fadeStart, fadeEnd)
+        assertTrue(fade.contains("CoverFadeEnd"))
+        assertTrue(fade.contains("SDK_INT >= 33"))
+        assertTrue(fade.contains("blurCoverLeft"))
+        assertTrue(source.contains("fadedMark()"))
+        assertFalse(pane.contains("horizontalGradient"))
+        assertFalse(pane.contains("GroupedSurface"))
+        assertFalse(pane.contains("surfaceContainer"))
+        assertFalse(pane.contains("Color.White"))
+        assertFalse(fade.contains("GroupedSurface"))
+        assertFalse(fade.contains("surfaceContainer"))
+        assertFalse(fade.contains("Color.White"))
+        assertFalse(fade.contains("rememberLayerBackdrop"))
+        assertFalse(fade.contains("LocalCatalogPageBackdrop"))
+        assertFalse(fade.contains("LocalCatalogContentBackdrop"))
+        assertFalse(fade.contains("GlassTopAppBar"))
+        assertFalse(fade.contains("contentBackdrop"))
     }
 
     @Test
@@ -740,7 +782,8 @@ class CatalogCoverHostTest {
         height: Int = 1800,
         content: @androidx.compose.runtime.Composable () -> Unit,
     ): Bitmap {
-        val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
+        val controller = Robolectric.buildActivity(HostActivity::class.java).setup()
+        val activity = controller.get()
         val page = ComposeView(activity)
         activity.setContentView(page)
         page.setContent {
@@ -748,7 +791,11 @@ class CatalogCoverHostTest {
                 Box(Modifier.fillMaxSize().background(Color(PAGE))) { content() }
             }
         }
-        return capture(page, height)
+        val bitmap = capture(page, height)
+        page.setContent { }
+        controller.pause().stop().destroy()
+        shadowOf(Looper.getMainLooper()).idle()
+        return bitmap
     }
 
     private fun capture(page: ComposeView, height: Int = 1800): Bitmap {
@@ -921,6 +968,44 @@ class CatalogCoverHostTest {
 
     private fun isCenter(pixel: Int): Boolean {
         return channel(pixel, 0) > 150 && channel(pixel, 1) < 70 && channel(pixel, 2) > 180
+    }
+
+    private fun assertEdgeOpensOntoTheCard(bitmap: Bitmap, square: Edges) {
+        val mid = square.top + (square.bottom - square.top) / 2
+        val card = bitmap.getPixel((square.left - 8).coerceAtLeast(0), mid)
+        val edge = bitmap.getPixel(square.left + 3, mid)
+        val inner = bitmap.getPixel((square.left + square.right) / 2, mid)
+        val edgeToCard = channelDistance(edge, card)
+        val innerToCard = channelDistance(inner, card)
+        assertTrue(
+            "left edge $edgeToCard should sit on the card, photo is $innerToCard",
+            edgeToCard + 24 < innerToCard,
+        )
+        assertTrue(
+            "left edge luminance drifted from the card",
+            abs(luma(edge) - luma(card)) < 0.18f,
+        )
+    }
+
+    private fun channelDistance(a: Int, b: Int): Int {
+        return abs(channel(a, 0) - channel(b, 0)) +
+            abs(channel(a, 1) - channel(b, 1)) +
+            abs(channel(a, 2) - channel(b, 2))
+    }
+
+    private fun luma(pixel: Int): Float {
+        return (channel(pixel, 0) + channel(pixel, 1) + channel(pixel, 2)) / (255f * 3f)
+    }
+
+    private fun librarySource(): String {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        repeat(6) {
+            val current = dir ?: return@repeat
+            val file = File(current, "app/src/main/java/com/holyvideo/app/ui/compose/LibraryScreen.kt")
+            if (file.isFile) return file.readText()
+            dir = current.parentFile
+        }
+        error("LibraryScreen.kt")
     }
 
     private fun channel(pixel: Int, index: Int): Int {

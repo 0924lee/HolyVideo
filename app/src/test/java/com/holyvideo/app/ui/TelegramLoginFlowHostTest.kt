@@ -140,6 +140,23 @@ class TelegramLoginFlowHostTest {
     }
 
     @Test
+    fun progressGapMatchesTheGapAboveTheStepButton() {
+        val ready = TelegramAuthGuide.ready()
+        val channel = show(
+            TelegramCollectUi(guide = ready, phase = ready.phase, hasApi = true),
+            ThemeChoice.Light,
+        )
+        assertSameStepGap(channel.formRoot() ?: error("channel step did not compose"))
+
+        val credentials = TelegramAuthGuide.credentials()
+        val keys = show(
+            TelegramCollectUi(guide = credentials, phase = credentials.phase),
+            ThemeChoice.Light,
+        )
+        assertSameStepGap(keys.formRoot() ?: error("credentials step did not compose"))
+    }
+
+    @Test
     fun lightAndDarkCredentialsKeepTheSameStepCopy() {
         listOf(ThemeChoice.Light, ThemeChoice.Dark).forEach { choice ->
             val page = show(TelegramCollectUi(), choice)
@@ -151,6 +168,22 @@ class TelegramLoginFlowHostTest {
             assertTrue(labels.any { it == "保存并继续" })
             assertFalse(labels.any { it == "提交" })
         }
+    }
+
+    private fun assertSameStepGap(root: SemanticsNode) {
+        val progress = tagged(root, "telegram-step-progress") ?: error("missing progress")
+        val card = tagged(root, "telegram-step-card") ?: error("missing card")
+        val button = tagged(root, "telegram-step-button") ?: error("missing button")
+        val above = card.boundsInRoot.top - progress.boundsInRoot.bottom
+        val below = button.boundsInRoot.top - card.boundsInRoot.bottom
+        assertEquals(above, below, 2f)
+        assertTrue("progress-to-card $above px", above > 24f)
+    }
+
+    private fun tagged(node: SemanticsNode, tag: String): SemanticsNode? {
+        if (node.config.getOrNull(SemanticsProperties.TestTag) == tag) return node
+        node.children.forEach { child -> tagged(child, tag)?.let { return it } }
+        return null
     }
 
     private fun labels(state: TelegramCollectUi): List<String> {

@@ -317,6 +317,7 @@ internal fun SettingSliderRow(
     ticks: Boolean,
     onIndex: (Int) -> Unit,
     onFinished: () -> Unit = {},
+    summaryMaxLines: Int = 3,
     headerModifier: Modifier = Modifier,
     iconModifier: Modifier = Modifier,
     valueModifier: Modifier = Modifier,
@@ -350,7 +351,8 @@ internal fun SettingSliderRow(
                         modifier = Modifier.padding(top = 2.dp),
                         color = colors.onSurfaceVariantSummary,
                         style = styles.footnote1,
-                        maxLines = 3,
+                        maxLines = summaryMaxLines,
+                        softWrap = summaryMaxLines > 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }

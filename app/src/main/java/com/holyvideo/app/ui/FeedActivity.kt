@@ -61,6 +61,7 @@ import com.holyvideo.app.shell.TabPlayback
 import com.holyvideo.app.shell.stored
 import com.holyvideo.app.ui.compose.AppShell
 import com.holyvideo.app.ui.compose.CatalogBackdropSlot
+import com.holyvideo.app.ui.compose.CatalogBarLink
 import com.holyvideo.app.ui.compose.SharedTabBar
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.ui.compose.ScreenLog
@@ -90,6 +91,7 @@ import com.holyvideo.app.databinding.ActivityFeedBinding
 class FeedActivity : AppCompatActivity() {
     private lateinit var binding: ActivityFeedBinding
     private val catalogBackdrop = CatalogBackdropSlot()
+    private val catalogBarLink = CatalogBarLink()
     private val model: FeedViewModel by viewModels()
     private val libraryModel: LibraryViewModel by viewModels()
     private val xCollectModel: XCollectViewModel by viewModels()
@@ -218,7 +220,10 @@ class FeedActivity : AppCompatActivity() {
             return@registerForActivityResult
         }
         val shown = appearanceState.value
-        val next = appearanceLatch.edit(shown, shown.copy(customBackground = true).normalized())
+        val next = appearanceLatch.edit(
+            shown,
+            shown.copy(customBackground = true, backgroundOpacity = 100).normalized(),
+        )
         appearanceState.value = next
         syncCatalogBackground(next.customBackground, force = true)
         warmCatalogShell()
@@ -1048,6 +1053,7 @@ class FeedActivity : AppCompatActivity() {
             slot = catalogBackdrop,
             onKeyboard = ::onKeyboard,
             catalogBackground = catalogBackground,
+            catalogBar = catalogBarLink,
             onPickBackground = {
                 backgroundPicker.launch(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
@@ -1082,6 +1088,7 @@ class FeedActivity : AppCompatActivity() {
                 }
             },
             onKeyboard = ::onKeyboard,
+            catalogBar = catalogBarLink,
         )
     }
 
@@ -1172,6 +1179,7 @@ class FeedActivity : AppCompatActivity() {
             appearance.floatingBar,
             appearance.liquidGlass,
             appearance.customBackground,
+            appearance.backgroundOpacity,
         ).joinToString(":")
         if (token == shellWarmToken && shell.visibility != View.VISIBLE) return
         shell.translationX = travel
@@ -1253,6 +1261,7 @@ class FeedActivity : AppCompatActivity() {
                     onPick = { model.setQualityTier(it) },
                     onDismiss = ::endMenu,
                     pikpak = true,
+                    anchorOnScreen = qualityAnchor(),
                 )
             }
             return
@@ -1284,6 +1293,7 @@ class FeedActivity : AppCompatActivity() {
                     onPick = { model.setQualityTier(it) },
                     onDismiss = ::endMenu,
                     telegram = true,
+                    anchorOnScreen = qualityAnchor(),
                 )
             }
             return
@@ -1300,7 +1310,15 @@ class FeedActivity : AppCompatActivity() {
             endInsetPx = adapter.endInset,
             onPick = { model.setQualityTier(it) },
             onDismiss = ::endMenu,
+            anchorOnScreen = qualityAnchor(),
         )
+    }
+
+    private fun qualityAnchor(): android.graphics.Rect? {
+        val index = binding.pager.currentItem
+        val holder = visibleHolders().firstOrNull { it.bindingAdapterPosition == index }
+            ?: visibleHolders().firstOrNull()
+        return holder?.qualityButtonOnScreen()
     }
 
     private fun beginMenu() {

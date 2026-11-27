@@ -3,6 +3,7 @@ package com.holyvideo.app.ui.compose
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.BitmapDrawable
+import android.os.Build
 import android.widget.Toast
 import com.holyvideo.app.R
 import androidx.compose.foundation.Image
@@ -42,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -547,14 +549,7 @@ internal fun CatalogCard(
                     photo = when {
                         !showPhoto -> null
                         preview != null -> {
-                            {
-                                Image(
-                                    preview,
-                                    contentDescription = null,
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentScale = ContentScale.Crop,
-                                )
-                            }
+                            { FadedCoverImage(preview) }
                         }
                         telegramFile != null -> {
                             {
@@ -585,14 +580,7 @@ private fun CatalogCoverPane(
 ) {
     Box(modifier) {
         if (showPhoto && photo != null) {
-            Box(Modifier.fillMaxSize()) { photo() }
-            val blend = GroupedSurface.card(MiuixTheme.colorScheme)
-            Box(
-                Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(0.28f)
-                    .background(Brush.horizontalGradient(listOf(blend, Color.Transparent))),
-            )
+            Box(Modifier.fillMaxSize().clipToBounds()) { photo() }
         } else {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val mark = minOf(maxWidth, maxHeight) * SourceMarkScale
@@ -660,13 +648,104 @@ private fun CoverImage(model: Any, cacheKey: String, onFailed: () -> Unit) {
         if (bitmap == null) failed.value() else image = bitmap.asImageBitmap()
     }
     val current = image
-    if (current != null) {
+    if (current != null) FadedCoverImage(current)
+}
+
+/**
+ * Center-crops the cover, then fades its own left edge to transparent.
+ * Android 13 and above blur that edge first. The card behind the bitmap
+ * shows through. This does not sample the page or wash toward a card color.
+ */
+@Composable
+private fun FadedCoverImage(bitmap: ImageBitmap) {
+    val density = LocalDensity.current
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val widthPx = with(density) { maxWidth.roundToPx() }.coerceAtLeast(1)
+        val heightPx = with(density) { maxHeight.roundToPx() }.coerceAtLeast(1)
+        val blurPx = with(density) { CoverBlurRadius.toPx() }
+        val shown = remember(bitmap, widthPx, heightPx, blurPx) {
+            fadeCoverBitmap(bitmap, widthPx, heightPx, blurPx)
+        }
         Image(
-            current,
+            shown,
             contentDescription = null,
             modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop,
+            contentScale = ContentScale.FillBounds,
         )
+    }
+}
+
+private fun fadeCoverBitmap(source: ImageBitmap, destW: Int, destH: Int, blurPx: Float): ImageBitmap {
+    val src = source.asAndroidBitmap()
+    val out = Bitmap.createBitmap(destW, destH, Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(out)
+    val srcW = src.width.toFloat().coerceAtLeast(1f)
+    val srcH = src.height.toFloat().coerceAtLeast(1f)
+    val scale = maxOf(destW / srcW, destH / srcH)
+    val matrix = android.graphics.Matrix().apply {
+        setScale(scale, scale)
+        postTranslate((destW - srcW * scale) / 2f, (destH - srcH * scale) / 2f)
+    }
+    canvas.drawBitmap(
+        src,
+        matrix,
+        android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG or android.graphics.Paint.ANTI_ALIAS_FLAG),
+    )
+    if (Build.VERSION.SDK_INT >= 33 && blurPx >= 0.6f) blurCoverLeft(out, blurPx)
+    fadeCoverLeft(out)
+    return out.asImageBitmap()
+}
+
+private fun blurCoverLeft(bitmap: Bitmap, maxRadiusPx: Float) {
+    val width = bitmap.width
+    val height = bitmap.height
+    if (width <= 1 || height <= 1) return
+    val src = IntArray(width * height)
+    bitmap.getPixels(src, 0, width, 0, 0, width, height)
+    val dst = src.copyOf()
+    val fadePx = (width * CoverBlurEnd).coerceAtLeast(1f)
+    val weights = floatArrayOf(0.10f, 0.22f, 0.36f, 0.22f, 0.10f)
+    val offsets = floatArrayOf(-1f, -0.5f, 0f, 0.5f, 1f)
+    for (y in 0 until height) {
+        val row = y * width
+        for (x in 0 until width) {
+            val radius = maxRadiusPx * (1f - x / fadePx).coerceIn(0f, 1f)
+            if (radius < 0.6f) break
+            var alpha = 0f
+            var red = 0f
+            var green = 0f
+            var blue = 0f
+            for (tap in weights.indices) {
+                val sx = (x + offsets[tap] * radius).toInt().coerceIn(0, width - 1)
+                val color = src[row + sx]
+                val weight = weights[tap]
+                alpha += ((color ushr 24) and 0xFF) * weight
+                red += ((color ushr 16) and 0xFF) * weight
+                green += ((color ushr 8) and 0xFF) * weight
+                blue += (color and 0xFF) * weight
+            }
+            dst[row + x] = (alpha.toInt().coerceIn(0, 255) shl 24) or
+                (red.toInt().coerceIn(0, 255) shl 16) or
+                (green.toInt().coerceIn(0, 255) shl 8) or
+                blue.toInt().coerceIn(0, 255)
+        }
+    }
+    bitmap.setPixels(dst, 0, width, 0, 0, width, height)
+}
+
+private fun fadeCoverLeft(bitmap: Bitmap) {
+    val width = bitmap.width
+    val end = (width * CoverFadeEnd).toInt().coerceIn(1, width)
+    val pixels = IntArray(width)
+    for (y in 0 until bitmap.height) {
+        bitmap.getPixels(pixels, 0, width, 0, y, width, 1)
+        for (x in 0 until end) {
+            val factor = x / end.toFloat()
+            val alpha = ((pixels[x] ushr 24) and 0xFF)
+            val faded = (alpha * factor).toInt().coerceIn(0, 255)
+            pixels[x] = (pixels[x] and 0x00FFFFFF) or (faded shl 24)
+        }
+        bitmap.setPixels(pixels, 0, width, 0, y, width, 1)
     }
 }
 
@@ -680,6 +759,14 @@ private class TelegramCatalogStills(context: android.content.Context) : CatalogS
 
     override fun release(mediaKey: String, onReady: (String) -> Unit) = client.releaseCover(mediaKey, onReady)
 }
+
+/** Where the cover's own alpha reaches opaque. The slot stays 1:1. */
+private const val CoverFadeEnd = 0.24f
+
+/** Blur is strongest at the left and gone by here. API 33+ only. */
+private const val CoverBlurEnd = 0.28f
+
+private val CoverBlurRadius = 10.dp
 
 private fun Modifier.fadedMark(): Modifier = this
     .graphicsLayer {

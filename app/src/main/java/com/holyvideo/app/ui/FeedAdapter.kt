@@ -569,6 +569,15 @@ class FeedAdapter(
             refreshQualityLabel()
         }
 
+        /** Window position of the quality control, so the menu can open beside it. */
+        fun qualityButtonOnScreen(): android.graphics.Rect? {
+            val button = binding.qualityButton
+            if (!button.isShown || button.width <= 0 || button.height <= 0) return null
+            val origin = IntArray(2)
+            button.getLocationOnScreen(origin)
+            return android.graphics.Rect(origin[0], origin[1], origin[0] + button.width, origin[1] + button.height)
+        }
+
         fun applyTier(): Boolean {
             val item = clip ?: return false
             refreshQualityLabel()

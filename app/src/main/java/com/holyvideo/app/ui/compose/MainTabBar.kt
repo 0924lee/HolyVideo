@@ -23,6 +23,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -81,6 +82,7 @@ fun MainTabBar(
     chrome: BarChrome? = null,
     paint: BarPaint? = null,
     observeSample: () -> Int = { 0 },
+    link: CatalogBarLink? = null,
 ) {
     val motion = ShellMotion.animates(animatorScale())
     val tone = paint
@@ -109,6 +111,7 @@ fun MainTabBar(
         onSelect = onSelect,
         onHeight = onHeight,
         modifier = modifier,
+        link = link,
     )
 }
 
@@ -143,19 +146,32 @@ private fun FloatingTabs(
     onSelect: (MainTab) -> Unit,
     onHeight: (Int) -> Unit,
     modifier: Modifier,
+    link: CatalogBarLink?,
 ) {
     val colors = MiuixTheme.colorScheme
-    val target = ShellNavigation.tabs.indexOf(selected).coerceAtLeast(0).toFloat()
-    val clock = rememberIndicatorClock(target)
-    val highlight = driveIndicator(clock, target, motion, kick = 0, paused = false)
     val shape = CircleShape
     val card = GroupedSurface.card(colors)
     val face = barFace(mini)
+    val glassOn = paint?.glass == true || (paint == null && !videoUnderlay && chain == "miuix-glass")
+    val target = ShellNavigation.tabs.indexOf(selected).coerceAtLeast(0).toFloat()
+    val clock = rememberIndicatorClock(target)
+    val plainLink = if (glassOn) null else link
+    val tracked = if (plainLink?.tracking == true) plainLink.index else null
+    SideEffect {
+        if (tracked != null) clock.place(tracked)
+    }
+    LaunchedEffect(plainLink?.handedOff, target) {
+        val current = plainLink
+        if (current != null && current.handedOff) {
+            clock.place(target)
+            current.takeHandoff()
+        }
+    }
+    val highlight = driveIndicator(clock, tracked ?: target, motion, kick = 0, paused = tracked != null)
     val density = LocalDensity.current
     val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val gap = FloatingBarSpec.bottomGapDp(if (nav > 0.dp) 1 else 0).dp
     val bottomPad = if (mini) nav + gap else officialBarBottomInset()
-    val glassOn = paint?.glass == true || (paint == null && !videoUnderlay && chain == "miuix-glass")
     val gutterDp = if (glassOn && backdrop != null && (paint == null || paint.catalog > 0f)) {
         pillDrawGutterDp(face.capsule.value, face.pill.value)
     } else {
@@ -201,6 +217,7 @@ private fun FloatingTabs(
                     paint = paint,
                     observeSample = observeSample,
                     face = face,
+                    link = link,
                 )
             } else {
                 PlainCapsule(

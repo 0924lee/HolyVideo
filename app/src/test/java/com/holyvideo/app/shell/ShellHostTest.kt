@@ -1,5 +1,6 @@
 package com.holyvideo.app.shell
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,7 +25,7 @@ class ShellHostTest {
         val shell = source("AppShell.kt")
         assertTrue(shell.contains("HorizontalPager"))
         assertTrue(shell.contains("pacedCatalogSpring()"))
-        assertTrue(shell.contains("animateScrollToPage"))
+        assertTrue(source("CatalogFollow.kt").contains("animateScrollToPage"))
     }
 
     @Test
@@ -33,8 +34,17 @@ class ShellHostTest {
         listOf("主题设置", "跟随系统", "浅色", "深色", "背景", "默认", "自定义", "Monet 颜色", "模糊", "迷你底栏", "液态玻璃").forEach {
             assertTrue(it, theme.contains(it))
         }
-        assertTrue(theme.contains("资源和设置模糊底栏后面的页面。播放页是深色玻璃外观，透出视频，不折射画面"))
-        assertTrue(theme.contains("资源和设置折射底栏后面的页面。播放页是深色玻璃外观，透出视频，不折射画面"))
+        assertTrue(theme.contains("glassHeader = true"))
+        assertTrue(theme.contains("仅用于目录和设置页"))
+        assertTrue(theme.contains("0 默认渐变，100 铺满照片"))
+        assertTrue(theme.contains("模糊目录和设置，播放页透出视频"))
+        assertTrue(theme.contains("开启为短胶囊，关闭为宽扁底栏"))
+        assertTrue(theme.contains("折射目录和设置，播放页透出视频"))
+        assertTrue(theme.contains("summaryMaxLines = 1"))
+        assertTrue(theme.contains("maxLines = 1"))
+        assertFalse(theme.contains("目录和设置的页底。播放页和关于页不变"))
+        assertFalse(theme.contains("资源和设置模糊底栏后面的页面。播放页是深色玻璃外观，透出视频，不折射画面"))
+        assertFalse(theme.contains("资源和设置折射底栏后面的页面。播放页是深色玻璃外观，透出视频，不折射画面"))
         assertFalse(theme.contains("三页同一套"))
         assertFalse(theme.contains("播放画面用半透明底"))
         assertFalse(theme.contains("播放画面不做折射"))
@@ -121,7 +131,35 @@ class ShellHostTest {
         assertFalse(pageShellSource.contains("OfficialGlassBar("))
         assertFalse(pageShellSource.contains("rememberOfficialPageBackdrop"))
         assertFalse(pageShellSource.contains("GlassNavigationBar"))
-        assertTrue(pageShellSource.contains("CatalogWash(image = catalogBackground)"))
+        assertTrue(pageShellSource.contains("CatalogWash("))
+        assertTrue(pageShellSource.contains("photo = appearance.backgroundOpacity / 100f"))
+        assertTrue(pageShellSource.contains("LocalCatalogBarePage provides appearance.customBackground"))
+        assertTrue(pageShellSource.contains("LocalCatalogWash provides wash"))
+        assertTrue(source("CatalogGlass.kt").contains("CatalogGradient()"))
+        assertTrue(source("CatalogGlass.kt").contains("graphicsLayer { alpha = cover }"))
+        val layout = source("HolyLayout.kt")
+        assertFalse(layout.contains("if (pageGlass && LocalCatalogBarePage.current) return this"))
+        assertFalse(layout.contains("glassHeader && !barePage"))
+        val plateStart = layout.indexOf("private fun PagePlate(")
+        assertTrue(plateStart >= 0)
+        val plateEnd = layout.indexOf("internal fun HolyPage(", plateStart)
+        assertTrue(plateEnd > plateStart)
+        val pageFill = layout.substring(plateStart, plateEnd)
+        val washAt = pageFill.indexOf("CatalogWash(image = paint.image, photo = paint.photo)")
+        val bareReturn = pageFill.indexOf("return", washAt)
+        val pageGlassAt = pageFill.indexOf("catalogPageGlass")
+        assertTrue(washAt >= 0 && bareReturn > washAt && pageGlassAt > bareReturn)
+        assertFalse(pageFill.substring(0, bareReturn).contains("catalogPageGlass"))
+        assertFalse(pageFill.substring(0, bareReturn).contains("GroupedSurface"))
+        assertFalse(pageFill.contains("layerBackdrop"))
+        assertEquals(2, Regex("PagePlate\\(pageGlass, canvas\\)").findAll(layout).count())
+        assertTrue(layout.contains("if (glassHeader && Build.VERSION.SDK_INT >= Appearance.BLUR_SDK)"))
+        assertTrue(layout.contains("backdrop = contentBackdrop"))
+        assertTrue(source("AboutScreen.kt").contains("AboutBackdrop("))
+        assertFalse(source("AboutScreen.kt").contains("CatalogWash"))
+        assertFalse(source("AboutScreen.kt").contains("pageGlass"))
+        assertTrue(source("ThemeScreen.kt").contains("title = \"透明度\""))
+        assertTrue(source("ThemeScreen.kt").contains("SettingSliderRow("))
         assertTrue(pageShellSource.contains("slot.backdrop = layer"))
         assertFalse(pageShellSource.contains("backdrop = slot.backdrop"))
         assertFalse(source("SharedTabBar.kt").contains("officialBarInShell"))

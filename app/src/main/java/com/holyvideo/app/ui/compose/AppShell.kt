@@ -74,6 +74,7 @@ fun AppShell(
     onKeyboard: (Boolean) -> Unit,
     catalogBackground: ImageBitmap? = null,
     onPickBackground: () -> Unit = {},
+    catalogBar: CatalogBarLink = CatalogBarLink(),
 ) {
     HolyTheme(appearance) {
         val density = LocalDensity.current
@@ -96,7 +97,15 @@ fun AppShell(
         }
         val extraBottom = with(density) { extraBottomPx.toDp() }
         val pageBackdrop = rememberCatalogPageBackdrop()
-        CompositionLocalProvider(LocalCatalogPageBackdrop provides pageBackdrop) {
+        val wash = CatalogWashPaint(
+            image = catalogBackground,
+            photo = appearance.backgroundOpacity / 100f,
+        )
+        CompositionLocalProvider(
+            LocalCatalogPageBackdrop provides pageBackdrop,
+            LocalCatalogBarePage provides appearance.customBackground,
+            LocalCatalogWash provides wash,
+        ) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -107,7 +116,10 @@ fun AppShell(
                         .fillMaxSize()
                         .then(if (pageBackdrop != null) Modifier.layerBackdrop(pageBackdrop) else Modifier),
                 ) {
-                    CatalogWash(image = catalogBackground)
+                    CatalogWash(
+                        image = wash.image,
+                        photo = wash.photo,
+                    )
                 }
                 CatalogPager(
                     place = place,
@@ -134,6 +146,7 @@ fun AppShell(
                     onExportGenerated = onExportGenerated,
                     onExportAll = onExportAll,
                     onPickBackground = onPickBackground,
+                    catalogBar = catalogBar,
                 )
             }
         }
@@ -145,6 +158,7 @@ internal fun CatalogTabPager(
     place: ShellPlace,
     onTab: (MainTab) -> Unit,
     modifier: Modifier = Modifier,
+    catalogBar: CatalogBarLink? = null,
     content: @Composable (Int) -> Unit,
 ) {
     val pager = rememberPagerState(
@@ -164,9 +178,17 @@ internal fun CatalogTabPager(
         if (fromCatalog && motion) ScreenLog.action("tab", "spring")
         driveCatalogPager(pager, follow, target, animate = fromCatalog && motion)
     }
-    LaunchedEffect(pager.settledPage) {
+    val pagerPosition = pager.currentPage + pager.currentPageOffsetFraction
+    val pageGesture = follow.ownsGesture() && place.page == ShellPage.Root && place.tab != MainTab.Play
+    SideEffect {
+        if (pageGesture) catalogBar?.track(pagerPosition) else catalogBar?.rest()
+    }
+    LaunchedEffect(pager.settledPage, pager.isScrollInProgress) {
         if (place.tab == MainTab.Play || place.page != ShellPage.Root) return@LaunchedEffect
-        val page = follow.gestureSettled(pager.settledPage) ?: return@LaunchedEffect
+        if (pager.isScrollInProgress || !follow.ownsGesture()) return@LaunchedEffect
+        val page = follow.gestureSettled(pager.settledPage)
+        catalogBar?.rest()
+        if (page == null) return@LaunchedEffect
         val tab = if (page == 0) MainTab.Resources else MainTab.Settings
         if (tab != place.tab) onTab(tab)
     }
@@ -222,8 +244,9 @@ private fun CatalogPager(
     onExportGenerated: (String, String) -> Unit,
     onExportAll: () -> Unit,
     onPickBackground: () -> Unit,
+    catalogBar: CatalogBarLink,
 ) {
-    CatalogTabPager(place = place, onTab = onTab) { page ->
+    CatalogTabPager(place = place, onTab = onTab, catalogBar = catalogBar) { page ->
         if (page == 0) {
             LibraryScreen(
                 model = library,
@@ -253,12 +276,12 @@ private fun CatalogPager(
         visible = themeOpen,
         modifier = Modifier.fillMaxSize(),
         enter = if (motion) {
-            slideInHorizontally(animationSpec = tween(durationMillis = MotionPace.tweenMs(320), easing = ease)) { it }
+            slideInHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(320), easing = ease)) { it }
         } else {
             EnterTransition.None
         },
         exit = if (motion) {
-            slideOutHorizontally(animationSpec = tween(durationMillis = MotionPace.tweenMs(260), easing = ease)) { it }
+            slideOutHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(260), easing = ease)) { it }
         } else {
             ExitTransition.None
         },
@@ -276,12 +299,12 @@ private fun CatalogPager(
         visible = importOpen,
         modifier = Modifier.fillMaxSize(),
         enter = if (motion) {
-            slideInHorizontally(animationSpec = tween(durationMillis = MotionPace.tweenMs(320), easing = ease)) { it }
+            slideInHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(320), easing = ease)) { it }
         } else {
             EnterTransition.None
         },
         exit = if (motion) {
-            slideOutHorizontally(animationSpec = tween(durationMillis = MotionPace.tweenMs(260), easing = ease)) { it }
+            slideOutHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(260), easing = ease)) { it }
         } else {
             ExitTransition.None
         },
@@ -301,12 +324,12 @@ private fun CatalogPager(
         visible = aboutOpen,
         modifier = Modifier.fillMaxSize(),
         enter = if (motion) {
-            slideInHorizontally(animationSpec = tween(durationMillis = MotionPace.tweenMs(320), easing = ease)) { it }
+            slideInHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(320), easing = ease)) { it }
         } else {
             EnterTransition.None
         },
         exit = if (motion) {
-            slideOutHorizontally(animationSpec = tween(durationMillis = MotionPace.tweenMs(260), easing = ease)) { it }
+            slideOutHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(260), easing = ease)) { it }
         } else {
             ExitTransition.None
         },

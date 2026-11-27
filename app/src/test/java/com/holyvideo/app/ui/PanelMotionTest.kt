@@ -105,22 +105,16 @@ class PanelMotionTest {
             endInsetPx = 0,
             onPick = {},
             onDismiss = { qualityEnds += 1 },
-        ) as MotionDialog
-        val panel = quality.window?.findViewById<android.view.ViewGroup>(android.R.id.content)?.getChildAt(0)
-            ?: error("quality panel")
-        assertTrue("portrait start ${panel.translationY}", panel.translationY > 100f)
-        quality.motion?.open()
-        step(quality.motion!!, 64)
-        assertTrue("portrait mid ${panel.translationY}", panel.translationY > 8f)
-        assertTrue(panel.translationY < panel.height + activity.resources.displayMetrics.heightPixels.toFloat())
-        quality.dismiss()
+            anchorOnScreen = android.graphics.Rect(600, 1400, 900, 1500),
+        )
+        shadowOf(Looper.getMainLooper()).idle()
         assertTrue(quality.isShowing)
-        step(quality.motion!!, 64)
-        assertTrue("portrait exit ${panel.translationY}", panel.translationY > 8f)
         quality.dismiss()
-        quality.motion?.animator?.end()
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(!quality.isShowing)
+        assertEquals(1, qualityEnds)
+        quality.dismiss()
+        shadowOf(Looper.getMainLooper()).idle()
         assertEquals(1, qualityEnds)
 
         var playlistEnds = 0
@@ -159,14 +153,12 @@ class PanelMotionTest {
             startInsetPx = 0,
             endInsetPx = 40,
             onPick = {},
-        ) as MotionDialog
-        val sidePanel = side.window?.findViewById<android.view.ViewGroup>(android.R.id.content)?.getChildAt(0)
-            ?: error("landscape panel")
-        assertTrue("landscape start ${sidePanel.translationX}", sidePanel.translationX > 100f)
-        assertEquals(0f, sidePanel.translationY, 0.5f)
-        side.dismiss()
-        side.motion?.animator?.end()
+        )
         shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(side.isShowing)
+        side.dismiss()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(!side.isShowing)
     }
 
     private fun step(motion: PanelMotion, ms: Long) {
