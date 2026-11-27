@@ -198,7 +198,7 @@ object ShellMotion {
      * instead of popping on. [visible] is the shell's current drawn state.
      *
      * [ShellSlidePlan.durationMs] is the old tween budget. [ShellSlideDriver]
-     * does not read it. The motion is [MotionPace]'s catalog spring.
+     * does not read it. The motion is [MotionPace]'s page spring.
      */
     fun slide(
         onCatalog: Boolean,

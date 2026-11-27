@@ -276,12 +276,12 @@ private fun CatalogPager(
         visible = themeOpen,
         modifier = Modifier.fillMaxSize(),
         enter = if (motion) {
-            slideInHorizontally(animationSpec = tween(durationMillis = MotionPace.tweenMs(320), easing = ease)) { it }
+            slideInHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(320), easing = ease)) { it }
         } else {
             EnterTransition.None
         },
         exit = if (motion) {
-            slideOutHorizontally(animationSpec = tween(durationMillis = MotionPace.tweenMs(260), easing = ease)) { it }
+            slideOutHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(260), easing = ease)) { it }
         } else {
             ExitTransition.None
         },
@@ -299,12 +299,12 @@ private fun CatalogPager(
         visible = importOpen,
         modifier = Modifier.fillMaxSize(),
         enter = if (motion) {
-            slideInHorizontally(animationSpec = tween(durationMillis = MotionPace.tweenMs(320), easing = ease)) { it }
+            slideInHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(320), easing = ease)) { it }
         } else {
             EnterTransition.None
         },
         exit = if (motion) {
-            slideOutHorizontally(animationSpec = tween(durationMillis = MotionPace.tweenMs(260), easing = ease)) { it }
+            slideOutHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(260), easing = ease)) { it }
         } else {
             ExitTransition.None
         },
@@ -324,12 +324,12 @@ private fun CatalogPager(
         visible = aboutOpen,
         modifier = Modifier.fillMaxSize(),
         enter = if (motion) {
-            slideInHorizontally(animationSpec = tween(durationMillis = MotionPace.tweenMs(320), easing = ease)) { it }
+            slideInHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(320), easing = ease)) { it }
         } else {
             EnterTransition.None
         },
         exit = if (motion) {
-            slideOutHorizontally(animationSpec = tween(durationMillis = MotionPace.tweenMs(260), easing = ease)) { it }
+            slideOutHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(260), easing = ease)) { it }
         } else {
             ExitTransition.None
         },
