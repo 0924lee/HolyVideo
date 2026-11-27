@@ -39,6 +39,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
+import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.glass.GlassPopupSizing
@@ -58,11 +59,17 @@ fun ThemeScreen(
     var menu by remember { mutableStateOf(false) }
     var anchorBounds by remember { mutableStateOf(Rect.Zero) }
     val anchor = rememberGlassPopupAnchor()
+    val colors = MiuixTheme.colorScheme
     HolyPage(
         title = "主题设置",
-        onBack = onBack,
         extraBottom = extraBottom,
         pageGlass = true,
+        glassHeader = true,
+        navigationIcon = {
+            GlassIconButton(onClick = onBack) {
+                Icon(HolyIcons.Back, contentDescription = "返回", tint = colors.onSurface)
+            }
+        },
         pageOverlay = {
             GlassDropdownPopup(
                 show = menu,
@@ -163,9 +170,12 @@ internal fun ThemeSettingsBody(
                             style = MiuixTheme.textStyles.body1,
                         )
                         Text(
-                            "目录和设置的页底。播放页和关于页不变",
+                            "仅用于目录和设置页",
                             color = colors.onSurfaceVariantSummary,
                             style = MiuixTheme.textStyles.body2,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     Text(
@@ -178,7 +188,8 @@ internal fun ThemeSettingsBody(
                 if (appearance.customBackground) {
                     SettingSliderRow(
                         title = "透明度",
-                        summary = "0 只显示默认渐变，100 铺满这张图",
+                        summary = "0 默认渐变，100 铺满照片",
+                        summaryMaxLines = 1,
                         value = appearance.backgroundOpacity.coerceIn(0, 100).toString(),
                         icon = HolyIcons.Frame,
                         index = appearance.backgroundOpacity.coerceIn(0, 100),
@@ -199,32 +210,36 @@ internal fun ThemeSettingsBody(
                     checked = appearance.monet,
                     enabled = effect.monetNote == null,
                     icon = HolyIcons.Palette,
+                    summaryMaxLines = 1,
                 ) { onAppearance(appearance.copy(monet = it)) }
             }
             CatalogGlassCard {
                 ToggleRow(
                     title = "模糊",
-                    summary = effect.blurNote ?: "资源和设置模糊底栏后面的页面。播放页是深色玻璃外观，透出视频，不折射画面",
+                    summary = effect.blurNote ?: "模糊目录和设置，播放页透出视频",
                     checked = appearance.blur,
                     enabled = effect.blurNote == null,
                     icon = HolyIcons.Blur,
+                    summaryMaxLines = 1,
                 ) { onAppearance(appearance.copy(blur = it)) }
             }
             CatalogGlassCard {
                 ToggleRow(
                     title = "迷你底栏",
-                    summary = "收成短胶囊。关闭后仍是同一条底栏，改成宽扁尺寸",
+                    summary = "开启为短胶囊，关闭为宽扁底栏",
                     checked = appearance.floatingBar,
                     icon = HolyIcons.Capsule,
+                    summaryMaxLines = 1,
                 ) { onAppearance(appearance.copy(floatingBar = it)) }
             }
             CatalogGlassCard {
                 ToggleRow(
                     title = "液态玻璃",
-                    summary = effect.glassNote ?: "资源和设置折射底栏后面的页面。播放页是深色玻璃外观，透出视频，不折射画面",
+                    summary = effect.glassNote ?: "折射目录和设置，播放页透出视频",
                     checked = appearance.liquidGlass,
                     enabled = effect.glassNote == null,
                     icon = HolyIcons.Droplet,
+                    summaryMaxLines = 1,
                 ) { onAppearance(appearance.copy(liquidGlass = it)) }
             }
         }

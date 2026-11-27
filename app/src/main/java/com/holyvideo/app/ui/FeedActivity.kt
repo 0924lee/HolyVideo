@@ -1261,6 +1261,7 @@ class FeedActivity : AppCompatActivity() {
                     onPick = { model.setQualityTier(it) },
                     onDismiss = ::endMenu,
                     pikpak = true,
+                    anchorOnScreen = qualityAnchor(),
                 )
             }
             return
@@ -1292,6 +1293,7 @@ class FeedActivity : AppCompatActivity() {
                     onPick = { model.setQualityTier(it) },
                     onDismiss = ::endMenu,
                     telegram = true,
+                    anchorOnScreen = qualityAnchor(),
                 )
             }
             return
@@ -1308,7 +1310,15 @@ class FeedActivity : AppCompatActivity() {
             endInsetPx = adapter.endInset,
             onPick = { model.setQualityTier(it) },
             onDismiss = ::endMenu,
+            anchorOnScreen = qualityAnchor(),
         )
+    }
+
+    private fun qualityAnchor(): android.graphics.Rect? {
+        val index = binding.pager.currentItem
+        val holder = visibleHolders().firstOrNull { it.bindingAdapterPosition == index }
+            ?: visibleHolders().firstOrNull()
+        return holder?.qualityButtonOnScreen()
     }
 
     private fun beginMenu() {

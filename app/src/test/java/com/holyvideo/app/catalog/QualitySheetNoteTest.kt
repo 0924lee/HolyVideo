@@ -1,5 +1,6 @@
 package com.holyvideo.app.catalog
 
+import com.holyvideo.app.ui.compose.qualityTierForRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -53,6 +54,14 @@ class QualitySheetNoteTest {
         val many = SourceVariants.sheetNote(listOf(only, second), QualityTier.HIGHEST, telegram = true)
         assertTrue(many.contains("这条消息里的文件"))
         assertFalse(many.contains("凭据"))
+    }
+
+    @Test
+    fun oneFileStaysOnTheHighestTierAndAListedFileKeepsItsRow() {
+        val only = http(1280, 720, 2_200_000, "720")
+        assertEquals(QualityTier.HIGHEST, qualityTierForRow(listOf(only), only))
+        val low = http(640, 360, 832_000, "360")
+        assertEquals(QualityTier.forVariant(low), qualityTierForRow(listOf(only, low), low))
     }
 
     @Test

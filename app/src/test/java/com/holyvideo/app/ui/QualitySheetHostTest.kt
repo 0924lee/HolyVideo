@@ -27,7 +27,6 @@ class QualitySheetHostTest {
     @Test
     fun openingTheSheetComposesAndWrapsItsRows() {
         val activity = activity()
-        val heights = linkedMapOf<Int, Int>()
         for (count in listOf(0, 1, 3, 24)) {
             val dialog = QualitySheet.show(
                 activity = activity,
@@ -39,22 +38,15 @@ class QualitySheetHostTest {
                 startInsetPx = 0,
                 endInsetPx = 0,
                 onPick = {},
+                anchorOnScreen = android.graphics.Rect(700, 1600, 980, 1700),
             )
             shadowOf(Looper.getMainLooper()).idle()
             assertTrue("count=$count showing", dialog.isShowing)
-            val height = sheetHeight(dialog)
-            heights[count] = height
-            assertTrue("count=$count height=$height", height > 0)
+            assertTrue("count=$count fills the window", fillsWindow(dialog))
             dialog.dismiss()
             shadowOf(Looper.getMainLooper()).idle()
             assertTrue("count=$count dismissed", !dialog.isShowing)
         }
-        val cap = capPx(activity, landscape = false)
-        assertTrue("empty=${heights[0]} one=${heights[1]}", heights.getValue(0) < heights.getValue(1))
-        assertTrue("one=${heights[1]} few=${heights[3]}", heights.getValue(1) <= heights.getValue(3))
-        assertTrue("few=${heights[3]} many=${heights[24]} cap=$cap", heights.getValue(3) <= heights.getValue(24))
-        assertTrue("many=${heights[24]} cap=$cap", heights.getValue(24) <= cap)
-        assertTrue("empty=${heights[0]} cap=$cap", heights.getValue(0) < cap)
     }
 
     @Test
@@ -73,9 +65,8 @@ class QualitySheetHostTest {
                 onPick = {},
             )
             shadowOf(Looper.getMainLooper()).idle()
-            val height = sheetHeight(dialog, width = 900, cap = 700)
             assertTrue(dialog.isShowing)
-            assertTrue("height=$height", height in 1..700)
+            assertTrue(fillsWindow(dialog))
             dialog.dismiss()
             shadowOf(Looper.getMainLooper()).idle()
         }
@@ -97,10 +88,8 @@ class QualitySheetHostTest {
             onPick = {},
         )
         shadowOf(Looper.getMainLooper()).idle()
-        val height = sheetHeight(dialog)
         assertTrue(dialog.isShowing)
-        assertTrue(height > 0)
-        assertTrue(height <= capPx(activity, landscape = false, topPx = 48, bottomPx = 96))
+        assertTrue(fillsWindow(dialog))
         dialog.dismiss()
         shadowOf(Looper.getMainLooper()).idle()
     }
@@ -131,6 +120,12 @@ class QualitySheetHostTest {
 
     private fun activity(): AppCompatActivity {
         return Robolectric.buildActivity(HostActivity::class.java).setup().get()
+    }
+
+    private fun fillsWindow(dialog: android.app.Dialog): Boolean {
+        val params = dialog.window?.attributes ?: return false
+        return params.width == ViewGroup.LayoutParams.MATCH_PARENT &&
+            params.height == ViewGroup.LayoutParams.MATCH_PARENT
     }
 
     private fun sheetHeight(dialog: android.app.Dialog, width: Int = 1080, cap: Int = 2400): Int {

@@ -1150,6 +1150,7 @@ internal fun ToggleRow(
     checked: Boolean,
     enabled: Boolean = true,
     icon: ImageVector? = null,
+    summaryMaxLines: Int = 2,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -1180,7 +1181,8 @@ internal fun ToggleRow(
                     modifier = Modifier.padding(top = 2.dp),
                     color = colors.onSurfaceVariantSummary,
                     style = styles.footnote1,
-                    maxLines = 2,
+                    maxLines = summaryMaxLines,
+                    softWrap = summaryMaxLines > 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

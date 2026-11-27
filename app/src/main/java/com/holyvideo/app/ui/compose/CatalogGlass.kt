@@ -187,7 +187,7 @@ internal fun CatalogGlassPanel(
 }
 
 /**
- * Official glass header for the resource, settings, and import pages.
+ * Official glass header for the resource, settings, theme, and import pages.
  * Compact title. Horizontal cutout and navigation insets stay off: ColorOS
  * reports a right inset that left a full-height wash strip. The top system
  * inset is still applied by the bar. [backdrop] is the scrolling page, so
