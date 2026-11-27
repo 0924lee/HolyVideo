@@ -68,7 +68,7 @@ class SettingsSyncHostTest {
         assertNotNull(after.findText("1.5×"))
         assertEquals(ToggleableState.Off, after.toggleNear("循环当前"))
         assertEquals(ToggleableState.On, after.toggleNear("液态玻璃"))
-        assertEquals(ToggleableState.On, after.toggleNear("悬浮底栏"))
+        assertEquals(ToggleableState.On, after.toggleNear("迷你底栏"))
     }
 
     private fun View.semantics(): SemanticsNode {

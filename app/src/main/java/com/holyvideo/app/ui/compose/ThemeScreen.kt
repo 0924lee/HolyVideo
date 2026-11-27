@@ -3,6 +3,7 @@ package com.holyvideo.app.ui.compose
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,14 +14,20 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -28,8 +35,16 @@ import androidx.compose.ui.unit.dp
 import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.shell.AppearancePolicy
 import com.holyvideo.app.shell.ThemeChoice
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
+import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.GlassPopupSizing
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorRow
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorValue
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -38,9 +53,51 @@ fun ThemeScreen(
     onAppearance: (Appearance) -> Unit,
     onBack: () -> Unit,
     extraBottom: Dp = 0.dp,
+    onPickBackground: () -> Unit = {},
 ) {
-    HolyPage(title = "主题设置", onBack = onBack, extraBottom = extraBottom, pageGlass = true) {
-        ThemeSettingsBody(appearance, onAppearance)
+    var menu by remember { mutableStateOf(false) }
+    var anchorBounds by remember { mutableStateOf(Rect.Zero) }
+    val anchor = rememberGlassPopupAnchor()
+    HolyPage(
+        title = "主题设置",
+        onBack = onBack,
+        extraBottom = extraBottom,
+        pageGlass = true,
+        pageOverlay = {
+            GlassDropdownPopup(
+                show = menu,
+                onDismissRequest = { menu = false },
+                anchorBounds = anchorBounds,
+                anchor = anchor,
+                backdrop = LocalCatalogPageBackdrop.current,
+                sizing = GlassPopupSizing(minWidth = 112.dp),
+            ) {
+                GlassPopupItem(
+                    text = "默认",
+                    selected = !appearance.customBackground,
+                    onClick = {
+                        menu = false
+                        onAppearance(appearance.copy(customBackground = false))
+                    },
+                )
+                GlassPopupItem(
+                    text = "自定义",
+                    selected = appearance.customBackground,
+                    onClick = {
+                        menu = false
+                        onPickBackground()
+                    },
+                )
+            }
+        },
+    ) {
+        ThemeSettingsBody(
+            appearance = appearance,
+            onAppearance = onAppearance,
+            backgroundAnchor = anchor,
+            onBackgroundBounds = { anchorBounds = it },
+            onOpenBackground = { menu = true },
+        )
     }
 }
 
@@ -48,6 +105,9 @@ fun ThemeScreen(
 internal fun ThemeSettingsBody(
     appearance: Appearance,
     onAppearance: (Appearance) -> Unit,
+    backgroundAnchor: GlassPopupAnchor = rememberGlassPopupAnchor(),
+    onBackgroundBounds: (Rect) -> Unit = {},
+    onOpenBackground: () -> Unit = {},
 ) {
     val effect = AppearancePolicy.effective(appearance, Build.VERSION.SDK_INT)
     val colors = MiuixTheme.colorScheme
@@ -86,6 +146,37 @@ internal fun ThemeSettingsBody(
         }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             CatalogGlassCard {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .glassPopupAnchorRow(backgroundAnchor)
+                        .onGloballyPositioned { onBackgroundBounds(it.boundsInWindow()) }
+                        .clickable(onClick = onOpenBackground)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(HolyIcons.Frame, contentDescription = null, modifier = Modifier.size(24.dp), tint = colors.onSurface)
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(
+                            "背景",
+                            color = colors.onSurface,
+                            style = MiuixTheme.textStyles.body1,
+                        )
+                        Text(
+                            "目录和设置的页底。播放页和关于页不变",
+                            color = colors.onSurfaceVariantSummary,
+                            style = MiuixTheme.textStyles.body2,
+                        )
+                    }
+                    Text(
+                        if (appearance.customBackground) "自定义" else "默认",
+                        modifier = Modifier.glassPopupAnchorValue(backgroundAnchor),
+                        color = colors.onSurfaceVariantSummary,
+                        style = MiuixTheme.textStyles.body2,
+                    )
+                }
+            }
+            CatalogGlassCard {
                 ToggleRow(
                     title = "Monet 颜色",
                     summary = effect.monetNote ?: "用系统强调色",
@@ -105,8 +196,8 @@ internal fun ThemeSettingsBody(
             }
             CatalogGlassCard {
                 ToggleRow(
-                    title = "悬浮底栏",
-                    summary = "底栏收成圆角胶囊",
+                    title = "迷你底栏",
+                    summary = "收成短胶囊。关闭后仍是同一条底栏，改成宽扁尺寸",
                     checked = appearance.floatingBar,
                     icon = HolyIcons.Capsule,
                 ) { onAppearance(appearance.copy(floatingBar = it)) }
@@ -161,13 +252,13 @@ internal fun ThemePreview(floating: Boolean, frosted: Boolean) {
         )
         val bar = GroupedSurface.card(colors)
         val barColor = if (frosted) bar.copy(alpha = 0.72f) else bar
-        val shape = if (floating) RoundedCornerShape(20.dp) else RoundedCornerShape(8.dp)
+        val shape = CircleShape
         Row(
             Modifier
                 .padding(top = 10.dp)
-                .padding(horizontal = if (floating) 18.dp else 0.dp)
+                .padding(horizontal = if (floating) 18.dp else 6.dp)
                 .fillMaxWidth()
-                .height(28.dp)
+                .height(if (floating) 28.dp else 22.dp)
                 .clip(shape)
                 .background(barColor)
                 .then(if (frosted) Modifier.border(1.dp, colors.onSurface.copy(alpha = 0.16f), shape) else Modifier),

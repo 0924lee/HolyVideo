@@ -86,7 +86,8 @@ class ComposeHostTest {
         listOf(
             "title = \"Monet 颜色\"",
             "title = \"模糊\"",
-            "title = \"悬浮底栏\"",
+            "title = \"迷你底栏\"",
+            "\"背景\"",
             "title = \"液态玻璃\"",
         ).forEach { marker -> assertIconNear(theme, marker) }
         assertTrue(theme.contains("播放页是深色玻璃外观，透出视频，不折射画面"))
@@ -141,7 +142,8 @@ class ComposeHostTest {
         assertTrue(menu.contains("onUpdateAll"))
         assertFalse(menu.contains("refreshOne"))
         assertTrue(library.contains("GlassTopAppBar") || source("CatalogGlass.kt").contains("GlassTopAppBar"))
-        assertTrue(source("MainTabBar.kt").contains("GlassNavigationBar"))
+        assertFalse(source("MainTabBar.kt").contains("GlassNavigationBar"))
+        assertTrue(source("ThemeScreen.kt").contains("GlassDropdownPopup"))
         assertTrue(source("MainTabBar.kt").contains("HolyLiquidCapsule") || source("MainTabBar.kt").contains("FloatingTabs"))
         assertTrue(library.contains("model.refreshAll()"))
         assertTrue(library.contains("model.refreshOne(item.id)"))
@@ -178,8 +180,8 @@ class ComposeHostTest {
         val catalog = repoFile("gradle/libs.versions.toml")
         assertTrue(gradle.contains("minSdk = 26"))
         assertTrue(gradle.contains("applicationId = \"com.holyvideo.app\""))
-        assertTrue(gradle.contains("versionName = \"1.7.86\""))
-        assertTrue(gradle.contains("versionCode = 110"))
+        assertTrue(gradle.contains("versionName = \"1.7.87\""))
+        assertTrue(gradle.contains("versionCode = 111"))
         assertTrue(gradle.contains("libs.miuix.preference"))
         assertTrue(catalog.contains("miuix-preference-android"))
         val quality = source("QualitySheet.kt")
@@ -238,7 +240,7 @@ class ComposeHostTest {
         assertTrue(sawBlurImport)
         assertTrue(source("AppShell.kt").contains("rememberCatalogBackdrop"))
         assertTrue(source("AppShell.kt").contains("rememberCatalogPageBackdrop"))
-        assertTrue(source("AppShell.kt").contains("CatalogWash()"))
+        assertTrue(source("AppShell.kt").contains("CatalogWash("))
         assertTrue(source("AppShell.kt").contains("layerBackdrop"))
         assertFalse(source("AppShell.kt").contains("slot.backdrop = pageBackdrop"))
         assertFalse(source("CatalogBackdrop.kt").contains("drawRect"))

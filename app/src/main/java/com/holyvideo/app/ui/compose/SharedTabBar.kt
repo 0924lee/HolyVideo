@@ -20,15 +20,12 @@ import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.ThemeController
 
 /**
- * Floating bar, and the official play bar. Both stay in their own ComposeView,
- * above the player. [catalogMix] is how far the shell covers that view.
+ * One self-built bar, in its own ComposeView, above the player and the page shell.
+ * [catalogMix] is how far the shell covers that view. Switching tabs only changes
+ * the selected item and the tone. The mini switch changes the capsule geometry.
  *
- * With floating off, catalog and settings draw [OfficialGlassBar] inside the
- * page shell. This view then stays empty, so a video frame cannot remain.
- * The play page still copies the TextureView into this view's own layer.
- *
- * The floating bar reads [CatalogBackdropSlot] once the shell covers it.
- * Official glass never receives that slot.
+ * The bar reads [CatalogBackdropSlot] once the shell covers it. The play page
+ * uses a dark veil and does not sample the TextureView.
  */
 @Composable
 fun SharedTabBar(
@@ -65,9 +62,6 @@ fun SharedTabBar(
             LaunchedEffect(showBar) { onBarHeight(0) }
             return@HolyTheme
         }
-        if (ShellNavigation.officialBarInShell(appearance.floatingBar, showBar) && place.tab != MainTab.Play) {
-            return@HolyTheme
-        }
         val surface = AppearancePolicy.barSurface(place, appearance, sdk)
         val catalog = slot.backdrop
         val sample = mix > 0f && catalog != null && AppearancePolicy.recordsBackdrop(surface)
@@ -83,8 +77,8 @@ fun SharedTabBar(
             selected = place.tab,
             floating = appearance.floatingBar,
             surface = surface,
-            backdrop = if (appearance.floatingBar && sample) catalog else null,
-            videoUnderlay = !appearance.floatingBar,
+            backdrop = if (sample) catalog else null,
+            videoUnderlay = false,
             onSelect = onTab,
             onHeight = onBarHeight,
             chrome = chrome,

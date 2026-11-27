@@ -1,5 +1,6 @@
 package com.holyvideo.app.ui.compose
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.layout.Box
@@ -13,7 +14,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -46,13 +49,30 @@ internal fun catalogPageSamplesGlass(): Boolean {
 
 /**
  * Built-in light and dark wash. It is not a wallpaper, and it is not tied to
- * the bar's Monet, blur, floating, or liquid-glass switches.
+ * the bar's Monet, blur, mini, or liquid-glass switches.
  * Top and bottom match, so a missed edge is not a different colour from the
  * other side. The middle stop is what the glass refracts.
+ *
+ * A custom picture replaces the gradient. An opaque plate is drawn first so
+ * the top bar and cards still sample a filled layer. The picture is center-cropped
+ * to the page. The play page and the about page do not use this wash.
  */
 @Composable
-internal fun CatalogWash() {
+internal fun CatalogWash(image: ImageBitmap? = null) {
     val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
+    if (image != null) {
+        val plate = if (dark) Color(0xFF152033) else Color(0xFFF7F4EE)
+        Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().background(plate))
+            Image(
+                bitmap = image,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        }
+        return
+    }
     val colors = if (dark) {
         listOf(Color(0xFF152033), Color(0xFF2A2438), Color(0xFF152033))
     } else {

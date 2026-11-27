@@ -23,8 +23,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -72,7 +72,8 @@ fun AppShell(
     onExportAll: () -> Unit,
     slot: CatalogBackdropSlot,
     onKeyboard: (Boolean) -> Unit,
-    onBarHeight: (Int) -> Unit = {},
+    catalogBackground: ImageBitmap? = null,
+    onPickBackground: () -> Unit = {},
 ) {
     HolyTheme(appearance) {
         val density = LocalDensity.current
@@ -82,12 +83,11 @@ fun AppShell(
         val sdk = android.os.Build.VERSION.SDK_INT
         val surface = AppearancePolicy.barSurface(place, appearance, sdk)
         val catalogBackdrop = rememberCatalogBackdrop()
-        // The floating bar samples this layer. Official glass does not: that layer
-        // moves with the shell view, and a bar outside the shell then reads
-        // different pixels on each side.
-        val layer = catalogBackdrop?.takeIf {
-            !appearance.floatingBar || AppearancePolicy.recordsBackdrop(surface)
-        }
+        // The resident bar samples this layer through CatalogBackdropSlot.
+        // It is recorded only when blur or liquid glass is on. The picture, when
+        // there is one, is already inside the wash, so this is not a second reader
+        // of the shell's window position.
+        val layer = catalogBackdrop?.takeIf { AppearancePolicy.recordsBackdrop(surface) }
         SideEffect { slot.backdrop = layer }
         DisposableEffect(catalogBackdrop) {
             onDispose {
@@ -96,10 +96,7 @@ fun AppShell(
         }
         val extraBottom = with(density) { extraBottomPx.toDp() }
         val pageBackdrop = rememberCatalogPageBackdrop()
-        val officialBackdrop = rememberOfficialPageBackdrop()
-        val officialInShell = ShellNavigation.officialBarInShell(appearance.floatingBar, showBar)
         CompositionLocalProvider(LocalCatalogPageBackdrop provides pageBackdrop) {
-            Box(Modifier.fillMaxSize()) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -108,20 +105,9 @@ fun AppShell(
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .then(
-                            if (officialInShell && officialBackdrop != null) {
-                                Modifier.layerBackdrop(officialBackdrop)
-                            } else {
-                                Modifier
-                            },
-                        ),
-                ) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
                         .then(if (pageBackdrop != null) Modifier.layerBackdrop(pageBackdrop) else Modifier),
                 ) {
-                    CatalogWash()
+                    CatalogWash(image = catalogBackground)
                 }
                 CatalogPager(
                     place = place,
@@ -147,20 +133,8 @@ fun AppShell(
                     onPickFile = onPickFile,
                     onExportGenerated = onExportGenerated,
                     onExportAll = onExportAll,
+                    onPickBackground = onPickBackground,
                 )
-                }
-            }
-            if (officialInShell) {
-                OfficialGlassBar(
-                    selected = place.tab,
-                    onSelect = onTab,
-                    onHeight = { height ->
-                        if (place.tab != MainTab.Play) onBarHeight(height)
-                    },
-                    backdrop = officialBackdrop,
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                )
-            }
             }
         }
     }
@@ -247,6 +221,7 @@ private fun CatalogPager(
     onPickFile: () -> Unit,
     onExportGenerated: (String, String) -> Unit,
     onExportAll: () -> Unit,
+    onPickBackground: () -> Unit,
 ) {
     CatalogTabPager(place = place, onTab = onTab) { page ->
         if (page == 0) {
@@ -293,6 +268,7 @@ private fun CatalogPager(
             onAppearance = onAppearance,
             onBack = onBackTheme,
             extraBottom = extraBottom,
+            onPickBackground = onPickBackground,
         )
     }
     val importOpen = place.tab == MainTab.Resources && place.page == ShellPage.Import

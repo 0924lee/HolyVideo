@@ -148,6 +148,7 @@ class SettingsStore internal constructor(
             blur = prefs[KEY_THEME_BLUR],
             floating = prefs[KEY_THEME_FLOATING],
             glass = prefs[KEY_THEME_GLASS],
+            background = prefs[KEY_THEME_BACKGROUND],
         )
     }
 
@@ -161,6 +162,7 @@ class SettingsStore internal constructor(
             prefs[KEY_THEME_BLUR] = stored.blur
             prefs[KEY_THEME_FLOATING] = stored.floatingBar
             prefs[KEY_THEME_GLASS] = stored.liquidGlass
+            prefs[KEY_THEME_BACKGROUND] = stored.customBackground
         }
     }
 
@@ -203,5 +205,6 @@ class SettingsStore internal constructor(
         private val KEY_THEME_BLUR = booleanPreferencesKey("theme_blur")
         private val KEY_THEME_FLOATING = booleanPreferencesKey("theme_floating")
         private val KEY_THEME_GLASS = booleanPreferencesKey("theme_glass")
+        private val KEY_THEME_BACKGROUND = booleanPreferencesKey("theme_background")
     }
 }

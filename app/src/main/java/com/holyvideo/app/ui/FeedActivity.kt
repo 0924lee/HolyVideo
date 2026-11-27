@@ -20,6 +20,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.collectAsState
@@ -44,6 +45,7 @@ import com.holyvideo.app.R
 import com.holyvideo.app.catalog.DocumentSave
 import com.holyvideo.app.catalog.PlayerChrome
 import com.holyvideo.app.catalog.PlayerSettings
+import com.holyvideo.app.data.CatalogBackgroundStore
 import com.holyvideo.app.data.LatestWrite
 import com.holyvideo.app.data.SettingLatch
 import com.holyvideo.app.shell.Appearance
@@ -99,6 +101,8 @@ class FeedActivity : AppCompatActivity() {
             shellPlace.value = value
         }
     private val appearanceState = mutableStateOf(Appearance())
+    private var catalogBackground by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+    private var backgroundPainted = false
     private var catalogMix by mutableFloatStateOf(0f)
     private var mixReady = false
     private val appearanceLatch = SettingLatch(Appearance::mergeEdit)
@@ -207,6 +211,19 @@ class FeedActivity : AppCompatActivity() {
         }
     }
 
+    private val backgroundPicker = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        if (!CatalogBackgroundStore.save(this, uri)) {
+            Toast.makeText(this, "没能保存这张图片", Toast.LENGTH_SHORT).show()
+            return@registerForActivityResult
+        }
+        val shown = appearanceState.value
+        val next = appearanceLatch.edit(shown, shown.copy(customBackground = true).normalized())
+        appearanceState.value = next
+        syncCatalogBackground(next.customBackground, force = true)
+        warmCatalogShell()
+        lifecycleScope.launch { appearanceSink.submit(next) }
+    }
     private val importPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (!uris.isNullOrEmpty()) model.import(uris)
     }
@@ -414,6 +431,7 @@ class FeedActivity : AppCompatActivity() {
                     (application as HolyVideoApp).settings.appearance.collect { incoming ->
                         val (shown, persist) = appearanceLatch.offer(incoming)
                         appearanceState.value = shown
+                        syncCatalogBackground(shown.customBackground)
                         if (persist) {
                             PlaybackDebug.note("settings-load", "kind" to "theme", "result" to "merge")
                             appearanceSink.submit(shown)
@@ -997,12 +1015,6 @@ class FeedActivity : AppCompatActivity() {
             chromeVisible = chromeVisible,
             extraBottomPx = shellExtraBottom.intValue,
             onTab = ::selectTab,
-            onBarHeight = { height ->
-                if (height != barHeightPx && shellPlace.value.tab != MainTab.Play) {
-                    barHeightPx = height
-                    applyPlaybackInset()
-                }
-            },
             onOpenTheme = { showPlace(ShellNavigation.openTheme(), resumePlayback = false) },
             onBackTheme = { showPlace(ShellPlace(MainTab.Settings), resumePlayback = false) },
             onOpenAbout = { showPlace(ShellNavigation.openAbout(), resumePlayback = false) },
@@ -1011,6 +1023,7 @@ class FeedActivity : AppCompatActivity() {
                 val shown = appearanceState.value
                 val next = appearanceLatch.edit(shown, value.normalized())
                 appearanceState.value = next
+                syncCatalogBackground(next.customBackground)
                 warmCatalogShell()
                 lifecycleScope.launch { appearanceSink.submit(next) }
             },
@@ -1034,7 +1047,19 @@ class FeedActivity : AppCompatActivity() {
             onExportAll = { exportAll.launch(DocumentSave.PLAYLIST_NAME) },
             slot = catalogBackdrop,
             onKeyboard = ::onKeyboard,
+            catalogBackground = catalogBackground,
+            onPickBackground = {
+                backgroundPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+            },
         )
+    }
+
+    private fun syncCatalogBackground(custom: Boolean, force: Boolean = false) {
+        if (!force && custom == backgroundPainted && (!custom || catalogBackground != null)) return
+        backgroundPainted = custom
+        catalogBackground = if (custom) CatalogBackgroundStore.load(this) else null
     }
 
     @androidx.compose.runtime.Composable
@@ -1093,9 +1118,10 @@ class FeedActivity : AppCompatActivity() {
     }
 
     /**
-     * The shell moves by [android.view.View.setTranslationX]. The floating bar
-     * advances its sample while that move is in progress. Official catalog glass
-     * is inside the shell and does not read this sample. A resting frame does neither.
+     * The shell moves by [android.view.View.setTranslationX]. The resident bar
+     * advances its sample while that move is in progress. The custom picture is
+     * already inside the wash, so this does not take a new sample of the shell.
+     * A resting frame does neither.
      */
     private fun onShellFrame() {
         val shell = binding.pageShell
@@ -1108,31 +1134,17 @@ class FeedActivity : AppCompatActivity() {
         if (!redraw) return
         binding.playBar.invalidate()
         val appearance = appearanceState.value
-        if (appearance.blur || appearance.liquidGlass || !appearance.floatingBar) {
+        if (appearance.blur || appearance.liquidGlass) {
             shell.invalidate()
-            shell.requestLayout()
-            binding.playBar.requestLayout()
         }
     }
 
     private fun syncShellVisibility(slideOverlay: Boolean = false) {
         val pages = place.tab != MainTab.Play
         val showBar = ShellNavigation.showBar(place, landscape, chromeVisible, keyboardOpen)
-        val floating = appearanceState.value.floatingBar
-        binding.playBar.visibility = if (
-            ShellNavigation.playBarShown(floating, onPlay = !pages, barVisible = showBar)
-        ) {
-            View.VISIBLE
-        } else {
-            View.GONE
-        }
-        if (ShellNavigation.shellDrawsAbovePlayBar(floating)) {
-            binding.playBar.translationZ = 0f
-            binding.pageShell.translationZ = 1f
-        } else {
-            binding.pageShell.translationZ = 0f
-            binding.playBar.translationZ = 1f
-        }
+        binding.playBar.visibility = if (showBar) View.VISIBLE else View.GONE
+        binding.pageShell.translationZ = 0f
+        binding.playBar.translationZ = 1f
         shellSlide.sync(onCatalog = pages, slide = slideOverlay)
     }
 
@@ -1159,6 +1171,7 @@ class FeedActivity : AppCompatActivity() {
             appearance.blur,
             appearance.floatingBar,
             appearance.liquidGlass,
+            appearance.customBackground,
         ).joinToString(":")
         if (token == shellWarmToken && shell.visibility != View.VISIBLE) return
         shell.translationX = travel

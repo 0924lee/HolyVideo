@@ -8,8 +8,9 @@ data class Appearance(
     val blur: Boolean = false,
     val floatingBar: Boolean = true,
     val liquidGlass: Boolean = false,
+    val customBackground: Boolean = false,
 ) {
-    fun normalized(): Appearance = decode(choice.stored, monet, blur, floatingBar, liquidGlass)
+    fun normalized(): Appearance = decode(choice.stored, monet, blur, floatingBar, liquidGlass, customBackground)
 
     /**
      * Dark scheme for play-page surfaces other than the resident tab bar.
@@ -42,12 +43,14 @@ data class Appearance(
             blur: Boolean?,
             floating: Boolean?,
             glass: Boolean?,
+            background: Boolean? = null,
         ): Appearance = Appearance(
             choice = ThemeChoice.entries.firstOrNull { it.stored == choice } ?: ThemeChoice.System,
             monet = monet ?: false,
             blur = blur ?: false,
             floatingBar = floating ?: true,
             liquidGlass = glass ?: false,
+            customBackground = background ?: false,
         )
 
         /**
@@ -62,6 +65,7 @@ data class Appearance(
                 blur = pick(base.blur, edited.blur, loaded.blur),
                 floatingBar = pick(base.floatingBar, edited.floatingBar, loaded.floatingBar),
                 liquidGlass = pick(base.liquidGlass, edited.liquidGlass, loaded.liquidGlass),
+                customBackground = pick(base.customBackground, edited.customBackground, loaded.customBackground),
             ).normalized()
         }
     }
@@ -91,23 +95,23 @@ data class EffectiveAppearance(
 
 object AppearancePolicy {
     fun effective(raw: Appearance, sdk: Int): EffectiveAppearance {
-        val monet = raw.monet && sdk >= Appearance.MONET_SDK
+        val monet = raw.monet && !raw.customBackground && sdk >= Appearance.MONET_SDK
         val blur = raw.blur && sdk >= Appearance.BLUR_SDK
         val floating = raw.floatingBar
-        val glass = raw.liquidGlass && floating && sdk >= Appearance.GLASS_SDK
+        val glass = raw.liquidGlass && sdk >= Appearance.GLASS_SDK
         return EffectiveAppearance(
             scheme = scheme(raw.choice, monet),
             monet = monet,
             blur = blur,
             floatingBar = floating,
             glass = glass,
-            monetNote = if (sdk >= Appearance.MONET_SDK) null else "需要 Android 12",
-            blurNote = if (sdk >= Appearance.BLUR_SDK) null else "需要 Android 13",
-            glassNote = when {
-                sdk < Appearance.GLASS_SDK -> "需要 Android 13"
-                !floating -> "先打开悬浮底栏"
+            monetNote = when {
+                sdk < Appearance.MONET_SDK -> "需要 Android 12"
+                raw.customBackground -> "自定义背景时不用系统色"
                 else -> null
             },
+            blurNote = if (sdk >= Appearance.BLUR_SDK) null else "需要 Android 13",
+            glassNote = if (sdk >= Appearance.GLASS_SDK) null else "需要 Android 13",
         )
     }
 

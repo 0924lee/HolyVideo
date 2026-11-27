@@ -1,5 +1,6 @@
 package com.holyvideo.app.ui
 
+import com.holyvideo.app.shell.DockedBarSpec
 import com.holyvideo.app.shell.FloatingBarSpec
 import com.holyvideo.app.ui.compose.liquid.PILL_PRESS_SCALE
 import com.holyvideo.app.ui.compose.liquid.liquidRimPx
@@ -38,5 +39,16 @@ class LiquidRimTest {
         val past = (pressedHeight - FloatingBarSpec.CAPSULE_DP) / 2f
         assertTrue("gutter $gutter must clear the press overflow $past", gutter > past)
         assertTrue(gutter < FloatingBarSpec.CAPSULE_DP)
+        val wideCapsule = DockedBarSpec.CAPSULE_DP.toFloat()
+        val widePill = DockedBarSpec.PILL_DP.toFloat()
+        val wideGutter = pillDrawGutterDp(wideCapsule, widePill)
+        val widePressed = widePill * pillDrawScale(PILL_PRESS_SCALE)
+        val widePast = (widePressed - wideCapsule) / 2f
+        assertTrue("wide gutter $wideGutter must clear $widePast", wideGutter > widePast)
+        val density = 3f
+        val requestedPx = 8f * density
+        val wideRim = liquidRimPx(wideCapsule * density, requestedPx)
+        assertTrue(wideRim < requestedPx)
+        assertEquals(wideCapsule * density * 0.125f, wideRim, 0.01f)
     }
 }
