@@ -121,21 +121,18 @@ fun MainTabBar(
             HolyTheme(Appearance().forPlayBar()) {
                 OfficialTabs(
                     selected = selected,
-                    backdrop = null,
                     videoSample = true,
-                    dark = true,
                     onSelect = onSelect,
                     onHeight = onHeight,
                     modifier = modifier,
                 )
             }
         } else {
-            OfficialTabs(
+            OfficialGlassBar(
                 selected = selected,
-                backdrop = backdrop?.takeIf { Build.VERSION.SDK_INT >= Appearance.GLASS_SDK },
-                dark = MiuixTheme.colorScheme.background.luminance() < 0.5f,
                 onSelect = onSelect,
                 onHeight = onHeight,
+                backdrop = null,
                 modifier = modifier,
             )
         }
@@ -143,47 +140,23 @@ fun MainTabBar(
 }
 
 /**
- * Official Miuix glass bar used only while the floating bar is off.
- * The floating path stays on [FloatingTabs].
+ * Official capsule for the play page. The video copy lives in this view's own
+ * layer. Catalog and settings use [OfficialGlassBar] inside the page shell.
  */
 @Composable
 private fun OfficialTabs(
     selected: MainTab,
-    backdrop: Backdrop?,
-    dark: Boolean,
+    videoSample: Boolean,
     onSelect: (MainTab) -> Unit,
     onHeight: (Int) -> Unit,
     modifier: Modifier,
-    videoSample: Boolean = false,
 ) {
-    val tabs = ShellNavigation.tabs
-    val index = tabs.indexOf(selected).coerceAtLeast(0)
-    val scheme = MiuixTheme.colorScheme
-    val selectedColor = scheme.onSurface
-    val unselectedColor = selectedColor.copy(alpha = 0.62f)
-    val density = LocalDensity.current
-    val bottom = with(density) {
-        val systemBottom = maxOf(
-            WindowInsets.navigationBars.getBottom(this),
-            WindowInsets.captionBar.getBottom(this),
-        ).toDp()
-        when {
-            systemBottom <= 16.dp -> 20.dp
-            systemBottom >= 28.dp -> systemBottom
-            else -> 12.dp + systemBottom
-        }
-    }
-    // The catalog shell slides with setTranslationX. Sampling that layer leaves
-    // the capsule's two sides on different pixels after the shell settles.
-    // Official glass samples this view's own layer. Play draws a TextureView
-    // copy into it. Other pages draw the pixels currently under the bar, from
-    // the shell's window position, into the same layer. The shell backdrop is
-    // not passed in. key() drops the previous recording when play is left.
-    // The recorded layer is clipped to the capsule so it does not cover the page.
+    val bottom = officialBarBottomInset()
+    // key() drops the last video recording if this composition stays up while
+    // the sample turns off. Leaving play also removes this composable.
     val local = key(videoSample) { rememberLayerBackdrop() }
-    val record = videoSample || backdrop != null
     Box(modifier.onSizeChanged { onHeight(it.height) }) {
-        if (record) {
+        if (videoSample) {
             Box(
                 Modifier
                     .matchParentSize()
@@ -191,23 +164,42 @@ private fun OfficialTabs(
                     .clip(CircleShape)
                     .layerBackdrop(local),
             ) {
-                if (videoSample) {
-                    PlayBarVideoPlate()
-                } else {
-                    Box(Modifier.fillMaxSize()) {
-                        Box(
-                            Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .height(900.dp),
-                        ) {
-                            CatalogWash()
-                        }
-                        PageBarPlate()
-                    }
-                }
+                PlayBarVideoPlate()
             }
         }
+        OfficialGlassBar(
+            selected = selected,
+            onSelect = onSelect,
+            onHeight = {},
+            backdrop = if (videoSample) local else null,
+            modifier = Modifier,
+            reportHeight = false,
+        )
+    }
+}
+
+/**
+ * Official [GlassNavigationBar] outside the recorded page. Catalog and settings
+ * pass the shell's page layer. The play page passes its own video layer.
+ * A null backdrop is the solid theme fill used below Android 13.
+ */
+@Composable
+internal fun OfficialGlassBar(
+    selected: MainTab,
+    onSelect: (MainTab) -> Unit,
+    onHeight: (Int) -> Unit,
+    backdrop: Backdrop?,
+    modifier: Modifier = Modifier,
+    reportHeight: Boolean = true,
+) {
+    val tabs = ShellNavigation.tabs
+    val index = tabs.indexOf(selected).coerceAtLeast(0)
+    val scheme = MiuixTheme.colorScheme
+    val selectedColor = scheme.onSurface
+    val unselectedColor = selectedColor.copy(alpha = 0.62f)
+    val dark = scheme.background.luminance() < 0.5f
+    val bottom = officialBarBottomInset()
+    Box(modifier.onSizeChanged { if (reportHeight) onHeight(it.height) }) {
         GlassNavigationBar(
             items = tabs.map { tab ->
                 GlassNavigationItem(
@@ -218,13 +210,29 @@ private fun OfficialTabs(
             },
             selectedIndex = index,
             onSelect = { onSelect(tabs[it]) },
-            backdrop = if (record) local else null,
+            backdrop = backdrop,
             defaultWindowInsetsPadding = false,
             modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = bottom),
             style = GlassDefaults.style(dark),
             selectedColor = selectedColor,
             unselectedColor = unselectedColor,
         )
+    }
+}
+
+@Composable
+private fun officialBarBottomInset(): androidx.compose.ui.unit.Dp {
+    val density = LocalDensity.current
+    return with(density) {
+        val systemBottom = maxOf(
+            WindowInsets.navigationBars.getBottom(this),
+            WindowInsets.captionBar.getBottom(this),
+        ).toDp()
+        when {
+            systemBottom <= 16.dp -> 20.dp
+            systemBottom >= 28.dp -> systemBottom
+            else -> 12.dp + systemBottom
+        }
     }
 }
 

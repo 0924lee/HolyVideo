@@ -29,6 +29,18 @@ class ShellNavigationTest {
     }
 
     @Test
+    fun officialCatalogBarLeavesWithTheShellAndPlayBarDoesNotKeepAFrame() {
+        assertTrue(ShellNavigation.officialBarInShell(floating = false, barVisible = true))
+        assertFalse(ShellNavigation.playBarShown(floating = false, onPlay = false, barVisible = true))
+        assertTrue(ShellNavigation.playBarShown(floating = false, onPlay = true, barVisible = true))
+        assertFalse(ShellNavigation.officialBarInShell(floating = true, barVisible = true))
+        assertTrue(ShellNavigation.playBarShown(floating = true, onPlay = false, barVisible = true))
+        assertTrue(ShellNavigation.shellDrawsAbovePlayBar(floating = false))
+        assertFalse(ShellNavigation.shellDrawsAbovePlayBar(floating = true))
+        assertFalse(ShellNavigation.playBarShown(floating = false, onPlay = true, barVisible = false))
+    }
+
+    @Test
     fun barHidesForLandscapeKeyboardSubpagesAndHiddenChrome() {
         val play = ShellPlace(MainTab.Play)
         val resources = ShellPlace(MainTab.Resources)

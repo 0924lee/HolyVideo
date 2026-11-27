@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalDensity
@@ -71,6 +72,7 @@ fun AppShell(
     onExportAll: () -> Unit,
     slot: CatalogBackdropSlot,
     onKeyboard: (Boolean) -> Unit,
+    onBarHeight: (Int) -> Unit = {},
 ) {
     HolyTheme(appearance) {
         val density = LocalDensity.current
@@ -80,9 +82,9 @@ fun AppShell(
         val sdk = android.os.Build.VERSION.SDK_INT
         val surface = AppearancePolicy.barSurface(place, appearance, sdk)
         val catalogBackdrop = rememberCatalogBackdrop()
-        // The floating bar samples this layer only while blur or liquid glass is on.
-        // The official bar, used when floating is off, samples the same layer. It sits in
-        // another view, so it does not share a backdrop with the page glass.
+        // The floating bar samples this layer. Official glass does not: that layer
+        // moves with the shell view, and a bar outside the shell then reads
+        // different pixels on each side.
         val layer = catalogBackdrop?.takeIf {
             !appearance.floatingBar || AppearancePolicy.recordsBackdrop(surface)
         }
@@ -94,12 +96,26 @@ fun AppShell(
         }
         val extraBottom = with(density) { extraBottomPx.toDp() }
         val pageBackdrop = rememberCatalogPageBackdrop()
+        val officialBackdrop = rememberOfficialPageBackdrop()
+        val officialInShell = ShellNavigation.officialBarInShell(appearance.floatingBar, showBar)
         CompositionLocalProvider(LocalCatalogPageBackdrop provides pageBackdrop) {
+            Box(Modifier.fillMaxSize()) {
             Box(
                 Modifier
                     .fillMaxSize()
                     .then(if (layer != null) Modifier.layerBackdrop(layer) else Modifier),
             ) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (officialInShell && officialBackdrop != null) {
+                                Modifier.layerBackdrop(officialBackdrop)
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -132,6 +148,19 @@ fun AppShell(
                     onExportGenerated = onExportGenerated,
                     onExportAll = onExportAll,
                 )
+                }
+            }
+            if (officialInShell) {
+                OfficialGlassBar(
+                    selected = place.tab,
+                    onSelect = onTab,
+                    onHeight = { height ->
+                        if (place.tab != MainTab.Play) onBarHeight(height)
+                    },
+                    backdrop = officialBackdrop,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
             }
         }
     }

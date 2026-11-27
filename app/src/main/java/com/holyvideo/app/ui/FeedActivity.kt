@@ -997,6 +997,12 @@ class FeedActivity : AppCompatActivity() {
             chromeVisible = chromeVisible,
             extraBottomPx = shellExtraBottom.intValue,
             onTab = ::selectTab,
+            onBarHeight = { height ->
+                if (height != barHeightPx && shellPlace.value.tab != MainTab.Play) {
+                    barHeightPx = height
+                    applyPlaybackInset()
+                }
+            },
             onOpenTheme = { showPlace(ShellNavigation.openTheme(), resumePlayback = false) },
             onBackTheme = { showPlace(ShellPlace(MainTab.Settings), resumePlayback = false) },
             onOpenAbout = { showPlace(ShellNavigation.openAbout(), resumePlayback = false) },
@@ -1087,12 +1093,9 @@ class FeedActivity : AppCompatActivity() {
     }
 
     /**
-     * The shell moves by [android.view.View.setTranslationX]. Official glass
-     * does not sample this shell. Play copies the TextureView under the bar
-     * into the bar's own layer. Catalog and settings copy the pixels that
-     * currently sit under the bar, using the shell's window position, so a
-     * page that has slid aside is not that copy. The floating bar still
-     * advances its sample while the shell is moving. A resting frame does neither.
+     * The shell moves by [android.view.View.setTranslationX]. The floating bar
+     * advances its sample while that move is in progress. Official catalog glass
+     * is inside the shell and does not read this sample. A resting frame does neither.
      */
     private fun onShellFrame() {
         val shell = binding.pageShell
@@ -1115,7 +1118,21 @@ class FeedActivity : AppCompatActivity() {
     private fun syncShellVisibility(slideOverlay: Boolean = false) {
         val pages = place.tab != MainTab.Play
         val showBar = ShellNavigation.showBar(place, landscape, chromeVisible, keyboardOpen)
-        binding.playBar.visibility = if (showBar) View.VISIBLE else View.GONE
+        val floating = appearanceState.value.floatingBar
+        binding.playBar.visibility = if (
+            ShellNavigation.playBarShown(floating, onPlay = !pages, barVisible = showBar)
+        ) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
+        if (ShellNavigation.shellDrawsAbovePlayBar(floating)) {
+            binding.playBar.translationZ = 0f
+            binding.pageShell.translationZ = 1f
+        } else {
+            binding.pageShell.translationZ = 0f
+            binding.playBar.translationZ = 1f
+        }
         shellSlide.sync(onCatalog = pages, slide = slideOverlay)
     }
 

@@ -57,3 +57,14 @@ internal fun rememberCatalogPageBackdrop(): LayerBackdrop? {
     if (Build.VERSION.SDK_INT < Appearance.BLUR_SDK) return null
     return rememberLayerBackdrop()
 }
+
+/**
+ * Backdrop for the official catalog bar. Records the page plate and the pages
+ * inside the shell. It is not [CatalogBackdropSlot], and the bar that samples
+ * it sits outside this layer, in the same composition.
+ */
+@Composable
+internal fun rememberOfficialPageBackdrop(): LayerBackdrop? {
+    if (Build.VERSION.SDK_INT < Appearance.GLASS_SDK) return null
+    return rememberLayerBackdrop()
+}

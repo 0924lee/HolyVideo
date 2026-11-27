@@ -76,6 +76,25 @@ object ShellNavigation {
         return barVisible && place.tab == MainTab.Play
     }
 
+    /**
+     * Official catalog glass lives in the page shell, including while that shell
+     * is sliding off the play page. The floating bar never does.
+     */
+    fun officialBarInShell(floating: Boolean, barVisible: Boolean): Boolean {
+        return !floating && barVisible
+    }
+
+    /**
+     * The fixed play-bar view holds the floating bar, or the official play bar.
+     * Leaving play hides it immediately, so a video frame cannot stay on screen.
+     */
+    fun playBarShown(floating: Boolean, onPlay: Boolean, barVisible: Boolean): Boolean {
+        return barVisible && (floating || onPlay)
+    }
+
+    /** Official catalog glass rides on the shell. The floating bar stays above it. */
+    fun shellDrawsAbovePlayBar(floating: Boolean): Boolean = !floating
+
     /** Content under the bar, in px, after the page has already padded for the system nav. */
     fun pageExtraBottomPx(systemBottomPx: Int, barHeightPx: Int, barVisible: Boolean): Int {
         if (!barVisible || barHeightPx <= 0) return 0
