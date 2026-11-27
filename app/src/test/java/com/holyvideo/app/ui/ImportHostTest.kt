@@ -281,7 +281,8 @@ class ImportHostTest {
     }
 
     private fun clickText(host: View, label: String): Boolean {
-        val labeled = nodes(host).firstOrNull { textOf(it)?.contains(label) == true && boundsHeight(it) > 1f }
+        val labeled = nodes(host).firstOrNull { textOf(it) == label && boundsHeight(it) > 1f }
+            ?: nodes(host).firstOrNull { textOf(it)?.contains(label) == true && boundsHeight(it) > 1f }
             ?: return false
         var node = labeled
         var current: Any? = labeled
