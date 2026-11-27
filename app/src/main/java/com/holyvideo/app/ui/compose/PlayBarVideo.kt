@@ -34,7 +34,21 @@ internal class PlayBarFrame(
     val image: ImageBitmap,
     val top: Float,
     val bottom: Float,
+    val destTop: Float = 0f,
+    val destBottom: Float = 1f,
 )
+
+/**
+ * [None] means no TextureView overlaps the bar, so the last picture must go.
+ * [Miss] means one still overlaps but this copy failed, so the last picture
+ * can stay for that one interval. [Ready] is a new copy, drawn only where
+ * the texture still covers the bar.
+ */
+internal sealed class PlayBarShot {
+    data object None : PlayBarShot()
+    data object Miss : PlayBarShot()
+    class Ready(val frame: PlayBarFrame) : PlayBarShot()
+}
 
 /**
  * Draws the latest video band into the official bar's own recorded layer.
@@ -48,13 +62,13 @@ internal fun PlayBarVideoPlate() {
     LaunchedEffect(view) {
         frame = null
         if (Build.FINGERPRINT.contains("robolectric", ignoreCase = true)) {
-            frame = keptBarFrame(video = true, previous = null, captured = capturePlayBarFrame(view))
+            frame = keptBarFrame(video = true, previous = null, shot = capturePlayBarFrame(view))
             return@LaunchedEffect
         }
         var held: PlayBarFrame? = null
         while (isActive) {
             val shot = capturePlayBarFrame(view)
-            held = keptBarFrame(video = true, previous = held, captured = shot)
+            held = keptBarFrame(video = true, previous = held, shot = shot)
             frame = held
             delay(120)
         }
@@ -67,26 +81,34 @@ internal fun PlayBarVideoPlate() {
 }
 
 /**
- * Play keeps the last video frame when a copy misses. A caller that is not
- * sampling video must not keep that frame.
+ * A video sample keeps the previous picture only when a texture is still
+ * behind the bar and this copy missed. No overlapping texture drops it.
+ * Any other caller drops it too.
  */
-internal fun keptBarFrame(video: Boolean, previous: PlayBarFrame?, captured: PlayBarFrame?): PlayBarFrame? {
-    if (!video) return captured
-    return captured ?: previous
+internal fun keptBarFrame(video: Boolean, previous: PlayBarFrame?, shot: PlayBarShot): PlayBarFrame? {
+    val ready = (shot as? PlayBarShot.Ready)?.frame
+    if (!video) return ready
+    return when (shot) {
+        is PlayBarShot.Ready -> shot.frame
+        PlayBarShot.Miss -> previous
+        PlayBarShot.None -> null
+    }
 }
 
-internal fun capturePlayBarFrame(bar: View): PlayBarFrame? {
-    val texture = textureBehind(bar) ?: return null
-    if (!texture.isAvailable || texture.width < 2 || texture.height < 2) return null
+internal fun capturePlayBarFrame(bar: View): PlayBarShot {
+    val texture = textureBehind(bar) ?: return PlayBarShot.None
+    if (!texture.isAvailable || texture.width < 2 || texture.height < 2) return PlayBarShot.Miss
     val outW = 240
     val outH = (outW.toFloat() * texture.height / texture.width).toInt().coerceIn(2, 640)
-    val bitmap = runCatching { texture.getBitmap(outW, outH) }.getOrNull() ?: return null
+    val bitmap = runCatching { texture.getBitmap(outW, outH) }.getOrNull() ?: return PlayBarShot.Miss
     if (bitmap.width < 2 || bitmap.height < 2) {
         bitmap.recycle()
-        return null
+        return PlayBarShot.Miss
     }
-    val span = bandFractions(texture, bar)
-    return PlayBarFrame(bitmap.asImageBitmap(), span.first, span.second)
+    val place = bandPlacement(texture, bar)
+    return PlayBarShot.Ready(
+        PlayBarFrame(bitmap.asImageBitmap(), place.sourceTop, place.sourceBottom, place.destTop, place.destBottom),
+    )
 }
 
 /**
@@ -125,25 +147,54 @@ internal fun textureBehind(bar: View): TextureView? {
     return best
 }
 
-internal fun bandFractions(texture: TextureView, bar: View): Pair<Float, Float> {
+internal class BandPlacement(
+    val sourceTop: Float,
+    val sourceBottom: Float,
+    val destTop: Float,
+    val destBottom: Float,
+)
+
+/**
+ * Source is the slice of the texture that overlaps the bar.
+ * Dest is that same overlap inside the bar, so a clip that has nearly
+ * slid off is not stretched across the capsule.
+ */
+internal fun bandPlacement(texture: View, bar: View): BandPlacement {
     val textureLoc = IntArray(2)
     val barLoc = IntArray(2)
     texture.getLocationInWindow(textureLoc)
     bar.getLocationInWindow(barLoc)
-    if (texture.height < 2 || bar.height < 2) return 0.82f to 1f
-    val top = ((barLoc[1] - textureLoc[1]).toFloat() / texture.height).coerceIn(0f, 0.98f)
-    val bottom = ((barLoc[1] + bar.height - textureLoc[1]).toFloat() / texture.height).coerceIn(top + 0.02f, 1f)
-    return top to bottom
+    val overlapTop = maxOf(textureLoc[1], barLoc[1])
+    val overlapBottom = minOf(textureLoc[1] + texture.height, barLoc[1] + bar.height)
+    if (texture.height < 2 || bar.height < 2 || overlapBottom <= overlapTop) {
+        return BandPlacement(0.82f, 1f, 0f, 1f)
+    }
+    val sourceTop = ((overlapTop - textureLoc[1]).toFloat() / texture.height).coerceIn(0f, 0.99f)
+    val sourceBottom = ((overlapBottom - textureLoc[1]).toFloat() / texture.height)
+        .coerceIn(sourceTop + 1f / texture.height, 1f)
+    val destTop = ((overlapTop - barLoc[1]).toFloat() / bar.height).coerceIn(0f, 1f)
+    val destBottom = ((overlapBottom - barLoc[1]).toFloat() / bar.height).coerceIn(destTop, 1f)
+    return BandPlacement(sourceTop, sourceBottom, destTop, destBottom)
+}
+
+internal fun bandFractions(texture: TextureView, bar: View): Pair<Float, Float> {
+    val place = bandPlacement(texture, bar)
+    return place.sourceTop to place.sourceBottom
 }
 
 private fun DrawScope.drawPlayBarFrame(shot: PlayBarFrame) {
     val image = shot.image
     val srcTop = (image.height * shot.top).roundToInt().coerceIn(0, image.height - 1)
     val srcBottom = (image.height * shot.bottom).roundToInt().coerceIn(srcTop + 1, image.height)
+    val width = size.width.roundToInt().coerceAtLeast(1)
+    val height = size.height.roundToInt().coerceAtLeast(1)
+    val dstTop = (height * shot.destTop).roundToInt().coerceIn(0, height - 1)
+    val dstBottom = (height * shot.destBottom).roundToInt().coerceIn(dstTop + 1, height)
     drawImage(
         image,
         srcOffset = IntOffset(0, srcTop),
         srcSize = IntSize(image.width, srcBottom - srcTop),
-        dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
+        dstOffset = IntOffset(0, dstTop),
+        dstSize = IntSize(width, dstBottom - dstTop),
     )
 }
