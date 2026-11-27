@@ -1,5 +1,6 @@
 package com.holyvideo.app.shell
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -124,9 +125,30 @@ class ShellHostTest {
         assertTrue(pageShellSource.contains("CatalogWash("))
         assertTrue(pageShellSource.contains("photo = appearance.backgroundOpacity / 100f"))
         assertTrue(pageShellSource.contains("LocalCatalogBarePage provides appearance.customBackground"))
+        assertTrue(pageShellSource.contains("LocalCatalogWash provides wash"))
         assertTrue(source("CatalogGlass.kt").contains("CatalogGradient()"))
         assertTrue(source("CatalogGlass.kt").contains("graphicsLayer { alpha = cover }"))
-        assertTrue(source("HolyLayout.kt").contains("if (pageGlass && LocalCatalogBarePage.current) return this"))
+        val layout = source("HolyLayout.kt")
+        assertFalse(layout.contains("if (pageGlass && LocalCatalogBarePage.current) return this"))
+        assertFalse(layout.contains("glassHeader && !barePage"))
+        val plateStart = layout.indexOf("private fun PagePlate(")
+        assertTrue(plateStart >= 0)
+        val plateEnd = layout.indexOf("internal fun HolyPage(", plateStart)
+        assertTrue(plateEnd > plateStart)
+        val pageFill = layout.substring(plateStart, plateEnd)
+        val washAt = pageFill.indexOf("CatalogWash(image = paint.image, photo = paint.photo)")
+        val bareReturn = pageFill.indexOf("return", washAt)
+        val pageGlassAt = pageFill.indexOf("catalogPageGlass")
+        assertTrue(washAt >= 0 && bareReturn > washAt && pageGlassAt > bareReturn)
+        assertFalse(pageFill.substring(0, bareReturn).contains("catalogPageGlass"))
+        assertFalse(pageFill.substring(0, bareReturn).contains("GroupedSurface"))
+        assertFalse(pageFill.contains("layerBackdrop"))
+        assertEquals(2, Regex("PagePlate\\(pageGlass, canvas\\)").findAll(layout).count())
+        assertTrue(layout.contains("if (glassHeader && Build.VERSION.SDK_INT >= Appearance.BLUR_SDK)"))
+        assertTrue(layout.contains("backdrop = contentBackdrop"))
+        assertTrue(source("AboutScreen.kt").contains("AboutBackdrop("))
+        assertFalse(source("AboutScreen.kt").contains("CatalogWash"))
+        assertFalse(source("AboutScreen.kt").contains("pageGlass"))
         assertTrue(source("ThemeScreen.kt").contains("title = \"透明度\""))
         assertTrue(source("ThemeScreen.kt").contains("SettingSliderRow("))
         assertTrue(pageShellSource.contains("slot.backdrop = layer"))

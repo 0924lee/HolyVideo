@@ -97,9 +97,14 @@ fun AppShell(
         }
         val extraBottom = with(density) { extraBottomPx.toDp() }
         val pageBackdrop = rememberCatalogPageBackdrop()
+        val wash = CatalogWashPaint(
+            image = catalogBackground,
+            photo = appearance.backgroundOpacity / 100f,
+        )
         CompositionLocalProvider(
             LocalCatalogPageBackdrop provides pageBackdrop,
             LocalCatalogBarePage provides appearance.customBackground,
+            LocalCatalogWash provides wash,
         ) {
             Box(
                 Modifier
@@ -112,8 +117,8 @@ fun AppShell(
                         .then(if (pageBackdrop != null) Modifier.layerBackdrop(pageBackdrop) else Modifier),
                 ) {
                     CatalogWash(
-                        image = catalogBackground,
-                        photo = appearance.backgroundOpacity / 100f,
+                        image = wash.image,
+                        photo = wash.photo,
                     )
                 }
                 CatalogPager(

@@ -44,10 +44,23 @@ internal val LocalCatalogPageBackdrop = staticCompositionLocalOf<Backdrop?> { nu
 internal val LocalCatalogContentBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 
 /**
- * Custom background draws no full-page plate. The wash underneath stays opaque.
- * Cards and the top bar still sample that wash. About does not read this.
+ * Custom background draws no full-page glass and no solid plate.
+ * Each catalog page paints [LocalCatalogWash] itself, so a child covers the
+ * parent page that stays composed underneath. About does not read this.
  */
 internal val LocalCatalogBarePage = staticCompositionLocalOf { false }
+
+/**
+ * The picture and opacity already drawn by the shell wash.
+ * Catalog pages paint the same pair. They do not read the file again.
+ * Play and about do not read this.
+ */
+internal data class CatalogWashPaint(
+    val image: ImageBitmap? = null,
+    val photo: Float = 1f,
+)
+
+internal val LocalCatalogWash = staticCompositionLocalOf { CatalogWashPaint() }
 
 @Composable
 internal fun catalogPageSamplesGlass(): Boolean {
