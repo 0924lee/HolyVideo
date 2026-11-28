@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -35,15 +34,21 @@ import kotlin.math.roundToInt
 internal fun importMotionMs(scale: Float): Int = if (scale <= 0f) 0 else 220
 
 /**
- * Crossfade window inside [importMotionMs]. The height move uses the whole
- * clock. The fade is only the opening part, so the two forms overlap instead
- * of leaving a blank gap.
+ * Import-method handoff only. One and a half times [importMotionMs].
+ * Form content, including [ImportFade], stays on the 220ms clock.
+ * Scale 0 stays at 0. This is not the 1.7.91 page-transition clock.
  */
-private const val ImportFadeWindowMs = 90
+internal fun importSwitchMotionMs(scale: Float): Int = if (scale <= 0f) 0 else 330
+
+/**
+ * Opening crossfade inside [importSwitchMotionMs]. The height move uses the
+ * whole 330ms. The fade stays the same fraction of that clock (135 / 330).
+ */
+private const val ImportSwitchFadeWindowMs = 135
 
 private fun importRevealAlpha(fraction: Float, motion: Int): Float {
     if (motion <= 0) return 1f
-    val window = ImportFadeWindowMs.toFloat() / motion.toFloat()
+    val window = ImportSwitchFadeWindowMs.toFloat() / motion.toFloat()
     return (fraction / window).coerceIn(0f, 1f)
 }
 
@@ -79,6 +84,7 @@ internal fun <T> ImportFade(
  * clickable. A switch moves the stage height from the old full height to the
  * new one and crossfades. Children are measured with an unbounded height, so
  * the reveal does not reflow them at the in-between height.
+ * Cards stay on the official glass card for the whole handoff.
  * Login and import still start only from the buttons inside each form.
  */
 @Composable
@@ -90,7 +96,7 @@ internal fun ImportMethodStage(
     file: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    val motion = remember(context) { importMotionMs(animatorDurationScale(context)) }
+    val motion = remember(context) { importSwitchMotionMs(animatorDurationScale(context)) }
     var fromMethod by remember { mutableStateOf(method) }
     var toMethod by remember { mutableStateOf(method) }
     var fraction by remember { mutableFloatStateOf(1f) }
@@ -114,7 +120,6 @@ internal fun ImportMethodStage(
     }
     val progress = fraction
     val fade = importRevealAlpha(progress, motion)
-    val glass = !revealing
     val fullHeight = remember { IntArray(ImportMethod.entries.size) }
     SubcomposeLayout(
         Modifier
@@ -137,39 +142,37 @@ internal fun ImportMethodStage(
             val departing = entry == fromMethod && entry != toMethod && fade < 1f
             val shown = selected || departing
             subcompose(entry) {
-                CompositionLocalProvider(LocalImportMethodGlass provides glass) {
-                    Layout(
-                        content = {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .graphicsLayer {
-                                        alpha = when {
-                                            selected -> fade
-                                            departing -> 1f - fade
-                                            else -> 0f
-                                        }
+                Layout(
+                    content = {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer {
+                                    alpha = when {
+                                        selected -> fade
+                                        departing -> 1f - fade
+                                        else -> 0f
                                     }
-                                    .then(if (selected) Modifier else Modifier.clearAndSetSemantics {}),
-                            ) {
-                                when (entry) {
-                                    ImportMethod.X -> x()
-                                    ImportMethod.Telegram -> telegram()
-                                    ImportMethod.PikPak -> pikpak()
-                                    ImportMethod.File -> file()
                                 }
+                                .then(if (selected) Modifier else Modifier.clearAndSetSemantics {}),
+                        ) {
+                            when (entry) {
+                                ImportMethod.X -> x()
+                                ImportMethod.Telegram -> telegram()
+                                ImportMethod.PikPak -> pikpak()
+                                ImportMethod.File -> file()
                             }
-                        },
-                    ) { measurables, childConstraints ->
-                        val child = measurables.first().measure(
-                            childConstraints.copy(minHeight = 0, maxHeight = Constraints.Infinity),
-                        )
-                        fullHeight[entry.ordinal] = child.height
-                        if (shown) {
-                            layout(child.width, child.height) { child.place(0, 0) }
-                        } else {
-                            layout(child.width, 0) {}
                         }
+                    },
+                ) { measurables, childConstraints ->
+                    val child = measurables.first().measure(
+                        childConstraints.copy(minHeight = 0, maxHeight = Constraints.Infinity),
+                    )
+                    fullHeight[entry.ordinal] = child.height
+                    if (shown) {
+                        layout(child.width, child.height) { child.place(0, 0) }
+                    } else {
+                        layout(child.width, 0) {}
                     }
                 }
             }.first().measure(loose)

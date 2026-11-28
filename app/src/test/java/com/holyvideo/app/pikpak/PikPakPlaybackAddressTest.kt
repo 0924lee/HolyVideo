@@ -8,6 +8,7 @@ import com.holyvideo.app.data.canPlay
 import com.holyvideo.app.data.playbackUrl
 import com.holyvideo.app.player.PlaybackAddress
 import com.holyvideo.app.ui.compose.importMotionMs
+import com.holyvideo.app.ui.compose.importSwitchMotionMs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -41,6 +42,10 @@ class PikPakPlaybackAddressTest {
         assertEquals(0, importMotionMs(-1f))
         assertEquals(220, importMotionMs(1f))
         assertEquals(220, importMotionMs(0.5f))
+        assertEquals(0, importSwitchMotionMs(0f))
+        assertEquals(0, importSwitchMotionMs(-1f))
+        assertEquals(330, importSwitchMotionMs(1f))
+        assertEquals(330, importSwitchMotionMs(0.5f))
     }
 
     private fun clip(mediaKey: String, stream: String) = ClipEntity(

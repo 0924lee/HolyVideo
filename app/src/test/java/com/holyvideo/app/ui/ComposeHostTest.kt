@@ -32,6 +32,20 @@ class ComposeHostTest {
     }
 
     @Test
+    fun importSwitchKeepsGlassCardsAndDoesNotUseTheDarkStandIn() {
+        val glass = source("CatalogGlass.kt")
+        val motion = source("ImportMotion.kt")
+        assertTrue(glass.contains("GlassCard(modifier = modifier, content = content)"))
+        assertFalse(glass.contains("RevealCard"))
+        assertFalse(glass.contains("LocalImportMethodGlass"))
+        assertFalse(glass.contains("alpha = 0.88f"))
+        assertTrue(motion.contains("importSwitchMotionMs(animatorDurationScale(context))"))
+        assertTrue(motion.contains("ImportSwitchFadeWindowMs = 135"))
+        assertFalse(motion.contains("LocalImportMethodGlass"))
+        assertTrue(motion.contains("importMotionMs(animatorDurationScale(context))"))
+    }
+
+    @Test
     fun settingsKeepEveryCurrentItem() {
         val screen = source("SettingsScreen.kt")
         listOf(
@@ -182,8 +196,8 @@ class ComposeHostTest {
         val catalog = repoFile("gradle/libs.versions.toml")
         assertTrue(gradle.contains("minSdk = 26"))
         assertTrue(gradle.contains("applicationId = \"com.holyvideo.app\""))
-        assertTrue(gradle.contains("versionName = \"1.7.93\""))
-        assertTrue(gradle.contains("versionCode = 117"))
+        assertTrue(gradle.contains("versionName = \"1.7.94\""))
+        assertTrue(gradle.contains("versionCode = 118"))
         assertTrue(gradle.contains("libs.miuix.preference"))
         assertTrue(catalog.contains("miuix-preference-android"))
         val quality = source("QualitySheet.kt")
