@@ -66,7 +66,7 @@ class MotionPaceTest {
     fun playShellSheetsAndPagerUseThePaceAndThePressSpringDoesNot() {
         val driver = source("ShellSlideDriver.kt")
         assertTrue(driver.contains("MotionPace"))
-        assertTrue(driver.contains("previous?.cancel()"))
+        assertTrue(driver.contains("clock.abandon()"))
         assertFalse(driver.contains("PathInterpolator"))
         assertFalse(driver.contains("plan.durationMs"))
         val shell = source("AppShell.kt")

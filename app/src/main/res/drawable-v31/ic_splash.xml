@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/ic_splash_mark">
+    <target
+        android:name="rise"
+        android:animation="@animator/splash_rise" />
+    <target
+        android:name="coral"
+        android:animation="@animator/splash_fade" />
+    <target
+        android:name="letter"
+        android:animation="@animator/splash_fade" />
+</animated-vector>

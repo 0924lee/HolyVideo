@@ -13,8 +13,8 @@ class LauncherIconTest {
     @Test
     fun adaptiveIconSeparatesIvoryBackgroundFromTheEmblem() {
         val gradle = repoFile("app/build.gradle.kts")
-        assertTrue(gradle.contains("versionName = \"1.7.94\""))
-        assertTrue(gradle.contains("versionCode = 118"))
+        assertTrue(gradle.contains("versionName = \"1.7.98\""))
+        assertTrue(gradle.contains("versionCode = 122"))
         assertTrue(gradle.contains("applicationId = \"com.holyvideo.app\""))
         assertTrue(gradle.contains("minSdk = 26"))
 
@@ -110,73 +110,104 @@ class LauncherIconTest {
     }
 
     @Test
-    fun artworkIsEightyPercentOfTheOneSevenTwentyFourIcon() {
-        assertTrue(repoFile("design/icon/render_launcher_icons.py").contains("ARTWORK_SCALE = 0.8"))
+    fun foregroundUsesTheFinalizedPathsWithoutASecondScale() {
+        val script = repoFile("design/icon/render_vector_icons.py")
+        assertFalse(script.contains("ARTWORK_SCALE"))
+        assertTrue(repoFile("design/icon/render_launcher_icons.py").contains("Do not run it."))
+        val foregroundXml = repoFile("app/src/main/res/drawable-anydpi/ic_launcher_foreground.xml")
+        val coral = pathData(foregroundXml, "coral")
+        val letter = pathData(foregroundXml, "letter")
+        assertTrue(coral.startsWith("M 294.00 333.72"))
+        assertTrue(letter.startsWith("M 582.00 413.00"))
+        assertFalse(File(repoRoot(), "app/src/main/res/drawable/ic_launcher_foreground.xml").exists())
+        listOf(
+            "app/src/main/res/drawable/ic_splash.xml",
+            "app/src/main/res/drawable-v31/ic_splash_mark.xml",
+        ).forEach { path ->
+            val xml = repoFile(path)
+            assertFalse(path, xml.contains("adaptive-icon"))
+            assertFalse(path, xml.contains("android:scaleX"))
+            assertFalse(path, xml.contains("android:scaleY"))
+            assertEquals(path, coral, pathData(xml, "coral"))
+            assertEquals(path, letter, pathData(xml, "letter"))
+        }
+        // Inclusive pixel bounds of the same 1024-layer path, drawn 1:1. Not scaled by another 0.8.
+        val layerLeft = 294.0
+        val layerTop = 238.51
+        val layerRight = 784.28
+        val layerBottom = 780.74
         val scales = linkedMapOf("mdpi" to 1.0, "hdpi" to 1.5, "xhdpi" to 2.0, "xxhdpi" to 3.0, "xxxhdpi" to 4.0)
-        // Visual bounds of the 1.7.24 foreground and monochrome, alpha >= 16, inclusive pixels.
-        val previousForeground = mapOf(
-            "mdpi" to Box(24, 17, 89, 90),
-            "hdpi" to Box(36, 26, 133, 135),
-            "xhdpi" to Box(49, 35, 178, 181),
-            "xxhdpi" to Box(72, 53, 268, 271),
-            "xxxhdpi" to Box(96, 71, 357, 362),
-        )
-        val previousMonochrome = mapOf(
-            "mdpi" to Box(24, 17, 89, 89),
-            "hdpi" to Box(36, 26, 133, 133),
-            "xhdpi" to Box(49, 35, 178, 178),
-            "xxhdpi" to Box(73, 53, 267, 267),
-            "xxxhdpi" to Box(98, 71, 356, 356),
-        )
         scales.forEach { (density, scale) ->
-            val foreground = png("app/src/main/res/drawable-$density/ic_launcher_foreground.png")
-            val monochrome = png("app/src/main/res/drawable-$density/ic_launcher_monochrome.png")
-            val legacy = png("app/src/main/res/mipmap-$density/ic_launcher.png")
-            val round = png("app/src/main/res/mipmap-$density/ic_launcher_round.png")
-            assertEquals((108 * scale).toInt(), foreground.width)
-            assertEquals(foreground.width, foreground.height)
-            assertEquals((48 * scale).toInt(), legacy.width)
-            assertEquals(legacy.width, round.width)
-            assertEquals(0, foreground.alpha(0, 0))
-            assertIvory(legacy, 0, 0)
-            assertIvory(legacy, legacy.width - 1, legacy.height - 1)
-            assertEquals(0, round.alpha(0, 0))
-            assertIvory(round, round.width / 2, 3)
-            assertEquals(255, round.alpha(round.width / 2, 3))
-
-            val before = previousForeground.getValue(density)
-            val after = foreground.bounds()
-            val widthRatio = after.width / before.width.toDouble()
-            val heightRatio = after.height / before.height.toDouble()
-            assertTrue("$density foreground width $widthRatio", abs(widthRatio - 0.8) <= 0.01)
-            assertTrue("$density foreground height $heightRatio", abs(heightRatio - 0.8) <= 0.01)
-            assertTrue("$density foreground center x", abs(after.centerX - before.centerX) <= 1.0)
-            assertTrue("$density foreground center y", abs(after.centerY - before.centerY) <= 1.0)
-
-            val monoBefore = previousMonochrome.getValue(density)
-            val monoAfter = monochrome.bounds()
-            val monoWidth = monoAfter.width / monoBefore.width.toDouble()
-            val monoHeight = monoAfter.height / monoBefore.height.toDouble()
-            assertTrue("$density monochrome width $monoWidth", abs(monoWidth - 0.8) <= 0.01)
-            assertTrue("$density monochrome height $monoHeight", abs(monoHeight - 0.8) <= 0.01)
-            val expectedX = before.centerX + 0.8 * (monoBefore.centerX - before.centerX)
-            val expectedY = before.centerY + 0.8 * (monoBefore.centerY - before.centerY)
-            assertTrue("$density monochrome center x", abs(monoAfter.centerX - expectedX) <= 1.0)
-            assertTrue("$density monochrome center y", abs(monoAfter.centerY - expectedY) <= 1.0)
+            val size = (108 * scale)
+            val box = png("app/src/main/res/drawable-$density/ic_launcher_foreground.png").bounds()
+            assertTrue("$density left ${box.left}", abs(box.left - layerLeft / 1024.0 * size) <= 2.0)
+            assertTrue("$density top ${box.top}", abs(box.top - layerTop / 1024.0 * size) <= 2.0)
+            assertTrue("$density right ${box.right}", abs(box.right - layerRight / 1024.0 * size) <= 2.0)
+            assertTrue("$density bottom ${box.bottom}", abs(box.bottom - layerBottom / 1024.0 * size) <= 2.0)
         }
     }
 
     @Test
-    fun startupSplashUsesTheInsetLauncherIconOnce() {
+    fun coldStartPlaysSchemeGWithoutAnAdaptiveInset() {
         val theme = repoFile("app/src/main/res/values/themes.xml")
         val manifest = repoFile("app/src/main/AndroidManifest.xml")
         assertTrue(theme.contains("<item name=\"android:windowBackground\">@color/black</item>"))
-        assertTrue(manifest.contains("android:icon=\"@mipmap/ic_launcher\""))
-        assertTrue(manifest.contains("android:theme=\"@style/Theme.HolyVideo\""))
-        assertFalse(theme.contains("windowSplashScreenAnimatedIcon"))
+        assertTrue(theme.contains("parent=\"Theme.SplashScreen\""))
+        assertTrue(theme.contains("<item name=\"windowSplashScreenBackground\">@color/black</item>"))
+        assertTrue(theme.contains("<item name=\"windowSplashScreenAnimatedIcon\">@drawable/ic_splash</item>"))
+        assertTrue(theme.contains("<item name=\"windowSplashScreenAnimationDuration\">1000</item>"))
+        assertTrue(theme.contains("<item name=\"postSplashScreenTheme\">@style/Theme.HolyVideo</item>"))
         assertFalse(theme.contains("windowSplashScreenBrandingImage"))
         assertFalse(theme.contains("windowSplashScreenIconBackgroundColor"))
-        assertTrue(File(repoRoot(), "design/icon/preview-inset-comparison.png").isFile)
+        assertFalse(theme.contains("Theme.SplashScreen.IconBackground"))
+        assertTrue(manifest.contains("android:icon=\"@mipmap/ic_launcher\""))
+        assertTrue(manifest.contains("android:theme=\"@style/Theme.HolyVideo\""))
+        val feedBlock = manifest.substringAfter(".ui.FeedActivity").substringBefore("<activity")
+        assertTrue(feedBlock.contains("android:theme=\"@style/Theme.HolyVideo.Splash\""))
+        assertTrue(
+            repoFile("app/src/main/res/values-v33/themes.xml").contains(
+                "<item name=\"android:windowSplashScreenBehavior\">icon_preferred</item>",
+            ),
+        )
+        val animated = repoFile("app/src/main/res/drawable-v31/ic_splash.xml")
+        assertTrue(animated.contains("<animated-vector"))
+        assertTrue(animated.contains("@drawable/ic_splash_mark"))
+        assertFalse(animated.contains("adaptive-icon"))
+        val rise = repoFile("app/src/main/res/animator/splash_rise.xml")
+        assertTrue(rise.contains("android:duration=\"1000\""))
+        assertTrue(rise.contains("android:fraction=\"0.78\""))
+        assertTrue(rise.contains("android:value=\"800\""))
+        assertTrue(rise.contains("android:value=\"-18\""))
+        assertTrue(rise.contains("android:value=\"0\""))
+        assertTrue(rise.contains("@android:interpolator/fast_out_slow_in"))
+        val fade = repoFile("app/src/main/res/animator/splash_fade.xml")
+        assertTrue(fade.contains("android:duration=\"220\""))
+        assertTrue(fade.contains("android:propertyName=\"fillAlpha\""))
+        assertTrue(fade.contains("@android:interpolator/fast_out_slow_in"))
+        assertTrue(repoFile("app/src/main/res/drawable-v31/ic_splash_mark.xml").contains("android:translateY=\"800\""))
+        assertTrue(repoFile("app/src/main/res/drawable/ic_splash.xml").contains("android:translateY=\"0\""))
+        assertFalse(repoFile("app/src/main/res/drawable/ic_splash.xml").contains("<animated-vector"))
+        val feed = repoFile("app/src/main/java/com/holyvideo/app/ui/FeedActivity.kt")
+        val onCreate = feed.substringAfter("override fun onCreate")
+        assertTrue(onCreate.indexOf("installSplashScreen()") < onCreate.indexOf("super.onCreate"))
+        assertTrue(feed.contains("SPLASH_HOLD_MS = 1_000L"))
+        assertTrue(feed.contains("setKeepOnScreenCondition"))
+        val about = repoFile("app/src/main/java/com/holyvideo/app/ui/compose/AboutScreen.kt")
+        assertTrue(about.contains("Modifier.size(96.dp)"))
+        assertTrue(about.contains("RoundedCornerShape(24.dp)"))
+        assertTrue(about.contains("installedIcon(context)"))
+        assertTrue(repoFile("app/build.gradle.kts").contains("libs.androidx.splashscreen"))
+        assertTrue(repoFile("gradle/libs.versions.toml").contains("androidx.core:core-splashscreen"))
+    }
+
+    private fun pathData(xml: String, name: String): String {
+        val start = xml.indexOf("android:name=\"$name\"")
+        check(start >= 0) { name }
+        val key = "android:pathData=\""
+        val data = xml.indexOf(key, start)
+        check(data >= 0) { name }
+        val from = data + key.length
+        return xml.substring(from, xml.indexOf('"', from))
     }
 
     private class Box(val left: Int, val top: Int, val right: Int, val bottom: Int) {

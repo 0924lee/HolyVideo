@@ -461,6 +461,10 @@ def comparison_sheet(coral, letter, shadow):
 
 
 def main():
+    raise SystemExit(
+        "1.7.95 icons come from render_vector_icons.py. "
+        "This extractor would scale the old raster by 0.8 and redraw the shadow. Do not run it."
+    )
     if not SOURCE.is_file():
         raise SystemExit(f"missing source artwork: {SOURCE}")
     rgb = np.asarray(Image.open(SOURCE).convert("RGB"), np.float32)

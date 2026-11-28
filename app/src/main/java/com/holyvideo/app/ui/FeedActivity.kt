@@ -10,7 +10,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
+import android.view.Choreographer
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -30,6 +32,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
@@ -51,6 +54,7 @@ import com.holyvideo.app.data.SettingLatch
 import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.shell.BarTone
 import com.holyvideo.app.shell.MainTab
+import com.holyvideo.app.shell.ShellFrameLog
 import com.holyvideo.app.shell.ShellMotion
 import com.holyvideo.app.shell.ShellNavigation
 import com.holyvideo.app.shell.ShellSlideDriver
@@ -83,8 +87,10 @@ import com.holyvideo.app.telegram.TelegramPlayback
 import com.holyvideo.app.telegram.TelegramTapTrace
 import kotlin.jvm.JvmName
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.holyvideo.app.data.playbackVariants
 import com.holyvideo.app.databinding.ActivityFeedBinding
 
@@ -276,6 +282,9 @@ class FeedActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val splashScreen = installSplashScreen()
+        val splashHoldUntil = SystemClock.uptimeMillis() + SPLASH_HOLD_MS
+        splashScreen.setKeepOnScreenCondition { SystemClock.uptimeMillis() < splashHoldUntil }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         binding = ActivityFeedBinding.inflate(layoutInflater)
@@ -436,6 +445,7 @@ class FeedActivity : AppCompatActivity() {
                     (application as HolyVideoApp).settings.appearance.collect { incoming ->
                         val (shown, persist) = appearanceLatch.offer(incoming)
                         appearanceState.value = shown
+                        appearanceApplied = true
                         syncCatalogBackground(shown.customBackground)
                         if (persist) {
                             PlaybackDebug.note("settings-load", "kind" to "theme", "result" to "merge")
@@ -940,13 +950,33 @@ class FeedActivity : AppCompatActivity() {
     private fun showPlace(next: ShellPlace, resumePlayback: Boolean) {
         val previous = place.tab
         val leavingPlay = previous == MainTab.Play && next.tab != MainTab.Play
+        val returningPlay = resumePlayback && previous != MainTab.Play && next.tab == MainTab.Play
         place = next
         shellBack.isEnabled = ShellNavigation.back(place) != null
-        if (leavingPlay) pauseForTab()
-        if (resumePlayback) resumeFromTab()
+        if (leavingPlay) quietForTab()
         val slide = previous != next.tab && (previous == MainTab.Play || next.tab == MainTab.Play)
         applyPlaybackInset(slideOverlay = slide)
+        if (leavingPlay || returningPlay) {
+            val generation = ++tabMotionGeneration
+            // The first callback only reserves the following vsync. pause/resume
+            // stays off the frame that draws the first shell step.
+            Choreographer.getInstance().postFrameCallback {
+                if (generation != tabMotionGeneration || isFinishing) return@postFrameCallback
+                Choreographer.getInstance().postFrameCallback {
+                    if (generation != tabMotionGeneration || isFinishing) return@postFrameCallback
+                    if (leavingPlay && place.tab != MainTab.Play) pauseForTab()
+                    if (returningPlay && place.tab == MainTab.Play) resumeFromTab()
+                }
+            }
+        }
         PlaybackDebug.note("tab", "tab" to next.tab.name, "page" to next.page.name, "slide" to slide.toString())
+    }
+
+    /** Stops audio on the same frame as the slide. Surface and prefetch work wait for [pauseForTab]. */
+    private fun quietForTab() {
+        if (TabPlayback.pauseForTab(userPaused)) tabPaused = true
+        GSYVideoManager.instance().setNeedMute(true)
+        xPlayback.silenceAll()
     }
 
     private fun onPlayCatalog() {
@@ -985,6 +1015,7 @@ class FeedActivity : AppCompatActivity() {
     private fun resumeActivePlayback() {
         tabPaused = false
         userPaused = false
+        GSYVideoManager.instance().setNeedMute(model.ui.value.muted)
         GSYVideoManager.onResume()
         xPlayback.restoreVisible(play = true, volume = if (model.ui.value.muted) 0f else 1f)
         httpNeighbors.onHostStart()
@@ -1063,9 +1094,26 @@ class FeedActivity : AppCompatActivity() {
     }
 
     private fun syncCatalogBackground(custom: Boolean, force: Boolean = false) {
-        if (!force && custom == backgroundPainted && (!custom || catalogBackground != null)) return
+        if (!force && custom == backgroundPainted && !backgroundPending && (!custom || catalogBackground != null)) return
         backgroundPainted = custom
-        catalogBackground = if (custom) CatalogBackgroundStore.load(this) else null
+        val generation = ++backgroundGeneration
+        backgroundJob?.cancel()
+        if (!custom) {
+            backgroundPending = false
+            catalogBackground = null
+            return
+        }
+        backgroundPending = true
+        shellWarmToken = null
+        backgroundJob = lifecycleScope.launch(Dispatchers.IO) {
+            val bitmap = CatalogBackgroundStore.load(this@FeedActivity)
+            withContext(Dispatchers.Main.immediate) {
+                if (generation != backgroundGeneration || isFinishing) return@withContext
+                catalogBackground = bitmap
+                backgroundPending = false
+                binding.pageShell.post { warmCatalogShell() }
+            }
+        }
     }
 
     @androidx.compose.runtime.Composable
@@ -1099,6 +1147,18 @@ class FeedActivity : AppCompatActivity() {
     }
 
     private var shellWarmToken: String? = null
+    private var appearanceApplied = false
+    private var backgroundPending = false
+    private var backgroundGeneration = 0
+    private var backgroundJob: Job? = null
+    private var warmGeneration = 0
+    private var tabMotionGeneration = 0
+
+    private fun shellFrames(): ShellFrameLog? {
+        val debug = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!debug) return null
+        return ShellFrameLog(java.io.File(cacheDir, ShellFrameLog.FILE_NAME))
+    }
 
     private val shellSlide: ShellSlideDriver by lazy {
         ShellSlideDriver(
@@ -1111,7 +1171,8 @@ class FeedActivity : AppCompatActivity() {
             },
             stillExiting = { place.tab == MainTab.Play },
             widthPx = { shellWidth() },
-            onFrame = ::onShellFrame,
+            onFrame = { onShellFrame() },
+            frameLog = shellFrames(),
         )
     }
 
@@ -1129,10 +1190,13 @@ class FeedActivity : AppCompatActivity() {
      * advances its sample while that move is in progress. The custom picture is
      * already inside the wash, so this does not take a new sample of the shell.
      * A resting frame does neither.
+     *
+     * [translationX] defaults to the view. Warm-up passes synthetic positions
+     * while the view itself stays fully off-screen.
      */
-    private fun onShellFrame() {
+    private fun onShellFrame(translationX: Float = binding.pageShell.translationX) {
         val shell = binding.pageShell
-        val next = BarTone.mix(shell.translationX, shellWidth().toFloat())
+        val next = BarTone.mix(translationX, shellWidth().toFloat())
         val changed = !mixReady || next != catalogMix
         mixReady = true
         if (next != catalogMix) catalogMix = next
@@ -1157,12 +1221,15 @@ class FeedActivity : AppCompatActivity() {
 
     /**
      * The catalog shell used to be GONE until the first leave, so that gesture
-     * paid for the first composition and the first backdrop draw. Draw it once
-     * off-screen while playback is already up, then park it. This does not
-     * pause the player and does not delay the gesture.
+     * paid for the first composition and the first backdrop draw. Keep it
+     * [View.VISIBLE] but fully off-screen, draw a few frames, and sample the
+     * glass path at synthetic translations. Park only after the saved
+     * appearance and custom background are already in this composition.
+     * This does not pause the player and does not delay the gesture.
      */
     private fun warmCatalogShell() {
         if (place.tab != MainTab.Play) return
+        if (!appearanceApplied || backgroundPending) return
         val shell = binding.pageShell
         val width = shellWidth()
         if (width <= 0) {
@@ -1170,6 +1237,7 @@ class FeedActivity : AppCompatActivity() {
             return
         }
         val travel = ShellMotion.travelPx(width)
+        if (shellSlide.sliding) return
         if (shell.visibility == View.VISIBLE && shell.translationX < travel - 1f) return
         val appearance = appearanceState.value
         val token = listOf(
@@ -1180,19 +1248,34 @@ class FeedActivity : AppCompatActivity() {
             appearance.liquidGlass,
             appearance.customBackground,
             appearance.backgroundOpacity,
+            catalogBackground != null,
         ).joinToString(":")
         if (token == shellWarmToken && shell.visibility != View.VISIBLE) return
+        val generation = ++warmGeneration
         shell.translationX = travel
         shell.visibility = View.VISIBLE
-        shellWarmToken = token
         PlaybackDebug.note("shell-warm", "reason" to "offscreen-first-draw")
+        val samples = floatArrayOf(travel, travel * 0.67f, travel * 0.33f, 0f)
+        var step = 0
         val observer = shell.viewTreeObserver
         observer.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
+                if (generation != warmGeneration || place.tab != MainTab.Play || !shellSlide.warmParkAllowed()) {
+                    if (observer.isAlive) observer.removeOnPreDrawListener(this)
+                    return true
+                }
+                if (step < samples.size) {
+                    onShellFrame(samples[step])
+                    step += 1
+                    onShellFrame(travel)
+                    return true
+                }
                 if (observer.isAlive) observer.removeOnPreDrawListener(this)
                 shell.post {
-                    if (place.tab != MainTab.Play) return@post
+                    if (generation != warmGeneration || place.tab != MainTab.Play) return@post
                     if (!shellSlide.warmParkAllowed()) return@post
+                    onShellFrame(travel)
+                    shellWarmToken = token
                     applyShellPlan(ShellMotion.park(shellWidth()))
                 }
                 return true
@@ -1721,6 +1804,7 @@ class FeedActivity : AppCompatActivity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val SPLASH_HOLD_MS = 1_000L
         private const val STATE_POSITION = "playback_position"
         private const val STATE_PAUSED = "playback_paused"
         private const val STATE_LANDSCAPE = "playback_landscape"

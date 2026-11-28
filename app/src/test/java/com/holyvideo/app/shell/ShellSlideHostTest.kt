@@ -30,15 +30,15 @@ class ShellSlideHostTest {
         harness.shell.visibility = View.INVISIBLE
         harness.shell.translationX = 400f
         harness.driver.sync(onCatalog = true, slide = true)
-        val running = harness.driver.runningAnimator
-        assertTrue(running != null && running.isStarted)
+        val running = harness.driver.clockGeneration
+        assertTrue(harness.driver.clockRunning)
         assertEquals(View.VISIBLE, harness.shell.visibility)
         assertEquals(400f, harness.shell.translationX)
 
-        // Robolectric's first choreographer tick finishes a 320ms animator, so step the
-        // same ValueAnimator the activity starts and then draw the view tree.
+        // The production clock is a vsync callback. Tests step the clamped play time
+        // instead of waiting for Robolectric to deliver frames.
         val pullsAtStart = harness.driver.framePulls
-        running!!.currentPlayTime = 48
+        harness.driver.seekPlayTime(48)
         val mid = harness.shell.translationX
         println("SLIDE framePulls start=$pullsAtStart at48=${harness.driver.framePulls}")
         assertTrue("slide frames ${harness.driver.framePulls} after $pullsAtStart", harness.driver.framePulls > pullsAtStart)
@@ -52,12 +52,13 @@ class ShellSlideHostTest {
 
         val before = harness.shell.translationX
         harness.driver.sync(onCatalog = true, slide = false)
-        assertTrue(harness.driver.runningAnimator === running)
-        running.currentPlayTime = 96
+        assertEquals(running, harness.driver.clockGeneration)
+        assertTrue(harness.driver.clockRunning)
+        harness.driver.seekPlayTime(96)
         val after = harness.shell.translationX
         assertTrue("inset snapped $before -> $after", after > 1f && after < before)
 
-        running.end()
+        harness.driver.endClock()
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(0f, harness.shell.translationX, 0f)
         assertEquals(View.VISIBLE, harness.shell.visibility)
@@ -74,8 +75,8 @@ class ShellSlideHostTest {
         harness.shell.translationX = 0f
         harness.exiting = true
         harness.driver.sync(onCatalog = false, slide = true)
-        val leavingAnim = harness.driver.runningAnimator!!
-        leavingAnim.currentPlayTime = 40
+        val leavingAnim = harness.driver.clockGeneration
+        harness.driver.seekPlayTime(40)
         val leaving = harness.shell.translationX
         assertEquals(View.VISIBLE, harness.shell.visibility)
         assertTrue("exit froze at $leaving", leaving > 8f && leaving < 392f)
@@ -83,19 +84,20 @@ class ShellSlideHostTest {
         harness.driver.sync(onCatalog = false, slide = false)
         val held = harness.shell.translationX
         assertTrue("non-slide snap $leaving -> $held", absClose(held, leaving))
-        assertTrue(harness.driver.runningAnimator === leavingAnim)
+        assertEquals(leavingAnim, harness.driver.clockGeneration)
+        assertTrue(harness.driver.clockRunning)
 
         harness.exiting = false
         harness.driver.sync(onCatalog = true, slide = true)
-        val turnedAnim = harness.driver.runningAnimator!!
-        assertTrue(turnedAnim !== leavingAnim)
+        val turnedAnim = harness.driver.clockGeneration
+        assertTrue(turnedAnim != leavingAnim)
         val atRetarget = harness.shell.translationX
         assertTrue("retarget jumped $leaving -> $atRetarget", absClose(atRetarget, leaving))
         var play = 0L
         var turned = harness.shell.translationX
         while (turned >= leaving && play < 1600L) {
             play += 80L
-            turnedAnim.currentPlayTime = play
+            harness.driver.seekPlayTime(play)
             turned = harness.shell.translationX
         }
         assertTrue("retarget should come back toward zero, was $leaving now $turned at $play", turned < leaving)
@@ -108,8 +110,7 @@ class ShellSlideHostTest {
 
         harness.exiting = true
         harness.driver.sync(onCatalog = false, slide = true)
-        val exit = harness.driver.runningAnimator!!
-        exit.end()
+        harness.driver.endClock()
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(View.INVISIBLE, harness.shell.visibility)
         assertTrue(harness.shell.translationX > 390f)
@@ -124,8 +125,7 @@ class ShellSlideHostTest {
         harness.driver.sync(onCatalog = true, slide = true)
         assertTrue(harness.driver.sliding)
         assertTrue(!harness.driver.warmParkAllowed())
-        val running = harness.driver.runningAnimator!!
-        running.end()
+        harness.driver.endClock()
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(0f, harness.shell.translationX, 0f)
         assertTrue(!harness.driver.warmParkAllowed())
@@ -139,18 +139,18 @@ class ShellSlideHostTest {
         harness.shell.visibility = View.INVISIBLE
         harness.shell.translationX = 400f
         harness.driver.sync(onCatalog = true, slide = true)
-        val first = harness.driver.runningAnimator!!
-        first.currentPlayTime = 80
+        val first = harness.driver.clockGeneration
+        harness.driver.seekPlayTime(80)
         val mid = harness.shell.translationX
         assertTrue("mid $mid", mid > 8f && mid < 392f)
         harness.driver.sync(onCatalog = true, slide = true)
-        val second = harness.driver.runningAnimator!!
-        assertTrue(second !== first)
+        val second = harness.driver.clockGeneration
+        assertTrue(second != first)
         assertEquals(mid, harness.shell.translationX, 1.5f)
-        second.currentPlayTime = 30
+        harness.driver.seekPlayTime(30)
         val turned = harness.shell.translationX
         assertTrue("retarget $mid -> $turned", turned < mid)
-        second.end()
+        harness.driver.endClock()
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(0f, harness.shell.translationX, 0f)
         assertTrue(!harness.driver.sliding)
@@ -188,13 +188,13 @@ class ShellSlideHostTest {
         slot.advanceSample(BarTone.shouldRedraw(sliding = false, mixChanged = false))
         assertEquals(0, slot.sampleEpoch)
         driver.sync(onCatalog = true, slide = true)
-        val running = driver.runningAnimator!!
+        assertTrue(driver.clockRunning)
         val afterStart = slot.sampleEpoch
         assertTrue("start frame $afterStart", afterStart > 0)
-        running.currentPlayTime = 48
+        driver.seekPlayTime(48)
         val mid = slot.sampleEpoch
         assertTrue("slide frames $afterStart -> $mid", mid > afterStart)
-        running.end()
+        driver.endClock()
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(0f, shell.translationX, 0f)
         val settled = slot.sampleEpoch

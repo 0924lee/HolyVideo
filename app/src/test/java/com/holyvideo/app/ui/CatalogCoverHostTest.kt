@@ -311,8 +311,23 @@ class CatalogCoverHostTest {
             assertTrue("$label width", box.right - box.left > 24f)
             assertTrue("$label height", box.bottom - box.top >= 48f * density - 4f)
         }
-        val bitmap = Bitmap.createBitmap(width, 1800, Bitmap.Config.ARGB_8888)
-        page.draw(android.graphics.Canvas(bitmap))
+        lateinit var bitmap: Bitmap
+        var inkHeight = 0
+        for (step in 0 until 16) {
+            shadowOf(Looper.getMainLooper()).idle()
+            page.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(1800, MeasureSpec.EXACTLY))
+            page.layout(0, 0, width, 1800)
+            Thread.sleep(15)
+            shadowOf(Looper.getMainLooper()).idle()
+            bitmap = Bitmap.createBitmap(width, 1800, Bitmap.Config.ARGB_8888)
+            page.draw(android.graphics.Canvas(bitmap))
+            val bands = cardBands(bitmap)
+            if (bands.size != 1) continue
+            val ink = bounds(bitmap, bands[0]) { isPlate(it) }
+            inkHeight = ink.bottom - ink.top
+            if (inkHeight > 80) break
+        }
+        assertTrue("cover ink is missing", inkHeight > 80)
         val slot = cardBands(bitmap).single()
         val plate = squareFromInk(bitmap, slot)
         val outside = bitmap.getPixel((plate.left - 8).coerceAtLeast(0), (plate.top + plate.bottom) / 2)
@@ -800,14 +815,16 @@ class CatalogCoverHostTest {
 
     private fun capture(page: ComposeView, height: Int = 1800): Bitmap {
         val width = 1080
-        repeat(3) {
+        lateinit var bitmap: Bitmap
+        repeat(16) {
             shadowOf(Looper.getMainLooper()).idle()
             page.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
             page.layout(0, 0, width, height)
+            Thread.sleep(15)
+            shadowOf(Looper.getMainLooper()).idle()
+            bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            page.draw(android.graphics.Canvas(bitmap))
         }
-        shadowOf(Looper.getMainLooper()).idle()
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        page.draw(android.graphics.Canvas(bitmap))
         return bitmap
     }
 
