@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -30,6 +31,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
@@ -276,6 +278,9 @@ class FeedActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val splashScreen = installSplashScreen()
+        val splashHoldUntil = SystemClock.uptimeMillis() + SPLASH_HOLD_MS
+        splashScreen.setKeepOnScreenCondition { SystemClock.uptimeMillis() < splashHoldUntil }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         binding = ActivityFeedBinding.inflate(layoutInflater)
@@ -1721,6 +1726,7 @@ class FeedActivity : AppCompatActivity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val SPLASH_HOLD_MS = 1_000L
         private const val STATE_POSITION = "playback_position"
         private const val STATE_PAUSED = "playback_paused"
         private const val STATE_LANDSCAPE = "playback_landscape"

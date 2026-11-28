@@ -1,5 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <style name="Theme.HolyVideo.Splash.Base" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/black</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash</item>
+        <item name="windowSplashScreenAnimationDuration">1000</item>
+        <item name="postSplashScreenTheme">@style/Theme.HolyVideo</item>
+    </style>
+
+    <style name="Theme.HolyVideo.Splash" parent="Theme.HolyVideo.Splash.Base" />
+
     <style name="Theme.HolyVideo" parent="Theme.Material3.Dark.NoActionBar">
         <item name="colorPrimary">@color/brass</item>
         <item name="colorOnPrimary">@color/black</item>
