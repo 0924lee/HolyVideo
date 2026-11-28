@@ -21,8 +21,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
@@ -63,13 +61,6 @@ internal data class CatalogWashPaint(
 )
 
 internal val LocalCatalogWash = staticCompositionLocalOf { CatalogWashPaint() }
-
-/**
- * True while a page should keep sampling card glass. The import method stage
- * sets this to false only for the 220ms reveal, and only around those forms.
- * Resting pages leave it true.
- */
-internal val LocalImportMethodGlass = staticCompositionLocalOf { true }
 
 @Composable
 internal fun catalogPageSamplesGlass(): Boolean {
@@ -170,32 +161,7 @@ internal fun CatalogGlassCard(
         GroupCard(content)
         return
     }
-    if (!LocalImportMethodGlass.current) {
-        RevealCard(modifier, content)
-        return
-    }
     GlassCard(modifier = modifier, content = content)
-}
-
-/**
- * Same slot as [GlassCard], without sampling the page backdrop. Used only while
- * the import forms are crossfading, so the shader is not rebuilt every frame.
- */
-@Composable
-private fun RevealCard(
-    modifier: Modifier,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val colors = MiuixTheme.colorScheme
-    Card(
-        modifier = modifier,
-        colors = CardDefaults.defaultColors(
-            color = colors.surface.copy(alpha = 0.88f),
-            contentColor = colors.onSurface,
-        ),
-    ) {
-        Column(content = content)
-    }
 }
 
 /**
