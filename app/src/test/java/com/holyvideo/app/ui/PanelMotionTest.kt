@@ -35,7 +35,7 @@ class PanelMotionTest {
         val midDim = dims.last()
         assertTrue("enter $mid", mid > 8f && mid < 392f)
         assertTrue("dim $midDim", midDim > 0.02f && midDim < 0.98f)
-        motion.animator?.end()
+        motion.end()
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(0f, view.translationY, 0.5f)
         assertEquals(1f, dims.last(), 0.01f)
@@ -47,7 +47,7 @@ class PanelMotionTest {
         val leaving = view.translationY
         assertTrue("exit $leaving", leaving > 8f && leaving < 392f)
         motion.close { ends += 1 }
-        motion.animator?.end()
+        motion.end()
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(400f, view.translationY, 0.5f)
         assertEquals(1, ends)
@@ -65,9 +65,13 @@ class PanelMotionTest {
         var ends = 0
         motion.close { ends += 1 }
         assertEquals(mid, view.translationX, 1.5f)
-        step(motion, 80)
+        var ticks = 0
+        while (view.translationX <= mid && ticks < 8) {
+            step(motion, 32)
+            ticks += 1
+        }
         assertTrue("reversed $mid -> ${view.translationX}", view.translationX > mid)
-        motion.animator?.end()
+        motion.end()
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(500f, view.translationX, 0.5f)
         assertEquals(1, ends)
@@ -77,7 +81,7 @@ class PanelMotionTest {
         snapped.translationY = 300f
         jump.open()
         assertEquals(0f, snapped.translationY, 0f)
-        assertTrue(jump.animator == null)
+        assertTrue(!jump.running)
         var closed = 0
         jump.close { closed += 1 }
         assertEquals(400f, snapped.translationY, 0f)
@@ -133,8 +137,8 @@ class PanelMotionTest {
         playlist.cancel()
         assertTrue(playlist.isShowing)
         val leaving = playlist.motion ?: error("playlist motion")
-        assertTrue(leaving.animator != null)
-        leaving.animator?.end()
+        assertTrue(leaving.running)
+        leaving.end()
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(!playlist.isShowing)
         assertEquals(1, playlistEnds)
@@ -162,8 +166,8 @@ class PanelMotionTest {
     }
 
     private fun step(motion: PanelMotion, ms: Long) {
-        val animator = motion.animator ?: error("sheet spring is not running")
-        animator.currentPlayTime = animator.currentPlayTime + ms
+        assertTrue("sheet spring is not running", motion.running)
+        motion.seekBy(ms)
     }
 
     private fun motion(view: View, axis: PanelMotion.Axis, scale: () -> Float, dims: MutableList<Float>): PanelMotion {

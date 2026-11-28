@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.Choreographer
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -53,6 +54,7 @@ import com.holyvideo.app.data.SettingLatch
 import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.shell.BarTone
 import com.holyvideo.app.shell.MainTab
+import com.holyvideo.app.shell.ShellFrameLog
 import com.holyvideo.app.shell.ShellMotion
 import com.holyvideo.app.shell.ShellNavigation
 import com.holyvideo.app.shell.ShellSlideDriver
@@ -956,10 +958,15 @@ class FeedActivity : AppCompatActivity() {
         applyPlaybackInset(slideOverlay = slide)
         if (leavingPlay || returningPlay) {
             val generation = ++tabMotionGeneration
-            binding.pageShell.post {
-                if (generation != tabMotionGeneration || isFinishing) return@post
-                if (leavingPlay && place.tab != MainTab.Play) pauseForTab()
-                if (returningPlay && place.tab == MainTab.Play) resumeFromTab()
+            // The first callback only reserves the following vsync. pause/resume
+            // stays off the frame that draws the first shell step.
+            Choreographer.getInstance().postFrameCallback {
+                if (generation != tabMotionGeneration || isFinishing) return@postFrameCallback
+                Choreographer.getInstance().postFrameCallback {
+                    if (generation != tabMotionGeneration || isFinishing) return@postFrameCallback
+                    if (leavingPlay && place.tab != MainTab.Play) pauseForTab()
+                    if (returningPlay && place.tab == MainTab.Play) resumeFromTab()
+                }
             }
         }
         PlaybackDebug.note("tab", "tab" to next.tab.name, "page" to next.page.name, "slide" to slide.toString())
@@ -1147,6 +1154,12 @@ class FeedActivity : AppCompatActivity() {
     private var warmGeneration = 0
     private var tabMotionGeneration = 0
 
+    private fun shellFrames(): ShellFrameLog? {
+        val debug = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!debug) return null
+        return ShellFrameLog(java.io.File(cacheDir, ShellFrameLog.FILE_NAME))
+    }
+
     private val shellSlide: ShellSlideDriver by lazy {
         ShellSlideDriver(
             shell = binding.pageShell,
@@ -1159,6 +1172,7 @@ class FeedActivity : AppCompatActivity() {
             stillExiting = { place.tab == MainTab.Play },
             widthPx = { shellWidth() },
             onFrame = { onShellFrame() },
+            frameLog = shellFrames(),
         )
     }
 

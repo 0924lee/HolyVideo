@@ -32,7 +32,7 @@ internal class PanelMotion(
     enum class Axis { X, Y }
 
     private val spring = MotionPace.catalogSpring(threshold = 0.5f, velocityThreshold = 24f)
-    private val clock = ViewSpring(spring, ::sample, ::settled)
+    private val clock = ViewSpring(spring, ::sample, ::settled, durationScale)
     private var opened = false
     private var closing = false
     private var closed = false
@@ -40,8 +40,16 @@ internal class PanelMotion(
     private var onClosed: (() -> Unit)? = null
     var onOpened: (() -> Unit)? = null
 
-    val animator get() = clock.animator
-    val active: Boolean get() = clock.animator != null
+    val running: Boolean get() = clock.running
+
+    private var clockPlay = 0L
+
+    internal fun seekBy(ms: Long) {
+        clockPlay += ms
+        clock.seekPlayTime(clockPlay)
+    }
+
+    fun end() = clock.end()
 
     /** Position a layout pass should keep. The sheet behavior writes its own offset. */
     fun heldTranslation(): Float = if (!opened) hidden else spring.value
@@ -55,6 +63,7 @@ internal class PanelMotion(
             return
         }
         place(hidden, 0f)
+        clockPlay = 0L
         clock.start(hidden, 0f, shown)
     }
 
@@ -63,16 +72,15 @@ internal class PanelMotion(
         closing = true
         onClosed = onEnd
         val at = if (opened) spring.value else hidden
-        if (durationScale() <= 0f || abs(at - hidden) <= 0.5f && clock.animator == null) {
+        if (durationScale() <= 0f || abs(at - hidden) <= 0.5f && !clock.running) {
             place(hidden, 0f)
             finish()
             return
         }
         val speed = spring.velocity
-        val previous = clock.animator
         clock.abandon()
-        previous?.cancel()
         opened = true
+        clockPlay = 0L
         clock.start(at, speed, hidden)
     }
 
