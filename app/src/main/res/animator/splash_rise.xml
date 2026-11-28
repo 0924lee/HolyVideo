@@ -6,7 +6,7 @@
     <propertyValuesHolder android:propertyName="translateY">
         <keyframe
             android:fraction="0"
-            android:value="720" />
+            android:value="800" />
         <keyframe
             android:fraction="0.78"
             android:interpolator="@android:interpolator/fast_out_slow_in"

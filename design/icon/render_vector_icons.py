@@ -7,8 +7,8 @@ This script draws them 1:1. It does not multiply by 0.8, and it does not read
 holyvideo-icon-d-source.jpg.
 
 The splash drawables are rewritten from the same path data so the strings
-cannot drift. Splash framing (scale 1.5 about 512, 512, clipped to the ivory
-plate) lives only in those drawables. They are not adaptive icons.
+cannot drift. The mark sits 1:1 on the full ivory plate. It is not scaled,
+and those drawables are not adaptive icons.
 """
 
 from __future__ import annotations
@@ -200,12 +200,11 @@ def save_png(path: Path, image: np.ndarray, mode: str) -> None:
 
 
 def splash_xml(coral: str, letter: str, rising: bool) -> str:
-    translate = "720" if rising else "0"
+    translate = "800" if rising else "0"
     alpha = "0" if rising else "1"
     return f"""<?xml version="1.0" encoding="utf-8"?>
-<!-- Splash plate is the center 2/3 of the 1024 layer: the emblem is scaled
-     1.5x about (512, 512) and clipped to the 25% ivory plate. This drawable
-     is not an adaptive icon. -->
+<!-- Same 1024 paths as the launcher foreground, placed 1:1 on the full
+     ivory plate. This drawable is not an adaptive icon. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
@@ -220,25 +219,18 @@ def splash_xml(coral: str, letter: str, rising: bool) -> str:
             android:name="plateClip"
             android:pathData="{PLATE}" />
         <group
-            android:name="frame"
-            android:pivotX="512"
-            android:pivotY="512"
-            android:scaleX="1.5"
-            android:scaleY="1.5">
-            <group
-                android:name="rise"
-                android:translateY="{translate}">
-                <path
-                    android:name="coral"
-                    android:fillAlpha="{alpha}"
-                    android:fillColor="#FF625B"
-                    android:pathData="{coral}" />
-                <path
-                    android:name="letter"
-                    android:fillAlpha="{alpha}"
-                    android:fillColor="#FFFFFF"
-                    android:pathData="{letter}" />
-            </group>
+            android:name="rise"
+            android:translateY="{translate}">
+            <path
+                android:name="coral"
+                android:fillAlpha="{alpha}"
+                android:fillColor="#FF625B"
+                android:pathData="{coral}" />
+            <path
+                android:name="letter"
+                android:fillAlpha="{alpha}"
+                android:fillColor="#FFFFFF"
+                android:pathData="{letter}" />
         </group>
     </group>
 </vector>

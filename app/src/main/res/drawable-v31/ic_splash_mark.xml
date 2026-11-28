@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Splash plate is the center 2/3 of the 1024 layer: the emblem is scaled
-     1.5x about (512, 512) and clipped to the 25% ivory plate. This drawable
-     is not an adaptive icon. -->
+<!-- Same 1024 paths as the launcher foreground, placed 1:1 on the full
+     ivory plate. This drawable is not an adaptive icon. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
@@ -16,14 +15,8 @@
             android:name="plateClip"
             android:pathData="M 256 0 H 768 A 256 256 0 0 1 1024 256 V 768 A 256 256 0 0 1 768 1024 H 256 A 256 256 0 0 1 0 768 V 256 A 256 256 0 0 1 256 0 Z" />
         <group
-            android:name="frame"
-            android:pivotX="512"
-            android:pivotY="512"
-            android:scaleX="1.5"
-            android:scaleY="1.5">
-            <group
-                android:name="rise"
-                android:translateY="720">
+            android:name="rise"
+            android:translateY="800">
                 <path
                     android:name="coral"
                     android:fillAlpha="0"
@@ -35,6 +28,5 @@
                     android:fillColor="#FFFFFF"
                     android:pathData="M 582.00 413.00 C 593.32 413.00 602.50 422.18 602.50 433.50 L 602.50 603.00 C 602.50 614.32 593.32 623.50 582.00 623.50 C 570.68 623.50 561.50 614.32 561.50 603.00 L 561.50 548.50 C 561.50 542.42 556.58 537.50 550.50 537.50 L 453.50 537.50 C 447.42 537.50 442.50 542.42 442.50 548.50 L 442.50 576.00 C 442.50 604.00 431.90 613.23 421.00 630.00 C 404.20 652.40 361.46 661.37 352.20 676.80 C 352.84 660.81 354.57 658.57 362.00 640.00 C 372.67 616.29 401.50 600.00 401.50 576.00 L 401.50 492.00 C 401.50 454.00 358.62 432.15 347.50 418.00 C 344.03 411.92 351.35 412.26 347.74 408.80 C 344.76 405.94 345.68 402.32 349.97 400.02 C 354.26 397.72 360.83 397.34 365.89 399.09 C 373.45 401.71 412.50 400.29 420.50 400.29 L 420.50 400.29 C 432.65 400.29 442.50 410.14 442.50 422.29 L 442.50 490.50 C 442.50 496.58 447.42 501.50 453.50 501.50 L 550.50 501.50 C 556.58 501.50 561.50 496.58 561.50 490.50 L 561.50 433.50 C 561.50 422.18 570.68 413.00 582.00 413.00 Z" />
             </group>
-        </group>
     </group>
 </vector>

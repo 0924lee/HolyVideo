@@ -13,8 +13,8 @@ class LauncherIconTest {
     @Test
     fun adaptiveIconSeparatesIvoryBackgroundFromTheEmblem() {
         val gradle = repoFile("app/build.gradle.kts")
-        assertTrue(gradle.contains("versionName = \"1.7.95\""))
-        assertTrue(gradle.contains("versionCode = 119"))
+        assertTrue(gradle.contains("versionName = \"1.7.96\""))
+        assertTrue(gradle.contains("versionCode = 120"))
         assertTrue(gradle.contains("applicationId = \"com.holyvideo.app\""))
         assertTrue(gradle.contains("minSdk = 26"))
 
@@ -126,10 +126,8 @@ class LauncherIconTest {
         ).forEach { path ->
             val xml = repoFile(path)
             assertFalse(path, xml.contains("adaptive-icon"))
-            assertTrue(path, xml.contains("android:scaleX=\"1.5\""))
-            assertTrue(path, xml.contains("android:scaleY=\"1.5\""))
-            assertTrue(path, xml.contains("android:pivotX=\"512\""))
-            assertTrue(path, xml.contains("android:pivotY=\"512\""))
+            assertFalse(path, xml.contains("android:scaleX"))
+            assertFalse(path, xml.contains("android:scaleY"))
             assertEquals(path, coral, pathData(xml, "coral"))
             assertEquals(path, letter, pathData(xml, "letter"))
         }
@@ -178,7 +176,7 @@ class LauncherIconTest {
         val rise = repoFile("app/src/main/res/animator/splash_rise.xml")
         assertTrue(rise.contains("android:duration=\"1000\""))
         assertTrue(rise.contains("android:fraction=\"0.78\""))
-        assertTrue(rise.contains("android:value=\"720\""))
+        assertTrue(rise.contains("android:value=\"800\""))
         assertTrue(rise.contains("android:value=\"-18\""))
         assertTrue(rise.contains("android:value=\"0\""))
         assertTrue(rise.contains("@android:interpolator/fast_out_slow_in"))
@@ -186,7 +184,7 @@ class LauncherIconTest {
         assertTrue(fade.contains("android:duration=\"220\""))
         assertTrue(fade.contains("android:propertyName=\"fillAlpha\""))
         assertTrue(fade.contains("@android:interpolator/fast_out_slow_in"))
-        assertTrue(repoFile("app/src/main/res/drawable-v31/ic_splash_mark.xml").contains("android:translateY=\"720\""))
+        assertTrue(repoFile("app/src/main/res/drawable-v31/ic_splash_mark.xml").contains("android:translateY=\"800\""))
         assertTrue(repoFile("app/src/main/res/drawable/ic_splash.xml").contains("android:translateY=\"0\""))
         assertFalse(repoFile("app/src/main/res/drawable/ic_splash.xml").contains("<animated-vector"))
         val feed = repoFile("app/src/main/java/com/holyvideo/app/ui/FeedActivity.kt")
