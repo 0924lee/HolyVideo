@@ -11,6 +11,12 @@ import android.animation.ValueAnimator
  * settles, which is well before that. Play time already follows the system
  * animator duration scale, so a scale of 0 ends immediately and a scale
  * above 1 stretches the same spring. Window animation scale is not involved.
+ *
+ * A stalled main thread must not feed the whole gap into one [SpringRun.step].
+ * Production samples keep at most [MAX_FRAME_MS] (about two frames at 60Hz,
+ * or three frames at 120Hz) and drop the rest, so the shell slows down
+ * instead of jumping. Tests that need to skip ahead call [advanceUnclamped],
+ * which is not used on the production path.
  */
 internal class ViewSpring(
     private val spring: SpringRun,
@@ -27,6 +33,18 @@ internal class ViewSpring(
         animator = null
     }
 
+    /**
+     * Steps [dtMs] in full. Host tests use this to fast-forward a clock.
+     * The animator listener never calls it.
+     */
+    internal fun advanceUnclamped(dtMs: Long) {
+        if (dtMs <= 0L) return
+        val settled = spring.step(dtMs / 1000f)
+        onSample()
+        val running = animator
+        if (settled && running != null) stop(running)
+    }
+
     fun start(value: Float, velocity: Float, target: Float) {
         spring.value = value
         spring.velocity = velocity
@@ -37,10 +55,11 @@ internal class ViewSpring(
         running.addUpdateListener {
             if (animator !== running) return@addUpdateListener
             val play = running.currentPlayTime
-            val dt = (play - last).coerceAtLeast(0L)
+            val raw = (play - last).coerceAtLeast(0L)
             last = play
-            if (dt <= 0L) return@addUpdateListener
-            val settled = spring.step(dt / 1000f)
+            if (raw <= 0L) return@addUpdateListener
+            val stepped = raw.coerceAtMost(MAX_FRAME_MS)
+            val settled = spring.step(stepped / 1000f)
             onSample()
             if (settled) stop(running)
         }
@@ -68,5 +87,8 @@ internal class ViewSpring(
 
     companion object {
         const val BUDGET_MS = 1600L
+
+        /** Upper bound for one production sample. Leftover play time is dropped. */
+        const val MAX_FRAME_MS = 32L
     }
 }

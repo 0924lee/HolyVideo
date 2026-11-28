@@ -33,6 +33,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -549,7 +552,7 @@ internal fun CatalogCard(
                     photo = when {
                         !showPhoto -> null
                         preview != null -> {
-                            { FadedCoverImage(preview) }
+                            { FadedCoverImage(preview, "preview:${item.id}:${System.identityHashCode(preview)}") }
                         }
                         telegramFile != null -> {
                             {
@@ -641,6 +644,7 @@ private fun CoverImage(model: Any, cacheKey: String, onFailed: () -> Unit) {
                 .scale(Scale.FILL)
                 .memoryCacheKey(cacheKey)
                 .diskCacheKey(cacheKey)
+                // Software pixels: the fade reads them off the composition thread.
                 .allowHardware(false)
                 .build(),
         )
@@ -648,7 +652,7 @@ private fun CoverImage(model: Any, cacheKey: String, onFailed: () -> Unit) {
         if (bitmap == null) failed.value() else image = bitmap.asImageBitmap()
     }
     val current = image
-    if (current != null) FadedCoverImage(current)
+    if (current != null) FadedCoverImage(current, cacheKey)
 }
 
 /**
@@ -657,26 +661,44 @@ private fun CoverImage(model: Any, cacheKey: String, onFailed: () -> Unit) {
  * shows through. This does not sample the page or wash toward a card color.
  */
 @Composable
-private fun FadedCoverImage(bitmap: ImageBitmap) {
+private fun FadedCoverImage(bitmap: ImageBitmap, cacheKey: String) {
     val density = LocalDensity.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val widthPx = with(density) { maxWidth.roundToPx() }.coerceAtLeast(1)
         val heightPx = with(density) { maxHeight.roundToPx() }.coerceAtLeast(1)
         val blurPx = with(density) { CoverBlurRadius.toPx() }
-        val shown = remember(bitmap, widthPx, heightPx, blurPx) {
-            fadeCoverBitmap(bitmap, widthPx, heightPx, blurPx)
+        val key = CoverFade.Key(cacheKey, widthPx, heightPx, (blurPx * 1000f).toInt())
+        var shown by remember(key) { mutableStateOf(CoverFade.peek(key)) }
+        LaunchedEffect(key, bitmap) {
+            CoverFade.peek(key)?.let { cached ->
+                shown = cached
+                return@LaunchedEffect
+            }
+            val token = CoverFade.begin(key)
+            val faded = withContext(Dispatchers.Default) {
+                fadeCoverBitmap(bitmap, widthPx, heightPx, blurPx)
+            }
+            if (isActive && CoverFade.publish(key, token, faded)) shown = faded
         }
-        Image(
-            shown,
-            contentDescription = null,
-            modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.FillBounds,
-        )
+        val paint = shown
+        if (paint != null) {
+            Image(
+                paint,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.FillBounds,
+            )
+        }
     }
 }
 
 private fun fadeCoverBitmap(source: ImageBitmap, destW: Int, destH: Int, blurPx: Float): ImageBitmap {
-    val src = source.asAndroidBitmap()
+    val raw = source.asAndroidBitmap()
+    val src = if (raw.config == Bitmap.Config.HARDWARE) {
+        raw.copy(Bitmap.Config.ARGB_8888, false) ?: return source
+    } else {
+        raw
+    }
     val out = Bitmap.createBitmap(destW, destH, Bitmap.Config.ARGB_8888)
     val canvas = android.graphics.Canvas(out)
     val srcW = src.width.toFloat().coerceAtLeast(1f)
