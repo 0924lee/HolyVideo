@@ -25,12 +25,15 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
@@ -39,6 +42,7 @@ import androidx.core.view.updatePadding
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.bottomsheet.BottomSheetDialog
@@ -63,7 +67,11 @@ import com.holyvideo.app.shell.ShellPlace
 import com.holyvideo.app.shell.ShellSlidePlan
 import com.holyvideo.app.shell.TabPlayback
 import com.holyvideo.app.shell.stored
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.holyvideo.app.ui.compose.AppShell
+import com.holyvideo.app.ui.compose.UpdateSheet
+import com.holyvideo.app.update.UpdateCheck
+import com.holyvideo.app.update.UpdateCoordinator
 import com.holyvideo.app.ui.compose.CatalogBackdropSlot
 import com.holyvideo.app.ui.compose.CatalogBarLink
 import com.holyvideo.app.ui.compose.SharedTabBar
@@ -96,6 +104,10 @@ import com.holyvideo.app.databinding.ActivityFeedBinding
 
 class FeedActivity : AppCompatActivity() {
     private lateinit var binding: ActivityFeedBinding
+    private val updates by lazy { UpdateCoordinator(applicationContext) }
+    private val autoUpdateCheck = Runnable {
+        if (!isFinishing) updates.checkAutomatically()
+    }
     private val catalogBackdrop = CatalogBackdropSlot()
     private val catalogBarLink = CatalogBarLink()
     private val model: FeedViewModel by viewModels()
@@ -420,6 +432,8 @@ class FeedActivity : AppCompatActivity() {
         binding.playBar.isFocusable = false
         binding.pageShell.setContent { catalogContent() }
         binding.playBar.setContent { barContent() }
+        bindUpdateSheet()
+        binding.root.postDelayed(autoUpdateCheck, SPLASH_HOLD_MS)
         syncShellVisibility()
         binding.pageShell.post { warmCatalogShell() }
 
@@ -1036,8 +1050,36 @@ class FeedActivity : AppCompatActivity() {
         Toast.makeText(this, if (cleared) "已清除播放缓存" else "没能清除缓存", Toast.LENGTH_SHORT).show()
     }
 
+    private fun bindUpdateSheet() {
+        binding.updateHost.setViewTreeLifecycleOwner(this)
+        binding.updateHost.setViewTreeSavedStateRegistryOwner(this)
+        binding.updateHost.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+        lifecycleScope.launch {
+            updates.state.collect { state ->
+                if (state.showSheet) binding.updateHost.visibility = View.VISIBLE
+            }
+        }
+        binding.updateHost.setContent {
+            val state by updates.state.collectAsState()
+            var covering by remember { mutableStateOf(false) }
+            SideEffect {
+                if (state.showSheet) covering = true
+                binding.updateHost.visibility = if (state.showSheet || covering) View.VISIBLE else View.GONE
+            }
+            UpdateSheet(
+                state = state,
+                onLater = updates::dismiss,
+                onAction = { updates.onAction(this@FeedActivity) },
+                onDismissFinished = {
+                    if (!updates.state.value.showSheet) covering = false
+                },
+            )
+        }
+    }
+
     @androidx.compose.runtime.Composable
     private fun catalogContent() {
+        val updateState by updates.state.collectAsState()
         val currentPlace by shellPlace
         val appearance by appearanceState
         val feed by model.ui.collectAsState()
@@ -1071,6 +1113,9 @@ class FeedActivity : AppCompatActivity() {
             },
             onClearCache = { clearPlaybackCache() },
             onExportDebug = ::exportDebugLog,
+            updateSummary = updateState.summary,
+            updateEnabled = updateState.check != UpdateCheck.Checking,
+            onCheckUpdate = updates::checkFromSettings,
             xCollect = xCollectModel,
             telegramCollect = telegramCollectModel,
             onOpenImport = { showPlace(ShellNavigation.openImport(), resumePlayback = false) },
@@ -1216,6 +1261,7 @@ class FeedActivity : AppCompatActivity() {
         binding.playBar.visibility = if (showBar) View.VISIBLE else View.GONE
         binding.pageShell.translationZ = 0f
         binding.playBar.translationZ = 1f
+        binding.updateHost.translationZ = 8f
         shellSlide.sync(onCatalog = pages, slide = slideOverlay)
     }
 
@@ -1764,6 +1810,7 @@ class FeedActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (::binding.isInitialized) binding.root.removeCallbacks(autoUpdateCheck)
         chromeHandler.removeCallbacks(hideChrome)
         PlaybackDebug.note("lifecycle", "state" to "destroy")
         httpNeighbors.onExit()

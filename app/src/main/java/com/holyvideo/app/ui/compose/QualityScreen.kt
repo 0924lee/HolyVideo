@@ -1,10 +1,13 @@
 package com.holyvideo.app.ui.compose
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.contentDescription
@@ -14,6 +17,7 @@ import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.catalog.SourceVariant
 import com.holyvideo.app.catalog.SourceVariants
 import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
+import top.yukonga.miuix.kmp.glass.GlassMotion
 import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.glass.GlassPopupSizing
@@ -33,7 +37,9 @@ fun QualityScreen(
     pikpak: Boolean = false,
     maxHeightDp: Int,
     anchorInWindow: Rect,
+    show: Boolean,
     onDismiss: () -> Unit,
+    onDismissFinished: () -> Unit,
     onPick: (QualityTier) -> Unit,
 ) {
     val resolved = SourceVariants.choose(variants, tier)
@@ -55,7 +61,9 @@ fun QualityScreen(
             resolvedUrl = resolved?.url,
             maxHeightDp = maxHeightDp,
             anchorInWindow = anchorInWindow,
+            show = show,
             onDismiss = onDismiss,
+            onDismissFinished = onDismissFinished,
             onPick = onPick,
         )
     }
@@ -69,12 +77,30 @@ private fun BoxScope.QualityDropdown(
     resolvedUrl: String?,
     maxHeightDp: Int,
     anchorInWindow: Rect,
+    show: Boolean,
     onDismiss: () -> Unit,
+    onDismissFinished: () -> Unit,
     onPick: (QualityTier) -> Unit,
 ) {
     val anchor = rememberGlassPopupAnchor()
+    LaunchedEffect(show) {
+        if (show) return@LaunchedEffect
+        val base = GlassMotion.arcBounds<Float>(false)
+        try {
+            Animatable(1f).animateTo(
+                0f,
+                spring(
+                    dampingRatio = base.dampingRatio,
+                    stiffness = base.stiffness,
+                    visibilityThreshold = 0.0015f,
+                ),
+            )
+        } finally {
+            onDismissFinished()
+        }
+    }
     GlassDropdownPopup(
-        show = true,
+        show = show,
         onDismissRequest = onDismiss,
         anchorBounds = anchorInWindow,
         backdrop = null,

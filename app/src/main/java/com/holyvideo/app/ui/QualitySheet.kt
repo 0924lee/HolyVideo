@@ -4,6 +4,7 @@ import android.app.Dialog
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.util.DisplayMetrics
+import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
@@ -58,6 +59,15 @@ object QualitySheet {
         val dialog = Dialog(activity, com.google.android.material.R.style.Theme_Material3_Dark_Dialog)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         var anchor by mutableStateOf(fallbackAnchor(metrics.widthPixels.toFloat(), metrics.heightPixels.toFloat(), landscape))
+        var show by mutableStateOf(true)
+        var chosen by mutableStateOf<QualityTier?>(null)
+        var closing = false
+        fun beginClose(pick: QualityTier?) {
+            if (closing) return
+            closing = true
+            chosen = pick
+            show = false
+        }
         val compose = ComposeView(activity).apply {
             setViewTreeLifecycleOwner(activity)
             setViewTreeSavedStateRegistryOwner(activity)
@@ -75,12 +85,18 @@ object QualitySheet {
                         pikpak = pikpak,
                         maxHeightDp = frame.heightDp,
                         anchorInWindow = anchor,
-                        onDismiss = { dialog.dismiss() },
-                        onPick = { picked ->
-                            ScreenLog.action("quality", "pick-${picked.kind}")
-                            onPick(picked)
-                            dialog.dismiss()
+                        show = show,
+                        onDismiss = { beginClose(null) },
+                        onDismissFinished = {
+                            val picked = chosen
+                            chosen = null
+                            if (picked != null) {
+                                ScreenLog.action("quality", "pick-${picked.kind}")
+                                onPick(picked)
+                            }
+                            if (dialog.isShowing) dialog.dismiss()
                         },
+                        onPick = { picked -> beginClose(picked) },
                     )
                 }
             }
@@ -89,6 +105,12 @@ object QualitySheet {
             compose,
             ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
+        dialog.setCancelable(false)
+        dialog.setOnKeyListener { _, keyCode, event ->
+            if (keyCode != KeyEvent.KEYCODE_BACK) return@setOnKeyListener false
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) beginClose(null)
+            true
+        }
         dialog.setOnDismissListener { onDismiss() }
         dialog.window?.apply {
             setWindowAnimations(0)

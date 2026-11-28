@@ -1314,24 +1314,38 @@ internal fun ActionRow(
     onClick: () -> Unit,
     destructive: Boolean = false,
     icon: ImageVector? = null,
+    summary: String = "",
+    enabled: Boolean = true,
 ) {
     val colors = MiuixTheme.colorScheme
+    val styles = MiuixTheme.textStyles
     if (icon == null) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .clickable(onClick = onClick)
+                .clickable(enabled = enabled, onClick = onClick)
                 .padding(horizontal = 16.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
-            Text(
-                title,
-                color = if (destructive) colors.error else colors.primary,
-                style = MiuixTheme.textStyles.body1,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Column {
+                Text(
+                    title,
+                    color = if (destructive) colors.error else colors.primary,
+                    style = styles.body1,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (summary.isNotBlank()) {
+                    Text(
+                        summary,
+                        color = colors.onSurfaceVariantSummary,
+                        style = styles.footnote1,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
         return
     }
@@ -1339,7 +1353,7 @@ internal fun ActionRow(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1349,13 +1363,25 @@ internal fun ActionRow(
             modifier = Modifier.padding(end = 12.dp).size(24.dp),
             tint = if (destructive) colors.error else colors.onSurface,
         )
-        Text(
-            title,
-            color = if (destructive) colors.error else colors.onSurface,
-            style = MiuixTheme.textStyles.body1,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                color = if (destructive) colors.error else colors.onSurface,
+                style = styles.body1,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (summary.isNotBlank()) {
+                Text(
+                    summary,
+                    modifier = Modifier.padding(top = 2.dp),
+                    color = colors.onSurfaceVariantSummary,
+                    style = styles.footnote1,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 

@@ -22,10 +22,19 @@ android {
         applicationId = "com.holyvideo.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 122
-        versionName = "1.7.98"
+        versionCode = 123
+        versionName = "1.7.99"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            enableV1Signing = false
+            enableV2Signing = true
+            enableV3Signing = false
+            enableV4Signing = false
+        }
     }
 
     buildTypes {
@@ -41,7 +50,6 @@ android {
             isDebuggable = false
             isMinifyEnabled = false
             signingConfig = signingConfigs.getByName("debug")
-            versionNameSuffix = "-nodebug"
             matchingFallbacks += listOf("debug")
         }
     }

@@ -212,6 +212,7 @@ internal fun CatalogGlassHeader(
         backdrop = sample,
         style = GlassDefaults.style(dark),
         defaultWindowInsetsPadding = false,
+        bandOverhang = 32.dp,
         modifier = modifier,
         navigationIcon = { navigationIcon?.invoke() },
         actions = actions,
