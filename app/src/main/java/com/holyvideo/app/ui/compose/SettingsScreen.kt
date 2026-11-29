@@ -41,6 +41,9 @@ fun SettingsScreen(
     onMuted: (Boolean) -> Unit,
     onClearCache: () -> Unit,
     onExportDebug: () -> Unit,
+    updateSummary: String = "",
+    updateEnabled: Boolean = true,
+    onCheckUpdate: () -> Unit = {},
     onClose: (() -> Unit)? = null,
     onOpenTheme: (() -> Unit)? = null,
     onOpenAbout: (() -> Unit)? = null,
@@ -236,6 +239,14 @@ fun SettingsScreen(
                 ScreenLog.action("settings", "export-debug")
                 onExportDebug()
             })
+            Hairline()
+            ActionRow(
+                "检测更新",
+                onClick = onCheckUpdate,
+                icon = HolyIcons.Loop,
+                summary = updateSummary,
+                enabled = updateEnabled,
+            )
             if (onOpenAbout != null) {
                 Hairline()
                 NavRow(
