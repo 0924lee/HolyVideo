@@ -128,13 +128,15 @@ class PikPakCollectViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val folderId = state.path.lastOrNull()?.id.orEmpty()
-        val title = state.path.joinToString("/") { it.name }.ifBlank { "网盘根目录" }
+        val title = pikpakImportTitle(state.path)
+        val browse = state.path.joinToString("/") { it.name }.ifBlank { "网盘根目录" }
         importJob = viewModelScope.launch {
             _ui.update { it.copy(importing = true, busy = true, failed = false, canPlay = false, status = "正在列出") }
             try {
                 val outcome = hub.collect(
                     folderId = folderId,
                     title = title,
+                    folderPath = browse,
                     onProgress = { line -> _ui.update { current -> current.copy(status = line) } },
                     shouldContinue = { imports.allow(token) },
                 )
@@ -176,7 +178,7 @@ class PikPakCollectViewModel(app: Application) : AndroidViewModel(app) {
                         busy = false,
                         failed = false,
                         canPlay = false,
-                        status = "「$title」已取消，这次没有写入目录。",
+                        status = "「$browse」已取消，这次没有写入目录。",
                     )
                 }
             } catch (error: Exception) {
@@ -254,5 +256,11 @@ class PikPakCollectViewModel(app: Application) : AndroidViewModel(app) {
 
 internal fun pikpakImportWrites(stop: PikPakWalkStop?, videos: Int): Boolean =
     stop == null && videos > 0
+
+/** Resource name for a new PikPak import: the folder the user is in, not the browse path. */
+internal fun pikpakImportTitle(path: List<PikPakFolder>): String {
+    if (path.isEmpty()) return "网盘根目录"
+    return path.last().name.trim().ifBlank { "未命名文件夹" }
+}
 
 internal fun pikpakFolderProgress(listed: Int): String = "正在读取文件夹：已列出 $listed 个"

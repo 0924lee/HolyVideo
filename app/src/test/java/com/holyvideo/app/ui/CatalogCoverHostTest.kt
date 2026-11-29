@@ -117,18 +117,12 @@ class CatalogCoverHostTest {
             assertFalse("the photo paints wider than the square", isPlate(outside))
             plate
         }
-        val tallCard = cards[5]
-        val tallPlate = plates[5]
-        assertTrue(
-            "square grew with the card (${tallPlate.bottom} vs ${tallCard.bottom})",
-            tallPlate.bottom < tallCard.bottom - 30,
-        )
         val side = plates.first().bottom - plates.first().top
         plates.forEach { plate ->
             assertTrue("slot changed ${plate.bottom - plate.top} vs $side", abs((plate.bottom - plate.top) - side) <= 6)
             assertTrue(abs((plate.right - plate.left) - side) <= 6)
         }
-        val heights = cards.filterIndexed { index, _ -> index != 5 }.map { it.bottom - it.top }
+        val heights = cards.map { it.bottom - it.top }
         heights.forEach { height ->
             assertTrue("card height $height vs ${heights.first()}", abs(height - heights.first()) <= 8)
         }
@@ -614,7 +608,7 @@ class CatalogCoverHostTest {
             card(
                 platform = "x",
                 cover = PHOTO_URL,
-                title = "测试素材 16:9 非真实视频 标题换行后正方形不能跟着变高",
+                title = "测试素材 16:9 非真实视频 很长的标题只占一行正方形不能跟着变高",
                 preview = plate(16, 9, "16:9"),
             )
             card(platform = "telegram", cover = "", title = "测试素材 非真实视频", preview = null)

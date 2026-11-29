@@ -459,6 +459,28 @@ internal fun catalogMark(platform: String): ImageVector = when (platform) {
     else -> HolyIcons.Resources
 }
 
+/**
+ * Title drawn on a resource card.
+ * A PikPak catalog whose stored name is still the browse path shows only the
+ * selected folder. A custom name is kept as written. Other sources are not split.
+ */
+internal fun catalogCardTitle(platform: String, name: String, customName: String): String {
+    val custom = customName.trim()
+    if (custom.isNotEmpty()) return custom
+    val stored = name.trim()
+    if (platform != "pikpak") return stored
+    return pikpakFolderDisplayName(stored)
+}
+
+internal fun pikpakFolderDisplayName(stored: String): String {
+    val trimmed = stored.trim()
+    if (!trimmed.contains('/')) return trimmed
+    val leaf = trimmed.split('/').lastOrNull { it.isNotBlank() }?.trim().orEmpty()
+    return leaf.ifBlank { trimmed }
+}
+
+internal fun CatalogEntity.cardTitle(): String = catalogCardTitle(sourcePlatform, name, customName)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CatalogCard(
@@ -504,10 +526,10 @@ internal fun CatalogCard(
                             .then(playTarget()),
                     ) {
                         Text(
-                            item.displayTitle(),
+                            item.cardTitle(),
                             color = colors.onSurface,
                             style = styles.body1,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(detail, modifier = Modifier.padding(top = 2.dp), color = colors.onSurfaceVariantSummary, style = styles.footnote1)

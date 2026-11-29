@@ -7,6 +7,7 @@ import com.holyvideo.app.catalog.SourceDocument
 import com.holyvideo.app.catalog.SourceKind
 import com.holyvideo.app.catalog.directlyPlayable
 import com.holyvideo.app.player.PlaybackDebugLog
+import com.holyvideo.app.ui.pikpakImportTitle
 import com.holyvideo.app.ui.pikpakImportWrites
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
@@ -69,6 +70,32 @@ class PikPakImportTest {
         )
         assertEquals(SourceKind.PikPak, source.kind)
         assertEquals(listOf("user-sub"), source.handles)
+    }
+
+    @Test
+    fun newImportUsesTheSelectedFolderName() {
+        val path = listOf(
+            PikPakFolder("parent", "Shared"),
+            PikPakFolder("child", "Selected"),
+        )
+        assertEquals("Selected", pikpakImportTitle(path))
+        assertEquals("Only", pikpakImportTitle(listOf(PikPakFolder("one", "Only"))))
+        assertEquals("网盘根目录", pikpakImportTitle(emptyList()))
+        assertEquals("未命名文件夹", pikpakImportTitle(listOf(PikPakFolder("blank", "  "))))
+        val title = pikpakImportTitle(path)
+        val browse = path.joinToString("/") { it.name }
+        val json = PikPakCatalog.document(
+            title = title,
+            accountId = "account-id",
+            folderId = "child",
+            folderPath = browse,
+            videos = listOf(video("clip")),
+        )
+        assertFalse(title.contains("/"))
+        assertTrue(json.contains("\"name\": \"Selected\"") || json.contains("\"name\":\"Selected\""))
+        assertTrue(json.contains("Shared/Selected"))
+        val parsed = CatalogParsers.parseFile("$title.json", json)
+        assertEquals("Selected", parsed.suggestedName)
     }
 
     @Test
