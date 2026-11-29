@@ -25,13 +25,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.appcompat.app.AppCompatActivity
@@ -69,7 +67,7 @@ import com.holyvideo.app.shell.TabPlayback
 import com.holyvideo.app.shell.stored
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.holyvideo.app.ui.compose.AppShell
-import com.holyvideo.app.ui.compose.UpdateSheet
+import com.holyvideo.app.ui.compose.UpdateSheetHost
 import com.holyvideo.app.update.UpdateCheck
 import com.holyvideo.app.update.UpdateCoordinator
 import com.holyvideo.app.ui.compose.CatalogBackdropSlot
@@ -1061,17 +1059,12 @@ class FeedActivity : AppCompatActivity() {
         }
         binding.updateHost.setContent {
             val state by updates.state.collectAsState()
-            var covering by remember { mutableStateOf(false) }
-            SideEffect {
-                if (state.showSheet) covering = true
-                binding.updateHost.visibility = if (state.showSheet || covering) View.VISIBLE else View.GONE
-            }
-            UpdateSheet(
+            UpdateSheetHost(
                 state = state,
                 onLater = updates::dismiss,
                 onAction = { updates.onAction(this@FeedActivity) },
-                onDismissFinished = {
-                    if (!updates.state.value.showSheet) covering = false
+                onHostOpen = { open ->
+                    binding.updateHost.visibility = if (open) View.VISIBLE else View.GONE
                 },
             )
         }
