@@ -18,6 +18,8 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.holyvideo.app.shell.Appearance
+import com.holyvideo.app.shell.ThemeChoice
 import com.holyvideo.app.ui.compose.UpdateSheetHost
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -119,6 +121,7 @@ class UpdateSheetTouchTest {
             val current by state.collectAsState()
             UpdateSheetHost(
                 state = current,
+                appearance = Appearance(choice = ThemeChoice.Dark),
                 onLater = { state.value = state.value.copy(showSheet = false) },
                 onAction = {},
                 onHostOpen = { open ->

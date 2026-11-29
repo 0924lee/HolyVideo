@@ -101,14 +101,46 @@ internal fun CatalogWash(image: ImageBitmap? = null, photo: Float = 1f) {
 
 @Composable
 private fun CatalogGradient() {
-    val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
-    val colors = if (dark) {
-        listOf(Color(0xFF152033), Color(0xFF2A2438), Color(0xFF152033))
-    } else {
-        listOf(Color(0xFFC5D9EE), Color(0xFFF7F4EE), Color(0xFFC5D9EE))
-    }
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(colors)))
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(CatalogWashTone.gradient(catalogWashDark()))))
 }
+
+/**
+ * Settings and the other catalog pages paint this wash, then glass on top.
+ * Miuix's own dark background is a flat neutral gray, so a sheet that fills
+ * with [top.yukonga.miuix.kmp.theme.Colors.background] never matches the page.
+ */
+internal object CatalogWashTone {
+    val darkEdge = Color(0xFF152033)
+    val darkMiddle = Color(0xFF2A2438)
+    val lightEdge = Color(0xFFC5D9EE)
+    val lightMiddle = Color(0xFFF7F4EE)
+
+    fun gradient(dark: Boolean): List<Color> = if (dark) {
+        listOf(darkEdge, darkMiddle, darkEdge)
+    } else {
+        listOf(lightEdge, lightMiddle, lightEdge)
+    }
+
+    /** Opaque sheet plate in the same family as the wash ends. */
+    fun plate(dark: Boolean): Color = if (dark) darkEdge else lightEdge
+
+    /**
+     * Group on [plate]. Dark lifts the wash toward the veiled cards on settings.
+     * Light uses the warm middle stop, which sits on the cool edge.
+     */
+    fun card(dark: Boolean): Color = if (dark) {
+        Color(
+            red = (darkEdge.red + 0.10f).coerceIn(0f, 1f),
+            green = (darkEdge.green + 0.10f).coerceIn(0f, 1f),
+            blue = (darkEdge.blue + 0.12f).coerceIn(0f, 1f),
+        )
+    } else {
+        lightMiddle
+    }
+}
+
+@Composable
+internal fun catalogWashDark(): Boolean = MiuixTheme.colorScheme.background.luminance() < 0.5f
 
 /**
  * The page glass on 1.7.73 left a raw wash strip along the top and the start

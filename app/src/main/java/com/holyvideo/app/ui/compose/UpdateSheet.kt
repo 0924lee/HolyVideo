@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
+import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.update.UpdateUiState
 import com.holyvideo.app.update.displayPublishedAt
 import com.holyvideo.app.update.updateActionAcceptsClick
@@ -47,13 +48,22 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 internal fun UpdateSheet(
     state: UpdateUiState,
+    appearance: Appearance,
     onLater: () -> Unit,
     onAction: () -> Unit,
     onDismissFinished: () -> Unit,
 ) {
-    HolyTheme {
+    // The sheet lives on its own ComposeView. HolyTheme() would start from the
+    // default system scheme and the glass plate can keep that first fill, so
+    // the header stays white while the cards already follow the stored dark scheme.
+    // Use the same appearance the shell is showing, and paint the plate with the
+    // catalog wash instead of Miuix's neutral background.
+    HolyTheme(appearance) {
         val offer = state.offer
         val shown = state.showSheet && offer != null
+        val dark = catalogWashDark()
+        val plate = CatalogWashTone.plate(dark)
+        val card = CatalogWashTone.card(dark)
         // Shown sheet registers a back handler immediately. Activity does not
         // install a view-tree dispatcher, so the handler throws and the process
         // exits before the first frame. A root dispatcher stays on this composition.
@@ -69,6 +79,7 @@ internal fun UpdateSheet(
                     backdrop = null,
                     progressiveBlur = false,
                     insideMargin = DpSize(16.dp, 0.dp),
+                    containerColor = plate,
                     onDismissFinished = onDismissFinished,
                     headerBottomContent = {
                         val context = LocalContext.current
@@ -89,7 +100,7 @@ internal fun UpdateSheet(
                             Text(
                                 version,
                                 modifier = Modifier.padding(top = 12.dp),
-                                color = colors.onSurfaceVariantSummary,
+                                color = colors.onSurface,
                                 style = styles.body2,
                                 maxLines = 1,
                             )
@@ -110,9 +121,7 @@ internal fun UpdateSheet(
                             if (offer != null) {
                                 GlassCard(
                                     modifier = Modifier.fillMaxWidth(),
-                                    colors = GlassCardDefaults.colors(
-                                        color = MiuixTheme.colorScheme.secondaryContainer,
-                                    ),
+                                    colors = GlassCardDefaults.colors(color = card),
                                 ) {
                                     UpdateInfoRow("目标版本", offer.versionName)
                                     Hairline()
