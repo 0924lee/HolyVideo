@@ -28,7 +28,6 @@ import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.glass.glassPress
 import top.yukonga.miuix.kmp.material.GlassDefaults
 import top.yukonga.miuix.kmp.material.GlassShape
-import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -64,7 +63,9 @@ internal val LocalCatalogWash = staticCompositionLocalOf { CatalogWashPaint() }
 
 @Composable
 internal fun catalogPageSamplesGlass(): Boolean {
-    return LocalCatalogPageBackdrop.current != null && isRuntimeShaderSupported()
+    // rc02 drawBackdrop still kills the process on the first catalog draw
+    // after progressiveBlur was turned off. Cards stay solid until that is safe.
+    return false
 }
 
 /**
@@ -190,14 +191,11 @@ internal fun CatalogGlassPanel(
  * Official glass header for the resource, settings, theme, and import pages.
  * Compact title. Horizontal cutout and navigation insets stay off: ColorOS
  * reports a right inset that left a full-height wash strip. The top system
- * inset is still applied by the bar. [backdrop] is the scrolling page.
- * It is not the bar's layer.
- *
- * rc02 records a progressive band with two nested GraphicsLayer.record calls.
- * On Android 16 that second record kills the process the first time a catalog
- * page is drawn. The bar still samples [backdrop] once, without that band.
+ * inset is still applied by the bar. [backdrop] is ignored: rc02 still kills
+ * the process when this bar samples a layer, even with progressive blur off.
  */
 @Composable
+@Suppress("UNUSED_PARAMETER")
 internal fun CatalogGlassHeader(
     title: String,
     scrolled: Boolean,
@@ -207,13 +205,12 @@ internal fun CatalogGlassHeader(
     modifier: Modifier = Modifier,
 ) {
     val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
-    val sample = backdrop ?: LocalCatalogPageBackdrop.current
     GlassTopAppBar(
         title = title,
         isContentScrolled = scrolled,
         expandable = false,
         progressiveBlur = false,
-        backdrop = sample,
+        backdrop = null,
         style = GlassDefaults.style(dark),
         defaultWindowInsetsPadding = false,
         bandOverhang = 32.dp,

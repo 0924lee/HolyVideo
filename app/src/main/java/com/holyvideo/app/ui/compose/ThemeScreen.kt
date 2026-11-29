@@ -36,10 +36,10 @@ import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.shell.AppearancePolicy
 import com.holyvideo.app.shell.ThemeChoice
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
-import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.glass.GlassPopupSizing
@@ -66,7 +66,7 @@ fun ThemeScreen(
         pageGlass = true,
         glassHeader = true,
         navigationIcon = {
-            GlassIconButton(onClick = onBack) {
+            IconButton(onClick = onBack) {
                 Icon(HolyIcons.Back, contentDescription = "返回", tint = colors.onSurface)
             }
         },
@@ -76,7 +76,7 @@ fun ThemeScreen(
                 onDismissRequest = { menu = false },
                 anchorBounds = anchorBounds,
                 anchor = anchor,
-                backdrop = LocalCatalogPageBackdrop.current,
+                backdrop = null,
                 sizing = GlassPopupSizing(minWidth = 112.dp),
             ) {
                 GlassPopupItem(
