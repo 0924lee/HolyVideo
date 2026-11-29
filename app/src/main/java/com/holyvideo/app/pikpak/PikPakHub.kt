@@ -172,6 +172,7 @@ class PikPakHub private constructor(context: Context) {
         title: String,
         onProgress: (String) -> Unit,
         shouldContinue: () -> Boolean,
+        folderPath: String = title,
     ): PikPakCollectResult {
         val current = requireClient()
         val session = current.login()
@@ -201,7 +202,8 @@ class PikPakHub private constructor(context: Context) {
             scan("error", "type" to scanDetail(error))
             throw error
         }
-        val path = title.ifBlank { "网盘" }
+        val name = title.ifBlank { "网盘" }
+        val path = folderPath.ifBlank { name }
         scan(
             "end",
             "stop" to (result.stop?.name ?: "done"),
@@ -210,13 +212,13 @@ class PikPakHub private constructor(context: Context) {
             "skipped" to result.skippedWithoutHash.toString(),
         )
         val json = if (result.stop == null && result.videos.isNotEmpty()) {
-            PikPakCatalog.document(path, accountId, folderId, path, result.videos)
+            PikPakCatalog.document(name, accountId, folderId, path, result.videos)
         } else {
             ""
         }
         return PikPakCollectResult(
             json = json,
-            title = path,
+            title = name,
             complete = result.stop == null,
             kept = result.videos.size,
             message = PikPakWalk.message(path, result),
