@@ -6,6 +6,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -45,9 +46,15 @@ internal class UpdateCoordinator(
     context: Context,
     private val client: UpdateClient = UpdateClient(),
     private val gate: () -> Boolean = ProcessUpdateGate::tryBegin,
+    private val readManifest: (String) -> String? = { url -> client.readText(url) },
 ) {
     private val app = context.applicationContext
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, _ ->
+            // Check and download failures stay in this scope. They must not reach
+            // the process uncaught handler.
+        },
+    )
     private val mutable = MutableStateFlow(UpdateUiState())
     val state: StateFlow<UpdateUiState> = mutable
     private val live = AtomicReference<HttpURLConnection?>(null)
@@ -111,21 +118,31 @@ internal class UpdateCoordinator(
             mutable.update { it.copy(check = UpdateCheck.Checking, summary = "正在检查", showSheet = false) }
         }
         checkJob = scope.launch {
-            val installed = withContext(Dispatchers.IO) { UpdateInstaller.installedVersionCode(app) }
-            val outcome = withContext(Dispatchers.IO) { fetchOffer(installed) }
-            val manual = reportToUser
-            when (outcome) {
-                is OfferResult.Newer -> mutable.value = UpdateUiState(
-                    check = UpdateCheck.Available,
-                    summary = "有新版本",
-                    showSheet = true,
-                    offer = outcome.manifest,
-                )
-                OfferResult.Current -> if (manual) {
-                    mutable.update { it.copy(check = UpdateCheck.Current, summary = "已是最新", showSheet = false, offer = null) }
+            try {
+                val installed = withContext(Dispatchers.IO) { UpdateInstaller.installedVersionCode(app) }
+                val outcome = withContext(Dispatchers.IO) { fetchOffer(installed) }
+                val manual = reportToUser
+                when (outcome) {
+                    is OfferResult.Newer -> mutable.value = UpdateUiState(
+                        check = UpdateCheck.Available,
+                        summary = "有新版本",
+                        showSheet = true,
+                        offer = outcome.manifest,
+                    )
+                    OfferResult.Current -> if (manual) {
+                        mutable.update { it.copy(check = UpdateCheck.Current, summary = "已是最新", showSheet = false, offer = null) }
+                    }
+                    OfferResult.Failed -> if (manual) {
+                        mutable.update { it.copy(check = UpdateCheck.Failed, summary = "检查失败", showSheet = false, offer = null) }
+                    }
                 }
-                OfferResult.Failed -> if (manual) {
-                    mutable.update { it.copy(check = UpdateCheck.Failed, summary = "检查失败", showSheet = false, offer = null) }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                if (reportToUser) {
+                    mutable.update {
+                        it.copy(check = UpdateCheck.Failed, summary = "检查失败", showSheet = false, offer = null)
+                    }
                 }
             }
         }
@@ -196,12 +213,12 @@ internal class UpdateCoordinator(
     }
 
     private fun fetchOffer(installedCode: Long): OfferResult {
-        val discoveryText = client.readText(UpdateSources.DISCOVERY_URL) ?: return OfferResult.Failed
+        val discoveryText = readManifest(UpdateSources.DISCOVERY_URL) ?: return OfferResult.Failed
         val discovery = (parseUpdateManifest(discoveryText) as? ManifestParse.Ok)?.manifest ?: return OfferResult.Failed
         if (!isNewerVersion(discovery.versionCode, installedCode)) return OfferResult.Current
         val tag = parseReleaseAsset(discovery.apk.downloadUrl)?.tag ?: return OfferResult.Failed
         val archiveUrl = archiveManifestUrl(discovery.apk.downloadUrl) ?: return OfferResult.Failed
-        val archiveText = client.readText(archiveUrl) ?: return OfferResult.Failed
+        val archiveText = readManifest(archiveUrl) ?: return OfferResult.Failed
         val archive = (parseUpdateManifest(archiveText) as? ManifestParse.Ok)?.manifest ?: return OfferResult.Failed
         if (!archiveAgrees(discovery, archive, tag)) return OfferResult.Failed
         return OfferResult.Newer(discovery)
