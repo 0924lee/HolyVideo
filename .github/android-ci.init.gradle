@@ -1,0 +1,22 @@
+import org.gradle.api.tasks.testing.Test
+
+// CI 专用，本地构建不会加载这个脚本。
+// 只在 GitHub Actions 里通过 --init-script 挂上。
+//
+// 私有仓库的 ubuntu-latest 是 2 vCPU / 8 GB。仓库 gradle.properties 把
+// Gradle 守护进程设成 -Xmx2g，Robolectric 仍会再开一个测试进程。
+// 以前出现过 Maven 429，也出现过测试进程内存不够。这里把测试进程固定成
+// 一个、堆 2g，避免两套 Robolectric 把 8 GB 的 runner 打满。
+
+gradle.projectsEvaluated {
+    rootProject.allprojects { project ->
+        project.tasks.withType(Test).configureEach { task ->
+            task.maxHeapSize = "2048m"
+            task.maxParallelForks = 1
+            task.jvmArgs("-XX:+HeapDumpOnOutOfMemoryError")
+            logger.lifecycle(
+                "CI test heap: ${project.path}:${task.name} maxHeapSize=${task.maxHeapSize} maxParallelForks=${task.maxParallelForks}"
+            )
+        }
+    }
+}

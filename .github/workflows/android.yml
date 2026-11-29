@@ -1,0 +1,168 @@
+# 手动跑 Android 单元测试，并打出 nodebug APK。
+#
+# 触发：只有 workflow_dispatch。不要在 pull_request 或 push 上自动跑这套重型任务。
+# GitHub 要等这个文件进入默认分支 main 之后，Actions 页面才会出现「Run workflow」。
+# 出现之后可以选分支再跑。
+#
+# 版本和任务都按仓库现状，不在这里改：
+# - AGP 9.1.1，最低 JDK 17；app 的 compileOptions / jvmTarget 也是 17
+# - Gradle wrapper 9.3.1
+# - compileSdk 37.2（platforms;android-37.2），AGP 9.1 默认 Build-Tools 36.0.0
+# - 单元测试 :app:testDebugUnitTest（Robolectric 4.14.1）
+# - 打包 :app:assembleNodebug。nodebug 是不可调试的正式变体，不是 debug
+#
+# 签名：app/build.gradle.kts 里 nodebug 使用 debug 签名配置。
+# 本工作流不放入 keystore、密码或任何 secret，也不配置交付签名。
+# runner 上由 AGP 自动生成的默认调试证书（~/.android/debug.keystore）只用于这次构建产物。
+# 因此这个 APK：
+# - 不能覆盖已经安装的交付包（证书不同，系统会拒绝覆盖安装）
+# - 不能写入 update.json
+# - 不能发布到 HolyVideo-release
+# 它不是 OTA 包，也不是交付包。
+
+name: Android
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_tests:
+        description: 跑 Android 单元测试（:app:testDebugUnitTest）
+        type: boolean
+        default: true
+      assemble_apk:
+        description: 打包 nodebug APK（:app:assembleNodebug，调试证书，不能当交付包）
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  # setup-java 的 Gradle 缓存和 Robolectric 缓存需要写入 Actions cache。
+  actions: write
+
+jobs:
+  android:
+    name: 单元测试与 nodebug 包
+    runs-on: ubuntu-latest
+    # 私有仓库的 ubuntu-latest 是 2 vCPU / 8 GB。Robolectric 套件很长，
+    # 429 或内存不足时脚本最多再试两次，所以把单次运行上限放到 150 分钟。
+    timeout-minutes: 150
+    env:
+      # boolean 输入在 shell 和 if 里统一成字符串 true/false。
+      RUN_TESTS: ${{ inputs.run_tests }}
+      ASSEMBLE_APK: ${{ inputs.assemble_apk }}
+
+    steps:
+      - name: 两个开关都关闭时直接失败
+        if: env.RUN_TESTS != 'true' && env.ASSEMBLE_APK != 'true'
+        run: |
+          echo "::error::run_tests 和 assemble_apk 都是 false，没有要跑的任务"
+          exit 1
+
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      - name: 安装 JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: 安装 Android 命令行工具
+        uses: android-actions/setup-android@v4
+
+      - name: 安装 compileSdk 37.2 与 Build-Tools 36.0.0
+        run: sdkmanager --install "platforms;android-37.2" "build-tools;36.0.0"
+
+      - name: 缓存 Robolectric 运行时 jar
+        if: env.RUN_TESTS == 'true'
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/robolectric
+          # android-all 由 Robolectric 在测试进程里自行下载，不走 Gradle 依赖缓存。
+          # 留下这份缓存，是为了减少 Maven Central 429。
+          key: robolectric-4.14.1-${{ runner.os }}-${{ hashFiles('app/build.gradle.kts') }}
+          restore-keys: |
+            robolectric-4.14.1-${{ runner.os }}-
+
+      - name: 写入 CI 专用 Gradle 参数
+        run: |
+          mkdir -p "$HOME/.gradle"
+          cat >> "$HOME/.gradle/gradle.properties" <<'EOF'
+          # 用户目录的 gradle.properties 优先于仓库里的 -Xmx2g。
+          # 守护进程仍是 2g：8 GB 的 runner 还要留堆给 Robolectric 测试进程。
+          org.gradle.jvmargs=-Xmx2g -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8
+          org.gradle.parallel=true
+          org.gradle.workers.max=2
+          org.gradle.vfs.watch=false
+          kotlin.daemon.jvmargs=-Xmx768m
+          # Gradle 内部的 HTTP 重试。Maven Central 对 Robolectric 的 android-all 返回过 429。
+          # 以后的 Gradle 如果删掉这些键，会把它们当成普通系统属性，不改变构建结果。
+          systemProp.org.gradle.internal.http.connectionTimeout=120000
+          systemProp.org.gradle.internal.http.socketTimeout=120000
+          systemProp.org.gradle.internal.repository.max.tentatives=8
+          systemProp.org.gradle.internal.repository.initial.backoff=2000
+          EOF
+
+      - name: 单元测试
+        id: unit_test
+        if: success() && env.RUN_TESTS == 'true'
+        run: bash .github/scripts/run-gradle-with-retry.sh unit-test :app:testDebugUnitTest
+
+      - name: 上传测试报告
+        if: always() && env.RUN_TESTS == 'true' && (steps.unit_test.outcome == 'success' || steps.unit_test.outcome == 'failure')
+        uses: actions/upload-artifact@v7
+        with:
+          name: debug-unit-test-reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 14
+          overwrite: true
+
+      - name: 打包 nodebug APK
+        id: assemble
+        # 测试失败仍打包；检出或 SDK 安装失败则不打包。
+        # run_tests 为 false 时，单元测试步骤是 skipped，前面的步骤成功就可以打包。
+        if: >-
+          !cancelled() &&
+          env.ASSEMBLE_APK == 'true' &&
+          (
+            steps.unit_test.outcome == 'success' ||
+            steps.unit_test.outcome == 'failure' ||
+            (steps.unit_test.outcome == 'skipped' && success())
+          )
+        run: bash .github/scripts/run-gradle-with-retry.sh assemble :app:assembleNodebug
+
+      - name: 确认 APK 使用的是调试证书
+        if: always() && env.ASSEMBLE_APK == 'true' && steps.assemble.outcome == 'success'
+        run: |
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/nodebug/*.apk)
+          if [[ "${#apks[@]}" -eq 0 ]]; then
+            echo "::error::没有找到 nodebug APK"
+            exit 1
+          fi
+          signer="${ANDROID_SDK_ROOT}/build-tools/36.0.0/apksigner"
+          for apk in "${apks[@]}"; do
+            echo "APK: ${apk}"
+            "$signer" verify --print-certs "$apk"
+          done
+          {
+            echo "## nodebug APK 不是交付包"
+            echo
+            echo "这次上传的 APK 由 runner 上的默认调试证书签名。"
+            echo "工作流里没有 keystore，也没有交付签名。"
+            echo "不能用它覆盖已安装的正式包，不能写入 update.json，也不能发到 HolyVideo-release。"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 上传 nodebug APK
+        if: always() && env.ASSEMBLE_APK == 'true' && steps.assemble.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: nodebug-apk
+          path: app/build/outputs/apk/nodebug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true

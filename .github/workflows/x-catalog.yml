@@ -1,6 +1,9 @@
 name: x-catalog
 
+# workflow_dispatch：在 Actions 页面单独手动跑 Python 测试。
+# pull_request 与下面的 push 路径过滤保持原样，不改成每次推送都跑。
 on:
+  workflow_dispatch:
   pull_request:
   push:
     paths:
