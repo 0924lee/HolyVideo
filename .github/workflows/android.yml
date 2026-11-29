@@ -4,12 +4,14 @@
 # GitHub 要等这个文件进入默认分支 main 之后，Actions 页面才会出现「Run workflow」。
 # 出现之后可以选分支再跑。
 #
-# 版本和任务都按仓库现状，不在这里改：
+# 工具链和任务按仓库现状：
 # - AGP 9.1.1，最低 JDK 17；app 的 compileOptions / jvmTarget 也是 17
 # - Gradle wrapper 9.3.1
 # - compileSdk 37.2（platforms;android-37.2），AGP 9.1 默认 Build-Tools 36.0.0
 # - 单元测试 :app:testDebugUnitTest（Robolectric 4.14.1）
 # - 打包 :app:assembleNodebug。nodebug 是不可调试的正式变体，不是 debug
+# 版本默认也按仓库现状。version_name 与 version_code 成对填写时，
+# 只在 runner 工作区临时覆盖，不提交回仓库。两个都留空则不覆盖。
 #
 # 签名：app/build.gradle.kts 里 nodebug 使用 debug 签名配置。
 # 本工作流不放入 keystore、密码或任何 secret，也不配置交付签名。
@@ -19,6 +21,10 @@
 # - 不能写入 update.json
 # - 不能发布到 HolyVideo-release
 # 它不是 OTA 包，也不是交付包。
+#
+# 检出成功并且版本已经确定后，无论测试或打包是否成功，都上传 ci-metadata。
+# 里面有 ci-metadata.json；发生覆盖且工作区有文本差异时，还有 version-override.diff。
+# ci-metadata 里的 ciApkIsDelivery 固定为 false。调试证书不是交付签名。
 
 name: Android
 
@@ -33,6 +39,16 @@ on:
         description: 打包 nodebug APK（:app:assembleNodebug，调试证书，不能当交付包）
         type: boolean
         default: true
+      version_name:
+        description: 可选。覆盖 versionName，例如 1.7.105。必须与 version_code 成对填写；留空则用仓库现状。
+        type: string
+        required: false
+        default: ""
+      version_code:
+        description: 可选。覆盖 versionCode，例如 129。必须与 version_name 成对填写；留空则用仓库现状。
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -59,6 +75,7 @@ jobs:
           exit 1
 
       - name: 检出代码
+        id: checkout
         uses: actions/checkout@v7
 
       - name: 安装 JDK 17
@@ -103,6 +120,17 @@ jobs:
           systemProp.org.gradle.internal.repository.max.tentatives=8
           systemProp.org.gradle.internal.repository.initial.backoff=2000
           EOF
+
+      - name: 按需覆盖版本
+        id: version
+        # 放在缓存恢复之后，缓存键仍按仓库原始文件计算。
+        # 校验失败会让本步失败，后面的测试和打包不会跑。
+        # 改动只留在 runner 工作区，不提交回仓库。
+        run: python3 .github/scripts/ci-version.py apply
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          HV_VERSION_NAME: ${{ inputs.version_name }}
+          HV_VERSION_CODE: ${{ inputs.version_code }}
 
       - name: 单元测试
         id: unit_test
@@ -163,6 +191,32 @@ jobs:
         with:
           name: nodebug-apk
           path: app/build/outputs/apk/nodebug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+      - name: 写入 ci-metadata
+        id: ci_metadata
+        # 检出成功且版本已确定就写。测试或打包失败也写。
+        if: always() && steps.checkout.outcome == 'success' && steps.version.outcome == 'success'
+        run: python3 .github/scripts/ci-version.py metadata
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          HV_TEST_OUTCOME: ${{ steps.unit_test.outcome }}
+          HV_ASSEMBLE_OUTCOME: ${{ steps.assemble.outcome }}
+          HV_RUN_TESTS: ${{ inputs.run_tests }}
+          HV_ASSEMBLE_APK: ${{ inputs.assemble_apk }}
+          HV_GIT_REF: ${{ github.ref_name }}
+          HV_GIT_SHA: ${{ github.sha }}
+          HV_RUN_ID: ${{ github.run_id }}
+          HV_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+      - name: 上传 ci-metadata
+        if: always() && steps.checkout.outcome == 'success' && steps.version.outcome == 'success' && steps.ci_metadata.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-metadata
+          path: ${{ runner.temp }}/ci-metadata/
           if-no-files-found: error
           retention-days: 14
           overwrite: true
