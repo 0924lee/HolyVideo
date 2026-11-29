@@ -28,6 +28,7 @@ import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.glass.glassPress
 import top.yukonga.miuix.kmp.material.GlassDefaults
 import top.yukonga.miuix.kmp.material.GlassShape
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -63,9 +64,7 @@ internal val LocalCatalogWash = staticCompositionLocalOf { CatalogWashPaint() }
 
 @Composable
 internal fun catalogPageSamplesGlass(): Boolean {
-    // rc02 drawBackdrop still kills the process on the first catalog draw
-    // after progressiveBlur was turned off. Cards stay solid until that is safe.
-    return false
+    return LocalCatalogPageBackdrop.current != null && isRuntimeShaderSupported()
 }
 
 /**
@@ -191,11 +190,10 @@ internal fun CatalogGlassPanel(
  * Official glass header for the resource, settings, theme, and import pages.
  * Compact title. Horizontal cutout and navigation insets stay off: ColorOS
  * reports a right inset that left a full-height wash strip. The top system
- * inset is still applied by the bar. [backdrop] is ignored: rc02 still kills
- * the process when this bar samples a layer, even with progressive blur off.
+ * inset is still applied by the bar. [backdrop] is the scrolling page, so
+ * content can show through the progressive blur. It is not the bar's layer.
  */
 @Composable
-@Suppress("UNUSED_PARAMETER")
 internal fun CatalogGlassHeader(
     title: String,
     scrolled: Boolean,
@@ -205,15 +203,15 @@ internal fun CatalogGlassHeader(
     modifier: Modifier = Modifier,
 ) {
     val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
+    val sample = backdrop ?: LocalCatalogPageBackdrop.current
     GlassTopAppBar(
         title = title,
         isContentScrolled = scrolled,
         expandable = false,
-        progressiveBlur = false,
-        backdrop = null,
+        progressiveBlur = sample != null && isRuntimeShaderSupported(),
+        backdrop = sample,
         style = GlassDefaults.style(dark),
         defaultWindowInsetsPadding = false,
-        bandOverhang = 32.dp,
         modifier = modifier,
         navigationIcon = { navigationIcon?.invoke() },
         actions = actions,

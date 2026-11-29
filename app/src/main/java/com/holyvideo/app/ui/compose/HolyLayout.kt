@@ -49,6 +49,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import android.os.Build
+import com.holyvideo.app.shell.Appearance
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
@@ -56,6 +60,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal object HolyIcons {
@@ -770,9 +775,10 @@ internal val LocalPageOverlaySlot = staticCompositionLocalOf<PageOverlaySlot?> {
  * Page fill under the scrolling content.
  * A custom background paints the same opaque wash as the shell: the gradient,
  * then the picture at the current opacity. That covers the parent page still
- * composed underneath. Page glass stays off: rc02's sampled plate killed the
- * process on the first catalog draw. Play and about leave [pageGlass] false,
- * so they do not take the wash.
+ * composed underneath. It is drawn inside the header's recorded box, not as
+ * another backdrop layer, so the bar keeps sampling the shell. Full-page glass
+ * and the solid plate stay off. Play and about leave [pageGlass] false, so
+ * they do not take the wash.
  */
 @Composable
 private fun PagePlate(pageGlass: Boolean, canvas: Color?) {
@@ -781,8 +787,8 @@ private fun PagePlate(pageGlass: Boolean, canvas: Color?) {
         CatalogWash(image = paint.image, photo = paint.photo)
         return
     }
-    val backdrop = if (pageGlass && catalogPageSamplesGlass()) LocalCatalogPageBackdrop.current else null
-    val plate = if (backdrop != null) {
+    val backdrop = if (pageGlass) LocalCatalogPageBackdrop.current else null
+    val plate = if (backdrop != null && isRuntimeShaderSupported()) {
         Modifier.catalogPageGlass(backdrop)
     } else {
         Modifier.background(canvas ?: GroupedSurface.page(MiuixTheme.colorScheme))
@@ -839,9 +845,14 @@ internal fun HolyPage(
     val scroll = rememberScrollState()
     var barHeight by remember { mutableStateOf(0.dp) }
     var viewport by remember { mutableStateOf(0.dp) }
-    // Do not record this page. rc02's layer sample killed the process on the
-    // first draw of 资源 or 设置 after progressive blur was already off.
-    val contentBackdrop = null
+    // The recorded box holds the opaque page fill and the cards. A custom
+    // background uses that same pad, so the official header can blur the cards
+    // into the picture instead of cropping them on the shell photo.
+    val contentBackdrop = if (glassHeader && Build.VERSION.SDK_INT >= Appearance.BLUR_SDK) {
+        rememberLayerBackdrop()
+    } else {
+        null
+    }
     // 1.7.76 stopped applying horizontal safe-drawing. The column still called
     // imePadding(), which pads every side of the IME inset. On the 1.7.76
     // screenshots the cards start 16dp from the left and stop 24dp from the
@@ -857,7 +868,11 @@ internal fun HolyPage(
     val overlaySlot = remember { PageOverlaySlot() }
     CompositionLocalProvider(LocalPageOverlaySlot provides overlaySlot) {
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(if (contentBackdrop != null) Modifier.layerBackdrop(contentBackdrop) else Modifier),
+        ) {
         PagePlate(pageGlass, canvas)
         Column(
             Modifier

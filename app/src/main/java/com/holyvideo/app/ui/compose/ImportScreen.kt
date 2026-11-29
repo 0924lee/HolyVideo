@@ -37,12 +37,12 @@ import com.holyvideo.app.ui.XCollectViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStoreOwner
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
 import top.yukonga.miuix.kmp.glass.GlassPopupSizing
+import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorRow
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorValue
@@ -162,7 +162,7 @@ internal fun ImportPage(
                 pageGlass = true,
                 glassHeader = true,
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    GlassIconButton(onClick = onBack) {
                         Icon(HolyIcons.Back, contentDescription = "返回", tint = colors.onSurface)
                     }
                 },
@@ -175,7 +175,7 @@ internal fun ImportPage(
                         },
                         anchorBounds = anchorBounds,
                         anchor = methodAnchor,
-                        backdrop = null,
+                        backdrop = LocalCatalogPageBackdrop.current,
                         sizing = GlassPopupSizing(minWidth = 112.dp),
                     ) {
                         ImportMethod.entries.forEach { entry ->

@@ -80,9 +80,9 @@ import com.holyvideo.app.xcollect.XCollectException
 import com.holyvideo.app.xcollect.XCookiePaste
 import java.time.Instant
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.glass.GlassPopupSizing
@@ -258,7 +258,7 @@ internal fun LibraryBody(
         glassHeader = true,
         navigationIcon = null,
         headerActions = {
-            IconButton(
+            GlassIconButton(
                 onClick = { menu = true },
                 modifier = Modifier.glassPopupAnchor(menuAnchor, cornerRadius = 22.dp),
             ) {
@@ -276,7 +276,7 @@ internal fun LibraryBody(
                 onDismissRequest = { menu = false },
                 anchor = menuAnchor,
                 sizing = GlassPopupSizing(minWidth = catalogMenuWidth()),
-                backdrop = null,
+                backdrop = LocalCatalogContentBackdrop.current ?: LocalCatalogPageBackdrop.current,
                 anchorContent = {
                     Icon(HolyIcons.Menu, contentDescription = null, modifier = Modifier.size(22.dp), tint = colors.onSurface)
                 },

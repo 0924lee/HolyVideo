@@ -2,8 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- miuix-blur-android:0.9.5-rc02 declares minSdk 33. The app stays on 26 and
-         does not call that library below Android 13. miuix-glass-android:0.9.5-rc02
+    <!-- miuix-blur-android:0.9.5-rc01 declares minSdk 33. The app stays on 26 and
+         does not call that library below Android 13. miuix-glass-android:0.9.5-rc01
          declares minSdk 24, so it does not need this override. -->
     <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur" />
 
