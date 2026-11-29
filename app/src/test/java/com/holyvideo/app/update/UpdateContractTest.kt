@@ -126,6 +126,8 @@ class UpdateContractTest {
         val layout = repoFile("app/src/main/res/layout/activity_feed.xml")
         assertTrue(sheet.contains("GlassBottomSheet("))
         assertTrue(sheet.contains("progressiveBlur = false"))
+        assertTrue(sheet.contains("rememberNavigationEventDispatcherOwner(parent = null)"))
+        assertTrue(sheet.contains("LocalNavigationEventDispatcherOwner provides navigationOwner"))
         assertTrue(sheet.contains("backdrop = null"))
         assertTrue(sheet.contains("DpSize(16.dp, 0.dp)"))
         assertTrue(sheet.contains("headerBottomContent"))
@@ -152,6 +154,11 @@ class UpdateContractTest {
         val coordinator = source("UpdateCoordinator.kt")
         val ready = coordinator.substring(coordinator.indexOf("download = UpdateDownload.Ready"), coordinator.indexOf("private fun markDownloadFailed"))
         assertFalse(ready.contains("launchInstaller"))
+        assertTrue(coordinator.contains("CoroutineExceptionHandler"))
+        assertTrue(coordinator.contains("CancellationException"))
+        val guarded = coordinator.substring(coordinator.indexOf("checkJob = scope.launch"), coordinator.indexOf("private fun startDownload"))
+        assertTrue(guarded.contains("catch (_: Throwable)"))
+        assertTrue(guarded.contains("summary = \"检查失败\""))
     }
 
     private fun sample(
