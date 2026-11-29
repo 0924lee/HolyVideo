@@ -8,6 +8,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.node.RootForTest
 import android.view.View
 import android.view.ViewGroup
+import com.holyvideo.app.shell.Appearance
+import com.holyvideo.app.shell.ThemeChoice
 import com.holyvideo.app.ui.compose.UpdateSheet
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -43,6 +45,7 @@ class UpdateCrashTest {
                     showSheet = true,
                     offer = sampleOffer(),
                 ),
+                appearance = Appearance(choice = ThemeChoice.Dark),
                 onLater = {},
                 onAction = {},
                 onDismissFinished = {},
@@ -70,6 +73,7 @@ class UpdateCrashTest {
         page.setContent {
             UpdateSheet(
                 state = UpdateUiState(),
+                appearance = Appearance(choice = ThemeChoice.Dark),
                 onLater = {},
                 onAction = {},
                 onDismissFinished = {},

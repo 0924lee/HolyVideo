@@ -1059,8 +1059,10 @@ class FeedActivity : AppCompatActivity() {
         }
         binding.updateHost.setContent {
             val state by updates.state.collectAsState()
+            val appearance by appearanceState
             UpdateSheetHost(
                 state = state,
+                appearance = appearance,
                 onLater = updates::dismiss,
                 onAction = { updates.onAction(this@FeedActivity) },
                 onHostOpen = { open ->

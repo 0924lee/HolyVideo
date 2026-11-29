@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.update.UpdateUiState
 
 /**
@@ -23,6 +24,7 @@ import com.holyvideo.app.update.UpdateUiState
 @Composable
 internal fun UpdateSheetHost(
     state: UpdateUiState,
+    appearance: Appearance,
     onLater: () -> Unit,
     onAction: () -> Unit,
     onHostOpen: (Boolean) -> Unit,
@@ -35,6 +37,7 @@ internal fun UpdateSheetHost(
     if (!open) return
     UpdateSheet(
         state = state,
+        appearance = appearance,
         onLater = onLater,
         onAction = onAction,
         onDismissFinished = {
