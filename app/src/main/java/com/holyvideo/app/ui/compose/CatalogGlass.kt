@@ -190,8 +190,12 @@ internal fun CatalogGlassPanel(
  * Official glass header for the resource, settings, theme, and import pages.
  * Compact title. Horizontal cutout and navigation insets stay off: ColorOS
  * reports a right inset that left a full-height wash strip. The top system
- * inset is still applied by the bar. [backdrop] is the scrolling page, so
- * content can show through the progressive blur. It is not the bar's layer.
+ * inset is still applied by the bar. [backdrop] is the scrolling page.
+ * It is not the bar's layer.
+ *
+ * rc02 records a progressive band with two nested GraphicsLayer.record calls.
+ * On Android 16 that second record kills the process the first time a catalog
+ * page is drawn. The bar still samples [backdrop] once, without that band.
  */
 @Composable
 internal fun CatalogGlassHeader(
@@ -208,7 +212,7 @@ internal fun CatalogGlassHeader(
         title = title,
         isContentScrolled = scrolled,
         expandable = false,
-        progressiveBlur = sample != null && isRuntimeShaderSupported(),
+        progressiveBlur = false,
         backdrop = sample,
         style = GlassDefaults.style(dark),
         defaultWindowInsetsPadding = false,

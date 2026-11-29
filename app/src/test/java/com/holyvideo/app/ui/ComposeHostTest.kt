@@ -241,6 +241,8 @@ class ComposeHostTest {
         assertTrue(catalog.contains("ksp = \"2.3.12\""))
         assertTrue(catalog.contains("miuix = \"0.9.5-rc02\""))
         assertTrue(source("CatalogGlass.kt").contains("bandOverhang = 32.dp"))
+        assertTrue(source("CatalogGlass.kt").contains("progressiveBlur = false"))
+        assertFalse(source("CatalogGlass.kt").contains("progressiveBlur = sample"))
         assertTrue(catalog.contains("room = \"2.7.2\""))
         assertFalse(catalog.contains("kotlin-android"))
         assertFalse(catalog.contains("miuix = \"0.9.1\""))
