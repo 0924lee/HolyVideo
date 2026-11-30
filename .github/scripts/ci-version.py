@@ -4,6 +4,7 @@
 # apply：读出仓库里的 versionName / versionCode。两个输入都空则不改文件。
 #        两个都填写则只改 runner 工作区里钉住当前版本的位置，并写出
 #        version-override.diff。只填一个，或格式不对，直接失败。
+#        docs/CHANGELOG.md 保留仓库原文，历史条目不改写。
 # metadata：把这次运行的版本和步骤结果写成 ci-metadata.json。
 #
 # 这些改动不提交回仓库。
@@ -33,11 +34,14 @@ PIN_FILES = (
     README,
 )
 
-# 工作流说明和本脚本里的例子不是版本钉。扫描剩余版本串时跳过它们，
-# 避免「例如 1.2.3」这类说明在仓库版本刚好变成这个号时被当成漏改。
+# 这些路径会提到版本，但不是这次构建要改的版本钉。扫描剩余版本串时跳过：
+# - 工作流说明和本脚本里的例子，避免「例如 1.2.3」在仓库版本刚好变成这个号时被当成漏改。
+# - docs/CHANGELOG.md。同一份文件里既有当前版本，也有每一条历史记录。
+#   整份替换会改写历史条目，所以覆盖时不动这个文件。
 SKIP_SCAN = {
     ".github/scripts/ci-version.py",
     ".github/workflows/android.yml",
+    "docs/CHANGELOG.md",
 }
 
 # 建议的发布版本串：数字分段，后面可以接字母、数字、点、下划线或连字符。
