@@ -25,6 +25,7 @@ import com.holyvideo.app.update.UpdateUiState
 internal fun UpdateSheetHost(
     state: UpdateUiState,
     appearance: Appearance,
+    wash: CatalogWashPaint = CatalogWashPaint(),
     onLater: () -> Unit,
     onAction: () -> Unit,
     onHostOpen: (Boolean) -> Unit,
@@ -38,6 +39,7 @@ internal fun UpdateSheetHost(
     UpdateSheet(
         state = state,
         appearance = appearance,
+        wash = wash,
         onLater = onLater,
         onAction = onAction,
         onDismissFinished = {

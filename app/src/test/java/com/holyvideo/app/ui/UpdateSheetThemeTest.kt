@@ -17,10 +17,13 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import androidx.compose.ui.graphics.asImageBitmap
 import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.shell.ThemeChoice
+import com.holyvideo.app.ui.compose.CatalogWashPaint
 import com.holyvideo.app.ui.compose.CatalogWashTone
 import com.holyvideo.app.ui.compose.UpdateSheetHost
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import com.holyvideo.app.update.UpdateApk
 import com.holyvideo.app.update.UpdateCheck
 import com.holyvideo.app.update.UpdateManifest
@@ -41,9 +44,10 @@ import org.robolectric.shadows.ShadowLog
 
 /**
  * The update sheet is a second ComposeView. These bitmaps are host renders, not a phone.
- * API 31 keeps the rounded-rect color fill; API 33 draws the same color through a squircle
- * shader that Robolectric's runtime shader rejects. GitHub CI's test job is the x-catalog
- * slice and does not run this class.
+ * API 31 has no runtime shader, so the plate and card stay the opaque catalog tones.
+ * API 33 takes the glass path. Robolectric rejects that shader while drawing, so those
+ * cases check the glass sampler ran and the page above the sheet stayed clear.
+ * GitHub CI's test job is the x-catalog slice and does not run this class.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -108,6 +112,57 @@ class UpdateSheetThemeTest {
         assertTrue("$label later sat on the plate", channelGap(painted.later, painted.plate) > 18)
         assertTrue("$label download was ${hex(painted.download)}", blue(painted.download))
         assertTrue(painted.versionVisible)
+        assertPageLeftClear(painted, label)
+    }
+
+    @Test
+    fun solidFallbackKeepsACustomPictureOffThePage() {
+        val painted = sample(
+            mount(
+                Appearance(choice = ThemeChoice.Dark),
+                wash = CatalogWashPaint(image = solidImage(Color.RED), photo = 1f),
+            ),
+            "solid-red",
+        )
+        assertDarkWash(painted, "custom picture, no shader")
+    }
+
+    @Test
+    @Config(sdk = [33], qualifiers = "w360dp-h800dp-xxhdpi")
+    fun shaderPathStaysOnGlassForTheDarkWash() {
+        assertTrue(isRuntimeShaderSupported())
+        assertSamplesGlass(mount(Appearance(choice = ThemeChoice.Dark)), "shader dark")
+    }
+
+    @Test
+    @Config(sdk = [33], qualifiers = "w360dp-h800dp-night-xxhdpi")
+    fun shaderPathStaysOnGlassForTheLightWash() {
+        assertTrue(isRuntimeShaderSupported())
+        assertSamplesGlass(mount(Appearance(choice = ThemeChoice.Light)), "shader light")
+    }
+
+    @Test
+    @Config(sdk = [33], qualifiers = "w360dp-h800dp-xxhdpi")
+    fun shaderPathStaysOnGlassForACustomPicture() {
+        assertSamplesGlass(
+            mount(
+                Appearance(choice = ThemeChoice.Dark),
+                wash = CatalogWashPaint(image = solidImage(Color.RED), photo = 1f),
+            ),
+            "shader red",
+        )
+    }
+
+    @Test
+    @Config(sdk = [33], qualifiers = "w360dp-h800dp-xxhdpi")
+    fun shaderPathStaysOnGlassWhenThePictureIsHidden() {
+        assertSamplesGlass(
+            mount(
+                Appearance(choice = ThemeChoice.Light),
+                wash = CatalogWashPaint(image = solidImage(Color.RED), photo = 0f),
+            ),
+            "shader hidden picture",
+        )
     }
 
     private fun assertLightWash(painted: Painted, label: String) {
@@ -123,9 +178,36 @@ class UpdateSheetThemeTest {
         assertTrue("$label later button ${hex(painted.later)}", luminance(painted.later) > 0.55f)
         assertTrue("$label download was ${hex(painted.download)}", blue(painted.download))
         assertTrue(painted.versionVisible)
+        assertPageLeftClear(painted, label)
     }
 
-    private fun mount(appearance: Appearance): Harness {
+    /**
+     * Robolectric's runtime shader rejects the glass sampler. Reaching that sampler
+     * is how this host shows the sheet is on the glass path. A solid plate would
+     * draw through the squircle instead.
+     */
+    private fun assertSamplesGlass(harness: Harness, label: String) {
+        val host = harness.host
+        val bitmap = Bitmap.createBitmap(host.width, host.height, Bitmap.Config.ARGB_8888)
+        val error = runCatching { host.draw(Canvas(bitmap)) }.exceptionOrNull()
+        val trace = error?.stackTraceToString().orEmpty()
+        assertTrue(
+            "$label drew without the glass sampler (${error?.javaClass?.simpleName}: ${error?.message})",
+            error is IllegalArgumentException && trace.contains("BackdropEffectScopeImpl"),
+        )
+        val above = bitmap.getPixel(bitmap.width / 2, 8)
+        assertTrue("$label covered the page above the sheet ${hex(above)}", Color.alpha(above) < 80)
+        bitmap.recycle()
+    }
+
+    private fun assertPageLeftClear(painted: Painted, label: String) {
+        assertTrue(
+            "$label covered the page above the sheet ${hex(painted.above)}",
+            Color.alpha(painted.above) < 80,
+        )
+    }
+
+    private fun mount(appearance: Appearance, wash: CatalogWashPaint = CatalogWashPaint()): Harness {
         val activity = Robolectric.buildActivity(SheetHostActivity::class.java).setup().get()
         this.activity = activity
         val state = MutableStateFlow(shownState())
@@ -138,6 +220,7 @@ class UpdateSheetThemeTest {
                 UpdateSheetHost(
                     state = current,
                     appearance = appearance,
+                    wash = wash,
                     onLater = { state.value = state.value.copy(showSheet = false) },
                     onAction = {},
                     onHostOpen = {},
@@ -170,6 +253,7 @@ class UpdateSheetThemeTest {
         val bitmap = Bitmap.createBitmap(host.width, host.height, Bitmap.Config.ARGB_8888)
         host.draw(Canvas(bitmap))
         val top = sheetTop(bitmap)
+        val above = bitmap.getPixel(bitmap.width / 2, 8)
         val plate = bitmap.getPixel(
             (bitmap.width * 0.08f).toInt().coerceIn(0, bitmap.width - 1),
             (top + 48).coerceIn(0, bitmap.height - 1),
@@ -200,6 +284,7 @@ class UpdateSheetThemeTest {
             versionInk = versionInk,
             later = laterFill,
             download = downloadFill,
+            above = above,
             versionVisible = differs(versionInk, plate),
         )
         bitmap.recycle()
@@ -387,12 +472,19 @@ class UpdateSheetThemeTest {
         val state: MutableStateFlow<UpdateUiState>,
     )
 
+    private fun solidImage(color: Int): androidx.compose.ui.graphics.ImageBitmap {
+        val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(color)
+        return bitmap.asImageBitmap()
+    }
+
     private class Painted(
         val plate: Int,
         val card: Int,
         val versionInk: Int,
         val later: Int,
         val download: Int,
+        val above: Int,
         val versionVisible: Boolean,
     )
 }

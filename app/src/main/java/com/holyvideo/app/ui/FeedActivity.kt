@@ -67,6 +67,7 @@ import com.holyvideo.app.shell.TabPlayback
 import com.holyvideo.app.shell.stored
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.holyvideo.app.ui.compose.AppShell
+import com.holyvideo.app.ui.compose.CatalogWashPaint
 import com.holyvideo.app.ui.compose.UpdateSheetHost
 import com.holyvideo.app.update.UpdateCheck
 import com.holyvideo.app.update.UpdateCoordinator
@@ -1063,6 +1064,10 @@ class FeedActivity : AppCompatActivity() {
             UpdateSheetHost(
                 state = state,
                 appearance = appearance,
+                wash = CatalogWashPaint(
+                    image = catalogBackground,
+                    photo = appearance.backgroundOpacity / 100f,
+                ),
                 onLater = updates::dismiss,
                 onAction = { updates.onAction(this@FeedActivity) },
                 onHostOpen = { open ->
