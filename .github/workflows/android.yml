@@ -10,6 +10,9 @@
 # - compileSdk 37.2（platforms;android-37.2），AGP 9.1 默认 Build-Tools 36.0.0
 # - 单元测试 :app:testDebugUnitTest（Robolectric 4.14.1）
 # - 打包 :app:assembleNodebug。nodebug 是不可调试的正式变体，不是 debug
+# 这两步经常要跑十几分钟。run-gradle-with-retry.sh 在 Gradle 运行期间大约每 30 秒打一条心跳。
+# android-ci.init.gradle 会为每条单元测试打一行通过、失败或跳过。
+# 检出、安装 JDK、安装 SDK、上传产物这些短步骤不打心跳。
 # 版本默认也按仓库现状。version_name 与 version_code 成对填写时，
 # 只在 runner 工作区临时覆盖，不提交回仓库。两个都留空则不覆盖。
 #
