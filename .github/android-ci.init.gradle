@@ -7,6 +7,10 @@ import org.gradle.api.tasks.testing.Test
 // Gradle 守护进程设成 -Xmx2g，Robolectric 仍会再开一个测试进程。
 // 以前出现过 Maven 429，也出现过测试进程内存不够。这里把测试进程固定成
 // 一个、堆 2g，避免两套 Robolectric 把 8 GB 的 runner 打满。
+//
+// 单元测试常常要跑十几分钟。默认日志不打印通过的用例，看起来像卡住。
+// 这里给每条用例打一行结果，并在套件结束时打总数。只写日志，不改结果，
+// 失败的用例仍然会让任务失败。
 
 gradle.projectsEvaluated {
     rootProject.allprojects { project ->
@@ -17,6 +21,55 @@ gradle.projectsEvaluated {
             logger.lifecycle(
                 "CI test heap: ${project.path}:${task.name} maxHeapSize=${task.maxHeapSize} maxParallelForks=${task.maxParallelForks}"
             )
+
+            // 失败用例保留短异常，Actions 日志里能直接看到断言。
+            // 通过和跳过由下面的监听器各打一行，这里不再重复。
+            task.testLogging {
+                events "failed"
+                exceptionFormat "short"
+                showExceptions true
+                showCauses true
+                showStackTraces true
+            }
+
+            def testTask = task
+            def counts = [done: 0]
+            testTask.afterTest { desc, result ->
+                def done = counts.done + 1
+                counts.done = done
+                def typeName = result.resultType?.name()
+                def status
+                def detail = ""
+                if (typeName == "SUCCESS") {
+                    status = "通过"
+                } else if (typeName == "FAILURE") {
+                    status = "失败"
+                    def thrown = result.exception
+                    def message = thrown?.message ?: thrown?.class?.simpleName
+                    if (message) {
+                        message = message.replaceAll(/\s+/, " ").trim()
+                        if (message.length() > 160) {
+                            message = message.take(157) + "..."
+                        }
+                        detail = "：${message}"
+                    }
+                } else if (typeName == "SKIPPED") {
+                    status = "跳过"
+                } else {
+                    status = typeName ?: "未知"
+                }
+                def method = (desc.name ?: desc.displayName ?: "?").replaceAll(/\s+/, " ").trim()
+                def className = desc.className
+                def id = className ? "${className}.${method}" : method
+                testTask.logger.lifecycle("[ci-test] ${status} ${done} ${id}${detail}")
+            }
+            testTask.afterSuite { desc, result ->
+                if (desc.parent == null) {
+                    testTask.logger.lifecycle(
+                        "[ci-test] ${testTask.path} 完成 ${result.testCount} 项：通过 ${result.successfulTestCount}，失败 ${result.failedTestCount}，跳过 ${result.skippedTestCount}"
+                    )
+                }
+            }
         }
     }
 }
