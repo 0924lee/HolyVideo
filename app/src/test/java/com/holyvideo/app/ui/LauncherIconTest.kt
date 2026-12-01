@@ -13,8 +13,8 @@ class LauncherIconTest {
     @Test
     fun adaptiveIconSeparatesIvoryBackgroundFromTheEmblem() {
         val gradle = repoFile("app/build.gradle.kts")
-        assertTrue(gradle.contains("versionName = \"1.7.109\""))
-        assertTrue(gradle.contains("versionCode = 133"))
+        assertTrue(gradle.contains("versionName = \"1.7.110\""))
+        assertTrue(gradle.contains("versionCode = 134"))
         assertTrue(gradle.contains("applicationId = \"com.holyvideo.app\""))
         assertTrue(gradle.contains("minSdk = 26"))
 
