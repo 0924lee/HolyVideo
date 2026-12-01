@@ -1,0 +1,209 @@
+package com.holyvideo.app.cms
+
+import com.holyvideo.app.catalog.formatClock
+import com.holyvideo.app.player.SeekMath
+import com.holyvideo.app.shell.MotionPace
+
+/**
+ * Layout and gesture numbers for the subscription pages.
+ * Page slides use the same [MotionPace] clock as the catalog shell.
+ * Content fades use the 220ms import clock. Nothing here talks to a site.
+ */
+object CmsMotionClock {
+    fun pageInMs(): Int = MotionPace.pageTweenMs(320)
+
+    fun pageOutMs(): Int = MotionPace.pageTweenMs(260)
+
+    /** Same 220ms clock as [com.holyvideo.app.ui.compose.importMotionMs]. Scale 0 stays at 0. */
+    fun contentMs(scale: Float): Int = if (scale <= 0f) 0 else 220
+
+    fun pressMs(scale: Float): Int = if (scale <= 0f) 0 else MotionPace.tweenMs(120)
+
+    fun panelMs(scale: Float): Int = if (scale <= 0f) 0 else MotionPace.tweenMs(280)
+}
+
+/** Poster copy for a subscription home card. Missing numbers stay blank. */
+object CmsPosterCopy {
+    fun episodeBadge(remarks: String, playFrom: String = "", playUrl: String = ""): String? {
+        val counted = listedCount(playFrom, playUrl)
+        if (counted != null) return "全 $counted 集"
+        return remarkBadge(remarks)
+    }
+
+    fun placeLine(typeName: String, area: String): String {
+        return listOf(typeName.trim(), area.trim()).filter { it.isNotBlank() }.joinToString(" · ")
+    }
+
+    private fun listedCount(playFrom: String, playUrl: String): Int? {
+        if (playFrom.isBlank() && playUrl.isBlank()) return null
+        val lines = PlayUrlParser.parse(playFrom, playUrl)
+        if (lines.isEmpty()) return null
+        val count = lines.maxOf { it.episodes.size }
+        return count.takeIf { it > 0 }
+    }
+
+    private fun remarkBadge(remarks: String): String? {
+        val text = remarks.trim()
+        if (text.isBlank()) return null
+        val total = Regex("""(?:全|共)\s*(\d+)\s*集""").find(text)
+        if (total != null) return "全 ${total.groupValues[1].toInt()} 集"
+        val updated = Regex("""更新(?:至|到)\s*第?\s*(\d+)\s*集""").find(text)
+        if (updated != null) return "更新至 ${updated.groupValues[1].toInt()} 集"
+        val bare = Regex("""^第?\s*(\d+)\s*集$""").find(text) ?: return null
+        return "全 ${bare.groupValues[1].toInt()} 集"
+    }
+}
+
+/**
+ * Scroll offset that puts the selected category fully inside the rail,
+ * including a margin so the rounded ends are not cut by the clip.
+ */
+object CmsChipReveal {
+    fun offset(
+        viewport: Int,
+        content: Int,
+        chipStart: Int,
+        chipWidth: Int,
+        current: Int,
+        margin: Int = 0,
+    ): Int {
+        if (viewport <= 0 || chipWidth <= 0) return current.coerceAtLeast(0)
+        val max = (content - viewport).coerceAtLeast(0)
+        val start = (chipStart - margin.coerceAtLeast(0)).coerceAtLeast(0)
+        val end = chipStart + chipWidth + margin.coerceAtLeast(0)
+        val next = when {
+            start < current -> start
+            end > current + viewport -> end - viewport
+            else -> current
+        }
+        return next.coerceIn(0, max)
+    }
+}
+
+/** Reserved glass-header space so the first frame is not drawn under the bar. */
+object CmsSourceInset {
+    fun headerSeedDp(statusTopDp: Float, barDp: Float = 64f): Float {
+        return statusTopDp.coerceAtLeast(0f) + barDp.coerceAtLeast(0f)
+    }
+}
+
+data class CmsScrub(
+    val active: Boolean = false,
+    val originMs: Long = 0L,
+    val previewMs: Long = 0L,
+    val wasPlaying: Boolean = false,
+)
+
+data class CmsScrubResult(
+    val scrub: CmsScrub,
+    val seekTo: Long?,
+    val playing: Boolean,
+)
+
+/**
+ * Seek-bar drag shared with the import player: follow the finger, snap back
+ * on cancel, and do not let the playback clock move the thumb while held.
+ */
+object CmsScrubber {
+    val BRASS: Int = 0xFFE7B15A.toInt()
+
+    fun canDrag(durationMs: Long): Boolean = durationMs > 0L
+
+    fun begin(positionMs: Long, durationMs: Long, playing: Boolean): CmsScrub? {
+        if (!canDrag(durationMs)) return null
+        val origin = positionMs.coerceIn(0L, durationMs)
+        return CmsScrub(active = true, originMs = origin, previewMs = origin, wasPlaying = playing)
+    }
+
+    fun move(scrub: CmsScrub, fraction: Float, durationMs: Long): CmsScrub {
+        if (!scrub.active || !canDrag(durationMs)) return scrub
+        val max = SeekMath.barMax(durationMs)
+        val progress = (fraction.coerceIn(0f, 1f) * max).toInt().coerceIn(0, max)
+        val target = SeekMath.positionMs(progress, max, durationMs)
+        return scrub.copy(previewMs = target)
+    }
+
+    fun finish(scrub: CmsScrub, commit: Boolean): CmsScrubResult {
+        if (!scrub.active) return CmsScrubResult(CmsScrub(), null, scrub.wasPlaying)
+        return if (commit) {
+            CmsScrubResult(CmsScrub(), scrub.previewMs, scrub.wasPlaying)
+        } else {
+            CmsScrubResult(CmsScrub(), null, scrub.wasPlaying)
+        }
+    }
+
+    /** While the finger is down, the thumb stays on the preview. */
+    fun shownMs(scrub: CmsScrub, positionMs: Long): Long {
+        return if (scrub.active) scrub.previewMs else positionMs
+    }
+
+    fun fraction(shownMs: Long, durationMs: Long): Float {
+        if (durationMs <= 0L) return 0f
+        return shownMs.coerceIn(0L, durationMs).toFloat() / durationMs.toFloat()
+    }
+
+    fun label(targetMs: Long, durationMs: Long): String {
+        return "${formatClock(targetMs)} / ${formatClock(durationMs)}"
+    }
+}
+
+enum class CmsTap { Chrome, Playback }
+
+object CmsPlayerGestures {
+    /** One tap toggles chrome. Two taps toggle playback and leave the chrome alone. */
+    fun tap(count: Int): CmsTap? = when (count) {
+        1 -> CmsTap.Chrome
+        2 -> CmsTap.Playback
+        else -> null
+    }
+
+    fun chromeAfter(visible: Boolean, tap: CmsTap): Boolean = when (tap) {
+        CmsTap.Chrome -> !visible
+        CmsTap.Playback -> visible
+    }
+
+    fun nextSpeed(current: Float, speeds: List<Float>): Float {
+        if (speeds.isEmpty()) return current
+        val index = speeds.indexOfFirst { it == current }
+        val next = if (index < 0) 0 else (index + 1) % speeds.size
+        return speeds[next]
+    }
+
+    fun speedLabel(speed: Float): String {
+        val whole = speed.toInt()
+        val text = if (speed == whole.toFloat()) whole.toString() else speed.toString()
+        return "${text}x"
+    }
+}
+
+object CmsQualities {
+    fun label(height: Int): String = when {
+        height >= 2160 -> "4K"
+        height >= 1440 -> "2K"
+        height >= 1080 -> "1080P"
+        height >= 720 -> "720P"
+        height >= 480 -> "480P"
+        height > 0 -> "${height}P"
+        else -> "清晰度"
+    }
+
+    fun choices(heights: List<Int>, current: Int = 0): List<Int> {
+        return (heights + current).filter { it > 0 }.distinct().sortedDescending()
+    }
+}
+
+/** Short settle used when the subscription player rotates. Progress runs 0 to 1. */
+object CmsTurn {
+    fun scale(progress: Float): Float {
+        val t = progress.coerceIn(0f, 1f)
+        if (t >= 1f) return 1f
+        return 0.88f + 0.12f * t
+    }
+
+    fun rotationDeg(progress: Float, toLandscape: Boolean): Float {
+        val t = progress.coerceIn(0f, 1f)
+        if (t >= 1f) return 0f
+        val sweep = if (toLandscape) -16f else 16f
+        return sweep * (1f - t)
+    }
+}

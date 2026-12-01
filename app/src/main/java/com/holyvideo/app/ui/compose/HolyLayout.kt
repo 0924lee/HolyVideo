@@ -831,6 +831,7 @@ internal fun HolyPage(
     pageOverlay: @Composable BoxScope.() -> Unit = {},
     scrolling: Boolean = true,
     contentScrolled: Boolean = false,
+    headerSeed: Dp = 0.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (footer != null && overlayFooter) {
@@ -853,7 +854,8 @@ internal fun HolyPage(
     val styles = MiuixTheme.textStyles
     val density = LocalDensity.current
     val scroll = rememberScrollState()
-    var barHeight by remember { mutableStateOf(0.dp) }
+    var barHeight by remember { mutableStateOf(headerSeed) }
+    var headerSeeded by remember { mutableStateOf(headerSeed > 0.dp) }
     var viewport by remember { mutableStateOf(0.dp) }
     // The recorded box holds the opaque page fill and the cards. A custom
     // background uses that same pad, so the official header can blur the cards
@@ -966,8 +968,10 @@ internal fun HolyPage(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .onSizeChanged { size ->
-                            if (barHeight == 0.dp && size.height > 0) {
+                            if (size.height <= 0) return@onSizeChanged
+                            if (barHeight == 0.dp || headerSeeded) {
                                 barHeight = with(density) { size.height.toDp() }
+                                headerSeeded = false
                             }
                         },
                 )

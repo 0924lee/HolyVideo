@@ -94,6 +94,35 @@ class CmsExoPlayback(
 
     fun position(): Long = if (released) 0L else player.currentPosition.coerceAtLeast(0L)
 
+    fun setMuted(muted: Boolean) {
+        if (!released) player.volume = if (muted) 0f else 1f
+    }
+
+    fun videoHeight(): Int = if (released) 0 else player.videoSize.height.coerceAtLeast(0)
+
+    fun videoHeights(): List<Int> {
+        if (released) return emptyList()
+        val found = ArrayList<Int>()
+        for (group in player.currentTracks.groups) {
+            if (group.type != C.TRACK_TYPE_VIDEO) continue
+            for (index in 0 until group.length) {
+                if (!group.isTrackSupported(index)) continue
+                val height = group.getTrackFormat(index).height
+                if (height > 0) found.add(height)
+            }
+        }
+        return found
+    }
+
+    /** Caps the picture at [height]. A non-positive value leaves the player alone. */
+    fun selectHeight(height: Int) {
+        if (released || height <= 0) return
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setMaxVideoSize(Int.MAX_VALUE, height)
+            .build()
+    }
+
     fun release() {
         if (released) return
         released = true

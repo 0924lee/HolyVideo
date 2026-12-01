@@ -3,18 +3,31 @@ package com.holyvideo.app.ui.compose
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -26,27 +39,37 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.holyvideo.app.HolyVideoApp
 import com.holyvideo.app.cms.CmsCategory
+import com.holyvideo.app.cms.CmsChipReveal
 import com.holyvideo.app.cms.CmsDetail
 import com.holyvideo.app.cms.CmsItem
+import com.holyvideo.app.cms.CmsMotionClock
 import com.holyvideo.app.cms.CmsPlayerActivity
+import com.holyvideo.app.cms.CmsPosterCopy
 import com.holyvideo.app.cms.CmsSessions
+import com.holyvideo.app.cms.CmsSourceInset
 import com.holyvideo.app.cms.CmsUrls
 import com.holyvideo.app.shell.ShellNavigation
 import com.holyvideo.app.shell.ShellPlace
 import com.holyvideo.app.ui.LibraryViewModel
 import com.holyvideo.app.ui.SubscriptionPreviewUi
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Surface
@@ -78,6 +101,21 @@ fun CmsSourceScreen(
     var error by remember { mutableStateOf("") }
     var refresh by remember { mutableIntStateOf(0) }
     val grid = rememberLazyGridState()
+    val density = LocalDensity.current
+    val motion = CmsMotionClock.contentMs(rememberAnimatorScale())
+    val listFade = remember { Animatable(1f) }
+    LaunchedEffect(typeId, submitted) {
+        if (motion == 0) {
+            listFade.snapTo(1f)
+        } else {
+            listFade.snapTo(0f)
+            listFade.animateTo(1f, tween(motion))
+        }
+    }
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val headerSeed = with(density) {
+        CmsSourceInset.headerSeedDp(statusTop.value, 64f).dp
+    }
     LaunchedEffect(query) {
         delay(300)
         submitted = query.trim()
@@ -115,6 +153,7 @@ fun CmsSourceScreen(
         glassHeader = true,
         scrolling = false,
         contentScrolled = grid.canScrollBackward,
+        headerSeed = headerSeed,
         navigationIcon = {
             top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = onBack) {
                 top.yukonga.miuix.kmp.basic.Icon(HolyIcons.Back, contentDescription = "返回", tint = MiuixTheme.colorScheme.onSurface)
@@ -130,12 +169,12 @@ fun CmsSourceScreen(
         },
     ) {
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(108.dp),
+            columns = GridCells.Fixed(2),
             state = grid,
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(bottom = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
@@ -186,7 +225,7 @@ fun CmsSourceScreen(
                 }
             }
             items(rows, key = { it.vodId.ifBlank { it.name } }) { item ->
-                CmsCoverCell(item, previews) {
+                CmsCoverCell(item, previews, Modifier.graphicsLayer { alpha = listFade.value }) {
                     onOpenDetail(item.vodId, item.name, item.pic)
                 }
             }
@@ -229,6 +268,7 @@ fun CmsDetailScreen(
     val app = context.applicationContext as HolyVideoApp
     val libraryState by library.ui.collectAsStateWithLifecycle()
     val previews = libraryState.coverPreviews != false
+    val motion = CmsMotionClock.contentMs(rememberAnimatorScale())
     val catalog = libraryState.catalogs.firstOrNull { it.id == place.cmsCatalogId }
     var detail by remember(place.cmsVodId) { mutableStateOf<CmsDetail?>(null) }
     var line by remember(place.cmsVodId) { mutableIntStateOf(0) }
@@ -294,38 +334,43 @@ fun CmsDetailScreen(
                 },
             )
             val episodes = shown.lines.getOrNull(line)?.episodes.orEmpty()
-            episodes.forEachIndexed { index, episode ->
-                val mark = if (episode.cleartext) "明文地址" else ""
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            val origin = CmsUrls.origin(catalog?.sourceAccounts.orEmpty())
-                            val session = CmsSessions.create(
-                                catalogId = place.cmsCatalogId,
-                                vodId = place.cmsVodId,
-                                title = shown.item.name,
-                                poster = shown.item.pic.ifBlank { place.cmsPic },
-                                apiOrigin = origin,
-                                lines = shown.lines,
-                                lineIndex = line,
-                                episodeIndex = index,
-                            )
-                            context.startActivity(CmsPlayerActivity.intent(context, session.id))
+            if (episodes.isNotEmpty()) {
+                Text(
+                    "选集",
+                    modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
+                    color = MiuixTheme.colorScheme.primary,
+                    style = MiuixTheme.textStyles.footnote1,
+                )
+                AnimatedContent(
+                    targetState = line,
+                    transitionSpec = {
+                        fadeIn(tween(motion)) togetherWith fadeOut(tween(motion))
+                    },
+                    label = "cms-episodes",
+                ) { lineKey ->
+                    val shownEpisodes = shown.lines.getOrNull(lineKey)?.episodes.orEmpty()
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        shownEpisodes.forEachIndexed { index, episode ->
+                            CmsEpisodeChip(episode.title, episode.cleartext) {
+                                val origin = CmsUrls.origin(catalog?.sourceAccounts.orEmpty())
+                                val session = CmsSessions.create(
+                                    catalogId = place.cmsCatalogId,
+                                    vodId = place.cmsVodId,
+                                    title = shown.item.name,
+                                    poster = shown.item.pic.ifBlank { place.cmsPic },
+                                    apiOrigin = origin,
+                                    lines = shown.lines,
+                                    lineIndex = lineKey,
+                                    episodeIndex = index,
+                                    kind = shown.item.typeName,
+                                )
+                                CmsPlayerActivity.launch(context, session.id)
+                            }
                         }
-                        .padding(horizontal = 4.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        episode.title,
-                        modifier = Modifier.weight(1f),
-                        color = MiuixTheme.colorScheme.onSurface,
-                        style = MiuixTheme.textStyles.body1,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (mark.isNotBlank()) {
-                        Text(mark, color = MiuixTheme.colorScheme.primary, style = MiuixTheme.textStyles.footnote1)
                     }
                 }
             }
@@ -486,17 +531,59 @@ private fun SubscriptionPreview(
 @Composable
 private fun CmsChips(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     val colors = MiuixTheme.colorScheme
+    val density = LocalDensity.current
+    val scroll = rememberScrollState()
+    val frames = remember { mutableStateMapOf<Int, Pair<Int, Int>>() }
+    val motion = CmsMotionClock.contentMs(rememberAnimatorScale())
+    LaunchedEffect(selected, labels, frames[selected], scroll.viewportSize, scroll.maxValue) {
+        val frame = frames[selected] ?: return@LaunchedEffect
+        val margin = with(density) { 8.dp.roundToPx() }
+        val target = CmsChipReveal.offset(
+            viewport = scroll.viewportSize,
+            content = scroll.maxValue + scroll.viewportSize,
+            chipStart = frame.first,
+            chipWidth = frame.second,
+            current = scroll.value,
+            margin = margin,
+        )
+        if (target != scroll.value) scroll.animateScrollTo(target, tween(motion))
+    }
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 12.dp),
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(scroll)
+            .padding(start = 4.dp, end = 4.dp, top = 12.dp, bottom = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         labels.forEachIndexed { index, label ->
             val on = index == selected
-            Surface(onClick = { onSelect(index) }, shape = RoundedCornerShape(16.dp), color = if (on) colors.primary else colors.surfaceContainer) {
+            val fill by animateColorAsState(
+                if (on) colors.primary else colors.surfaceContainer,
+                tween(motion),
+                label = "cms-chip",
+            )
+            val ink by animateColorAsState(
+                if (on) colors.onPrimary else colors.onSurface,
+                tween(motion),
+                label = "cms-chip-ink",
+            )
+            Surface(
+                onClick = { onSelect(index) },
+                modifier = Modifier.onGloballyPositioned { coordinates ->
+                    val start = coordinates.positionInParent().x.roundToInt()
+                    val width = coordinates.size.width
+                    val known = frames[index]
+                    if (known == null || known.first != start || known.second != width) {
+                        frames[index] = start to width
+                    }
+                },
+                shape = RoundedCornerShape(16.dp),
+                color = fill,
+            ) {
                 Text(
                     label,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    color = if (on) colors.onPrimary else colors.onSurface,
+                    color = ink,
                     style = MiuixTheme.textStyles.button,
                     maxLines = 1,
                 )
@@ -506,29 +593,107 @@ private fun CmsChips(labels: List<String>, selected: Int, onSelect: (Int) -> Uni
 }
 
 @Composable
-private fun CmsCoverCell(item: CmsItem, previews: Boolean, onClick: () -> Unit) {
-    Column(Modifier.clickable(onClick = onClick)) {
-        if (previews && item.pic.isNotBlank()) {
-            CmsStill(item.pic, Modifier.fillMaxWidth().aspectRatio(0.72f).clip(RoundedCornerShape(12.dp)))
-        } else {
-            CmsLetter(item.name, Modifier.fillMaxWidth().aspectRatio(0.72f))
+private fun CmsCoverCell(item: CmsItem, previews: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val badge = CmsPosterCopy.episodeBadge(item.remarks, item.playFrom, item.playUrl)
+    val place = CmsPosterCopy.placeLine(item.typeName, item.area)
+    val poster = RoundedCornerShape(18.dp)
+    Column(modifier.cmsPressed(onClick = onClick)) {
+        Box {
+            if (previews && item.pic.isNotBlank()) {
+                CmsStill(item.pic, Modifier.fillMaxWidth().aspectRatio(0.72f).clip(poster))
+            } else {
+                CmsLetter(item.name, Modifier.fillMaxWidth().aspectRatio(0.72f))
+            }
+            if (!badge.isNullOrBlank()) {
+                Text(
+                    badge,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.55f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    color = androidx.compose.ui.graphics.Color.White,
+                    style = MiuixTheme.textStyles.footnote2,
+                    maxLines = 1,
+                )
+            }
         }
         Text(
             item.name,
-            modifier = Modifier.padding(top = 4.dp),
+            modifier = Modifier.padding(top = 8.dp),
             color = MiuixTheme.colorScheme.onSurface,
-            style = MiuixTheme.textStyles.footnote1,
+            style = MiuixTheme.textStyles.body2,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
+        if (place.isNotBlank()) {
+            Text(
+                place,
+                modifier = Modifier.padding(top = 2.dp),
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                style = MiuixTheme.textStyles.footnote2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
 @Composable
+internal fun CmsEpisodeChip(
+    label: String,
+    cleartext: Boolean,
+    selected: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val fill = if (selected) colors.primary else colors.surfaceContainer
+    val ink = when {
+        selected -> colors.onPrimary
+        cleartext -> colors.primary
+        else -> colors.onSurface
+    }
+    Text(
+        label,
+        modifier = Modifier
+            .cmsPressed(onClick = onClick)
+            .clip(RoundedCornerShape(16.dp))
+            .background(fill)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        color = ink,
+        style = MiuixTheme.textStyles.button,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
 private fun CmsLetter(name: String, modifier: Modifier) {
-    Box(modifier.clip(RoundedCornerShape(12.dp)).background(MiuixTheme.colorScheme.surfaceContainer), contentAlignment = Alignment.Center) {
+    Box(modifier.clip(RoundedCornerShape(18.dp)).background(MiuixTheme.colorScheme.surfaceContainer), contentAlignment = Alignment.Center) {
         Text(name.trim().take(1).ifBlank { "订" }, color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.title2)
     }
+}
+
+@Composable
+internal fun Modifier.cmsPressed(enabled: Boolean = true, onClick: () -> Unit): Modifier {
+    val motion = CmsMotionClock.pressMs(rememberAnimatorScale())
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.96f else 1f,
+        animationSpec = tween(motion),
+        label = "cms-press",
+    )
+    return graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }.clickable(
+        enabled = enabled,
+        interactionSource = interaction,
+        indication = null,
+        onClick = onClick,
+    )
 }
 
 @Composable

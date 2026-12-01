@@ -17,6 +17,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.holyvideo.app.HolyVideoApp
+import com.holyvideo.app.R
 import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.ui.compose.CmsPlayerScreen
 import com.holyvideo.app.ui.compose.HolyTheme
@@ -79,6 +80,12 @@ class CmsPlayerActivity : ComponentActivity() {
         super.onStop()
     }
 
+    override fun finish() {
+        super.finish()
+        @Suppress("DEPRECATION")
+        overridePendingTransition(R.anim.cms_hold, R.anim.cms_player_out)
+    }
+
     private fun toggleOrientation() {
         val landscape = userLandscape != true && resources.configuration.orientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE
         userLandscape = landscape
@@ -94,6 +101,13 @@ class CmsPlayerActivity : ComponentActivity() {
 
         fun intent(context: Context, sessionId: String): Intent {
             return Intent(context, CmsPlayerActivity::class.java).putExtra(EXTRA_SESSION, sessionId)
+        }
+
+        fun launch(context: Context, sessionId: String) {
+            context.startActivity(intent(context, sessionId))
+            val activity = context as? android.app.Activity ?: return
+            @Suppress("DEPRECATION")
+            activity.overridePendingTransition(R.anim.cms_player_in, R.anim.cms_hold)
         }
     }
 }

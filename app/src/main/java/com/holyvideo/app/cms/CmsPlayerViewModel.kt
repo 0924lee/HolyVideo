@@ -31,6 +31,11 @@ data class CmsPlayerUi(
     val cleartext: Boolean = false,
     val confirmMobile: Boolean = false,
     val speeds: List<Float> = PlayerSettings.SPEEDS,
+    val kind: String = "",
+    val muted: Boolean = false,
+    val qualities: List<Int> = emptyList(),
+    val qualityHeight: Int = 0,
+    val qualityCap: Int = 0,
 )
 
 class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
@@ -90,10 +95,25 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(playing = playback.player.isPlaying) }
     }
 
-    fun seek(fraction: Float) {
+    fun seekTo(positionMs: Long, resume: Boolean) {
         val duration = playback.player.duration
         if (duration <= 0L) return
-        playback.seekTo((duration * fraction.coerceIn(0f, 1f)).toLong())
+        playback.seekTo(positionMs.coerceIn(0L, duration))
+        if (resume) playback.play() else playback.pause()
+        _ui.update { it.copy(playing = resume) }
+        refreshClock()
+    }
+
+    fun toggleMute() {
+        val next = !_ui.value.muted
+        playback.setMuted(next)
+        _ui.update { it.copy(muted = next) }
+    }
+
+    fun selectQuality(height: Int) {
+        if (height <= 0) return
+        playback.selectHeight(height)
+        _ui.update { it.copy(qualityCap = height) }
         refreshClock()
     }
 
@@ -148,11 +168,15 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refreshClock() {
         val duration = playback.player.duration
+        val heights = playback.videoHeights()
+        val current = playback.videoHeight()
         _ui.update {
             it.copy(
                 positionMs = playback.position(),
                 durationMs = if (duration > 0L) duration else 0L,
                 playing = playback.player.playbackState == Player.STATE_READY && playback.player.playWhenReady,
+                qualities = CmsQualities.choices(heights, current),
+                qualityHeight = current,
             )
         }
     }
@@ -197,6 +221,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(error = "", showPoster = settings.coverPreviews, cleartext = episode.cleartext) }
         try {
             playback.open(episode.url, loaded.apiOrigin, saved)
+            playback.setMuted(_ui.value.muted)
         } catch (error: Exception) {
             _ui.update { it.copy(error = error.message ?: "播不了这一集。可以换线路或重试。", showPoster = false) }
         }
@@ -219,6 +244,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
                 episodeTitles = line?.episodes?.map { item -> item.title }.orEmpty(),
                 episodeIndex = loaded.episodeIndex,
                 cleartext = episode?.cleartext == true,
+                kind = loaded.kind,
             )
         }
     }
