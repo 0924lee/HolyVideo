@@ -502,8 +502,9 @@ internal fun CatalogCard(
     val remote = CatalogCover.httpUrl(item.coverUrl)
     val telegramKey = CatalogCover.telegramKey(item.coverUrl)
     val source = if (telegramKey.isEmpty()) null else stills ?: remember(context) { TelegramCatalogStills(context) }
-    var failed by remember(item.id, remote, telegramKey) { mutableStateOf(false) }
-    val telegramFile = telegramStill(item.id, telegramKey, previews && telegramKey.isNotEmpty(), source)
+    val watched = telegramStill(item.id, telegramKey, previews && telegramKey.isNotEmpty(), source)
+    val telegramFile = watched?.file
+    var failed by remember(item.id, remote, telegramKey, watched?.generation) { mutableStateOf(false) }
     val showPhoto = previews && !failed && (preview != null || remote.isNotEmpty() || telegramFile != null)
     val kind = "导入"
     val missing = (item.clipCount - item.playableCount).coerceAtLeast(0)
@@ -625,12 +626,16 @@ private fun CatalogCoverPane(
     }
 }
 
+private class WatchedStill(val file: File, val generation: Int)
+
 @Composable
-private fun telegramStill(catalogId: String, mediaKey: String, enabled: Boolean, source: CatalogStillSource?): File? {
+private fun telegramStill(catalogId: String, mediaKey: String, enabled: Boolean, source: CatalogStillSource?): WatchedStill? {
     var path by remember(catalogId, mediaKey) { mutableStateOf("") }
+    var generation by remember(catalogId, mediaKey) { mutableIntStateOf(0) }
     DisposableEffect(catalogId, mediaKey, enabled, source) {
         if (!enabled || mediaKey.isBlank() || source == null) {
             path = ""
+            generation = 0
             onDispose { }
         } else {
             val alive = java.util.concurrent.atomic.AtomicBoolean(true)
@@ -639,7 +644,10 @@ private fun telegramStill(catalogId: String, mediaKey: String, enabled: Boolean,
             val waiter: (String) -> Unit = { ready ->
                 if (alive.get() && ready.isNotBlank()) {
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        if (alive.get()) path = ready
+                        if (!alive.get()) return@post
+                        if (!File(ready).isFile) return@post
+                        path = ready
+                        generation += 1
                     }
                 }
             }
@@ -650,8 +658,8 @@ private fun telegramStill(catalogId: String, mediaKey: String, enabled: Boolean,
             }
         }
     }
-    val file = path.takeIf { it.isNotBlank() }?.let { File(it) }
-    return file?.takeIf { it.isFile }
+    val file = path.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.isFile } ?: return null
+    return WatchedStill(file, generation)
 }
 
 @Composable
@@ -672,7 +680,9 @@ private fun CoverImage(model: Any, cacheKey: String, onFailed: () -> Unit) {
                 .allowHardware(false)
                 .build(),
         )
+        if (!isActive) return@LaunchedEffect
         val bitmap = (result.image?.asDrawable(context.resources) as? BitmapDrawable)?.bitmap
+        if (!isActive) return@LaunchedEffect
         if (bitmap == null) failed.value() else image = bitmap.asImageBitmap()
     }
     val current = image

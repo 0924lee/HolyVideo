@@ -515,6 +515,110 @@ class CatalogCoverHostTest {
     }
 
     @Test
+    fun aSharpStillReplacesTheMiniAtTheSamePath() {
+        val file = File(repoRoot(), "build/card-previews/telegram-cover-upgrade.png")
+        file.parentFile?.mkdirs()
+        writeSolid(file, android.graphics.Color.rgb(255, 96, 16))
+        var pending: ((String) -> Unit)? = null
+        val stills = object : com.holyvideo.app.catalog.CatalogStillSource {
+            override fun cached(mediaKey: String): String? = if (mediaKey == "4:9") file.absolutePath else null
+            override fun watch(mediaKey: String, onReady: (String) -> Unit) {
+                if (mediaKey == "4:9") pending = onReady
+            }
+            override fun release(mediaKey: String, onReady: (String) -> Unit) {
+                if (pending === onReady) pending = null
+            }
+        }
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        SingletonImageLoader.setUnsafe(ImageLoader.Builder(context).build())
+        val controller = Robolectric.buildActivity(HostActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            val page = ComposeView(activity)
+            activity.setContentView(page)
+            page.setContent {
+                HolyTheme(Appearance(choice = ThemeChoice.Light)) {
+                    Box(Modifier.fillMaxSize().background(Color(PAGE))) {
+                        CatalogCard(
+                            item = sample("catalog-cover", "telegram", "tg:4:9", "导入目录"),
+                            busy = false,
+                            onPlay = {},
+                            onUpdate = {},
+                            onRename = {},
+                            onDelete = {},
+                            previews = true,
+                            stills = stills,
+                            preview = null,
+                        )
+                    }
+                }
+            }
+            val mini = awaitColor(page, 255, 96, 16)
+            assertTrue(countColor(mini, 255, 96, 16) > 40)
+            writeSolid(file, android.graphics.Color.rgb(16, 48, 220))
+            pending?.invoke(file.absolutePath)
+            val sharp = awaitColor(page, 16, 48, 220)
+            assertTrue(countColor(sharp, 16, 48, 220) > 40)
+            assertTrue(countColor(sharp, 255, 96, 16) < 8)
+            page.setContent { }
+            activity.setContentView(android.view.View(activity))
+        } finally {
+            SingletonImageLoader.setUnsafe(ImageLoader.Builder(context).build())
+            controller.pause().stop().destroy()
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    @Test
+    fun aFailedMiniDoesNotBlockTheLaterStill() {
+        val file = File(repoRoot(), "build/card-previews/telegram-cover-retry.png")
+        file.parentFile?.mkdirs()
+        file.writeBytes(ByteArray(64) { 1 })
+        var pending: ((String) -> Unit)? = null
+        val stills = object : com.holyvideo.app.catalog.CatalogStillSource {
+            override fun cached(mediaKey: String): String? = file.absolutePath
+            override fun watch(mediaKey: String, onReady: (String) -> Unit) {
+                pending = onReady
+            }
+            override fun release(mediaKey: String, onReady: (String) -> Unit) {
+                if (pending === onReady) pending = null
+            }
+        }
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        SingletonImageLoader.setUnsafe(ImageLoader.Builder(context).build())
+        val controller = Robolectric.buildActivity(HostActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            val page = ComposeView(activity)
+            activity.setContentView(page)
+            page.setContent {
+                HolyTheme(Appearance(choice = ThemeChoice.Light)) {
+                    Box(Modifier.fillMaxSize().background(Color(PAGE))) {
+                        card(
+                            platform = "telegram",
+                            cover = "tg:4:9",
+                            title = "导入目录",
+                            preview = null,
+                            stills = stills,
+                        )
+                    }
+                }
+            }
+            repeat(8) { shadowOf(Looper.getMainLooper()).idle() }
+            writeSolid(file, android.graphics.Color.rgb(16, 48, 220))
+            pending?.invoke(file.absolutePath)
+            val sharp = awaitColor(page, 16, 48, 220)
+            assertTrue(countColor(sharp, 16, 48, 220) > 40)
+            page.setContent { }
+            activity.setContentView(android.view.View(activity))
+        } finally {
+            SingletonImageLoader.setUnsafe(ImageLoader.Builder(context).build())
+            controller.pause().stop().destroy()
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    @Test
     fun darkThemeFadesALoadedPhotoIntoTheCard() {
         val bitmap = draw(Appearance(choice = ThemeChoice.Dark)) {
             card(platform = "x", cover = PHOTO_URL, title = "深色渐变 非真实视频", preview = plate(16, 9, "16:9"))
@@ -729,6 +833,45 @@ class CatalogCoverHostTest {
                 })
             }
             .build()
+    }
+
+    private fun writeSolid(file: File, color: Int) {
+        val bitmap = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(color)
+        FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bitmap.recycle()
+    }
+
+    private fun awaitColor(page: ComposeView, red: Int, green: Int, blue: Int): Bitmap {
+        val width = 1080
+        val height = 900
+        lateinit var bitmap: Bitmap
+        repeat(40) {
+            shadowOf(Looper.getMainLooper()).idle()
+            page.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+            page.layout(0, 0, width, height)
+            bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            page.draw(android.graphics.Canvas(bitmap))
+            if (countColor(bitmap, red, green, blue) > 40) return bitmap
+            Thread.sleep(50)
+        }
+        error("cover color $red,$green,$blue did not paint")
+    }
+
+    private fun countColor(bitmap: Bitmap, red: Int, green: Int, blue: Int): Int {
+        var count = 0
+        for (y in 0 until bitmap.height step 3) {
+            for (x in bitmap.width / 2 until bitmap.width step 3) {
+                val pixel = bitmap.getPixel(x, y)
+                if (kotlin.math.abs(android.graphics.Color.red(pixel) - red) < 28 &&
+                    kotlin.math.abs(android.graphics.Color.green(pixel) - green) < 28 &&
+                    kotlin.math.abs(android.graphics.Color.blue(pixel) - blue) < 28
+                ) {
+                    count += 1
+                }
+            }
+        }
+        return count
     }
 
     private fun awaitPlate(page: ComposeView, width: Int, height: Int, cards: Int = 1): Bitmap {

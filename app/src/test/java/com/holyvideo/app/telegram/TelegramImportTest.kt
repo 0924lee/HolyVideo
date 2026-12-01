@@ -47,6 +47,10 @@ class TelegramImportTest {
         assertTrue(TelegramSurface.sameCover("/cache/a.jpg", "/cache/a.jpg"))
         assertFalse(TelegramSurface.sameCover("/cache/a.jpg", "/cache/b.jpg"))
         assertFalse(TelegramSurface.sameCover(null, null))
+        assertFalse(TelegramSurface.revealCover(frameVisible = true))
+        assertTrue(TelegramSurface.revealCover(frameVisible = false))
+        assertFalse(TelegramSurface.retainPlaybackWaiter(stillReady = true))
+        assertTrue(TelegramSurface.retainPlaybackWaiter(stillReady = false))
     }
 
     @Test
@@ -57,13 +61,38 @@ class TelegramImportTest {
     }
 
     @Test
+    fun importCoverIsTheNewestMessage() {
+        val older = video(chatId = 4L, messageId = 1L, date = 10L)
+        val newer = video(chatId = 4L, messageId = 8L, date = 30L)
+        val sameDayLaterId = video(chatId = 4L, messageId = 9L, date = 30L)
+        assertEquals("4:9", TelegramCatalog.coverMediaKey(listOf(older, newer, sameDayLaterId)))
+        assertEquals("", TelegramCatalog.coverMediaKey(emptyList()))
+        assertTrue(source("TelegramClient.kt").contains("TelegramCatalog.coverMediaKey"))
+    }
+
+    @Test
     fun feedUsesTheCoverAndOverlayRules() {
         val source = source("FeedAdapter.kt")
         assertTrue(source.contains("TelegramSurface.hideCover"))
+        assertTrue(source.contains("TelegramSurface.showIncoming"))
         assertTrue(source.contains("TelegramSurface.sameCover"))
         assertTrue(source.contains("DebugOverlay.visible"))
         assertTrue(source.contains("release-before-prepare") || source("FeedActivity.kt").contains("release-before-prepare"))
     }
+
+    private fun video(chatId: Long, messageId: Long, date: Long) = TelegramVideoMessage(
+        chatId = chatId,
+        messageId = messageId,
+        dateUnix = date,
+        caption = "",
+        width = 0,
+        height = 0,
+        durationSec = 1,
+        mime = "video/mp4",
+        albumId = 0L,
+        protectedContent = false,
+        username = "",
+    )
 
     private fun source(name: String): String {
         var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
