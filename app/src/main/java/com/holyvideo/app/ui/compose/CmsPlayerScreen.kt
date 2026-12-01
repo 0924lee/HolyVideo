@@ -4,11 +4,16 @@ import android.graphics.drawable.BitmapDrawable
 import android.view.ViewGroup
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -44,14 +49,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -73,6 +83,8 @@ import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import com.holyvideo.app.R
 import com.holyvideo.app.cms.CmsMotionClock
+import com.holyvideo.app.cms.CmsWait
+import com.holyvideo.app.cms.CmsWaitCue
 import com.holyvideo.app.cms.CmsPlayerGestures
 import com.holyvideo.app.cms.CmsPlayerViewModel
 import com.holyvideo.app.cms.CmsQualities
@@ -113,10 +125,21 @@ fun CmsPlayerScreen(
     live.positionMs = state.positionMs
     live.durationMs = state.durationMs
     live.playing = state.playing
-    LaunchedEffect(state.playing, state.ready) {
+    var waitTick by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(state.wait, state.waitSinceMs) {
+        if (state.wait != CmsWait.Buffering) return@LaunchedEffect
+        val elapsed = android.os.SystemClock.elapsedRealtime() - state.waitSinceMs
+        val remain = CmsWaitCue.REBUFFER_GRACE_MS - elapsed
+        if (remain > 0L) delay(remain)
+        waitTick = android.os.SystemClock.elapsedRealtime()
+    }
+    val waitElapsed = android.os.SystemClock.elapsedRealtime() - state.waitSinceMs
+    val showWait = waitTick >= 0L && state.error.isBlank() && !state.confirmMobile &&
+        CmsWaitCue.visible(state.wait, waitElapsed)
+    LaunchedEffect(state.playing, state.ready, state.wait) {
         while (true) {
             model.refreshClock()
-            delay(400)
+            delay(if (state.wait == CmsWait.Off) 400 else 250)
         }
     }
     LaunchedEffect(landscape) {
@@ -180,6 +203,8 @@ fun CmsPlayerScreen(
                 onMute = { model.toggleMute() },
                 muted = state.muted,
                 onRotate = onRotate,
+                showWait = showWait,
+                rateLabel = state.rateLabel,
             )
         } else {
             CmsPortrait(
@@ -205,6 +230,8 @@ fun CmsPlayerScreen(
                 onMute = { model.toggleMute() },
                 muted = state.muted,
                 episodeCount = state.episodeTitles.size,
+                showWait = showWait,
+                rateLabel = state.rateLabel,
             )
         }
         if (locked) {
@@ -287,6 +314,8 @@ private fun CmsPortrait(
     onMute: () -> Unit,
     muted: Boolean,
     episodeCount: Int,
+    showWait: Boolean,
+    rateLabel: String?,
 ) {
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
@@ -314,6 +343,8 @@ private fun CmsPortrait(
                     showPoster = showPoster,
                     gestures = gestures,
                     onToggleChrome = onToggleChrome,
+                    showWait = showWait,
+                    rateLabel = rateLabel,
                     modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
                 )
                 Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -382,6 +413,8 @@ private fun CmsLandscape(
     onMute: () -> Unit,
     muted: Boolean,
     onRotate: () -> Unit,
+    showWait: Boolean,
+    rateLabel: String?,
 ) {
     Box(Modifier.fillMaxSize()) {
         CmsVideo(
@@ -390,6 +423,8 @@ private fun CmsLandscape(
             showPoster = showPoster,
             gestures = gestures,
             onToggleChrome = onToggleChrome,
+            showWait = showWait,
+            rateLabel = rateLabel,
             modifier = Modifier.fillMaxSize(),
         )
         CmsFade(showChrome, motion, Modifier.fillMaxSize()) {
@@ -456,6 +491,8 @@ private fun CmsVideo(
     showPoster: Boolean,
     gestures: Boolean,
     onToggleChrome: () -> Unit,
+    showWait: Boolean,
+    rateLabel: String?,
     modifier: Modifier,
 ) {
     var drag by remember { mutableFloatStateOf(0f) }
@@ -508,6 +545,41 @@ private fun CmsVideo(
             onRelease = { view -> view.player = null },
         )
         if (showPoster && poster.isNotBlank()) CmsStill(poster, Modifier.fillMaxSize())
+        if (showWait) {
+            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                CmsBrassSpinner()
+                if (!rateLabel.isNullOrBlank()) {
+                    Text(
+                        rateLabel,
+                        modifier = Modifier.padding(top = 8.dp),
+                        color = Color(CmsScrubber.BRASS),
+                        style = MiuixTheme.textStyles.footnote1,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CmsBrassSpinner() {
+    val angle by rememberInfiniteTransition(label = "cms-wait").animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing)),
+        label = "cms-wait-angle",
+    )
+    Canvas(Modifier.size(36.dp)) {
+        drawArc(
+            color = Color(CmsScrubber.BRASS),
+            startAngle = angle,
+            sweepAngle = 270f,
+            useCenter = false,
+            topLeft = Offset(2.dp.toPx(), 2.dp.toPx()),
+            size = Size(size.width - 4.dp.toPx(), size.height - 4.dp.toPx()),
+            style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
+        )
     }
 }
 

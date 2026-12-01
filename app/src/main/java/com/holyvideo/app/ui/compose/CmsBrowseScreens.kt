@@ -25,12 +25,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -38,6 +38,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,8 +52,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
@@ -66,8 +73,10 @@ import com.holyvideo.app.cms.CmsDetail
 import com.holyvideo.app.cms.CmsItem
 import com.holyvideo.app.cms.CmsMotionClock
 import com.holyvideo.app.cms.CmsPlayerActivity
+import com.holyvideo.app.cms.CmsEpisodeGrid
 import com.holyvideo.app.cms.CmsPosterCopy
 import com.holyvideo.app.cms.CmsPosterFrame
+import com.holyvideo.app.cms.CmsQuery
 import com.holyvideo.app.cms.CmsSessions
 import com.holyvideo.app.cms.CmsSourceInset
 import com.holyvideo.app.cms.CmsUrls
@@ -122,9 +131,8 @@ fun CmsSourceScreen(
     val headerSeed = with(density) {
         CmsSourceInset.headerSeedDp(statusTop.value, 64f).dp
     }
-    LaunchedEffect(query) {
-        delay(300)
-        submitted = query.trim()
+    fun submitSearch() {
+        submitted = CmsQuery.confirmed(query)
     }
     LaunchedEffect(catalogId, refresh) {
         loading = true
@@ -184,7 +192,7 @@ fun CmsSourceScreen(
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
-                    ImportGlassField(query, { query = it }, "搜索这个站点")
+                    CmsSourceSearch(query, { query = it }, onSubmit = { submitSearch() })
                     CmsChips(
                         labels = listOf("最新") + categories.map { it.typeName },
                         selected = if (typeId == null) 0 else categories.indexOfFirst { it.typeId == typeId }.let { if (it < 0) 0 else it + 1 },
@@ -335,11 +343,11 @@ fun CmsDetailScreen(
             ) {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     shown.lines.forEachIndexed { index, playLine ->
-                        CmsEpisodeChip(playLine.name, cleartext = false, selected = index == line, spread = true) {
+                        CmsEpisodeChip(playLine.name, cleartext = false, selected = index == line) {
                             line = index
                             CmsSessions.rememberLine(place.cmsCatalogId, place.cmsVodId, index)
                         }
@@ -357,26 +365,34 @@ fun CmsDetailScreen(
                         label = "cms-episodes",
                     ) { lineKey ->
                         val shownEpisodes = shown.lines.getOrNull(lineKey)?.episodes.orEmpty()
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            shownEpisodes.forEachIndexed { index, episode ->
-                                CmsEpisodeChip(episode.title, episode.cleartext, spread = true) {
-                                    val origin = CmsUrls.origin(catalog?.sourceAccounts.orEmpty())
-                                    val session = CmsSessions.create(
-                                        catalogId = place.cmsCatalogId,
-                                        vodId = place.cmsVodId,
-                                        title = shown.item.name,
-                                        poster = shown.item.pic.ifBlank { place.cmsPic },
-                                        apiOrigin = origin,
-                                        lines = shown.lines,
-                                        lineIndex = lineKey,
-                                        episodeIndex = index,
-                                        kind = shown.item.typeName,
-                                    )
-                                    CmsPlayerActivity.launch(context, session.id)
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            shownEpisodes.chunked(CmsEpisodeGrid.COLUMNS).forEachIndexed { rowIndex, row ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    row.forEachIndexed { offset, episode ->
+                                        val episodeIndex = rowIndex * CmsEpisodeGrid.COLUMNS + offset
+                                        CmsEpisodeChip(
+                                            episode.title,
+                                            episode.cleartext,
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            val origin = CmsUrls.origin(catalog?.sourceAccounts.orEmpty())
+                                            val session = CmsSessions.create(
+                                                catalogId = place.cmsCatalogId,
+                                                vodId = place.cmsVodId,
+                                                title = shown.item.name,
+                                                poster = shown.item.pic.ifBlank { place.cmsPic },
+                                                apiOrigin = origin,
+                                                lines = shown.lines,
+                                                lineIndex = lineKey,
+                                                episodeIndex = episodeIndex,
+                                                kind = shown.item.typeName,
+                                            )
+                                            CmsPlayerActivity.launch(context, session.id)
+                                        }
+                                    }
+                                    repeat(CmsEpisodeGrid.COLUMNS - row.size) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
                                 }
                             }
                         }
@@ -617,24 +633,17 @@ private fun CmsCoverCell(item: CmsItem, previews: Boolean, modifier: Modifier = 
                 .background(MiuixTheme.colorScheme.surfaceContainer),
         ) {
             if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
-                val fit = CmsPosterFrame.fit(bitmap.width.toFloat() / bitmap.height.toFloat(), frame)
-                Box(
-                    Modifier
-                        .fillMaxWidth(fit.widthFraction)
-                        .fillMaxHeight(fit.heightFraction)
-                        .align(Alignment.Center),
-                ) {
-                    Image(
-                        bitmap,
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop,
-                    )
-                    if (!badge.isNullOrBlank()) CmsCountBadge(badge, Modifier.align(Alignment.BottomStart))
-                }
+                Image(
+                    bitmap,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
             } else if (!waiting) {
                 CmsLetter(item.name, Modifier.fillMaxSize())
-                if (!badge.isNullOrBlank()) CmsCountBadge(badge, Modifier.align(Alignment.BottomStart))
+            }
+            if (!badge.isNullOrBlank() && (bitmap != null || !waiting)) {
+                CmsCountBadge(badge, Modifier.align(Alignment.BottomStart))
             }
         }
         Text(
@@ -695,7 +704,7 @@ internal fun CmsEpisodeChip(
     label: String,
     cleartext: Boolean,
     selected: Boolean = false,
-    spread: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -705,34 +714,67 @@ internal fun CmsEpisodeChip(
         cleartext -> colors.primary
         else -> colors.onSurface
     }
-    val shape = RoundedCornerShape(16.dp)
-    if (spread) {
-        Box(
-            Modifier
-                .widthIn(min = 76.dp)
-                .cmsPressed(onClick = onClick)
-                .clip(shape)
-                .background(fill)
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(label, color = ink, style = MiuixTheme.textStyles.button, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    } else {
-        Text(
-            label,
-            modifier = Modifier
-                .cmsPressed(onClick = onClick)
-                .clip(shape)
-                .background(fill)
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            color = ink,
-            style = MiuixTheme.textStyles.button,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+    Box(
+        modifier
+            .cmsPressed(onClick = onClick)
+            .clip(RoundedCornerShape(16.dp))
+            .background(fill)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = ink, style = MiuixTheme.textStyles.button, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
+
+@Composable
+private fun CmsSourceSearch(query: String, onQuery: (String) -> Unit, onSubmit: () -> Unit) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    fun submit() {
+        onSubmit()
+        keyboard?.hide()
+    }
+    ImportGlassField(
+        value = query,
+        onValueChange = onQuery,
+        label = "搜索这个站点",
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(
+            onSearch = { submit() },
+            onDone = { submit() },
+            onGo = { submit() },
+            onSend = { submit() },
+        ),
+        trailingIcon = {
+            Box(
+                Modifier.size(40.dp).cmsPressed(onClick = { submit() }),
+                contentAlignment = Alignment.Center,
+            ) {
+                top.yukonga.miuix.kmp.basic.Icon(
+                    CmsSearchGlyph,
+                    contentDescription = "搜索",
+                    modifier = Modifier.size(22.dp),
+                    tint = MiuixTheme.colorScheme.onSurface,
+                )
+            }
+        },
+    )
+}
+
+private val CmsSearchGlyph: ImageVector = ImageVector.Builder(
+    name = "Search",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).apply {
+    addPath(
+        pathData = PathParser().parsePathString(
+            "M15.5,14h-0.79l-0.28,-0.27A6.47,6.47 0,0 0,16 9.5 6.5,6.5 0,1 0,9.5 16c1.61,0 3.09,-0.59 4.23,-1.57l0.27,0.28v0.79l5,4.99L20.49,19l-4.99,-5zM9.5,14C7.01,14 5,11.99 5,9.5S7.01,5 9.5,5 14,7.01 14,9.5 11.99,14 9.5,14z",
+        ).toNodes(),
+        fill = SolidColor(androidx.compose.ui.graphics.Color.Black),
+    )
+}.build()
 
 @Composable
 private fun CmsLetter(name: String, modifier: Modifier) {

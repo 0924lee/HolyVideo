@@ -47,7 +47,9 @@ internal object CmsRustls {
 
     fun read(handle: Long, buffer: ByteArray, offset: Int, length: Int): Int {
         if (handle == 0L || length <= 0) return -1
-        return nativeRead(handle, buffer, offset, length)
+        val size = nativeRead(handle, buffer, offset, length)
+        if (size > 0) CmsTransfer.note(size, android.os.SystemClock.elapsedRealtime())
+        return size
     }
 
     fun readAll(handle: Long, max: Int): ByteArray {

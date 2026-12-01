@@ -23,26 +23,35 @@ object CmsMotionClock {
 }
 
 /**
- * One card frame for portrait posters and landscape stills.
- * The picture is fitted inside the frame, so a wide still stays whole
- * and a tall poster stays whole. The grid row height does not jump.
+ * One poster frame for every source card. The picture is cropped to fill it.
+ * A wide still loses the sides. A tall poster loses the top and bottom.
  */
 object CmsPosterFrame {
-    /** Width / height. Wide enough that a 16:9 still keeps most of the card. */
-    const val FRAME_ASPECT = 4f / 3f
+    /** Width / height. 3:4, closer to a poster than a landscape still. */
+    const val FRAME_ASPECT = 3f / 4f
 
-    fun fit(imageAspect: Float, frameAspect: Float = FRAME_ASPECT): CmsFrameFit {
+    fun crop(imageAspect: Float, frameAspect: Float = FRAME_ASPECT): CmsCrop {
         val image = imageAspect.coerceAtLeast(0.01f)
         val frame = frameAspect.coerceAtLeast(0.01f)
-        return if (image >= frame) {
-            CmsFrameFit(widthFraction = 1f, heightFraction = (frame / image).coerceIn(0f, 1f))
-        } else {
-            CmsFrameFit(widthFraction = (image / frame).coerceIn(0f, 1f), heightFraction = 1f)
+        return when {
+            image > frame + 0.001f -> CmsCrop.Horizontal
+            image + 0.001f < frame -> CmsCrop.Vertical
+            else -> CmsCrop.None
         }
     }
 }
 
-data class CmsFrameFit(val widthFraction: Float, val heightFraction: Float)
+enum class CmsCrop { Horizontal, Vertical, None }
+
+/** Episode buttons on a detail page. Four share one row and the row fills the inset. */
+object CmsEpisodeGrid {
+    const val COLUMNS = 4
+}
+
+/** Search text is sent only after the reader confirms it. */
+object CmsQuery {
+    fun confirmed(text: String): String = text.trim()
+}
 
 /** Poster copy for a subscription home card. Missing numbers stay blank. */
 object CmsPosterCopy {
@@ -222,6 +231,99 @@ object CmsPlayerGestures {
     /** "全 N 集" only when the episode list actually has that many entries. */
     fun episodeBarLabel(count: Int): String {
         return if (count > 0) "选集 · 全 $count 集" else "选集"
+    }
+}
+
+enum class CmsWait { Off, Opening, Seeking, Buffering }
+
+enum class CmsWaitEvent { Open, Seek, Buffer, Playing, PausedReady, Failed }
+
+/** When the subscription player shows the center spinner. */
+object CmsWaitCue {
+    const val REBUFFER_GRACE_MS = 400L
+
+    fun next(current: CmsWait, event: CmsWaitEvent): CmsWait = when (event) {
+        CmsWaitEvent.Open -> CmsWait.Opening
+        CmsWaitEvent.Seek -> CmsWait.Seeking
+        CmsWaitEvent.Failed, CmsWaitEvent.Playing, CmsWaitEvent.PausedReady -> CmsWait.Off
+        CmsWaitEvent.Buffer -> when (current) {
+            CmsWait.Opening, CmsWait.Seeking -> current
+            else -> CmsWait.Buffering
+        }
+    }
+
+    /** First open and a seek show at once. A later rebuffer waits out a short flicker. */
+    fun visible(wait: CmsWait, elapsedMs: Long, graceMs: Long = REBUFFER_GRACE_MS): Boolean {
+        val elapsed = elapsedMs.coerceAtLeast(0L)
+        return when (wait) {
+            CmsWait.Off -> false
+            CmsWait.Opening, CmsWait.Seeking -> true
+            CmsWait.Buffering -> elapsed >= graceMs
+        }
+    }
+}
+
+/**
+ * Bytes actually read on the subscription channel.
+ * The window is short. An empty window stays blank instead of reading 0.
+ */
+class CmsThroughput {
+    private val lock = Any()
+    private val samples = ArrayDeque<Sample>()
+
+    fun clear() {
+        synchronized(lock) { samples.clear() }
+    }
+
+    fun add(bytes: Int, nowMs: Long) {
+        if (bytes <= 0) return
+        synchronized(lock) {
+            samples.addLast(Sample(nowMs, bytes.toLong()))
+        }
+    }
+
+    fun perSecond(nowMs: Long, windowMs: Long = WINDOW_MS): Long? {
+        val window = windowMs.coerceAtLeast(1L)
+        val total: Long
+        val span: Long
+        synchronized(lock) {
+            while (samples.isNotEmpty() && samples.first().atMs < nowMs - window) samples.removeFirst()
+            if (samples.isEmpty()) return null
+            total = samples.sumOf { it.bytes }
+            val oldest = samples.first().atMs
+            span = (nowMs - oldest).coerceIn(200L, window)
+        }
+        if (total <= 0L) return null
+        return total * 1000L / span
+    }
+
+    private data class Sample(val atMs: Long, val bytes: Long)
+
+    companion object {
+        const val WINDOW_MS = 1_000L
+
+        fun label(bytesPerSecond: Long?): String? {
+            if (bytesPerSecond == null || bytesPerSecond <= 0L) return null
+            val kb = bytesPerSecond / 1024.0
+            if (kb >= 1024.0) {
+                val mb = kb / 1024.0
+                return if (mb >= 100.0) "${mb.toLong()} MB/s" else String.format(java.util.Locale.US, "%.1f MB/s", mb)
+            }
+            return if (kb >= 100.0) "${kb.toLong()} KB/s" else String.format(java.util.Locale.US, "%.1f KB/s", kb)
+        }
+    }
+}
+
+/** Process-wide counter for the subscription channel. Callers pass the clock. */
+object CmsTransfer {
+    val throughput = CmsThroughput()
+
+    fun note(bytes: Int, nowMs: Long) {
+        throughput.add(bytes, nowMs)
+    }
+
+    fun reset() {
+        throughput.clear()
     }
 }
 

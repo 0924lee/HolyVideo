@@ -49,16 +49,47 @@ class CmsStageTest {
     }
 
     @Test
-    fun sharedFrameKeepsWideStillsAndTallPostersWhole() {
-        val wide = CmsPosterFrame.fit(16f / 9f)
-        assertEquals(1f, wide.widthFraction)
-        assertEquals(0.75f, wide.heightFraction, 0.001f)
-        val tall = CmsPosterFrame.fit(2f / 3f)
-        assertEquals(0.5f, tall.widthFraction, 0.001f)
-        assertEquals(1f, tall.heightFraction)
-        val square = CmsPosterFrame.fit(1f, frameAspect = 1f)
-        assertEquals(1f, square.widthFraction)
-        assertEquals(1f, square.heightFraction)
+    fun posterFrameCropsIntoAThreeByFourCard() {
+        assertEquals(0.75f, CmsPosterFrame.FRAME_ASPECT, 0.001f)
+        assertEquals(CmsCrop.Horizontal, CmsPosterFrame.crop(16f / 9f))
+        assertEquals(CmsCrop.Vertical, CmsPosterFrame.crop(2f / 3f))
+        assertEquals(CmsCrop.None, CmsPosterFrame.crop(3f / 4f))
+        assertEquals(4, CmsEpisodeGrid.COLUMNS)
+        assertEquals("标题", CmsQuery.confirmed("  标题  "))
+        assertEquals("", CmsQuery.confirmed("   "))
+    }
+
+    @Test
+    fun waitSpinnerShowsImmediatelyForOpenAndSeek() {
+        assertEquals(CmsWait.Opening, CmsWaitCue.next(CmsWait.Off, CmsWaitEvent.Open))
+        assertEquals(CmsWait.Opening, CmsWaitCue.next(CmsWait.Opening, CmsWaitEvent.Buffer))
+        assertEquals(CmsWait.Seeking, CmsWaitCue.next(CmsWait.Off, CmsWaitEvent.Seek))
+        assertEquals(CmsWait.Seeking, CmsWaitCue.next(CmsWait.Buffering, CmsWaitEvent.Seek))
+        assertEquals(CmsWait.Buffering, CmsWaitCue.next(CmsWait.Off, CmsWaitEvent.Buffer))
+        assertEquals(CmsWait.Buffering, CmsWaitCue.next(CmsWait.Buffering, CmsWaitEvent.Buffer))
+        assertEquals(CmsWait.Off, CmsWaitCue.next(CmsWait.Seeking, CmsWaitEvent.Playing))
+        assertEquals(CmsWait.Off, CmsWaitCue.next(CmsWait.Opening, CmsWaitEvent.Failed))
+        assertEquals(CmsWait.Off, CmsWaitCue.next(CmsWait.Buffering, CmsWaitEvent.PausedReady))
+        assertTrue(CmsWaitCue.visible(CmsWait.Opening, 0L))
+        assertTrue(CmsWaitCue.visible(CmsWait.Seeking, 0L))
+        assertFalse(CmsWaitCue.visible(CmsWait.Buffering, 100L))
+        assertTrue(CmsWaitCue.visible(CmsWait.Buffering, CmsWaitCue.REBUFFER_GRACE_MS))
+        assertFalse(CmsWaitCue.visible(CmsWait.Off, 5_000L))
+    }
+
+    @Test
+    fun throughputUsesBytesInAShortWindow() {
+        val meter = CmsThroughput()
+        assertNull(meter.perSecond(1_000L))
+        assertNull(CmsThroughput.label(null))
+        assertNull(CmsThroughput.label(0L))
+        meter.add(512, 1_000L)
+        val early = meter.perSecond(1_000L)
+        assertTrue(early != null && early > 0L)
+        assertEquals("1.0 KB/s", CmsThroughput.label(1024L))
+        assertEquals("512 KB/s", CmsThroughput.label(512L * 1024L))
+        assertEquals("2.0 MB/s", CmsThroughput.label(2L * 1024L * 1024L))
+        assertNull(meter.perSecond(3_000L))
     }
 
     @Test
@@ -162,7 +193,13 @@ class CmsStageTest {
         assertTrue(browse.contains("CmsPosterFrame"))
         assertTrue(browse.contains("CmsEpisodeChip"))
         assertTrue(browse.contains("CmsDetailGroup"))
-        assertTrue(browse.contains("Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)"))
+        assertTrue(browse.contains("CmsEpisodeGrid.COLUMNS"))
+        assertTrue(browse.contains("ContentScale.Crop"))
+        assertTrue(browse.contains("ImeAction.Search"))
+        assertFalse(browse.contains("delay(300)"))
+        assertFalse(browse.contains("spacedBy(8.dp, Alignment.CenterHorizontally)"))
+        val channel = text("app/src/main/java/com/holyvideo/app/cms/CmsRustls.kt")
+        assertTrue(channel.contains("CmsTransfer.note"))
         val player = text("app/src/main/java/com/holyvideo/app/ui/compose/CmsPlayerScreen.kt")
         assertFalse(player.contains("搜视频"))
         assertTrue(player.contains("CmsScrubber"))
@@ -173,6 +210,8 @@ class CmsStageTest {
         assertTrue(player.contains("R.drawable.ic_volume_on"))
         assertTrue(player.contains("R.drawable.ic_rotate"))
         assertTrue(player.contains("episodeBarLabel"))
+        assertTrue(player.contains("CmsWaitCue"))
+        assertTrue(player.contains("CmsBrassSpinner"))
     }
 
     private fun text(relative: String): String {

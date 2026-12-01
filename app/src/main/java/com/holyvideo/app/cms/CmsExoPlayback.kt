@@ -174,10 +174,19 @@ class CmsExoPlayback(
 @OptIn(UnstableApi::class)
 fun cmsPlayerListener(
     onReady: () -> Unit,
+    onBuffering: () -> Unit,
+    onPlaying: (Boolean) -> Unit,
     onError: (PlaybackException) -> Unit,
 ): Player.Listener = object : Player.Listener {
     override fun onPlaybackStateChanged(playbackState: Int) {
-        if (playbackState == Player.STATE_READY) onReady()
+        when (playbackState) {
+            Player.STATE_BUFFERING -> onBuffering()
+            Player.STATE_READY -> onReady()
+        }
+    }
+
+    override fun onIsPlayingChanged(isPlaying: Boolean) {
+        onPlaying(isPlaying)
     }
 
     override fun onPlayerError(error: PlaybackException) {

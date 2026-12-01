@@ -1,6 +1,7 @@
 package com.holyvideo.app.cms
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.Player
@@ -11,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 
 data class CmsPlayerUi(
     val ready: Boolean = false,
@@ -36,6 +38,9 @@ data class CmsPlayerUi(
     val qualities: List<Int> = emptyList(),
     val qualityHeight: Int = 0,
     val qualityCap: Int = 0,
+    val wait: CmsWait = CmsWait.Off,
+    val waitSinceMs: Long = 0L,
+    val rateLabel: String? = null,
 )
 
 class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
@@ -50,7 +55,19 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     init {
         playback.player.addListener(cmsPlayerListener(
             onReady = {
-                _ui.update { it.copy(showPoster = false, error = "", playing = playback.player.isPlaying) }
+                markWait(if (playback.player.playWhenReady) CmsWaitEvent.Playing else CmsWaitEvent.PausedReady)
+                _ui.update {
+                    it.copy(
+                        showPoster = false,
+                        error = "",
+                        playing = playback.player.isPlaying,
+                    )
+                }
+            },
+            onBuffering = { markWait(CmsWaitEvent.Buffer) },
+            onPlaying = { playing ->
+                if (playing) markWait(CmsWaitEvent.Playing)
+                _ui.update { it.copy(playing = playing) }
             },
             onError = {
                 val message = try {
@@ -58,7 +75,12 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
                 } catch (error: Exception) {
                     error.message ?: "播不了这一集。可以换线路或重试。"
                 }
-                if (!message.isNullOrBlank()) _ui.update { state -> state.copy(error = message, showPoster = false) }
+                if (!message.isNullOrBlank()) {
+                    markWait(CmsWaitEvent.Failed)
+                    _ui.update { state -> state.copy(error = message, showPoster = false) }
+                } else {
+                    markWait(CmsWaitEvent.Open)
+                }
             },
         ))
     }
@@ -98,6 +120,8 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun seekTo(positionMs: Long, resume: Boolean) {
         val duration = playback.player.duration
         if (duration <= 0L) return
+        CmsTransfer.reset()
+        markWait(CmsWaitEvent.Seek)
         playback.seekTo(positionMs.coerceIn(0L, duration))
         if (resume) playback.play() else playback.pause()
         _ui.update { it.copy(playing = resume) }
@@ -177,6 +201,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
                 playing = playback.player.playbackState == Player.STATE_READY && playback.player.playWhenReady,
                 qualities = CmsQualities.choices(heights, current),
                 qualityHeight = current,
+                rateLabel = CmsThroughput.label(CmsTransfer.throughput.perSecond(SystemClock.elapsedRealtime())),
             )
         }
     }
@@ -218,12 +243,31 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             0L
         }
-        _ui.update { it.copy(error = "", showPoster = settings.coverPreviews, cleartext = episode.cleartext) }
+        CmsTransfer.reset()
+        markWait(CmsWaitEvent.Open)
+        _ui.update {
+            it.copy(
+                error = "",
+                showPoster = settings.coverPreviews,
+                cleartext = episode.cleartext,
+                rateLabel = null,
+            )
+        }
+        yield()
         try {
             playback.open(episode.url, loaded.apiOrigin, saved)
             playback.setMuted(_ui.value.muted)
         } catch (error: Exception) {
+            markWait(CmsWaitEvent.Failed)
             _ui.update { it.copy(error = error.message ?: "播不了这一集。可以换线路或重试。", showPoster = false) }
+        }
+    }
+
+    private fun markWait(event: CmsWaitEvent) {
+        val now = SystemClock.elapsedRealtime()
+        _ui.update {
+            val next = CmsWaitCue.next(it.wait, event)
+            if (next == it.wait) it else it.copy(wait = next, waitSinceMs = now)
         }
     }
 
