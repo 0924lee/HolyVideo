@@ -197,7 +197,7 @@ class ComposeHostTest {
         assertTrue(gradle.contains("minSdk = 26"))
         assertTrue(gradle.contains("applicationId = \"com.holyvideo.app\""))
         assertTrue(gradle.contains("versionName = \"1.7.111\""))
-        assertTrue(gradle.contains("versionCode = 135"))
+        assertTrue(gradle.contains("versionCode = 136"))
         assertFalse(gradle.contains("versionNameSuffix"))
         assertFalse(gradle.contains("-nodebug"))
         assertTrue(source("TelegramClient.kt").contains("\"1.7.111\""))
