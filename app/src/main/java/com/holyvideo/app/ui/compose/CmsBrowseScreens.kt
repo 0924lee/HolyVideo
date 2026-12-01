@@ -10,6 +10,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -24,9 +25,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -47,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
@@ -62,6 +67,7 @@ import com.holyvideo.app.cms.CmsItem
 import com.holyvideo.app.cms.CmsMotionClock
 import com.holyvideo.app.cms.CmsPlayerActivity
 import com.holyvideo.app.cms.CmsPosterCopy
+import com.holyvideo.app.cms.CmsPosterFrame
 import com.holyvideo.app.cms.CmsSessions
 import com.holyvideo.app.cms.CmsSourceInset
 import com.holyvideo.app.cms.CmsUrls
@@ -323,52 +329,55 @@ fun CmsDetailScreen(
                     )
                 }
             }
-            ChoiceBlock(
+            CmsDetailGroup(
                 title = "线路",
                 summary = if (shown.lines.getOrNull(line)?.episodes?.any { it.cleartext } == true) "含明文地址" else null,
-                labels = shown.lines.map { it.name },
-                selected = line,
-                onSelect = {
-                    line = it
-                    CmsSessions.rememberLine(place.cmsCatalogId, place.cmsVodId, it)
-                },
-            )
+            ) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    shown.lines.forEachIndexed { index, playLine ->
+                        CmsEpisodeChip(playLine.name, cleartext = false, selected = index == line, spread = true) {
+                            line = index
+                            CmsSessions.rememberLine(place.cmsCatalogId, place.cmsVodId, index)
+                        }
+                    }
+                }
+            }
             val episodes = shown.lines.getOrNull(line)?.episodes.orEmpty()
             if (episodes.isNotEmpty()) {
-                Text(
-                    "选集",
-                    modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
-                    color = MiuixTheme.colorScheme.primary,
-                    style = MiuixTheme.textStyles.footnote1,
-                )
-                AnimatedContent(
-                    targetState = line,
-                    transitionSpec = {
-                        fadeIn(tween(motion)) togetherWith fadeOut(tween(motion))
-                    },
-                    label = "cms-episodes",
-                ) { lineKey ->
-                    val shownEpisodes = shown.lines.getOrNull(lineKey)?.episodes.orEmpty()
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        shownEpisodes.forEachIndexed { index, episode ->
-                            CmsEpisodeChip(episode.title, episode.cleartext) {
-                                val origin = CmsUrls.origin(catalog?.sourceAccounts.orEmpty())
-                                val session = CmsSessions.create(
-                                    catalogId = place.cmsCatalogId,
-                                    vodId = place.cmsVodId,
-                                    title = shown.item.name,
-                                    poster = shown.item.pic.ifBlank { place.cmsPic },
-                                    apiOrigin = origin,
-                                    lines = shown.lines,
-                                    lineIndex = lineKey,
-                                    episodeIndex = index,
-                                    kind = shown.item.typeName,
-                                )
-                                CmsPlayerActivity.launch(context, session.id)
+                CmsDetailGroup(title = "选集") {
+                    AnimatedContent(
+                        targetState = line,
+                        transitionSpec = {
+                            fadeIn(tween(motion)) togetherWith fadeOut(tween(motion))
+                        },
+                        label = "cms-episodes",
+                    ) { lineKey ->
+                        val shownEpisodes = shown.lines.getOrNull(lineKey)?.episodes.orEmpty()
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            shownEpisodes.forEachIndexed { index, episode ->
+                                CmsEpisodeChip(episode.title, episode.cleartext, spread = true) {
+                                    val origin = CmsUrls.origin(catalog?.sourceAccounts.orEmpty())
+                                    val session = CmsSessions.create(
+                                        catalogId = place.cmsCatalogId,
+                                        vodId = place.cmsVodId,
+                                        title = shown.item.name,
+                                        poster = shown.item.pic.ifBlank { place.cmsPic },
+                                        apiOrigin = origin,
+                                        lines = shown.lines,
+                                        lineIndex = lineKey,
+                                        episodeIndex = index,
+                                        kind = shown.item.typeName,
+                                    )
+                                    CmsPlayerActivity.launch(context, session.id)
+                                }
                             }
                         }
                     }
@@ -596,47 +605,88 @@ private fun CmsChips(labels: List<String>, selected: Int, onSelect: (Int) -> Uni
 private fun CmsCoverCell(item: CmsItem, previews: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val badge = CmsPosterCopy.episodeBadge(item.remarks, item.playFrom, item.playUrl)
     val place = CmsPosterCopy.placeLine(item.typeName, item.area)
-    val poster = RoundedCornerShape(18.dp)
+    val frame = CmsPosterFrame.FRAME_ASPECT
+    val waiting = previews && item.pic.isNotBlank()
+    val bitmap = rememberCmsBitmap(if (waiting) item.pic else "")
     Column(modifier.cmsPressed(onClick = onClick)) {
-        Box {
-            if (previews && item.pic.isNotBlank()) {
-                CmsStill(item.pic, Modifier.fillMaxWidth().aspectRatio(0.72f).clip(poster))
-            } else {
-                CmsLetter(item.name, Modifier.fillMaxWidth().aspectRatio(0.72f))
-            }
-            if (!badge.isNullOrBlank()) {
-                Text(
-                    badge,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(8.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.55f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                    color = androidx.compose.ui.graphics.Color.White,
-                    style = MiuixTheme.textStyles.footnote2,
-                    maxLines = 1,
-                )
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(frame)
+                .clip(RoundedCornerShape(18.dp))
+                .background(MiuixTheme.colorScheme.surfaceContainer),
+        ) {
+            if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
+                val fit = CmsPosterFrame.fit(bitmap.width.toFloat() / bitmap.height.toFloat(), frame)
+                Box(
+                    Modifier
+                        .fillMaxWidth(fit.widthFraction)
+                        .fillMaxHeight(fit.heightFraction)
+                        .align(Alignment.Center),
+                ) {
+                    Image(
+                        bitmap,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                    )
+                    if (!badge.isNullOrBlank()) CmsCountBadge(badge, Modifier.align(Alignment.BottomStart))
+                }
+            } else if (!waiting) {
+                CmsLetter(item.name, Modifier.fillMaxSize())
+                if (!badge.isNullOrBlank()) CmsCountBadge(badge, Modifier.align(Alignment.BottomStart))
             }
         }
         Text(
             item.name,
-            modifier = Modifier.padding(top = 8.dp),
+            modifier = Modifier.padding(top = 8.dp).heightIn(min = 40.dp),
             color = MiuixTheme.colorScheme.onSurface,
             style = MiuixTheme.textStyles.body2,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        if (place.isNotBlank()) {
+        Text(
+            place.ifBlank { " " },
+            modifier = Modifier.padding(top = 2.dp),
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            style = MiuixTheme.textStyles.footnote2,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun CmsCountBadge(label: String, modifier: Modifier) {
+    Text(
+        label,
+        modifier = modifier
+            .padding(8.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.55f))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        color = androidx.compose.ui.graphics.Color.White,
+        style = MiuixTheme.textStyles.footnote2,
+        maxLines = 1,
+    )
+}
+
+@Composable
+private fun CmsDetailGroup(title: String, summary: String? = null, content: @Composable () -> Unit) {
+    val colors = MiuixTheme.colorScheme
+    val styles = MiuixTheme.textStyles
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
+        Text(title, color = colors.onSurface, style = styles.body1, maxLines = 1)
+        if (!summary.isNullOrBlank()) {
             Text(
-                place,
+                summary,
                 modifier = Modifier.padding(top = 2.dp),
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                style = MiuixTheme.textStyles.footnote2,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                color = colors.onSurfaceVariantSummary,
+                style = styles.footnote1,
+                maxLines = 2,
             )
         }
+        Box(Modifier.fillMaxWidth().padding(top = 10.dp)) { content() }
     }
 }
 
@@ -645,6 +695,7 @@ internal fun CmsEpisodeChip(
     label: String,
     cleartext: Boolean,
     selected: Boolean = false,
+    spread: Boolean = false,
     onClick: () -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -654,18 +705,33 @@ internal fun CmsEpisodeChip(
         cleartext -> colors.primary
         else -> colors.onSurface
     }
-    Text(
-        label,
-        modifier = Modifier
-            .cmsPressed(onClick = onClick)
-            .clip(RoundedCornerShape(16.dp))
-            .background(fill)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        color = ink,
-        style = MiuixTheme.textStyles.button,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
+    val shape = RoundedCornerShape(16.dp)
+    if (spread) {
+        Box(
+            Modifier
+                .widthIn(min = 76.dp)
+                .cmsPressed(onClick = onClick)
+                .clip(shape)
+                .background(fill)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(label, color = ink, style = MiuixTheme.textStyles.button, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    } else {
+        Text(
+            label,
+            modifier = Modifier
+                .cmsPressed(onClick = onClick)
+                .clip(shape)
+                .background(fill)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            color = ink,
+            style = MiuixTheme.textStyles.button,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 @Composable

@@ -49,6 +49,19 @@ class CmsStageTest {
     }
 
     @Test
+    fun sharedFrameKeepsWideStillsAndTallPostersWhole() {
+        val wide = CmsPosterFrame.fit(16f / 9f)
+        assertEquals(1f, wide.widthFraction)
+        assertEquals(0.75f, wide.heightFraction, 0.001f)
+        val tall = CmsPosterFrame.fit(2f / 3f)
+        assertEquals(0.5f, tall.widthFraction, 0.001f)
+        assertEquals(1f, tall.heightFraction)
+        val square = CmsPosterFrame.fit(1f, frameAspect = 1f)
+        assertEquals(1f, square.widthFraction)
+        assertEquals(1f, square.heightFraction)
+    }
+
+    @Test
     fun scrubFollowsTheFingerAndSnapsBackOnCancel() {
         assertFalse(CmsScrubber.canDrag(0L))
         assertNull(CmsScrubber.begin(1_000L, 0L, true))
@@ -69,6 +82,20 @@ class CmsStageTest {
         assertFalse(paused.playing)
         assertEquals("0:05 / 0:10", CmsScrubber.label(5_000L, 10_000L))
         assertEquals(0f, CmsScrubber.fraction(0L, 0L))
+        val width = 1000
+        val inset = 80f
+        val thumb = 64f
+        assertEquals(0f, CmsScrubber.trackFraction(inset, width, inset))
+        assertEquals(1f, CmsScrubber.trackFraction(width - inset, width, inset))
+        assertEquals(0f, CmsScrubber.trackFraction(-20f, width, inset))
+        assertEquals(1f, CmsScrubber.trackFraction(width + 40f, width, inset))
+        assertEquals(0f, CmsScrubber.trackFraction(10f, 0, inset))
+        val start = CmsScrubber.thumbStartPx(0f, width, inset, thumb)
+        val end = CmsScrubber.thumbStartPx(1f, width, inset, thumb)
+        assertEquals(inset, start + thumb / 2f, 0.01f)
+        assertEquals(width - inset, end + thumb / 2f, 0.01f)
+        assertTrue(start >= 0f)
+        assertTrue(end + thumb <= width + 0.01f)
     }
 
     @Test
@@ -106,6 +133,13 @@ class CmsStageTest {
     }
 
     @Test
+    fun episodeBarNamesARealCountOnly() {
+        assertEquals("选集", CmsPlayerGestures.episodeBarLabel(0))
+        assertEquals("选集", CmsPlayerGestures.episodeBarLabel(-1))
+        assertEquals("选集 · 全 5 集", CmsPlayerGestures.episodeBarLabel(5))
+    }
+
+    @Test
     fun motionMatchesTheExistingPageAndImportClocks() {
         assertEquals(MotionPace.pageTweenMs(320), CmsMotionClock.pageInMs())
         assertEquals(MotionPace.pageTweenMs(260), CmsMotionClock.pageOutMs())
@@ -125,12 +159,20 @@ class CmsStageTest {
         assertTrue(browse.contains("GridCells.Fixed(2)"))
         assertTrue(browse.contains("headerSeed = headerSeed"))
         assertTrue(browse.contains("CmsPosterCopy.episodeBadge"))
+        assertTrue(browse.contains("CmsPosterFrame"))
         assertTrue(browse.contains("CmsEpisodeChip"))
+        assertTrue(browse.contains("CmsDetailGroup"))
+        assertTrue(browse.contains("Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)"))
         val player = text("app/src/main/java/com/holyvideo/app/ui/compose/CmsPlayerScreen.kt")
         assertFalse(player.contains("搜视频"))
         assertTrue(player.contains("CmsScrubber"))
+        assertTrue(player.contains("trackFraction"))
         assertTrue(player.contains("onDoubleTap"))
         assertTrue(player.contains("aspectRatio(16f / 9f)"))
+        assertTrue(player.contains("R.drawable.ic_back"))
+        assertTrue(player.contains("R.drawable.ic_volume_on"))
+        assertTrue(player.contains("R.drawable.ic_rotate"))
+        assertTrue(player.contains("episodeBarLabel"))
     }
 
     private fun text(relative: String): String {

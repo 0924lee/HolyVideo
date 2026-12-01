@@ -22,6 +22,28 @@ object CmsMotionClock {
     fun panelMs(scale: Float): Int = if (scale <= 0f) 0 else MotionPace.tweenMs(280)
 }
 
+/**
+ * One card frame for portrait posters and landscape stills.
+ * The picture is fitted inside the frame, so a wide still stays whole
+ * and a tall poster stays whole. The grid row height does not jump.
+ */
+object CmsPosterFrame {
+    /** Width / height. Wide enough that a 16:9 still keeps most of the card. */
+    const val FRAME_ASPECT = 4f / 3f
+
+    fun fit(imageAspect: Float, frameAspect: Float = FRAME_ASPECT): CmsFrameFit {
+        val image = imageAspect.coerceAtLeast(0.01f)
+        val frame = frameAspect.coerceAtLeast(0.01f)
+        return if (image >= frame) {
+            CmsFrameFit(widthFraction = 1f, heightFraction = (frame / image).coerceIn(0f, 1f))
+        } else {
+            CmsFrameFit(widthFraction = (image / frame).coerceIn(0f, 1f), heightFraction = 1f)
+        }
+    }
+}
+
+data class CmsFrameFit(val widthFraction: Float, val heightFraction: Float)
+
 /** Poster copy for a subscription home card. Missing numbers stay blank. */
 object CmsPosterCopy {
     fun episodeBadge(remarks: String, playFrom: String = "", playUrl: String = ""): String? {
@@ -145,6 +167,28 @@ object CmsScrubber {
     fun label(targetMs: Long, durationMs: Long): String {
         return "${formatClock(targetMs)} / ${formatClock(durationMs)}"
     }
+
+    /** Same inset the import player gives its seek bar: 8dp column plus 12dp thumb padding. */
+    const val TRACK_INSET_DP = 20f
+
+    /** Map a finger x onto the inset track. The padding still counts as the end stops. */
+    fun trackFraction(xPx: Float, widthPx: Int, insetPx: Float): Float {
+        if (widthPx <= 0) return 0f
+        val inset = insetPx.coerceAtLeast(0f)
+        val inner = (widthPx - 2f * inset).coerceAtLeast(1f)
+        return ((xPx - inset) / inner).coerceIn(0f, 1f)
+    }
+
+    /** Thumb left edge, so the center sits on the track and the thumb stays on screen. */
+    fun thumbStartPx(fraction: Float, widthPx: Int, insetPx: Float, thumbPx: Float): Float {
+        if (widthPx <= 0) return 0f
+        val inset = insetPx.coerceAtLeast(0f)
+        val thumb = thumbPx.coerceAtLeast(0f)
+        val inner = (widthPx - 2f * inset).coerceAtLeast(1f)
+        val center = inset + fraction.coerceIn(0f, 1f) * inner
+        val maxStart = (widthPx - thumb).coerceAtLeast(0f)
+        return (center - thumb / 2f).coerceIn(0f, maxStart)
+    }
 }
 
 enum class CmsTap { Chrome, Playback }
@@ -173,6 +217,11 @@ object CmsPlayerGestures {
         val whole = speed.toInt()
         val text = if (speed == whole.toFloat()) whole.toString() else speed.toString()
         return "${text}x"
+    }
+
+    /** "全 N 集" only when the episode list actually has that many entries. */
+    fun episodeBarLabel(count: Int): String {
+        return if (count > 0) "选集 · 全 $count 集" else "选集"
     }
 }
 
