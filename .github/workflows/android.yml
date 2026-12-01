@@ -5,9 +5,9 @@
 # 出现之后可以选分支再跑。
 #
 # 工具链和任务按仓库现状：
-# - AGP 9.1.1，CI 运行 JDK 21；app 的 compileOptions / jvmTarget 仍是 17
-# - Gradle wrapper 9.3.1
-# - compileSdk 37.2（platforms;android-37.2），AGP 9.1 默认 Build-Tools 36.0.0
+# - AGP 9.5.3，CI 运行 JDK 21；app 的 compileOptions / jvmTarget 仍是 17
+# - Gradle wrapper 9.9.3
+# - compileSdk 37.2（platforms;android-37.2），AGP 9.5.3 默认 Build-Tools 36.0.0
 # - 单元测试 :app:testDebugUnitTest（Robolectric 4.14.1）
 # - 打包 :app:assembleNodebug。nodebug 是不可调试的正式变体，不是 debug
 # 这两步经常要跑十几分钟。run-gradle-with-retry.sh 在 Gradle 运行期间大约每 30 秒打一条心跳。
