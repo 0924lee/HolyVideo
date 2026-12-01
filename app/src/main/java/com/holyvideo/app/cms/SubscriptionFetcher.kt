@@ -1,9 +1,5 @@
 package com.holyvideo.app.cms
 
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import java.util.concurrent.TimeUnit
-
 data class SubscriptionHop(
     val code: Int,
     val location: String?,
@@ -80,27 +76,15 @@ object SubscriptionFetcher {
 }
 
 class OkHttpSubscriptionWire(
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .callTimeout(15, TimeUnit.SECONDS)
-        .build(),
+    private val connector: CmsConnector = CmsConnector(),
 ) : SubscriptionWire {
     override fun open(url: String): SubscriptionHop {
-        val request = Request.Builder()
-            .url(url)
-            .header("Accept", "application/json")
-            .build()
-        client.newCall(request).execute().use { response ->
-            val body = response.body?.bytes() ?: ByteArray(0)
-            return SubscriptionHop(
-                code = response.code,
-                location = response.header("Location"),
-                contentType = response.header("Content-Type").orEmpty(),
-                body = body,
-            )
-        }
+        val hop = connector.execute(url, 10_000)
+        return SubscriptionHop(
+            code = hop.code,
+            location = hop.location,
+            contentType = hop.contentType,
+            body = hop.body,
+        )
     }
 }

@@ -24,12 +24,19 @@ sealed class CmsError(message: String) : Exception(message) {
                 it is SSLHandshakeException || it is SSLPeerUnverifiedException || it is CertificateException
             }
             if (cause != null || error is SSLException && error.message.orEmpty().contains("cert", true)) {
-                return Certificate()
+                return Certificate(CmsMessages.describe(hostOf(error), CmsRoute.System, error, publicTried = false))
             }
             if (error is SocketTimeoutException || error.message.orEmpty().contains("timeout", true)) {
-                return Timeout()
+                return Timeout(CmsMessages.describe(hostOf(error), CmsRoute.System, error, publicTried = false))
             }
-            return Network(error.message?.takeIf { it.isNotBlank() } ?: "网络失败。")
+            return Network(CmsMessages.describe(hostOf(error), CmsRoute.System, error, publicTried = false))
+        }
+
+        private fun hostOf(error: Throwable): String {
+            val raw = generateSequence(error) { it.cause }.mapNotNull { it.message }.joinToString(" ")
+            val authority = Regex("""https?://([^/?\s#]+)""").find(raw)?.groupValues?.getOrNull(1).orEmpty()
+            val host = authority.substringAfterLast("@").substringBefore(":").trim()
+            return host.ifBlank { "未知站点" }
         }
     }
 }

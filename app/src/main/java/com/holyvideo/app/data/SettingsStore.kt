@@ -95,6 +95,12 @@ class SettingsStore internal constructor(
 
     val coverPreviews: Flow<Boolean> = store.data.map { prefs -> prefs[KEY_COVER_PREVIEWS] ?: true }
 
+    val allowHttpSources: Flow<Boolean> = store.data.map { prefs -> prefs[KEY_ALLOW_HTTP_CMS] ?: false }
+
+    suspend fun setAllowHttpSources(enabled: Boolean) {
+        store.edit { it[KEY_ALLOW_HTTP_CMS] = enabled }
+    }
+
     suspend fun writePlayer(settings: PlayerSettings) {
         val value = settings.normalized()
         store.edit { prefs ->
@@ -201,6 +207,7 @@ class SettingsStore internal constructor(
         private val KEY_X_WARM = booleanPreferencesKey("player_x_warm")
         private val KEY_DEBUG_LOG = booleanPreferencesKey("player_debug_log")
         private val KEY_COVER_PREVIEWS = booleanPreferencesKey("cover_previews")
+        private val KEY_ALLOW_HTTP_CMS = booleanPreferencesKey("cms_allow_http")
         private val KEY_RESUME_MAP = stringPreferencesKey("player_resume_map")
         private val KEY_THEME_CHOICE = stringPreferencesKey("theme_choice")
         private val KEY_THEME_MONET = booleanPreferencesKey("theme_monet")

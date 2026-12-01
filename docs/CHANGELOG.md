@@ -1,9 +1,10 @@
 # 更新记录
 
-当前开发版本 **1.7.112**（尚未发布，不是对外正式 OTA）。这次测试包的 versionCode 是 137。原 README 未单独记载的版本（如 1.7.9、1.7.42–1.7.47）这里也不补。
+当前开发版本 **1.7.113**（尚未发布，不是对外正式 OTA）。这次测试包的 versionCode 是 138。原 README 未单独记载的版本（如 1.7.9、1.7.42–1.7.47）这里也不补。
 
 ## 1.7
 
+- **1.7.113**：尚未对外发布，不是对外正式 OTA。这次测试包 versionCode 138。订阅清单和源站接口在证书或连接失败时，先用系统 DNS，必要时再经公共 DNS 重连，SNI 仍用原来的域名。FakeIP 不改走直连。错误提示改成中文，并写上失败阶段和解析路径。导入前可以探测并一键选可用。再导入时，清单里已经没有的站默认保留，确认后才删除。资源卡封面改为需要时再取。设置里可以打开「允许导入 HTTP 源」，默认关闭。
 - **1.7.112**：尚未对外发布，不是对外正式 OTA。这次测试包 versionCode 137。资源页增加「导入订阅」。可以粘贴 JSON、选择本地 .json / .txt，或填写 HTTPS 清单地址后拉取，同一套预览、勾选、导入。导入后每个站点一张资源卡，点进去是站点首页和详情。播放走独立的 Media3 播放页，m3u8 为主，偶发 MP4 也留在这一页。X、Telegram、PikPak 和文件导入仍走原来的播放器。
 - **1.7.111**：尚未对外发布，不是对外正式 OTA。这次测试包 versionCode 136。升级 Ktor 3.6.2、Coil 3.6.3、DataStore 1.3.0、security-crypto 1.1.0、pikpak-kotlin 3.1.0、Activity 1.13.0、Material Components 1.14.0、appcompat 1.8.0。Coil 从 2.x 迁到 `io.coil-kt.coil3`，包名改为 `coil3`，并加上 `coil-network-okhttp`，本地文件封面和 HTTP 封面都能加载。Telegram 缩图仍用原来的 memoryCacheKey。登录凭据仍是 `MasterKey` 加 `EncryptedSharedPreferences`。coroutines 1.11.0、Lifecycle 2.10.0、AndroidX core 1.19.0 只对齐到已经打进 1.7.110 包里的版本。播放 Telegram 时打开当前列表不再用封面盖住正在走的画面。资源页在清晰缩图落盘后会换掉模糊小图，不必先播第一条。
 - **1.7.110**：release 与 nodebug 打开 R8。用 AGP 9.3 的 optimization DSL，代码压缩、资源压缩和默认 Android keep 一起生效。debug 仍不压缩。补上 TDLib JNI 和播放器反射需要的 keep 规则。

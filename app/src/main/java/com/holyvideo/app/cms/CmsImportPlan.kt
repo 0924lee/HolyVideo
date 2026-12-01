@@ -45,6 +45,10 @@ object CmsImportPlan {
         }
     }
 
+    fun missing(existing: List<CmsCardSeed>, listedApis: Set<String>): List<CmsCardSeed> {
+        return existing.filter { it.api.isNotBlank() && it.api !in listedApis }
+    }
+
     fun newId(host: String, api: String, taken: MutableSet<String>): String {
         val safeHost = host.lowercase().replace(Regex("[^a-z0-9.-]"), "-").trim('-').ifBlank { "site" }
         val base = "maccms.$safeHost"
@@ -74,6 +78,8 @@ object CmsCardCopy {
     fun subtitle(host: String): String = "订阅 · ${host.ifBlank { "未知站点" }}"
 
     fun stats(categoryCount: Int): String = if (categoryCount > 0) "$categoryCount 个分类" else "可搜索·可分类"
+
+    fun needsCover(coverUrl: String, previews: Boolean): Boolean = previews && coverUrl.isBlank()
 }
 
 object CmsPlayRoute {

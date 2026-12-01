@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.draw.clipToBounds
@@ -265,6 +266,7 @@ private fun CatalogPager(
                 active = place.tab == MainTab.Resources,
             )
         } else {
+            val allowHttp by library.allowHttpSources.collectAsStateWithLifecycle()
             SettingsScreen(
                 settings = player,
                 muted = muted,
@@ -278,6 +280,8 @@ private fun CatalogPager(
                 onOpenTheme = onOpenTheme,
                 onOpenAbout = onOpenAbout,
                 extraBottom = extraBottom,
+                allowHttpSources = allowHttp,
+                onAllowHttpSources = library::setAllowHttpSources,
             )
         }
     }

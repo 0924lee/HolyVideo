@@ -75,12 +75,12 @@ object CmsUrls {
         val uri = runCatching { URI(text) }.getOrElse { return ApiClass.Rejected("地址无法解析") }
         if (!uri.userInfo.isNullOrBlank()) return ApiClass.Rejected("地址带用户名或密码")
         val scheme = uri.scheme?.lowercase().orEmpty()
-        if (scheme == "http") return ApiClass.Http
-        if (scheme != "https") return ApiClass.Rejected("不是 HTTPS")
+        if (scheme != "http" && scheme != "https") return ApiClass.Rejected("不是 HTTPS")
         val host = uri.host?.trim().orEmpty()
         if (host.isBlank()) return ApiClass.Rejected("没有主机名")
         if (blockedHost(host)) return ApiClass.Rejected("内网或本机地址")
-        return ApiClass.Https(canonical(uri))
+        val canonical = canonical(uri)
+        return if (scheme == "http") ApiClass.Http(canonical) else ApiClass.Https(canonical)
     }
 
     /**
@@ -122,6 +122,6 @@ object CmsUrls {
 
 sealed class ApiClass {
     data class Https(val canonical: String) : ApiClass()
-    data object Http : ApiClass()
+    data class Http(val canonical: String) : ApiClass()
     data class Rejected(val reason: String) : ApiClass()
 }

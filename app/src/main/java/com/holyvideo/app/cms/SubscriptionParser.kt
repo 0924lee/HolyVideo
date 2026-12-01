@@ -13,6 +13,7 @@ data class SubscriptionSite(
     val api: String,
     val host: String,
     val installed: Boolean = false,
+    val cleartext: Boolean = false,
 )
 
 data class SubscriptionDraft(
@@ -21,6 +22,8 @@ data class SubscriptionDraft(
     val deduped: Int,
     val rejected: Int,
     val overLimit: Int,
+    val listedApis: Set<String> = emptySet(),
+    val sources: List<String> = emptyList(),
 ) {
     val selectable: Int get() = items.size
 }
@@ -40,23 +43,37 @@ object SubscriptionParser {
         return root["sites"] is JsonArray
     }
 
-    fun parse(text: String): SubscriptionDraft {
-        val root = parseObject(text) ?: return SubscriptionDraft(emptyList(), 0, 0, 0, 0)
+    fun parse(text: String, allowHttp: Boolean = false): SubscriptionDraft {
+        val root = parseObject(text) ?: return SubscriptionDraft(emptyList(), 0, 0, 0, 0, emptySet(), listOf(text))
         val found = linkedMapOf<String, Pending>()
+        val listed = linkedSetOf<String>()
         var httpSkipped = 0
         var deduped = 0
         var rejected = 0
         fun add(key: String, name: String, apiRaw: String) {
             when (val classified = CmsUrls.classifyApi(apiRaw)) {
-                ApiClass.Http -> httpSkipped += 1
-                is ApiClass.Rejected -> rejected += 1
-                is ApiClass.Https -> {
+                is ApiClass.Http -> {
+                    listed += classified.canonical
+                    if (!allowHttp) {
+                        httpSkipped += 1
+                        return
+                    }
                     if (classified.canonical in found) {
                         deduped += 1
                         return
                     }
                     val label = name.trim().ifBlank { key.ifBlank { CmsUrls.host(classified.canonical) } }
-                    found[classified.canonical] = Pending(key.ifBlank { label }, label, classified.canonical)
+                    found[classified.canonical] = Pending(key.ifBlank { label }, label, classified.canonical, cleartext = true)
+                }
+                is ApiClass.Rejected -> rejected += 1
+                is ApiClass.Https -> {
+                    listed += classified.canonical
+                    if (classified.canonical in found) {
+                        deduped += 1
+                        return
+                    }
+                    val label = name.trim().ifBlank { key.ifBlank { CmsUrls.host(classified.canonical) } }
+                    found[classified.canonical] = Pending(key.ifBlank { label }, label, classified.canonical, cleartext = false)
                 }
             }
         }
@@ -81,14 +98,15 @@ object SubscriptionParser {
                 name = pending.name,
                 api = pending.api,
                 host = CmsUrls.host(pending.api),
+                cleartext = pending.cleartext,
             )
         }
-        return SubscriptionDraft(items, httpSkipped, deduped, rejected, overLimit)
+        return SubscriptionDraft(items, httpSkipped, deduped, rejected, overLimit, listed, listOf(text))
     }
 
-    fun merge(texts: List<String>): SubscriptionDraft {
+    fun merge(texts: List<String>, allowHttp: Boolean = false): SubscriptionDraft {
         if (texts.isEmpty()) return SubscriptionDraft(emptyList(), 0, 0, 0, 0)
-        val combined = texts.map { parse(it) }
+        val combined = texts.map { parse(it, allowHttp) }
         val seen = linkedMapOf<String, SubscriptionSite>()
         var deduped = 0
         combined.forEach { draft ->
@@ -103,6 +121,8 @@ object SubscriptionParser {
             deduped = combined.sumOf { it.deduped } + deduped,
             rejected = combined.sumOf { it.rejected },
             overLimit = combined.sumOf { it.overLimit } + over,
+            listedApis = combined.flatMap { it.listedApis }.toSet(),
+            sources = texts,
         )
     }
 
@@ -133,5 +153,5 @@ object SubscriptionParser {
         }
     }
 
-    private data class Pending(val key: String, val name: String, val api: String)
+    private data class Pending(val key: String, val name: String, val api: String, val cleartext: Boolean)
 }

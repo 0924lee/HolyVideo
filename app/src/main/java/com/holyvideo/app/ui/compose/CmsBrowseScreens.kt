@@ -430,14 +430,47 @@ private fun SubscriptionPreview(
         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("全选", modifier = Modifier.clickable { library.selectAllSubscriptions() }.padding(8.dp), color = MiuixTheme.colorScheme.primary, style = MiuixTheme.textStyles.button)
             Text("只选未安装", modifier = Modifier.clickable { library.selectNewSubscriptions() }.padding(8.dp), color = MiuixTheme.colorScheme.primary, style = MiuixTheme.textStyles.button)
+            Text("一键选可用", modifier = Modifier.clickable { library.selectAvailableSubscriptions() }.padding(8.dp), color = MiuixTheme.colorScheme.primary, style = MiuixTheme.textStyles.button)
         }
+        val probe by library.subscriptionProbe.collectAsStateWithLifecycle()
+        val missing by library.subscriptionMissing.collectAsStateWithLifecycle()
         visible.forEach { site ->
+            val mark = probe[site.api]
+            val state = when {
+                site.cleartext -> "明文 HTTP"
+                mark == null -> "探测中"
+                mark.ok -> "可用"
+                else -> mark.detail
+            }
             ToggleRow(
                 title = site.name,
-                summary = site.host + if (site.installed) " · 已导入" else "",
+                summary = listOf(site.host, state, if (site.installed) "已导入" else "").filter { it.isNotBlank() }.joinToString(" · "),
                 checked = site.api in preview.selected,
                 onCheckedChange = { library.toggleSubscription(site.api) },
             )
+        }
+        if (missing.isNotEmpty()) {
+            CatalogGlassCard(Modifier.padding(top = 12.dp)) {
+                Text(
+                    "清单里已没有，要删掉吗",
+                    modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp),
+                    color = MiuixTheme.colorScheme.onSurface,
+                    style = MiuixTheme.textStyles.body1,
+                )
+                Text(
+                    missing.joinToString("、") { seed ->
+                        val host = com.holyvideo.app.cms.CmsUrls.host(seed.api)
+                        if (host.isBlank()) seed.name else "${seed.name}（$host）"
+                    },
+                    modifier = Modifier.padding(16.dp),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    style = MiuixTheme.textStyles.footnote1,
+                )
+                Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("保留", modifier = Modifier.clickable { library.confirmSubscription(removeMissing = false) }.padding(8.dp), color = MiuixTheme.colorScheme.primary, style = MiuixTheme.textStyles.button)
+                    Text("删掉", modifier = Modifier.clickable { library.confirmSubscription(removeMissing = true) }.padding(8.dp), color = MiuixTheme.colorScheme.primary, style = MiuixTheme.textStyles.button)
+                }
+            }
         }
         Box(Modifier.padding(top = 12.dp)) {
             FullButton(

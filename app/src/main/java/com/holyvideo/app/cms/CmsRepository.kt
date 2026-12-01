@@ -22,6 +22,7 @@ class CmsRepository(
     private val lists: SubscriptionWire = OkHttpSubscriptionWire(),
 ) {
     private val client = MacCmsClient(transport)
+    private val covers = Semaphore(2)
 
     suspend fun fetchList(raw: String): String = withContext(Dispatchers.IO) {
         SubscriptionFetcher.fetch(raw, lists)
@@ -41,10 +42,7 @@ class CmsRepository(
                 async {
                     gate.withPermit {
                         val categories = runCatching { client.categories(write.site.api) }.getOrDefault(emptyList())
-                        val cover = runCatching {
-                            client.browse(write.site.api, null, 1).items.firstOrNull()?.pic.orEmpty()
-                        }.getOrDefault("")
-                        Triple(write, categories, cover)
+                        Triple(write, categories, "")
                     }
                 }
             }.awaitAll()
@@ -91,6 +89,26 @@ class CmsRepository(
         val added = writes.count { it is CmsWrite.Insert }
         val updated = writes.size - added
         "已导入 $added 个订阅，更新 $updated 个。资源来自你导入的站点。"
+    }
+
+    suspend fun probe(apis: List<String>): List<CmsProbeResult> = withContext(Dispatchers.IO) {
+        CmsProbe.run(apis, transport)
+    }
+
+    suspend fun ensureCover(catalogId: String): String = withContext(Dispatchers.IO) {
+        covers.withPermit {
+            val catalog = db.catalogs().get(catalogId) ?: return@withPermit ""
+            if (catalog.sourcePlatform != CmsPlayRoute.PLATFORM || catalog.coverUrl.isNotBlank()) return@withPermit catalog.coverUrl
+            val source = db.cms().source(catalogId) ?: return@withPermit ""
+            val cover = runCatching {
+                client.browse(source.apiUrl, null, 1).items.firstOrNull()?.pic.orEmpty()
+            }.getOrDefault("")
+            if (cover.isNotBlank()) {
+                val fresh = db.catalogs().get(catalogId)
+                if (fresh != null && fresh.coverUrl.isBlank()) db.catalogs().upsert(fresh.copy(coverUrl = cover))
+            }
+            cover
+        }
     }
 
     suspend fun refreshCategories(catalogId: String): String = withContext(Dispatchers.IO) {

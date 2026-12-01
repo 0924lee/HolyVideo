@@ -37,6 +37,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -172,7 +173,8 @@ class LibraryRepository(
                 parsed += Triple(file, text, com.holyvideo.app.catalog.CatalogParsers.parseFile(file.displayName, text))
             }
         }
-        val subscription = if (subscriptionTexts.isEmpty()) null else SubscriptionParser.merge(subscriptionTexts)
+        val allowHttp = settings.allowHttpSources.first()
+        val subscription = if (subscriptionTexts.isEmpty()) null else SubscriptionParser.merge(subscriptionTexts, allowHttp)
         if (subscription != null) _subscriptionArrival.tryEmit(subscription)
         if (parsed.isEmpty()) {
             return@withContext ImportSummary(0, 0, 0, 0, 0, 0, emptyList(), emptyList(), subscription)
