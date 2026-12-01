@@ -43,6 +43,22 @@ object TelegramSurface {
         return rendered
     }
 
+    /**
+     * A still that arrives after the first frame must not cover the surface.
+     * Opening the current list delivers the cached still again; playback keeps going.
+     */
+    fun revealCover(frameVisible: Boolean): Boolean = !frameVisible
+
+    /** Reveal the cover only while the surface has not shown a frame. A later still stays underneath. */
+    fun showIncoming(cover: android.view.View, frameVisible: Boolean): Boolean {
+        val reveal = revealCover(frameVisible)
+        if (reveal) cover.visibility = android.view.View.VISIBLE
+        return reveal
+    }
+
+    /** The playback waiter is finished once the sharp still is on disk. Later list opens must not call it again. */
+    fun retainPlaybackWaiter(stillReady: Boolean): Boolean = !stillReady
+
     fun sameCover(current: String?, next: String?): Boolean {
         return !next.isNullOrBlank() && current == next
     }

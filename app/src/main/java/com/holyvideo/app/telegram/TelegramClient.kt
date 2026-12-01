@@ -358,6 +358,10 @@ class TelegramClient private constructor(context: Context) {
         }
         val complete = shouldContinue()
         val json = if (complete) TelegramCatalog.document(title, username, chat.id, kept) else ""
+        if (complete) {
+            val cover = TelegramCatalog.coverMediaKey(kept)
+            if (cover.isNotEmpty()) requestPreview(cover) { }
+        }
         PlaybackDebug.note(
             "tg-import",
             "step" to "done",
@@ -1213,7 +1217,11 @@ class TelegramClient private constructor(context: Context) {
         synchronized(previewLock) { keys.forEach { queuedReads.remove(it) } }
         if (!previewsEnabled || epoch != previewEpoch) return
         if (client == null || !liveReady.value) runCatching { start() }
-        if (client == null || !TelegramRead.requestsAllowed(store.isReady(), liveReady.value)) return
+        if (client == null || !TelegramRead.requestsAllowed(store.isReady(), liveReady.value)) {
+            // The queue was already drained. Put wanted keys back; authorization ready kicks the reader.
+            keys.forEach { key -> if (previewWanted(key)) enqueueRead(key) }
+            return
+        }
         val need = keys.distinct().filter { key ->
             synchronized(previewLock) { key !in metas } &&
                 TelegramThumbs.stage(thumbDir(), key) != ThumbStage.STILL
@@ -1439,7 +1447,11 @@ class TelegramClient private constructor(context: Context) {
     private fun deliverPreview(mediaKey: String, path: String) {
         if (path.isBlank()) return
         val waiters = synchronized(previewLock) {
-            previewWaiters[mediaKey]?.toList().orEmpty() + coverWaiters[mediaKey]?.toList().orEmpty()
+            val playback = previewWaiters[mediaKey]?.toList().orEmpty()
+            val covers = coverWaiters[mediaKey]?.toList().orEmpty()
+            val stillReady = TelegramThumbs.stage(thumbDir(), mediaKey) == ThumbStage.STILL
+            if (!TelegramSurface.retainPlaybackWaiter(stillReady)) previewWaiters.remove(mediaKey)
+            playback + covers
         }
         waiters.forEach { waiter -> waiter(path) }
     }
@@ -1547,8 +1559,15 @@ class TelegramClient private constructor(context: Context) {
     private fun rememberAccount(id: Long) {
         if (id == 0L || !previewsEnabled) return
         val name = id.toString()
+        val changed = thumbAccount != name
         thumbAccount = name
         TelegramThumbs.adoptLegacy(TelegramThumbs.root(appContext.cacheDir), name)
+        if (!changed) return
+        val keys = synchronized(previewLock) {
+            (coverWaiters.keys + previewWaiters.keys).filter { it.isNotBlank() }.distinct()
+        }
+        keys.forEach { ensurePreview(it) }
+        kickReader()
     }
 
     private fun trimThumbs(dir: File) {
@@ -1664,6 +1683,7 @@ class TelegramClient private constructor(context: Context) {
                 liveReady.value = true
                 publish(TelegramAuthGuide.ready())
                 previewsEnabled = true
+                kickReader()
                 scope.launch {
                     val me = runCatching { send(TdApi.GetMe()) }.getOrNull()
                     if (me is TdApi.User) rememberAccount(me.id)
@@ -1695,7 +1715,7 @@ class TelegramClient private constructor(context: Context) {
             "zh-CN",
             Build.MODEL.orEmpty().ifBlank { "Android" },
             Build.VERSION.RELEASE.orEmpty().ifBlank { "Android" },
-            "1.7.110",
+            "1.7.111",
         )
     }
 

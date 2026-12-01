@@ -45,6 +45,18 @@ object TelegramCatalog {
         return root.toString() + "\n"
     }
 
+    /**
+     * The resource card uses the newest post, the same post [document] puts first.
+     * Import asks for that one still so the card does not stay on the blurry mini.
+     */
+    fun coverMediaKey(videos: List<TelegramVideoMessage>): String {
+        val newest = videos.maxWithOrNull(
+            compareBy<TelegramVideoMessage> { it.dateUnix }.thenBy { it.messageId },
+        ) ?: return ""
+        if (newest.messageId <= 0L || newest.chatId == 0L) return ""
+        return TelegramRef.mediaKey(newest.chatId, newest.messageId)
+    }
+
     fun refreshTarget(username: String, chatId: Long): String {
         val name = username.trim().removePrefix("@")
         return if (name.isNotBlank()) "@$name" else chatId.toString()

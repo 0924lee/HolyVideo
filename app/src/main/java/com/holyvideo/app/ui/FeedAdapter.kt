@@ -14,7 +14,8 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import androidx.recyclerview.widget.RecyclerView
-import coil.load
+import coil3.load
+import coil3.request.crossfade
 import com.holyvideo.app.catalog.FrameFit
 import com.holyvideo.app.catalog.PlaybackFrame
 import com.holyvideo.app.catalog.PlaybackPlan
@@ -301,9 +302,10 @@ class FeedAdapter(
                 previewOf?.invoke(item.mediaKey)?.let { showCover(it) }
                 requestPreview?.invoke(item.mediaKey) { path ->
                     if (clip?.itemKey != item.itemKey) return@invoke
-                    keepCover = true
-                    showCover(path)
-                    if (binding.statusTitle.text == "正在缓冲") hideStatus()
+                    val reveal = TelegramSurface.showIncoming(binding.cover, sawFrame)
+                    if (reveal) keepCover = true
+                    showCover(path, reveal)
+                    if (reveal && binding.statusTitle.text == "正在缓冲") hideStatus()
                 }
             }
             if (item.mediaType == "pikpak" && item.mediaKey.isNotBlank() &&
@@ -1484,8 +1486,8 @@ class FeedAdapter(
             }
         }
 
-        private fun showCover(url: String?) {
-            binding.cover.visibility = View.VISIBLE
+        private fun showCover(url: String?, reveal: Boolean = true) {
+            if (reveal) binding.cover.visibility = View.VISIBLE
             if (TelegramSurface.sameCover(coverKey, url)) return
             coverKey = url
             when {
