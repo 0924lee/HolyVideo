@@ -22,8 +22,8 @@ android {
         applicationId = "com.holyvideo.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 138
-        versionName = "1.7.113"
+        versionCode = 139
+        versionName = "1.7.114"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
     }
@@ -73,6 +73,10 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
         unitTests.isIncludeAndroidResources = true
+    }
+
+    sourceSets.named("main") {
+        jniLibs.srcDir("build/cms-tls/jniLibs")
     }
 
     packaging {
@@ -132,6 +136,23 @@ dependencies {
     implementation(libs.ktor.okhttp)
     testImplementation(libs.junit)
     testImplementation("org.robolectric:robolectric:4.14.1")
+}
+
+val buildCmsTls = tasks.register<Exec>("buildCmsTls") {
+    val script = rootProject.layout.projectDirectory.file("rust/cms-tls/build-android.sh")
+    commandLine("bash", script.asFile.absolutePath)
+    workingDir(rootProject.layout.projectDirectory)
+    inputs.file(script)
+    inputs.dir(rootProject.layout.projectDirectory.dir("rust/cms-tls/src"))
+    inputs.file(rootProject.layout.projectDirectory.file("rust/cms-tls/Cargo.toml"))
+    inputs.file(rootProject.layout.projectDirectory.file("rust/cms-tls/Cargo.lock"))
+    outputs.dir(layout.buildDirectory.dir("cms-tls/jniLibs"))
+}
+
+tasks.configureEach {
+    if (name.startsWith("merge") && name.contains("JniLib")) {
+        dependsOn(buildCmsTls)
+    }
 }
 
 configurations.configureEach {

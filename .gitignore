@@ -19,3 +19,4 @@ cookies.txt
 *.cookies
 accounts.db
 tools/x-catalog/.venv/
+rust/cms-tls/target/

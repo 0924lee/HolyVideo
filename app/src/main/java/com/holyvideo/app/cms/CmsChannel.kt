@@ -6,7 +6,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -18,6 +17,7 @@ import java.net.UnknownHostException
 import java.security.cert.CertificateException
 import java.security.cert.CertificateExpiredException
 import java.security.cert.CertificateNotYetValidException
+import java.net.URI
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLPeerUnverifiedException
@@ -29,29 +29,42 @@ fun interface HostLookup {
 enum class CmsRoute { System, PublicDns, FakeIp }
 
 /**
- * System DNS first. A recoverable handshake or connection failure may be
- * retried through public DNS. The request URL stays on the original host, so
- * SNI and certificate checks are not switched to the resolved IP.
- * Addresses in 198.18.0.0/15 are left on the system resolver.
+ * 订阅通道先用系统 DNS。可恢复的握手或连接失败才用公共 DNS 重试。
+ * 请求 URL 始终是原来的主机名，SNI 和证书校验不改成 IP。
+ * 系统结果里有 198.18.0.0/15 时不改走公共 DNS。
+ * 真正的 TLS 在 rustls 里完成，这里只决定解析路线和系统代理。
  */
 class CmsConnector(
     private val system: HostLookup = SystemHostLookup,
     private val publicDns: HostLookup = AliyunDohLookup(),
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .build(),
-    private val exchange: CmsExchange = OkHttpExchange,
+    private val exchange: CmsExchange = RustlsCmsExchange,
 ) {
     fun execute(url: String, timeoutMs: Long): CmsHttpResult {
+        val headers = linkedMapOf(
+            "Accept" to "application/json",
+            "Accept-Encoding" to "gzip",
+            "User-Agent" to CmsHeaderPolicy.USER_AGENT,
+        )
+        val proxy = runCatching { CmsProxy.choose(URI(url)) }.getOrDefault(CmsProxyChoice("none"))
+        return withRoute(url, proxy) { addresses ->
+            exchange.exchange(
+                CmsCall(
+                    url = url,
+                    headers = headers,
+                    addresses = addresses,
+                    connectTimeoutMs = timeoutMs,
+                    readTimeoutMs = timeoutMs,
+                    proxy = proxy,
+                    maxBody = MAX_BODY,
+                ),
+            )
+        }
+    }
+
+    fun <T> withRoute(url: String, proxy: CmsProxyChoice, block: (List<InetAddress>?) -> T): T {
         val host = CmsUrls.host(url).ifBlank { "未知站点" }
-        val request = Request.Builder()
-            .url(url)
-            .header("Accept", "application/json")
-            .header("User-Agent", CmsHeaderPolicy.USER_AGENT)
-            .build()
         return try {
-            exchange.exchange(clientFor(timeoutMs, null), request)
+            block(null)
         } catch (error: Exception) {
             if (!recoverable(error)) throw explain(error, host, CmsRoute.System, publicTried = false)
             val systemAddresses = runCatching { system.lookup(host) }.getOrDefault(emptyList())
@@ -65,27 +78,22 @@ class CmsConnector(
             }
             if (resolved.isEmpty()) throw explain(error, host, CmsRoute.PublicDns, publicTried = true)
             try {
-                exchange.exchange(clientFor(timeoutMs, FixedDns(host, resolved)), request)
+                block(resolved)
             } catch (again: Exception) {
                 throw explain(again, host, CmsRoute.PublicDns, publicTried = true)
             }
         }
     }
 
-    private fun clientFor(timeoutMs: Long, dns: Dns?): OkHttpClient {
-        val builder = client.newBuilder()
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-            .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-            .callTimeout(timeoutMs + 2_000, TimeUnit.MILLISECONDS)
-        if (dns != null) builder.dns(dns)
-        return builder.build()
-    }
-
     companion object {
+        const val MAX_BODY = 4 * 1024 * 1024
+
         fun recoverable(error: Throwable): Boolean {
             if (error is CmsError) return false
+            val signal = generateSequence(error) { it.cause }.filterIsInstance<CmsTlsSignal>().firstOrNull()
+            if (signal != null) {
+                return signal.kind != CmsTlsSignal.Kind.Proxy && signal.kind != CmsTlsSignal.Kind.Library
+            }
             return generateSequence(error) { it.cause }.any { item ->
                 item is SSLException ||
                     item is CertificateException ||
@@ -102,6 +110,18 @@ class CmsConnector(
         fun explain(error: Throwable, host: String, route: CmsRoute, publicTried: Boolean): CmsError {
             if (error is CmsError) return error
             val text = CmsMessages.describe(host, route, error, publicTried)
+            val signal = generateSequence(error) { it.cause }.filterIsInstance<CmsTlsSignal>().firstOrNull()
+            if (signal != null) {
+                return when (signal.kind) {
+                    CmsTlsSignal.Kind.CertExpired,
+                    CmsTlsSignal.Kind.CertName,
+                    CmsTlsSignal.Kind.CertUntrusted,
+                    CmsTlsSignal.Kind.Handshake,
+                    -> CmsError.Certificate(text)
+                    CmsTlsSignal.Kind.Timeout -> CmsError.Timeout(text)
+                    else -> CmsError.Network(text)
+                }
+            }
             val chain = generateSequence(error) { it.cause }
             return when {
                 chain.any { it is CertificateException || it is SSLPeerUnverifiedException || it is SSLException } ->
@@ -113,8 +133,43 @@ class CmsConnector(
     }
 }
 
+data class CmsCall(
+    val url: String,
+    val headers: Map<String, String>,
+    val addresses: List<InetAddress>?,
+    val connectTimeoutMs: Long,
+    val readTimeoutMs: Long,
+    val proxy: CmsProxyChoice,
+    val maxBody: Int,
+)
+
+data class CmsProxyChoice(
+    val kind: String,
+    val host: String = "",
+    val port: Int = 0,
+)
+
+class CmsTlsSignal(
+    val kind: Kind,
+    val stack: String,
+    val proxy: String,
+) : IOException(kind.name) {
+    enum class Kind {
+        Handshake,
+        CertExpired,
+        CertName,
+        CertUntrusted,
+        Timeout,
+        Dns,
+        Connect,
+        Reset,
+        Proxy,
+        Library,
+    }
+}
+
 fun interface CmsExchange {
-    fun exchange(client: OkHttpClient, request: Request): CmsHttpResult
+    fun exchange(call: CmsCall): CmsHttpResult
 }
 
 data class CmsHttpResult(
@@ -123,19 +178,6 @@ data class CmsHttpResult(
     val contentType: String,
     val body: ByteArray,
 )
-
-object OkHttpExchange : CmsExchange {
-    override fun exchange(client: OkHttpClient, request: Request): CmsHttpResult {
-        client.newCall(request).execute().use { response ->
-            return CmsHttpResult(
-                code = response.code,
-                location = response.header("Location"),
-                contentType = response.header("Content-Type").orEmpty(),
-                body = response.body.bytes(),
-            )
-        }
-    }
-}
 
 object SystemHostLookup : HostLookup {
     override fun lookup(host: String): List<InetAddress> = InetAddress.getAllByName(host).toList()
@@ -169,16 +211,6 @@ class AliyunDohLookup(
     }
 }
 
-private class FixedDns(
-    private val host: String,
-    private val addresses: List<InetAddress>,
-) : Dns {
-    override fun lookup(hostname: String): List<InetAddress> {
-        if (hostname.equals(host, ignoreCase = true)) return addresses
-        return Dns.SYSTEM.lookup(hostname)
-    }
-}
-
 object CmsDns {
     /** 198.18.0.0/15, the range commonly used as a TUN fake-ip. */
     fun isFakeIp(address: InetAddress): Boolean {
@@ -208,11 +240,32 @@ object CmsDns {
 object CmsMessages {
     fun describe(host: String, route: CmsRoute, error: Throwable, publicTried: Boolean): String {
         val safeHost = host.substringBefore("/").substringBefore("?").ifBlank { "未知站点" }
-        return "${headline(error)}。主机 $safeHost。阶段：${phase(error)}。${routeLine(route, publicTried)}"
+        val base = "${headline(error)}。主机 $safeHost。阶段：${phase(error)}。${routeLine(route, publicTried)}"
+        val signal = generateSequence(error) { it.cause }.filterIsInstance<CmsTlsSignal>().firstOrNull() ?: return base
+        val proxy = when (signal.proxy) {
+            "socks" -> "SOCKS"
+            "http" -> "HTTP"
+            else -> "无"
+        }
+        return "$base 通道：${signal.stack}。代理：$proxy。"
     }
 
     fun headline(error: Throwable): String {
         val chain = generateSequence(error) { it.cause }.toList()
+        chain.filterIsInstance<CmsTlsSignal>().firstOrNull()?.let { signal ->
+            return when (signal.kind) {
+                CmsTlsSignal.Kind.Handshake -> "握手被关闭"
+                CmsTlsSignal.Kind.CertExpired -> "证书过期"
+                CmsTlsSignal.Kind.CertName -> "主机名不匹配"
+                CmsTlsSignal.Kind.CertUntrusted -> "证书不被信任"
+                CmsTlsSignal.Kind.Timeout -> "连接超时"
+                CmsTlsSignal.Kind.Dns -> "DNS 失败"
+                CmsTlsSignal.Kind.Reset -> "连接被关闭"
+                CmsTlsSignal.Kind.Proxy -> "系统代理连不上"
+                CmsTlsSignal.Kind.Library -> "本地通道没有装上"
+                CmsTlsSignal.Kind.Connect -> "连接失败"
+            }
+        }
         if (chain.any { it is CertificateExpiredException || it is CertificateNotYetValidException }) return "证书过期"
         if (chain.any { it is SSLPeerUnverifiedException }) return "主机名不匹配"
         if (chain.any { it is CertificateException }) return "证书不被信任"
@@ -230,6 +283,17 @@ object CmsMessages {
 
     fun phase(error: Throwable): String {
         val chain = generateSequence(error) { it.cause }
+        chain.filterIsInstance<CmsTlsSignal>().firstOrNull()?.let { signal ->
+            return when (signal.kind) {
+                CmsTlsSignal.Kind.Handshake,
+                CmsTlsSignal.Kind.CertExpired,
+                CmsTlsSignal.Kind.CertName,
+                CmsTlsSignal.Kind.CertUntrusted,
+                -> "握手"
+                CmsTlsSignal.Kind.Dns -> "解析"
+                else -> "连接"
+            }
+        }
         return when {
             chain.any { it is SSLException || it is CertificateException } -> "握手"
             chain.any { it is UnknownHostException } -> "解析"

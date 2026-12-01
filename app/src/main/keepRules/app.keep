@@ -45,6 +45,9 @@
     public <init>(android.content.Context);
 }
 
+# CMS rustls is loaded by JNI name. R8 must not rename the class or the native methods.
+-keep class com.holyvideo.app.cms.CmsRustls { *; }
+
 # CMS playback builds Media3 HLS and progressive sources itself.
 # Keep the public factory constructors the player calls.
 -keep class androidx.media3.exoplayer.hls.HlsMediaSource$Factory {

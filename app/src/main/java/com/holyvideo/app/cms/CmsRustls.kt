@@ -1,0 +1,148 @@
+package com.holyvideo.app.cms
+
+import java.io.ByteArrayOutputStream
+import java.net.InetAddress
+import java.util.concurrent.atomic.AtomicBoolean
+
+internal object CmsRustls {
+    private val loaded = AtomicBoolean(false)
+
+    data class Opened(
+        val handle: Long,
+        val code: Int,
+        val headers: Map<String, String>,
+    ) {
+        fun header(name: String): String = headers[name.lowercase()].orEmpty()
+    }
+
+    fun open(call: CmsCall): Opened {
+        ensureLoaded()
+        val pairs = ArrayList<String>(call.headers.size * 2)
+        call.headers.forEach { (key, value) ->
+            pairs += key
+            pairs += value
+        }
+        val addresses = call.addresses.orEmpty().map { addressText(it) }.toTypedArray()
+        val raw = nativeOpen(
+            call.url,
+            "GET",
+            pairs.toTypedArray(),
+            addresses,
+            call.proxy.kind,
+            call.proxy.host,
+            call.proxy.port,
+            call.connectTimeoutMs.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt(),
+            call.readTimeoutMs.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt(),
+            call.maxBody.coerceAtLeast(1),
+        )
+        if (raw.startsWith("ERR\t")) {
+            val kind = raw.split('\t').getOrNull(1).orEmpty()
+            throw signal(kind, call.proxy.kind)
+        }
+        val parts = raw.split('\t', limit = 4)
+        val handle = parts.getOrNull(1)?.toLongOrNull() ?: throw signal("connect", call.proxy.kind)
+        val code = parts.getOrNull(2)?.toIntOrNull() ?: throw signal("connect", call.proxy.kind)
+        return Opened(handle, code, parseHeaders(parts.getOrNull(3).orEmpty()))
+    }
+
+    fun read(handle: Long, buffer: ByteArray, offset: Int, length: Int): Int {
+        if (handle == 0L || length <= 0) return -1
+        return nativeRead(handle, buffer, offset, length)
+    }
+
+    fun readAll(handle: Long, max: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val size = read(handle, buffer, 0, buffer.size)
+            if (size < 0) break
+            if (out.size() + size > max) throw CmsError.Rejected("响应太大。")
+            out.write(buffer, 0, size)
+        }
+        return out.toByteArray()
+    }
+
+    fun close(handle: Long) {
+        if (handle != 0L && loaded.get()) nativeClose(handle)
+    }
+
+    private fun ensureLoaded() {
+        if (loaded.get()) return
+        synchronized(this) {
+            if (loaded.get()) return
+            try {
+                System.loadLibrary("cms_tls")
+                loaded.set(true)
+            } catch (error: UnsatisfiedLinkError) {
+                throw CmsTlsSignal(CmsTlsSignal.Kind.Library, "rustls", "none")
+            }
+        }
+    }
+
+    private fun signal(kind: String, proxy: String): CmsTlsSignal {
+        val mapped = when (kind) {
+            "handshake" -> CmsTlsSignal.Kind.Handshake
+            "cert_expired" -> CmsTlsSignal.Kind.CertExpired
+            "cert_name" -> CmsTlsSignal.Kind.CertName
+            "cert_untrusted" -> CmsTlsSignal.Kind.CertUntrusted
+            "timeout" -> CmsTlsSignal.Kind.Timeout
+            "dns" -> CmsTlsSignal.Kind.Dns
+            "proxy" -> CmsTlsSignal.Kind.Proxy
+            "reset" -> CmsTlsSignal.Kind.Reset
+            else -> CmsTlsSignal.Kind.Connect
+        }
+        return CmsTlsSignal(mapped, "rustls", proxy)
+    }
+
+    private fun parseHeaders(raw: String): Map<String, String> {
+        if (raw.isEmpty()) return emptyMap()
+        val headers = linkedMapOf<String, String>()
+        raw.split('\u0002').forEach { pair ->
+            val name = pair.substringBefore('\u0001', "").trim()
+            val value = pair.substringAfter('\u0001', "").trim()
+            if (name.isNotEmpty() && name !in headers) headers[name] = value
+        }
+        return headers
+    }
+
+    private fun addressText(address: InetAddress): String {
+        val text = address.hostAddress.orEmpty()
+        return text.substringBefore('%')
+    }
+
+    @JvmStatic
+    private external fun nativeOpen(
+        url: String,
+        method: String,
+        headers: Array<String>,
+        addresses: Array<String>,
+        proxyKind: String,
+        proxyHost: String,
+        proxyPort: Int,
+        connectMs: Int,
+        readMs: Int,
+        maxBody: Int,
+    ): String
+
+    @JvmStatic
+    private external fun nativeRead(handle: Long, buffer: ByteArray, offset: Int, length: Int): Int
+
+    @JvmStatic
+    private external fun nativeClose(handle: Long)
+}
+
+internal object RustlsCmsExchange : CmsExchange {
+    override fun exchange(call: CmsCall): CmsHttpResult {
+        val opened = CmsRustls.open(call)
+        try {
+            return CmsHttpResult(
+                code = opened.code,
+                location = opened.header("location").ifBlank { null },
+                contentType = opened.header("content-type"),
+                body = CmsRustls.readAll(opened.handle, call.maxBody),
+            )
+        } finally {
+            CmsRustls.close(opened.handle)
+        }
+    }
+}

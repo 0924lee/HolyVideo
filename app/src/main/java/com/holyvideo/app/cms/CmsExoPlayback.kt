@@ -22,7 +22,7 @@ import com.holyvideo.app.catalog.PlayerSettings
 @OptIn(UnstableApi::class)
 class CmsExoPlayback(
     context: Context,
-    private val heads: CmsHeadReader = OkHttpHeadReader(),
+    private val heads: CmsHeadReader = RustlsHeadReader(),
 ) {
     private val appContext = context.applicationContext
     val player: ExoPlayer = ExoPlayer.Builder(appContext).build()

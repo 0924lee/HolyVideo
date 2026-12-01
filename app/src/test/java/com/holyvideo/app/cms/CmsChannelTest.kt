@@ -1,13 +1,16 @@
 package com.holyvideo.app.cms
 
 import kotlinx.coroutines.runBlocking
-import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.io.IOException
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.URI
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.security.cert.CertificateException
@@ -30,7 +33,7 @@ class CmsChannelTest {
                 publicCalls += 1
                 emptyList()
             },
-        ) { _, _ ->
+        ) { _ ->
             exchanges += 1
             throw SSLHandshakeException("connection closed")
         }
@@ -51,15 +54,20 @@ class CmsChannelTest {
         var seenHost = ""
         var seenAgent = ""
         var seenAddress = ""
+        var seenUrl = ""
         val connector = connector(
             system = { listOf(InetAddress.getByName("203.0.113.5")) },
             publicDns = { listOf(public) },
-        ) { client, request ->
+        ) { call ->
             exchanges += 1
-            seenHost = request.url.host
-            seenAgent = request.header("User-Agent").orEmpty()
-            if (exchanges == 1) throw IOException("connection closed while reading https://cdn.example/api.php?ac=detail")
-            seenAddress = client.dns.lookup(request.url.host).single().hostAddress.orEmpty()
+            seenUrl = call.url
+            seenHost = URI(call.url).host.orEmpty()
+            seenAgent = call.headers["User-Agent"].orEmpty()
+            if (exchanges == 1) {
+                assertEquals(null, call.addresses)
+                throw IOException("connection closed while reading https://cdn.example/api.php?ac=detail")
+            }
+            seenAddress = call.addresses.orEmpty().single().hostAddress.orEmpty()
             CmsHttpResult(200, null, "application/json", "{}".toByteArray())
         }
         val result = connector.execute("https://cdn.example/api.php?ac=detail&pg=1", 1_000)
@@ -68,6 +76,7 @@ class CmsChannelTest {
         assertEquals("cdn.example", seenHost)
         assertEquals(CmsHeaderPolicy.USER_AGENT, seenAgent)
         assertEquals("203.0.113.9", seenAddress)
+        assertFalse(seenUrl.contains("203.0.113.9"))
     }
 
     @Test
@@ -75,7 +84,7 @@ class CmsChannelTest {
         val connector = connector(
             system = { listOf(InetAddress.getByName("203.0.113.5")) },
             publicDns = { listOf(InetAddress.getByName("203.0.113.9")) },
-        ) { _, _ ->
+        ) { _ ->
             throw IOException("connection closed")
         }
         val error = runCatching { connector.execute("https://cdn.example/source.json", 1_000) }.exceptionOrNull()
@@ -96,7 +105,7 @@ class CmsChannelTest {
                 publicCalls += 1
                 emptyList()
             },
-        ) { _, _ ->
+        ) { _ ->
             throw CmsError.Http(403)
         }
         val error = runCatching { connector.execute("https://cdn.example/api.php", 1_000) }.exceptionOrNull()
@@ -175,6 +184,67 @@ class CmsChannelTest {
         assertFalse(CmsCardCopy.needsCover("", false))
     }
 
+    @Test
+    fun explicitProxyPrefersSocksAndRustlsNamesTheRoute() {
+        val socksProperty = CmsProxy.decide(
+            https = true,
+            socksHost = "127.0.0.1",
+            socksPort = 1080,
+            httpHost = "",
+            httpPort = 80,
+            httpsHost = "127.0.0.1",
+            httpsPort = 8080,
+            selected = listOf(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", 8080))),
+        )
+        assertEquals("socks", socksProperty.kind)
+        val selectorSocks = CmsProxy.decide(
+            https = true,
+            socksHost = "",
+            socksPort = 1080,
+            httpHost = "",
+            httpPort = 80,
+            httpsHost = "",
+            httpsPort = 443,
+            selected = listOf(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", 1080))),
+        )
+        assertEquals("socks", selectorSocks.kind)
+        assertEquals(1080, selectorSocks.port)
+        val propertyHttp = CmsProxy.decide(
+            https = true,
+            socksHost = "",
+            socksPort = 1080,
+            httpHost = "",
+            httpPort = 80,
+            httpsHost = "127.0.0.1",
+            httpsPort = 8443,
+            selected = listOf(Proxy.NO_PROXY),
+        )
+        assertEquals("http", propertyHttp.kind)
+        assertEquals(8443, propertyHttp.port)
+        val direct = CmsProxy.decide(true, "", 1080, "", 80, "", 443, listOf(Proxy.NO_PROXY))
+        assertEquals("none", direct.kind)
+        val text = CmsMessages.describe(
+            "cdn.example",
+            CmsRoute.FakeIp,
+            CmsTlsSignal(CmsTlsSignal.Kind.Handshake, "rustls", "none"),
+            publicTried = false,
+        )
+        assertTrue(text.contains("握手被关闭"))
+        assertTrue(text.contains("阶段：握手"))
+        assertTrue(text.contains("因 FakeIP 未改走公共 DNS"))
+        assertTrue(text.contains("通道：rustls"))
+        assertTrue(text.contains("代理：无"))
+        assertFalse(text.contains("api.php"))
+        val media = sourceFile("app/src/main/java/com/holyvideo/app/cms/CmsHttpDataSourceFactory.kt")
+        assertFalse(media.contains("DefaultHttpDataSource"))
+        assertTrue(media.contains("CmsRustlsDataSource"))
+        assertTrue(media.contains("CONNECT_TIMEOUT_MS = 10_000"))
+        val rust = File(repoRoot(), "rust/cms-tls/src").walkTopDown().filter { it.extension == "rs" }.joinToString("\n") { it.readText() }
+        assertFalse(rust.contains("dangerous()"))
+        assertTrue(rust.contains("with_root_certificates"))
+        assertTrue(rust.contains("webpki_roots"))
+    }
+
     private fun connector(
         system: HostLookup,
         publicDns: HostLookup,
@@ -183,8 +253,19 @@ class CmsChannelTest {
         return CmsConnector(
             system = system,
             publicDns = publicDns,
-            client = OkHttpClient(),
             exchange = exchange,
         )
+    }
+
+    private fun sourceFile(relative: String): String = File(repoRoot(), relative).readText()
+
+    private fun repoRoot(): File {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        repeat(6) {
+            val current = dir ?: return@repeat
+            if (File(current, "settings.gradle.kts").isFile) return current
+            dir = current.parentFile
+        }
+        error("repo root not found")
     }
 }

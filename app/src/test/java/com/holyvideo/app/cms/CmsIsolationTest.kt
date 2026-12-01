@@ -46,6 +46,7 @@ class CmsIsolationTest {
         assertTrue(keep.contains("org.drinkless.tdlib.Client"))
         assertTrue(keep.contains("Exo2PlayerManager"))
         assertTrue(keep.contains("HlsMediaSource\$Factory"))
+        assertTrue(keep.contains("com.holyvideo.app.cms.CmsRustls"))
     }
 
     private fun text(relative: String): String {
