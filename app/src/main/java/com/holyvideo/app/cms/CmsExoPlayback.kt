@@ -1,0 +1,157 @@
+package com.holyvideo.app.cms
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import com.holyvideo.app.catalog.PlayerSettings
+
+/**
+ * One ExoPlayer that is not the process-wide GSY manager.
+ * Referer starts empty, then the API origin, then the play-address origin.
+ */
+@OptIn(UnstableApi::class)
+class CmsExoPlayback(
+    context: Context,
+    private val heads: CmsHeadReader = OkHttpHeadReader(),
+) {
+    private val appContext = context.applicationContext
+    val player: ExoPlayer = ExoPlayer.Builder(appContext).build()
+    var released: Boolean = false
+        private set
+    private var step = CmsRefererStep.None
+    private var url = ""
+    private var apiOrigin = ""
+    private var startMs = 0L
+    private var failed = false
+
+    fun apply(settings: PlayerSettings) {
+        if (released) return
+        player.setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build(),
+            settings.releaseOnAudioFocusLoss,
+        )
+        player.repeatMode = if (settings.loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        player.setPlaybackSpeed(settings.speed)
+    }
+
+    fun open(target: String, origin: String, positionMs: Long) {
+        if (released) return
+        url = target
+        apiOrigin = origin
+        startMs = positionMs
+        step = CmsRefererStep.None
+        failed = false
+        prepare(step, positionMs)
+    }
+
+    fun retry() {
+        if (released || url.isBlank()) return
+        failed = false
+        step = CmsRefererStep.None
+        prepare(step, player.currentPosition.coerceAtLeast(startMs))
+    }
+
+    fun onPlaybackError(): String? {
+        if (released || failed) return "播不了这一集。可以换线路或重试。"
+        val next = CmsReferer.next(step, apiOrigin, url)
+        if (next == null) {
+            failed = true
+            return "播不了这一集。可以换线路或重试。"
+        }
+        step = next
+        prepare(step, player.currentPosition.coerceAtLeast(0L))
+        return null
+    }
+
+    fun setSpeed(speed: Float) {
+        if (!released) player.setPlaybackSpeed(speed)
+    }
+
+    fun seekTo(positionMs: Long) {
+        if (!released) player.seekTo(positionMs.coerceAtLeast(0L))
+    }
+
+    fun play() {
+        if (!released) player.play()
+    }
+
+    fun pause() {
+        if (!released) player.pause()
+    }
+
+    fun position(): Long = if (released) 0L else player.currentPosition.coerceAtLeast(0L)
+
+    fun release() {
+        if (released) return
+        released = true
+        player.release()
+    }
+
+    private fun prepare(current: CmsRefererStep, positionMs: Long) {
+        val headers = CmsReferer.headers(current, apiOrigin, url)
+        val kind = resolveKind(url, headers)
+        if (kind == CmsMediaKind.Unknown) {
+            failed = true
+            throw CmsError.NoPlayable("认不出这个地址。可以换线路。")
+        }
+        val factory = CmsHttpDataSourceFactory(headers)
+        val item = cmsMediaItem(url)
+        val source: MediaSource = when (kind) {
+            CmsMediaKind.Hls -> HlsMediaSource.Factory(factory).createMediaSource(item)
+            CmsMediaKind.Progressive -> ProgressiveMediaSource.Factory(factory).createMediaSource(item)
+            CmsMediaKind.Unknown -> throw CmsError.NoPlayable("认不出这个地址。可以换线路。")
+        }
+        player.setMediaSource(source)
+        player.prepare()
+        if (positionMs > 0L) player.seekTo(positionMs)
+        player.playWhenReady = true
+    }
+
+    private fun resolveKind(target: String, headers: Map<String, String>): CmsMediaKind {
+        val direct = CmsContentSniffer.classify(target)
+        if (direct != CmsMediaKind.Unknown) return direct
+        val head = try {
+            heads.read(target, headers)
+        } catch (error: Exception) {
+            throw CmsError.from(error)
+        }
+        return CmsContentSniffer.classify(target, head)
+    }
+
+    companion object {
+        fun onCellular(context: Context): Boolean {
+            val manager = context.getSystemService(ConnectivityManager::class.java) ?: return false
+            val network = manager.activeNetwork ?: return false
+            val caps = manager.getNetworkCapabilities(network) ?: return false
+            return caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+fun cmsPlayerListener(
+    onReady: () -> Unit,
+    onError: (PlaybackException) -> Unit,
+): Player.Listener = object : Player.Listener {
+    override fun onPlaybackStateChanged(playbackState: Int) {
+        if (playbackState == Player.STATE_READY) onReady()
+    }
+
+    override fun onPlayerError(error: PlaybackException) {
+        onError(error)
+    }
+}

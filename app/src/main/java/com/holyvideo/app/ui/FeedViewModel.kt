@@ -210,6 +210,10 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val files = uris.map { repository.readUri(it) }
                 val summary = repository.import(files)
+                if (summary.subscription != null && summary.catalogIds.isEmpty()) {
+                    _toasts.emit("这是资源站订阅，已改走订阅预览。")
+                    return@launch
+                }
                 summary.catalogIds.lastOrNull()?.let { settings.setCatalog(it) }
                 _toasts.emit(summary.message())
             } catch (error: Exception) {
@@ -219,7 +223,9 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun catalogChoices(): List<Pair<String, String>> {
-        val rows = repository.catalogList().map { it.id to catalogLine(it.displayTitle(), it.clipCount, it.playableCount) }
+        val rows = repository.catalogList()
+            .filter { !com.holyvideo.app.cms.CmsPlayRoute.opensSource(it.sourcePlatform) }
+            .map { it.id to catalogLine(it.displayTitle(), it.clipCount, it.playableCount) }
         return listOf(SettingsStore.ALL to "全部") + rows
     }
 

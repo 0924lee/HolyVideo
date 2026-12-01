@@ -1,0 +1,91 @@
+package com.holyvideo.app.cms
+
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+fun interface CmsTransport {
+    fun get(url: String, timeoutMs: Long): String
+}
+
+class MacCmsClient(private val transport: CmsTransport) {
+    fun categories(api: String): List<CmsCategory> = MacCmsJson.categories(call(api, mapOf("ac" to "list")))
+
+    fun browse(api: String, typeId: String?, page: Int): CmsPage {
+        val query = linkedMapOf("ac" to "detail", "pg" to page.coerceAtLeast(1).toString())
+        if (!typeId.isNullOrBlank()) query["t"] = typeId
+        return MacCmsJson.page(call(api, query), api)
+    }
+
+    fun search(api: String, word: String, page: Int): CmsPage {
+        val trimmed = word.trim()
+        if (trimmed.isEmpty()) throw CmsError.Protocol("空的搜索词不会发出请求。")
+        return MacCmsJson.page(call(api, mapOf("ac" to "detail", "wd" to trimmed, "pg" to page.coerceAtLeast(1).toString())), api)
+    }
+
+    fun detail(api: String, vodId: String): CmsDetail {
+        if (vodId.isBlank()) throw CmsError.Protocol("缺少片子 id。")
+        return MacCmsJson.detail(call(api, mapOf("ac" to "detail", "ids" to vodId)), api, vodId)
+    }
+
+    fun endpoint(api: String, query: Map<String, String>): String {
+        val joiner = if ('?' in api) "&" else "?"
+        val encoded = query.entries.joinToString("&") { (key, value) ->
+            "${encode(key)}=${encode(value)}"
+        }
+        return api + joiner + encoded
+    }
+
+    private fun call(api: String, query: Map<String, String>): String {
+        val url = endpoint(api, query)
+        return try {
+            transport.get(url, 10_000)
+        } catch (error: CmsError) {
+            throw error
+        } catch (error: Exception) {
+            throw CmsError.from(error)
+        }
+    }
+
+    private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name())
+}
+
+class OkHttpCmsTransport(
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build(),
+) : CmsTransport {
+    override fun get(url: String, timeoutMs: Long): String {
+        var current = url
+        repeat(SubscriptionFetcher.MAX_HOPS) {
+            val request = Request.Builder().url(current).header("Accept", "application/json").build()
+            val timed = client.newBuilder()
+                .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .callTimeout(timeoutMs + 2_000, TimeUnit.MILLISECONDS)
+                .build()
+            timed.newCall(request).execute().use { response ->
+                if (response.code in 300..399) {
+                    val location = response.header("Location").orEmpty()
+                    if (location.isBlank()) throw CmsError.Rejected("重定向没有目标地址。")
+                    val next = SubscriptionFetcher.resolve(current, location)
+                    if (!next.startsWith("https://") && !next.startsWith("http://")) {
+                        throw CmsError.Rejected("重定向到了无法识别的地址。")
+                    }
+                    if (CmsUrls.blockedHost(CmsUrls.host(next))) throw CmsError.Rejected("重定向到了内网或本机地址。")
+                    current = next
+                    return@use
+                }
+                if (response.code !in 200..299) throw CmsError.Http(response.code)
+                val bytes = response.body?.bytes() ?: ByteArray(0)
+                if (bytes.size > 4 * 1024 * 1024) throw CmsError.Rejected("响应太大。")
+                val text = bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF")
+                if (text.isBlank()) throw CmsError.NotJson("响应是空的。")
+                return text
+            }
+        }
+        throw CmsError.Rejected("重定向次数太多。")
+    }
+}

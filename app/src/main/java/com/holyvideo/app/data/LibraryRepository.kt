@@ -5,7 +5,8 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.room.Room
 import androidx.room.withTransaction
-import com.holyvideo.app.catalog.BundledSeed
+import com.holyvideo.app.cms.CmsRepository
+import com.holyvideo.app.cms.SubscriptionParser
 import com.holyvideo.app.catalog.InstalledCatalog
 import com.holyvideo.app.catalog.CatalogExport
 import com.holyvideo.app.catalog.CatalogNames
@@ -13,6 +14,7 @@ import com.holyvideo.app.catalog.CatalogRefresh
 import com.holyvideo.app.catalog.CatalogSource
 import com.holyvideo.app.catalog.ListedCatalog
 import com.holyvideo.app.catalog.CatalogChoice
+import com.holyvideo.app.catalog.BundledSeed
 import com.holyvideo.app.catalog.CatalogCover
 import com.holyvideo.app.catalog.CatalogJoiner
 import com.holyvideo.app.catalog.CatalogParsers
@@ -35,6 +37,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -57,6 +62,7 @@ data class ImportSummary(
     val rematched: Int,
     val catalogIds: List<String>,
     val errors: List<String>,
+    val subscription: com.holyvideo.app.cms.SubscriptionDraft? = null,
 ) {
     fun message(): String {
         if (files == 0 && errors.isNotEmpty()) return errors.joinToString("\n")
@@ -83,8 +89,13 @@ class LibraryRepository(
             HolyVideoDatabase.MIGRATION_3_4,
             HolyVideoDatabase.MIGRATION_4_5,
             HolyVideoDatabase.MIGRATION_5_6,
+            HolyVideoDatabase.MIGRATION_6_7,
         )
         .build()
+
+    val cms = CmsRepository(db)
+    private val _subscriptionArrival = MutableSharedFlow<com.holyvideo.app.cms.SubscriptionDraft>(extraBufferCapacity = 1)
+    val subscriptionArrival: SharedFlow<com.holyvideo.app.cms.SubscriptionDraft> = _subscriptionArrival.asSharedFlow()
 
     val catalogs: Flow<List<CatalogEntity>> = db.catalogs().observe()
 
@@ -103,12 +114,20 @@ class LibraryRepository(
 
     suspend fun clips(catalogId: String, account: String): List<ClipEntity> = withContext(Dispatchers.IO) {
         awaitReady()
-        val rows = if (catalogId.isBlank() || catalogId == SettingsStore.ALL) {
-            dedupe(db.clips().all())
-        } else {
-            db.clips().forCatalog(catalogId)
+        if (catalogId.isNotBlank() && catalogId != SettingsStore.ALL) {
+            val catalog = db.catalogs().get(catalogId)
+            if (catalog?.sourcePlatform == "maccms") return@withContext emptyList()
+            val rows = db.clips().forCatalog(catalogId)
+            return@withContext if (account.isBlank()) rows else rows.filter { it.account == account }
         }
+        val hidden = db.catalogs().all().filter { it.sourcePlatform == "maccms" }.map { it.id }.toSet()
+        val rows = dedupe(db.clips().all()).filter { it.catalogId !in hidden }
         if (account.isBlank()) rows else rows.filter { it.account == account }
+    }
+
+    suspend fun catalog(id: String): CatalogEntity? = withContext(Dispatchers.IO) {
+        awaitReady()
+        db.catalogs().get(id)
     }
 
     suspend fun accounts(catalogId: String): List<String> = withContext(Dispatchers.IO) {
@@ -143,9 +162,20 @@ class LibraryRepository(
         if (files.isEmpty()) {
             return@withContext ImportSummary(0, 0, 0, 0, 0, 0, emptyList(), listOf("没有选择文件"))
         }
-        val parsed = files.map { file ->
+        val parsed = mutableListOf<Triple<ImportFile, String, com.holyvideo.app.catalog.ParsedFile>>()
+        val subscriptionTexts = mutableListOf<String>()
+        for (file in files) {
             val text = decode(file.bytes)
-            Triple(file, text, CatalogParsers.parseFile(file.displayName, text))
+            if (SubscriptionParser.looksLike(text)) {
+                subscriptionTexts += text
+            } else {
+                parsed += Triple(file, text, com.holyvideo.app.catalog.CatalogParsers.parseFile(file.displayName, text))
+            }
+        }
+        val subscription = if (subscriptionTexts.isEmpty()) null else SubscriptionParser.merge(subscriptionTexts)
+        if (subscription != null) _subscriptionArrival.tryEmit(subscription)
+        if (parsed.isEmpty()) {
+            return@withContext ImportSummary(0, 0, 0, 0, 0, 0, emptyList(), emptyList(), subscription)
         }
         var added = 0
         var playable = 0
@@ -224,6 +254,7 @@ class LibraryRepository(
             rematched = rematched,
             catalogIds = ids,
             errors = errors,
+            subscription = subscription,
         )
     }
 
@@ -267,6 +298,7 @@ class LibraryRepository(
             SourceKind.NeedsConfig -> return@withContext RefreshItemResult(RefreshKind.Skipped, resolved.message)
             SourceKind.Telegram -> return@withContext RefreshItemResult(RefreshKind.Skipped, "这份目录来自 Telegram，不会用 X 更新。")
             SourceKind.PikPak -> return@withContext RefreshItemResult(RefreshKind.Skipped, "这份目录来自网盘，不会用 X 更新。")
+            SourceKind.MacCms -> return@withContext RefreshItemResult(RefreshKind.Skipped, "订阅源请在卡内刷新分类，或重新导入清单")
             SourceKind.X -> Unit
         }
         val existing = db.clips().forCatalog(catalog.id)
@@ -523,9 +555,15 @@ class LibraryRepository(
 
     suspend fun exportListedZip(): ByteArray = withContext(Dispatchers.IO) {
         awaitReady()
-        val listed = db.catalogs().all()
+        val all = db.catalogs().all()
+        val listed = all
+            .filter { it.sourcePlatform != "maccms" }
             .sortedWith(compareBy<CatalogEntity> { if (it.sourceKind == "bundled") 0 else 1 }.thenByDescending { it.importedAt })
             .map { catalog -> ListedCatalog(catalog, db.clips().forCatalog(catalog.id)) }
+        if (listed.isEmpty()) {
+            if (all.any { it.sourcePlatform == "maccms" }) error("订阅源不会放进片单压缩包。")
+            error("还没有可导出的目录。")
+        }
         CatalogExport.zip(listed)
     }
 
@@ -533,6 +571,7 @@ class LibraryRepository(
         val catalog = db.catalogs().get(id) ?: return@withContext
         if (catalog.sourceKind == "bundled") settings.dismissBundled(catalog.id)
         db.withTransaction {
+            cms.delete(id)
             db.clips().deleteCatalog(id)
             db.catalogs().delete(id)
         }
@@ -595,6 +634,7 @@ class LibraryRepository(
 
     private suspend fun refreshCounts() {
         for (catalog in db.catalogs().all()) {
+            if (catalog.sourcePlatform == "maccms") continue
             val clips = db.clips().forCatalog(catalog.id)
             db.catalogs().upsert(
                 catalog.copy(
@@ -650,7 +690,9 @@ class LibraryRepository(
 
     private suspend fun allocate(desired: String, fileName: String): Pair<String, CatalogEntity?> {
         val catalogs = db.catalogs().all()
-        val sameName = catalogs.firstOrNull { it.sourceKind == "imported" && it.name == desired }
+        val sameName = catalogs.firstOrNull {
+            it.sourceKind == "imported" && it.sourcePlatform != "maccms" && it.name == desired
+        }
         if (sameName != null) return sameName.name to sameName
         var name = desired.ifBlank { fileName.substringBeforeLast('.') }
         var suffix = 2

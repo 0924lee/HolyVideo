@@ -9,8 +9,17 @@ import com.holyvideo.app.catalog.BatchProgress
 import com.holyvideo.app.catalog.CatalogRefresh
 import com.holyvideo.app.catalog.RefreshKind
 import com.holyvideo.app.catalog.SourceKind
+import com.holyvideo.app.cms.CmsCardCopy
+import com.holyvideo.app.cms.CmsError
+import com.holyvideo.app.cms.CmsPlayRoute
+import com.holyvideo.app.cms.SubscriptionDraft
+import com.holyvideo.app.cms.SubscriptionParser
+import com.holyvideo.app.cms.SubscriptionSite
 import com.holyvideo.app.data.CatalogEntity
+import com.holyvideo.app.data.LibraryRepository
 import com.holyvideo.app.data.SettingsStore
+import com.holyvideo.app.shell.ShellNavigation
+import com.holyvideo.app.shell.ShellPlace
 import com.holyvideo.app.telegram.TelegramClient
 import com.holyvideo.app.telegram.TelegramCredentialStore
 import com.holyvideo.app.xcollect.AndroidXTransport
@@ -39,6 +48,17 @@ data class LibraryUi(
     val importDismissed: Int = 0,
     val catalogs: List<CatalogEntity> = emptyList(),
     val coverPreviews: Boolean? = null,
+    val cmsCategoryCounts: Map<String, Int> = emptyMap(),
+)
+
+data class SubscriptionPreviewUi(
+    val items: List<SubscriptionSite>,
+    val httpSkipped: Int,
+    val deduped: Int,
+    val rejected: Int,
+    val overLimit: Int,
+    val notice: String,
+    val selected: Set<String>,
 )
 
 sealed class LibraryPrompt {
@@ -61,6 +81,14 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     val playCatalog: SharedFlow<String> = _playCatalog.asSharedFlow()
     private val _prompts = MutableSharedFlow<LibraryPrompt>(extraBufferCapacity = 1)
     val prompts: SharedFlow<LibraryPrompt> = _prompts.asSharedFlow()
+    private val _shellRequest = MutableSharedFlow<ShellPlace>(extraBufferCapacity = 1)
+    val shellRequest: SharedFlow<ShellPlace> = _shellRequest.asSharedFlow()
+    private val _subscription = MutableStateFlow<SubscriptionPreviewUi?>(null)
+    val subscription: StateFlow<SubscriptionPreviewUi?> = _subscription.asStateFlow()
+    private val _subscriptionError = MutableStateFlow("")
+    val subscriptionError: StateFlow<String> = _subscriptionError.asStateFlow()
+    private val _subscriptionBusy = MutableStateFlow(false)
+    val subscriptionBusy: StateFlow<Boolean> = _subscriptionBusy.asStateFlow()
     private var refreshJob: Job? = null
     @Volatile private var refreshAlive = false
     private var pendingIds: List<String> = emptyList()
@@ -82,9 +110,15 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
+            repository.subscriptionArrival.collect { draft ->
+                presentSubscription(draft, "这是资源站订阅，已改走订阅预览。")
+            }
+        }
+        viewModelScope.launch {
             repository.awaitReady()
             repository.catalogs.collect { catalogs ->
-                _ui.update { it.copy(loading = false, catalogs = catalogs) }
+                val counts = runCatching { repository.cms.categoryCounts() }.getOrDefault(emptyMap())
+                _ui.update { it.copy(loading = false, catalogs = catalogs, cmsCategoryCounts = counts) }
             }
         }
     }
@@ -101,6 +135,16 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val files = uris.map { repository.readUri(it) }
                 val summary = repository.import(files)
+                if (summary.subscription != null) {
+                    if (summary.files > 0) {
+                        _ui.update { it.copy(importMessage = summary.message()) }
+                        _toasts.emit(summary.message())
+                    } else {
+                        _ui.update { it.copy(importMessage = "这是资源站订阅，已改走订阅预览。") }
+                        _toasts.emit("这是资源站订阅，已改走订阅预览。")
+                    }
+                    return@launch
+                }
                 _ui.update { it.copy(importMessage = summary.message()) }
                 _toasts.emit(summary.message())
                 if (playJson) {
@@ -122,9 +166,139 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     fun play(catalogId: String) {
         viewModelScope.launch {
+            val catalog = repository.catalog(catalogId)
+            if (catalog != null && CmsPlayRoute.opensSource(catalog.sourcePlatform)) {
+                requestPlace(ShellNavigation.openCms(catalogId))
+                return@launch
+            }
             settings.setCatalog(catalogId)
             _playCatalog.emit(catalogId)
         }
+    }
+
+    fun requestPlace(next: ShellPlace) {
+        _shellRequest.tryEmit(next)
+    }
+
+    fun previewSubscriptionText(text: String) {
+        if (!SubscriptionParser.looksLike(text)) {
+            _subscriptionError.value = "这不是资源站订阅清单。"
+            return
+        }
+        viewModelScope.launch {
+            presentSubscription(SubscriptionParser.parse(text), "")
+        }
+    }
+
+    fun previewSubscriptionFile(uri: Uri) {
+        viewModelScope.launch {
+            _subscriptionBusy.value = true
+            _subscriptionError.value = ""
+            try {
+                val file = repository.readUri(uri)
+                val text = LibraryRepository.decode(file.bytes)
+                if (!SubscriptionParser.looksLike(text)) {
+                    _subscriptionError.value = "这不是资源站订阅清单。"
+                    return@launch
+                }
+                presentSubscription(SubscriptionParser.parse(text), "")
+            } catch (error: Exception) {
+                _subscriptionError.value = error.message ?: "读不到文件"
+            } finally {
+                _subscriptionBusy.value = false
+            }
+        }
+    }
+
+    fun previewSubscriptionUrl(raw: String) {
+        viewModelScope.launch {
+            _subscriptionBusy.value = true
+            _subscriptionError.value = ""
+            try {
+                val text = repository.cms.fetchList(raw)
+                if (!SubscriptionParser.looksLike(text)) {
+                    _subscriptionError.value = "这不是资源站订阅清单。"
+                    return@launch
+                }
+                presentSubscription(SubscriptionParser.parse(text), "")
+            } catch (error: CmsError) {
+                _subscriptionError.value = error.message ?: "拉取失败"
+            } catch (error: Exception) {
+                _subscriptionError.value = CmsError.from(error).message ?: "拉取失败"
+            } finally {
+                _subscriptionBusy.value = false
+            }
+        }
+    }
+
+    fun toggleSubscription(api: String) {
+        _subscription.update { current ->
+            if (current == null) return@update null
+            val selected = current.selected.toMutableSet()
+            if (!selected.add(api)) selected.remove(api)
+            current.copy(selected = selected)
+        }
+    }
+
+    fun selectAllSubscriptions() {
+        _subscription.update { current ->
+            current?.copy(selected = current.items.map { it.api }.toSet())
+        }
+    }
+
+    fun selectNewSubscriptions() {
+        _subscription.update { current ->
+            current?.copy(selected = current.items.filter { !it.installed }.map { it.api }.toSet())
+        }
+    }
+
+    fun dismissSubscription() {
+        _subscription.value = null
+        _subscriptionError.value = ""
+    }
+
+    fun confirmSubscription() {
+        val preview = _subscription.value ?: return
+        val chosen = preview.items.filter { it.api in preview.selected }
+        if (chosen.isEmpty()) {
+            _toasts.tryEmit("先勾选要导入的站点")
+            return
+        }
+        viewModelScope.launch {
+            _subscriptionBusy.value = true
+            try {
+                val message = repository.cms.importSites(chosen)
+                _subscription.value = null
+                _subscriptionError.value = ""
+                _toasts.emit(message)
+                val counts = runCatching { repository.cms.categoryCounts() }.getOrDefault(emptyMap())
+                _ui.update { it.copy(cmsCategoryCounts = counts) }
+                requestPlace(ShellPlace(com.holyvideo.app.shell.MainTab.Resources))
+            } catch (error: Exception) {
+                _subscriptionError.value = error.message ?: "导入失败"
+            } finally {
+                _subscriptionBusy.value = false
+            }
+        }
+    }
+
+    private suspend fun presentSubscription(draft: SubscriptionDraft, notice: String) {
+        val installed = repository.catalogList()
+            .filter { it.sourcePlatform == CmsPlayRoute.PLATFORM }
+            .map { it.sourceAccounts.trim() }
+            .toSet()
+        val items = draft.items.map { it.copy(installed = it.api in installed) }
+        _subscription.value = SubscriptionPreviewUi(
+            items = items,
+            httpSkipped = draft.httpSkipped,
+            deduped = draft.deduped,
+            rejected = draft.rejected,
+            overLimit = draft.overLimit,
+            notice = notice,
+            selected = items.filter { !it.installed }.map { it.api }.toSet(),
+        )
+        _subscriptionError.value = ""
+        requestPlace(ShellNavigation.openImport())
     }
 
     fun rename(catalogId: String, raw: String) {
@@ -234,9 +408,18 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                                 return@launch
                             }
                         }
+                        SourceKind.MacCms -> {
+                            notice.result(gen, "")
+                            val message = runCatching { repository.cms.refreshCategories(id) }
+                                .getOrElse { error -> error.message ?: "刷新分类失败" }
+                            _toasts.emit(message)
+                            val counts = runCatching { repository.cms.categoryCounts() }.getOrDefault(emptyMap())
+                            _ui.update { it.copy(cmsCategoryCounts = counts) }
+                            return@launch
+                        }
                         SourceKind.X -> Unit
                     }
-                } else if (prepared.none { it.second.kind == SourceKind.X || it.second.kind == SourceKind.Telegram || it.second.kind == SourceKind.PikPak }) {
+                } else if (prepared.none { it.second.kind == SourceKind.X || it.second.kind == SourceKind.Telegram || it.second.kind == SourceKind.PikPak || it.second.kind == SourceKind.MacCms }) {
                     val message = prepared.joinToString("\n") { (id, source) ->
                         "${titleOf(id)}：${source.message}"
                     }
@@ -276,6 +459,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 val source = repository.inspectSource(id)
                 notice.progress(gen, "${index + 1}/${ids.size} $title")
                 publishNotice()
+                if (source.kind == SourceKind.MacCms) {
+                    progress = CatalogRefresh.note(progress, RefreshKind.Skipped)
+                    notes += "$title：订阅源请在卡内刷新分类，或重新导入清单"
+                    return@forEachIndexed
+                }
                 if (source.kind == SourceKind.PikPak) {
                     if (!com.holyvideo.app.pikpak.PikPakCredentialStore(getApplication()).hasSession()) {
                         progress = CatalogRefresh.note(progress, RefreshKind.Skipped)

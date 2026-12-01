@@ -138,6 +138,14 @@ internal object HolyIcons {
         lineTo(12.1f, 13.4f)
         close()
     }
+    val SourceCms: ImageVector = icon("SourceCms") {
+        moveTo(6f, 4f)
+        lineTo(18f, 4f)
+        lineTo(18f, 20f)
+        lineTo(12f, 16.5f)
+        lineTo(6f, 20f)
+        close()
+    }
     val Import: ImageVector = drawn("Import") {
         path(fill = SolidColor(Color.Black)) {
             moveTo(11f, 3.2f)
@@ -821,6 +829,8 @@ internal fun HolyPage(
     navigationIcon: (@Composable () -> Unit)? = null,
     headerActions: @Composable RowScope.() -> Unit = {},
     pageOverlay: @Composable BoxScope.() -> Unit = {},
+    scrolling: Boolean = true,
+    contentScrolled: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (footer != null && overlayFooter) {
@@ -911,7 +921,7 @@ internal fun HolyPage(
                     val body = (raw - if (glassHeader) barHeight else 0.dp).coerceAtLeast(1.dp)
                     if (body != viewport) viewport = body
                 }
-                .verticalScroll(scroll)
+                .then(if (scrolling) Modifier.verticalScroll(scroll) else Modifier)
                 .padding(top = if (glassHeader) barHeight else 0.dp)
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 20.dp + if (footer == null) extraBottom else 0.dp),
@@ -949,7 +959,7 @@ internal fun HolyPage(
             if (glassHeader) {
                 CatalogGlassHeader(
                     title = title,
-                    scrolled = scroll.canScrollBackward,
+                    scrolled = if (scrolling) scroll.canScrollBackward else contentScrolled,
                     backdrop = contentBackdrop,
                     navigationIcon = navigationIcon,
                     actions = headerActions,

@@ -362,7 +362,14 @@ class FeedActivity : AppCompatActivity() {
             savedInstanceState.getString(STATE_TAB)?.let { name ->
                 val tab = MainTab.entries.firstOrNull { it.name == name } ?: MainTab.Play
                 val page = ShellPage.entries.firstOrNull { it.name == savedInstanceState.getString(STATE_PAGE) } ?: ShellPage.Root
-                place = ShellPlace(tab, page)
+                place = ShellPlace(
+                    tab = tab,
+                    page = page,
+                    cmsCatalogId = savedInstanceState.getString(STATE_CMS_CATALOG).orEmpty(),
+                    cmsVodId = savedInstanceState.getString(STATE_CMS_VOD).orEmpty(),
+                    cmsTitle = savedInstanceState.getString(STATE_CMS_TITLE).orEmpty(),
+                    cmsPic = savedInstanceState.getString(STATE_CMS_PIC).orEmpty(),
+                )
             }
             tabPaused = savedInstanceState.getBoolean(STATE_TAB_PAUSED)
         }
@@ -453,6 +460,11 @@ class FeedActivity : AppCompatActivity() {
                 }
                 launch {
                     libraryModel.playCatalog.collect { onPlayCatalog() }
+                }
+                launch {
+                    libraryModel.shellRequest.collect { next ->
+                        showPlace(next, resumePlayback = false)
+                    }
                 }
                 launch {
                     (application as HolyVideoApp).settings.appearance.collect { incoming ->
@@ -1755,6 +1767,10 @@ class FeedActivity : AppCompatActivity() {
         outState.putInt(STATE_INDEX, binding.pager.currentItem)
         outState.putString(STATE_TAB, place.tab.name)
         outState.putString(STATE_PAGE, place.page.name)
+        outState.putString(STATE_CMS_CATALOG, place.cmsCatalogId)
+        outState.putString(STATE_CMS_VOD, place.cmsVodId)
+        outState.putString(STATE_CMS_TITLE, place.cmsTitle)
+        outState.putString(STATE_CMS_PIC, place.cmsPic)
         outState.putBoolean(STATE_TAB_PAUSED, tabPaused)
         super.onSaveInstanceState(outState)
     }
@@ -1858,6 +1874,10 @@ class FeedActivity : AppCompatActivity() {
         private const val STATE_INDEX = "playback_index"
         private const val STATE_TAB = "feed.tab"
         private const val STATE_PAGE = "feed.page"
+        private const val STATE_CMS_CATALOG = "feed.cmsCatalog"
+        private const val STATE_CMS_VOD = "feed.cmsVod"
+        private const val STATE_CMS_TITLE = "feed.cmsTitle"
+        private const val STATE_CMS_PIC = "feed.cmsPic"
         private const val STATE_TAB_PAUSED = "feed.tabPaused"
     }
 }

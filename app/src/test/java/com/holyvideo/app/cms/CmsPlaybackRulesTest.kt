@@ -1,0 +1,139 @@
+package com.holyvideo.app.cms
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CmsPlaybackRulesTest {
+    @Test
+    fun preferredLineScoresHttpsM3u8AheadOfCleartext() {
+        val lines = PlayUrlParser.parse(
+            "明文\$\$\$直链\$\$\$切片",
+            "第1集\$http://cdn.example/a.m3u8#" +
+                "\$\$\$第1集\$https://cdn.example/a.mp4#" +
+                "\$\$\$第1集\$https://cdn.example/a.m3u8#第2集\$http://cdn.example/b.mp4",
+        )
+        assertEquals(3, lines.size)
+        assertEquals(2, PlayUrlParser.preferred(lines))
+        assertTrue(lines[2].episodes[1].cleartext)
+        assertTrue(PlayUrlParser.score(lines[2]) > PlayUrlParser.score(lines[0]))
+        assertTrue(PlayUrlParser.score(lines[0]) > PlayUrlParser.score(lines[1]))
+    }
+
+    @Test
+    fun earlierLineWinsATie() {
+        val lines = PlayUrlParser.parse(
+            "甲\$\$\$乙",
+            "1\$https://a.example/a.m3u8\$\$\$1\$https://b.example/b.m3u8",
+        )
+        assertEquals(0, PlayUrlParser.preferred(lines))
+    }
+
+    @Test
+    fun snifferUsesThePathThenTheHead() {
+        assertEquals(CmsMediaKind.Hls, CmsContentSniffer.classify("https://cdn.example/play.m3u8?token=1"))
+        assertEquals(CmsMediaKind.Progressive, CmsContentSniffer.classify("https://cdn.example/file.mp4"))
+        assertEquals(CmsMediaKind.Hls, CmsContentSniffer.classify("https://cdn.example/play?x=1", "#EXTM3U\n".toByteArray()))
+        val head = ByteArray(8)
+        head[4] = 'f'.code.toByte()
+        head[5] = 't'.code.toByte()
+        head[6] = 'y'.code.toByte()
+        head[7] = 'p'.code.toByte()
+        assertEquals(CmsMediaKind.Progressive, CmsContentSniffer.classify("https://cdn.example/play", head))
+        assertEquals(CmsMediaKind.Unknown, CmsContentSniffer.classify("https://cdn.example/play"))
+    }
+
+    @Test
+    fun cmsHeadersNeverCarryAnXReferer() {
+        val forbidden = CmsHeaderPolicy.requestHeaders("https://x.com/")
+        assertFalse(forbidden.values.any { it.contains("x.com") })
+        assertEquals(CmsHeaderPolicy.USER_AGENT, forbidden["User-Agent"])
+        val kept = CmsHeaderPolicy.sanitize(
+            mapOf(
+                "Referer" to "https://x.com/",
+                "Origin" to "https://twitter.com",
+                "Accept" to "application/json",
+            ),
+        )
+        assertEquals(mapOf("Accept" to "application/json"), kept)
+        val first = CmsReferer.headers(CmsRefererStep.None, "https://api.example", "https://cdn.example/a.m3u8")
+        assertFalse(first.containsKey("Referer"))
+        val second = CmsReferer.headers(CmsRefererStep.ApiOrigin, "https://api.example", "https://cdn.example/a.m3u8")
+        assertEquals("https://api.example", second["Referer"])
+        assertEquals(
+            CmsRefererStep.PlayOrigin,
+            CmsReferer.next(CmsRefererStep.ApiOrigin, "https://api.example", "https://cdn.example/a.m3u8"),
+        )
+        assertEquals(
+            null,
+            CmsReferer.next(CmsRefererStep.ApiOrigin, "https://cdn.example", "https://cdn.example/a.m3u8"),
+        )
+    }
+
+    @Test
+    fun detailParsesCategoriesCoversAndPlayLines() {
+        val api = "https://api.example/api.php"
+        val categories = MacCmsJson.categories(
+            """{"class":[{"type_id":1,"type_name":"电影"},{"type_id":"2","type_name":"剧集"}]}""",
+        )
+        assertEquals(listOf("电影", "剧集"), categories.map { it.typeName })
+        val page = MacCmsJson.page(
+            """
+            {"page":1,"pagecount":3,"total":40,"list":[
+              {"vod_id":"9","vod_name":"示例","vod_pic":"/cover.jpg","vod_blurb":"简介"}
+            ]}
+            """.trimIndent(),
+            api,
+        )
+        assertEquals("https://api.example/cover.jpg", page.items.single().pic)
+        val detail = MacCmsJson.detail(
+            """
+            {"list":[{"vod_id":"9","vod_name":"示例","vod_play_from":"主线",
+              "vod_play_url":"第1集${'$'}https://cdn.example/a.m3u8"}]}
+            """.trimIndent(),
+            api,
+            "9",
+        )
+        assertEquals("https://cdn.example/a.m3u8", detail.lines.single().episodes.single().url)
+        assertEquals(0, detail.lineIndex)
+    }
+
+    @Test
+    fun emptySearchDoesNotCallTheTransport() {
+        var called = false
+        val client = MacCmsClient { _, _ ->
+            called = true
+            "{}"
+        }
+        val error = runCatching { client.search("https://api.example/api.php", "  ", 1) }.exceptionOrNull()
+        assertTrue(error is CmsError.Protocol)
+        assertFalse(called)
+        val url = client.endpoint("https://api.example/api.php", mapOf("ac" to "list"))
+        assertEquals("https://api.example/api.php?ac=list", url)
+    }
+
+    @Test
+    fun importMergesByApiAndKeepsACustomName() {
+        val existing = listOf(
+            CmsCardSeed("maccms.example.com", "https://example.com/api.php", "旧名", "我的名字"),
+            CmsCardSeed("maccms.other.example", "https://other.example/api.php", "别的", ""),
+        )
+        val sites = listOf(
+            SubscriptionSite("one", "新名", "https://example.com/api.php", "example.com"),
+            SubscriptionSite("two", "同名展示", "https://cdn.example/api.php", "cdn.example"),
+        )
+        val writes = CmsImportPlan.plan(existing, sites, existing.map { it.id }.toSet())
+        val update = writes[0] as CmsWrite.Update
+        assertEquals("maccms.example.com", update.id)
+        assertTrue(update.keepName)
+        val insert = writes[1] as CmsWrite.Insert
+        assertTrue(insert.id.startsWith("maccms.cdn.example"))
+        assertEquals("订阅 · example.com", CmsCardCopy.subtitle("example.com"))
+        assertEquals("可搜索·可分类", CmsCardCopy.stats(0))
+        assertEquals("3 个分类", CmsCardCopy.stats(3))
+        assertTrue(CmsPlayRoute.opensSource("maccms"))
+        assertFalse(CmsPlayRoute.opensSource("x"))
+        assertTrue(CmsProgress.key("c", "v", "主线", 1).startsWith("cms\u001f"))
+    }
+}

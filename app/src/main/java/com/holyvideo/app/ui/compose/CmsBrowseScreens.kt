@@ -1,0 +1,507 @@
+package com.holyvideo.app.ui.compose
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.holyvideo.app.HolyVideoApp
+import com.holyvideo.app.cms.CmsCategory
+import com.holyvideo.app.cms.CmsDetail
+import com.holyvideo.app.cms.CmsItem
+import com.holyvideo.app.cms.CmsPlayerActivity
+import com.holyvideo.app.cms.CmsSessions
+import com.holyvideo.app.cms.CmsUrls
+import com.holyvideo.app.shell.ShellNavigation
+import com.holyvideo.app.shell.ShellPlace
+import com.holyvideo.app.ui.LibraryViewModel
+import com.holyvideo.app.ui.SubscriptionPreviewUi
+import kotlinx.coroutines.delay
+import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
+import top.yukonga.miuix.kmp.basic.Surface
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+@Composable
+fun CmsSourceScreen(
+    library: LibraryViewModel,
+    catalogId: String,
+    onBack: () -> Unit,
+    onOpenDetail: (String, String, String) -> Unit,
+) {
+    val context = LocalContext.current
+    val app = context.applicationContext as HolyVideoApp
+    val libraryState by library.ui.collectAsStateWithLifecycle()
+    val catalog = libraryState.catalogs.firstOrNull { it.id == catalogId }
+    val title = catalog?.displayTitle() ?: "订阅"
+    val previews = libraryState.coverPreviews != false
+    var query by remember { mutableStateOf("") }
+    var submitted by remember { mutableStateOf("") }
+    var categories by remember { mutableStateOf<List<CmsCategory>>(emptyList()) }
+    var typeId by remember { mutableStateOf<String?>(null) }
+    var rows by remember { mutableStateOf<List<CmsItem>>(emptyList()) }
+    var page by remember { mutableIntStateOf(1) }
+    var pageCount by remember { mutableIntStateOf(1) }
+    var loading by remember { mutableStateOf(true) }
+    var loadingMore by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var refresh by remember { mutableIntStateOf(0) }
+    val grid = rememberLazyGridState()
+    LaunchedEffect(query) {
+        delay(300)
+        submitted = query.trim()
+    }
+    LaunchedEffect(catalogId, refresh) {
+        loading = true
+        error = ""
+        categories = runCatching { app.repository.cms.categories(catalogId, refresh > 0) }.getOrElse {
+            error = it.message ?: "分类加载失败"
+            emptyList()
+        }
+        loading = false
+    }
+    LaunchedEffect(catalogId, submitted, typeId, refresh) {
+        page = 1
+        loading = true
+        error = ""
+        val result = runCatching {
+            if (submitted.isEmpty()) app.repository.cms.browse(catalogId, typeId, 1, refresh > 0)
+            else app.repository.cms.search(catalogId, submitted, 1)
+        }
+        result.onSuccess {
+            rows = it.items
+            pageCount = it.pageCount
+            loading = false
+        }.onFailure {
+            rows = emptyList()
+            error = it.message ?: "加载失败"
+            loading = false
+        }
+    }
+    HolyPage(
+        title = title,
+        pageGlass = true,
+        glassHeader = true,
+        scrolling = false,
+        contentScrolled = grid.canScrollBackward,
+        navigationIcon = {
+            top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = onBack) {
+                top.yukonga.miuix.kmp.basic.Icon(HolyIcons.Back, contentDescription = "返回", tint = MiuixTheme.colorScheme.onSurface)
+            }
+        },
+        headerActions = {
+            Text(
+                "刷新",
+                modifier = Modifier.clickable { refresh += 1 }.padding(8.dp),
+                color = MiuixTheme.colorScheme.primary,
+                style = MiuixTheme.textStyles.button,
+            )
+        },
+    ) {
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(108.dp),
+            state = grid,
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(bottom = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column {
+                    ImportGlassField(query, { query = it }, "搜索这个站点")
+                    CmsChips(
+                        labels = listOf("最新") + categories.map { it.typeName },
+                        selected = if (typeId == null) 0 else categories.indexOfFirst { it.typeId == typeId }.let { if (it < 0) 0 else it + 1 },
+                        onSelect = { index ->
+                            typeId = if (index <= 0) null else categories.getOrNull(index - 1)?.typeId
+                            submitted = if (query.isBlank()) "" else submitted
+                        },
+                    )
+                    Text(
+                        "资源来自你导入的站点。",
+                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        style = MiuixTheme.textStyles.footnote1,
+                    )
+                }
+            }
+            if (loading && rows.isEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        InfiniteProgressIndicator()
+                    }
+                }
+            }
+            if (error.isNotBlank() && rows.isEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column {
+                        Text(error, color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2)
+                        Text(
+                            "重试",
+                            modifier = Modifier.clickable { refresh += 1 }.padding(top = 8.dp),
+                            color = MiuixTheme.colorScheme.primary,
+                            style = MiuixTheme.textStyles.button,
+                        )
+                    }
+                }
+            }
+            if (!loading && error.isBlank() && rows.isEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text(
+                        if (submitted.isBlank()) "这个分类是空的。" else "没有找到。",
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        style = MiuixTheme.textStyles.body2,
+                    )
+                }
+            }
+            items(rows, key = { it.vodId.ifBlank { it.name } }) { item ->
+                CmsCoverCell(item, previews) {
+                    onOpenDetail(item.vodId, item.name, item.pic)
+                }
+            }
+            if (page < pageCount) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    LaunchedEffect(catalogId, submitted, typeId, page) {
+                        if (page >= pageCount) return@LaunchedEffect
+                        loadingMore = true
+                        val next = page + 1
+                        try {
+                            val result = runCatching {
+                                if (submitted.isEmpty()) app.repository.cms.browse(catalogId, typeId, next, false)
+                                else app.repository.cms.search(catalogId, submitted, next)
+                            }
+                            result.onSuccess {
+                                page = next
+                                pageCount = it.pageCount
+                                rows = rows + it.items
+                            }
+                        } finally {
+                            loadingMore = false
+                        }
+                    }
+                    Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                        if (loadingMore) InfiniteProgressIndicator()
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CmsDetailScreen(
+    library: LibraryViewModel,
+    place: ShellPlace,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val app = context.applicationContext as HolyVideoApp
+    val libraryState by library.ui.collectAsStateWithLifecycle()
+    val previews = libraryState.coverPreviews != false
+    val catalog = libraryState.catalogs.firstOrNull { it.id == place.cmsCatalogId }
+    var detail by remember(place.cmsVodId) { mutableStateOf<CmsDetail?>(null) }
+    var line by remember(place.cmsVodId) { mutableIntStateOf(0) }
+    var error by remember(place.cmsVodId) { mutableStateOf("") }
+    var loading by remember(place.cmsVodId) { mutableStateOf(true) }
+    LaunchedEffect(place.cmsCatalogId, place.cmsVodId) {
+        loading = true
+        error = ""
+        runCatching { app.repository.cms.detail(place.cmsCatalogId, place.cmsVodId) }
+            .onSuccess {
+                detail = it
+                val remembered = CmsSessions.rememberedLine(place.cmsCatalogId, place.cmsVodId)
+                line = if (remembered != null && remembered in it.lines.indices) remembered else it.lineIndex
+                loading = false
+            }
+            .onFailure {
+                error = it.message ?: "详情加载失败"
+                loading = false
+            }
+    }
+    val shown = detail
+    HolyPage(
+        title = place.cmsTitle.ifBlank { shown?.item?.name ?: "详情" },
+        pageGlass = true,
+        glassHeader = true,
+        navigationIcon = {
+            top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = onBack) {
+                top.yukonga.miuix.kmp.basic.Icon(HolyIcons.Back, contentDescription = "返回", tint = MiuixTheme.colorScheme.onSurface)
+            }
+        },
+    ) {
+        if (place.cmsPic.isNotBlank() && previews) {
+            CmsStill(place.cmsPic, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)))
+        } else if (place.cmsTitle.isNotBlank()) {
+            CmsLetter(place.cmsTitle, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+        }
+        if (loading && shown == null) {
+            InfiniteProgressIndicator(Modifier.padding(top = 24.dp).align(Alignment.CenterHorizontally))
+        }
+        if (error.isNotBlank()) {
+            Text(error, modifier = Modifier.padding(top = 12.dp), color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2)
+        }
+        if (shown != null) {
+            val blurb = shown.item.blurb
+            if (blurb.isNotBlank()) {
+                CatalogGlassCard {
+                    Text(
+                        blurb,
+                        modifier = Modifier.padding(16.dp),
+                        color = MiuixTheme.colorScheme.onSurface,
+                        style = MiuixTheme.textStyles.body2,
+                    )
+                }
+            }
+            ChoiceBlock(
+                title = "线路",
+                summary = if (shown.lines.getOrNull(line)?.episodes?.any { it.cleartext } == true) "含明文地址" else null,
+                labels = shown.lines.map { it.name },
+                selected = line,
+                onSelect = {
+                    line = it
+                    CmsSessions.rememberLine(place.cmsCatalogId, place.cmsVodId, it)
+                },
+            )
+            val episodes = shown.lines.getOrNull(line)?.episodes.orEmpty()
+            episodes.forEachIndexed { index, episode ->
+                val mark = if (episode.cleartext) "明文地址" else ""
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            val origin = CmsUrls.origin(catalog?.sourceAccounts.orEmpty())
+                            val session = CmsSessions.create(
+                                catalogId = place.cmsCatalogId,
+                                vodId = place.cmsVodId,
+                                title = shown.item.name,
+                                poster = shown.item.pic.ifBlank { place.cmsPic },
+                                apiOrigin = origin,
+                                lines = shown.lines,
+                                lineIndex = line,
+                                episodeIndex = index,
+                            )
+                            context.startActivity(CmsPlayerActivity.intent(context, session.id))
+                        }
+                        .padding(horizontal = 4.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        episode.title,
+                        modifier = Modifier.weight(1f),
+                        color = MiuixTheme.colorScheme.onSurface,
+                        style = MiuixTheme.textStyles.body1,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (mark.isNotBlank()) {
+                        Text(mark, color = MiuixTheme.colorScheme.primary, style = MiuixTheme.textStyles.footnote1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SubscriptionImportForm(library: LibraryViewModel) {
+    val preview by library.subscription.collectAsStateWithLifecycle()
+    val error by library.subscriptionError.collectAsStateWithLifecycle()
+    val busy by library.subscriptionBusy.collectAsStateWithLifecycle()
+    var text by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf("") }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) library.previewSubscriptionFile(uri)
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        Text(
+            "粘贴 JSON、选择 .json / .txt，或粘贴 HTTPS 清单地址。资源来自你导入的站点。",
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            style = MiuixTheme.textStyles.footnote1,
+        )
+        ImportGlassField(
+            value = text,
+            onValueChange = { text = it },
+            label = "订阅 JSON",
+            modifier = Modifier.padding(top = 12.dp),
+        )
+        Box(Modifier.padding(top = 12.dp)) {
+            FullButton(
+                label = "解析文本",
+                enabled = !busy && text.isNotBlank(),
+                onClick = { library.previewSubscriptionText(text) },
+            )
+        }
+        ImportGlassField(
+            value = url,
+            onValueChange = { url = it },
+            label = "订阅清单地址",
+            modifier = Modifier.padding(top = 12.dp),
+            singleLine = true,
+        )
+        Box(Modifier.padding(top = 12.dp)) {
+            FullButton(
+                label = if (busy) "正在拉取" else "拉取清单",
+                enabled = !busy && url.isNotBlank(),
+                onClick = { library.previewSubscriptionUrl(url) },
+            )
+        }
+        Box(Modifier.padding(top = 12.dp)) {
+            FullButton(
+                label = "选择文件",
+                enabled = !busy,
+                primary = true,
+                onClick = { picker.launch(arrayOf("application/json", "text/plain", "*/*")) },
+            )
+        }
+        if (error.isNotBlank()) {
+            Text(error, modifier = Modifier.padding(top = 12.dp), color = MiuixTheme.colorScheme.error, style = MiuixTheme.textStyles.body2)
+        }
+        if (preview != null) SubscriptionPreview(preview!!, busy, library)
+    }
+}
+
+@Composable
+private fun SubscriptionPreview(
+    preview: SubscriptionPreviewUi,
+    busy: Boolean,
+    library: LibraryViewModel,
+) {
+    var filter by remember { mutableStateOf("") }
+    val visible = preview.items.filter { filter.isBlank() || filter.trim() in it.name || filter.trim() in it.host }
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
+        if (preview.notice.isNotBlank()) {
+            Text(preview.notice, color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2)
+        }
+        SectionLabel("预览")
+        CatalogGlassCard {
+            Text(
+                "可选 ${preview.items.size} · 已装 ${preview.items.count { it.installed }} · 跳过 HTTP ${preview.httpSkipped} · 去重 ${preview.deduped}",
+                modifier = Modifier.padding(16.dp),
+                color = MiuixTheme.colorScheme.onSurface,
+                style = MiuixTheme.textStyles.body2,
+            )
+            if (preview.rejected > 0 || preview.overLimit > 0) {
+                Text(
+                    "拒绝 ${preview.rejected} · 超出上限 ${preview.overLimit}",
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    style = MiuixTheme.textStyles.footnote1,
+                )
+            }
+        }
+        ImportGlassField(
+            value = filter,
+            onValueChange = { filter = it },
+            label = "按名称筛选",
+            modifier = Modifier.padding(top = 12.dp),
+            singleLine = true,
+        )
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("全选", modifier = Modifier.clickable { library.selectAllSubscriptions() }.padding(8.dp), color = MiuixTheme.colorScheme.primary, style = MiuixTheme.textStyles.button)
+            Text("只选未安装", modifier = Modifier.clickable { library.selectNewSubscriptions() }.padding(8.dp), color = MiuixTheme.colorScheme.primary, style = MiuixTheme.textStyles.button)
+        }
+        visible.forEach { site ->
+            ToggleRow(
+                title = site.name,
+                summary = site.host + if (site.installed) " · 已导入" else "",
+                checked = site.api in preview.selected,
+                onCheckedChange = { library.toggleSubscription(site.api) },
+            )
+        }
+        Box(Modifier.padding(top = 12.dp)) {
+            FullButton(
+                label = if (busy) "正在导入" else "导入所选",
+                enabled = !busy && preview.selected.isNotEmpty(),
+                primary = true,
+                onClick = { library.confirmSubscription() },
+            )
+        }
+    }
+}
+
+@Composable
+private fun CmsChips(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    val colors = MiuixTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        labels.forEachIndexed { index, label ->
+            val on = index == selected
+            Surface(onClick = { onSelect(index) }, shape = RoundedCornerShape(16.dp), color = if (on) colors.primary else colors.surfaceContainer) {
+                Text(
+                    label,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    color = if (on) colors.onPrimary else colors.onSurface,
+                    style = MiuixTheme.textStyles.button,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CmsCoverCell(item: CmsItem, previews: Boolean, onClick: () -> Unit) {
+    Column(Modifier.clickable(onClick = onClick)) {
+        if (previews && item.pic.isNotBlank()) {
+            CmsStill(item.pic, Modifier.fillMaxWidth().aspectRatio(0.72f).clip(RoundedCornerShape(12.dp)))
+        } else {
+            CmsLetter(item.name, Modifier.fillMaxWidth().aspectRatio(0.72f))
+        }
+        Text(
+            item.name,
+            modifier = Modifier.padding(top = 4.dp),
+            color = MiuixTheme.colorScheme.onSurface,
+            style = MiuixTheme.textStyles.footnote1,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun CmsLetter(name: String, modifier: Modifier) {
+    Box(modifier.clip(RoundedCornerShape(12.dp)).background(MiuixTheme.colorScheme.surfaceContainer), contentAlignment = Alignment.Center) {
+        Text(name.trim().take(1).ifBlank { "订" }, color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.title2)
+    }
+}
+
+@Composable
+internal fun CmsShellBack(place: ShellPlace, library: LibraryViewModel): () -> Unit {
+    return {
+        val next = ShellNavigation.back(place)
+        if (next != null) library.requestPlace(next)
+    }
+}

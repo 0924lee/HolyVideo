@@ -331,6 +331,51 @@ private fun CatalogPager(
             onPlay = { id -> library.play(id) },
         )
     }
+    val cmsSourceOpen = place.page == ShellPage.CmsSource
+    AnimatedVisibility(
+        visible = cmsSourceOpen,
+        modifier = Modifier.fillMaxSize(),
+        enter = if (motion) {
+            slideInHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(320), easing = ease)) { it }
+        } else {
+            EnterTransition.None
+        },
+        exit = if (motion) {
+            slideOutHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(260), easing = ease)) { it }
+        } else {
+            ExitTransition.None
+        },
+    ) {
+        CmsSourceScreen(
+            library = library,
+            catalogId = place.cmsCatalogId,
+            onBack = { library.requestPlace(ShellNavigation.back(place) ?: place) },
+            onOpenDetail = { vodId, title, pic ->
+                library.requestPlace(ShellNavigation.openCmsDetail(place, vodId, title, pic))
+            },
+        )
+    }
+    val cmsDetailOpen = place.page == ShellPage.CmsDetail
+    AnimatedVisibility(
+        visible = cmsDetailOpen,
+        modifier = Modifier.fillMaxSize(),
+        enter = if (motion) {
+            slideInHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(320), easing = ease)) { it }
+        } else {
+            EnterTransition.None
+        },
+        exit = if (motion) {
+            slideOutHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(260), easing = ease)) { it }
+        } else {
+            ExitTransition.None
+        },
+    ) {
+        CmsDetailScreen(
+            library = library,
+            place = place,
+            onBack = { library.requestPlace(ShellNavigation.back(place) ?: place) },
+        )
+    }
     val aboutOpen = place.tab == MainTab.Settings && place.page == ShellPage.About
     AnimatedVisibility(
         visible = aboutOpen,

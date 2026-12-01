@@ -44,3 +44,13 @@
 -keep class com.holyvideo.app.player.FeedPlayer {
     public <init>(android.content.Context);
 }
+
+# CMS playback builds Media3 HLS and progressive sources itself.
+# Keep the public factory constructors the player calls.
+-keep class androidx.media3.exoplayer.hls.HlsMediaSource$Factory {
+    public <init>(androidx.media3.datasource.DataSource$Factory);
+    public <init>(androidx.media3.exoplayer.hls.HlsDataSourceFactory);
+}
+-keep class androidx.media3.exoplayer.source.ProgressiveMediaSource$Factory {
+    public <init>(androidx.media3.datasource.DataSource$Factory);
+}

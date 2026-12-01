@@ -79,5 +79,12 @@
             android:theme="@style/Theme.HolyVideo"
             android:windowSoftInputMode="adjustResize" />
 
+        <activity
+            android:name=".cms.CmsPlayerActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
+            android:exported="false"
+            android:theme="@style/Theme.HolyVideo"
+            android:windowSoftInputMode="adjustResize" />
+
     </application>
 </manifest>

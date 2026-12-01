@@ -58,7 +58,7 @@ class DatabaseCompatibilityTest {
                 val playable = db.playables().forPost("keep-post").single()
                 assertEquals("keep-media", playable.mediaKey)
                 assertEquals("", playable.variantsJson)
-                assertEquals(6, db.openHelper.writableDatabase.version)
+                assertEquals(7, db.openHelper.writableDatabase.version)
 
                 val renamed = kept!!.copy(customName = "升级后的名字", clipCount = 2)
                 db.catalogs().upsert(renamed)
@@ -76,7 +76,7 @@ class DatabaseCompatibilityTest {
             runBlocking {
                 assertEquals("升级后的名字", reopened.catalogs().get("imported:keep")?.customName)
                 assertEquals(2, reopened.clips().forCatalog("imported:keep").size)
-                assertEquals(6, reopened.openHelper.writableDatabase.version)
+                assertEquals(7, reopened.openHelper.writableDatabase.version)
             }
         } finally {
             reopened.close()
@@ -126,7 +126,7 @@ class DatabaseCompatibilityTest {
             runBlocking {
                 created.catalogs().upsert(sampleCatalog(customName = "现用目录"))
                 created.clips().upsertAll(listOf(sampleClip()))
-                assertEquals(6, created.openHelper.writableDatabase.version)
+                assertEquals(7, created.openHelper.writableDatabase.version)
             }
         } finally {
             created.close()
@@ -169,7 +169,7 @@ class DatabaseCompatibilityTest {
                 assertEquals("https://cdn.example/later.jpg", firstClips.first { it.sortIndex == 1 }.previewImageUrl)
                 assertEquals("https://video.example/b.mp4", blankClips.first { it.sortIndex == 0 }.mp4Url)
                 assertEquals("https://cdn.example/not-first.jpg", blankClips.first { it.sortIndex == 1 }.previewImageUrl)
-                assertEquals(6, db.openHelper.writableDatabase.version)
+                assertEquals(7, db.openHelper.writableDatabase.version)
                 val leaked = org.robolectric.shadows.ShadowLog.getLogs().any { it.msg?.contains("sig=secret") == true }
                 assertFalse(leaked)
             }
@@ -203,7 +203,7 @@ class DatabaseCompatibilityTest {
                 assertEquals("tg:100:7", db.catalogs().get("imported:tg")?.coverUrl)
                 assertEquals("", db.catalogs().get("imported:empty")?.coverUrl)
                 assertEquals("100:9", db.clips().forCatalog("imported:tg").first { it.sortIndex == 1 }.mediaKey)
-                assertEquals(6, db.openHelper.writableDatabase.version)
+                assertEquals(7, db.openHelper.writableDatabase.version)
             }
         } finally {
             db.close()
@@ -214,13 +214,14 @@ class DatabaseCompatibilityTest {
     fun productionOpenPathDoesNotWipeOrSkipMigrations() {
         val repository = source("LibraryRepository.kt")
         val database = source("HolyVideoDatabase.kt")
-        assertTrue(database.contains("version = 6"))
+        assertTrue(database.contains("version = 7"))
         assertTrue(database.contains("exportSchema = false"))
         assertTrue(repository.contains("HolyVideoDatabase.MIGRATION_1_2"))
         assertTrue(repository.contains("HolyVideoDatabase.MIGRATION_2_3"))
         assertTrue(repository.contains("HolyVideoDatabase.MIGRATION_3_4"))
         assertTrue(repository.contains("HolyVideoDatabase.MIGRATION_4_5"))
         assertTrue(repository.contains("HolyVideoDatabase.MIGRATION_5_6"))
+        assertTrue(repository.contains("HolyVideoDatabase.MIGRATION_6_7"))
         assertFalse(repository.contains("fallbackToDestructiveMigration"))
         assertFalse(database.contains("fallbackToDestructiveMigration"))
     }
@@ -246,6 +247,7 @@ class DatabaseCompatibilityTest {
                 HolyVideoDatabase.MIGRATION_3_4,
                 HolyVideoDatabase.MIGRATION_4_5,
                 HolyVideoDatabase.MIGRATION_5_6,
+                HolyVideoDatabase.MIGRATION_6_7,
             )
             .allowMainThreadQueries()
             .build()
