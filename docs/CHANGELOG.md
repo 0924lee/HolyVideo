@@ -1,9 +1,10 @@
 # 更新记录
 
-当前正式版 **1.7.110**（versionCode 134）。原 README 未单独记载的版本（如 1.7.9、1.7.42–1.7.47）这里也不补。
+当前开发版本 **1.7.111**（versionCode 135，尚未发布）。原 README 未单独记载的版本（如 1.7.9、1.7.42–1.7.47）这里也不补。
 
 ## 1.7
 
+- **1.7.111**：尚未对外发布。升级 Ktor 3.6.2、Coil 3.6.3、DataStore 1.3.0、security-crypto 1.1.0、pikpak-kotlin 3.1.0、Activity 1.13.0、Material Components 1.14.0、appcompat 1.8.0。Coil 从 2.x 迁到 `io.coil-kt.coil3`，包名改为 `coil3`，并加上 `coil-network-okhttp`，本地文件封面和 HTTP 封面都能加载。Telegram 缩图仍用原来的 memoryCacheKey。登录凭据仍是 `MasterKey` 加 `EncryptedSharedPreferences`。coroutines 1.11.0、Lifecycle 2.10.0、AndroidX core 1.19.0 只对齐到已经打进 1.7.110 包里的版本。
 - **1.7.110**：release 与 nodebug 打开 R8。用 AGP 9.3 的 optimization DSL，代码压缩、资源压缩和默认 Android keep 一起生效。debug 仍不压缩。补上 TDLib JNI 和播放器反射需要的 keep 规则。
 - **1.7.109**：一起升级三套依赖和工具链。RecyclerView 1.4.0。Room 2.8.5（runtime 与 KSP compiler 同步）以及 KSP 2.3.14。Gradle 9.9.3 与 Android Gradle Plugin 9.5.3。
 - **1.7.108**：优化ota弹窗。

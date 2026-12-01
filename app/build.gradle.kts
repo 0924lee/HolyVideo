@@ -22,8 +22,8 @@ android {
         applicationId = "com.holyvideo.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 134
-        versionName = "1.7.110"
+        versionCode = 135
+        versionName = "1.7.111"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
     }
@@ -121,6 +121,7 @@ dependencies {
     implementation(libs.coroutines)
     implementation(libs.serialization.json)
     implementation(libs.coil)
+    implementation(libs.coil.network.okhttp)
     implementation(libs.gsy.java)
     implementation(libs.gsy.exo2)
     // MIT SDK. Do not replace this with the AGPL piko application.

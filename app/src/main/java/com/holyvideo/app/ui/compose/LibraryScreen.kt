@@ -62,9 +62,11 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil.Coil
-import coil.request.ImageRequest
-import coil.size.Scale
+import coil3.SingletonImageLoader
+import coil3.asDrawable
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.size.Scale
 import com.holyvideo.app.catalog.CatalogCover
 import com.holyvideo.app.catalog.CatalogStillSource
 import com.holyvideo.app.telegram.TelegramClient
@@ -659,7 +661,7 @@ private fun CoverImage(model: Any, cacheKey: String, onFailed: () -> Unit) {
     var image by remember(cacheKey) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(cacheKey, model) {
         image = null
-        val result = Coil.imageLoader(context).execute(
+        val result = SingletonImageLoader.get(context).execute(
             ImageRequest.Builder(context)
                 .data(model)
                 .size(360)
@@ -670,7 +672,7 @@ private fun CoverImage(model: Any, cacheKey: String, onFailed: () -> Unit) {
                 .allowHardware(false)
                 .build(),
         )
-        val bitmap = (result.drawable as? BitmapDrawable)?.bitmap
+        val bitmap = (result.image?.asDrawable(context.resources) as? BitmapDrawable)?.bitmap
         if (bitmap == null) failed.value() else image = bitmap.asImageBitmap()
     }
     val current = image

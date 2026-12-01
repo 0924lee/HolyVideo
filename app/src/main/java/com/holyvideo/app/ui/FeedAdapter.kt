@@ -14,7 +14,8 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import androidx.recyclerview.widget.RecyclerView
-import coil.load
+import coil3.load
+import coil3.request.crossfade
 import com.holyvideo.app.catalog.FrameFit
 import com.holyvideo.app.catalog.PlaybackFrame
 import com.holyvideo.app.catalog.PlaybackPlan

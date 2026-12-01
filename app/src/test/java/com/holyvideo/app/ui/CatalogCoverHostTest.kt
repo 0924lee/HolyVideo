@@ -23,6 +23,14 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsConfiguration
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.annotation.DelicateCoilApi
+import coil3.decode.DataSource
+import coil3.decode.ImageSource
+import coil3.fetch.Fetcher
+import coil3.fetch.SourceFetchResult
+import okio.Path.Companion.toPath
 import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.data.CatalogEntity
 import com.holyvideo.app.shell.Appearance
@@ -53,6 +61,7 @@ import kotlin.math.abs
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [31], application = android.app.Application::class, qualifiers = "port-xxhdpi")
+@OptIn(DelicateCoilApi::class)
 class CatalogCoverHostTest {
     /** The cover keeps its own bitmap. A leaked activity holds that native buffer and later tests stop redrawing. */
     @After
@@ -341,7 +350,7 @@ class CatalogCoverHostTest {
         FileOutputStream(wide).use { plateBitmap(16, 9, "16:9").compress(Bitmap.CompressFormat.PNG, 100, it) }
         FileOutputStream(tall).use { plateBitmap(9, 16, "9:16").compress(Bitmap.CompressFormat.PNG, 100, it) }
         val context = org.robolectric.RuntimeEnvironment.getApplication()
-        coil.Coil.setImageLoader(localLoader(context, mapOf(WIDE_URL to wide, TALL_URL to tall)))
+        SingletonImageLoader.setUnsafe(localLoader(context, mapOf(WIDE_URL to wide, TALL_URL to tall)))
         try {
             val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
             val page = ComposeView(activity)
@@ -402,7 +411,7 @@ class CatalogCoverHostTest {
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
             }
         } finally {
-            coil.Coil.setImageLoader(coil.ImageLoader.Builder(context).build())
+            SingletonImageLoader.setUnsafe(ImageLoader.Builder(context).build())
         }
     }
 
@@ -552,7 +561,7 @@ class CatalogCoverHostTest {
         FileOutputStream(wide).use { plateBitmap(8, 1, "8:1").compress(Bitmap.CompressFormat.PNG, 100, it) }
         FileOutputStream(tall).use { plateBitmap(1, 8, "1:8").compress(Bitmap.CompressFormat.PNG, 100, it) }
         val context = org.robolectric.RuntimeEnvironment.getApplication()
-        coil.Coil.setImageLoader(localLoader(context, mapOf(EXTREME_WIDE_URL to wide, EXTREME_TALL_URL to tall)))
+        SingletonImageLoader.setUnsafe(localLoader(context, mapOf(EXTREME_WIDE_URL to wide, EXTREME_TALL_URL to tall)))
         try {
             val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
             val page = ComposeView(activity)
@@ -587,7 +596,7 @@ class CatalogCoverHostTest {
                 assertFalse(isPlate(outside))
             }
         } finally {
-            coil.Coil.setImageLoader(coil.ImageLoader.Builder(context).build())
+            SingletonImageLoader.setUnsafe(ImageLoader.Builder(context).build())
         }
     }
 
@@ -705,15 +714,17 @@ class CatalogCoverHostTest {
         return plateBitmap(widthParts, heightParts, label).asImageBitmap()
     }
 
-    private fun localLoader(context: android.content.Context, files: Map<String, File>): coil.ImageLoader {
-        return coil.ImageLoader.Builder(context)
+    private fun localLoader(context: android.content.Context, files: Map<String, File>): ImageLoader {
+        return ImageLoader.Builder(context)
             .components {
-                add(object : coil.fetch.Fetcher.Factory<android.net.Uri> {
-                    override fun create(data: android.net.Uri, options: coil.request.Options, imageLoader: coil.ImageLoader): coil.fetch.Fetcher? {
-                        val file = files[data.toString()] ?: return null
-                        val ctor = Class.forName("coil.fetch.FileFetcher").getDeclaredConstructor(java.io.File::class.java)
-                        ctor.isAccessible = true
-                        return ctor.newInstance(file) as coil.fetch.Fetcher
+                add(Fetcher.Factory { data: coil3.Uri, options, _ ->
+                    val file = files[data.toString()] ?: return@Factory null
+                    Fetcher {
+                        SourceFetchResult(
+                            source = ImageSource(file.absolutePath.toPath(), options.fileSystem),
+                            mimeType = "image/png",
+                            dataSource = DataSource.DISK,
+                        )
                     }
                 })
             }
