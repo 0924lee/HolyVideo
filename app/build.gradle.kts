@@ -22,8 +22,8 @@ android {
         applicationId = "com.holyvideo.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 132
-        versionName = "1.7.108"
+        versionCode = 134
+        versionName = "1.7.110"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
     }
@@ -38,17 +38,22 @@ android {
     }
 
     buildTypes {
+        // AGP 9.3+ optimization DSL turns on R8, optimized resource shrinking,
+        // and the default Android keep rules (proguard-android-optimize.txt).
+        // Custom rules live in src/main/keepRules/*.keep and apply to every
+        // optimized variant. debug stays unminified. R8 writes mapping.txt
+        // under app/build/outputs/mapping; that directory is gitignored.
         release {
-            isMinifyEnabled = false
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro",
-            )
+            optimization {
+                enable = true
+            }
         }
         create("nodebug") {
             initWith(getByName("debug"))
             isDebuggable = false
-            isMinifyEnabled = false
+            optimization {
+                enable = true
+            }
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("debug")
         }

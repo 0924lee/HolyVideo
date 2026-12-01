@@ -1,0 +1,46 @@
+# Custom keep rules for the AGP 9.3+ optimization DSL.
+# src/main is on the classpath of both release and nodebug. debug does not run R8.
+#
+# Library consumer rules already cover these reflection paths, so this file does
+# not repeat them (a second copy would only block shrinking):
+# - Room 2.8 keeps every RoomDatabase subclass constructor, including the
+#   generated HolyVideoDatabase_Impl that Room loads by name.
+# - kotlinx-serialization keeps Companion.serializer() and $$serializer
+#   descriptors for @Serializable classes. This app only uses the JSON tree
+#   API. PikPak's models ship @Serializable plus generated serializers and no
+#   extra consumer file; the serialization rules cover them.
+# - security-crypto calls Tink directly (AeadConfig, DeterministicAeadConfig,
+#   AndroidKeysetManager). Tink keeps the protobuf fields its shaded runtime
+#   reads by reflection. EncryptedSharedPreferences and MasterKey are reached
+#   by normal calls from this app.
+
+# libtdjni.so resolves org.drinkless.tdlib.Client, TdApi, and every nested
+# TdApi type by name, then reads and writes fields by name. An update can be
+# any generated type, so unused-looking fields still have to stay.
+-keep class org.drinkless.tdlib.Client { *; }
+-keep class org.drinkless.tdlib.Client$* { *; }
+-keep class org.drinkless.tdlib.TdApi { *; }
+-keep class org.drinkless.tdlib.TdApi$* { *; }
+
+# PlayerFactory.getPlayManager() and CacheFactory.getCacheManager() call
+# Class.newInstance() on the Class installed from HolyVideoApp, and on these
+# library defaults when that field is still unset.
+-keep class tv.danmaku.ijk.media.exo2.Exo2PlayerManager {
+    public <init>();
+}
+-keep class tv.danmaku.ijk.media.exo2.ExoPlayerCacheManager {
+    public <init>();
+}
+-keep class com.shuyu.gsyvideoplayer.player.IjkPlayerManager {
+    public <init>();
+}
+-keep class com.shuyu.gsyvideoplayer.cache.ProxyCacheManager {
+    public <init>();
+}
+
+# startWindowFullscreen / showSmallVideo clone the current player with
+# getConstructor(Context). FeedPlayer is that view. Layout inflation keeps the
+# AttributeSet constructor; this is the reflective one.
+-keep class com.holyvideo.app.player.FeedPlayer {
+    public <init>(android.content.Context);
+}
