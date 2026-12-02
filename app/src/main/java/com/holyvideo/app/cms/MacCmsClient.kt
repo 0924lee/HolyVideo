@@ -7,6 +7,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.net.URI
+import java.net.URLDecoder
 import java.net.URLEncoder
 
 fun interface CmsTransport {
@@ -33,13 +35,7 @@ class MacCmsClient(private val transport: CmsTransport) {
         return MacCmsJson.detail(call(api, mapOf("ac" to "detail", "ids" to vodId)), api, vodId)
     }
 
-    fun endpoint(api: String, query: Map<String, String>): String {
-        val joiner = if ('?' in api) "&" else "?"
-        val encoded = query.entries.joinToString("&") { (key, value) ->
-            "${encode(key)}=${encode(value)}"
-        }
-        return api + joiner + encoded
-    }
+    fun endpoint(api: String, query: Map<String, String>): String = CmsEndpoint.join(api, query)
 
     private fun call(api: String, query: Map<String, String>): String {
         val url = endpoint(api, query)
@@ -50,6 +46,67 @@ class MacCmsClient(private val transport: CmsTransport) {
         } catch (error: Exception) {
             throw CmsError.from(error)
         }
+    }
+
+}
+
+/**
+ * Query parameters normally stay on the address from the list.
+ * A wrapper that has exactly one parameter, and that parameter is itself an http(s) address,
+ * gets the new parameters inside that inner address. They are encoded with it,
+ * so the outer server does not see them as its own and answer 404.
+ */
+internal object CmsEndpoint {
+    fun join(api: String, query: Map<String, String>): String {
+        if (query.isNotEmpty()) {
+            val wrapped = wrapped(api)
+            if (wrapped != null) {
+                val inner = append(wrapped.inner, query)
+                val encoded = encode(inner)
+                return wrapped.prefix + "?" + wrapped.key + "=" + encoded + wrapped.fragment
+            }
+        }
+        return append(api, query)
+    }
+
+    private data class Wrapped(val prefix: String, val key: String, val inner: String, val fragment: String)
+
+    private fun wrapped(api: String): Wrapped? {
+        val hash = api.indexOf('#')
+        val bare = if (hash >= 0) api.substring(0, hash) else api
+        val fragment = if (hash >= 0) api.substring(hash) else ""
+        val queryAt = bare.indexOf('?')
+        if (queryAt < 0) return null
+        val rawQuery = bare.substring(queryAt + 1)
+        if (rawQuery.isBlank() || '&' in rawQuery) return null
+        val eq = rawQuery.indexOf('=')
+        if (eq <= 0) return null
+        val key = rawQuery.substring(0, eq)
+        val rawValue = rawQuery.substring(eq + 1)
+        if (key.isBlank() || rawValue.isBlank()) return null
+        val decoded = if ('%' in rawValue) {
+            runCatching { URLDecoder.decode(rawValue, Charsets.UTF_8.name()) }.getOrDefault(rawValue)
+        } else {
+            rawValue
+        }
+        if (!decoded.startsWith("https://") && !decoded.startsWith("http://")) return null
+        val host = runCatching { URI(decoded).host }.getOrNull()?.trim().orEmpty()
+        if (host.isBlank()) return null
+        return Wrapped(bare.substring(0, queryAt), key, decoded, fragment)
+    }
+
+    private fun append(url: String, query: Map<String, String>): String {
+        if (query.isEmpty()) return url
+        val hash = url.indexOf('#')
+        val bare = if (hash >= 0) url.substring(0, hash) else url
+        val fragment = if (hash >= 0) url.substring(hash) else ""
+        val joiner = when {
+            '?' !in bare -> "?"
+            bare.endsWith('?') || bare.endsWith('&') -> ""
+            else -> "&"
+        }
+        val encoded = query.entries.joinToString("&") { (key, value) -> "${encode(key)}=${encode(value)}" }
+        return bare + joiner + encoded + fragment
     }
 
     private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name())

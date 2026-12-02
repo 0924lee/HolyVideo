@@ -1,5 +1,6 @@
 package com.holyvideo.app.cms
 
+import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.catalog.formatClock
 import com.holyvideo.app.player.SeekMath
 import com.holyvideo.app.shell.MotionPace
@@ -272,6 +273,28 @@ object CmsPlayerGestures {
     fun episodeChipLabel(index: Int): String = "第${index + 1}集"
 }
 
+/**
+ * A subscription session opens at 1x.
+ * The saved import speed stays where it is. Changing speed while this session
+ * is open, including a later episode or line, keeps that choice.
+ */
+object CmsOpeningSpeed {
+    const val RATE = 1f
+
+    fun sessionStart(): Float = RATE
+
+    fun withinSession(current: Float): Float = PlayerSettings.coerceSpeed(current)
+}
+
+/**
+ * The video surface has to keep the pointer stream.
+ * Returning false on the down lets the pager take the later up, so a tap never completes.
+ * A vertical drag is still intercepted by the pager.
+ */
+object CmsVideoTouch {
+    fun claimsStream(): Boolean = true
+}
+
 /** Vertical episode paging matches the import pager: off when landscape, scrubbing, locked, or there is only one episode. */
 object CmsEpisodePagerPolicy {
     fun enabled(landscape: Boolean, scrubbing: Boolean, count: Int, gestures: Boolean): Boolean {
@@ -401,5 +424,29 @@ object CmsTurn {
         if (t >= 1f) return 0f
         val sweep = if (toLandscape) -16f else 16f
         return sweep * (1f - t)
+    }
+}
+
+/** Source and playback sheets use the same four corners. The margin keeps them visible. */
+object CmsSheetChrome {
+    const val RADIUS_DP = 20
+    const val MARGIN_DP = 16
+}
+
+/** Landscape playback controls share the portrait episode bar's height and gap. */
+object CmsLandscapeBarMetrics {
+    const val CONTROL_DP = 44
+    const val GAP_DP = 10
+}
+
+/**
+ * A fitted frame leaves the page poster visible around the picture.
+ * Hide it on the settled page once playback is ready, and show it again
+ * while a new episode is still opening.
+ */
+object CmsPageCover {
+    fun shown(showPoster: Boolean, position: Int, settled: Int): Boolean {
+        if (showPoster) return true
+        return position != settled
     }
 }

@@ -137,7 +137,7 @@ object PluginPackageParser {
         val kind = primitive(runtime["kind"])
         if (!kind.equals("quickjs", ignoreCase = true)) throw PluginInputException("不认识这个运行时。")
         val entry = primitive(runtime["entry"])
-        if (!entry.equals("inline", ignoreCase = true)) throw PluginInputException("插件入口必须是内联脚本。")
+        if (!usesPackagedCode(entry)) throw PluginInputException("插件入口必须是内联脚本。")
         val api = primitive(manifest["apiVersion"]).ifBlank { "0" }
         if (api != "1") throw PluginInputException("只接受接口版本 1。")
         val id = primitive(manifest["id"])
@@ -179,6 +179,18 @@ object PluginPackageParser {
             poster = poster,
             signaturePresent = signature,
         )
+    }
+
+    /**
+     * `code` is already the script. An empty entry, `inline`, or a local file name
+     * all use that string. A remote address is not fetched.
+     */
+    private fun usesPackagedCode(entry: String): Boolean {
+        if (entry.isEmpty() || entry.equals("inline", ignoreCase = true)) return true
+        if ("://" in entry || '\\' in entry || ".." in entry) return false
+        if (entry.startsWith("/")) return false
+        if (entry.length >= 2 && entry[0].isLetter() && entry[1] == ':') return false
+        return true
     }
 
     private fun hasPackageKeys(root: JsonObject): Boolean {

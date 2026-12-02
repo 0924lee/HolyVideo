@@ -8,8 +8,6 @@ import coil3.fetch.Fetcher
 import coil3.fetch.SourceFetchResult
 import coil3.request.Options
 import java.io.File
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import okio.Buffer
 import okio.Path.Companion.toOkioPath
 
@@ -41,15 +39,10 @@ private class PluginCoverFetcher(
     override suspend fun fetch(): SourceFetchResult? {
         if (!PluginCover.allowed(model.url)) return null
         val key = PluginCover.cacheKey(model.catalogId, model.url, model.generation)
+        // A memory or disk hit never reaches this fetcher, so cancelling a miss cannot drop a cached image.
         val bytes = PluginCoverFlight.share(key) {
-            withContext(Dispatchers.IO) {
-                val response = PluginCoverBridge.wire.exchange(
-                    PluginHttpRequest(model.url, "GET", emptyMap(), ByteArray(0), PluginHost.DEFAULT_TIMEOUT),
-                )
-                if (!response.ok || response.body.isEmpty()) return@withContext null
-                val spec = PluginCoverBridge.spec(model.catalogId)
-                PluginCover.reveal(response.body, spec)
-            }
+            val spec = PluginCoverBridge.spec(model.catalogId)
+            PluginCoverPull.bytes(model.url, spec)
         } ?: return null
         return SourceFetchResult(
             source = ImageSource(Buffer().write(bytes), options.fileSystem),

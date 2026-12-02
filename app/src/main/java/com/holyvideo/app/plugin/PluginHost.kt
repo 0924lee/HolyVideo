@@ -21,6 +21,7 @@ import javax.crypto.KeyAgreement
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -48,6 +49,17 @@ data class PluginHttpResponse(
 
 fun interface PluginWire {
     fun exchange(request: PluginHttpRequest): PluginHttpResponse
+
+    /**
+     * Cover reads pass [cancelled] so a card that has left the screen can stop
+     * the body. The default still finishes the one-shot exchange, then drops it.
+     */
+    fun exchange(request: PluginHttpRequest, cancelled: () -> Boolean): PluginHttpResponse {
+        if (cancelled()) throw CancellationException("封面请求已取消")
+        val response = exchange(request)
+        if (cancelled()) throw CancellationException("封面请求已取消")
+        return response
+    }
 }
 
 interface PluginStorage {

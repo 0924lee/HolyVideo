@@ -1,6 +1,7 @@
 package com.holyvideo.app.plugin
 
 import com.holyvideo.app.cms.CmsCategory
+import com.holyvideo.app.cms.CoverUrls
 import com.holyvideo.app.cms.CmsDetail
 import com.holyvideo.app.cms.CmsEpisode
 import com.holyvideo.app.cms.CmsItem
@@ -249,16 +250,18 @@ object PluginPages {
     }
 
     private fun item(obj: JsonObject): CmsItem {
+        val pics = pictures(obj)
         return CmsItem(
             vodId = scalar(obj["id"]).ifBlank { scalar(obj["vod_id"]) },
             name = scalar(obj["name"]).ifBlank { scalar(obj["title"]) }.ifBlank { scalar(obj["vod_name"]) },
-            pic = picture(obj),
+            pic = pics.firstOrNull().orEmpty(),
             blurb = scalar(obj["blurb"]).ifBlank { scalar(obj["vod_blurb"]) }
                 .ifBlank { scalar(obj["desc"]) }.ifBlank { scalar(obj["description"]) },
             typeName = scalar(obj["type"]).ifBlank { scalar(obj["type_name"]) }.ifBlank { scalar(obj["vod_type"]) },
             year = scalar(obj["year"]).ifBlank { scalar(obj["vod_year"]) },
             area = scalar(obj["area"]).ifBlank { scalar(obj["vod_area"]) },
             remarks = scalar(obj["remarks"]).ifBlank { scalar(obj["vod_remarks"]) }.ifBlank { scalar(obj["episode"]) },
+            pics = pics,
         )
     }
 
@@ -277,25 +280,51 @@ object PluginPages {
     fun withCovers(items: List<CmsItem>, origin: String): List<CmsItem> = items.map { withCover(it, origin) }
 
     private fun withCover(item: CmsItem, origin: String): CmsItem {
-        val pic = PluginCover.absolute(item.pic, origin)
-        return if (pic == item.pic) item else item.copy(pic = pic)
+        val pics = (listOf(item.pic) + item.pics)
+            .flatMap { CoverUrls.pieces(it) }
+            .map { PluginCover.absolute(it, origin) }
+            .filter { it.isNotBlank() }
+            .distinct()
+        val pic = pics.firstOrNull().orEmpty()
+        return if (pic == item.pic && pics == item.pics) item else item.copy(pic = pic, pics = pics)
     }
 
-    private fun picture(obj: JsonObject): String {
+    private fun pictures(obj: JsonObject): List<String> {
+        val ordered = mutableListOf<String>()
+        fun add(raw: String) {
+            CoverUrls.pieces(raw).forEach { piece ->
+                if (piece.isNotBlank() && piece !in ordered) ordered += piece
+            }
+        }
+        fun addElement(element: JsonElement?) {
+            when (element) {
+                is JsonPrimitive -> add(scalar(element))
+                is JsonObject -> {
+                    listOf("url", "src", "pic", "image", "cover", "poster", "thumb").forEach { key ->
+                        add(scalar(element[key]))
+                    }
+                }
+                is JsonArray -> element.forEach { addElement(it) }
+                else -> Unit
+            }
+        }
         val media = obj["media"] as? JsonObject
         val images = obj["images"] as? JsonObject
-        return scalar(obj["pic"])
-            .ifBlank { scalar(obj["cover"]) }
-            .ifBlank { scalar(obj["vod_pic"]) }
-            .ifBlank { scalar(obj["image"]) }
-            .ifBlank { scalar(obj["poster"]) }
-            .ifBlank { scalar(obj["thumb"]) }
-            .ifBlank { scalar(obj["thumbnail"]) }
-            .ifBlank { scalar(media?.get("image")) }
-            .ifBlank { scalar(media?.get("poster")) }
-            .ifBlank { scalar(media?.get("thumb")) }
-            .ifBlank { scalar(images?.get("poster")) }
-            .ifBlank { scalar(images?.get("thumb")) }
+        listOf(
+            "pic", "cover", "vod_pic", "image", "poster", "thumb", "thumbnail",
+            "vod_pic_thumb", "vod_pic_slide", "vod_pic_screenshot",
+            "pic_thumb", "pic_slide", "pic_screenshot", "cover_thumb", "backdrop",
+        ).forEach { key -> add(scalar(obj[key])) }
+        listOf("image", "poster", "thumb", "cover", "url").forEach { key ->
+            add(scalar(media?.get(key)))
+            add(scalar(images?.get(key)))
+        }
+        listOf("pics", "covers", "posters", "thumbs", "thumbnails", "screenshots", "pic_list").forEach { key ->
+            addElement(obj[key])
+        }
+        addElement(media?.get("images"))
+        if (obj["images"] is JsonArray) addElement(obj["images"])
+        return ordered
     }
 
     private fun strings(obj: JsonObject, vararg keys: String): List<String> {

@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
@@ -22,6 +23,7 @@ data class CmsItem(
     val playFrom: String = "",
     val playUrl: String = "",
     val stream: String = "",
+    val pics: List<String> = emptyList(),
 )
 
 data class CmsPage(
@@ -47,7 +49,9 @@ object MacCmsJson {
 
     fun categories(text: String): List<CmsCategory> {
         val root = objectOrThrow(text)
-        val array = root["class"] as? JsonArray ?: return emptyList()
+        val array = root["class"] as? JsonArray
+        reject(root, array?.isNotEmpty() == true)
+        if (array == null) return emptyList()
         return array.mapIndexedNotNull { index, element ->
             val obj = element as? JsonObject ?: return@mapIndexedNotNull null
             val id = scalar(obj["type_id"])
@@ -58,7 +62,9 @@ object MacCmsJson {
 
     fun page(text: String, api: String): CmsPage {
         val root = objectOrThrow(text)
-        val list = root["list"] as? JsonArray ?: throw CmsError.Protocol("响应里没有 list。")
+        val list = root["list"] as? JsonArray
+        reject(root, list?.isNotEmpty() == true)
+        if (list == null) throw CmsError.Protocol("响应里没有 list。")
         val items = list.mapNotNull { element ->
             val obj = element as? JsonObject ?: return@mapNotNull null
             item(obj, api)
@@ -73,7 +79,9 @@ object MacCmsJson {
 
     fun detail(text: String, api: String, vodId: String): CmsDetail {
         val root = objectOrThrow(text)
-        val list = root["list"] as? JsonArray ?: throw CmsError.Protocol("响应里没有 list。")
+        val list = root["list"] as? JsonArray
+        reject(root, list?.isNotEmpty() == true)
+        if (list == null) throw CmsError.Protocol("响应里没有 list。")
         val match = list.mapNotNull { it as? JsonObject }.firstOrNull { item ->
             vodId.isBlank() || scalar(item["vod_id"]) == vodId
         } ?: throw CmsError.Protocol("没有这部片子的详情。")
@@ -87,10 +95,11 @@ object MacCmsJson {
 
     private fun item(obj: JsonObject, api: String): CmsItem {
         val blurb = scalar(obj["vod_blurb"]).ifBlank { strip(scalar(obj["vod_content"])) }
+        val pics = pictures(obj).map { CmsUrls.resolveCover(api, it) }.filter { it.isNotBlank() }.distinct()
         return CmsItem(
             vodId = scalar(obj["vod_id"]),
             name = scalar(obj["vod_name"]).ifBlank { "未命名" },
-            pic = CmsUrls.resolveCover(api, scalar(obj["vod_pic"])),
+            pic = pics.firstOrNull().orEmpty(),
             blurb = blurb,
             typeName = scalar(obj["type_name"]),
             year = scalar(obj["vod_year"]),
@@ -98,13 +107,58 @@ object MacCmsJson {
             remarks = scalar(obj["vod_remarks"]),
             playFrom = scalar(obj["vod_play_from"]),
             playUrl = scalar(obj["vod_play_url"]),
+            pics = pics,
         )
+    }
+
+    private fun pictures(obj: JsonObject): List<String> {
+        val ordered = mutableListOf<String>()
+        fun add(raw: String) {
+            CoverUrls.pieces(raw).forEach { piece ->
+                if (piece.isNotBlank() && piece !in ordered) ordered += piece
+            }
+        }
+        listOf("vod_pic", "vod_pic_thumb", "vod_pic_slide", "vod_pic_screenshot").forEach { key ->
+            add(scalar(obj[key]))
+        }
+        add(scalar(obj["pic"]))
+        (obj["pics"] as? JsonArray)?.forEach { element -> add(scalar(element)) }
+        return ordered
+    }
+
+    /**
+     * A failure code with nothing to show is the site's own reason.
+     * A successful empty list is not a failure, and a list that already has rows is kept.
+     */
+    private fun reject(root: JsonObject, hasRows: Boolean) {
+        if (hasRows) return
+        val code = intCode(root)
+        val failed = (root["ok"] as? JsonPrimitive)?.booleanOrNull == false ||
+            (root["success"] as? JsonPrimitive)?.booleanOrNull == false ||
+            (code != null && code != 1 && code != 200)
+        if (!failed) return
+        val msg = listOf("msg", "message", "error").firstNotNullOfOrNull { key ->
+            cleanReason(scalar(root[key])).ifBlank { null }
+        }
+        val text = msg ?: if (code != null) "站点拒绝了这次请求（$code）。" else "站点拒绝了这次请求。"
+        throw CmsError.Protocol(text)
+    }
+
+    private fun intCode(root: JsonObject): Int? {
+        listOf("code", "status", "errcode", "error_code").forEach { key ->
+            val primitive = root[key] as? JsonPrimitive ?: return@forEach
+            if (primitive.booleanOrNull != null) return@forEach
+            primitive.intOrNull?.let { return it }
+            primitive.longOrNull?.let { return it.toInt() }
+            primitive.contentOrNull?.trim()?.toIntOrNull()?.let { return it }
+        }
+        return null
     }
 
     private fun objectOrThrow(text: String): JsonObject {
         val body = text.removePrefix("\uFEFF").trim()
         if (body.isBlank()) throw CmsError.NotJson("响应是空的。")
-        if (SubscriptionFetcher.looksLikeHtml("", body)) throw CmsError.NotJson("响应不是 JSON。")
+        if (looksLikePage(body)) throw CmsError.Html(pageMessage(body))
         val root = try {
             json.parseToJsonElement(body)
         } catch (_: Exception) {
@@ -125,5 +179,55 @@ object MacCmsJson {
 
     private fun strip(html: String): String {
         return html.replace(Regex("<[^>]+>"), " ").replace("&nbsp;", " ").replace(Regex("\\s+"), " ").trim()
+    }
+
+    private fun looksLikePage(body: String): Boolean {
+        if (SubscriptionFetcher.looksLikeHtml("", body)) return true
+        val start = body.trimStart()
+        if (!start.startsWith("<")) return false
+        val head = start.take(800).lowercase()
+        return "<html" in head || "<head" in head || "<title" in head || "<body" in head || "<!doctype" in head
+    }
+
+    private fun pageMessage(body: String): String {
+        val title = Regex("(?is)<title[^>]*>(.*?)</title>").find(body)?.groupValues?.getOrNull(1).orEmpty()
+        val heading = Regex("(?is)<h1[^>]*>(.*?)</h1>").find(body)?.groupValues?.getOrNull(1).orEmpty()
+        val reason = cleanReason(title.ifBlank { heading })
+        return if (reason.isBlank()) "站点返回了网页，不是节目数据。" else "站点返回了网页：$reason"
+    }
+
+    private fun cleanReason(raw: String): String {
+        return raw
+            .replace(Regex("(?is)<[^>]+>"), " ")
+            .replace("&nbsp;", " ")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace(Regex("https?://\\S+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(40)
+    }
+}
+
+/** Empty search copy stays separate from a real failure reason. */
+object CmsListCopy {
+    fun placeholder(searching: Boolean): String = if (searching) "没有找到。" else "这个分类是空的。"
+
+    fun shown(searching: Boolean, failure: String): String {
+        val reason = failure.trim()
+        if (reason.isNotBlank()) return reason
+        return placeholder(searching)
+    }
+}
+
+/** Splits a field only when it already holds more than one http(s) address. */
+internal object CoverUrls {
+    fun pieces(raw: String): List<String> {
+        val text = raw.trim()
+        if (text.isEmpty()) return emptyList()
+        val found = Regex("https?://[^\\s,;|#]+").findAll(text).map { it.value }.toList()
+        return if (found.size >= 2) found else listOf(text)
     }
 }

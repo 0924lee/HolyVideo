@@ -4,9 +4,24 @@ import com.holyvideo.app.cms.CmsUrls
 import java.net.URI
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -102,34 +117,135 @@ object PluginCover {
 
 object PluginCoverFlight {
     private val gate = Mutex()
-    private val flights = ConcurrentHashMap<String, CompletableDeferred<ByteArray?>>()
+    private val flights = ConcurrentHashMap<String, Flight>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    private class Flight(val result: CompletableDeferred<ByteArray?>) {
+        val waiters = AtomicInteger(0)
+        val stop = AtomicBoolean(false)
+        @Volatile var worker: Job? = null
+    }
+
+    /**
+     * One network read for a cache key. A caller that leaves drops its wait.
+     * The read is cancelled only when nobody is still waiting, so a cached or
+     * still-visible card is not dropped because a neighbor scrolled away.
+     */
     suspend fun share(key: String, block: suspend () -> ByteArray?): ByteArray? {
-        val existing = gate.withLock { flights[key] }
-        if (existing != null) return existing.await()
-        val created = CompletableDeferred<ByteArray?>()
-        val winner = gate.withLock {
-            val prior = flights[key]
-            if (prior != null) {
-                prior
-            } else {
-                flights[key] = created
+        val flight = gate.withLock { attach(key, block) }
+        try {
+            return flight.result.await()
+        } finally {
+            withContext(NonCancellable) {
+                gate.withLock {
+                    val left = flight.waiters.decrementAndGet()
+                    if (left <= 0 && !flight.result.isCompleted) {
+                        flight.stop.set(true)
+                        flight.worker?.cancel()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun attach(key: String, block: suspend () -> ByteArray?): Flight {
+        val current = flights[key]
+        if (current != null && !current.stop.get() && !current.result.isCompleted && current.worker?.isActive == true) {
+            current.waiters.incrementAndGet()
+            if (!current.stop.get()) return current
+            current.waiters.decrementAndGet()
+        }
+        val created = Flight(CompletableDeferred())
+        created.waiters.set(1)
+        flights[key] = created
+        created.worker = scope.launch {
+            try {
+                currentCoroutineContext().ensureActive()
+                val value = block()
+                created.result.complete(value)
+            } catch (error: Throwable) {
+                if (!created.result.isCompleted) created.result.completeExceptionally(error)
+                if (error is CancellationException) throw error
+            } finally {
+                withContext(NonCancellable) {
+                    gate.withLock {
+                        if (flights[key] === created) flights.remove(key)
+                    }
+                }
+            }
+        }
+        return created
+    }
+}
+
+/**
+ * Tries cover addresses one at a time. Cancellation stops the current read
+ * and does not start the next one.
+ */
+object PluginCoverChain {
+    suspend fun <T> first(urls: List<String>, load: suspend (String) -> T?): T? {
+        val seen = LinkedHashSet<String>()
+        for (raw in urls) {
+            currentCoroutineContext().ensureActive()
+            val url = raw.trim()
+            if (url.isEmpty() || !seen.add(url)) continue
+            val value = try {
+                load(url)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
                 null
             }
+            currentCoroutineContext().ensureActive()
+            if (value != null) return value
         }
-        if (winner != null) return winner.await()
-        try {
-            val value = block()
-            created.complete(value)
-            return value
-        } catch (error: Throwable) {
-            created.completeExceptionally(error)
-            throw error
-        } finally {
-            gate.withLock {
-                if (flights[key] === created) flights.remove(key)
+        return null
+    }
+}
+
+/** Stops a body read between chunks once the card has left the screen. */
+internal object CoverRead {
+    fun pump(cancelled: () -> Boolean, read: (ByteArray) -> Int, accept: (ByteArray, Int) -> Unit) {
+        val buffer = ByteArray(8192)
+        while (true) {
+            if (cancelled()) throw CancellationException("封面请求已取消")
+            val size = read(buffer)
+            if (size <= 0) return
+            accept(buffer, size)
+        }
+    }
+}
+
+internal object PluginCoverPull {
+    fun image(ok: Boolean, body: ByteArray, spec: CoverCipherSpec?): ByteArray? {
+        if (!ok || body.isEmpty()) return null
+        return PluginCover.reveal(body, spec)
+    }
+
+    suspend fun bytes(url: String, spec: CoverCipherSpec?): ByteArray? {
+        if (!PluginCover.allowed(url)) return null
+        val response = PluginCoverBridge.wire.exchangeCover(
+            PluginHttpRequest(url, "GET", emptyMap(), ByteArray(0), PluginHost.DEFAULT_TIMEOUT),
+        )
+        return image(response.ok, response.body, spec)
+    }
+}
+
+internal suspend fun PluginWire.exchangeCover(request: PluginHttpRequest): PluginHttpResponse {
+    val flag = AtomicBoolean(false)
+    return suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation { flag.set(true) }
+        val thread = Thread {
+            try {
+                val response = exchange(request) { flag.get() }
+                if (cont.isActive) cont.resume(response)
+            } catch (error: Throwable) {
+                if (cont.isActive) cont.resumeWithException(error)
             }
         }
+        thread.isDaemon = true
+        thread.name = "cover-fetch"
+        thread.start()
     }
 }
 
