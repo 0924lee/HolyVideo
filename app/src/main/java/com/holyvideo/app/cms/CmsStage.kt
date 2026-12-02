@@ -403,3 +403,27 @@ object CmsTurn {
         return sweep * (1f - t)
     }
 }
+
+/** Source and playback sheets use the same four corners. The margin keeps them visible. */
+object CmsSheetChrome {
+    const val RADIUS_DP = 20
+    const val MARGIN_DP = 16
+}
+
+/** Landscape playback controls share the portrait episode bar's height and gap. */
+object CmsLandscapeBarMetrics {
+    const val CONTROL_DP = 44
+    const val GAP_DP = 10
+}
+
+/**
+ * A fitted frame leaves the page poster visible around the picture.
+ * Hide it on the settled page once playback is ready, and show it again
+ * while a new episode is still opening.
+ */
+object CmsPageCover {
+    fun shown(showPoster: Boolean, position: Int, settled: Int): Boolean {
+        if (showPoster) return true
+        return position != settled
+    }
+}

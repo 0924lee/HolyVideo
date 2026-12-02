@@ -249,6 +249,19 @@ class CmsStageTest {
         assertEquals(PlayerChrome.AUTO_HIDE_MS, LandscapeBars.hideAfterMs())
         assertTrue(player.contains("CmsWaitCue"))
         assertTrue(player.contains("CmsBrassSpinner"))
+        assertTrue(player.contains("cmsBottomCard"))
+        assertTrue(player.contains("CmsIconChip"))
+        assertTrue(player.contains("CmsPageCover.shown"))
+        assertFalse(player.contains("topStart = 20.dp"))
+        assertFalse(browse.contains("topStart = 20.dp"))
+        assertTrue(browse.contains("CmsSheetChrome.RADIUS_DP"))
+        assertEquals(20, CmsSheetChrome.RADIUS_DP)
+        assertEquals(16, CmsSheetChrome.MARGIN_DP)
+        assertEquals(44, CmsLandscapeBarMetrics.CONTROL_DP)
+        assertEquals(10, CmsLandscapeBarMetrics.GAP_DP)
+        assertTrue(CmsPageCover.shown(showPoster = true, position = 0, settled = 0))
+        assertFalse(CmsPageCover.shown(showPoster = false, position = 2, settled = 2))
+        assertTrue(CmsPageCover.shown(showPoster = false, position = 1, settled = 2))
     }
 
     private fun text(relative: String): String {

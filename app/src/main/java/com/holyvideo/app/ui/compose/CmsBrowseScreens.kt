@@ -84,6 +84,7 @@ import com.holyvideo.app.cms.CmsPosterCopy
 import com.holyvideo.app.cms.CmsPosterFrame
 import com.holyvideo.app.cms.CmsQuery
 import com.holyvideo.app.cms.CmsSessions
+import com.holyvideo.app.cms.CmsSheetChrome
 import com.holyvideo.app.cms.CmsSourceInset
 import com.holyvideo.app.cms.CmsUrls
 import com.holyvideo.app.shell.ShellNavigation
@@ -878,7 +879,7 @@ private fun PluginChoicePanel(
         Modifier
             .fillMaxWidth()
             .heightIn(max = 280.dp)
-            .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+            .clip(RoundedCornerShape(CmsSheetChrome.RADIUS_DP.dp))
             .background(MiuixTheme.colorScheme.surfaceContainer)
             .padding(16.dp),
     ) {

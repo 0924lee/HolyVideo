@@ -105,7 +105,10 @@ import com.holyvideo.app.cms.CmsMotionClock
 import com.holyvideo.app.cms.CmsWait
 import com.holyvideo.app.cms.CmsWaitCue
 import com.holyvideo.app.cms.CmsEpisodePagerPolicy
+import com.holyvideo.app.cms.CmsLandscapeBarMetrics
+import com.holyvideo.app.cms.CmsPageCover
 import com.holyvideo.app.cms.CmsPlayerGestures
+import com.holyvideo.app.cms.CmsSheetChrome
 import com.holyvideo.app.cms.CmsPlayerViewModel
 import com.holyvideo.app.cms.CmsQualities
 import com.holyvideo.app.cms.CmsScrub
@@ -535,6 +538,7 @@ private fun CmsVideo(
             lineIndex = playerState.lineIndex,
             paging = paging,
             poster = poster,
+            showPoster = showPoster,
             gestures = gestures,
             onToggleChrome = onToggleChrome,
             modifier = Modifier.fillMaxSize(),
@@ -572,6 +576,7 @@ private fun CmsEpisodePager(
     lineIndex: Int,
     paging: Boolean,
     poster: String,
+    showPoster: Boolean,
     gestures: Boolean,
     onToggleChrome: () -> Unit,
     modifier: Modifier,
@@ -632,6 +637,10 @@ private fun CmsEpisodePager(
             val bitmap = posterImage?.asAndroidBitmap()
             val posterChanged = pages.poster !== bitmap
             if (posterChanged) pages.poster = bitmap
+            if (pages.showPoster != showPoster) {
+                pages.showPoster = showPoster
+                pages.coverPending = true
+            }
             pages.armed = true
             pager.isUserInputEnabled = paging
             val safe = if (count <= 0 || index !in 0 until count) -1 else index
@@ -644,7 +653,10 @@ private fun CmsEpisodePager(
                 pages.settled = safe
                 pager.setCurrentItem(safe, false)
             }
-            if (idle && (countChanged || posterChanged || lineChanged)) pages.notifyDataSetChanged()
+            if (idle && (countChanged || posterChanged || lineChanged || pages.coverPending)) {
+                pages.coverPending = false
+                pages.notifyDataSetChanged()
+            }
         },
         modifier = modifier,
         onRelease = { pager -> pager.adapter = null },
@@ -666,6 +678,8 @@ private class CmsEpisodePageAdapter(
     var armed: Boolean = false
     var line: Int = -1
     var poster: android.graphics.Bitmap? = null
+    var showPoster: Boolean = true
+    var coverPending: Boolean = false
 
     override fun getItemCount(): Int = count
 
@@ -717,6 +731,11 @@ private class CmsEpisodePageAdapter(
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
         holder.image.setImageBitmap(poster)
+        holder.image.visibility = if (CmsPageCover.shown(showPoster, position, settled)) {
+            android.view.View.VISIBLE
+        } else {
+            android.view.View.INVISIBLE
+        }
         val attach = position == settled && !scrolling
         if (attach) {
             (playerView.parent as? android.view.ViewGroup)?.removeView(playerView)
@@ -816,7 +835,7 @@ private fun CmsLandscapeBar(
     onRotate: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().height(48.dp),
+        Modifier.fillMaxWidth().height(CmsLandscapeBarMetrics.CONTROL_DP.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CmsRoundButton(onToggle) {
@@ -824,41 +843,46 @@ private fun CmsLandscapeBar(
         }
         Text(
             clock,
-            modifier = Modifier.padding(start = 8.dp),
+            modifier = Modifier.padding(start = CmsLandscapeBarMetrics.GAP_DP.dp),
             color = Color.White,
             style = MiuixTheme.textStyles.button,
             maxLines = 1,
         )
         Spacer(Modifier.weight(1f))
         Row(
-            Modifier.cmsPressed(onClick = onEpisodes),
+            horizontalArrangement = Arrangement.spacedBy(CmsLandscapeBarMetrics.GAP_DP.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CmsGlyph(R.drawable.ic_list, "选集")
-            Text(
-                "选集",
-                modifier = Modifier.padding(start = 4.dp),
-                color = Color.White,
-                style = MiuixTheme.textStyles.button,
-                maxLines = 1,
-            )
+            CmsIconChip("选集", onEpisodes) { CmsGlyph(R.drawable.ic_list, "选集") }
+            CmsIconChip(speed, onSpeed) { CmsGlyph(R.drawable.ic_speed, "倍速") }
+            CmsRoundButton(onRotate) { CmsGlyph(R.drawable.ic_rotate, "竖屏") }
         }
-        Row(
-            Modifier.padding(start = 16.dp).cmsPressed(onClick = onSpeed),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CmsGlyph(R.drawable.ic_speed, "倍速")
-            Text(
-                speed,
-                modifier = Modifier.padding(start = 4.dp),
-                color = Color.White,
-                style = MiuixTheme.textStyles.button,
-                maxLines = 1,
-            )
-        }
-        CmsRoundButton(onRotate, Modifier.padding(start = 12.dp)) {
-            CmsGlyph(R.drawable.ic_rotate, "竖屏")
-        }
+    }
+}
+
+@Composable
+private fun CmsIconChip(
+    label: String,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit,
+) {
+    Row(
+        Modifier
+            .height(CmsLandscapeBarMetrics.CONTROL_DP.dp)
+            .clip(RoundedCornerShape((CmsLandscapeBarMetrics.CONTROL_DP / 2).dp))
+            .background(Color.White.copy(alpha = 0.16f))
+            .cmsPressed(onClick = onClick)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        icon()
+        Text(
+            label,
+            modifier = Modifier.padding(start = 8.dp),
+            color = Color.White,
+            style = MiuixTheme.textStyles.button,
+            maxLines = 1,
+        )
     }
 }
 
@@ -1097,6 +1121,15 @@ private fun CmsPlayerButton(label: String, modifier: Modifier = Modifier, onClic
     )
 }
 
+private fun Modifier.cmsBottomCard(): Modifier = this
+    .fillMaxWidth()
+    .padding(
+        start = CmsSheetChrome.MARGIN_DP.dp,
+        end = CmsSheetChrome.MARGIN_DP.dp,
+        bottom = CmsSheetChrome.MARGIN_DP.dp,
+    )
+    .clip(RoundedCornerShape(CmsSheetChrome.RADIUS_DP.dp))
+
 @Composable
 private fun CmsSheet(
     visible: Boolean,
@@ -1127,7 +1160,7 @@ private fun CmsChoiceOverlay(
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
-                .fillMaxWidth()
+                .cmsBottomCard()
                 .background(MiuixTheme.colorScheme.surface)
                 .padding(16.dp),
         ) {
@@ -1148,7 +1181,7 @@ private fun CmsEpisodeSheet(
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
-                .fillMaxWidth()
+                .cmsBottomCard()
                 .heightIn(max = 360.dp)
                 .background(MiuixTheme.colorScheme.surface)
                 .verticalScroll(rememberScrollState())
@@ -1180,7 +1213,7 @@ private fun CmsQualitySheet(
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
-                .fillMaxWidth()
+                .cmsBottomCard()
                 .background(MiuixTheme.colorScheme.surface)
                 .padding(16.dp),
         ) {
