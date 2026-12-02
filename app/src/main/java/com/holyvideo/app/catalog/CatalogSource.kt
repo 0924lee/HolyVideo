@@ -11,6 +11,7 @@ enum class SourceKind {
     Telegram,
     PikPak,
     MacCms,
+    Plugin,
     Unsupported,
     NeedsConfig,
 }
@@ -26,6 +27,7 @@ data class ResolvedSource(
             SourceKind.Telegram -> "telegram"
             SourceKind.PikPak -> "pikpak"
             SourceKind.MacCms -> "maccms"
+            SourceKind.Plugin -> "plugin"
             SourceKind.Unsupported -> "unsupported"
             SourceKind.NeedsConfig -> ""
         }
@@ -57,7 +59,7 @@ object CatalogSource {
         if (preferStored && stored != null) return stored
         val inferred = infer(document)
         if (!preferStored && inferred.kind != SourceKind.NeedsConfig) return inferred
-        if (stored != null && (stored.kind == SourceKind.X || stored.kind == SourceKind.Telegram || stored.kind == SourceKind.PikPak || stored.kind == SourceKind.MacCms)) return stored
+        if (stored != null && (stored.kind == SourceKind.X || stored.kind == SourceKind.Telegram || stored.kind == SourceKind.PikPak || stored.kind == SourceKind.MacCms || stored.kind == SourceKind.Plugin)) return stored
         if (preferStored && document.storedPlatform == "unsupported") {
             return unsupported(document.rawText)
         }
@@ -74,6 +76,7 @@ object CatalogSource {
     }
 
     fun label(platform: String, handles: List<String>): String = when {
+        platform == "plugin" -> "来源 插件"
         platform == "maccms" -> {
             val host = com.holyvideo.app.cms.CmsUrls.host(handles.firstOrNull().orEmpty())
             if (host.isBlank()) "来源 订阅" else "来源 订阅 $host"
@@ -98,6 +101,11 @@ object CatalogSource {
 
     private fun storedSource(platform: String, accounts: String): ResolvedSource? {
         val handles = decodeAccounts(accounts)
+        if (platform == "plugin") {
+            val id = accounts.lineSequence().map { it.trim() }.firstOrNull { it.isNotBlank() }.orEmpty()
+            if (id.isBlank()) return null
+            return ResolvedSource(SourceKind.Plugin, listOf(id), "插件请在卡片上检查更新")
+        }
         if (platform == "maccms") {
             val api = accounts.lineSequence().map { it.trim() }.firstOrNull { it.isNotBlank() }.orEmpty()
             if (api.isBlank()) return null

@@ -14,8 +14,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CmsCategoryEntity::class,
         CmsListingCacheEntity::class,
         CmsDetailCacheEntity::class,
+        PluginSourceEntity::class,
+        PluginStorageEntity::class,
+        PluginListingCacheEntity::class,
+        PluginDetailCacheEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = false,
 )
 abstract class HolyVideoDatabase : RoomDatabase() {
@@ -23,6 +27,7 @@ abstract class HolyVideoDatabase : RoomDatabase() {
     abstract fun clips(): ClipDao
     abstract fun playables(): PlayableDao
     abstract fun cms(): CmsDao
+    abstract fun plugins(): PluginDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -137,6 +142,68 @@ abstract class HolyVideoDatabase : RoomDatabase() {
                 db.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS `cms_detail_cache` (
+                      `catalogId` TEXT NOT NULL,
+                      `vodId` TEXT NOT NULL,
+                      `payload` TEXT NOT NULL,
+                      `fetchedAt` INTEGER NOT NULL,
+                      PRIMARY KEY(`catalogId`, `vodId`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `plugin_sources` (
+                      `catalogId` TEXT NOT NULL,
+                      `manifestId` TEXT NOT NULL,
+                      `version` TEXT NOT NULL,
+                      `apiVersion` TEXT NOT NULL,
+                      `capabilities` TEXT NOT NULL,
+                      `origins` TEXT NOT NULL,
+                      `mediaOrigins` TEXT NOT NULL,
+                      `publishOrigins` TEXT NOT NULL,
+                      `updateUrls` TEXT NOT NULL,
+                      `installedAt` INTEGER NOT NULL,
+                      `sourceUrl` TEXT NOT NULL,
+                      `previousVersion` TEXT NOT NULL,
+                      `activeOrigin` TEXT NOT NULL,
+                      `coverAlgorithm` TEXT NOT NULL,
+                      `coverKey` TEXT NOT NULL,
+                      `coverIv` TEXT NOT NULL,
+                      PRIMARY KEY(`catalogId`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `plugin_storage` (
+                      `pluginId` TEXT NOT NULL,
+                      `key` TEXT NOT NULL,
+                      `value` TEXT NOT NULL,
+                      PRIMARY KEY(`pluginId`, `key`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `plugin_listing_cache` (
+                      `catalogId` TEXT NOT NULL,
+                      `kind` TEXT NOT NULL,
+                      `query` TEXT NOT NULL,
+                      `page` INTEGER NOT NULL,
+                      `payload` TEXT NOT NULL,
+                      `fetchedAt` INTEGER NOT NULL,
+                      PRIMARY KEY(`catalogId`, `kind`, `query`, `page`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `plugin_detail_cache` (
                       `catalogId` TEXT NOT NULL,
                       `vodId` TEXT NOT NULL,
                       `payload` TEXT NOT NULL,

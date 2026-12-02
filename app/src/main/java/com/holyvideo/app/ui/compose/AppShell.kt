@@ -354,8 +354,8 @@ private fun CatalogPager(
             library = library,
             catalogId = place.cmsCatalogId,
             onBack = { library.requestPlace(ShellNavigation.back(place) ?: place) },
-            onOpenDetail = { vodId, title, pic ->
-                library.requestPlace(ShellNavigation.openCmsDetail(place, vodId, title, pic))
+            onOpenDetail = { vodId, title, pic, stream ->
+                library.requestPlace(ShellNavigation.openCmsDetail(place, vodId, title, pic, stream))
             },
         )
     }

@@ -116,6 +116,60 @@ data class CmsCategoryCount(
     val n: Int,
 )
 
+@Entity(tableName = "plugin_sources")
+data class PluginSourceEntity(
+    @PrimaryKey val catalogId: String,
+    val manifestId: String,
+    val version: String,
+    val apiVersion: String,
+    val capabilities: String,
+    val origins: String,
+    val mediaOrigins: String,
+    val publishOrigins: String,
+    val updateUrls: String,
+    val installedAt: Long,
+    val sourceUrl: String,
+    val previousVersion: String,
+    val activeOrigin: String,
+    val coverAlgorithm: String,
+    val coverKey: String,
+    val coverIv: String,
+)
+
+@Entity(
+    tableName = "plugin_storage",
+    primaryKeys = ["pluginId", "key"],
+)
+data class PluginStorageEntity(
+    val pluginId: String,
+    val key: String,
+    val value: String,
+)
+
+@Entity(
+    tableName = "plugin_listing_cache",
+    primaryKeys = ["catalogId", "kind", "query", "page"],
+)
+data class PluginListingCacheEntity(
+    val catalogId: String,
+    val kind: String,
+    val query: String,
+    val page: Int,
+    val payload: String,
+    val fetchedAt: Long,
+)
+
+@Entity(
+    tableName = "plugin_detail_cache",
+    primaryKeys = ["catalogId", "vodId"],
+)
+data class PluginDetailCacheEntity(
+    val catalogId: String,
+    val vodId: String,
+    val payload: String,
+    val fetchedAt: Long,
+)
+
 @Entity(
     tableName = "playables",
     primaryKeys = ["postId", "mediaKey"],

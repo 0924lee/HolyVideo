@@ -129,6 +129,7 @@ fun LibraryScreen(
         refreshStatus = state.refreshStatus,
         previews = state.coverPreviews == true,
         cmsCategoryCounts = state.cmsCategoryCounts,
+        pluginSummaries = state.pluginSummaries,
         onCmsCover = model::ensureCmsCover,
         title = title,
         extraBottom = extraBottom,
@@ -242,6 +243,7 @@ internal fun LibraryBody(
     onRename: (CatalogEntity) -> Unit,
     onDelete: (CatalogEntity) -> Unit,
     cmsCategoryCounts: Map<String, Int> = emptyMap(),
+    pluginSummaries: Map<String, String> = emptyMap(),
     onCmsCover: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -364,6 +366,7 @@ internal fun LibraryBody(
                 onRename = { onRename(item) },
                 onDelete = { onDelete(item) },
                 cmsCategoryCount = cmsCategoryCounts[item.id] ?: 0,
+                pluginSummary = pluginSummaries[item.id].orEmpty(),
                 onCmsCover = { onCmsCover(item.id) },
             )
         }
@@ -503,6 +506,7 @@ internal fun CatalogCard(
     stills: CatalogStillSource? = null,
     preview: ImageBitmap? = null,
     cmsCategoryCount: Int = 0,
+    pluginSummary: String = "",
     onCmsCover: (String) -> Unit = {},
 ) {
     val colors = MiuixTheme.colorScheme
@@ -510,6 +514,7 @@ internal fun CatalogCard(
     val context = LocalContext.current
     val remote = CatalogCover.httpUrl(item.coverUrl)
     val cms = item.sourcePlatform == "maccms"
+    val plugin = item.sourcePlatform == "plugin"
     val telegramKey = CatalogCover.telegramKey(item.coverUrl)
     val source = if (telegramKey.isEmpty()) null else stills ?: remember(context) { TelegramCatalogStills(context) }
     val watched = telegramStill(item.id, telegramKey, previews && telegramKey.isNotEmpty(), source)
@@ -525,6 +530,8 @@ internal fun CatalogCard(
         com.holyvideo.app.cms.CmsCardCopy.subtitle(
             com.holyvideo.app.cms.CmsUrls.host(item.sourceAccounts.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()),
         )
+    } else if (plugin) {
+        "插件 · ${item.fileName.ifBlank { "外部源" }}"
     } else if (missing == 0) {
         "$kind · ${item.clipCount} 条可播放"
     } else {
@@ -535,7 +542,11 @@ internal fun CatalogCard(
     } else {
         item.sourceHandles()
     }
-    val footer = if (cms) com.holyvideo.app.cms.CmsCardCopy.stats(cmsCategoryCount) else item.fileName
+    val footer = when {
+        cms -> com.holyvideo.app.cms.CmsCardCopy.stats(cmsCategoryCount)
+        plugin -> pluginSummary.ifBlank { "外部源插件" }
+        else -> item.fileName
+    }
     val glass = catalogPageSamplesGlass()
     val playPress = remember { MutableInteractionSource() }
     fun playTarget(): Modifier = if (glass) {
@@ -606,6 +617,9 @@ internal fun CatalogCard(
                                     cacheKey = com.holyvideo.app.telegram.TelegramThumbPlan.coilKey(telegramFile),
                                 ) { failed = true }
                             }
+                        }
+                        remote.isNotEmpty() && plugin -> {
+                            { PluginCardCover(item.id, remote) { failed = true } }
                         }
                         remote.isNotEmpty() -> {
                             { CoverImage(model = remote, cacheKey = remote) { failed = true } }
@@ -680,6 +694,12 @@ private fun telegramStill(catalogId: String, mediaKey: String, enabled: Boolean,
     }
     val file = path.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.isFile } ?: return null
     return WatchedStill(file, generation)
+}
+
+@Composable
+private fun PluginCardCover(catalogId: String, url: String, onFailed: () -> Unit) {
+    val bitmap = rememberPluginBitmap(catalogId, url, onFailed = onFailed)
+    if (bitmap != null) FadedCoverImage(bitmap, "$catalogId:$url")
 }
 
 @Composable

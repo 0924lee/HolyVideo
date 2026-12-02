@@ -12,6 +12,8 @@ import com.holyvideo.app.pikpak.PikPakStreamSource
 import com.holyvideo.app.player.NeighborPreloader
 import com.holyvideo.app.player.PlaybackDebug
 import com.holyvideo.app.player.TwimgHttpFactory
+import com.holyvideo.app.plugin.PluginCoverBridge
+import com.holyvideo.app.plugin.RustlsPluginWire
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import tv.danmaku.ijk.media.exo2.Exo2PlayerManager
@@ -45,6 +47,7 @@ class HolyVideoApp : Application() {
         ExoSourceManager.setHttpReadTimeout(20_000)
         ExoSourceManager.setExoMediaSourceInterceptListener(TwimgHttpFactory)
         repository = LibraryRepository(this, settings)
+        PluginCoverBridge.bind(RustlsPluginWire(), repository.plugins::coverSpec)
         preloader = NeighborPreloader(this)
         repository.start()
     }

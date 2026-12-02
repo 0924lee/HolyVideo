@@ -9,6 +9,7 @@ import com.holyvideo.app.catalog.BatchProgress
 import com.holyvideo.app.catalog.CatalogRefresh
 import com.holyvideo.app.catalog.RefreshKind
 import com.holyvideo.app.catalog.SourceKind
+import com.holyvideo.app.cms.CmsDetail
 import com.holyvideo.app.cms.CmsCardSeed
 import com.holyvideo.app.cms.CmsError
 import com.holyvideo.app.cms.CmsImportPlan
@@ -19,6 +20,11 @@ import com.holyvideo.app.cms.SubscriptionParser
 import com.holyvideo.app.cms.SubscriptionSite
 import com.holyvideo.app.data.CatalogEntity
 import com.holyvideo.app.data.LibraryRepository
+import com.holyvideo.app.plugin.ImportDecision
+import com.holyvideo.app.plugin.ImportFormatRouter
+import com.holyvideo.app.plugin.PluginDocument
+import com.holyvideo.app.plugin.PluginPreview
+import com.holyvideo.app.plugin.PluginPreviewItem
 import com.holyvideo.app.data.SettingsStore
 import com.holyvideo.app.shell.ShellNavigation
 import com.holyvideo.app.shell.ShellPlace
@@ -30,7 +36,11 @@ import com.holyvideo.app.xcollect.XCookiePaste
 import com.holyvideo.app.xcollect.XCookieStore
 import com.holyvideo.app.xcollect.XSession
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -51,6 +61,27 @@ data class LibraryUi(
     val catalogs: List<CatalogEntity> = emptyList(),
     val coverPreviews: Boolean? = null,
     val cmsCategoryCounts: Map<String, Int> = emptyMap(),
+    val pluginSummaries: Map<String, String> = emptyMap(),
+)
+
+data class PluginPreviewUi(
+    val items: List<PluginPreviewItem>,
+    val selected: Set<String> = emptySet(),
+)
+
+data class PluginChoice(
+    val label: String,
+    val latencyMs: Int = -1,
+    val reachable: Boolean = false,
+    val selected: Boolean = false,
+)
+
+data class PluginSheet(
+    val catalogId: String,
+    val kind: String,
+    val rows: List<PluginChoice> = emptyList(),
+    val note: String = "",
+    val busy: Boolean = true,
 )
 
 data class SubscriptionPreviewUi(
@@ -87,6 +118,18 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private val _shellRequest = MutableSharedFlow<ShellPlace>(extraBufferCapacity = 1)
     val shellRequest: SharedFlow<ShellPlace> = _shellRequest.asSharedFlow()
     private val _subscription = MutableStateFlow<SubscriptionPreviewUi?>(null)
+    private val _pluginPreview = MutableStateFlow<PluginPreviewUi?>(null)
+    val pluginPreview: StateFlow<PluginPreviewUi?> = _pluginPreview.asStateFlow()
+    private val _pluginProbe = MutableStateFlow<Map<String, String>>(emptyMap())
+    val pluginProbe: StateFlow<Map<String, String>> = _pluginProbe.asStateFlow()
+    private var pluginDocuments: List<PluginDocument> = emptyList()
+    private val _pluginSheet = MutableStateFlow<PluginSheet?>(null)
+    val pluginSheet: StateFlow<PluginSheet?> = _pluginSheet.asStateFlow()
+    private val _pluginUpdating = MutableStateFlow("")
+    val pluginUpdating: StateFlow<String> = _pluginUpdating.asStateFlow()
+    private var pluginTargets: List<String> = emptyList()
+    private var pluginSheetEpoch = 0
+    private val detailMemory = HashMap<String, CmsDetail>()
     val subscription: StateFlow<SubscriptionPreviewUi?> = _subscription.asStateFlow()
     private val _subscriptionError = MutableStateFlow("")
     val subscriptionError: StateFlow<String> = _subscriptionError.asStateFlow()
@@ -128,6 +171,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
+            repository.pluginArrival.collect { documents ->
+                presentPlugins(documents)
+            }
+        }
+        viewModelScope.launch {
             var seen = false
             settings.allowHttpSources.collect { allowed ->
                 val previous = _allowHttpSources.value
@@ -142,7 +190,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             repository.awaitReady()
             repository.catalogs.collect { catalogs ->
                 val counts = runCatching { repository.cms.categoryCounts() }.getOrDefault(emptyMap())
-                _ui.update { it.copy(loading = false, catalogs = catalogs, cmsCategoryCounts = counts) }
+                val summaries = runCatching { repository.plugins.summaries() }.getOrDefault(emptyMap())
+                _ui.update { it.copy(loading = false, catalogs = catalogs, cmsCategoryCounts = counts, pluginSummaries = summaries) }
             }
         }
     }
@@ -205,6 +254,23 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun previewSubscriptionText(text: String) {
+        when (val decision = ImportFormatRouter.route(text)) {
+            is ImportDecision.Failed -> {
+                _subscriptionError.value = decision.message
+                return
+            }
+            is ImportDecision.Plugin -> {
+                viewModelScope.launch { presentPlugins(listOf(decision.document)) }
+                return
+            }
+            is ImportDecision.MacCms -> {
+                viewModelScope.launch {
+                    presentSubscription(SubscriptionParser.parse(decision.json, _allowHttpSources.value), "")
+                }
+                return
+            }
+            else -> Unit
+        }
         if (!SubscriptionParser.looksLike(text)) {
             _subscriptionError.value = "这不是资源站订阅清单。"
             return
@@ -221,6 +287,21 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val file = repository.readUri(uri)
                 val text = LibraryRepository.decode(file.bytes)
+                when (val decision = ImportFormatRouter.route(text)) {
+                    is ImportDecision.Failed -> {
+                        _subscriptionError.value = decision.message
+                        return@launch
+                    }
+                    is ImportDecision.Plugin -> {
+                        presentPlugins(listOf(decision.document))
+                        return@launch
+                    }
+                    is ImportDecision.MacCms -> {
+                        presentSubscription(SubscriptionParser.parse(decision.json, _allowHttpSources.value), "")
+                        return@launch
+                    }
+                    else -> Unit
+                }
                 if (!SubscriptionParser.looksLike(text)) {
                     _subscriptionError.value = "这不是资源站订阅清单。"
                     return@launch
@@ -239,6 +320,25 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             _subscriptionBusy.value = true
             _subscriptionError.value = ""
             try {
+                when (val decision = ImportFormatRouter.route(raw.trim())) {
+                    is ImportDecision.Failed -> {
+                        _subscriptionError.value = decision.message
+                        return@launch
+                    }
+                    is ImportDecision.Plugin -> {
+                        presentPlugins(listOf(decision.document))
+                        return@launch
+                    }
+                    is ImportDecision.Fetch -> {
+                        presentPlugins(listOf(repository.plugins.fetchPackage(decision.url)))
+                        return@launch
+                    }
+                    is ImportDecision.MacCms -> {
+                        presentSubscription(SubscriptionParser.parse(decision.json, _allowHttpSources.value), "")
+                        return@launch
+                    }
+                    else -> Unit
+                }
                 val text = repository.cms.fetchList(raw)
                 if (!SubscriptionParser.looksLike(text)) {
                     _subscriptionError.value = "这不是资源站订阅清单。"
@@ -294,6 +394,205 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectNoneSubscriptions() {
         _subscription.update { current -> current?.copy(selected = emptySet()) }
+    }
+
+    fun togglePlugin(id: String) {
+        _pluginPreview.update { current ->
+            if (current == null) return@update null
+            val selected = current.selected.toMutableSet()
+            if (!selected.add(id)) selected.remove(id)
+            current.copy(selected = selected)
+        }
+    }
+
+    fun selectAllPlugins() {
+        _pluginPreview.update { current -> current?.copy(selected = current.items.map { it.id }.toSet()) }
+    }
+
+    fun selectNonePlugins() {
+        _pluginPreview.update { current -> current?.copy(selected = emptySet()) }
+    }
+
+    fun selectAvailablePlugins() {
+        val marks = _pluginProbe.value
+        val available = marks.filterValues { !it.startsWith("失败") && it.isNotBlank() }.keys
+        if (available.isEmpty()) {
+            _toasts.tryEmit(if (marks.isEmpty()) "还在检测，稍后再选可用的。" else "没有检测成功的插件，仍可以手动勾选。")
+            return
+        }
+        _pluginPreview.update { current -> current?.copy(selected = available) }
+    }
+
+    fun retestPlugin(id: String) {
+        val document = pluginDocuments.firstOrNull { it.id == id } ?: return
+        _pluginProbe.update { it - id }
+        viewModelScope.launch {
+            val message = runCatching { repository.plugins.probe(document) }.getOrElse { error ->
+                "失败：${error.message ?: "不能安装"}"
+            }
+            _pluginProbe.update { it + (id to message) }
+        }
+    }
+
+    fun dismissPluginPreview() {
+        _pluginPreview.value = null
+        _pluginProbe.value = emptyMap()
+        pluginDocuments = emptyList()
+    }
+
+    fun confirmPlugins() {
+        val preview = _pluginPreview.value ?: return
+        val chosen = pluginDocuments.filter { it.id in preview.selected }
+        if (chosen.isEmpty()) {
+            _toasts.tryEmit("先勾选要导入的插件")
+            return
+        }
+        viewModelScope.launch {
+            _subscriptionBusy.value = true
+            try {
+                val message = repository.plugins.install(chosen, "")
+                dismissPluginPreview()
+                _toasts.emit(message)
+                val summaries = runCatching { repository.plugins.summaries() }.getOrDefault(emptyMap())
+                _ui.update { it.copy(pluginSummaries = summaries) }
+                requestPlace(ShellPlace(com.holyvideo.app.shell.MainTab.Resources))
+            } catch (error: Exception) {
+                _subscriptionError.value = error.message ?: "导入失败"
+            } finally {
+                _subscriptionBusy.value = false
+            }
+        }
+    }
+
+    fun updatePlugin(catalogId: String) {
+        _pluginUpdating.value = catalogId
+        viewModelScope.launch {
+            val message = runCatching { repository.plugins.update(catalogId) }.getOrElse { error ->
+                error.message ?: "更新失败"
+            }
+            if (_pluginUpdating.value == catalogId) _pluginUpdating.value = ""
+            _toasts.emit(message)
+        }
+    }
+
+    fun openPluginLines(catalogId: String) {
+        val epoch = ++pluginSheetEpoch
+        _pluginSheet.value = PluginSheet(catalogId, "线路", emptyList(), "正在检测线路", true)
+        viewModelScope.launch {
+            val targets = runCatching { repository.plugins.originTargets(catalogId) }.getOrElse { error ->
+                if (epoch != pluginSheetEpoch) return@launch
+                _pluginSheet.value = PluginSheet(catalogId, "线路", emptyList(), error.message ?: "检测失败", false)
+                return@launch
+            }
+            if (epoch != pluginSheetEpoch) return@launch
+            if (targets.isEmpty()) {
+                _pluginSheet.value = PluginSheet(catalogId, "线路", emptyList(), "没有可检测的线路。", false)
+                return@launch
+            }
+            pluginTargets = targets
+            val active = runCatching { repository.plugins.activeOrigin(catalogId) }.getOrDefault("")
+            _pluginSheet.value = PluginSheet(
+                catalogId,
+                "线路",
+                targets.mapIndexed { index, url ->
+                    PluginChoice("线路 ${index + 1}", selected = url.isNotBlank() && url == active)
+                },
+                "正在检测线路",
+                true,
+            )
+            val timings = coroutineScope {
+                targets.mapIndexed { index, url ->
+                    async(Dispatchers.IO) { index to repository.plugins.timeOrigin(url) }
+                }.awaitAll()
+            }
+            if (epoch != pluginSheetEpoch) return@launch
+            val note = runCatching { repository.plugins.lineNote(catalogId) }.getOrDefault("线路检测完成，共 ${targets.size} 条")
+            if (epoch != pluginSheetEpoch) return@launch
+            _pluginSheet.update { current ->
+                current?.copy(
+                    rows = current.rows.mapIndexed { index, row ->
+                        val latency = timings.firstOrNull { it.first == index }?.second ?: -1
+                        row.copy(latencyMs = latency, reachable = latency >= 0)
+                    },
+                    note = note,
+                    busy = false,
+                )
+            }
+        }
+    }
+
+    fun openPluginMirrors(catalogId: String) {
+        val epoch = ++pluginSheetEpoch
+        _pluginSheet.value = PluginSheet(catalogId, "镜像", emptyList(), "正在获取镜像", true)
+        viewModelScope.launch {
+            val rows = runCatching { repository.plugins.mirrorTargets(catalogId) }.getOrElse { error ->
+                if (epoch != pluginSheetEpoch) return@launch
+                _pluginSheet.value = PluginSheet(catalogId, "镜像", emptyList(), error.message ?: "镜像获取失败", false)
+                return@launch
+            }
+            if (epoch != pluginSheetEpoch) return@launch
+            if (rows.isEmpty()) {
+                _pluginSheet.value = PluginSheet(catalogId, "镜像", emptyList(), "没有发现镜像。", false)
+                return@launch
+            }
+            pluginTargets = rows.map { it.second }
+            val active = runCatching { repository.plugins.activeOrigin(catalogId) }.getOrDefault("")
+            _pluginSheet.value = PluginSheet(
+                catalogId,
+                "镜像",
+                rows.mapIndexed { index, (label, url) ->
+                    PluginChoice(label, selected = url == active)
+                },
+                "发现 ${rows.size} 条镜像",
+                true,
+            )
+            val timings = coroutineScope {
+                rows.mapIndexed { index, (_, url) ->
+                    async(Dispatchers.IO) { index to repository.plugins.timeOrigin(url) }
+                }.awaitAll()
+            }
+            if (epoch != pluginSheetEpoch) return@launch
+            _pluginSheet.update { current ->
+                current?.copy(
+                    rows = current.rows.mapIndexed { index, row ->
+                        val latency = timings.firstOrNull { it.first == index }?.second ?: -1
+                        row.copy(latencyMs = latency, reachable = latency >= 0)
+                    },
+                    busy = false,
+                )
+            }
+        }
+    }
+
+    fun choosePluginSheet(index: Int) {
+        val sheet = _pluginSheet.value ?: return
+        val url = pluginTargets.getOrNull(index) ?: return
+        val label = sheet.rows.getOrNull(index)?.label ?: return
+        val latency = sheet.rows.getOrNull(index)?.latencyMs ?: -1
+        pluginSheetEpoch += 1
+        viewModelScope.launch {
+            val message = runCatching {
+                repository.plugins.useMirror(sheet.catalogId, url)
+                val timing = if (latency >= 0) "（${latency}ms）" else ""
+                "已切换到$label$timing"
+            }.getOrElse { error -> error.message ?: "不能切换。" }
+            _pluginSheet.update { current ->
+                current?.copy(rows = current.rows.mapIndexed { rowIndex, row -> row.copy(selected = rowIndex == index) }, busy = false)
+            }
+            _toasts.emit(message)
+        }
+    }
+
+    fun dismissPluginSheet() {
+        pluginSheetEpoch += 1
+        pluginTargets = emptyList()
+        _pluginSheet.value = null
+    }
+
+    fun cachedPluginDetail(catalogId: String, vodId: String): CmsDetail? = detailMemory["$catalogId\u0000$vodId"]
+
+    fun keepPluginDetail(catalogId: String, vodId: String, detail: CmsDetail) {
+        detailMemory["$catalogId\u0000$vodId"] = detail
     }
 
     fun retestSubscription(api: String) {
@@ -365,6 +664,15 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 _subscriptionBusy.value = false
             }
         }
+    }
+
+    private suspend fun presentPlugins(documents: List<PluginDocument>) {
+        pluginDocuments = documents
+        val installed = repository.plugins.installedIds()
+        _pluginPreview.value = PluginPreviewUi(PluginPreview.items(documents, installed))
+        _pluginProbe.value = emptyMap()
+        _subscriptionError.value = ""
+        requestPlace(ShellNavigation.openImport())
     }
 
     private suspend fun presentSubscription(draft: SubscriptionDraft, notice: String) {
@@ -520,9 +828,16 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                             _ui.update { it.copy(cmsCategoryCounts = counts) }
                             return@launch
                         }
+                        SourceKind.Plugin -> {
+                            notice.result(gen, "")
+                            val message = runCatching { repository.plugins.update(id) }
+                                .getOrElse { error -> error.message ?: "更新失败" }
+                            _toasts.emit(message)
+                            return@launch
+                        }
                         SourceKind.X -> Unit
                     }
-                } else if (prepared.none { it.second.kind == SourceKind.X || it.second.kind == SourceKind.Telegram || it.second.kind == SourceKind.PikPak || it.second.kind == SourceKind.MacCms }) {
+                } else if (prepared.none { it.second.kind == SourceKind.X || it.second.kind == SourceKind.Telegram || it.second.kind == SourceKind.PikPak || it.second.kind == SourceKind.MacCms || it.second.kind == SourceKind.Plugin }) {
                     val message = prepared.joinToString("\n") { (id, source) ->
                         "${titleOf(id)}：${source.message}"
                     }
@@ -565,6 +880,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 if (source.kind == SourceKind.MacCms) {
                     progress = CatalogRefresh.note(progress, RefreshKind.Skipped)
                     notes += "$title：订阅源请在卡内刷新分类，或重新导入清单"
+                    return@forEachIndexed
+                }
+                if (source.kind == SourceKind.Plugin) {
+                    progress = CatalogRefresh.note(progress, RefreshKind.Skipped)
+                    notes += "$title：插件请在卡片上检查更新"
                     return@forEachIndexed
                 }
                 if (source.kind == SourceKind.PikPak) {

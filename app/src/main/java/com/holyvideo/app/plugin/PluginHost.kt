@@ -1,0 +1,511 @@
+package com.holyvideo.app.plugin
+
+import com.holyvideo.app.cms.CmsUrls
+import org.jsoup.Jsoup
+import java.math.BigInteger
+import java.security.KeyFactory
+import java.security.KeyPairGenerator
+import java.security.MessageDigest
+import java.security.PrivateKey
+import java.security.SecureRandom
+import java.security.interfaces.ECPrivateKey
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECPoint
+import java.security.spec.ECPublicKeySpec
+import java.security.spec.PKCS8EncodedKeySpec
+import java.security.spec.X509EncodedKeySpec
+import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.KeyAgreement
+import javax.crypto.Mac
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
+
+data class PluginHttpRequest(
+    val url: String,
+    val method: String,
+    val headers: Map<String, String>,
+    val body: ByteArray,
+    val timeoutMs: Int,
+)
+
+data class PluginHttpResponse(
+    val ok: Boolean,
+    val status: Int,
+    val url: String,
+    val headers: Map<String, String>,
+    val body: ByteArray,
+)
+
+fun interface PluginWire {
+    fun exchange(request: PluginHttpRequest): PluginHttpResponse
+}
+
+interface PluginStorage {
+    fun get(key: String): String?
+    fun set(key: String, value: String?)
+}
+
+class MemoryPluginStorage : PluginStorage {
+    private val rows = linkedMapOf<String, String>()
+    private val dirty = linkedMapOf<String, String?>()
+
+    fun replace(saved: Map<String, String>) {
+        rows.clear()
+        rows.putAll(saved)
+        dirty.clear()
+    }
+
+    fun drain(): Map<String, String?> {
+        val copy = dirty.toMap()
+        dirty.clear()
+        return copy
+    }
+
+    override fun get(key: String): String? = rows[key]
+
+    override fun set(key: String, value: String?) {
+        if (value.isNullOrEmpty()) {
+            rows.remove(key)
+            dirty[key] = null
+            return
+        }
+        if (value.toByteArray(Charsets.UTF_8).size > PluginHost.VALUE_LIMIT) {
+            throw PluginInputException("这条记录太长。")
+        }
+        if (key !in rows && rows.size >= PluginHost.KEY_LIMIT) {
+            throw PluginInputException("这个插件的记录已经满了。")
+        }
+        rows[key] = value
+        dirty[key] = value
+    }
+}
+
+class PluginFacts(
+    val id: String,
+    val version: String,
+    val origins: List<String>,
+    val mediaOrigins: List<String>,
+    val publishOrigins: List<String>,
+) {
+    @Volatile var baseUrl: String = origins.firstOrNull().orEmpty()
+    val extraOrigins = mutableListOf<String>()
+
+    fun fetchOrigins(): List<String> = origins + publishOrigins + extraOrigins
+}
+
+/**
+ * Host calls made by a plugin. Secrets are not written to logs.
+ */
+class PluginHost(
+    val facts: PluginFacts,
+    val storage: PluginStorage,
+    val wire: PluginWire,
+) {
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val ecdhKeys = object : LinkedHashMap<String, PrivateKey>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PrivateKey>?) = size > 8
+    }
+
+    fun dispatch(op: String, payload: String): String {
+        return try {
+            perform(op, payload)
+        } catch (error: PluginInputException) {
+            failed(error.message ?: "失败")
+        } catch (_: Exception) {
+            failed("宿主调用失败。")
+        }
+    }
+
+    private fun perform(op: String, payload: String): String {
+        val body = parse(payload)
+        return when (op) {
+            "fetch" -> fetch(body)
+            "storage.get" -> {
+                val value = storage.get(text(body, "key"))
+                buildJsonObject { put("value", value) }.toString()
+            }
+            "storage.set" -> {
+                val key = text(body, "key")
+                if (key.isBlank() || key.length > 128) throw PluginInputException("记录名称无效。")
+                storage.set(key, text(body, "val"))
+                buildJsonObject { put("ok", true) }.toString()
+            }
+            "htmlQuery" -> html(text(body, "html"), text(body, "selector"))
+            "info" -> info()
+            "auth" -> """{"token":""}"""
+            "crypto.sha256" -> binary(sha256(bytesOf(body)))
+            "crypto.hmacSha256" -> binary(hmac(bytesOf(body, "key"), bytesOf(body, "data")))
+            "crypto.randomBytes" -> binary(random(intOf(body, "n")))
+            "crypto.base64Encode" -> binary(bytesOf(body))
+            "crypto.base64Decode" -> buildJsonObject { put("text", String(bytesOf(body), Charsets.UTF_8)) }.toString()
+            "crypto.p256" -> p256()
+            "crypto.p256Shared" -> binary(shared(text(body, "privateKey"), text(body, "publicKey")))
+            "crypto.derive" -> binary(derive(bytesOf(body, "secret"), bytesOf(body, "info")))
+            "crypto.aesGcmEncrypt" -> binary(aes(bytesOf(body, "key"), bytesOf(body, "iv"), bytesOf(body, "aad"), bytesOf(body, "data"), encrypt = true))
+            "crypto.aesGcmDecrypt" -> binary(aes(bytesOf(body, "key"), bytesOf(body, "iv"), bytesOf(body, "aad"), bytesOf(body, "data"), encrypt = false))
+            "crypto.ecdhP256Create" -> ecdhCreate()
+            "crypto.ecdhP256Derive" -> ecdhDerive(body)
+            "crypto.aes256GcmEncrypt" -> aes256(body, encrypt = true)
+            "crypto.aes256GcmDecrypt" -> aes256(body, encrypt = false)
+            else -> failed("没有这个宿主方法。")
+        }
+    }
+
+    private fun fetch(body: JsonObject): String {
+        val url = text(body, "url")
+        if (!url.startsWith("https://")) throw PluginInputException("只接受 HTTPS。")
+        if (CmsUrls.blockedHost(CmsUrls.host(url))) throw PluginInputException("不能访问内网或本机地址。")
+        if (!hostAllowed(url, facts.fetchOrigins())) throw PluginInputException("这个地址不在插件允许的来源里。")
+        val method = text(body, "method").ifBlank { "GET" }.uppercase()
+        if (method !in setOf("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD")) {
+            throw PluginInputException("不支持这个请求方法。")
+        }
+        val headers = linkedMapOf<String, String>()
+        val headerObject = body["headers"] as? JsonObject
+        headerObject?.forEach { (name, value) ->
+            val clean = name.trim()
+            if (clean.lowercase() in BLOCKED_HEADERS) throw PluginInputException("不能设置 $clean 请求头。")
+            val text = (value as? JsonPrimitive)?.contentOrNull.orEmpty()
+            if (clean.isNotBlank()) headers[clean] = text
+        }
+        val rawBody = text(body, "body")
+        val bytes = rawBody.toByteArray(Charsets.UTF_8)
+        if (bytes.size > BODY_LIMIT) throw PluginInputException("请求正文太大。")
+        val timeout = intOf(body, "timeoutMs").takeIf { it > 0 } ?: DEFAULT_TIMEOUT
+        var current = url
+        var verb = method
+        var payload = if (rawBody.isEmpty()) ByteArray(0) else bytes
+        var response = PluginHttpResponse(false, 0, current, emptyMap(), ByteArray(0))
+        repeat(MAX_REDIRECTS) {
+            if (!current.startsWith("https://")) throw PluginInputException("只接受 HTTPS。")
+            if (CmsUrls.blockedHost(CmsUrls.host(current))) throw PluginInputException("不能访问内网或本机地址。")
+            if (!hostAllowed(current, facts.fetchOrigins())) throw PluginInputException("这个地址不在插件允许的来源里。")
+            response = wire.exchange(PluginHttpRequest(current, verb, headers, payload, timeout))
+            if (response.body.size > RESPONSE_LIMIT) throw PluginInputException("响应太大。")
+            if (response.status !in 300..399) {
+                return buildJsonObject {
+                    put("ok", response.ok)
+                    put("status", response.status)
+                    put("url", response.url.ifBlank { current })
+                    put("text", response.body.toString(Charsets.UTF_8))
+                    put(
+                        "headers",
+                        buildJsonObject {
+                            response.headers.forEach { (key, value) -> put(key.lowercase(), value) }
+                        },
+                    )
+                }.toString()
+            }
+            val location = response.headers.entries.firstOrNull { it.key.equals("location", true) }?.value.orEmpty()
+            if (location.isBlank()) throw PluginInputException("重定向没有目标地址。")
+            current = com.holyvideo.app.cms.SubscriptionFetcher.resolve(current, location)
+            verb = "GET"
+            payload = ByteArray(0)
+        }
+        throw PluginInputException("重定向次数太多。")
+    }
+
+    private fun html(html: String, selector: String): String {
+        if (html.length > HTML_LIMIT) throw PluginInputException("页面太大。")
+        if (selector.isBlank()) throw PluginInputException("选择器是空的。")
+        val nodes = try {
+            Jsoup.parse(html).select(selector)
+        } catch (_: Exception) {
+            throw PluginInputException("选择器无法使用。")
+        }
+        val array = buildJsonArray {
+            nodes.take(RESULT_LIMIT).forEach { element ->
+                add(
+                    buildJsonObject {
+                        put("text", element.text())
+                        put("html", element.html())
+                        put(
+                            "attrs",
+                            buildJsonObject {
+                                element.attributes().forEach { attr -> put(attr.key, attr.value) }
+                            },
+                        )
+                    },
+                )
+            }
+        }
+        return buildJsonObject { put("items", array) }.toString()
+    }
+
+    private fun info(): String {
+        return buildJsonObject {
+            put("baseUrl", facts.baseUrl.ifBlank { facts.origins.firstOrNull().orEmpty() })
+            put("id", facts.id)
+            put("version", facts.version)
+            put("origins", buildJsonArray { facts.origins.forEach { add(JsonPrimitive(it)) } })
+            put("mediaOrigins", buildJsonArray { facts.mediaOrigins.forEach { add(JsonPrimitive(it)) } })
+            put("publishOrigins", buildJsonArray { facts.publishOrigins.forEach { add(JsonPrimitive(it)) } })
+            put(
+                "limits",
+                buildJsonObject {
+                    put("memory", 16 * 1024 * 1024)
+                    put("stack", 512 * 1024)
+                    put("timeoutMs", 12_000)
+                    put("fetchBytes", RESPONSE_LIMIT)
+                },
+            )
+        }.toString()
+    }
+
+    fun hostAllowed(url: String, origins: List<String>): Boolean {
+        val host = CmsUrls.host(url)
+        if (host.isBlank()) return false
+        return origins.any { origin ->
+            val allowed = CmsUrls.host(origin)
+            host == allowed || host.endsWith(".$allowed")
+        }
+    }
+
+    private fun sha256(data: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(data)
+
+    private fun hmac(key: ByteArray, data: ByteArray): ByteArray {
+        if (key.isEmpty()) throw PluginInputException("缺少密钥。")
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(key, "HmacSHA256"))
+        return mac.doFinal(data)
+    }
+
+    private fun random(count: Int): ByteArray {
+        val size = count.coerceIn(1, 4096)
+        val out = ByteArray(size)
+        SecureRandom().nextBytes(out)
+        return out
+    }
+
+    private fun p256(): String {
+        val generator = KeyPairGenerator.getInstance("EC")
+        generator.initialize(ECGenParameterSpec("secp256r1"))
+        val pair = generator.generateKeyPair()
+        return buildJsonObject {
+            put("publicKey", b64(pair.public.encoded))
+            put("privateKey", b64(pair.private.encoded))
+        }.toString()
+    }
+
+    private fun shared(privateKey: String, publicKey: String): ByteArray {
+        val factory = KeyFactory.getInstance("EC")
+        val privateDecoded = factory.generatePrivate(PKCS8EncodedKeySpec(b64d(privateKey)))
+        val publicDecoded = factory.generatePublic(X509EncodedKeySpec(b64d(publicKey)))
+        val agreement = KeyAgreement.getInstance("ECDH")
+        agreement.init(privateDecoded)
+        agreement.doPhase(publicDecoded, true)
+        return agreement.generateSecret()
+    }
+
+    private fun derive(secret: ByteArray, info: ByteArray): ByteArray {
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(secret)
+        digest.update(info)
+        return digest.digest()
+    }
+
+    private fun ecdhCreate(): String {
+        val generator = KeyPairGenerator.getInstance("EC")
+        generator.initialize(ECGenParameterSpec("secp256r1"))
+        val pair = generator.generateKeyPair()
+        val handle = b64url(random(16))
+        ecdhKeys[handle] = pair.private
+        return buildJsonObject {
+            put("publicKeyB64Url", b64url(uncompressed(pair.public as ECPublicKey)))
+            put("handle", handle)
+        }.toString()
+    }
+
+    private fun ecdhDerive(body: JsonObject): String {
+        val privateKey = ecdhKeys[text(body, "handle")] ?: throw PluginInputException("握手密钥已经失效。")
+        val remote = rawPublic(privateKey, b64d(text(body, "serverPub")))
+        val agreement = KeyAgreement.getInstance("ECDH")
+        agreement.init(privateKey)
+        agreement.doPhase(remote, true)
+        val secret = sharedSecret(agreement.generateSecret())
+        val salt = b64d(text(body, "salt"))
+        val infos = body["infos"] as? JsonArray ?: throw PluginInputException("缺少派生信息。")
+        return buildJsonArray {
+            infos.forEach { element ->
+                val info = ((element as? JsonPrimitive)?.contentOrNull ?: "").toByteArray(Charsets.UTF_8)
+                add(JsonPrimitive(b64(PluginCrypto.hkdfSha256(secret, salt, info))))
+            }
+        }.toString()
+    }
+
+    private fun rawPublic(privateKey: PrivateKey, bytes: ByteArray): java.security.PublicKey {
+        val factory = KeyFactory.getInstance("EC")
+        if (bytes.size == 65 && bytes[0] == 0x04.toByte()) {
+            val point = ECPoint(BigInteger(1, bytes.copyOfRange(1, 33)), BigInteger(1, bytes.copyOfRange(33, 65)))
+            return factory.generatePublic(ECPublicKeySpec(point, (privateKey as ECPrivateKey).params))
+        }
+        return try {
+            factory.generatePublic(X509EncodedKeySpec(bytes))
+        } catch (_: Exception) {
+            throw PluginInputException("对端公钥无法识别。")
+        }
+    }
+
+    private fun uncompressed(key: ECPublicKey): ByteArray {
+        val out = ByteArray(65)
+        out[0] = 0x04
+        fixed(key.w.affineX).copyInto(out, 1)
+        fixed(key.w.affineY).copyInto(out, 33)
+        return out
+    }
+
+    private fun fixed(value: BigInteger): ByteArray {
+        val raw = value.toByteArray()
+        val magnitude = if (raw.size > 32) raw.copyOfRange(raw.size - 32, raw.size) else raw
+        val out = ByteArray(32)
+        magnitude.copyInto(out, 32 - magnitude.size)
+        return out
+    }
+
+    private fun sharedSecret(raw: ByteArray): ByteArray {
+        if (raw.size == 32) return raw
+        if (raw.size > 32) return raw.copyOfRange(raw.size - 32, raw.size)
+        val out = ByteArray(32)
+        raw.copyInto(out, 32 - raw.size)
+        return out
+    }
+
+    private fun aes256(body: JsonObject, encrypt: Boolean): String {
+        val key = bytesOf(body, "key")
+        val iv = bytesOf(body, "nonce").let { nonce -> if (nonce.isEmpty()) bytesOf(body, "iv") else nonce }
+        val aad = text(body, "aadUtf8").ifBlank { text(body, "aad") }.toByteArray(Charsets.UTF_8)
+        val data = if (encrypt) {
+            text(body, "plaintextUtf8").ifBlank { text(body, "plaintext") }.toByteArray(Charsets.UTF_8)
+        } else {
+            b64d(text(body, "ciphertextB64Url").ifBlank { text(body, "ciphertext") })
+        }
+        val out = aes(key, iv, aad, data, encrypt)
+        return if (encrypt) {
+            buildJsonObject { put("ciphertextB64Url", b64url(out)) }.toString()
+        } else {
+            buildJsonObject { put("plaintextUtf8", String(out, Charsets.UTF_8)) }.toString()
+        }
+    }
+
+    private fun aes(key: ByteArray, iv: ByteArray, aad: ByteArray, data: ByteArray, encrypt: Boolean): ByteArray {
+        if (key.size != 32) throw PluginInputException("AES 密钥需要 32 字节。")
+        if (iv.size != 12) throw PluginInputException("AES 初始向量需要 12 字节。")
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(
+            if (encrypt) Cipher.ENCRYPT_MODE else Cipher.DECRYPT_MODE,
+            SecretKeySpec(key, "AES"),
+            GCMParameterSpec(128, iv),
+        )
+        if (aad.isNotEmpty()) cipher.updateAAD(aad)
+        return cipher.doFinal(data)
+    }
+
+    private fun bytesOf(body: JsonObject, field: String = ""): ByteArray {
+        val textKey = if (field.isBlank()) "text" else "${field}Text"
+        val b64Key = if (field.isBlank()) "b64" else "${field}B64"
+        val direct = if (field.isBlank()) text(body, "data") else ""
+        val text = text(body, textKey).ifBlank { direct }
+        if (text.isNotEmpty() && text(body, b64Key).isEmpty()) return text.toByteArray(Charsets.UTF_8)
+        val encoded = text(body, b64Key).ifBlank { if (field.isBlank()) text(body, "b64") else "" }
+        if (encoded.isBlank()) return ByteArray(0)
+        return b64d(encoded)
+    }
+
+    private fun binary(bytes: ByteArray): String = buildJsonObject { put("b64", b64(bytes)) }.toString()
+
+    private fun failed(message: String): String = buildJsonObject {
+        put("ok", false)
+        put("message", message)
+    }.toString()
+
+    private fun parse(payload: String): JsonObject {
+        if (payload.isBlank()) return JsonObject(emptyMap())
+        return try {
+            json.parseToJsonElement(payload) as? JsonObject ?: JsonObject(emptyMap())
+        } catch (_: Exception) {
+            JsonObject(emptyMap())
+        }
+    }
+
+    private fun text(body: JsonObject, key: String): String {
+        return (body[key] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+    }
+
+    private fun intOf(body: JsonObject, key: String): Int {
+        return (body[key] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
+    }
+
+    private fun b64(bytes: ByteArray): String = Base64.getEncoder().encodeToString(bytes)
+
+    private fun b64url(bytes: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+
+    private fun b64d(text: String): ByteArray {
+        val compact = text.trim().replace(Regex("\\s"), "")
+        if (compact.isEmpty()) return ByteArray(0)
+        val padded = compact + "=".repeat((4 - compact.length % 4) % 4)
+        return try {
+            Base64.getDecoder().decode(padded)
+        } catch (_: IllegalArgumentException) {
+            try {
+                Base64.getUrlDecoder().decode(padded)
+            } catch (_: IllegalArgumentException) {
+                throw PluginInputException("编码内容无法识别。")
+            }
+        }
+    }
+
+    companion object {
+        const val KEY_LIMIT = 64
+        const val VALUE_LIMIT = 32 * 1024
+        const val RESPONSE_LIMIT = 2 * 1024 * 1024
+        const val BODY_LIMIT = 256 * 1024
+        const val HTML_LIMIT = 2 * 1024 * 1024
+        const val RESULT_LIMIT = 200
+        const val DEFAULT_TIMEOUT = 10_000
+        const val MAX_REDIRECTS = 5
+        val BLOCKED_HEADERS = setOf(
+            "cookie",
+            "cookie2",
+            "host",
+            "content-length",
+            "transfer-encoding",
+            "connection",
+            "proxy-authorization",
+            "proxy-authenticate",
+        )
+    }
+}
+
+internal object PluginCrypto {
+    fun hkdfSha256(ikm: ByteArray, salt: ByteArray, info: ByteArray, length: Int = 32): ByteArray {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(if (salt.isEmpty()) ByteArray(32) else salt, "HmacSHA256"))
+        val prk = mac.doFinal(ikm)
+        val out = ByteArray(length)
+        var previous = ByteArray(0)
+        var offset = 0
+        var counter = 1
+        while (offset < length) {
+            mac.init(SecretKeySpec(prk, "HmacSHA256"))
+            mac.update(previous)
+            mac.update(info)
+            mac.update(counter.toByte())
+            previous = mac.doFinal()
+            val take = minOf(previous.size, length - offset)
+            previous.copyInto(out, offset, 0, take)
+            offset += take
+            counter += 1
+        }
+        return out
+    }
+}

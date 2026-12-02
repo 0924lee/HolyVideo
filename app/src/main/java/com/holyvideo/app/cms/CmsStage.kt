@@ -267,6 +267,16 @@ object CmsPlayerGestures {
     fun episodeBarLabel(count: Int): String {
         return if (count > 0) "选集 · 全 $count 集" else "选集"
     }
+
+    /** Detail chips show the episode number. Playback still uses the original title and index. */
+    fun episodeChipLabel(index: Int): String = "第${index + 1}集"
+}
+
+/** Vertical episode paging matches the import pager: off when landscape, scrubbing, locked, or there is only one episode. */
+object CmsEpisodePagerPolicy {
+    fun enabled(landscape: Boolean, scrubbing: Boolean, count: Int, gestures: Boolean): Boolean {
+        return gestures && !landscape && !scrubbing && count > 1
+    }
 }
 
 enum class CmsWait { Off, Opening, Seeking, Buffering }

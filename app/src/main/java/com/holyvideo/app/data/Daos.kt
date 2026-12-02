@@ -122,3 +122,60 @@ interface CmsDao {
     @Query("DELETE FROM cms_detail_cache WHERE catalogId = :id")
     suspend fun deleteDetails(id: String)
 }
+
+@Dao
+interface PluginDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSource(row: PluginSourceEntity)
+
+    @Query("SELECT * FROM plugin_sources WHERE catalogId = :id")
+    suspend fun source(id: String): PluginSourceEntity?
+
+    @Query("SELECT * FROM plugin_sources")
+    suspend fun sources(): List<PluginSourceEntity>
+
+    @Query("DELETE FROM plugin_sources WHERE catalogId = :id")
+    suspend fun deleteSource(id: String)
+
+    @Query("SELECT * FROM plugin_storage WHERE pluginId = :pluginId AND `key` = :key")
+    suspend fun storage(pluginId: String, key: String): PluginStorageEntity?
+
+    @Query("SELECT `key` FROM plugin_storage WHERE pluginId = :pluginId")
+    suspend fun storageKeys(pluginId: String): List<String>
+
+    @Query("SELECT * FROM plugin_storage WHERE pluginId = :pluginId")
+    suspend fun storageAll(pluginId: String): List<PluginStorageEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertStorage(row: PluginStorageEntity)
+
+    @Query("DELETE FROM plugin_storage WHERE pluginId = :pluginId AND `key` = :key")
+    suspend fun deleteStorageKey(pluginId: String, key: String)
+
+    @Query("DELETE FROM plugin_storage WHERE pluginId = :pluginId")
+    suspend fun deleteStorage(pluginId: String)
+
+    @Query("SELECT * FROM plugin_listing_cache WHERE catalogId = :catalogId AND kind = :kind AND query = :query AND page = :page")
+    suspend fun listing(catalogId: String, kind: String, query: String, page: Int): PluginListingCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertListing(row: PluginListingCacheEntity)
+
+    @Query("DELETE FROM plugin_listing_cache WHERE catalogId = :id")
+    suspend fun deleteListings(id: String)
+
+    @Query("SELECT * FROM plugin_detail_cache WHERE catalogId = :catalogId AND vodId = :vodId")
+    suspend fun detail(catalogId: String, vodId: String): PluginDetailCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDetail(row: PluginDetailCacheEntity)
+
+    @Query("SELECT vodId FROM plugin_detail_cache WHERE catalogId = :catalogId ORDER BY fetchedAt ASC")
+    suspend fun detailOrder(catalogId: String): List<String>
+
+    @Query("DELETE FROM plugin_detail_cache WHERE catalogId = :catalogId AND vodId = :vodId")
+    suspend fun deleteDetail(catalogId: String, vodId: String)
+
+    @Query("DELETE FROM plugin_detail_cache WHERE catalogId = :id")
+    suspend fun deleteDetails(id: String)
+}

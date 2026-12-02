@@ -1,0 +1,331 @@
+package com.holyvideo.app.plugin
+
+import com.holyvideo.app.cms.ApiClass
+import com.holyvideo.app.cms.CmsUrls
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+
+data class PluginChip(val id: String, val label: String)
+
+data class PluginSort(val key: String, val name: String, val default: Boolean)
+
+data class PluginChannel(
+    val id: String,
+    val label: String,
+    val sorts: List<PluginSort>,
+    val kind: String = "",
+    val route: String = "",
+) {
+    val posts: Boolean get() = kind.equals(PluginRoutes.POST, ignoreCase = true)
+}
+
+data class PluginCapabilities(
+    val home: Boolean,
+    val search: Boolean,
+    val categories: Boolean,
+    val tags: Boolean,
+    val episodes: Boolean,
+    val related: Boolean,
+    val hls: Boolean,
+    val mp4: Boolean,
+    val lines: Boolean,
+) {
+    fun summary(): String {
+        val parts = buildList {
+            if (home) add("首页")
+            if (search) add("搜索")
+            if (categories) add("分类")
+            if (tags) add("标签")
+            if (related) add("相关")
+            if (lines) add("线路")
+            if (episodes) add("选集")
+        }
+        return if (parts.isEmpty()) "外部源插件" else parts.joinToString("·")
+    }
+}
+
+data class PluginDocument(
+    val rawJson: String,
+    val id: String,
+    val name: String,
+    val version: String,
+    val apiVersion: String,
+    val code: String,
+    val updateUrls: List<String>,
+    val origins: List<String>,
+    val mediaOrigins: List<String>,
+    val publishOrigins: List<String>,
+    val capabilities: PluginCapabilities,
+    val shortcuts: List<PluginChip>,
+    val channels: List<PluginChannel>,
+    val cover: CoverCipherSpec?,
+    val poster: String = "",
+    val signaturePresent: Boolean,
+) {
+    val catalogId: String get() = PluginIds.catalogId(id)
+}
+
+object PluginIds {
+    fun catalogId(manifestId: String): String {
+        val safe = manifestId.trim()
+            .lowercase()
+            .replace(Regex("[^a-z0-9._-]"), "-")
+            .trim('-')
+            .take(100)
+            .ifBlank { "source" }
+        return "plugin.$safe"
+    }
+}
+
+data class PluginPreviewItem(
+    val id: String,
+    val name: String,
+    val version: String,
+    val summary: String,
+    val origins: String,
+    val installed: Boolean,
+)
+
+object PluginPreview {
+    fun items(documents: List<PluginDocument>, installedIds: Set<String>): List<PluginPreviewItem> {
+        return documents.map { document ->
+            PluginPreviewItem(
+                id = document.id,
+                name = document.name,
+                version = document.version,
+                summary = document.capabilities.summary(),
+                origins = (document.origins + document.mediaOrigins).distinct().joinToString(" "),
+                installed = document.id in installedIds || document.catalogId in installedIds,
+            )
+        }
+    }
+}
+
+/**
+ * Reads a plugin package into a preview. It does not run the script.
+ */
+object PluginPackageParser {
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    fun looksLikePackage(text: String): Boolean {
+        val root = parseObject(text) ?: return false
+        return hasPackageKeys(root)
+    }
+
+    fun parse(text: String): PluginDocument {
+        val body = text.removePrefix("\uFEFF").trim()
+        val root = parseObject(body) ?: throw PluginInputException("插件包不是 JSON。")
+        if (!hasPackageKeys(root)) throw PluginInputException("这不是插件包。")
+        if (!schemaOne(root["schemaVersion"])) throw PluginInputException("只接受插件包版本 1。")
+        val manifest = root["manifest"] as? JsonObject ?: throw PluginInputException("插件清单缺失。")
+        if (!schemaOne(manifest["schemaVersion"] ?: JsonPrimitive(1))) {
+            throw PluginInputException("只接受插件包版本 1。")
+        }
+        val code = primitive(root["code"])
+        if (code.isBlank()) throw PluginInputException("插件没有脚本。")
+        val updateUrls = stringList(root["updateUrls"] as? JsonArray ?: throw PluginInputException("插件缺少更新地址。"))
+        updateUrls.forEach { url ->
+            if (url.isNotBlank()) requireHttps(url, "更新地址")
+        }
+        val runtime = manifest["runtime"] as? JsonObject ?: throw PluginInputException("插件没有运行时。")
+        val kind = primitive(runtime["kind"])
+        if (!kind.equals("quickjs", ignoreCase = true)) throw PluginInputException("不认识这个运行时。")
+        val entry = primitive(runtime["entry"])
+        if (!entry.equals("inline", ignoreCase = true)) throw PluginInputException("插件入口必须是内联脚本。")
+        val api = primitive(manifest["apiVersion"]).ifBlank { "0" }
+        if (api != "1") throw PluginInputException("只接受接口版本 1。")
+        val id = primitive(manifest["id"])
+        if (id.isBlank() || id.length > 120 || id.any { it.isISOControl() }) {
+            throw PluginInputException("插件编号无效。")
+        }
+        val name = primitive(manifest["name"]).ifBlank { id }
+        val version = primitive(manifest["version"]).ifBlank { "0" }
+        val network = manifest["network"] as? JsonObject
+        val origins = stringList(network?.get("origins") as? JsonArray)
+        val media = stringList(network?.get("mediaOrigins") as? JsonArray)
+        val publish = stringList(network?.get("publishOrigins") as? JsonArray)
+        (origins + media + publish).forEach { requireHttps(it, "来源") }
+        val capabilities = capabilities(manifest["capabilities"] as? JsonObject)
+        val catalog = manifest["catalog"] as? JsonObject
+        val shortcuts = chips(catalog?.get("shortcuts") as? JsonArray)
+        val channels = channels(catalog?.get("channels") as? JsonArray)
+        val cover = cover(manifest)
+        val poster = poster(manifest)
+        val signature = root.containsKey("signature") ||
+            root.containsKey("signatures") ||
+            manifest.containsKey("signature") ||
+            manifest.containsKey("signatures")
+        return PluginDocument(
+            rawJson = body,
+            id = id,
+            name = name,
+            version = version,
+            apiVersion = api,
+            code = code,
+            updateUrls = updateUrls,
+            origins = origins,
+            mediaOrigins = media,
+            publishOrigins = publish,
+            capabilities = capabilities,
+            shortcuts = shortcuts,
+            channels = channels,
+            cover = cover,
+            poster = poster,
+            signaturePresent = signature,
+        )
+    }
+
+    private fun hasPackageKeys(root: JsonObject): Boolean {
+        return root.containsKey("schemaVersion") &&
+            root.containsKey("manifest") &&
+            root.containsKey("code") &&
+            root.containsKey("updateUrls")
+    }
+
+    private fun schemaOne(value: JsonElement?): Boolean {
+        val primitive = value as? JsonPrimitive ?: return false
+        return primitive.intOrNull == 1 || primitive.contentOrNull == "1"
+    }
+
+    private fun capabilities(obj: JsonObject?): PluginCapabilities {
+        val catalog = obj?.get("catalog") as? JsonObject
+        val detail = obj?.get("detail") as? JsonObject
+        val playback = obj?.get("playback") as? JsonObject
+        return PluginCapabilities(
+            home = flag(obj, "home"),
+            search = flag(obj, "search"),
+            categories = flag(catalog, "categories"),
+            tags = flag(catalog, "tags"),
+            episodes = flag(detail, "episodes"),
+            related = flag(detail, "related"),
+            hls = flag(playback, "hls"),
+            mp4 = flag(playback, "mp4"),
+            lines = flag(obj, "lines"),
+        )
+    }
+
+    private fun chips(array: JsonArray?): List<PluginChip> {
+        if (array == null) return emptyList()
+        return array.mapNotNull { element ->
+            val obj = element as? JsonObject ?: return@mapNotNull null
+            val id = primitive(obj["id"]).ifBlank { primitive(obj["key"]) }
+            val label = primitive(obj["label"]).ifBlank { primitive(obj["name"]) }.ifBlank { id }
+            if (id.isBlank()) null else PluginChip(id, label)
+        }
+    }
+
+    private fun channels(array: JsonArray?): List<PluginChannel> {
+        if (array == null) return emptyList()
+        return array.mapNotNull { element ->
+            val obj = element as? JsonObject ?: return@mapNotNull null
+            val id = primitive(obj["id"]).ifBlank { primitive(obj["key"]) }
+            val label = primitive(obj["label"]).ifBlank { primitive(obj["name"]) }.ifBlank { id }
+            if (id.isBlank()) return@mapNotNull null
+            val preview = obj["preview"] as? JsonObject
+            val kind = primitive(obj["kind"])
+                .ifBlank { primitive(preview?.get("moreKind")) }
+                .ifBlank { primitive(obj["moreKind"]) }
+            val route = primitive(preview?.get("cate"))
+                .ifBlank { primitive(obj["moreCate"]) }
+                .ifBlank { primitive(preview?.get("moreCate")) }
+            PluginChannel(id, label, sorts(obj["sorts"]), kind, route)
+        }
+    }
+
+    private fun sorts(value: JsonElement?): List<PluginSort> {
+        val array = value as? JsonArray ?: return emptyList()
+        val parsed = array.mapIndexedNotNull { index, element ->
+            when (element) {
+                is JsonPrimitive -> {
+                    val key = element.contentOrNull?.trim().orEmpty()
+                    if (key.isBlank()) null else PluginSort(key, key, index == 0)
+                }
+                is JsonObject -> {
+                    val key = primitive(element["key"]).ifBlank { primitive(element["id"]) }
+                    if (key.isBlank()) return@mapIndexedNotNull null
+                    val name = primitive(element["name"]).ifBlank { primitive(element["label"]) }.ifBlank { key }
+                    PluginSort(key, name, flag(element, "default"))
+                }
+                else -> null
+            }
+        }
+        if (parsed.none { it.default } && parsed.isNotEmpty()) {
+            return parsed.mapIndexed { index, sort -> if (index == 0) sort.copy(default = true) else sort }
+        }
+        return parsed
+    }
+
+    private fun cover(manifest: JsonObject): CoverCipherSpec? {
+        val media = manifest["media"] as? JsonObject
+        val obj = (manifest["cover"] as? JsonObject)
+            ?: (manifest["images"] as? JsonObject)
+            ?: (media?.get("imageDecrypt") as? JsonObject)
+            ?: return null
+        val algorithm = primitive(obj["algorithm"]).ifBlank { primitive(obj["decrypt"]) }
+        if (algorithm.isBlank() && primitive(obj["key"]).isBlank()) return null
+        if (!algorithm.equals("aes-128-cbc", ignoreCase = true)) {
+            throw PluginInputException("不认识这种封面加密。")
+        }
+        val key = primitive(obj["key"])
+        val iv = primitive(obj["iv"])
+        if (key.isBlank() || iv.isBlank()) throw PluginInputException("封面密钥不完整。")
+        return CoverCipherSpec(algorithm.lowercase(), key, iv)
+    }
+
+    private fun poster(manifest: JsonObject): String {
+        val cover = manifest["cover"] as? JsonObject
+        val images = manifest["images"] as? JsonObject
+        val media = manifest["media"] as? JsonObject
+        val raw = primitive(cover?.get("url"))
+            .ifBlank { primitive(cover?.get("poster")) }
+            .ifBlank { primitive(cover?.get("image")) }
+            .ifBlank { primitive(images?.get("url")) }
+            .ifBlank { primitive(images?.get("poster")) }
+            .ifBlank { primitive(media?.get("poster")) }
+            .ifBlank { primitive(media?.get("image")) }
+            .ifBlank { primitive(manifest["poster"]) }
+            .ifBlank { primitive(manifest["image"]) }
+        return raw.takeIf { PluginCover.allowed(it) }.orEmpty()
+    }
+
+    private fun requireHttps(raw: String, label: String) {
+        when (val classified = CmsUrls.classifyApi(raw)) {
+            is ApiClass.Https -> Unit
+            is ApiClass.Http -> throw PluginInputException("$label 只接受 HTTPS。")
+            is ApiClass.Rejected -> throw PluginInputException("$label${classified.reason}。")
+        }
+    }
+
+    private fun stringList(array: JsonArray?): List<String> {
+        if (array == null) return emptyList()
+        return array.mapNotNull { element ->
+            val text = primitive(element).trim()
+            text.ifBlank { null }
+        }
+    }
+
+    private fun flag(obj: JsonObject?, key: String): Boolean {
+        val value = obj?.get(key) as? JsonPrimitive ?: return false
+        return value.booleanOrNull == true || value.contentOrNull == "true" || value.intOrNull == 1
+    }
+
+    private fun primitive(value: JsonElement?): String {
+        return (value as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+    }
+
+    private fun parseObject(text: String): JsonObject? {
+        val body = text.removePrefix("\uFEFF").trim()
+        if (!body.startsWith("{")) return null
+        return try {
+            json.parseToJsonElement(body) as? JsonObject
+        } catch (_: Exception) {
+            null
+        }
+    }
+}

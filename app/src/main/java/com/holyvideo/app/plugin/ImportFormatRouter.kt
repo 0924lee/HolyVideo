@@ -1,0 +1,112 @@
+package com.holyvideo.app.plugin
+
+import com.holyvideo.app.cms.ApiClass
+import com.holyvideo.app.cms.CmsPayload
+import com.holyvideo.app.cms.CmsUrls
+import com.holyvideo.app.cms.SubscriptionParser
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import java.net.URI
+import java.net.URLDecoder
+
+sealed class ImportDecision {
+    data class Plugin(val document: PluginDocument) : ImportDecision()
+    data class Fetch(val url: String) : ImportDecision()
+    data class MacCms(val json: String) : ImportDecision()
+    data class Playlist(val text: String) : ImportDecision()
+    data class Failed(val message: String) : ImportDecision()
+    data class Plain(val text: String) : ImportDecision()
+}
+
+/**
+ * Decides what an import string is before [SubscriptionParser].
+ * Deep links and share codes that fail stay here. They are not handed to MacCMS.
+ */
+object ImportFormatRouter {
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    fun route(raw: String): ImportDecision {
+        val text = raw.removePrefix("\uFEFF").trim()
+        if (text.isEmpty()) return ImportDecision.Failed("请输入内容。")
+        if (text.startsWith("hghubx://")) return deepLink(text)
+        if (ShareCode.matches(text)) return share(text)
+        if (PluginPackageParser.looksLikePackage(text)) return pluginOrFail(text)
+        val revealed = CmsPayload.reveal(text)
+        if (revealed != text && PluginPackageParser.looksLikePackage(revealed)) return pluginOrFail(revealed)
+        if (ShareCode.matches(revealed)) return share(revealed)
+        if (SubscriptionParser.looksLike(revealed)) return ImportDecision.MacCms(revealed)
+        if (hasPosts(revealed)) return ImportDecision.Playlist(revealed)
+        return ImportDecision.Plain(text)
+    }
+
+    private fun deepLink(text: String): ImportDecision {
+        val uri = runCatching { URI(text) }.getOrNull()
+            ?: return ImportDecision.Failed("这个链接无法解析。")
+        if (uri.scheme != "hghubx") return ImportDecision.Failed("这个链接不是导入。")
+        val host = uri.host.orEmpty()
+        val path = uri.path.orEmpty().trim('/')
+        val import = host.equals("import", ignoreCase = true) || path.equals("import", ignoreCase = true)
+        if (!import) return ImportDecision.Failed("这个链接不是导入。")
+        val query = query(uri.rawQuery)
+        val picked = listOf("url", "src", "code").firstOrNull { key -> !query[key].isNullOrBlank() }
+            ?: return ImportDecision.Failed("链接里没有地址或分享码。")
+        val value = query[picked].orEmpty().trim()
+        return when (picked) {
+            "code" -> share(value)
+            else -> httpsAddress(value)
+        }
+    }
+
+    private fun httpsAddress(value: String): ImportDecision {
+        return when (val classified = CmsUrls.classifyApi(value)) {
+            is ApiClass.Https -> ImportDecision.Fetch(classified.canonical)
+            is ApiClass.Http -> ImportDecision.Failed("只接受 HTTPS 插件包地址。")
+            is ApiClass.Rejected -> ImportDecision.Failed("只接受 HTTPS 插件包地址。")
+        }
+    }
+
+    private fun share(text: String): ImportDecision {
+        val json = try {
+            ShareCode.decode(text)
+        } catch (error: PluginInputException) {
+            return ImportDecision.Failed(error.message ?: "分享码无法解码。")
+        }
+        return pluginOrFail(json)
+    }
+
+    private fun pluginOrFail(text: String): ImportDecision {
+        return try {
+            ImportDecision.Plugin(PluginPackageParser.parse(text))
+        } catch (error: PluginInputException) {
+            ImportDecision.Failed(error.message ?: "这不是可用的插件包。")
+        }
+    }
+
+    private fun hasPosts(text: String): Boolean {
+        val body = text.trim()
+        if (!body.startsWith("{")) return false
+        val root = try {
+            json.parseToJsonElement(body) as? JsonObject
+        } catch (_: Exception) {
+            null
+        } ?: return false
+        return root["posts"] is JsonArray
+    }
+
+    private fun query(raw: String?): Map<String, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        val out = linkedMapOf<String, String>()
+        raw.split('&').forEach { pair ->
+            if (pair.isBlank()) return@forEach
+            val key = decode(pair.substringBefore('='))
+            val value = decode(pair.substringAfter('=', ""))
+            if (key.isNotBlank() && key !in out) out[key] = value
+        }
+        return out
+    }
+
+    private fun decode(text: String): String {
+        return runCatching { URLDecoder.decode(text, Charsets.UTF_8.name()) }.getOrDefault(text).trim()
+    }
+}

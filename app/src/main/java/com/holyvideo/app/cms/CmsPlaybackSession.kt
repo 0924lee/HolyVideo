@@ -14,6 +14,8 @@ data class CmsPlaybackSession(
     val lineIndex: Int,
     val episodeIndex: Int,
     val kind: String = "",
+    val lazyPlayback: Boolean = false,
+    val stream: String = "",
 )
 
 /**
@@ -39,6 +41,8 @@ object CmsSessions {
         lineIndex: Int,
         episodeIndex: Int,
         kind: String = "",
+        lazyPlayback: Boolean = false,
+        stream: String = "",
     ): CmsPlaybackSession {
         val remembered = lineMemory[CmsProgress.lineMemory(catalogId, vodId)]
         val line = if (remembered != null && remembered in lines.indices) remembered else lineIndex
@@ -53,6 +57,8 @@ object CmsSessions {
             lineIndex = line.coerceIn(0, (lines.size - 1).coerceAtLeast(0)),
             episodeIndex = episodeIndex.coerceAtLeast(0),
             kind = kind.trim(),
+            lazyPlayback = lazyPlayback,
+            stream = stream.trim(),
         )
         put(session)
         return session

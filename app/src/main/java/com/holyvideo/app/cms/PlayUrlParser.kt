@@ -3,6 +3,7 @@ package com.holyvideo.app.cms
 data class CmsEpisode(
     val title: String,
     val url: String,
+    val token: String = "",
 ) {
     val cleartext: Boolean get() = url.trim().lowercase().startsWith("http://")
 }

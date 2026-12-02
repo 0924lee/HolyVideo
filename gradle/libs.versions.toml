@@ -23,6 +23,7 @@ media3 = "1.10.1"
 pikpak = "3.1.0"
 ktor = "3.6.2"
 junit = "4.13.2"
+jsoup = "1.18.3"
 security = "1.1.0"
 navigationevent = "1.1.2"
 
@@ -60,6 +61,7 @@ media3-exoplayer-hls = { module = "androidx.media3:media3-exoplayer-hls", versio
 pikpak = { module = "io.github.nihildigit:pikpak-kotlin", version.ref = "pikpak" }
 ktor-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
 junit = { module = "junit:junit", version.ref = "junit" }
+jsoup = { module = "org.jsoup:jsoup", version.ref = "jsoup" }
 androidx-security = { module = "androidx.security:security-crypto", version.ref = "security" }
 
 [plugins]

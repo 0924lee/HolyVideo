@@ -1,0 +1,325 @@
+/*
+ * JNI bridge for one QuickJS context per plugin.
+ * The libc module is not linked. Scripts only reach the host through __hvBridge.
+ */
+#include <jni.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "quickjs.h"
+
+#define HV_MEM_LIMIT ((size_t)16 * 1024 * 1024)
+#define HV_STACK_LIMIT ((size_t)512 * 1024)
+
+typedef struct HvRuntime {
+    JSRuntime *rt;
+    JSContext *ctx;
+    JNIEnv *env;
+    jlong token;
+    int64_t deadline_ms;
+    int timed_out;
+} HvRuntime;
+
+static const char BOOT[] =
+    "var __hvExports = {};\n"
+    "var host = (function(){\n"
+    "  function call(op, payload){\n"
+    "    var result = JSON.parse(__hvBridge(op, JSON.stringify(payload == null ? {} : payload)));\n"
+    "    if (result && result.ok === false && result.message) throw new Error(String(result.message));\n"
+    "    return result;\n"
+    "  }\n"
+    "  function fields(op, names){\n"
+    "    var obj = {};\n"
+    "    names.forEach(function(name){\n"
+    "      Object.defineProperty(obj, name, { enumerable: true, get: function(){ return call(op, {})[name]; } });\n"
+    "    });\n"
+    "    return obj;\n"
+    "  }\n"
+    "  return {\n"
+    "    fetch: function(req){ return call('fetch', req || {}); },\n"
+    "    storage: {\n"
+    "      get: function(key){ return call('storage.get', {key: String(key)}).value; },\n"
+    "      set: function(key, val){ return call('storage.set', {key: String(key), val: val == null ? '' : String(val)}); }\n"
+    "    },\n"
+    "    crypto: {\n"
+    "      sha256: function(data){ return call('crypto.sha256', typeof data === 'string' ? {text: data} : (data || {})); },\n"
+    "      hmacSha256: function(data){ return call('crypto.hmacSha256', data || {}); },\n"
+    "      randomBytes: function(n){ return call('crypto.randomBytes', {n: n}); },\n"
+    "      base64Encode: function(data){ return call('crypto.base64Encode', typeof data === 'string' ? {text: data} : (data || {})); },\n"
+    "      base64Decode: function(data){\n"
+    "        var result = call('crypto.base64Decode', typeof data === 'string' ? {b64: data} : (data || {}));\n"
+    "        return result && typeof result.text === 'string' ? result.text : result;\n"
+    "      },\n"
+    "      p256: function(){ return call('crypto.p256', {}); },\n"
+    "      p256Shared: function(data){ return call('crypto.p256Shared', data || {}); },\n"
+    "      derive: function(data){ return call('crypto.derive', data || {}); },\n"
+    "      aesGcmEncrypt: function(data){ return call('crypto.aesGcmEncrypt', data || {}); },\n"
+    "      aesGcmDecrypt: function(data){ return call('crypto.aesGcmDecrypt', data || {}); },\n"
+    "      ecdhP256Create: function(){ return call('crypto.ecdhP256Create', {}); },\n"
+    "      ecdhP256Derive: function(handle, serverPub, salt, infos){\n"
+    "        return call('crypto.ecdhP256Derive', { handle: handle == null ? '' : String(handle), serverPub: serverPub == null ? '' : String(serverPub), salt: salt == null ? '' : String(salt), infos: infos || [] });\n"
+    "      },\n"
+    "      aes256GcmEncrypt: function(data){ return call('crypto.aes256GcmEncrypt', data || {}); },\n"
+    "      aes256GcmDecrypt: function(data){ return call('crypto.aes256GcmDecrypt', data || {}); }\n"
+    "    },\n"
+    "    htmlQuery: function(html, selector){\n"
+    "      var result = call('htmlQuery', {html: html == null ? '' : String(html), selector: selector == null ? '' : String(selector)});\n"
+    "      return result && result.items ? result.items : [];\n"
+    "    },\n"
+    "    info: fields('info', ['baseUrl','id','version','origins','mediaOrigins','publishOrigins','limits']),\n"
+    "    auth: fields('auth', ['token'])\n"
+    "  };\n"
+    "})();\n"
+    "function __hvInstall(code){\n"
+    "  var module = { exports: {} };\n"
+    "  var exports = module.exports;\n"
+    "  (new Function('module', 'exports', 'host', String(code)))(module, exports, host);\n"
+    "  __hvExports = module.exports || {};\n"
+    "  return 'ok';\n"
+    "}\n"
+    "function __hvInvoke(name, argsJson){\n"
+    "  var fn = __hvExports && __hvExports[name];\n"
+    "  if (typeof fn !== 'function') return JSON.stringify({__hv:'missing'});\n"
+    "  var args = {};\n"
+    "  if (argsJson) args = JSON.parse(argsJson);\n"
+    "  var result = fn(args);\n"
+    "  if (typeof result === 'undefined') result = null;\n"
+    "  return JSON.stringify(result);\n"
+    "}\n";
+
+static int64_t now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static int interrupt_handler(JSRuntime *rt, void *opaque) {
+    HvRuntime *hv = (HvRuntime *)opaque;
+    (void)rt;
+    if (hv->deadline_ms > 0 && now_ms() > hv->deadline_ms) {
+        hv->timed_out = 1;
+        return 1;
+    }
+    return 0;
+}
+
+static JSValue js_bridge(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    HvRuntime *hv = (HvRuntime *)JS_GetContextOpaque(ctx);
+    const char *op = NULL;
+    const char *payload = NULL;
+    jstring jop = NULL;
+    jstring jpayload = NULL;
+    jstring jresult = NULL;
+    const char *result_chars = NULL;
+    JSValue out;
+    (void)this_val;
+    if (hv == NULL || hv->env == NULL) {
+        return JS_ThrowInternalError(ctx, "host is closed");
+    }
+    if (argc > 0) op = JS_ToCString(ctx, argv[0]);
+    if (argc > 1) payload = JS_ToCString(ctx, argv[1]);
+    jop = (*hv->env)->NewStringUTF(hv->env, op != NULL ? op : "");
+    jpayload = (*hv->env)->NewStringUTF(hv->env, payload != NULL ? payload : "{}");
+    if (op != NULL) JS_FreeCString(ctx, op);
+    if (payload != NULL) JS_FreeCString(ctx, payload);
+    if (jop == NULL || jpayload == NULL) {
+        return JS_ThrowInternalError(ctx, "host call failed");
+    }
+    {
+        jclass cls = (*hv->env)->FindClass(hv->env, "com/holyvideo/app/plugin/QuickJsNative");
+        jmethodID mid;
+        if (cls == NULL) {
+            (*hv->env)->ExceptionClear(hv->env);
+            return JS_ThrowInternalError(ctx, "host call failed");
+        }
+        mid = (*hv->env)->GetStaticMethodID(
+            hv->env,
+            cls,
+            "dispatch",
+            "(JLjava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+        if (mid == NULL) {
+            (*hv->env)->ExceptionClear(hv->env);
+            return JS_ThrowInternalError(ctx, "host call failed");
+        }
+        jresult = (jstring)(*hv->env)->CallStaticObjectMethod(hv->env, cls, mid, hv->token, jop, jpayload);
+        if ((*hv->env)->ExceptionCheck(hv->env)) {
+            (*hv->env)->ExceptionClear(hv->env);
+            return JS_ThrowInternalError(ctx, "host call failed");
+        }
+    }
+    if (jresult == NULL) {
+        return JS_ThrowInternalError(ctx, "host call failed");
+    }
+    result_chars = (*hv->env)->GetStringUTFChars(hv->env, jresult, NULL);
+    out = JS_NewString(ctx, result_chars != NULL ? result_chars : "");
+    if (result_chars != NULL) (*hv->env)->ReleaseStringUTFChars(hv->env, jresult, result_chars);
+    return out;
+}
+
+static char *exception_message(JSContext *ctx) {
+    JSValue exc = JS_GetException(ctx);
+    const char *text = JS_ToCString(ctx, exc);
+    char *copy = strdup(text != NULL ? text : "脚本运行失败。");
+    if (text != NULL) JS_FreeCString(ctx, text);
+    JS_FreeValue(ctx, exc);
+    return copy;
+}
+
+static jstring return_status(JNIEnv *env, int failed, const char *text) {
+    char *buffer;
+    jstring out;
+    size_t len = strlen(text != NULL ? text : "");
+    buffer = (char *)malloc(len + 3);
+    if (buffer == NULL) {
+        return (*env)->NewStringUTF(env, "1\n脚本运行失败。");
+    }
+    buffer[0] = failed ? '1' : '0';
+    buffer[1] = '\n';
+    memcpy(buffer + 2, text != NULL ? text : "", len + 1);
+    out = (*env)->NewStringUTF(env, buffer);
+    free(buffer);
+    return out;
+}
+
+static jstring call_named(JNIEnv *env, HvRuntime *hv, const char *name, int argc, JSValueConst *argv, int timeout_ms) {
+    JSValue global;
+    JSValue fn;
+    JSValue result;
+    jstring out;
+    hv->env = env;
+    hv->timed_out = 0;
+    hv->deadline_ms = now_ms() + (timeout_ms > 0 ? timeout_ms : 12000);
+    global = JS_GetGlobalObject(hv->ctx);
+    fn = JS_GetPropertyStr(hv->ctx, global, name);
+    if (JS_IsException(fn) || JS_IsUndefined(fn)) {
+        JS_FreeValue(hv->ctx, fn);
+        JS_FreeValue(hv->ctx, global);
+        hv->env = NULL;
+        hv->deadline_ms = 0;
+        return return_status(env, 1, "脚本运行失败。");
+    }
+    result = JS_Call(hv->ctx, fn, JS_UNDEFINED, argc, argv);
+    JS_FreeValue(hv->ctx, fn);
+    JS_FreeValue(hv->ctx, global);
+    hv->deadline_ms = 0;
+    hv->env = NULL;
+    if (hv->timed_out || JS_IsException(result)) {
+        char *message = hv->timed_out ? strdup("脚本运行超时。") : exception_message(hv->ctx);
+        JS_FreeValue(hv->ctx, result);
+        out = return_status(env, 1, message != NULL ? message : "脚本运行失败。");
+        free(message);
+        return out;
+    }
+    {
+        const char *text = JS_ToCString(hv->ctx, result);
+        out = return_status(env, 0, text != NULL ? text : "");
+        if (text != NULL) JS_FreeCString(hv->ctx, text);
+        JS_FreeValue(hv->ctx, result);
+        return out;
+    }
+}
+
+JNIEXPORT jlong JNICALL Java_com_holyvideo_app_plugin_QuickJsNative_nativeCreate(JNIEnv *env, jclass cls) {
+    HvRuntime *hv;
+    JSValue global;
+    JSValue bridge;
+    JSValue boot;
+    (void)cls;
+    hv = (HvRuntime *)calloc(1, sizeof(HvRuntime));
+    if (hv == NULL) return 0;
+    hv->rt = JS_NewRuntime();
+    if (hv->rt == NULL) {
+        free(hv);
+        return 0;
+    }
+    JS_SetMemoryLimit(hv->rt, HV_MEM_LIMIT);
+    JS_SetMaxStackSize(hv->rt, HV_STACK_LIMIT);
+    JS_SetInterruptHandler(hv->rt, interrupt_handler, hv);
+    hv->ctx = JS_NewContext(hv->rt);
+    if (hv->ctx == NULL) {
+        JS_FreeRuntime(hv->rt);
+        free(hv);
+        return 0;
+    }
+    hv->token = (jlong)hv;
+    JS_SetContextOpaque(hv->ctx, hv);
+    global = JS_GetGlobalObject(hv->ctx);
+    bridge = JS_NewCFunction(hv->ctx, js_bridge, "__hvBridge", 2);
+    JS_SetPropertyStr(hv->ctx, global, "__hvBridge", bridge);
+    JS_FreeValue(hv->ctx, global);
+    hv->env = env;
+    boot = JS_Eval(hv->ctx, BOOT, sizeof(BOOT) - 1, "hv-boot.js", JS_EVAL_TYPE_GLOBAL);
+    hv->env = NULL;
+    if (JS_IsException(boot)) {
+        char *message = exception_message(hv->ctx);
+        free(message);
+        JS_FreeValue(hv->ctx, boot);
+        JS_FreeContext(hv->ctx);
+        JS_FreeRuntime(hv->rt);
+        free(hv);
+        return 0;
+    }
+    JS_FreeValue(hv->ctx, boot);
+    return (jlong)hv;
+}
+
+JNIEXPORT void JNICALL Java_com_holyvideo_app_plugin_QuickJsNative_nativeDestroy(JNIEnv *env, jclass cls, jlong token) {
+    HvRuntime *hv = (HvRuntime *)token;
+    (void)env;
+    (void)cls;
+    if (hv == NULL) return;
+    JS_FreeContext(hv->ctx);
+    JS_FreeRuntime(hv->rt);
+    free(hv);
+}
+
+JNIEXPORT jstring JNICALL Java_com_holyvideo_app_plugin_QuickJsNative_nativeInstall(
+    JNIEnv *env,
+    jclass cls,
+    jlong token,
+    jstring code,
+    jint timeout_ms) {
+    HvRuntime *hv = (HvRuntime *)token;
+    const char *chars;
+    JSValue arg;
+    jstring out;
+    (void)cls;
+    if (hv == NULL || code == NULL) return return_status(env, 1, "脚本运行失败。");
+    chars = (*env)->GetStringUTFChars(env, code, NULL);
+    if (chars == NULL) return return_status(env, 1, "脚本运行失败。");
+    arg = JS_NewString(hv->ctx, chars);
+    (*env)->ReleaseStringUTFChars(env, code, chars);
+    out = call_named(env, hv, "__hvInstall", 1, &arg, timeout_ms);
+    JS_FreeValue(hv->ctx, arg);
+    return out;
+}
+
+JNIEXPORT jstring JNICALL Java_com_holyvideo_app_plugin_QuickJsNative_nativeCall(
+    JNIEnv *env,
+    jclass cls,
+    jlong token,
+    jstring method,
+    jstring args,
+    jint timeout_ms) {
+    HvRuntime *hv = (HvRuntime *)token;
+    const char *method_chars;
+    const char *args_chars;
+    JSValue argv[2];
+    jstring out;
+    (void)cls;
+    if (hv == NULL || method == NULL) return return_status(env, 1, "脚本运行失败。");
+    method_chars = (*env)->GetStringUTFChars(env, method, NULL);
+    args_chars = args != NULL ? (*env)->GetStringUTFChars(env, args, NULL) : NULL;
+    if (method_chars == NULL) return return_status(env, 1, "脚本运行失败。");
+    argv[0] = JS_NewString(hv->ctx, method_chars);
+    argv[1] = JS_NewString(hv->ctx, args_chars != NULL ? args_chars : "{}");
+    (*env)->ReleaseStringUTFChars(env, method, method_chars);
+    if (args != NULL && args_chars != NULL) (*env)->ReleaseStringUTFChars(env, args, args_chars);
+    out = call_named(env, hv, "__hvInvoke", 2, argv, timeout_ms);
+    JS_FreeValue(hv->ctx, argv[0]);
+    JS_FreeValue(hv->ctx, argv[1]);
+    return out;
+}
