@@ -325,13 +325,10 @@ class PluginRepository(
 
     suspend fun coverBytes(catalogId: String, url: String): ByteArray? = withContext(Dispatchers.IO) {
         if (!PluginCover.allowed(url)) return@withContext null
-        val key = PluginCover.cacheKey(catalogId, url, PluginCover.generation(coverSpec(catalogId)))
+        val spec = coverSpec(catalogId)
+        val key = PluginCover.cacheKey(catalogId, url, PluginCover.generation(spec))
         PluginCoverFlight.share(key) {
-            val response = wire.exchange(
-                PluginHttpRequest(url, "GET", emptyMap(), ByteArray(0), PluginHost.DEFAULT_TIMEOUT),
-            )
-            if (!response.ok) return@share null
-            PluginCover.reveal(response.body, coverSpec(catalogId))
+            PluginCoverPull.bytes(url, spec)
         }
     }
 

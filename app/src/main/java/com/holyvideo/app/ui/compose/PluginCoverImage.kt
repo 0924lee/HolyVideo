@@ -25,6 +25,7 @@ import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import com.holyvideo.app.HolyVideoApp
 import com.holyvideo.app.plugin.PluginCover
+import com.holyvideo.app.plugin.PluginCoverChain
 import com.holyvideo.app.plugin.PluginCoverImages
 import com.holyvideo.app.plugin.PluginCoverModel
 import kotlinx.coroutines.delay
@@ -32,35 +33,38 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 internal fun rememberPluginBitmap(catalogId: String, url: String, reload: Int = 0, onFailed: () -> Unit = {}): ImageBitmap? {
+    return rememberPluginBitmap(catalogId, listOf(url), reload, onFailed)
+}
+
+@Composable
+internal fun rememberPluginBitmap(
+    catalogId: String,
+    urls: List<String>,
+    reload: Int = 0,
+    onFailed: () -> Unit = {},
+): ImageBitmap? {
     val context = LocalContext.current
     val app = context.applicationContext as HolyVideoApp
-    var image by remember(catalogId, url, reload) { mutableStateOf<ImageBitmap?>(null) }
-    var attempt by remember(catalogId, url, reload) { mutableIntStateOf(0) }
-    LaunchedEffect(catalogId, url, reload, attempt) {
-        if (url.isBlank()) {
+    var image by remember(catalogId, urls, reload) { mutableStateOf<ImageBitmap?>(null) }
+    var attempt by remember(catalogId, urls, reload) { mutableIntStateOf(0) }
+    LaunchedEffect(catalogId, urls, reload, attempt) {
+        val allowed = urls.map { it.trim() }.filter { PluginCover.allowed(it) }.distinct()
+        if (allowed.isEmpty()) {
             image = null
-            return@LaunchedEffect
-        }
-        if (!PluginCover.allowed(url)) {
-            image = null
-            onFailed()
+            if (urls.any { it.isNotBlank() }) onFailed()
             return@LaunchedEffect
         }
         val generation = app.repository.plugins.coverGeneration(catalogId)
-        val key = PluginCover.cacheKey(catalogId, url, generation)
-        val result = PluginCoverImages.loader(context).execute(
-            ImageRequest.Builder(context)
-                .data(PluginCoverModel(catalogId, url, generation))
-                .memoryCacheKey(key)
-                .diskCacheKey(key)
-                .size(720)
-                .allowHardware(false)
-                .build(),
-        )
-        val bitmap = (result.image?.asDrawable(context.resources) as? BitmapDrawable)?.bitmap
-        if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
-            image = bitmap.asImageBitmap()
-        } else if (attempt < 1) {
+        val bitmap = PluginCoverChain.first(allowed) { url ->
+            val result = PluginCoverImages.loader(context).execute(
+                pluginCoverRequest(context, catalogId, url, generation, 720),
+            )
+            val decoded = (result.image?.asDrawable(context.resources) as? BitmapDrawable)?.bitmap
+            decoded?.takeIf { it.width > 0 && it.height > 0 }?.asImageBitmap()
+        }
+        if (bitmap != null) {
+            image = bitmap
+        } else if (allowed.size == 1 && attempt < 1) {
             delay(350)
             attempt += 1
         } else {
@@ -78,7 +82,17 @@ internal fun PluginCoverBox(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
 ) {
-    val bitmap = rememberPluginBitmap(catalogId, url)
+    PluginCoverBox(catalogId, listOf(url), modifier, contentScale)
+}
+
+@Composable
+internal fun PluginCoverBox(
+    catalogId: String,
+    urls: List<String>,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+) {
+    val bitmap = rememberPluginBitmap(catalogId, urls)
     val fade = remember(bitmap) { Animatable(0f) }
     LaunchedEffect(bitmap) {
         if (bitmap != null) fade.animateTo(1f, tween(180)) else fade.snapTo(0f)
@@ -95,13 +109,19 @@ internal fun PluginCoverBox(
     }
 }
 
-internal fun pluginCoverRequest(context: android.content.Context, catalogId: String, url: String, generation: String): ImageRequest {
+internal fun pluginCoverRequest(
+    context: android.content.Context,
+    catalogId: String,
+    url: String,
+    generation: String,
+    size: Int = 360,
+): ImageRequest {
     val key = PluginCover.cacheKey(catalogId, url, generation)
     return ImageRequest.Builder(context)
         .data(PluginCoverModel(catalogId, url, generation))
         .memoryCacheKey(key)
         .diskCacheKey(key)
-        .size(360)
+        .size(size)
         .allowHardware(false)
         .build()
 }

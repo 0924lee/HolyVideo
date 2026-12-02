@@ -100,6 +100,7 @@ import com.holyvideo.app.R
 import com.holyvideo.app.catalog.LandscapeStatusBars
 import com.holyvideo.app.catalog.PlayerChrome
 import com.holyvideo.app.cms.CmsHeadline
+import com.holyvideo.app.plugin.PluginCoverChain
 import com.holyvideo.app.cms.CmsMotionClock
 import com.holyvideo.app.cms.CmsWait
 import com.holyvideo.app.cms.CmsWaitCue
@@ -1213,33 +1214,43 @@ internal fun rememberCmsBitmap(
     url: String,
     bytes: (suspend (String) -> ByteArray?)? = null,
     onFailed: () -> Unit = {},
+): ImageBitmap? = rememberCmsBitmap(listOf(url), bytes, onFailed)
+
+@Composable
+internal fun rememberCmsBitmap(
+    urls: List<String>,
+    bytes: (suspend (String) -> ByteArray?)? = null,
+    onFailed: () -> Unit = {},
 ): ImageBitmap? {
     val context = LocalContext.current
-    var image by remember(url, bytes != null) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(url, bytes != null) {
-        if (url.isBlank()) {
+    var image by remember(urls, bytes != null) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(urls, bytes != null) {
+        val ready = urls.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (ready.isEmpty()) {
             image = null
             return@LaunchedEffect
         }
-        val decoded = bytes?.invoke(url)
-        if (decoded != null && decoded.isNotEmpty()) {
-            val bitmap = android.graphics.BitmapFactory.decodeByteArray(decoded, 0, decoded.size)
-            image = bitmap?.asImageBitmap()
-            if (image != null) return@LaunchedEffect
+        val bitmap = PluginCoverChain.first(ready) { url ->
+            val decoded = bytes?.invoke(url)
+            if (decoded != null && decoded.isNotEmpty()) {
+                val direct = android.graphics.BitmapFactory.decodeByteArray(decoded, 0, decoded.size)
+                if (direct != null && direct.width > 0 && direct.height > 0) return@first direct.asImageBitmap()
+            }
+            val result = SingletonImageLoader.get(context).execute(
+                ImageRequest.Builder(context).data(url).size(720).allowHardware(false).build(),
+            )
+            val painted = (result.image?.asDrawable(context.resources) as? BitmapDrawable)?.bitmap
+            painted?.takeIf { it.width > 0 && it.height > 0 }?.asImageBitmap()
         }
-        val result = SingletonImageLoader.get(context).execute(
-            ImageRequest.Builder(context).data(url).size(720).allowHardware(false).build(),
-        )
-        val bitmap = (result.image?.asDrawable(context.resources) as? BitmapDrawable)?.bitmap
-        image = bitmap?.asImageBitmap()
-        if (image == null) onFailed()
+        image = bitmap
+        if (bitmap == null) onFailed()
     }
     return image
 }
 
 @Composable
-internal fun CmsStill(url: String, modifier: Modifier, scale: ContentScale = ContentScale.Fit) {
-    val current = rememberCmsBitmap(url)
+internal fun CmsStill(urls: List<String>, modifier: Modifier, scale: ContentScale = ContentScale.Fit) {
+    val current = rememberCmsBitmap(urls)
     if (current != null) {
         Image(
             current,
@@ -1249,4 +1260,9 @@ internal fun CmsStill(url: String, modifier: Modifier, scale: ContentScale = Con
             alignment = Alignment.Center,
         )
     }
+}
+
+@Composable
+internal fun CmsStill(url: String, modifier: Modifier, scale: ContentScale = ContentScale.Fit) {
+    CmsStill(listOf(url), modifier, scale)
 }

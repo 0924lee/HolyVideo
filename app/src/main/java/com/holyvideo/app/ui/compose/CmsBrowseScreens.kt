@@ -71,6 +71,7 @@ import com.holyvideo.app.HolyVideoApp
 import com.holyvideo.app.plugin.PluginCover
 import com.holyvideo.app.plugin.PluginCoverImages
 import com.holyvideo.app.cms.CmsCategory
+import com.holyvideo.app.cms.CmsListCopy
 import com.holyvideo.app.cms.CmsChipReveal
 import com.holyvideo.app.cms.CmsDetail
 import com.holyvideo.app.cms.CmsItem
@@ -126,6 +127,7 @@ fun CmsSourceScreen(
     var loading by remember { mutableStateOf(true) }
     var loadingMore by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var categoryError by remember { mutableStateOf("") }
     var refresh by remember { mutableIntStateOf(0) }
     val grid = rememberLazyGridState()
     val density = LocalDensity.current
@@ -150,12 +152,12 @@ fun CmsSourceScreen(
     }
     LaunchedEffect(catalogId, refresh, plugin) {
         loading = true
-        error = ""
+        categoryError = ""
         categories = runCatching {
             if (plugin) app.repository.plugins.categories(catalogId, refresh > 0)
             else app.repository.cms.categories(catalogId, refresh > 0)
         }.getOrElse {
-            error = it.message ?: "分类加载失败"
+            categoryError = it.message ?: "分类加载失败"
             emptyList()
         }
         loading = false
@@ -263,10 +265,19 @@ fun CmsSourceScreen(
                     }
                 }
             }
-            if (error.isNotBlank() && rows.isEmpty()) {
+            val failure = when {
+                error.isNotBlank() -> error
+                !loading && rows.isEmpty() && submitted.isBlank() && categoryError.isNotBlank() -> categoryError
+                else -> ""
+            }
+            if (failure.isNotBlank() && rows.isEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column {
-                        Text(error, color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2)
+                        Text(
+                            CmsListCopy.shown(submitted.isNotBlank(), failure),
+                            color = MiuixTheme.colorScheme.onSurface,
+                            style = MiuixTheme.textStyles.body2,
+                        )
                         Text(
                             "重试",
                             modifier = Modifier.clickable { refresh += 1 }.padding(top = 8.dp),
@@ -276,10 +287,10 @@ fun CmsSourceScreen(
                     }
                 }
             }
-            if (!loading && error.isBlank() && rows.isEmpty()) {
+            if (!loading && failure.isBlank() && rows.isEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Text(
-                        if (submitted.isBlank()) "这个分类是空的。" else "没有找到。",
+                        CmsListCopy.placeholder(submitted.isNotBlank()),
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         style = MiuixTheme.textStyles.body2,
                     )
@@ -422,16 +433,18 @@ fun CmsDetailScreen(
         },
     ) {
         val hero = place.cmsPic.ifBlank { shown?.item?.pic.orEmpty() }
+        val heroCovers = shown?.item?.pics?.filter { it.isNotBlank() }?.distinct()?.takeIf { it.isNotEmpty() }
+            ?: listOf(hero).filter { it.isNotBlank() }
         val heroTitle = place.cmsTitle.ifBlank { shown?.item?.name.orEmpty() }
-        if (plugin && hero.isNotBlank() && previews) {
+        if (plugin && heroCovers.isNotEmpty() && previews) {
             PluginCoverBox(
                 place.cmsCatalogId,
-                hero,
+                heroCovers,
                 Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)),
             )
-        } else if (hero.isNotBlank() && previews) {
+        } else if (heroCovers.isNotEmpty() && previews) {
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp))) {
-                CmsStill(hero, Modifier.fillMaxSize())
+                CmsStill(heroCovers, Modifier.fillMaxSize())
             }
         } else if (heroTitle.isNotBlank()) {
             CmsLetter(heroTitle, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
@@ -924,16 +937,17 @@ private fun CmsCoverCell(
     val badge = CmsPosterCopy.episodeBadge(item.remarks, item.playFrom, item.playUrl)
     val place = CmsPosterCopy.placeLine(item.typeName, item.area)
     val frame = CmsPosterFrame.FRAME_ASPECT
-    val waiting = previews && item.pic.isNotBlank()
-    var missed by remember(item.pic, pluginCatalog, reload) { mutableStateOf(false) }
+    val covers = item.pics.filter { it.isNotBlank() }.distinct().ifEmpty { listOf(item.pic).filter { it.isNotBlank() } }
+    val waiting = previews && covers.isNotEmpty()
+    var missed by remember(covers, pluginCatalog, reload) { mutableStateOf(false) }
     val pluginBitmap = rememberPluginBitmap(
         pluginCatalog,
-        if (pluginCatalog.isNotBlank() && waiting) item.pic else "",
+        if (pluginCatalog.isNotBlank() && waiting) covers else emptyList(),
         reload,
         onFailed = { missed = true },
     )
     val cmsBitmap = rememberCmsBitmap(
-        if (pluginCatalog.isBlank() && waiting) item.pic else "",
+        if (pluginCatalog.isBlank() && waiting) covers else emptyList(),
         bytes,
         onFailed = { missed = true },
     )

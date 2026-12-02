@@ -173,7 +173,7 @@ class PluginFormatTest {
         assertTrue(headers.contains("https://x.com/"))
         val gradle = source("app/build.gradle.kts")
         assertTrue(gradle.contains("minSdk = 26"))
-        assertTrue(gradle.contains("versionName = \"1.7.124\""))
+        assertTrue(gradle.contains("versionName = \"1.7.125\""))
         val pluginRepository = source("app/src/main/java/com/holyvideo/app/plugin/PluginRepository.kt")
         assertFalse(pluginRepository.contains("runBlocking"))
         assertTrue(source("gradle/libs.versions.toml").contains("miuix = \"0.9.5-rc01\""))
