@@ -28,15 +28,16 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -46,6 +47,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -71,21 +73,30 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.SingletonImageLoader
 import coil3.asDrawable
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import com.holyvideo.app.R
+import com.holyvideo.app.catalog.LandscapeStatusBars
+import com.holyvideo.app.catalog.PlayerChrome
+import com.holyvideo.app.cms.CmsHeadline
 import com.holyvideo.app.cms.CmsMotionClock
 import com.holyvideo.app.cms.CmsWait
 import com.holyvideo.app.cms.CmsWaitCue
@@ -163,13 +174,26 @@ fun CmsPlayerScreen(
     }
     val showChrome = chrome && !locked
     val showSeek = (showChrome || scrub.active) && !locked
-    val showMeta = showChrome && !scrub.active
-    val quality = CmsQualities.label(if (state.qualityCap > 0) state.qualityCap else state.qualityHeight)
+    val scrubClock = PlayerChrome.elapsedShown(landscape, scrub.active) && showSeek
+    val view = LocalView.current
+    DisposableEffect(landscape) {
+        val created = LandscapeStatusBars(view)
+        created.sync(landscape, playerVisible = true)
+        onDispose {
+            created.sync(landscape = false, playerVisible = false)
+            created.dispose()
+        }
+    }
+    val insets = if (landscape) {
+        WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+    } else {
+        WindowInsets.safeDrawing
+    }
     Box(
         Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .windowInsetsPadding(insets)
             .graphicsLayer {
                 val scale = CmsTurn.scale(turn.value)
                 scaleX = scale
@@ -186,17 +210,15 @@ fun CmsPlayerScreen(
                 title = state.title,
                 episode = state.episodeTitle,
                 playing = state.playing,
-                cleartext = state.cleartext,
                 speed = state.speed,
                 speeds = state.speeds,
-                quality = quality,
                 showChrome = showChrome,
                 showSeek = showSeek,
-                showMeta = showMeta,
+                scrubClock = scrubClock,
+                locked = locked,
                 scrub = scrub,
                 live = live,
                 motion = motion,
-                episodeCount = state.episodeTitles.size,
                 onBack = onBack,
                 onScrub = { scrub = it },
                 onToggleChrome = { chrome = !chrome },
@@ -206,8 +228,10 @@ fun CmsPlayerScreen(
                 },
                 onQuality = { qualityOpen = true },
                 onEpisodes = { episodesOpen = true },
-                onMute = { model.toggleMute() },
-                muted = state.muted,
+                onUnlock = {
+                    locked = false
+                    chrome = true
+                },
                 onRotate = onRotate,
                 showWait = showWait,
                 rateLabel = state.rateLabel,
@@ -218,13 +242,12 @@ fun CmsPlayerScreen(
                 poster = state.poster,
                 showPoster = state.showPoster && state.error.isBlank(),
                 gestures = !locked,
-                kind = state.kind,
                 title = state.title,
                 episode = state.episodeTitle,
                 cleartext = state.cleartext,
                 showChrome = showChrome,
                 showSeek = showSeek,
-                showMeta = showMeta,
+                scrubClock = scrubClock,
                 scrub = scrub,
                 live = live,
                 motion = motion,
@@ -240,22 +263,16 @@ fun CmsPlayerScreen(
                 rateLabel = state.rateLabel,
             )
         }
-        if (locked) {
-            CmsPlayerButton(
-                "解锁",
+        if (locked && !landscape) {
+            CmsRoundButton(
+                {
+                    locked = false
+                    chrome = true
+                },
                 Modifier.align(Alignment.CenterStart).padding(16.dp),
             ) {
-                locked = false
-                chrome = true
+                CmsGlyph(R.drawable.ic_lock_open, "解锁")
             }
-        }
-        if (scrub.active) {
-            Text(
-                CmsScrubber.label(scrub.previewMs, live.durationMs),
-                modifier = Modifier.align(Alignment.Center),
-                color = Color.White,
-                style = MiuixTheme.textStyles.title2,
-            )
         }
         if (state.error.isNotBlank()) {
             Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -302,13 +319,12 @@ private fun CmsPortrait(
     poster: String,
     showPoster: Boolean,
     gestures: Boolean,
-    kind: String,
     title: String,
     episode: String,
     cleartext: Boolean,
     showChrome: Boolean,
     showSeek: Boolean,
-    showMeta: Boolean,
+    scrubClock: Boolean,
     scrub: CmsScrub,
     live: CmsSeekLive,
     motion: Int,
@@ -328,39 +344,36 @@ private fun CmsPortrait(
             CmsFade(showChrome, motion) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CmsRoundButton(onBack) { CmsGlyph(R.drawable.ic_back, "返回") }
-                    if (kind.isNotBlank()) {
-                        Text(
-                            kind,
-                            modifier = Modifier.padding(start = 12.dp),
-                            color = Color.White,
-                            style = MiuixTheme.textStyles.body1,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    CmsTitleLine(title, episode, Modifier.padding(start = 12.dp).weight(1f))
                 }
             }
         }
-        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-            Column(Modifier.fillMaxWidth()) {
-                Box(Modifier.fillMaxWidth()) {
-                    CmsVideo(
-                        model = model,
-                        poster = poster,
-                        showPoster = showPoster,
-                        gestures = gestures,
-                        onToggleChrome = onToggleChrome,
-                        showWait = showWait,
-                        rateLabel = rateLabel,
-                        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
-                    )
-                    CmsFade(showMeta, motion, Modifier.align(Alignment.BottomStart).padding(16.dp)) {
-                        CmsPlayMeta(title, episode, cleartext)
-                    }
-                }
+        CmsVideo(
+            model = model,
+            poster = poster,
+            showPoster = showPoster,
+            gestures = gestures,
+            onToggleChrome = onToggleChrome,
+            showWait = showWait,
+            rateLabel = rateLabel,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+        )
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .padding(bottom = PlayerChrome.SEEK_COLUMN_PADDING_BOTTOM_DP.dp),
+        ) {
+            if (cleartext && showChrome && !scrub.active) {
+                Text(
+                    "明文地址",
+                    modifier = Modifier.padding(bottom = 4.dp),
+                    color = Color(0xFF8E8E93),
+                    style = TextStyle(color = Color(0xFF8E8E93), fontSize = 12.sp),
+                    maxLines = 1,
+                )
             }
-        }
-        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 8.dp)) {
+            CmsScrubClock(CmsScrubber.label(scrub.previewMs, live.durationMs), scrubClock)
             if (showSeek && live.seekable) {
                 CmsBrassSeek(
                     live,
@@ -369,7 +382,7 @@ private fun CmsPortrait(
                     onCommit = { target, resume -> model.seekTo(target, resume) },
                 )
             } else {
-                Spacer(Modifier.height(48.dp))
+                Spacer(Modifier.height(PlayerChrome.SEEK_BAR_DP.dp))
             }
             Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) {
                 CmsFade(showChrome, motion) {
@@ -389,25 +402,22 @@ private fun CmsLandscape(
     title: String,
     episode: String,
     playing: Boolean,
-    cleartext: Boolean,
     speed: Float,
     speeds: List<Float>,
-    quality: String,
     showChrome: Boolean,
     showSeek: Boolean,
-    showMeta: Boolean,
+    scrubClock: Boolean,
+    locked: Boolean,
     scrub: CmsScrub,
     live: CmsSeekLive,
     motion: Int,
-    episodeCount: Int,
     onBack: () -> Unit,
     onScrub: (CmsScrub) -> Unit,
     onToggleChrome: () -> Unit,
     onLock: () -> Unit,
     onQuality: () -> Unit,
     onEpisodes: () -> Unit,
-    onMute: () -> Unit,
-    muted: Boolean,
+    onUnlock: () -> Unit,
     onRotate: () -> Unit,
     showWait: Boolean,
     rateLabel: String?,
@@ -423,40 +433,34 @@ private fun CmsLandscape(
             rateLabel = rateLabel,
             modifier = Modifier.fillMaxSize(),
         )
-        CmsFade(
-            showMeta,
-            motion,
-            Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 96.dp, bottom = 132.dp),
-        ) {
-            CmsPlayMeta(title, episode, cleartext)
+        CmsFade(showChrome, motion, Modifier.align(Alignment.TopStart).fillMaxWidth().padding(start = 12.dp, top = 12.dp, end = 72.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CmsRoundButton(onBack) { CmsGlyph(R.drawable.ic_back, "返回") }
+                CmsTitleLine(title, episode, Modifier.padding(start = 12.dp).weight(1f))
+            }
         }
-        CmsFade(showChrome, motion, Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxSize().padding(bottom = 120.dp)) {
-                Column(
-                    Modifier.width(88.dp).fillMaxHeight().padding(vertical = 12.dp),
-                    verticalArrangement = Arrangement.SpaceEvenly,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    CmsRoundButton({ model.toggle() }) {
-                        if (playing) CmsPauseMark() else CmsGlyph(R.drawable.ic_play, "播放")
-                    }
-                    CmsRoundLabel(CmsPlayerGestures.speedLabel(speed)) {
-                        model.setSpeed(CmsPlayerGestures.nextSpeed(speed, speeds))
-                    }
-                    CmsRoundLabel("锁定", onClick = onLock)
+        if (locked || showChrome) {
+            Column(
+                Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                CmsRoundButton(if (locked) onUnlock else onLock) {
+                    CmsGlyph(if (locked) R.drawable.ic_lock_open else R.drawable.ic_lock, if (locked) "解锁" else "锁定")
                 }
-                Spacer(Modifier.weight(1f))
-                Column(
-                    Modifier.width(220.dp).fillMaxHeight().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CmsRoundButton(onBack) { CmsGlyph(R.drawable.ic_back, "返回") }
-                    Spacer(Modifier.weight(1f))
-                    CmsRoundLabel(quality, onClick = onQuality)
+                if (!locked && showChrome) {
+                    CmsRoundButton(onQuality) { CmsGlyph(R.drawable.ic_quality, "清晰度") }
                 }
             }
         }
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp)) {
+        Column(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = PlayerChrome.SEEK_COLUMN_PADDING_BOTTOM_DP.dp),
+        ) {
+            CmsScrubClock(CmsScrubber.label(scrub.previewMs, live.durationMs), scrubClock)
             if (showSeek && live.seekable) {
                 CmsBrassSeek(
                     live,
@@ -465,12 +469,18 @@ private fun CmsLandscape(
                     { target, resume -> model.seekTo(target, resume) },
                 )
             } else {
-                Spacer(Modifier.height(48.dp))
+                Spacer(Modifier.height(PlayerChrome.SEEK_BAR_DP.dp))
             }
-            Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) {
-                CmsFade(showChrome, motion) {
-                    CmsTransport(episodeCount, muted, onEpisodes, onMute, onRotate)
-                }
+            CmsFade(showChrome, motion, Modifier.fillMaxWidth()) {
+                CmsLandscapeBar(
+                    playing = playing,
+                    clock = CmsScrubber.label(live.positionMs, live.durationMs),
+                    speed = CmsPlayerGestures.speedLabel(speed),
+                    onToggle = { model.toggle() },
+                    onEpisodes = onEpisodes,
+                    onSpeed = { model.setSpeed(CmsPlayerGestures.nextSpeed(speed, speeds)) },
+                    onRotate = onRotate,
+                )
             }
         }
     }
@@ -526,6 +536,7 @@ private fun CmsVideo(
             factory = { context ->
                 PlayerView(context).apply {
                     useController = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                     player = model.playback.player
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -533,10 +544,13 @@ private fun CmsVideo(
                     )
                 }
             },
+            update = { view -> view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT },
             modifier = Modifier.fillMaxSize(),
             onRelease = { view -> view.player = null },
         )
-        if (showPoster && poster.isNotBlank()) CmsStill(poster, Modifier.fillMaxSize())
+        if (showPoster && poster.isNotBlank()) {
+            CmsStill(poster, Modifier.fillMaxSize(), ContentScale.Fit)
+        }
         if (showWait) {
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                 CmsBrassSpinner()
@@ -555,36 +569,129 @@ private fun CmsVideo(
 }
 
 @Composable
-private fun CmsPlayMeta(title: String, episode: String, cleartext: Boolean) {
-    val shadow = Shadow(color = Color.Black.copy(alpha = 0.8f), blurRadius = 6f)
-    Column {
-        if (title.isNotBlank()) {
-            Text(
-                title,
-                color = Color.White,
-                style = TextStyle(color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, shadow = shadow),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+private fun CmsTitleLine(title: String, episode: String, modifier: Modifier = Modifier) {
+    val style = MiuixTheme.textStyles.body1
+    val gap = 8.dp
+    SubcomposeLayout(modifier) { constraints ->
+        val max = if (constraints.hasBoundedWidth) constraints.maxWidth else 0
+        val loose = Constraints(maxWidth = Constraints.Infinity)
+        val titleWidth = if (title.isBlank()) 0 else subcompose("title") {
+            Text(title, color = Color.White, style = style, maxLines = 1, softWrap = false)
+        }.first().measure(loose).width
+        val episodeWidth = if (episode.isBlank()) 0 else subcompose("episode") {
+            Text(episode, color = Color.White, style = style, maxLines = 1, softWrap = false)
+        }.first().measure(loose).width
+        val gapPx = if (title.isNotBlank() && episode.isNotBlank()) gap.roundToPx() else 0
+        val (titlePx, episodePx) = CmsHeadline.split(max, titleWidth, episodeWidth, gapPx)
+        val sample = subcompose("sample") {
+            Text(" ", color = Color.White, style = style, maxLines = 1)
+        }.first().measure(loose)
+        layout(max, sample.height) {
+            var x = 0
+            if (titlePx > 0) {
+                val placed = subcompose("title-fit") {
+                    Text(
+                        title,
+                        color = Color.White,
+                        style = style,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }.first().measure(Constraints(maxWidth = titlePx, maxHeight = sample.height))
+                placed.placeRelative(0, 0)
+                x = titlePx + gapPx
+            }
+            if (episodePx > 0) {
+                val placed = subcompose("episode-fit") {
+                    Text(
+                        episode,
+                        color = Color.White,
+                        style = style,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }.first().measure(Constraints(maxWidth = episodePx, maxHeight = sample.height))
+                placed.placeRelative(x, 0)
+            }
         }
-        if (episode.isNotBlank()) {
-            Text(
-                episode,
-                modifier = Modifier.padding(top = 6.dp),
-                color = Color.White,
-                style = TextStyle(color = Color.White, fontSize = 14.sp, shadow = shadow),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+    }
+}
+
+@Composable
+private fun CmsScrubClock(label: String, visible: Boolean) {
+    if (!visible) return
+    val shadow = Shadow(color = Color.Black.copy(alpha = 0.8f), blurRadius = 8f)
+    Text(
+        label,
+        modifier = Modifier.fillMaxWidth().padding(bottom = PlayerChrome.PORTRAIT_TIME_GAP_DP.dp),
+        color = Color.White,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+        style = TextStyle(
+            color = Color.White,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            shadow = shadow,
+            textAlign = TextAlign.Center,
+        ),
+    )
+}
+
+@Composable
+private fun CmsLandscapeBar(
+    playing: Boolean,
+    clock: String,
+    speed: String,
+    onToggle: () -> Unit,
+    onEpisodes: () -> Unit,
+    onSpeed: () -> Unit,
+    onRotate: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().height(48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CmsRoundButton(onToggle) {
+            if (playing) CmsPauseMark() else CmsGlyph(R.drawable.ic_play, "播放")
         }
-        if (cleartext) {
+        Text(
+            clock,
+            modifier = Modifier.padding(start = 8.dp),
+            color = Color.White,
+            style = MiuixTheme.textStyles.button,
+            maxLines = 1,
+        )
+        Spacer(Modifier.weight(1f))
+        Row(
+            Modifier.cmsPressed(onClick = onEpisodes),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CmsGlyph(R.drawable.ic_list, "选集")
             Text(
-                "明文地址",
-                modifier = Modifier.padding(top = 6.dp),
-                color = Color(0xFF8E8E93),
-                style = TextStyle(color = Color(0xFF8E8E93), fontSize = 12.sp),
+                "选集",
+                modifier = Modifier.padding(start = 4.dp),
+                color = Color.White,
+                style = MiuixTheme.textStyles.button,
                 maxLines = 1,
             )
+        }
+        Row(
+            Modifier.padding(start = 16.dp).cmsPressed(onClick = onSpeed),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CmsGlyph(R.drawable.ic_speed, "倍速")
+            Text(
+                speed,
+                modifier = Modifier.padding(start = 4.dp),
+                color = Color.White,
+                style = MiuixTheme.textStyles.button,
+                maxLines = 1,
+            )
+        }
+        CmsRoundButton(onRotate, Modifier.padding(start = 12.dp)) {
+            CmsGlyph(R.drawable.ic_rotate, "竖屏")
         }
     }
 }
@@ -642,7 +749,7 @@ private fun CmsBrassSeek(
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .height(PlayerChrome.SEEK_BAR_DP.dp)
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
@@ -762,9 +869,13 @@ private fun CmsEpisodeBar(count: Int, onClick: () -> Unit, modifier: Modifier = 
 }
 
 @Composable
-private fun CmsRoundButton(onClick: () -> Unit, icon: @Composable () -> Unit) {
+private fun CmsRoundButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: @Composable () -> Unit,
+) {
     Box(
-        Modifier
+        modifier
             .size(44.dp)
             .clip(CircleShape)
             .background(Color.White.copy(alpha = 0.16f))
@@ -951,7 +1062,15 @@ internal fun rememberCmsBitmap(url: String): ImageBitmap? {
 }
 
 @Composable
-internal fun CmsStill(url: String, modifier: Modifier) {
+internal fun CmsStill(url: String, modifier: Modifier, scale: ContentScale = ContentScale.Fit) {
     val current = rememberCmsBitmap(url)
-    if (current != null) Image(current, contentDescription = null, modifier = modifier)
+    if (current != null) {
+        Image(
+            current,
+            contentDescription = null,
+            modifier = modifier,
+            contentScale = scale,
+            alignment = Alignment.Center,
+        )
+    }
 }

@@ -1,5 +1,7 @@
 package com.holyvideo.app.cms
 
+import com.holyvideo.app.catalog.LandscapeBars
+import com.holyvideo.app.catalog.PlayerChrome
 import com.holyvideo.app.shell.MotionPace
 import com.holyvideo.app.ui.compose.importMotionMs
 import org.junit.Assert.assertEquals
@@ -219,11 +221,32 @@ class CmsStageTest {
         assertTrue(player.contains("CmsScrubber"))
         assertTrue(player.contains("trackFraction"))
         assertTrue(player.contains("onDoubleTap"))
-        assertTrue(player.contains("aspectRatio(16f / 9f)"))
+        assertFalse(player.contains("aspectRatio(16f / 9f)"))
+        assertTrue(player.contains("RESIZE_MODE_FIT"))
+        assertTrue(player.contains("ContentScale.Fit"))
+        assertTrue(player.contains("PlayerChrome.PORTRAIT_TIME_GAP_DP"))
+        assertTrue(player.contains("PlayerChrome.SEEK_BAR_DP"))
+        assertTrue(player.contains("PlayerChrome.elapsedShown"))
+        assertTrue(player.contains("CmsHeadline.split"))
         assertTrue(player.contains("R.drawable.ic_back"))
         assertTrue(player.contains("R.drawable.ic_volume_on"))
         assertTrue(player.contains("R.drawable.ic_rotate"))
+        assertTrue(player.contains("R.drawable.ic_quality"))
+        assertTrue(player.contains("R.drawable.ic_lock"))
+        assertFalse(player.contains("textStyles.title2"))
         assertTrue(player.contains("episodeBarLabel"))
+        val fit = CmsScrubber.playbackWindow(10_000L, seekable = true, live = false)
+        assertTrue(fit.seekable)
+        val tall = CmsHeadline.split(availablePx = 100, titlePx = 80, episodePx = 40, gapPx = 8)
+        assertEquals(52, tall.first)
+        assertEquals(40, tall.second)
+        val episodeWins = CmsHeadline.split(availablePx = 50, titlePx = 40, episodePx = 80, gapPx = 8)
+        assertEquals(0, episodeWins.first)
+        assertEquals(42, episodeWins.second)
+        assertFalse(LandscapeBars.immersive(landscape = false, playerVisible = true))
+        assertTrue(LandscapeBars.immersive(landscape = true, playerVisible = true))
+        assertFalse(LandscapeBars.immersive(landscape = true, playerVisible = false))
+        assertEquals(PlayerChrome.AUTO_HIDE_MS, LandscapeBars.hideAfterMs())
         assertTrue(player.contains("CmsWaitCue"))
         assertTrue(player.contains("CmsBrassSpinner"))
     }

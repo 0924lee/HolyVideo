@@ -216,6 +216,25 @@ object CmsScrubber {
     }
 }
 
+/**
+ * One line for a title and an episode. The title gives up width first so the
+ * episode stays visible. Either side ellipsizes once it has no room left.
+ */
+object CmsHeadline {
+    fun split(availablePx: Int, titlePx: Int, episodePx: Int, gapPx: Int): Pair<Int, Int> {
+        val available = availablePx.coerceAtLeast(0)
+        val title = titlePx.coerceAtLeast(0)
+        val episode = episodePx.coerceAtLeast(0)
+        val gap = if (title > 0 && episode > 0) gapPx.coerceAtLeast(0) else 0
+        val room = (available - gap).coerceAtLeast(0)
+        if (title == 0) return 0 to episode.coerceAtMost(available)
+        if (episode == 0) return title.coerceAtMost(available) to 0
+        if (title + episode <= room) return title to episode
+        val episodeWidth = episode.coerceAtMost(room)
+        return (room - episodeWidth).coerceAtLeast(0) to episodeWidth
+    }
+}
+
 enum class CmsTap { Chrome, Playback }
 
 object CmsPlayerGestures {
