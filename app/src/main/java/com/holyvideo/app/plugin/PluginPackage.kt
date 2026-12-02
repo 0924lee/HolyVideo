@@ -244,7 +244,11 @@ object PluginPackageParser {
     }
 
     private fun cover(manifest: JsonObject): CoverCipherSpec? {
-        val obj = (manifest["cover"] as? JsonObject) ?: (manifest["images"] as? JsonObject) ?: return null
+        val media = manifest["media"] as? JsonObject
+        val obj = (manifest["cover"] as? JsonObject)
+            ?: (manifest["images"] as? JsonObject)
+            ?: (media?.get("imageDecrypt") as? JsonObject)
+            ?: return null
         val algorithm = primitive(obj["algorithm"]).ifBlank { primitive(obj["decrypt"]) }
         if (algorithm.isBlank() && primitive(obj["key"]).isBlank()) return null
         if (!algorithm.equals("aes-128-cbc", ignoreCase = true)) {

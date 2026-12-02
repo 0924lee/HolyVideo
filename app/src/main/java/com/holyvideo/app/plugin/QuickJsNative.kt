@@ -68,13 +68,29 @@ object QuickJsNative {
     private fun read(raw: String): String {
         if (raw.startsWith("0\n")) return raw.substring(2)
         val message = raw.substringAfter('\n', raw).trim().ifBlank { "脚本运行失败。" }
-        val readable = when {
-            message.contains("out of memory", ignoreCase = true) -> "脚本超出内存上限。"
-            message.contains("超时") -> "脚本运行超时。"
-            message.startsWith("脚本") -> message
-            else -> "脚本出错。"
+        throw PluginInputException(explain(message))
+    }
+
+    internal fun explain(message: String): String {
+        val clean = message.replace(Regex("\\s+"), " ").trim()
+        if (clean.contains("out of memory", ignoreCase = true)) return "脚本超出内存上限。"
+        if (clean.contains("超时")) return "脚本运行超时。"
+        if (clean.startsWith("脚本")) return clean.take(180)
+        val body = clean
+            .removePrefix("Error:")
+            .removePrefix("TypeError:")
+            .removePrefix("ReferenceError:")
+            .removePrefix("InternalError:")
+            .removePrefix("SyntaxError:")
+            .trim()
+        val located = when {
+            body.contains("is not a function") -> "脚本调用了宿主没有提供的方法。"
+            body.contains("is not defined") -> "脚本用到了没有准备好的内容。"
+            body.contains("Cannot read") || (body.contains("undefined") && body.contains("property")) -> "脚本读取的字段还不存在。"
+            body.isBlank() -> "脚本运行失败。"
+            else -> "脚本：" + body.replace(Regex("[A-Za-z0-9+/=_-]{24,}"), "…")
         }
-        throw PluginInputException(readable)
+        return located.take(180)
     }
 
     private fun locateTestLibrary(): File? {

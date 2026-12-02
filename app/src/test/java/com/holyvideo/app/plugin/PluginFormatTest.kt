@@ -112,6 +112,31 @@ class PluginFormatTest {
         val digest = host.dispatch("crypto.sha256", """{"text":"example"}""")
         assertTrue(digest.contains("b64"))
         assertEquals("""{"token":""}""", host.dispatch("auth", "{}"))
+        val info = host.dispatch("info", "{}")
+        assertTrue(info.contains("https://example.com"))
+        assertTrue(info.contains("publishOrigins"))
+        val created = host.dispatch("crypto.ecdhP256Create", "{}")
+        assertTrue(created.contains("publicKeyB64Url"))
+        assertFalse(created.contains("privateKey"))
+    }
+
+    @Test
+    fun scriptErrorsStaySpecificAndHkdfMatchesTheVector() {
+        assertTrue(QuickJsNative.explain("Error: 示例原因").contains("示例原因"))
+        assertFalse(QuickJsNative.explain("TypeError: host.crypto.ecdhP256Create is not a function") == "脚本出错。")
+        assertEquals("脚本超出内存上限。", QuickJsNative.explain("out of memory"))
+        val ikm = ByteArray(22) { 0x0b }
+        val salt = ByteArray(13) { it.toByte() }
+        val info = byteArrayOf(0xf0.toByte(), 0xf1.toByte(), 0xf2.toByte(), 0xf3.toByte(), 0xf4.toByte(), 0xf5.toByte(), 0xf6.toByte(), 0xf7.toByte(), 0xf8.toByte(), 0xf9.toByte())
+        val out = PluginCrypto.hkdfSha256(ikm, salt, info, 32)
+        assertEquals("3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf", out.joinToString("") { "%02x".format(it) })
+        val nested = PluginPackageParser.parse(samplePackage().replace(""""capabilities":""", """"media":{"imageDecrypt":{"algorithm":"aes-128-cbc","key":"0123456789abcdef","iv":"abcdef0123456789"}},"capabilities":"""))
+        assertEquals("aes-128-cbc", nested.cover?.algorithm)
+        assertEquals("https://cdn.example/a.m3u8", acceptedPlaybackUrl("https://cdn.example/a.m3u8"))
+        val clear = runCatching { acceptedPlaybackUrl("http://cdn.example/a.m3u8") }.exceptionOrNull()?.message.orEmpty()
+        assertTrue(clear.contains("HTTPS"))
+        val local = runCatching { acceptedPlaybackUrl("https://127.0.0.1/a.m3u8") }.exceptionOrNull()?.message.orEmpty()
+        assertTrue(local.contains("内网") || local.contains("本机"))
     }
 
     @Test
@@ -148,7 +173,7 @@ class PluginFormatTest {
         assertTrue(headers.contains("https://x.com/"))
         val gradle = source("app/build.gradle.kts")
         assertTrue(gradle.contains("minSdk = 26"))
-        assertTrue(gradle.contains("versionName = \"1.7.120\""))
+        assertTrue(gradle.contains("versionName = \"1.7.121\""))
         assertTrue(source("gradle/libs.versions.toml").contains("miuix = \"0.9.5-rc01\""))
         assertTrue(source("gradle/libs.versions.toml").contains("media3 = \"1.10.1\""))
         val cms = File(find("app/src/main/java/com/holyvideo/app/cms"), "")

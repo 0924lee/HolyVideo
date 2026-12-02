@@ -22,9 +22,16 @@ object PluginPages {
         val root = objectOf(text)
         val list = array(root, "items", "list", "videos")
         val items = list.mapNotNull { element -> (element as? JsonObject)?.let(::item) }.take(20)
-        val page = number(root, "page", "pg").takeIf { it > 0 } ?: fallbackPage.coerceAtLeast(1)
-        val pageCount = number(root, "pagecount", "pageCount").takeIf { it > 0 } ?: 1
-        val total = number(root, "total")
+        val pagination = root["pagination"] as? JsonObject
+        val page = number(root, "page", "pg").takeIf { it > 0 }
+            ?: pagination?.let { number(it, "page", "current") }?.takeIf { it > 0 }
+            ?: fallbackPage.coerceAtLeast(1)
+        val pageCount = number(root, "pagecount", "pageCount", "pages").takeIf { it > 0 }
+            ?: pagination?.let { number(it, "pageCount", "pages", "pagecount") }?.takeIf { it > 0 }
+            ?: 1
+        val total = number(root, "total").takeIf { it > 0 }
+            ?: pagination?.let { number(it, "total") }?.takeIf { it > 0 }
+            ?: 0
         return CmsPage(items, page, pageCount, total)
     }
 
@@ -117,7 +124,8 @@ object PluginPages {
                 }
                 is JsonObject -> {
                     val title = scalar(element["name"]).ifBlank { scalar(element["title"]) }.ifBlank { "第${index + 1}集" }
-                    val token = scalar(element["ep"]).ifBlank { scalar(element["id"]) }.ifBlank { "${index + 1}" }
+                    val token = scalar(element["ep"]).ifBlank { scalar(element["ep_num"]) }
+                        .ifBlank { scalar(element["id"]) }.ifBlank { "${index + 1}" }
                     val url = scalar(element["url"]).ifBlank { scalar(element["video_url"]) }
                     CmsEpisode(title, url, token)
                 }
@@ -131,7 +139,8 @@ object PluginPages {
             vodId = scalar(obj["id"]).ifBlank { scalar(obj["vod_id"]) },
             name = scalar(obj["name"]).ifBlank { scalar(obj["title"]) }.ifBlank { scalar(obj["vod_name"]) },
             pic = scalar(obj["pic"]).ifBlank { scalar(obj["cover"]) }.ifBlank { scalar(obj["vod_pic"]) },
-            blurb = scalar(obj["blurb"]).ifBlank { scalar(obj["vod_blurb"]) }.ifBlank { scalar(obj["desc"]) },
+            blurb = scalar(obj["blurb"]).ifBlank { scalar(obj["vod_blurb"]) }
+                .ifBlank { scalar(obj["desc"]) }.ifBlank { scalar(obj["description"]) },
             typeName = scalar(obj["type"]).ifBlank { scalar(obj["type_name"]) }.ifBlank { scalar(obj["vod_type"]) },
             year = scalar(obj["year"]).ifBlank { scalar(obj["vod_year"]) },
             area = scalar(obj["area"]).ifBlank { scalar(obj["vod_area"]) },

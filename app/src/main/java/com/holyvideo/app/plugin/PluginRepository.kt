@@ -16,6 +16,13 @@ import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
+internal fun acceptedPlaybackUrl(url: String): String {
+    if (url.isBlank()) throw PluginInputException("没有可播地址。")
+    if (!url.startsWith("https://")) throw PluginInputException("播放地址只接受 HTTPS。")
+    if (CmsUrls.blockedHost(CmsUrls.host(url))) throw PluginInputException("播放地址不能指向内网或本机。")
+    return url
+}
+
 class PluginRepository(
     context: Context,
     private val db: HolyVideoDatabase,
@@ -179,16 +186,7 @@ class PluginRepository(
         val quotedId = jsonQuote(vodId)
         val quotedEpisode = jsonQuote(episode)
         val payload = callRaw(catalogId, "playback", """{"id":$quotedId,"ep":$quotedEpisode}""", "这个插件不能取播放地址。")
-        val url = PluginPages.playbackUrl(payload)
-        if (url.isBlank()) throw PluginInputException("没有可播地址。")
-        if (!url.startsWith("https://")) throw PluginInputException("播放地址只接受 HTTPS。")
-        val source = db.plugins().source(catalogId) ?: throw PluginInputException("这份插件已经不在了。")
-        val allowed = split(source.mediaOrigins).ifEmpty { split(source.origins) }
-        val host = PluginHost(facts(load(catalogId), source.activeOrigin), MemoryPluginStorage(), wire)
-        if (allowed.isNotEmpty() && !host.hostAllowed(url, allowed)) {
-            throw PluginInputException("播放地址不在允许的来源里。")
-        }
-        return url
+        return acceptedPlaybackUrl(PluginPages.playbackUrl(payload))
     }
 
     suspend fun probeLines(catalogId: String, onEach: (String, String) -> Unit = { _, _ -> }): List<Pair<String, String>> {
