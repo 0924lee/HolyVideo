@@ -56,6 +56,45 @@ class PluginFormatTest {
     }
 
     @Test
+    fun packagedCodeAcceptsInlineAndLocalEntryNames() {
+        val script = "function sample(){return 1}"
+        val inline = PluginPackageParser.parse(entryPackage("inline", script))
+        val upper = PluginPackageParser.parse(entryPackage("INLINE", script))
+        val mixed = PluginPackageParser.parse(entryPackage("Inline", script))
+        assertEquals(script, inline.code)
+        assertEquals(inline.code, upper.code)
+        assertEquals(inline.code, mixed.code)
+        assertEquals(inline.id, upper.id)
+        assertEquals("com.example.source", inline.id)
+
+        val source = PluginPackageParser.parse(entryPackage("source.js", script))
+        val index = PluginPackageParser.parse(entryPackage("index.js", script))
+        val blank = PluginPackageParser.parse(entryPackage("", script))
+        assertEquals(script, source.code)
+        assertEquals(script, index.code)
+        assertEquals(script, blank.code)
+        assertEquals(listOf<String>(), source.updateUrls)
+
+        val missing = runCatching { PluginPackageParser.parse(entryPackage("source.js", "   ")) }.exceptionOrNull()
+        assertEquals("插件没有脚本。", missing?.message)
+        val missingInline = runCatching { PluginPackageParser.parse(entryPackage("inline", "")) }.exceptionOrNull()
+        assertEquals("插件没有脚本。", missingInline?.message)
+
+        val https = runCatching {
+            PluginPackageParser.parse(entryPackage("https://cdn.example/source.js", script))
+        }.exceptionOrNull()
+        assertEquals("插件入口必须是内联脚本。", https?.message)
+        val http = runCatching {
+            PluginPackageParser.parse(entryPackage("http://cdn.example/source.js", script))
+        }.exceptionOrNull()
+        assertEquals("插件入口必须是内联脚本。", http?.message)
+        listOf("../source.js", "/source.js", "C:/source.js", "dir\\source.js").forEach { entry ->
+            val rejected = runCatching { PluginPackageParser.parse(entryPackage(entry, script)) }.exceptionOrNull()
+            assertEquals(entry, "插件入口必须是内联脚本。", rejected?.message)
+        }
+    }
+
+    @Test
     fun unknownRuntimeAndCoverAreReadable() {
         val runtime = samplePackage().replace("quickjs", "other")
         val message = runCatching { PluginPackageParser.parse(runtime) }.exceptionOrNull()?.message.orEmpty()
@@ -173,7 +212,7 @@ class PluginFormatTest {
         assertTrue(headers.contains("https://x.com/"))
         val gradle = source("app/build.gradle.kts")
         assertTrue(gradle.contains("minSdk = 26"))
-        assertTrue(gradle.contains("versionName = \"1.7.125\""))
+        assertTrue(gradle.contains("versionName = \"1.7.126\""))
         val pluginRepository = source("app/src/main/java/com/holyvideo/app/plugin/PluginRepository.kt")
         assertFalse(pluginRepository.contains("runBlocking"))
         assertTrue(source("gradle/libs.versions.toml").contains("miuix = \"0.9.5-rc01\""))
@@ -184,6 +223,28 @@ class PluginFormatTest {
             val text = file.readText()
             banned.forEach { token -> assertFalse(file.name + token, text.contains(token)) }
         }
+    }
+
+    private fun entryPackage(entry: String, code: String): String {
+        return """
+            {
+              "schemaVersion": 1,
+              "manifest": {
+                "id": "com.example.source",
+                "name": "示例源",
+                "version": "1.0.0",
+                "apiVersion": "1",
+                "runtime": {"kind": "quickjs", "entry": ${jsonString(entry)}}
+              },
+              "code": ${jsonString(code)},
+              "updateUrls": []
+            }
+        """.trimIndent()
+    }
+
+    private fun jsonString(value: String): String {
+        val escaped = value.replace("\\", "\\\\").replace("\"", "\\\"")
+        return "\"$escaped\""
     }
 
     private fun samplePackage(cover: Boolean = false): String {
