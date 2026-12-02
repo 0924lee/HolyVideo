@@ -15,6 +15,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 
+data class PostBody(val text: String, val images: List<String>)
+
 object PluginPages {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -45,7 +47,119 @@ object PluginPages {
             (element as? JsonObject)?.let(::item)
         }
         val index = lines.indexOfFirst { line -> line.name.isNotBlank() }.coerceAtLeast(0)
-        return CmsDetail(parsed, if (lines.isEmpty()) listOf(CmsLine("播放", listOf(CmsEpisode("播放", "", vodId)))) else lines, index, tags, related)
+        val body = body(scalar(data["content"]).ifBlank { scalar(data["vod_content"]) })
+        val shown = parsed.copy(blurb = prose(parsed.blurb, body.text))
+        return CmsDetail(
+            shown,
+            if (lines.isEmpty()) listOf(CmsLine("播放", listOf(CmsEpisode("播放", "", vodId)))) else lines,
+            index,
+            tags,
+            related,
+            body.images,
+        )
+    }
+
+    /** Integer ids stay unquoted. Anything that is not a plain integer stays a JSON string. */
+    fun idLiteral(id: String, quote: (String) -> String): String {
+        val trimmed = id.trim()
+        val number = trimmed.toLongOrNull()
+        return if (number != null && number.toString() == trimmed) trimmed else quote(trimmed)
+    }
+
+    fun idArgs(id: String, quote: (String) -> String): String = """{"id":${idLiteral(id, quote)}}"""
+
+    fun segments(text: String): List<CmsEpisode> {
+        val data = payload(text)
+        val raw = array(data, "videos", "video_list", "segments")
+        return raw.mapIndexedNotNull { position, element ->
+            when (element) {
+                is JsonPrimitive -> {
+                    val url = scalar(element)
+                    if (url.isBlank()) null else CmsEpisode("第${position + 1}集", url, "${position + 1}")
+                }
+                is JsonObject -> {
+                    val url = scalar(element["url"]).ifBlank { scalar(element["video_url"]) }
+                        .ifBlank { scalar(element["src"]) }.ifBlank { scalar(element["play_url"]) }
+                        .ifBlank { scalar(element["playUrl"]) }
+                    if (url.isBlank()) return@mapIndexedNotNull null
+                    val index = number(element, "index", "idx").takeIf { it > 0 } ?: (position + 1)
+                    val title = scalar(element["name"]).ifBlank { scalar(element["title"]) }.ifBlank { "第${index}集" }
+                    CmsEpisode(title, url, index.toString())
+                }
+                else -> null
+            }
+        }.sortedBy { it.token.toIntOrNull() ?: Int.MAX_VALUE }
+    }
+
+    /**
+     * Post segments become one line of episodes. A direct url is used only when no segment can be played.
+     * An empty placeholder line is left in place when nothing here is playable.
+     */
+    fun attachPlayback(detail: CmsDetail, postPayload: String, playbackPayload: String, origin: String): CmsDetail {
+        val segments = segments(playbackPayload).mapNotNull { episode ->
+            val url = PluginCover.absolute(episode.url, origin)
+            if (url.isBlank()) null else episode.copy(url = url)
+        }
+        if (segments.isNotEmpty()) {
+            return detail.copy(lines = listOf(CmsLine("播放", segments)), lineIndex = 0)
+        }
+        val direct = listOf(playbackPayload, postPayload).firstNotNullOfOrNull { payload ->
+            if (payload.isBlank()) return@firstNotNullOfOrNull null
+            PluginCover.absolute(playbackUrl(payload), origin).ifBlank { null }
+        }
+        if (direct != null) {
+            val title = detail.lines.firstOrNull()?.episodes?.firstOrNull()?.title?.ifBlank { null } ?: "播放"
+            val token = detail.item.vodId.ifBlank { "1" }
+            return detail.copy(lines = listOf(CmsLine("播放", listOf(CmsEpisode(title, direct, token)))), lineIndex = 0)
+        }
+        val kept = detail.lines.map { line ->
+            line.copy(episodes = line.episodes.mapNotNull { episode ->
+                val url = PluginCover.absolute(episode.url, origin)
+                if (url.isBlank()) null else episode.copy(url = url)
+            })
+        }.filter { it.episodes.isNotEmpty() }
+        return if (kept.isNotEmpty()) detail.copy(lines = kept, lineIndex = 0) else detail
+    }
+
+    fun body(html: String): PostBody {
+        if (html.isBlank()) return PostBody("", emptyList())
+        val source = html
+            .replace(Regex("(?is)<script\\b[^>]*>.*?</script>"), " ")
+            .replace(Regex("(?is)<style\\b[^>]*>.*?</style>"), " ")
+            .replace(Regex("(?s)<!--.*?-->"), " ")
+        val images = mutableListOf<String>()
+        Regex("(?is)<img\\b[^>]*>").findAll(source).forEach { match ->
+            val chosen = imageSource(match.value)
+            if (chosen.isNotBlank()) images += chosen
+        }
+        val text = source
+            .replace(Regex("(?i)<br\\s*/?>"), "\n")
+            .replace(Regex("(?i)</p>"), "\n")
+            .replace(Regex("(?i)</div>"), "\n")
+            .replace(Regex("(?i)</li>"), "\n")
+            .replace(Regex("<[^>]+>"), " ")
+        val plain = decodeBasic(text)
+            .replace('\u00a0', ' ')
+            .replace(Regex("[ \\t\\x0B\\f\\r]+"), " ")
+            .replace(Regex(" *\\n *"), "\n")
+            .replace(Regex("\\n{3,}"), "\n\n")
+            .trim()
+        return PostBody(plain, images.distinct())
+    }
+
+    fun prose(blurb: String, body: String): String {
+        val intro = blurb.trim()
+        val article = body.trim()
+        if (intro.isBlank()) return article
+        if (article.isBlank()) return intro
+        val left = intro.replace(Regex("\\s+"), " ")
+        val right = article.replace(Regex("\\s+"), " ")
+        return when {
+            left == right -> article
+            right.contains(left) -> article
+            left.contains(right) -> intro
+            else -> "$intro\n\n$article"
+        }
     }
 
     fun playbackUrl(text: String): String {
@@ -156,6 +270,7 @@ object PluginPages {
         return detail.copy(
             item = withCover(detail.item, origin),
             related = detail.related.map { withCover(it, origin) },
+            bodyImages = detail.bodyImages.map { PluginCover.absolute(it, origin) }.filter { it.isNotBlank() }.distinct(),
         )
     }
 
@@ -213,6 +328,39 @@ object PluginPages {
 
     private fun scalar(value: JsonElement?): String {
         return (value as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+    }
+
+    private fun payload(text: String): JsonObject {
+        val root = objectOf(text)
+        return (root["data"] as? JsonObject) ?: root
+    }
+
+    private fun imageSource(tag: String): String {
+        val attrs = linkedMapOf<String, String>()
+        Regex("(?i)\\b(data-src|data-original|data-lazy-src|src)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))")
+            .findAll(tag)
+            .forEach { found ->
+                val key = found.groupValues[1].lowercase()
+                val value = decodeBasic(found.groupValues.drop(2).firstOrNull { it.isNotBlank() }.orEmpty()).trim()
+                if (value.isNotBlank() && key !in attrs) attrs[key] = value
+            }
+        return attrs["data-src"] ?: attrs["data-original"] ?: attrs["data-lazy-src"] ?: attrs["src"].orEmpty()
+    }
+
+    private fun decodeBasic(text: String): String {
+        val numeric = Regex("&#(x?[0-9a-fA-F]+);").replace(text) { match ->
+            val raw = match.groupValues[1]
+            val code = if (raw.startsWith("x", ignoreCase = true)) raw.drop(1).toIntOrNull(16) else raw.toIntOrNull()
+            if (code == null || code !in 1..0x10FFFF) match.value else Character.toChars(code).concatToString()
+        }
+        return numeric
+            .replace("&nbsp;", " ")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&apos;", "'")
+            .replace("&amp;", "&")
     }
 
     private fun objectOf(text: String): JsonObject {

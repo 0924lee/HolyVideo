@@ -468,6 +468,16 @@ fun CmsDetailScreen(
                     )
                 }
             }
+            if (plugin && shown.bodyImages.isNotEmpty()) {
+                Column(
+                    Modifier.fillMaxWidth().padding(top = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    shown.bodyImages.forEach { image ->
+                        CmsBodyImage(place.cmsCatalogId, image)
+                    }
+                }
+            }
             CmsDetailGroup(
                 title = "线路",
                 summary = if (shown.lines.getOrNull(line)?.episodes?.any { it.cleartext } == true) "含明文地址" else null,
@@ -1085,6 +1095,35 @@ private val CmsSearchGlyph: ImageVector = ImageVector.Builder(
         fill = SolidColor(androidx.compose.ui.graphics.Color.Black),
     )
 }.build()
+
+@Composable
+private fun CmsBodyImage(catalogId: String, url: String) {
+    var missed by remember(catalogId, url) { mutableStateOf(false) }
+    val bitmap = rememberPluginBitmap(catalogId, url, onFailed = { missed = true })
+    val ratio = if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
+        bitmap.width.toFloat() / bitmap.height.toFloat()
+    } else {
+        16f / 9f
+    }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .aspectRatio(ratio)
+            .clip(RoundedCornerShape(16.dp))
+            .background(MiuixTheme.colorScheme.surfaceContainer),
+    ) {
+        if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
+            Image(
+                bitmap,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Fit,
+            )
+        } else if (missed) {
+            CmsLetter("图", Modifier.fillMaxSize())
+        }
+    }
+}
 
 @Composable
 private fun CmsLetter(name: String, modifier: Modifier) {
