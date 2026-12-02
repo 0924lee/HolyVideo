@@ -62,10 +62,10 @@ object PluginPages {
         document.shortcuts.forEach { chips += CmsCategory(it.id, it.label) }
         document.channels.forEach { channel ->
             if (channel.sorts.isEmpty()) {
-                chips += CmsCategory(channel.id, channel.label)
+                chips += CmsCategory(PluginRoutes.chip(channel, ""), channel.label)
             } else {
                 channel.sorts.forEach { sort ->
-                    chips += CmsCategory("${channel.id}\u001f${sort.key}", "${channel.label} · ${sort.name}")
+                    chips += CmsCategory(PluginRoutes.chip(channel, sort.key), "${channel.label} · ${sort.name}")
                 }
             }
         }
@@ -138,7 +138,7 @@ object PluginPages {
         return CmsItem(
             vodId = scalar(obj["id"]).ifBlank { scalar(obj["vod_id"]) },
             name = scalar(obj["name"]).ifBlank { scalar(obj["title"]) }.ifBlank { scalar(obj["vod_name"]) },
-            pic = scalar(obj["pic"]).ifBlank { scalar(obj["cover"]) }.ifBlank { scalar(obj["vod_pic"]) },
+            pic = picture(obj),
             blurb = scalar(obj["blurb"]).ifBlank { scalar(obj["vod_blurb"]) }
                 .ifBlank { scalar(obj["desc"]) }.ifBlank { scalar(obj["description"]) },
             typeName = scalar(obj["type"]).ifBlank { scalar(obj["type_name"]) }.ifBlank { scalar(obj["vod_type"]) },
@@ -146,6 +146,41 @@ object PluginPages {
             area = scalar(obj["area"]).ifBlank { scalar(obj["vod_area"]) },
             remarks = scalar(obj["remarks"]).ifBlank { scalar(obj["vod_remarks"]) }.ifBlank { scalar(obj["episode"]) },
         )
+    }
+
+    fun withCovers(page: CmsPage, origin: String): CmsPage {
+        return page.copy(items = page.items.map { withCover(it, origin) })
+    }
+
+    fun withCovers(detail: CmsDetail, origin: String): CmsDetail {
+        return detail.copy(
+            item = withCover(detail.item, origin),
+            related = detail.related.map { withCover(it, origin) },
+        )
+    }
+
+    fun withCovers(items: List<CmsItem>, origin: String): List<CmsItem> = items.map { withCover(it, origin) }
+
+    private fun withCover(item: CmsItem, origin: String): CmsItem {
+        val pic = PluginCover.absolute(item.pic, origin)
+        return if (pic == item.pic) item else item.copy(pic = pic)
+    }
+
+    private fun picture(obj: JsonObject): String {
+        val media = obj["media"] as? JsonObject
+        val images = obj["images"] as? JsonObject
+        return scalar(obj["pic"])
+            .ifBlank { scalar(obj["cover"]) }
+            .ifBlank { scalar(obj["vod_pic"]) }
+            .ifBlank { scalar(obj["image"]) }
+            .ifBlank { scalar(obj["poster"]) }
+            .ifBlank { scalar(obj["thumb"]) }
+            .ifBlank { scalar(obj["thumbnail"]) }
+            .ifBlank { scalar(media?.get("image")) }
+            .ifBlank { scalar(media?.get("poster")) }
+            .ifBlank { scalar(media?.get("thumb")) }
+            .ifBlank { scalar(images?.get("poster")) }
+            .ifBlank { scalar(images?.get("thumb")) }
     }
 
     private fun strings(obj: JsonObject, vararg keys: String): List<String> {

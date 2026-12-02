@@ -18,8 +18,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -52,7 +50,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
@@ -92,6 +90,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.recyclerview.widget.RecyclerView
+import androidx.viewpager2.widget.ViewPager2
 import coil3.SingletonImageLoader
 import coil3.asDrawable
 import coil3.request.ImageRequest
@@ -103,6 +103,7 @@ import com.holyvideo.app.cms.CmsHeadline
 import com.holyvideo.app.cms.CmsMotionClock
 import com.holyvideo.app.cms.CmsWait
 import com.holyvideo.app.cms.CmsWaitCue
+import com.holyvideo.app.cms.CmsEpisodePagerPolicy
 import com.holyvideo.app.cms.CmsPlayerGestures
 import com.holyvideo.app.cms.CmsPlayerViewModel
 import com.holyvideo.app.cms.CmsQualities
@@ -368,6 +369,8 @@ private fun CmsPortrait(
             poster = poster,
             showPoster = showPoster,
             gestures = gestures,
+            landscape = false,
+            scrubbing = scrub.active,
             onToggleChrome = onToggleChrome,
             showWait = showWait,
             rateLabel = rateLabel,
@@ -443,6 +446,8 @@ private fun CmsLandscape(
             poster = poster,
             showPoster = showPoster,
             gestures = gestures,
+            landscape = true,
+            scrubbing = scrub.active,
             onToggleChrome = onToggleChrome,
             showWait = showWait,
             rateLabel = rateLabel,
@@ -507,61 +512,31 @@ private fun CmsVideo(
     poster: String,
     showPoster: Boolean,
     gestures: Boolean,
+    landscape: Boolean,
+    scrubbing: Boolean,
     onToggleChrome: () -> Unit,
     showWait: Boolean,
     rateLabel: String?,
     modifier: Modifier,
 ) {
-    var drag by remember { mutableFloatStateOf(0f) }
-    Box(
-        modifier
-            .background(Color.Black)
-            .pointerInput(gestures) {
-                if (!gestures) return@pointerInput
-                detectTapGestures(
-                    onLongPress = { model.longPress(true) },
-                    onPress = {
-                        tryAwaitRelease()
-                        model.longPress(false)
-                    },
-                    onDoubleTap = {
-                        val tap = CmsPlayerGestures.tap(2) ?: return@detectTapGestures
-                        if (tap == CmsTap.Playback) model.toggle()
-                    },
-                    onTap = {
-                        val tap = CmsPlayerGestures.tap(1) ?: return@detectTapGestures
-                        if (tap == CmsTap.Chrome) onToggleChrome()
-                    },
-                )
-            }
-            .pointerInput(gestures) {
-                if (!gestures) return@pointerInput
-                detectHorizontalDragGestures(
-                    onHorizontalDrag = { _, amount -> drag += amount },
-                    onDragEnd = {
-                        if (drag > 80.dp.toPx()) model.previousEpisode()
-                        if (drag < -80.dp.toPx()) model.nextEpisode()
-                        drag = 0f
-                    },
-                    onDragCancel = { drag = 0f },
-                )
-            },
-    ) {
-        AndroidView(
-            factory = { context ->
-                PlayerView(context).apply {
-                    useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    player = model.playback.player
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                    )
-                }
-            },
-            update = { view -> view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT },
+    val playerState by model.ui.collectAsStateWithLifecycle()
+    val paging = CmsEpisodePagerPolicy.enabled(
+        landscape = landscape,
+        scrubbing = scrubbing,
+        count = playerState.episodeTitles.size,
+        gestures = gestures,
+    )
+    Box(modifier.background(Color.Black)) {
+        CmsEpisodePager(
+            model = model,
+            count = playerState.episodeTitles.size,
+            index = playerState.episodeIndex,
+            lineIndex = playerState.lineIndex,
+            paging = paging,
+            poster = poster,
+            gestures = gestures,
+            onToggleChrome = onToggleChrome,
             modifier = Modifier.fillMaxSize(),
-            onRelease = { view -> view.player = null },
         )
         if (showPoster && poster.isNotBlank()) {
             val coverCatalog = model.coverCatalog
@@ -586,6 +561,176 @@ private fun CmsVideo(
             }
         }
     }
+}
+
+@Composable
+private fun CmsEpisodePager(
+    model: CmsPlayerViewModel,
+    count: Int,
+    index: Int,
+    lineIndex: Int,
+    paging: Boolean,
+    poster: String,
+    gestures: Boolean,
+    onToggleChrome: () -> Unit,
+    modifier: Modifier,
+) {
+    val context = LocalContext.current
+    val coverCatalog = model.coverCatalog
+    val posterImage = if (coverCatalog.isNotBlank()) rememberPluginBitmap(coverCatalog, poster) else rememberCmsBitmap(poster)
+    val gate = remember(model) { CmsPagerGate(model) }
+    gate.gestures = gestures
+    gate.onToggle = onToggleChrome
+    val playerView = remember(context) {
+        PlayerView(context).apply {
+            useController = false
+            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        }
+    }
+    DisposableEffect(playerView, model) {
+        playerView.player = model.playback.player
+        onDispose {
+            playerView.player = null
+            (playerView.parent as? ViewGroup)?.removeView(playerView)
+        }
+    }
+    AndroidView(
+        factory = { viewContext ->
+            val pages = CmsEpisodePageAdapter(playerView, gate)
+            ViewPager2(viewContext).apply {
+                orientation = ViewPager2.ORIENTATION_VERTICAL
+                offscreenPageLimit = 1
+                adapter = pages
+                val start = index.coerceAtLeast(0)
+                pages.settled = start
+                if (count > 0) setCurrentItem(start, false)
+                registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
+                    override fun onPageScrollStateChanged(state: Int) {
+                        val current = adapter as? CmsEpisodePageAdapter ?: return
+                        if (state != ViewPager2.SCROLL_STATE_IDLE) {
+                            current.scrolling = true
+                            return
+                        }
+                        post {
+                            val pages = adapter as? CmsEpisodePageAdapter ?: return@post
+                            pages.scrolling = false
+                            pages.settled = currentItem
+                            pages.notifyDataSetChanged()
+                            if (pages.armed) model.selectEpisode(currentItem)
+                        }
+                    }
+                })
+            }
+        },
+        update = { pager ->
+            val pages = pager.adapter as? CmsEpisodePageAdapter ?: return@AndroidView
+            val bitmap = posterImage?.asAndroidBitmap()
+            val posterChanged = pages.poster !== bitmap
+            if (posterChanged) pages.poster = bitmap
+            pages.armed = true
+            pager.isUserInputEnabled = paging
+            val safe = if (count <= 0 || index !in 0 until count) -1 else index
+            val idle = pager.scrollState == ViewPager2.SCROLL_STATE_IDLE
+            val countChanged = pages.count != count
+            val lineChanged = pages.line != lineIndex
+            if (countChanged) pages.count = count
+            if (lineChanged) pages.line = lineIndex
+            if (idle && safe >= 0 && (pager.currentItem != safe || lineChanged)) {
+                pages.settled = safe
+                pager.setCurrentItem(safe, false)
+            }
+            if (idle && (countChanged || posterChanged || lineChanged)) pages.notifyDataSetChanged()
+        },
+        modifier = modifier,
+        onRelease = { pager -> pager.adapter = null },
+    )
+}
+
+private class CmsPagerGate(val model: CmsPlayerViewModel) {
+    var gestures: Boolean = true
+    var onToggle: () -> Unit = {}
+}
+
+private class CmsEpisodePageAdapter(
+    private val playerView: PlayerView,
+    private val gate: CmsPagerGate,
+) : RecyclerView.Adapter<CmsEpisodePageAdapter.Holder>() {
+    var count: Int = 0
+    var settled: Int = 0
+    var scrolling: Boolean = false
+    var armed: Boolean = false
+    var line: Int = -1
+    var poster: android.graphics.Bitmap? = null
+
+    override fun getItemCount(): Int = count
+
+    override fun onCreateViewHolder(parent: android.view.ViewGroup, viewType: Int): Holder {
+        val root = android.widget.FrameLayout(parent.context)
+        root.layoutParams = android.view.ViewGroup.LayoutParams(
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+        )
+        root.setBackgroundColor(android.graphics.Color.BLACK)
+        val image = android.widget.ImageView(parent.context)
+        image.layoutParams = android.widget.FrameLayout.LayoutParams(
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+        )
+        image.scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+        root.addView(image)
+        val detector = android.view.GestureDetector(
+            parent.context,
+            object : android.view.GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(event: android.view.MotionEvent): Boolean = true
+                override fun onSingleTapConfirmed(event: android.view.MotionEvent): Boolean {
+                    if (gate.gestures && CmsPlayerGestures.tap(1) == CmsTap.Chrome) gate.onToggle()
+                    return true
+                }
+
+                override fun onDoubleTap(event: android.view.MotionEvent): Boolean {
+                    if (gate.gestures && CmsPlayerGestures.tap(2) == CmsTap.Playback) gate.model.toggle()
+                    return true
+                }
+
+                override fun onLongPress(event: android.view.MotionEvent) {
+                    if (gate.gestures) gate.model.longPress(true)
+                }
+            },
+        )
+        val touch = android.view.View.OnTouchListener { _, event ->
+            if (event.actionMasked == android.view.MotionEvent.ACTION_UP ||
+                event.actionMasked == android.view.MotionEvent.ACTION_CANCEL
+            ) {
+                gate.model.longPress(false)
+            }
+            detector.onTouchEvent(event)
+            false
+        }
+        root.setOnTouchListener(touch)
+        return Holder(root, image, touch)
+    }
+
+    override fun onBindViewHolder(holder: Holder, position: Int) {
+        holder.image.setImageBitmap(poster)
+        val attach = position == settled && !scrolling
+        if (attach) {
+            (playerView.parent as? android.view.ViewGroup)?.removeView(playerView)
+            holder.root.addView(playerView)
+            playerView.setOnTouchListener(holder.touch)
+        } else if (playerView.parent == holder.root) {
+            holder.root.removeView(playerView)
+        }
+    }
+
+    class Holder(
+        val root: android.widget.FrameLayout,
+        val image: android.widget.ImageView,
+        val touch: android.view.View.OnTouchListener,
+    ) : RecyclerView.ViewHolder(root)
 }
 
 @Composable
@@ -1067,6 +1212,7 @@ private fun CmsQualitySheet(
 internal fun rememberCmsBitmap(
     url: String,
     bytes: (suspend (String) -> ByteArray?)? = null,
+    onFailed: () -> Unit = {},
 ): ImageBitmap? {
     val context = LocalContext.current
     var image by remember(url, bytes != null) { mutableStateOf<ImageBitmap?>(null) }
@@ -1086,6 +1232,7 @@ internal fun rememberCmsBitmap(
         )
         val bitmap = (result.image?.asDrawable(context.resources) as? BitmapDrawable)?.bitmap
         image = bitmap?.asImageBitmap()
+        if (image == null) onFailed()
     }
     return image
 }

@@ -8,11 +8,11 @@ enum class MainTab { Play, Resources, Settings }
 
 enum class ShellPage { Root, Theme, Import, About, CmsSource, CmsDetail }
 
-data class CmsFrame(val vodId: String, val title: String, val pic: String)
+data class CmsFrame(val vodId: String, val title: String, val pic: String, val stream: String = "")
 
 fun packCmsFrames(frames: List<CmsFrame>): String {
     return frames.joinToString("\u001e") { frame ->
-        listOf(frame.vodId, frame.title, frame.pic).joinToString("\u001f") { part ->
+        listOf(frame.vodId, frame.title, frame.pic, frame.stream).joinToString("\u001f") { part ->
             part.replace("\\", "\\\\").replace("\u001f", " ").replace("\u001e", " ")
         }
     }
@@ -23,7 +23,7 @@ fun unpackCmsFrames(raw: String): List<CmsFrame> {
     return raw.split('\u001e').mapNotNull { row ->
         val parts = row.split('\u001f')
         if (parts.size < 3 || parts[0].isBlank()) return@mapNotNull null
-        CmsFrame(parts[0], parts[1], parts[2])
+        CmsFrame(parts[0], parts[1], parts[2], parts.getOrNull(3).orEmpty())
     }
 }
 
@@ -35,6 +35,7 @@ data class ShellPlace(
     val cmsTitle: String = "",
     val cmsPic: String = "",
     val cmsBack: List<CmsFrame> = emptyList(),
+    val cmsStream: String = "",
 )
 
 object ShellNavigation {
@@ -71,9 +72,9 @@ object ShellNavigation {
         cmsCatalogId = catalogId,
     )
 
-    fun openCmsDetail(place: ShellPlace, vodId: String, title: String, pic: String): ShellPlace {
+    fun openCmsDetail(place: ShellPlace, vodId: String, title: String, pic: String, stream: String = ""): ShellPlace {
         val back = if (place.page == ShellPage.CmsDetail && place.cmsVodId.isNotBlank() && place.cmsVodId != vodId) {
-            place.cmsBack + CmsFrame(place.cmsVodId, place.cmsTitle, place.cmsPic)
+            place.cmsBack + CmsFrame(place.cmsVodId, place.cmsTitle, place.cmsPic, place.cmsStream)
         } else {
             place.cmsBack
         }
@@ -84,6 +85,7 @@ object ShellNavigation {
             cmsTitle = title,
             cmsPic = pic,
             cmsBack = back,
+            cmsStream = stream,
         )
     }
 
@@ -101,10 +103,18 @@ object ShellNavigation {
                     cmsVodId = previous.vodId,
                     cmsTitle = previous.title,
                     cmsPic = previous.pic,
+                    cmsStream = previous.stream,
                     cmsBack = place.cmsBack.dropLast(1),
                 )
             } else {
-                place.copy(page = ShellPage.CmsSource, cmsVodId = "", cmsTitle = "", cmsPic = "", cmsBack = emptyList())
+                place.copy(
+                    page = ShellPage.CmsSource,
+                    cmsVodId = "",
+                    cmsTitle = "",
+                    cmsPic = "",
+                    cmsStream = "",
+                    cmsBack = emptyList(),
+                )
             }
         }
         ShellPage.Root -> if (place.tab != MainTab.Play) ShellPlace(MainTab.Play) else null

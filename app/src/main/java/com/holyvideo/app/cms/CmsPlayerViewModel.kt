@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.Player
 import com.holyvideo.app.HolyVideoApp
 import com.holyvideo.app.catalog.PlayerSettings
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -54,6 +56,8 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     val coverCatalog: String get() = session?.takeIf { it.lazyPlayback }?.catalogId.orEmpty()
     private var settings = PlayerSettings()
     private var started = false
+    private val resolvedPlayback = ConcurrentHashMap<String, String>()
+    private val resolvingPlayback = ConcurrentHashMap<String, CompletableDeferred<String?>>()
 
     init {
         playback.player.addListener(cmsPlayerListener(
@@ -243,17 +247,15 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         val listed = line.episodes.getOrNull(loaded.episodeIndex) ?: return
         val episode = if (loaded.lazyPlayback && listed.url.isBlank()) {
             val url = try {
-                graph.repository.plugins.resolvePlayback(
-                    loaded.catalogId,
-                    loaded.vodId,
-                    listed.token.ifBlank { (loaded.episodeIndex + 1).toString() },
-                )
+                resolveLazy(loaded, listed, loaded.episodeIndex)
             } catch (error: Exception) {
                 _ui.update { it.copy(error = error.message ?: "没有拿到播放地址。", ready = true) }
+                prefetchAround(loaded)
                 return
             }
-            if (url.isBlank()) {
+            if (url.isNullOrBlank()) {
                 _ui.update { it.copy(error = "没有拿到播放地址。", ready = true) }
+                prefetchAround(loaded)
                 return
             }
             listed.copy(url = url)
@@ -287,6 +289,49 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         } catch (error: Exception) {
             markWait(CmsWaitEvent.Failed)
             _ui.update { it.copy(error = error.message ?: "播不了这一集。可以换线路或重试。", showPoster = false) }
+        }
+        prefetchAround(loaded)
+    }
+
+    private fun prefetchAround(loaded: CmsPlaybackSession) {
+        if (!loaded.lazyPlayback) return
+        val episodes = loaded.lines.getOrNull(loaded.lineIndex)?.episodes ?: return
+        viewModelScope.launch {
+            listOf(loaded.episodeIndex - 1, loaded.episodeIndex + 1).forEach { index ->
+                val episode = episodes.getOrNull(index) ?: return@forEach
+                if (episode.url.isNotBlank()) return@forEach
+                runCatching { resolveLazy(loaded, episode, index) }
+            }
+        }
+    }
+
+    private suspend fun resolveLazy(loaded: CmsPlaybackSession, episode: CmsEpisode, index: Int): String? {
+        if (episode.url.isNotBlank()) return episode.url
+        val key = "${loaded.catalogId}\u0000${loaded.vodId}\u0000${loaded.lineIndex}\u0000$index\u0000${episode.token}"
+        resolvedPlayback[key]?.let { return it }
+        val created = CompletableDeferred<String?>()
+        val prior = resolvingPlayback.putIfAbsent(key, created)
+        if (prior != null) return prior.await()
+        return try {
+            val url = graph.repository.plugins.resolvePlayback(
+                loaded.catalogId,
+                loaded.vodId,
+                episode.token.ifBlank { (index + 1).toString() },
+                loaded.stream,
+            )
+            if (url.isBlank()) {
+                created.complete(null)
+                resolvingPlayback.remove(key)
+                null
+            } else {
+                resolvedPlayback[key] = url
+                created.complete(url)
+                url
+            }
+        } catch (error: Exception) {
+            created.completeExceptionally(error)
+            resolvingPlayback.remove(key)
+            if (index == loaded.episodeIndex) throw error else null
         }
     }
 

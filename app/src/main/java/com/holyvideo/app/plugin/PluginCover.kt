@@ -1,6 +1,7 @@
 package com.holyvideo.app.plugin
 
 import com.holyvideo.app.cms.CmsUrls
+import java.net.URI
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
@@ -22,6 +23,26 @@ object PluginCover {
         val text = url.trim()
         if (!text.startsWith("https://")) return false
         return !CmsUrls.blockedHost(CmsUrls.host(text))
+    }
+
+    /** Relative and protocol-relative pictures become HTTPS. Cleartext is upgraded on the same host, never kept. */
+    fun absolute(raw: String, origin: String): String {
+        val text = raw.trim()
+        if (text.isEmpty()) return ""
+        val upgraded = when {
+            text.startsWith("https://") -> text
+            text.startsWith("http://") -> "https://" + text.removePrefix("http://")
+            text.startsWith("//") -> "https:$text"
+            else -> text
+        }
+        val resolved = if (upgraded.startsWith("https://")) {
+            upgraded
+        } else if (origin.isBlank()) {
+            ""
+        } else {
+            runCatching { URI(origin.trimEnd('/') + "/").resolve(upgraded).toString() }.getOrDefault("")
+        }
+        return resolved.takeIf { allowed(it) }.orEmpty()
     }
 
     fun generation(spec: CoverCipherSpec?): String {

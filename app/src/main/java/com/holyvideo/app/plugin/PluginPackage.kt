@@ -15,7 +15,15 @@ data class PluginChip(val id: String, val label: String)
 
 data class PluginSort(val key: String, val name: String, val default: Boolean)
 
-data class PluginChannel(val id: String, val label: String, val sorts: List<PluginSort>)
+data class PluginChannel(
+    val id: String,
+    val label: String,
+    val sorts: List<PluginSort>,
+    val kind: String = "",
+    val route: String = "",
+) {
+    val posts: Boolean get() = kind.equals(PluginRoutes.POST, ignoreCase = true)
+}
 
 data class PluginCapabilities(
     val home: Boolean,
@@ -219,7 +227,14 @@ object PluginPackageParser {
             val id = primitive(obj["id"]).ifBlank { primitive(obj["key"]) }
             val label = primitive(obj["label"]).ifBlank { primitive(obj["name"]) }.ifBlank { id }
             if (id.isBlank()) return@mapNotNull null
-            PluginChannel(id, label, sorts(obj["sorts"]))
+            val preview = obj["preview"] as? JsonObject
+            val kind = primitive(obj["kind"])
+                .ifBlank { primitive(preview?.get("moreKind")) }
+                .ifBlank { primitive(obj["moreKind"]) }
+            val route = primitive(preview?.get("cate"))
+                .ifBlank { primitive(obj["moreCate"]) }
+                .ifBlank { primitive(preview?.get("moreCate")) }
+            PluginChannel(id, label, sorts(obj["sorts"]), kind, route)
         }
     }
 

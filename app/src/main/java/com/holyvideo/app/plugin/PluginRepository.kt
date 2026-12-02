@@ -135,16 +135,21 @@ class PluginRepository(
 
     suspend fun browse(catalogId: String, typeId: String?, page: Int, force: Boolean): CmsPage = withContext(Dispatchers.IO) {
         val safePage = page.coerceAtLeast(1)
-        return@withContext if (typeId.isNullOrBlank()) {
-            callPage(catalogId, "home", "home", "", safePage, force) { pageNumber ->
+        if (typeId.isNullOrBlank()) {
+            return@withContext callPage(catalogId, "home", "home", "", safePage, force) { pageNumber ->
                 """{"page":$pageNumber,"size":20}"""
             }
+        }
+        val plan = PluginRoutes.plan(typeId)
+        val channel = load(catalogId).channels.firstOrNull { it.id == plan.channelId }
+        val route = channel?.route?.ifBlank { plan.channelId } ?: plan.channelId
+        val listed = callPage(catalogId, plan.cacheKind, plan.method, plan.cacheQuery, safePage, force) { pageNumber ->
+            PluginRoutes.args(plan.post, route, plan.sort, pageNumber, ::jsonQuote)
+        }
+        return@withContext if (plan.post) {
+            listed.copy(items = listed.items.map { it.copy(stream = PluginRoutes.POST) })
         } else {
-            val cate = jsonQuote(typeId.substringBefore('\u001f'))
-            val sort = jsonQuote(typeId.substringAfter('\u001f', ""))
-            callPage(catalogId, "category", "category", typeId, safePage, force) { pageNumber ->
-                """{"cate":$cate,"page":$pageNumber,"size":20,"sort":$sort}"""
-            }
+            listed
         }
     }
 
@@ -157,20 +162,28 @@ class PluginRepository(
         }
     }
 
-    suspend fun detail(catalogId: String, vodId: String): CmsDetail = withContext(Dispatchers.IO) {
-        val cached = db.plugins().detail(catalogId, vodId)
+    suspend fun detail(catalogId: String, vodId: String, stream: String = ""): CmsDetail = withContext(Dispatchers.IO) {
+        val cacheId = cacheVod(vodId, stream)
+        val cached = db.plugins().detail(catalogId, cacheId)
         if (cached != null && System.currentTimeMillis() - cached.fetchedAt < DETAIL_TTL_MS) {
-            return@withContext PluginPages.detail(cached.payload, vodId)
+            return@withContext presentDetail(catalogId, PluginPages.detail(cached.payload, vodId), stream)
         }
         val quoted = jsonQuote(vodId)
-        val payload = callRaw(catalogId, "detail", """{"id":$quoted}""", "这个插件没有详情。")
+        val payload = if (stream == PluginRoutes.POST) {
+            when (val call = invoke(catalogId, "post", """{"id":$quoted}""")) {
+                is PluginCall.Missing -> callRaw(catalogId, "detail", """{"id":$quoted}""", "这个插件没有详情。")
+                is PluginCall.Value -> call.json
+            }
+        } else {
+            callRaw(catalogId, "detail", """{"id":$quoted}""", "这个插件没有详情。")
+        }
         val parsed = PluginPages.detail(payload, vodId)
-        db.plugins().upsertDetail(PluginDetailCacheEntity(catalogId, vodId, payload, System.currentTimeMillis()))
+        db.plugins().upsertDetail(PluginDetailCacheEntity(catalogId, cacheId, payload, System.currentTimeMillis()))
         val order = db.plugins().detailOrder(catalogId)
         if (order.size > DETAIL_CAP) {
             order.take(order.size - DETAIL_CAP).forEach { id -> db.plugins().deleteDetail(catalogId, id) }
         }
-        return@withContext parsed
+        return@withContext presentDetail(catalogId, parsed, stream)
     }
 
     suspend fun tags(catalogId: String): List<String> {
@@ -182,16 +195,25 @@ class PluginRepository(
 
     suspend fun related(catalogId: String, vodId: String): List<com.holyvideo.app.cms.CmsItem> {
         val quoted = jsonQuote(vodId)
-        return when (val call = invoke(catalogId, "related", """{"id":$quoted}""")) {
+        val items = when (val call = invoke(catalogId, "related", """{"id":$quoted}""")) {
             is PluginCall.Missing -> emptyList()
             is PluginCall.Value -> PluginPages.related(call.json)
         }
+        return PluginPages.withCovers(items, coverOrigin(catalogId))
     }
 
-    suspend fun resolvePlayback(catalogId: String, vodId: String, episode: String): String {
+    suspend fun resolvePlayback(catalogId: String, vodId: String, episode: String, stream: String = ""): String {
         val quotedId = jsonQuote(vodId)
         val quotedEpisode = jsonQuote(episode)
-        val payload = callRaw(catalogId, "playback", """{"id":$quotedId,"ep":$quotedEpisode}""", "这个插件不能取播放地址。")
+        val args = """{"id":$quotedId,"ep":$quotedEpisode}"""
+        val payload = if (stream == PluginRoutes.POST) {
+            when (val call = invoke(catalogId, "postPlayback", args)) {
+                is PluginCall.Missing -> callRaw(catalogId, "playback", args, "这个插件不能取播放地址。")
+                is PluginCall.Value -> call.json
+            }
+        } else {
+            callRaw(catalogId, "playback", args, "这个插件不能取播放地址。")
+        }
         return acceptedPlaybackUrl(PluginPages.playbackUrl(payload))
     }
 
@@ -340,8 +362,9 @@ class PluginRepository(
     }
 
     private suspend fun finishPage(catalogId: String, kind: String, page: Int, parsed: CmsPage): CmsPage {
+        val ready = PluginPages.withCovers(parsed, coverOrigin(catalogId))
         if (page == 1 && kind != "search") {
-            val pic = parsed.items.firstOrNull()?.pic.orEmpty()
+            val pic = ready.items.firstOrNull()?.pic.orEmpty()
             if (PluginCover.allowed(pic)) {
                 val catalog = db.catalogs().get(catalogId)
                 if (catalog != null && catalog.coverUrl.isBlank()) {
@@ -349,7 +372,26 @@ class PluginRepository(
                 }
             }
         }
-        return parsed
+        return ready
+    }
+
+    private suspend fun presentDetail(catalogId: String, parsed: CmsDetail, stream: String): CmsDetail {
+        val covered = PluginPages.withCovers(parsed, coverOrigin(catalogId))
+        if (stream != PluginRoutes.POST) return covered
+        return covered.copy(
+            item = covered.item.copy(stream = PluginRoutes.POST),
+            related = covered.related.map { it.copy(stream = PluginRoutes.POST) },
+        )
+    }
+
+    private suspend fun coverOrigin(catalogId: String): String {
+        val active = db.plugins().source(catalogId)?.activeOrigin.orEmpty()
+        if (PluginCover.allowed(active)) return active.trimEnd('/')
+        return load(catalogId).origins.firstOrNull { PluginCover.allowed(it) }.orEmpty().trimEnd('/')
+    }
+
+    private fun cacheVod(vodId: String, stream: String): String {
+        return if (stream == PluginRoutes.POST) "post:$vodId" else vodId
     }
 
     private suspend fun invoke(catalogId: String, method: String, args: String): PluginCall {

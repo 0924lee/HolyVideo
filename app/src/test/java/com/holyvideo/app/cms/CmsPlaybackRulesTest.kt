@@ -7,6 +7,17 @@ import org.junit.Test
 
 class CmsPlaybackRulesTest {
     @Test
+    fun detailChipsNumberEpisodesAndPagingFollowsTheImportPager() {
+        assertEquals("第1集", CmsPlayerGestures.episodeChipLabel(0))
+        assertEquals("第2集", CmsPlayerGestures.episodeChipLabel(1))
+        assertTrue(CmsEpisodePagerPolicy.enabled(landscape = false, scrubbing = false, count = 3, gestures = true))
+        assertFalse(CmsEpisodePagerPolicy.enabled(landscape = true, scrubbing = false, count = 3, gestures = true))
+        assertFalse(CmsEpisodePagerPolicy.enabled(landscape = false, scrubbing = true, count = 3, gestures = true))
+        assertFalse(CmsEpisodePagerPolicy.enabled(landscape = false, scrubbing = false, count = 1, gestures = true))
+        assertFalse(CmsEpisodePagerPolicy.enabled(landscape = false, scrubbing = false, count = 3, gestures = false))
+    }
+
+    @Test
     fun preferredLineScoresHttpsM3u8AheadOfCleartext() {
         val lines = PlayUrlParser.parse(
             "明文\$\$\$直链\$\$\$切片",

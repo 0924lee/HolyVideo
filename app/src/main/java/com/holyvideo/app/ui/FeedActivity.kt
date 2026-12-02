@@ -376,6 +376,7 @@ class FeedActivity : AppCompatActivity() {
                     cmsTitle = savedInstanceState.getString(STATE_CMS_TITLE).orEmpty(),
                     cmsPic = savedInstanceState.getString(STATE_CMS_PIC).orEmpty(),
                     cmsBack = unpackCmsFrames(savedInstanceState.getString(STATE_CMS_BACK).orEmpty()),
+                    cmsStream = savedInstanceState.getString(STATE_CMS_STREAM).orEmpty(),
                 )
             }
             tabPaused = savedInstanceState.getBoolean(STATE_TAB_PAUSED)
@@ -1807,6 +1808,7 @@ class FeedActivity : AppCompatActivity() {
         outState.putString(STATE_CMS_TITLE, place.cmsTitle)
         outState.putString(STATE_CMS_PIC, place.cmsPic)
         outState.putString(STATE_CMS_BACK, packCmsFrames(place.cmsBack))
+        outState.putString(STATE_CMS_STREAM, place.cmsStream)
         outState.putBoolean(STATE_TAB_PAUSED, tabPaused)
         super.onSaveInstanceState(outState)
     }
@@ -1916,6 +1918,7 @@ class FeedActivity : AppCompatActivity() {
         private const val STATE_CMS_TITLE = "feed.cmsTitle"
         private const val STATE_CMS_PIC = "feed.cmsPic"
         private const val STATE_CMS_BACK = "feed.cmsBack"
+        private const val STATE_CMS_STREAM = "feed.cmsStream"
         private const val STATE_TAB_PAUSED = "feed.tabPaused"
     }
 }

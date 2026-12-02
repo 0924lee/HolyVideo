@@ -21,6 +21,7 @@ data class CmsItem(
     val remarks: String,
     val playFrom: String = "",
     val playUrl: String = "",
+    val stream: String = "",
 )
 
 data class CmsPage(

@@ -76,6 +76,7 @@ import com.holyvideo.app.cms.CmsDetail
 import com.holyvideo.app.cms.CmsItem
 import com.holyvideo.app.cms.CmsMotionClock
 import com.holyvideo.app.cms.CmsPlayerActivity
+import com.holyvideo.app.cms.CmsPlayerGestures
 import com.holyvideo.app.cms.CmsEpisodeGrid
 import com.holyvideo.app.cms.CmsProbe
 import com.holyvideo.app.cms.CmsPosterCopy
@@ -106,7 +107,7 @@ fun CmsSourceScreen(
     library: LibraryViewModel,
     catalogId: String,
     onBack: () -> Unit,
-    onOpenDetail: (String, String, String) -> Unit,
+    onOpenDetail: (String, String, String, String) -> Unit,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as HolyVideoApp
@@ -292,7 +293,7 @@ fun CmsSourceScreen(
                     pluginCatalog = if (plugin) catalogId else "",
                     reload = refresh,
                 ) {
-                    onOpenDetail(item.vodId, item.name, item.pic)
+                    onOpenDetail(item.vodId, item.name, item.pic, item.stream)
                 }
             }
             if (page < pageCount) {
@@ -373,7 +374,7 @@ fun CmsDetailScreen(
         if (detail == null) loading = true
         error = ""
         runCatching {
-            if (plugin) app.repository.plugins.detail(place.cmsCatalogId, place.cmsVodId)
+            if (plugin) app.repository.plugins.detail(place.cmsCatalogId, place.cmsVodId, place.cmsStream)
             else app.repository.cms.detail(place.cmsCatalogId, place.cmsVodId)
         }
             .onSuccess {
@@ -501,7 +502,7 @@ fun CmsDetailScreen(
                                     row.forEachIndexed { offset, episode ->
                                         val episodeIndex = rowIndex * CmsEpisodeGrid.COLUMNS + offset
                                         CmsEpisodeChip(
-                                            episode.title,
+                                            CmsPlayerGestures.episodeChipLabel(episodeIndex),
                                             episode.cleartext,
                                             modifier = Modifier.weight(1f),
                                         ) {
@@ -517,6 +518,7 @@ fun CmsDetailScreen(
                                                 episodeIndex = episodeIndex,
                                                 kind = shown.item.typeName,
                                                 lazyPlayback = plugin,
+                                                stream = if (plugin) place.cmsStream else "",
                                             )
                                             CmsPlayerActivity.launch(context, session.id)
                                         }
@@ -543,7 +545,13 @@ fun CmsDetailScreen(
                                         pluginCatalog = if (plugin) place.cmsCatalogId else "",
                                     ) {
                                         library.requestPlace(
-                                            ShellNavigation.openCmsDetail(place, related.vodId, related.name, related.pic),
+                                            ShellNavigation.openCmsDetail(
+                                                place,
+                                                related.vodId,
+                                                related.name,
+                                                related.pic,
+                                                related.stream,
+                                            ),
                                         )
                                     }
                                 }
@@ -907,12 +915,18 @@ private fun CmsCoverCell(
     val place = CmsPosterCopy.placeLine(item.typeName, item.area)
     val frame = CmsPosterFrame.FRAME_ASPECT
     val waiting = previews && item.pic.isNotBlank()
+    var missed by remember(item.pic, pluginCatalog, reload) { mutableStateOf(false) }
     val pluginBitmap = rememberPluginBitmap(
         pluginCatalog,
         if (pluginCatalog.isNotBlank() && waiting) item.pic else "",
         reload,
+        onFailed = { missed = true },
     )
-    val cmsBitmap = rememberCmsBitmap(if (pluginCatalog.isBlank() && waiting) item.pic else "", bytes)
+    val cmsBitmap = rememberCmsBitmap(
+        if (pluginCatalog.isBlank() && waiting) item.pic else "",
+        bytes,
+        onFailed = { missed = true },
+    )
     val bitmap = if (pluginCatalog.isNotBlank()) pluginBitmap else cmsBitmap
     val fade = remember(bitmap) { Animatable(0f) }
     LaunchedEffect(bitmap) {
@@ -935,10 +949,10 @@ private fun CmsCoverCell(
                     },
                     contentScale = ContentScale.Crop,
                 )
-            } else if (!waiting) {
+            } else if (!waiting || missed) {
                 CmsLetter(item.name, Modifier.fillMaxSize())
             }
-            if (!badge.isNullOrBlank() && (bitmap != null || !waiting)) {
+            if (!badge.isNullOrBlank() && (bitmap != null || !waiting || missed)) {
                 CmsCountBadge(badge, Modifier.align(Alignment.BottomStart))
             }
         }
