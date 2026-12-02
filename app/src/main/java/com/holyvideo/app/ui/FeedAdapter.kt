@@ -20,6 +20,7 @@ import com.holyvideo.app.catalog.FrameFit
 import com.holyvideo.app.catalog.PlaybackFrame
 import com.holyvideo.app.catalog.PlaybackPlan
 import com.holyvideo.app.catalog.PlayerChrome
+import com.holyvideo.app.catalog.SurfaceTap
 import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.catalog.ScaleMode
@@ -59,7 +60,6 @@ class FeedAdapter(
     private val onOpenPlaylist: () -> Unit,
     private val onOpenQuality: () -> Unit,
     private val onToggleOrientation: () -> Unit,
-    private val onVideoTap: () -> Boolean,
     private val onChromeNudged: () -> Unit,
     private val onToggleChrome: () -> Unit,
 ) : RecyclerView.Adapter<FeedAdapter.Holder>() {
@@ -146,7 +146,6 @@ class FeedAdapter(
         private var infoAlignPosted = false
         private var presentedLandscape: Boolean? = null
         private var railAlignedBottom = 0
-        private var railHiddenLift = 0
         private var railTopMargin = 0
         private var railHeight = FrameLayout.LayoutParams.WRAP_CONTENT
         private var railScrolls = false
@@ -162,9 +161,15 @@ class FeedAdapter(
         private val gesture = GestureDetector(
             binding.root.context,
             object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(event: MotionEvent): Boolean = true
+
                 override fun onSingleTapConfirmed(event: MotionEvent): Boolean {
-                    if (scrubArmed || boosting) return true
-                    if (onVideoTap()) toggle()
+                    if (PlayerChrome.surfaceTap(1, scrubArmed, boosting) == SurfaceTap.Chrome) onToggleChrome()
+                    return true
+                }
+
+                override fun onDoubleTap(event: MotionEvent): Boolean {
+                    if (PlayerChrome.surfaceTap(2, scrubArmed, boosting) == SurfaceTap.Playback) toggle()
                     return true
                 }
 
@@ -661,7 +666,7 @@ class FeedAdapter(
             seekLp.marginStart = startInset
             seekLp.marginEnd = endInset
             binding.seekColumn.layoutParams = seekLp
-            binding.portraitChromeButton.visibility = View.VISIBLE
+            binding.portraitChromeButton.visibility = View.GONE
             binding.muteButton.visibility = View.GONE
             binding.positionText.visibility = View.GONE
             binding.playlistButton.visibility = View.VISIBLE
@@ -693,7 +698,6 @@ class FeedAdapter(
                 lastButtonPx = lastButton,
             )
             railAlignedBottom = bottomClear
-            railHiddenLift = portraitTailPx()
             val visible = buttons.count { it.visibility != View.GONE }
             val content = dp(PlayerChrome.sideContentHeightDp(visible, landscape))
             val frame = PlayerChrome.sideRailFrame(
@@ -770,12 +774,10 @@ class FeedAdapter(
             val showClock = PlayerChrome.elapsedShown(landscape, scrubbing) && showSeek
             binding.portraitScrubTime.visibility = if (showClock) View.VISIBLE else View.GONE
             binding.scrubPreview.visibility = View.GONE
-            binding.portraitChromeLabel.text = if (show) "隐藏" else "显示"
-            binding.portraitChromeButton.contentDescription = if (show) "隐藏界面" else "显示界面"
             binding.playlistButton.visibility = if (show) View.VISIBLE else View.GONE
             binding.qualityButton.visibility = if (show) View.VISIBLE else View.GONE
             binding.orientationButton.visibility = if (show) View.VISIBLE else View.GONE
-            binding.portraitChromeButton.visibility = View.VISIBLE
+            binding.portraitChromeButton.visibility = View.GONE
             binding.muteButton.visibility = View.GONE
             binding.sideColumn.visibility = View.VISIBLE
             binding.sideScroller.visibility = if (show) View.VISIBLE else View.GONE
@@ -798,25 +800,11 @@ class FeedAdapter(
 
         private fun railButtons(): List<View> {
             return listOf(
-                binding.portraitChromeButton,
                 binding.muteButton,
                 binding.playlistButton,
                 binding.qualityButton,
                 binding.orientationButton,
             )
-        }
-
-        private fun portraitTailPx(): Int {
-            val sample = listOf(
-                binding.portraitChromeButton.height,
-                binding.muteButton.height,
-                binding.orientationButton.height,
-            ).firstOrNull { it > 0 } ?: dp(PlayerChrome.MIN_BUTTON_DP)
-            return listOf(binding.playlistButton, binding.qualityButton, binding.orientationButton).sumOf { view ->
-                val lp = view.layoutParams as LinearLayout.LayoutParams
-                val height = if (view.height > 0) view.height else sample
-                height + lp.topMargin
-            }
         }
 
         private fun placeRail(hidden: Boolean) {
@@ -830,17 +818,13 @@ class FeedAdapter(
             val scrollLp = scroller.layoutParams as LinearLayout.LayoutParams
             scrollLp.width = LinearLayout.LayoutParams.WRAP_CONTENT
             if (hidden) {
-                lp.height = FrameLayout.LayoutParams.WRAP_CONTENT
-                lp.topMargin = 0
-                val lifted = PlayerChrome.portraitHiddenRailBottomPx(railAlignedBottom, railHiddenLift)
-                val button = binding.portraitChromeButton.height.takeIf { it > 0 } ?: dp(PlayerChrome.MIN_BUTTON_DP)
-                val parent = binding.root.height
-                val ceiling = if (parent > 0) (parent - topInset - button).coerceAtLeast(0) else lifted
-                lp.bottomMargin = minOf(lifted, ceiling)
-                scrollLp.height = LinearLayout.LayoutParams.WRAP_CONTENT
-                scrollLp.weight = 0f
-                scroller.isVerticalScrollBarEnabled = false
-            } else if (railScrolls && railHeight > 0) {
+                column.visibility = View.GONE
+                scroller.layoutParams = scrollLp
+                column.layoutParams = lp
+                return
+            }
+            column.visibility = View.VISIBLE
+            if (railScrolls && railHeight > 0) {
                 lp.height = railHeight
                 lp.topMargin = railTopMargin
                 lp.bottomMargin = railAlignedBottom

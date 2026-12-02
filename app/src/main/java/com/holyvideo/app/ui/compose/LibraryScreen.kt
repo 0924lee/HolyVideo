@@ -128,6 +128,8 @@ fun LibraryScreen(
         refreshing = state.refreshing,
         refreshStatus = state.refreshStatus,
         previews = state.coverPreviews == true,
+        cmsCategoryCounts = state.cmsCategoryCounts,
+        onCmsCover = model::ensureCmsCover,
         title = title,
         extraBottom = extraBottom,
         onBack = onBack,
@@ -239,6 +241,8 @@ internal fun LibraryBody(
     onUpdate: (CatalogEntity) -> Unit,
     onRename: (CatalogEntity) -> Unit,
     onDelete: (CatalogEntity) -> Unit,
+    cmsCategoryCounts: Map<String, Int> = emptyMap(),
+    onCmsCover: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val colors = MiuixTheme.colorScheme
@@ -359,6 +363,8 @@ internal fun LibraryBody(
                 onUpdate = { onUpdate(item) },
                 onRename = { onRename(item) },
                 onDelete = { onDelete(item) },
+                cmsCategoryCount = cmsCategoryCounts[item.id] ?: 0,
+                onCmsCover = { onCmsCover(item.id) },
             )
         }
     }
@@ -458,6 +464,7 @@ internal fun catalogMark(platform: String): ImageVector = when (platform) {
     "x" -> HolyIcons.SourceX
     "telegram" -> HolyIcons.SourceTelegram
     "pikpak" -> HolyIcons.SourcePikPak
+    "maccms" -> HolyIcons.SourceCms
     else -> HolyIcons.Resources
 }
 
@@ -495,20 +502,40 @@ internal fun CatalogCard(
     previews: Boolean = true,
     stills: CatalogStillSource? = null,
     preview: ImageBitmap? = null,
+    cmsCategoryCount: Int = 0,
+    onCmsCover: (String) -> Unit = {},
 ) {
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
     val context = LocalContext.current
     val remote = CatalogCover.httpUrl(item.coverUrl)
+    val cms = item.sourcePlatform == "maccms"
     val telegramKey = CatalogCover.telegramKey(item.coverUrl)
     val source = if (telegramKey.isEmpty()) null else stills ?: remember(context) { TelegramCatalogStills(context) }
     val watched = telegramStill(item.id, telegramKey, previews && telegramKey.isNotEmpty(), source)
     val telegramFile = watched?.file
     var failed by remember(item.id, remote, telegramKey, watched?.generation) { mutableStateOf(false) }
     val showPhoto = previews && !failed && (preview != null || remote.isNotEmpty() || telegramFile != null)
+    LaunchedEffect(item.id, remote, previews, cms) {
+        if (cms && com.holyvideo.app.cms.CmsCardCopy.needsCover(item.coverUrl, previews)) onCmsCover(item.id)
+    }
     val kind = "导入"
     val missing = (item.clipCount - item.playableCount).coerceAtLeast(0)
-    val detail = if (missing == 0) "$kind · ${item.clipCount} 条可播放" else "$kind · ${item.clipCount} 条 · $missing 条暂无直链"
+    val detail = if (cms) {
+        com.holyvideo.app.cms.CmsCardCopy.subtitle(
+            com.holyvideo.app.cms.CmsUrls.host(item.sourceAccounts.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()),
+        )
+    } else if (missing == 0) {
+        "$kind · ${item.clipCount} 条可播放"
+    } else {
+        "$kind · ${item.clipCount} 条 · $missing 条暂无直链"
+    }
+    val sourceHandles = if (item.sourcePlatform == "pikpak" || cms) {
+        item.sourceAccounts.lineSequence().filter { it.isNotBlank() }.map { it.trim() }.toList()
+    } else {
+        item.sourceHandles()
+    }
+    val footer = if (cms) com.holyvideo.app.cms.CmsCardCopy.stats(cmsCategoryCount) else item.fileName
     val glass = catalogPageSamplesGlass()
     val playPress = remember { MutableInteractionSource() }
     fun playTarget(): Modifier = if (glass) {
@@ -537,14 +564,7 @@ internal fun CatalogCard(
                         )
                         Text(detail, modifier = Modifier.padding(top = 2.dp), color = colors.onSurfaceVariantSummary, style = styles.footnote1)
                         Text(
-                            CatalogSource.label(
-                                item.sourcePlatform,
-                                if (item.sourcePlatform == "pikpak") {
-                                    item.sourceAccounts.lineSequence().filter { it.isNotBlank() }.map { it.trim() }.toList()
-                                } else {
-                                    item.sourceHandles()
-                                },
-                            ),
+                            CatalogSource.label(item.sourcePlatform, sourceHandles),
                             modifier = Modifier.padding(top = 2.dp),
                             color = colors.onSurfaceVariantSummary,
                             style = styles.footnote1,
@@ -552,7 +572,7 @@ internal fun CatalogCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            item.fileName,
+                            footer,
                             modifier = Modifier.padding(top = 2.dp),
                             color = colors.onSurfaceVariantSummary,
                             style = styles.footnote2,

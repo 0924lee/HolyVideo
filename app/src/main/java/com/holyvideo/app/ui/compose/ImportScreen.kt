@@ -58,6 +58,7 @@ enum class ImportMethod(val label: String, val menuLabel: String) {
     Telegram("从 Telegram 生成", "Telegram"),
     PikPak("从PikPak生成", "PikPak"),
     File("导入文件", "文件"),
+    Subscription("导入订阅", "订阅"),
     ;
 
     companion object {
@@ -83,7 +84,11 @@ fun ImportScreen(
     val libraryState by library.ui.collectAsStateWithLifecycle()
     val pikpakOwner = LocalContext.current as ViewModelStoreOwner
     val pikpak = remember(pikpakOwner) { ViewModelProvider(pikpakOwner)[PikPakCollectViewModel::class.java] }
+    val preview by library.subscription.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { ScreenLog.open("import") }
+    LaunchedEffect(preview) {
+        if (preview != null && method != ImportMethod.Subscription) method = ImportMethod.Subscription
+    }
     ImportPage(
         method = method,
         onMethod = { next ->
@@ -130,6 +135,7 @@ fun ImportScreen(
                 },
             )
         },
+        subscription = { SubscriptionImportForm(library) },
     )
 }
 
@@ -143,6 +149,7 @@ internal fun ImportPage(
     telegram: @Composable () -> Unit,
     pikpak: @Composable () -> Unit = {},
     file: @Composable () -> Unit,
+    subscription: @Composable () -> Unit = {},
 ) {
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
@@ -231,6 +238,7 @@ internal fun ImportPage(
                     telegram = telegram,
                     pikpak = pikpak,
                     file = file,
+                    subscription = subscription,
                 )
             }
         }

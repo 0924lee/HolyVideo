@@ -138,6 +138,14 @@ internal object HolyIcons {
         lineTo(12.1f, 13.4f)
         close()
     }
+    val SourceCms: ImageVector = icon("SourceCms") {
+        moveTo(6f, 4f)
+        lineTo(18f, 4f)
+        lineTo(18f, 20f)
+        lineTo(12f, 16.5f)
+        lineTo(6f, 20f)
+        close()
+    }
     val Import: ImageVector = drawn("Import") {
         path(fill = SolidColor(Color.Black)) {
             moveTo(11f, 3.2f)
@@ -821,6 +829,9 @@ internal fun HolyPage(
     navigationIcon: (@Composable () -> Unit)? = null,
     headerActions: @Composable RowScope.() -> Unit = {},
     pageOverlay: @Composable BoxScope.() -> Unit = {},
+    scrolling: Boolean = true,
+    contentScrolled: Boolean = false,
+    headerSeed: Dp = 0.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (footer != null && overlayFooter) {
@@ -843,7 +854,8 @@ internal fun HolyPage(
     val styles = MiuixTheme.textStyles
     val density = LocalDensity.current
     val scroll = rememberScrollState()
-    var barHeight by remember { mutableStateOf(0.dp) }
+    var barHeight by remember { mutableStateOf(headerSeed) }
+    var headerSeeded by remember { mutableStateOf(headerSeed > 0.dp) }
     var viewport by remember { mutableStateOf(0.dp) }
     // The recorded box holds the opaque page fill and the cards. A custom
     // background uses that same pad, so the official header can blur the cards
@@ -911,7 +923,7 @@ internal fun HolyPage(
                     val body = (raw - if (glassHeader) barHeight else 0.dp).coerceAtLeast(1.dp)
                     if (body != viewport) viewport = body
                 }
-                .verticalScroll(scroll)
+                .then(if (scrolling) Modifier.verticalScroll(scroll) else Modifier)
                 .padding(top = if (glassHeader) barHeight else 0.dp)
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 20.dp + if (footer == null) extraBottom else 0.dp),
@@ -949,15 +961,17 @@ internal fun HolyPage(
             if (glassHeader) {
                 CatalogGlassHeader(
                     title = title,
-                    scrolled = scroll.canScrollBackward,
+                    scrolled = if (scrolling) scroll.canScrollBackward else contentScrolled,
                     backdrop = contentBackdrop,
                     navigationIcon = navigationIcon,
                     actions = headerActions,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .onSizeChanged { size ->
-                            if (barHeight == 0.dp && size.height > 0) {
+                            if (size.height <= 0) return@onSizeChanged
+                            if (barHeight == 0.dp || headerSeeded) {
                                 barHeight = with(density) { size.height.toDp() }
+                                headerSeeded = false
                             }
                         },
                 )
@@ -1151,6 +1165,7 @@ internal fun ToggleRow(
     enabled: Boolean = true,
     icon: ImageVector? = null,
     summaryMaxLines: Int = 2,
+    extra: (@Composable () -> Unit)? = null,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -1187,6 +1202,7 @@ internal fun ToggleRow(
                 )
             }
         }
+        extra?.invoke()
         HolySwitch(
             checked = checked,
             onCheckedChange = if (enabled) onCheckedChange else null,

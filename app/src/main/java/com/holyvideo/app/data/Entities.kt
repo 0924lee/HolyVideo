@@ -65,6 +65,57 @@ data class ClipEntity(
     val variantsJson: String = "",
 )
 
+@Entity(tableName = "cms_sources")
+data class CmsSourceEntity(
+    @PrimaryKey val catalogId: String,
+    val apiUrl: String,
+    val host: String,
+    val probeStatus: String,
+    val probedAt: Long,
+    val batchId: String,
+)
+
+@Entity(
+    tableName = "cms_categories",
+    primaryKeys = ["catalogId", "typeId"],
+)
+data class CmsCategoryEntity(
+    val catalogId: String,
+    val typeId: String,
+    val typeName: String,
+    val sortIndex: Int,
+    val fetchedAt: Long,
+)
+
+@Entity(
+    tableName = "cms_listing_cache",
+    primaryKeys = ["catalogId", "kind", "query", "page"],
+)
+data class CmsListingCacheEntity(
+    val catalogId: String,
+    val kind: String,
+    val query: String,
+    val page: Int,
+    val payload: String,
+    val fetchedAt: Long,
+)
+
+@Entity(
+    tableName = "cms_detail_cache",
+    primaryKeys = ["catalogId", "vodId"],
+)
+data class CmsDetailCacheEntity(
+    val catalogId: String,
+    val vodId: String,
+    val payload: String,
+    val fetchedAt: Long,
+)
+
+data class CmsCategoryCount(
+    val catalogId: String,
+    val n: Int,
+)
+
 @Entity(
     tableName = "playables",
     primaryKeys = ["postId", "mediaKey"],

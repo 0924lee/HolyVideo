@@ -4,6 +4,8 @@ package com.holyvideo.app.catalog
  * Feed chrome timing and how landscape menus and side controls fit on a short screen.
  * Action icons stay in a vertical rail on the side. The seek bar stays at the bottom.
  */
+enum class SurfaceTap { Chrome, Playback, None }
+
 object PlayerChrome {
     const val AUTO_HIDE_MS = 4_000L
     const val MIN_BUTTON_DP = 48
@@ -39,11 +41,16 @@ object PlayerChrome {
     }
 
     /**
-     * Landscape with the chrome hidden: a tap only brings the chrome back.
-     * Otherwise the tap still pauses or resumes.
+     * One confirmed tap shows or hides the chrome. The second tap pauses or resumes.
+     * A finger on the seek bar, or a long-press boost, does not take either action.
      */
-    fun videoTapTogglesPlayback(chromeVisible: Boolean, landscape: Boolean): Boolean {
-        return chromeVisible || !landscape
+    fun surfaceTap(taps: Int, scrubbing: Boolean, boosting: Boolean): SurfaceTap {
+        if (scrubbing || boosting) return SurfaceTap.None
+        return when (taps) {
+            1 -> SurfaceTap.Chrome
+            2 -> SurfaceTap.Playback
+            else -> SurfaceTap.None
+        }
     }
 
     fun seekShown(chromeVisible: Boolean, scrubbing: Boolean): Boolean = chromeVisible || scrubbing

@@ -22,8 +22,8 @@ android {
         applicationId = "com.holyvideo.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 136
-        versionName = "1.7.111"
+        versionCode = 144
+        versionName = "1.7.119"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
     }
@@ -75,6 +75,10 @@ android {
         unitTests.isIncludeAndroidResources = true
     }
 
+    sourceSets.named("main") {
+        jniLibs.srcDir("build/cms-tls/jniLibs")
+    }
+
     packaging {
         resources {
             excludes += setOf(
@@ -124,9 +128,38 @@ dependencies {
     implementation(libs.coil.network.okhttp)
     implementation(libs.gsy.java)
     implementation(libs.gsy.exo2)
+    // Same 1.10.1 GSY 14.1.0 already brings in. Declared so CMS can construct
+    // HlsMediaSource directly. The resolution rule below refuses a newer Media3.
+    implementation(libs.media3.exoplayer.hls)
     // MIT SDK. Do not replace this with the AGPL piko application.
     implementation(libs.pikpak)
     implementation(libs.ktor.okhttp)
     testImplementation(libs.junit)
     testImplementation("org.robolectric:robolectric:4.14.1")
+}
+
+val buildCmsTls = tasks.register<Exec>("buildCmsTls") {
+    val script = rootProject.layout.projectDirectory.file("rust/cms-tls/build-android.sh")
+    commandLine("bash", script.asFile.absolutePath)
+    workingDir(rootProject.layout.projectDirectory)
+    inputs.file(script)
+    inputs.dir(rootProject.layout.projectDirectory.dir("rust/cms-tls/src"))
+    inputs.file(rootProject.layout.projectDirectory.file("rust/cms-tls/Cargo.toml"))
+    inputs.file(rootProject.layout.projectDirectory.file("rust/cms-tls/Cargo.lock"))
+    outputs.dir(layout.buildDirectory.dir("cms-tls/jniLibs"))
+}
+
+tasks.configureEach {
+    if (name.startsWith("merge") && name.contains("JniLib")) {
+        dependsOn(buildCmsTls)
+    }
+}
+
+configurations.configureEach {
+    resolutionStrategy.eachDependency {
+        if (requested.group == "androidx.media3") {
+            useVersion(libs.versions.media3.get())
+            because("Pin to GSY 14.1.0 transitive Media3; do not upgrade")
+        }
+    }
 }

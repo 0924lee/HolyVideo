@@ -21,10 +21,11 @@ class PlayerChromeTest {
 
     @Test
     fun hiddenLandscapeTapRevealsWithoutPausing() {
-        assertFalse(PlayerChrome.videoTapTogglesPlayback(chromeVisible = false, landscape = true))
-        assertTrue(PlayerChrome.videoTapTogglesPlayback(chromeVisible = true, landscape = true))
-        assertTrue(PlayerChrome.videoTapTogglesPlayback(chromeVisible = false, landscape = false))
-        assertTrue(PlayerChrome.videoTapTogglesPlayback(chromeVisible = true, landscape = false))
+        assertEquals(SurfaceTap.Chrome, PlayerChrome.surfaceTap(1, scrubbing = false, boosting = false))
+        assertEquals(SurfaceTap.Playback, PlayerChrome.surfaceTap(2, scrubbing = false, boosting = false))
+        assertEquals(SurfaceTap.None, PlayerChrome.surfaceTap(1, scrubbing = true, boosting = false))
+        assertEquals(SurfaceTap.None, PlayerChrome.surfaceTap(2, scrubbing = false, boosting = true))
+        assertEquals(SurfaceTap.None, PlayerChrome.surfaceTap(3, scrubbing = false, boosting = false))
     }
 
     @Test

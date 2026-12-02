@@ -1,0 +1,19 @@
+[package]
+name = "cms_tls"
+version = "0.1.0"
+edition = "2021"
+description = "Small rustls HTTP client for the HolyVideo subscription channel"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+flate2 = { version = "1.0.35", default-features = false, features = ["rust_backend"] }
+jni = "0.21.1"
+rustls = { version = "0.23.20", default-features = false, features = ["ring", "std", "tls12"] }
+url = "2.5.4"
+webpki-roots = "0.26.7"
+
+[dev-dependencies]
+rcgen = "0.13.1"

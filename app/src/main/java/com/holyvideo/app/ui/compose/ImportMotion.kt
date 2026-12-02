@@ -94,6 +94,7 @@ internal fun ImportMethodStage(
     telegram: @Composable () -> Unit,
     pikpak: @Composable () -> Unit,
     file: @Composable () -> Unit,
+    subscription: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
     val motion = remember(context) { importSwitchMotionMs(animatorDurationScale(context)) }
@@ -161,6 +162,7 @@ internal fun ImportMethodStage(
                                 ImportMethod.Telegram -> telegram()
                                 ImportMethod.PikPak -> pikpak()
                                 ImportMethod.File -> file()
+                                ImportMethod.Subscription -> subscription()
                             }
                         }
                     },

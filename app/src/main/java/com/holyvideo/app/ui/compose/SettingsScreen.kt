@@ -50,6 +50,8 @@ fun SettingsScreen(
     onOpenTheme: (() -> Unit)? = null,
     onOpenAbout: (() -> Unit)? = null,
     extraBottom: Dp = 0.dp,
+    allowHttpSources: Boolean = false,
+    onAllowHttpSources: ((Boolean) -> Unit)? = null,
 ) {
     var baseline by remember { mutableStateOf(settings.normalized()) }
     var current by remember { mutableStateOf(settings.normalized()) }
@@ -185,6 +187,15 @@ fun SettingsScreen(
         CatalogGlassCard {
             ToggleRow("资源预览图", "关闭后只显示来源图标", current.coverPreviews, icon = HolyIcons.Cover) {
                 push(current.copy(coverPreviews = it), "cover-previews")
+            }
+            if (onAllowHttpSources != null) {
+                Hairline()
+                ToggleRow(
+                    "允许导入 HTTP 源",
+                    "默认关闭。打开后预览会标出明文地址",
+                    allowHttpSources,
+                    icon = HolyIcons.Import,
+                ) { onAllowHttpSources(it) }
             }
             Hairline()
             val hides = PlayerSettings.HIDE_OPTIONS_MS

@@ -14,6 +14,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.view.Choreographer
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -48,6 +49,8 @@ import com.shuyu.gsyvideoplayer.GSYVideoManager
 import com.holyvideo.app.HolyVideoApp
 import com.holyvideo.app.R
 import com.holyvideo.app.catalog.DocumentSave
+import com.holyvideo.app.catalog.LandscapeBars
+import com.holyvideo.app.catalog.LandscapeStatusBars
 import com.holyvideo.app.catalog.PlayerChrome
 import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.data.CatalogBackgroundStore
@@ -149,6 +152,7 @@ class FeedActivity : AppCompatActivity() {
     private var openDialog: Dialog? = null
     private val chromeHandler = Handler(Looper.getMainLooper())
     private val hideChrome = Runnable { setChromeVisible(false) }
+    private var landscapeBars: LandscapeStatusBars? = null
     private var appliedKey = ""
     private var appliedTier = QualityTier.HIGHEST
     private var restoreSeekMs = -1L
@@ -211,7 +215,6 @@ class FeedActivity : AppCompatActivity() {
             onOpenPlaylist = { showPlaylist() },
             onOpenQuality = { showQuality() },
             onToggleOrientation = { lockOrientation(!landscape) },
-            onVideoTap = { onVideoSurfaceTap() },
             onChromeNudged = { touchChrome() },
             onToggleChrome = { setChromeVisible(!chromeVisible) },
         )
@@ -300,6 +303,7 @@ class FeedActivity : AppCompatActivity() {
         enableEdgeToEdge()
         binding = ActivityFeedBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        landscapeBars = LandscapeStatusBars(binding.root)
         binding.root.clipChildren = false
         binding.root.clipToPadding = false
         adapter.onTelegram = { clip, seek, paused -> resolveTelegram(clip, seek, paused, strict = false) }
@@ -362,7 +366,14 @@ class FeedActivity : AppCompatActivity() {
             savedInstanceState.getString(STATE_TAB)?.let { name ->
                 val tab = MainTab.entries.firstOrNull { it.name == name } ?: MainTab.Play
                 val page = ShellPage.entries.firstOrNull { it.name == savedInstanceState.getString(STATE_PAGE) } ?: ShellPage.Root
-                place = ShellPlace(tab, page)
+                place = ShellPlace(
+                    tab = tab,
+                    page = page,
+                    cmsCatalogId = savedInstanceState.getString(STATE_CMS_CATALOG).orEmpty(),
+                    cmsVodId = savedInstanceState.getString(STATE_CMS_VOD).orEmpty(),
+                    cmsTitle = savedInstanceState.getString(STATE_CMS_TITLE).orEmpty(),
+                    cmsPic = savedInstanceState.getString(STATE_CMS_PIC).orEmpty(),
+                )
             }
             tabPaused = savedInstanceState.getBoolean(STATE_TAB_PAUSED)
         }
@@ -378,14 +389,22 @@ class FeedActivity : AppCompatActivity() {
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
             )
-            binding.topBar.updatePadding(top = bars.top + dp(8), left = bars.left + dp(12), right = bars.right + dp(8))
-            adapter.topInset = bars.top
-            systemBottom = bars.bottom
-            adapter.startInset = bars.left
-            adapter.endInset = bars.right
+            val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            val immersive = LandscapeBars.immersive(landscape, importPlayerVisible())
+            val top = if (immersive) cutout.top else bars.top
+            val bottom = if (immersive) cutout.bottom else bars.bottom
+            val start = if (immersive) cutout.left else bars.left
+            val end = if (immersive) cutout.right else bars.right
+            binding.topBar.updatePadding(top = top + dp(8), left = start + dp(12), right = end + dp(8))
+            adapter.topInset = top
+            systemBottom = bottom
+            adapter.startInset = start
+            adapter.endInset = end
+            landscapeBars?.onStatusTop(insets.getInsets(WindowInsetsCompat.Type.statusBars()).top)
             applyPlaybackInset()
             insets
         }
+        syncLandscapeBars()
         binding.pager.orientation = ViewPager2.ORIENTATION_VERTICAL
         binding.pager.offscreenPageLimit = 1
         binding.pager.adapter = adapter
@@ -453,6 +472,11 @@ class FeedActivity : AppCompatActivity() {
                 }
                 launch {
                     libraryModel.playCatalog.collect { onPlayCatalog() }
+                }
+                launch {
+                    libraryModel.shellRequest.collect { next ->
+                        showPlace(next, resumePlayback = false)
+                    }
                 }
                 launch {
                     (application as HolyVideoApp).settings.appearance.collect { incoming ->
@@ -965,6 +989,7 @@ class FeedActivity : AppCompatActivity() {
         val leavingPlay = previous == MainTab.Play && next.tab != MainTab.Play
         val returningPlay = resumePlayback && previous != MainTab.Play && next.tab == MainTab.Play
         place = next
+        syncLandscapeBars()
         shellBack.isEnabled = ShellNavigation.back(place) != null
         if (leavingPlay) quietForTab()
         val slide = previous != next.tab && (previous == MainTab.Play || next.tab == MainTab.Play)
@@ -1670,22 +1695,26 @@ class FeedActivity : AppCompatActivity() {
         applyTopChipWidths()
         applyTopChrome()
         visibleHolders().forEach { it.updatePresentation() }
+        syncLandscapeBars()
         applyPlaybackInset()
+    }
+
+    private fun importPlayerVisible(): Boolean {
+        return place.tab == MainTab.Play && place.page == ShellPage.Root
+    }
+
+    private fun syncLandscapeBars() {
+        landscapeBars?.sync(landscape, importPlayerVisible())
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        landscapeBars?.onTopDown(ev, dp(48))
+        return super.dispatchTouchEvent(ev)
     }
 
     private fun applyTopChipWidths() {
         binding.catalogButton.maxWidth = dp(if (landscape) 120 else 160)
         binding.accountButton.maxWidth = dp(if (landscape) 96 else 120)
-    }
-
-    private fun onVideoSurfaceTap(): Boolean {
-        val toggles = PlayerChrome.videoTapTogglesPlayback(chromeVisible, landscape)
-        if (!toggles) {
-            setChromeVisible(true)
-            return false
-        }
-        touchChrome()
-        return true
     }
 
     private fun touchChrome() {
@@ -1755,6 +1784,10 @@ class FeedActivity : AppCompatActivity() {
         outState.putInt(STATE_INDEX, binding.pager.currentItem)
         outState.putString(STATE_TAB, place.tab.name)
         outState.putString(STATE_PAGE, place.page.name)
+        outState.putString(STATE_CMS_CATALOG, place.cmsCatalogId)
+        outState.putString(STATE_CMS_VOD, place.cmsVodId)
+        outState.putString(STATE_CMS_TITLE, place.cmsTitle)
+        outState.putString(STATE_CMS_PIC, place.cmsPic)
         outState.putBoolean(STATE_TAB_PAUSED, tabPaused)
         super.onSaveInstanceState(outState)
     }
@@ -1810,6 +1843,7 @@ class FeedActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        landscapeBars?.dispose()
         if (::binding.isInitialized) binding.root.removeCallbacks(autoUpdateCheck)
         chromeHandler.removeCallbacks(hideChrome)
         PlaybackDebug.note("lifecycle", "state" to "destroy")
@@ -1858,6 +1892,10 @@ class FeedActivity : AppCompatActivity() {
         private const val STATE_INDEX = "playback_index"
         private const val STATE_TAB = "feed.tab"
         private const val STATE_PAGE = "feed.page"
+        private const val STATE_CMS_CATALOG = "feed.cmsCatalog"
+        private const val STATE_CMS_VOD = "feed.cmsVod"
+        private const val STATE_CMS_TITLE = "feed.cmsTitle"
+        private const val STATE_CMS_PIC = "feed.cmsPic"
         private const val STATE_TAB_PAUSED = "feed.tabPaused"
     }
 }

@@ -1,0 +1,264 @@
+package com.holyvideo.app.cms
+
+import com.holyvideo.app.catalog.LandscapeBars
+import com.holyvideo.app.catalog.PlayerChrome
+import com.holyvideo.app.shell.MotionPace
+import com.holyvideo.app.ui.compose.importMotionMs
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class CmsStageTest {
+    @Test
+    fun posterUsesListedEpisodesBeforeRemarks() {
+        val urls = "第1集\$https://cdn.example/a.m3u8#第2集\$https://cdn.example/b.m3u8"
+        assertEquals("全 2 集", CmsPosterCopy.episodeBadge("更新至8集", "线路", urls))
+        assertEquals("全 12 集", CmsPosterCopy.episodeBadge("全12集"))
+        assertEquals("全 12 集", CmsPosterCopy.episodeBadge("共 12 集"))
+        assertEquals("更新至 8 集", CmsPosterCopy.episodeBadge("更新至8集"))
+        assertEquals("更新至 3 集", CmsPosterCopy.episodeBadge("更新到第3集"))
+        assertEquals("全 4 集", CmsPosterCopy.episodeBadge("4集"))
+        assertNull(CmsPosterCopy.episodeBadge("HD"))
+        assertNull(CmsPosterCopy.episodeBadge("正片"))
+        assertNull(CmsPosterCopy.episodeBadge(""))
+    }
+
+    @Test
+    fun placeLineDropsTheBlankHalf() {
+        assertEquals("电影 · 大陆", CmsPosterCopy.placeLine("电影", "大陆"))
+        assertEquals("电影", CmsPosterCopy.placeLine(" 电影 ", ""))
+        assertEquals("香港", CmsPosterCopy.placeLine("", "香港"))
+        assertEquals("", CmsPosterCopy.placeLine(" ", " "))
+    }
+
+    @Test
+    fun selectedChipScrollsFullyIntoView() {
+        assertEquals(0, CmsChipReveal.offset(100, 400, 10, 40, 0, 8))
+        assertEquals(208, CmsChipReveal.offset(viewport = 100, content = 400, chipStart = 260, chipWidth = 40, current = 0, margin = 8))
+        assertEquals(32, CmsChipReveal.offset(viewport = 100, content = 400, chipStart = 40, chipWidth = 30, current = 80, margin = 8))
+        assertEquals(40, CmsChipReveal.offset(viewport = 100, content = 400, chipStart = 50, chipWidth = 20, current = 40, margin = 4))
+        assertEquals(300, CmsChipReveal.offset(viewport = 100, content = 400, chipStart = 380, chipWidth = 40, current = 0, margin = 8))
+    }
+
+    @Test
+    fun headerSeedIsReservedBeforeTheBarIsMeasured() {
+        assertEquals(88f, CmsSourceInset.headerSeedDp(24f))
+        assertEquals(64f, CmsSourceInset.headerSeedDp(0f))
+        assertEquals(70f, CmsSourceInset.headerSeedDp(-4f, 70f))
+    }
+
+    @Test
+    fun posterFrameCropsIntoAThreeByFourCard() {
+        assertEquals(0.75f, CmsPosterFrame.FRAME_ASPECT, 0.001f)
+        assertEquals(CmsCrop.Horizontal, CmsPosterFrame.crop(16f / 9f))
+        assertEquals(CmsCrop.Vertical, CmsPosterFrame.crop(2f / 3f))
+        assertEquals(CmsCrop.None, CmsPosterFrame.crop(3f / 4f))
+        assertEquals(4, CmsEpisodeGrid.COLUMNS)
+        assertEquals("标题", CmsQuery.confirmed("  标题  "))
+        assertEquals("", CmsQuery.confirmed("   "))
+    }
+
+    @Test
+    fun waitSpinnerShowsImmediatelyForOpenAndSeek() {
+        assertEquals(CmsWait.Opening, CmsWaitCue.next(CmsWait.Off, CmsWaitEvent.Open))
+        assertEquals(CmsWait.Opening, CmsWaitCue.next(CmsWait.Opening, CmsWaitEvent.Buffer))
+        assertEquals(CmsWait.Seeking, CmsWaitCue.next(CmsWait.Off, CmsWaitEvent.Seek))
+        assertEquals(CmsWait.Seeking, CmsWaitCue.next(CmsWait.Buffering, CmsWaitEvent.Seek))
+        assertEquals(CmsWait.Buffering, CmsWaitCue.next(CmsWait.Off, CmsWaitEvent.Buffer))
+        assertEquals(CmsWait.Buffering, CmsWaitCue.next(CmsWait.Buffering, CmsWaitEvent.Buffer))
+        assertEquals(CmsWait.Off, CmsWaitCue.next(CmsWait.Seeking, CmsWaitEvent.Playing))
+        assertEquals(CmsWait.Off, CmsWaitCue.next(CmsWait.Opening, CmsWaitEvent.Failed))
+        assertEquals(CmsWait.Off, CmsWaitCue.next(CmsWait.Buffering, CmsWaitEvent.PausedReady))
+        assertTrue(CmsWaitCue.visible(CmsWait.Opening, 0L))
+        assertTrue(CmsWaitCue.visible(CmsWait.Seeking, 0L))
+        assertFalse(CmsWaitCue.visible(CmsWait.Buffering, 100L))
+        assertTrue(CmsWaitCue.visible(CmsWait.Buffering, CmsWaitCue.REBUFFER_GRACE_MS))
+        assertFalse(CmsWaitCue.visible(CmsWait.Off, 5_000L))
+    }
+
+    @Test
+    fun throughputUsesBytesInAShortWindow() {
+        val meter = CmsThroughput()
+        assertNull(meter.perSecond(1_000L))
+        assertNull(CmsThroughput.label(null))
+        assertNull(CmsThroughput.label(0L))
+        meter.add(512, 1_000L)
+        val early = meter.perSecond(1_000L)
+        assertTrue(early != null && early > 0L)
+        assertEquals("1.0 KB/s", CmsThroughput.label(1024L))
+        assertEquals("512 KB/s", CmsThroughput.label(512L * 1024L))
+        assertEquals("2.0 MB/s", CmsThroughput.label(2L * 1024L * 1024L))
+        assertNull(meter.perSecond(3_000L))
+    }
+
+    @Test
+    fun scrubFollowsTheFingerAndSnapsBackOnCancel() {
+        assertFalse(CmsScrubber.canDrag(0L))
+        assertFalse(CmsScrubber.canDrag(10_000L, seekable = false))
+        assertNull(CmsScrubber.begin(1_000L, 0L, true))
+        val unset = CmsScrubber.playbackWindow(Long.MIN_VALUE + 1, seekable = true, live = true)
+        assertEquals(0L, unset.durationMs)
+        assertFalse(unset.seekable)
+        val vod = CmsScrubber.playbackWindow(12_000L, seekable = true, live = false)
+        assertTrue(vod.seekable)
+        assertEquals(12_000L, vod.durationMs)
+        val pressed = CmsScrubber.begin(1_000L, 10_000L, playing = true, fraction = 0.25f)
+        assertEquals(2_500L, pressed!!.previewMs)
+        assertEquals(2_500L, CmsScrubber.finish(pressed, commit = true).seekTo)
+        val held = CmsScrubber.begin(1_000L, 10_000L, playing = true)
+        assertTrue(held != null)
+        val moved = CmsScrubber.move(held!!, 0.5f, 10_000L)
+        assertEquals(5_000L, moved.previewMs)
+        assertEquals(5_000L, CmsScrubber.shownMs(moved, 1_200L))
+        assertEquals(1_200L, CmsScrubber.shownMs(CmsScrub(), 1_200L))
+        val cancelled = CmsScrubber.finish(moved, commit = false)
+        assertNull(cancelled.seekTo)
+        assertTrue(cancelled.playing)
+        assertFalse(cancelled.scrub.active)
+        val committed = CmsScrubber.finish(moved, commit = true)
+        assertEquals(5_000L, committed.seekTo)
+        assertTrue(committed.playing)
+        val paused = CmsScrubber.finish(moved.copy(wasPlaying = false), commit = true)
+        assertFalse(paused.playing)
+        assertEquals("0:05 / 0:10", CmsScrubber.label(5_000L, 10_000L))
+        assertEquals(0f, CmsScrubber.fraction(0L, 0L))
+        val width = 1000
+        val inset = 80f
+        val thumb = 64f
+        assertEquals(0f, CmsScrubber.trackFraction(inset, width, inset))
+        assertEquals(1f, CmsScrubber.trackFraction(width - inset, width, inset))
+        assertEquals(0f, CmsScrubber.trackFraction(-20f, width, inset))
+        assertEquals(1f, CmsScrubber.trackFraction(width + 40f, width, inset))
+        assertEquals(0f, CmsScrubber.trackFraction(10f, 0, inset))
+        val start = CmsScrubber.thumbStartPx(0f, width, inset, thumb)
+        val end = CmsScrubber.thumbStartPx(1f, width, inset, thumb)
+        assertEquals(inset, start + thumb / 2f, 0.01f)
+        assertEquals(width - inset, end + thumb / 2f, 0.01f)
+        assertTrue(start >= 0f)
+        assertTrue(end + thumb <= width + 0.01f)
+    }
+
+    @Test
+    fun singleTapTogglesChromeAndDoubleTapDoesNot() {
+        assertEquals(CmsTap.Chrome, CmsPlayerGestures.tap(1))
+        assertEquals(CmsTap.Playback, CmsPlayerGestures.tap(2))
+        assertNull(CmsPlayerGestures.tap(0))
+        assertFalse(CmsPlayerGestures.chromeAfter(visible = true, CmsTap.Chrome))
+        assertTrue(CmsPlayerGestures.chromeAfter(visible = true, CmsTap.Playback))
+        assertTrue(CmsPlayerGestures.chromeAfter(visible = false, CmsTap.Chrome))
+        assertFalse(CmsPlayerGestures.chromeAfter(visible = false, CmsTap.Playback))
+        assertEquals(1.25f, CmsPlayerGestures.nextSpeed(1f, listOf(0.5f, 1f, 1.25f)))
+        assertEquals(0.5f, CmsPlayerGestures.nextSpeed(1.25f, listOf(0.5f, 1f, 1.25f)))
+        assertEquals("1x", CmsPlayerGestures.speedLabel(1f))
+        assertEquals("0.75x", CmsPlayerGestures.speedLabel(0.75f))
+    }
+
+    @Test
+    fun qualityLabelsStayOnKnownHeights() {
+        assertEquals("清晰度", CmsQualities.label(0))
+        assertEquals("720P", CmsQualities.label(720))
+        assertEquals("1080P", CmsQualities.label(1080))
+        assertEquals("4K", CmsQualities.label(2160))
+        assertEquals(listOf(1080, 720), CmsQualities.choices(listOf(720, 1080, 720), 0))
+        assertEquals(listOf(480), CmsQualities.choices(emptyList(), 480))
+    }
+
+    @Test
+    fun turnSettlesFromAShortRotateAndZoom() {
+        assertEquals(0.88f, CmsTurn.scale(0f))
+        assertEquals(1f, CmsTurn.scale(1f))
+        assertEquals(-16f, CmsTurn.rotationDeg(0f, toLandscape = true))
+        assertEquals(0f, CmsTurn.rotationDeg(1f, toLandscape = true))
+        assertEquals(16f, CmsTurn.rotationDeg(0f, toLandscape = false))
+    }
+
+    @Test
+    fun episodeBarNamesARealCountOnly() {
+        assertEquals("选集", CmsPlayerGestures.episodeBarLabel(0))
+        assertEquals("选集", CmsPlayerGestures.episodeBarLabel(-1))
+        assertEquals("选集 · 全 5 集", CmsPlayerGestures.episodeBarLabel(5))
+    }
+
+    @Test
+    fun motionMatchesTheExistingPageAndImportClocks() {
+        assertEquals(MotionPace.pageTweenMs(320), CmsMotionClock.pageInMs())
+        assertEquals(MotionPace.pageTweenMs(260), CmsMotionClock.pageOutMs())
+        assertEquals(importMotionMs(1f), CmsMotionClock.contentMs(1f))
+        assertEquals(0, CmsMotionClock.contentMs(0f))
+        assertEquals(0, CmsMotionClock.pressMs(0f))
+        assertEquals(0, CmsMotionClock.panelMs(0f))
+        assertEquals(528, CmsMotionClock.pageInMs())
+        assertEquals(429, CmsMotionClock.pageOutMs())
+        val enter = text("app/src/main/res/anim/cms_player_in.xml")
+        val exit = text("app/src/main/res/anim/cms_player_out.xml")
+        assertTrue(enter.contains("android:duration=\"${CmsMotionClock.pageInMs()}\""))
+        assertTrue(exit.contains("android:duration=\"${CmsMotionClock.pageOutMs()}\""))
+        val colors = text("app/src/main/res/values/colors.xml")
+        assertTrue(colors.contains(String.format("#%08X", CmsScrubber.BRASS)))
+        val browse = text("app/src/main/java/com/holyvideo/app/ui/compose/CmsBrowseScreens.kt")
+        assertTrue(browse.contains("GridCells.Fixed(2)"))
+        assertTrue(browse.contains("headerSeed = headerSeed"))
+        assertTrue(browse.contains("CmsPosterCopy.episodeBadge"))
+        assertTrue(browse.contains("CmsPosterFrame"))
+        assertTrue(browse.contains("CmsEpisodeChip"))
+        assertTrue(browse.contains("CmsDetailGroup"))
+        assertTrue(browse.contains("CmsEpisodeGrid.COLUMNS"))
+        assertTrue(browse.contains("ContentScale.Crop"))
+        assertTrue(browse.contains("ImeAction.Search"))
+        assertFalse(browse.contains("delay(300)"))
+        assertFalse(browse.contains("spacedBy(8.dp, Alignment.CenterHorizontally)"))
+        assertFalse(browse.contains("heightIn(min = 40.dp)"))
+        assertTrue(browse.contains("CmsProbe.progress"))
+        val shell = text("app/src/main/java/com/holyvideo/app/ui/compose/AppShell.kt")
+        assertTrue(shell.contains("place.page == ShellPage.CmsSource || place.page == ShellPage.CmsDetail"))
+        val channel = text("app/src/main/java/com/holyvideo/app/cms/CmsRustls.kt")
+        assertTrue(channel.contains("CmsTransfer.note"))
+        val player = text("app/src/main/java/com/holyvideo/app/ui/compose/CmsPlayerScreen.kt")
+        assertFalse(player.contains("搜视频"))
+        assertTrue(player.contains("CmsScrubber"))
+        assertTrue(player.contains("trackFraction"))
+        assertTrue(player.contains("onDoubleTap"))
+        assertFalse(player.contains("aspectRatio(16f / 9f)"))
+        assertTrue(player.contains("RESIZE_MODE_FIT"))
+        assertTrue(player.contains("ContentScale.Fit"))
+        assertTrue(player.contains("PlayerChrome.PORTRAIT_TIME_GAP_DP"))
+        assertTrue(player.contains("PlayerChrome.SEEK_BAR_DP"))
+        assertTrue(player.contains("PlayerChrome.elapsedShown"))
+        assertTrue(player.contains("CmsHeadline.split"))
+        assertTrue(player.contains("R.drawable.ic_back"))
+        assertTrue(player.contains("R.drawable.ic_volume_on"))
+        assertTrue(player.contains("R.drawable.ic_rotate"))
+        assertTrue(player.contains("R.drawable.ic_quality"))
+        assertTrue(player.contains("R.drawable.ic_lock"))
+        assertFalse(player.contains("textStyles.title2"))
+        assertTrue(player.contains("episodeBarLabel"))
+        val fit = CmsScrubber.playbackWindow(10_000L, seekable = true, live = false)
+        assertTrue(fit.seekable)
+        val tall = CmsHeadline.split(availablePx = 100, titlePx = 80, episodePx = 40, gapPx = 8)
+        assertEquals(52, tall.first)
+        assertEquals(40, tall.second)
+        val episodeWins = CmsHeadline.split(availablePx = 50, titlePx = 40, episodePx = 80, gapPx = 8)
+        assertEquals(0, episodeWins.first)
+        assertEquals(42, episodeWins.second)
+        assertFalse(LandscapeBars.immersive(landscape = false, playerVisible = true))
+        assertTrue(LandscapeBars.immersive(landscape = true, playerVisible = true))
+        assertFalse(LandscapeBars.immersive(landscape = true, playerVisible = false))
+        assertEquals(PlayerChrome.AUTO_HIDE_MS, LandscapeBars.hideAfterMs())
+        assertTrue(player.contains("CmsWaitCue"))
+        assertTrue(player.contains("CmsBrassSpinner"))
+    }
+
+    private fun text(relative: String): String {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        repeat(6) {
+            val current = dir ?: return@repeat
+            val found = File(current, relative)
+            if (found.isFile) return found.readText()
+            dir = current.parentFile
+        }
+        error("$relative not found")
+    }
+}

@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.draw.clipToBounds
@@ -265,6 +266,7 @@ private fun CatalogPager(
                 active = place.tab == MainTab.Resources,
             )
         } else {
+            val allowHttp by library.allowHttpSources.collectAsStateWithLifecycle()
             SettingsScreen(
                 settings = player,
                 muted = muted,
@@ -278,6 +280,8 @@ private fun CatalogPager(
                 onOpenTheme = onOpenTheme,
                 onOpenAbout = onOpenAbout,
                 extraBottom = extraBottom,
+                allowHttpSources = allowHttp,
+                onAllowHttpSources = library::setAllowHttpSources,
             )
         }
     }
@@ -329,6 +333,51 @@ private fun CatalogPager(
             onPickFile = onPickFile,
             onExport = onExportGenerated,
             onPlay = { id -> library.play(id) },
+        )
+    }
+    val cmsSourceOpen = place.page == ShellPage.CmsSource || place.page == ShellPage.CmsDetail
+    AnimatedVisibility(
+        visible = cmsSourceOpen,
+        modifier = Modifier.fillMaxSize(),
+        enter = if (motion) {
+            slideInHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(320), easing = ease)) { it }
+        } else {
+            EnterTransition.None
+        },
+        exit = if (motion) {
+            slideOutHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(260), easing = ease)) { it }
+        } else {
+            ExitTransition.None
+        },
+    ) {
+        CmsSourceScreen(
+            library = library,
+            catalogId = place.cmsCatalogId,
+            onBack = { library.requestPlace(ShellNavigation.back(place) ?: place) },
+            onOpenDetail = { vodId, title, pic ->
+                library.requestPlace(ShellNavigation.openCmsDetail(place, vodId, title, pic))
+            },
+        )
+    }
+    val cmsDetailOpen = place.page == ShellPage.CmsDetail
+    AnimatedVisibility(
+        visible = cmsDetailOpen,
+        modifier = Modifier.fillMaxSize(),
+        enter = if (motion) {
+            slideInHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(320), easing = ease)) { it }
+        } else {
+            EnterTransition.None
+        },
+        exit = if (motion) {
+            slideOutHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(260), easing = ease)) { it }
+        } else {
+            ExitTransition.None
+        },
+    ) {
+        CmsDetailScreen(
+            library = library,
+            place = place,
+            onBack = { library.requestPlace(ShellNavigation.back(place) ?: place) },
         )
     }
     val aboutOpen = place.tab == MainTab.Settings && place.page == ShellPage.About

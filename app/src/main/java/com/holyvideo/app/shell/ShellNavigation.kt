@@ -6,11 +6,15 @@ package com.holyvideo.app.shell
  */
 enum class MainTab { Play, Resources, Settings }
 
-enum class ShellPage { Root, Theme, Import, About }
+enum class ShellPage { Root, Theme, Import, About, CmsSource, CmsDetail }
 
 data class ShellPlace(
     val tab: MainTab = MainTab.Play,
     val page: ShellPage = ShellPage.Root,
+    val cmsCatalogId: String = "",
+    val cmsVodId: String = "",
+    val cmsTitle: String = "",
+    val cmsPic: String = "",
 )
 
 object ShellNavigation {
@@ -41,14 +45,29 @@ object ShellNavigation {
 
     fun openAbout(): ShellPlace = ShellPlace(MainTab.Settings, ShellPage.About)
 
+    fun openCms(catalogId: String): ShellPlace = ShellPlace(
+        tab = MainTab.Resources,
+        page = ShellPage.CmsSource,
+        cmsCatalogId = catalogId,
+    )
+
+    fun openCmsDetail(place: ShellPlace, vodId: String, title: String, pic: String): ShellPlace = place.copy(
+        tab = MainTab.Resources,
+        page = ShellPage.CmsDetail,
+        cmsVodId = vodId,
+        cmsTitle = title,
+        cmsPic = pic,
+    )
+
     /**
-     * Subpages return to their parent. Resources and settings return to playback.
+     * Subpages return to their parent. A title detail returns to the source home.
+     * Resources and settings return to playback.
      * Playback itself is the root, so the activity can finish.
      */
-    fun back(place: ShellPlace): ShellPlace? = when {
-        place.page != ShellPage.Root -> place.copy(page = ShellPage.Root)
-        place.tab != MainTab.Play -> ShellPlace(MainTab.Play)
-        else -> null
+    fun back(place: ShellPlace): ShellPlace? = when (place.page) {
+        ShellPage.CmsDetail -> place.copy(page = ShellPage.CmsSource, cmsVodId = "", cmsTitle = "", cmsPic = "")
+        ShellPage.Root -> if (place.tab != MainTab.Play) ShellPlace(MainTab.Play) else null
+        else -> ShellPlace(place.tab)
     }
 
     fun showBar(

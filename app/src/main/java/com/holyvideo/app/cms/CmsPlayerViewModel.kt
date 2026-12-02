@@ -1,0 +1,308 @@
+package com.holyvideo.app.cms
+
+import android.app.Application
+import android.os.SystemClock
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.Player
+import com.holyvideo.app.HolyVideoApp
+import com.holyvideo.app.catalog.PlayerSettings
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
+
+data class CmsPlayerUi(
+    val ready: Boolean = false,
+    val missing: Boolean = false,
+    val title: String = "",
+    val episodeTitle: String = "",
+    val poster: String = "",
+    val showPoster: Boolean = true,
+    val playing: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val seekable: Boolean = false,
+    val live: Boolean = false,
+    val speed: Float = 1f,
+    val error: String = "",
+    val lineNames: List<String> = emptyList(),
+    val lineIndex: Int = 0,
+    val episodeTitles: List<String> = emptyList(),
+    val episodeIndex: Int = 0,
+    val cleartext: Boolean = false,
+    val confirmMobile: Boolean = false,
+    val speeds: List<Float> = PlayerSettings.SPEEDS,
+    val kind: String = "",
+    val muted: Boolean = false,
+    val qualities: List<Int> = emptyList(),
+    val qualityHeight: Int = 0,
+    val qualityCap: Int = 0,
+    val wait: CmsWait = CmsWait.Off,
+    val waitSinceMs: Long = 0L,
+    val rateLabel: String? = null,
+)
+
+class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
+    private val graph = app as HolyVideoApp
+    val playback = CmsExoPlayback(app)
+    private val _ui = MutableStateFlow(CmsPlayerUi())
+    val ui: StateFlow<CmsPlayerUi> = _ui.asStateFlow()
+    private var session: CmsPlaybackSession? = null
+    private var settings = PlayerSettings()
+    private var started = false
+
+    init {
+        playback.player.addListener(cmsPlayerListener(
+            onReady = {
+                markWait(if (playback.player.playWhenReady) CmsWaitEvent.Playing else CmsWaitEvent.PausedReady)
+                _ui.update {
+                    it.copy(
+                        showPoster = false,
+                        error = "",
+                        playing = playback.player.isPlaying,
+                    )
+                }
+            },
+            onBuffering = { markWait(CmsWaitEvent.Buffer) },
+            onPlaying = { playing ->
+                if (playing) markWait(CmsWaitEvent.Playing)
+                _ui.update { it.copy(playing = playing) }
+            },
+            onTimeline = { publishWindow() },
+            onError = {
+                val message = try {
+                    playback.onPlaybackError()
+                } catch (error: Exception) {
+                    error.message ?: "播不了这一集。可以换线路或重试。"
+                }
+                if (!message.isNullOrBlank()) {
+                    markWait(CmsWaitEvent.Failed)
+                    _ui.update { state -> state.copy(error = message, showPoster = false) }
+                } else {
+                    markWait(CmsWaitEvent.Open)
+                }
+            },
+        ))
+    }
+
+    fun start(sessionId: String) {
+        if (started) return
+        started = true
+        viewModelScope.launch {
+            val loaded = CmsSessions.get(sessionId)
+            if (loaded == null || loaded.lines.isEmpty()) {
+                _ui.update { it.copy(missing = true, error = "这次播放已经结束。") }
+                return@launch
+            }
+            session = loaded
+            settings = graph.settings.readPlayer()
+            playback.apply(settings)
+            publish(loaded, settings.speed)
+            if (settings.confirmMobileData && CmsExoPlayback.onCellular(getApplication())) {
+                _ui.update { it.copy(confirmMobile = true, showPoster = settings.coverPreviews) }
+                return@launch
+            }
+            openCurrent(loaded)
+        }
+    }
+
+    fun confirmMobile() {
+        val loaded = session ?: return
+        _ui.update { it.copy(confirmMobile = false) }
+        viewModelScope.launch { openCurrent(loaded) }
+    }
+
+    fun toggle() {
+        if (playback.player.isPlaying) playback.pause() else playback.play()
+        _ui.update { it.copy(playing = playback.player.isPlaying) }
+    }
+
+    fun seekTo(positionMs: Long, resume: Boolean) {
+        val duration = playback.player.duration
+        if (duration <= 0L) return
+        CmsTransfer.reset()
+        markWait(CmsWaitEvent.Seek)
+        playback.seekTo(positionMs.coerceIn(0L, duration))
+        if (resume) playback.play() else playback.pause()
+        _ui.update { it.copy(playing = resume) }
+        refreshClock()
+    }
+
+    fun toggleMute() {
+        val next = !_ui.value.muted
+        playback.setMuted(next)
+        _ui.update { it.copy(muted = next) }
+    }
+
+    fun selectQuality(height: Int) {
+        if (height <= 0) return
+        playback.selectHeight(height)
+        _ui.update { it.copy(qualityCap = height) }
+        refreshClock()
+    }
+
+    fun setSpeed(speed: Float) {
+        val chosen = PlayerSettings.coerceSpeed(speed)
+        playback.setSpeed(chosen)
+        _ui.update { it.copy(speed = chosen) }
+    }
+
+    fun longPress(active: Boolean) {
+        if (!settings.longPressSpeed) return
+        playback.setSpeed(if (active) PlayerSettings.LONG_PRESS_SPEED else _ui.value.speed)
+    }
+
+    fun selectLine(index: Int) {
+        val loaded = session ?: return
+        if (index !in loaded.lines.indices || index == loaded.lineIndex) return
+        val position = playback.position()
+        remember()
+        val next = loaded.copy(lineIndex = index)
+        session = next
+        CmsSessions.rememberLine(next.catalogId, next.vodId, index)
+        publish(next, _ui.value.speed)
+        viewModelScope.launch { openCurrent(next, position) }
+    }
+
+    fun selectEpisode(index: Int) {
+        val loaded = session ?: return
+        val episodes = loaded.lines.getOrNull(loaded.lineIndex)?.episodes ?: return
+        if (index !in episodes.indices || index == loaded.episodeIndex) return
+        remember()
+        val next = loaded.copy(episodeIndex = index)
+        session = next
+        publish(next, _ui.value.speed)
+        viewModelScope.launch { openCurrent(next) }
+    }
+
+    fun nextEpisode() = selectEpisode(_ui.value.episodeIndex + 1)
+
+    fun previousEpisode() = selectEpisode(_ui.value.episodeIndex - 1)
+
+    fun retry() {
+        _ui.update { it.copy(error = "") }
+        val loaded = session ?: return
+        viewModelScope.launch {
+            runCatching { playback.retry() }.onFailure { error ->
+                _ui.update { it.copy(error = error.message ?: "播不了这一集。可以换线路或重试。") }
+            }
+            if (loaded.lines.getOrNull(loaded.lineIndex) == null) return@launch
+        }
+    }
+
+    fun refreshClock() {
+        val window = playback.window()
+        val heights = playback.videoHeights()
+        val current = playback.videoHeight()
+        _ui.update {
+            it.copy(
+                positionMs = playback.position(),
+                playing = playback.player.playbackState == Player.STATE_READY && playback.player.playWhenReady,
+                qualities = CmsQualities.choices(heights, current),
+                qualityHeight = current,
+                durationMs = if (it.wait == CmsWait.Opening) 0L else window.durationMs,
+                seekable = it.wait != CmsWait.Opening && window.seekable,
+                live = window.live,
+                rateLabel = CmsThroughput.label(CmsTransfer.throughput.perSecond(SystemClock.elapsedRealtime())),
+            )
+        }
+    }
+
+    fun remember() {
+        val loaded = session ?: return
+        if (!settings.resumePosition) return
+        val episode = loaded.lines.getOrNull(loaded.lineIndex)?.episodes?.getOrNull(loaded.episodeIndex) ?: return
+        val key = CmsProgress.key(loaded.catalogId, loaded.vodId, loaded.lines[loaded.lineIndex].name, loaded.episodeIndex)
+        viewModelScope.launch {
+            val existing = graph.settings.readResumeMap()
+            graph.settings.writeResumeMap(
+                PlayerSettings.rememberPosition(existing, key, playback.position()),
+            )
+        }
+        if (episode.url.isBlank()) return
+    }
+
+    fun pauseForLeave() {
+        playback.pause()
+        remember()
+        _ui.update { it.copy(playing = false) }
+    }
+
+    override fun onCleared() {
+        remember()
+        session?.let { CmsSessions.remove(it.id) }
+        playback.release()
+    }
+
+    private suspend fun openCurrent(loaded: CmsPlaybackSession, positionOverride: Long? = null) {
+        val line = loaded.lines.getOrNull(loaded.lineIndex) ?: return
+        val episode = line.episodes.getOrNull(loaded.episodeIndex) ?: return
+        val key = CmsProgress.key(loaded.catalogId, loaded.vodId, line.name, loaded.episodeIndex)
+        val saved = if (positionOverride != null) {
+            positionOverride
+        } else if (settings.resumePosition) {
+            PlayerSettings.resumeSeek(graph.settings.readResumeMap()[key] ?: 0L, 0L, true)
+        } else {
+            0L
+        }
+        CmsTransfer.reset()
+        markWait(CmsWaitEvent.Open)
+        _ui.update {
+            it.copy(
+                error = "",
+                showPoster = settings.coverPreviews,
+                cleartext = episode.cleartext,
+                rateLabel = null,
+                durationMs = 0L,
+                seekable = false,
+            )
+        }
+        yield()
+        try {
+            playback.open(episode.url, loaded.apiOrigin, saved)
+            playback.setMuted(_ui.value.muted)
+        } catch (error: Exception) {
+            markWait(CmsWaitEvent.Failed)
+            _ui.update { it.copy(error = error.message ?: "播不了这一集。可以换线路或重试。", showPoster = false) }
+        }
+    }
+
+    private fun publishWindow() {
+        if (_ui.value.wait == CmsWait.Opening) return
+        val window = playback.window()
+        _ui.update { it.copy(durationMs = window.durationMs, seekable = window.seekable, live = window.live) }
+    }
+
+    private fun markWait(event: CmsWaitEvent) {
+        val now = SystemClock.elapsedRealtime()
+        _ui.update {
+            val next = CmsWaitCue.next(it.wait, event)
+            if (next == it.wait) it else it.copy(wait = next, waitSinceMs = now)
+        }
+    }
+
+    private fun publish(loaded: CmsPlaybackSession, speed: Float) {
+        val line = loaded.lines.getOrNull(loaded.lineIndex)
+        val episode = line?.episodes?.getOrNull(loaded.episodeIndex)
+        _ui.update {
+            it.copy(
+                ready = true,
+                missing = false,
+                title = loaded.title,
+                episodeTitle = episode?.title.orEmpty(),
+                poster = loaded.poster,
+                showPoster = settings.coverPreviews,
+                speed = speed,
+                lineNames = loaded.lines.map { lineItem -> lineItem.name },
+                lineIndex = loaded.lineIndex,
+                episodeTitles = line?.episodes?.map { item -> item.title }.orEmpty(),
+                episodeIndex = loaded.episodeIndex,
+                cleartext = episode?.cleartext == true,
+                kind = loaded.kind,
+            )
+        }
+    }
+}

@@ -6,14 +6,23 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [CatalogEntity::class, ClipEntity::class, PlayableEntity::class],
-    version = 6,
+    entities = [
+        CatalogEntity::class,
+        ClipEntity::class,
+        PlayableEntity::class,
+        CmsSourceEntity::class,
+        CmsCategoryEntity::class,
+        CmsListingCacheEntity::class,
+        CmsDetailCacheEntity::class,
+    ],
+    version = 7,
     exportSchema = false,
 )
 abstract class HolyVideoDatabase : RoomDatabase() {
     abstract fun catalogs(): CatalogDao
     abstract fun clips(): ClipDao
     abstract fun playables(): PlayableDao
+    abstract fun cms(): CmsDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -80,6 +89,60 @@ abstract class HolyVideoDatabase : RoomDatabase() {
                           AND lower(clips.mediaType) = 'telegram'
                           AND trim(clips.mediaKey) != ''
                       )
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cms_sources` (
+                      `catalogId` TEXT NOT NULL,
+                      `apiUrl` TEXT NOT NULL,
+                      `host` TEXT NOT NULL,
+                      `probeStatus` TEXT NOT NULL,
+                      `probedAt` INTEGER NOT NULL,
+                      `batchId` TEXT NOT NULL,
+                      PRIMARY KEY(`catalogId`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cms_categories` (
+                      `catalogId` TEXT NOT NULL,
+                      `typeId` TEXT NOT NULL,
+                      `typeName` TEXT NOT NULL,
+                      `sortIndex` INTEGER NOT NULL,
+                      `fetchedAt` INTEGER NOT NULL,
+                      PRIMARY KEY(`catalogId`, `typeId`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cms_listing_cache` (
+                      `catalogId` TEXT NOT NULL,
+                      `kind` TEXT NOT NULL,
+                      `query` TEXT NOT NULL,
+                      `page` INTEGER NOT NULL,
+                      `payload` TEXT NOT NULL,
+                      `fetchedAt` INTEGER NOT NULL,
+                      PRIMARY KEY(`catalogId`, `kind`, `query`, `page`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cms_detail_cache` (
+                      `catalogId` TEXT NOT NULL,
+                      `vodId` TEXT NOT NULL,
+                      `payload` TEXT NOT NULL,
+                      `fetchedAt` INTEGER NOT NULL,
+                      PRIMARY KEY(`catalogId`, `vodId`)
+                    )
                     """.trimIndent(),
                 )
             }

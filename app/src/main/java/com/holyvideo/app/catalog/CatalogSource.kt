@@ -10,6 +10,7 @@ enum class SourceKind {
     X,
     Telegram,
     PikPak,
+    MacCms,
     Unsupported,
     NeedsConfig,
 }
@@ -24,6 +25,7 @@ data class ResolvedSource(
             SourceKind.X -> "x"
             SourceKind.Telegram -> "telegram"
             SourceKind.PikPak -> "pikpak"
+            SourceKind.MacCms -> "maccms"
             SourceKind.Unsupported -> "unsupported"
             SourceKind.NeedsConfig -> ""
         }
@@ -55,7 +57,7 @@ object CatalogSource {
         if (preferStored && stored != null) return stored
         val inferred = infer(document)
         if (!preferStored && inferred.kind != SourceKind.NeedsConfig) return inferred
-        if (stored != null && (stored.kind == SourceKind.X || stored.kind == SourceKind.Telegram || stored.kind == SourceKind.PikPak)) return stored
+        if (stored != null && (stored.kind == SourceKind.X || stored.kind == SourceKind.Telegram || stored.kind == SourceKind.PikPak || stored.kind == SourceKind.MacCms)) return stored
         if (preferStored && document.storedPlatform == "unsupported") {
             return unsupported(document.rawText)
         }
@@ -72,6 +74,10 @@ object CatalogSource {
     }
 
     fun label(platform: String, handles: List<String>): String = when {
+        platform == "maccms" -> {
+            val host = com.holyvideo.app.cms.CmsUrls.host(handles.firstOrNull().orEmpty())
+            if (host.isBlank()) "来源 订阅" else "来源 订阅 $host"
+        }
         platform == "unsupported" -> "不是 X 目录，无法更新"
         platform == "telegram" && handles.isNotEmpty() -> "来源 Telegram ${handles.first()}"
         platform == "pikpak" && handles.isNotEmpty() -> "来源 PikPak ${handles.first()}"
@@ -92,6 +98,15 @@ object CatalogSource {
 
     private fun storedSource(platform: String, accounts: String): ResolvedSource? {
         val handles = decodeAccounts(accounts)
+        if (platform == "maccms") {
+            val api = accounts.lineSequence().map { it.trim() }.firstOrNull { it.isNotBlank() }.orEmpty()
+            if (api.isBlank()) return null
+            return ResolvedSource(
+                SourceKind.MacCms,
+                listOf(api),
+                "订阅源请在卡内刷新分类，或重新导入清单",
+            )
+        }
         if (platform == "x" && handles.isNotEmpty()) {
             return ResolvedSource(SourceKind.X, handles, "")
         }

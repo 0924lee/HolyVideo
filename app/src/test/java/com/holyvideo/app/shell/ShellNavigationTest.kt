@@ -20,6 +20,13 @@ class ShellNavigationTest {
         assertEquals(ShellPlace(MainTab.Play), ShellNavigation.back(ShellPlace(MainTab.Resources)))
         assertEquals(ShellPlace(MainTab.Resources), ShellNavigation.back(ShellNavigation.openImport()))
         assertNull(ShellNavigation.back(ShellPlace(MainTab.Play)))
+        val source = ShellNavigation.openCms("maccms.example.com")
+        val detail = ShellNavigation.openCmsDetail(source, "7", "示例", "https://cdn.example/a.jpg")
+        assertEquals(ShellPage.CmsSource, ShellNavigation.back(detail)?.page)
+        assertEquals("", ShellNavigation.back(detail)?.cmsVodId)
+        assertEquals(ShellPlace(MainTab.Resources), ShellNavigation.back(source))
+        assertFalse(ShellNavigation.showBar(source, landscape = false, chromeVisible = true, keyboardOpen = false))
+        assertFalse(ShellNavigation.showBar(detail, landscape = false, chromeVisible = true, keyboardOpen = false))
     }
 
     @Test
