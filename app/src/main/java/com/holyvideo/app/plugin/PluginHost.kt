@@ -57,12 +57,26 @@ interface PluginStorage {
 
 class MemoryPluginStorage : PluginStorage {
     private val rows = linkedMapOf<String, String>()
+    private val dirty = linkedMapOf<String, String?>()
+
+    fun replace(saved: Map<String, String>) {
+        rows.clear()
+        rows.putAll(saved)
+        dirty.clear()
+    }
+
+    fun drain(): Map<String, String?> {
+        val copy = dirty.toMap()
+        dirty.clear()
+        return copy
+    }
 
     override fun get(key: String): String? = rows[key]
 
     override fun set(key: String, value: String?) {
         if (value.isNullOrEmpty()) {
             rows.remove(key)
+            dirty[key] = null
             return
         }
         if (value.toByteArray(Charsets.UTF_8).size > PluginHost.VALUE_LIMIT) {
@@ -72,6 +86,7 @@ class MemoryPluginStorage : PluginStorage {
             throw PluginInputException("这个插件的记录已经满了。")
         }
         rows[key] = value
+        dirty[key] = value
     }
 }
 

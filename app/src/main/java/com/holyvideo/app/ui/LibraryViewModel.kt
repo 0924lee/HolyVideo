@@ -9,6 +9,7 @@ import com.holyvideo.app.catalog.BatchProgress
 import com.holyvideo.app.catalog.CatalogRefresh
 import com.holyvideo.app.catalog.RefreshKind
 import com.holyvideo.app.catalog.SourceKind
+import com.holyvideo.app.cms.CmsDetail
 import com.holyvideo.app.cms.CmsCardSeed
 import com.holyvideo.app.cms.CmsError
 import com.holyvideo.app.cms.CmsImportPlan
@@ -35,7 +36,11 @@ import com.holyvideo.app.xcollect.XCookiePaste
 import com.holyvideo.app.xcollect.XCookieStore
 import com.holyvideo.app.xcollect.XSession
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -62,6 +67,21 @@ data class LibraryUi(
 data class PluginPreviewUi(
     val items: List<PluginPreviewItem>,
     val selected: Set<String> = emptySet(),
+)
+
+data class PluginChoice(
+    val label: String,
+    val latencyMs: Int = -1,
+    val reachable: Boolean = false,
+    val selected: Boolean = false,
+)
+
+data class PluginSheet(
+    val catalogId: String,
+    val kind: String,
+    val rows: List<PluginChoice> = emptyList(),
+    val note: String = "",
+    val busy: Boolean = true,
 )
 
 data class SubscriptionPreviewUi(
@@ -103,8 +123,13 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private val _pluginProbe = MutableStateFlow<Map<String, String>>(emptyMap())
     val pluginProbe: StateFlow<Map<String, String>> = _pluginProbe.asStateFlow()
     private var pluginDocuments: List<PluginDocument> = emptyList()
-    private val _pluginMirrors = MutableStateFlow<Pair<String, List<Pair<String, String>>>?>(null)
-    val pluginMirrors: StateFlow<Pair<String, List<Pair<String, String>>>?> = _pluginMirrors.asStateFlow()
+    private val _pluginSheet = MutableStateFlow<PluginSheet?>(null)
+    val pluginSheet: StateFlow<PluginSheet?> = _pluginSheet.asStateFlow()
+    private val _pluginUpdating = MutableStateFlow("")
+    val pluginUpdating: StateFlow<String> = _pluginUpdating.asStateFlow()
+    private var pluginTargets: List<String> = emptyList()
+    private var pluginSheetEpoch = 0
+    private val detailMemory = HashMap<String, CmsDetail>()
     val subscription: StateFlow<SubscriptionPreviewUi?> = _subscription.asStateFlow()
     private val _subscriptionError = MutableStateFlow("")
     val subscriptionError: StateFlow<String> = _subscriptionError.asStateFlow()
@@ -440,50 +465,134 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun updatePlugin(catalogId: String) {
+        _pluginUpdating.value = catalogId
         viewModelScope.launch {
             val message = runCatching { repository.plugins.update(catalogId) }.getOrElse { error ->
                 error.message ?: "更新失败"
             }
+            if (_pluginUpdating.value == catalogId) _pluginUpdating.value = ""
             _toasts.emit(message)
         }
     }
 
-    fun probePluginLines(catalogId: String) {
+    fun openPluginLines(catalogId: String) {
+        val epoch = ++pluginSheetEpoch
+        _pluginSheet.value = PluginSheet(catalogId, "线路", emptyList(), "正在检测线路", true)
         viewModelScope.launch {
-            val message = runCatching {
-                repository.plugins.probeLines(catalogId).joinToString("\n") { (target, line) -> "$target：$line" }
-            }.getOrElse { error -> error.message ?: "线路探测失败" }
-            _toasts.emit(message.ifBlank { "没有可探测的线路。" })
+            val targets = runCatching { repository.plugins.originTargets(catalogId) }.getOrElse { error ->
+                if (epoch != pluginSheetEpoch) return@launch
+                _pluginSheet.value = PluginSheet(catalogId, "线路", emptyList(), error.message ?: "检测失败", false)
+                return@launch
+            }
+            if (epoch != pluginSheetEpoch) return@launch
+            if (targets.isEmpty()) {
+                _pluginSheet.value = PluginSheet(catalogId, "线路", emptyList(), "没有可检测的线路。", false)
+                return@launch
+            }
+            pluginTargets = targets
+            val active = runCatching { repository.plugins.activeOrigin(catalogId) }.getOrDefault("")
+            _pluginSheet.value = PluginSheet(
+                catalogId,
+                "线路",
+                targets.mapIndexed { index, url ->
+                    PluginChoice("线路 ${index + 1}", selected = url.isNotBlank() && url == active)
+                },
+                "正在检测线路",
+                true,
+            )
+            val timings = coroutineScope {
+                targets.mapIndexed { index, url ->
+                    async(Dispatchers.IO) { index to repository.plugins.timeOrigin(url) }
+                }.awaitAll()
+            }
+            if (epoch != pluginSheetEpoch) return@launch
+            val note = runCatching { repository.plugins.lineNote(catalogId) }.getOrDefault("线路检测完成，共 ${targets.size} 条")
+            if (epoch != pluginSheetEpoch) return@launch
+            _pluginSheet.update { current ->
+                current?.copy(
+                    rows = current.rows.mapIndexed { index, row ->
+                        val latency = timings.firstOrNull { it.first == index }?.second ?: -1
+                        row.copy(latencyMs = latency, reachable = latency >= 0)
+                    },
+                    note = note,
+                    busy = false,
+                )
+            }
         }
     }
 
-    fun discoverPluginMirrors(catalogId: String): Unit {
+    fun openPluginMirrors(catalogId: String) {
+        val epoch = ++pluginSheetEpoch
+        _pluginSheet.value = PluginSheet(catalogId, "镜像", emptyList(), "正在获取镜像", true)
         viewModelScope.launch {
-            val rows = runCatching { repository.plugins.mirrors(catalogId) }.getOrElse { error ->
-                _toasts.emit(error.message ?: "没有发现镜像。")
+            val rows = runCatching { repository.plugins.mirrorTargets(catalogId) }.getOrElse { error ->
+                if (epoch != pluginSheetEpoch) return@launch
+                _pluginSheet.value = PluginSheet(catalogId, "镜像", emptyList(), error.message ?: "镜像获取失败", false)
                 return@launch
             }
+            if (epoch != pluginSheetEpoch) return@launch
             if (rows.isEmpty()) {
-                _toasts.emit("没有发现镜像。")
+                _pluginSheet.value = PluginSheet(catalogId, "镜像", emptyList(), "没有发现镜像。", false)
                 return@launch
             }
-            _pluginMirrors.value = catalogId to rows
+            pluginTargets = rows.map { it.second }
+            val active = runCatching { repository.plugins.activeOrigin(catalogId) }.getOrDefault("")
+            _pluginSheet.value = PluginSheet(
+                catalogId,
+                "镜像",
+                rows.mapIndexed { index, (label, url) ->
+                    PluginChoice(label, selected = url == active)
+                },
+                "发现 ${rows.size} 条镜像",
+                true,
+            )
+            val timings = coroutineScope {
+                rows.mapIndexed { index, (_, url) ->
+                    async(Dispatchers.IO) { index to repository.plugins.timeOrigin(url) }
+                }.awaitAll()
+            }
+            if (epoch != pluginSheetEpoch) return@launch
+            _pluginSheet.update { current ->
+                current?.copy(
+                    rows = current.rows.mapIndexed { index, row ->
+                        val latency = timings.firstOrNull { it.first == index }?.second ?: -1
+                        row.copy(latencyMs = latency, reachable = latency >= 0)
+                    },
+                    busy = false,
+                )
+            }
         }
     }
 
-    fun usePluginMirror(catalogId: String, url: String) {
+    fun choosePluginSheet(index: Int) {
+        val sheet = _pluginSheet.value ?: return
+        val url = pluginTargets.getOrNull(index) ?: return
+        val label = sheet.rows.getOrNull(index)?.label ?: return
+        val latency = sheet.rows.getOrNull(index)?.latencyMs ?: -1
+        pluginSheetEpoch += 1
         viewModelScope.launch {
             val message = runCatching {
-                repository.plugins.useMirror(catalogId, url)
-                "已切换镜像。"
-            }.getOrElse { error -> error.message ?: "不能使用这个镜像。" }
-            _pluginMirrors.value = null
+                repository.plugins.useMirror(sheet.catalogId, url)
+                val timing = if (latency >= 0) "（${latency}ms）" else ""
+                "已切换到$label$timing"
+            }.getOrElse { error -> error.message ?: "不能切换。" }
+            _pluginSheet.update { current ->
+                current?.copy(rows = current.rows.mapIndexed { rowIndex, row -> row.copy(selected = rowIndex == index) }, busy = false)
+            }
             _toasts.emit(message)
         }
     }
 
-    fun dismissPluginMirrors() {
-        _pluginMirrors.value = null
+    fun dismissPluginSheet() {
+        pluginSheetEpoch += 1
+        pluginTargets = emptyList()
+        _pluginSheet.value = null
+    }
+
+    fun cachedPluginDetail(catalogId: String, vodId: String): CmsDetail? = detailMemory["$catalogId\u0000$vodId"]
+
+    fun keepPluginDetail(catalogId: String, vodId: String, detail: CmsDetail) {
+        detailMemory["$catalogId\u0000$vodId"] = detail
     }
 
     fun retestSubscription(api: String) {

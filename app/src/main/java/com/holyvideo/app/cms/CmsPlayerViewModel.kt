@@ -51,6 +51,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val _ui = MutableStateFlow(CmsPlayerUi())
     val ui: StateFlow<CmsPlayerUi> = _ui.asStateFlow()
     private var session: CmsPlaybackSession? = null
+    val coverCatalog: String get() = session?.takeIf { it.lazyPlayback }?.catalogId.orEmpty()
     private var settings = PlayerSettings()
     private var started = false
 

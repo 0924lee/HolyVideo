@@ -57,6 +57,7 @@ data class PluginDocument(
     val shortcuts: List<PluginChip>,
     val channels: List<PluginChannel>,
     val cover: CoverCipherSpec?,
+    val poster: String = "",
     val signaturePresent: Boolean,
 ) {
     val catalogId: String get() = PluginIds.catalogId(id)
@@ -147,6 +148,7 @@ object PluginPackageParser {
         val shortcuts = chips(catalog?.get("shortcuts") as? JsonArray)
         val channels = channels(catalog?.get("channels") as? JsonArray)
         val cover = cover(manifest)
+        val poster = poster(manifest)
         val signature = root.containsKey("signature") ||
             root.containsKey("signatures") ||
             manifest.containsKey("signature") ||
@@ -166,6 +168,7 @@ object PluginPackageParser {
             shortcuts = shortcuts,
             channels = channels,
             cover = cover,
+            poster = poster,
             signaturePresent = signature,
         )
     }
@@ -258,6 +261,22 @@ object PluginPackageParser {
         val iv = primitive(obj["iv"])
         if (key.isBlank() || iv.isBlank()) throw PluginInputException("封面密钥不完整。")
         return CoverCipherSpec(algorithm.lowercase(), key, iv)
+    }
+
+    private fun poster(manifest: JsonObject): String {
+        val cover = manifest["cover"] as? JsonObject
+        val images = manifest["images"] as? JsonObject
+        val media = manifest["media"] as? JsonObject
+        val raw = primitive(cover?.get("url"))
+            .ifBlank { primitive(cover?.get("poster")) }
+            .ifBlank { primitive(cover?.get("image")) }
+            .ifBlank { primitive(images?.get("url")) }
+            .ifBlank { primitive(images?.get("poster")) }
+            .ifBlank { primitive(media?.get("poster")) }
+            .ifBlank { primitive(media?.get("image")) }
+            .ifBlank { primitive(manifest["poster"]) }
+            .ifBlank { primitive(manifest["image"]) }
+        return raw.takeIf { PluginCover.allowed(it) }.orEmpty()
     }
 
     private fun requireHttps(raw: String, label: String) {

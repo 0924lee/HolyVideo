@@ -68,6 +68,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.holyvideo.app.HolyVideoApp
+import com.holyvideo.app.plugin.PluginCover
+import com.holyvideo.app.plugin.PluginCoverImages
 import com.holyvideo.app.cms.CmsCategory
 import com.holyvideo.app.cms.CmsChipReveal
 import com.holyvideo.app.cms.CmsDetail
@@ -85,10 +87,15 @@ import com.holyvideo.app.cms.CmsUrls
 import com.holyvideo.app.shell.ShellNavigation
 import com.holyvideo.app.shell.ShellPlace
 import com.holyvideo.app.ui.LibraryViewModel
+import com.holyvideo.app.ui.PluginSheet
 import com.holyvideo.app.ui.PluginPreviewUi
 import com.holyvideo.app.ui.SubscriptionPreviewUi
 import kotlin.math.roundToInt
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
@@ -130,7 +137,9 @@ fun CmsSourceScreen(
         if (loading) return@LaunchedEffect
         if (motion == 0) listFade.snapTo(1f) else listFade.animateTo(1f, tween(motion))
     }
-    val mirrors by library.pluginMirrors.collectAsStateWithLifecycle()
+    val sheet by library.pluginSheet.collectAsStateWithLifecycle()
+    val updating by library.pluginUpdating.collectAsStateWithLifecycle()
+    val openSheet = sheet?.takeIf { it.catalogId == catalogId }
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val headerSeed = with(density) {
         CmsSourceInset.headerSeedDp(statusTop.value, 64f).dp
@@ -189,27 +198,31 @@ fun CmsSourceScreen(
         headerActions = {
             if (plugin) {
                 Text(
-                    "线路",
-                    modifier = Modifier.clickable { library.probePluginLines(catalogId) }.padding(8.dp),
+                    if (openSheet != null && openSheet.kind == "线路" && openSheet.busy) "检测中" else "线路",
+                    modifier = Modifier.clickable { library.openPluginLines(catalogId) }.padding(8.dp),
                     color = MiuixTheme.colorScheme.primary,
                     style = MiuixTheme.textStyles.button,
                 )
                 Text(
-                    "镜像",
-                    modifier = Modifier.clickable { library.discoverPluginMirrors(catalogId) }.padding(8.dp),
+                    if (openSheet != null && openSheet.kind == "镜像" && openSheet.busy) "获取中" else "镜像",
+                    modifier = Modifier.clickable { library.openPluginMirrors(catalogId) }.padding(8.dp),
                     color = MiuixTheme.colorScheme.primary,
                     style = MiuixTheme.textStyles.button,
                 )
                 Text(
-                    "更新",
+                    if (updating == catalogId) "更新中" else "更新",
                     modifier = Modifier.clickable { library.updatePlugin(catalogId) }.padding(8.dp),
                     color = MiuixTheme.colorScheme.primary,
                     style = MiuixTheme.textStyles.button,
                 )
             }
             Text(
-                "刷新",
-                modifier = Modifier.clickable { refresh += 1 }.padding(8.dp),
+                if (loading && refresh > 0) "刷新中" else "刷新",
+                modifier = Modifier.clickable {
+                    loading = true
+                    error = ""
+                    refresh += 1
+                }.padding(8.dp),
                 color = MiuixTheme.colorScheme.primary,
                 style = MiuixTheme.textStyles.button,
             )
@@ -271,30 +284,13 @@ fun CmsSourceScreen(
                     )
                 }
             }
-            if (plugin && mirrors?.first == catalogId) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Column {
-                        mirrors?.second.orEmpty().forEach { (name, url) ->
-                            Text(
-                                name.ifBlank { url },
-                                modifier = Modifier.clickable { library.usePluginMirror(catalogId, url) }.padding(8.dp),
-                                color = MiuixTheme.colorScheme.primary,
-                                style = MiuixTheme.textStyles.button,
-                            )
-                        }
-                    }
-                }
-            }
             items(rows, key = { it.vodId.ifBlank { it.name } }) { item ->
                 CmsCoverCell(
                     item,
                     previews,
                     Modifier.graphicsLayer { alpha = listFade.value },
-                    bytes = if (plugin) {
-                        { url -> app.repository.plugins.coverBytes(catalogId, url) }
-                    } else {
-                        null
-                    },
+                    pluginCatalog = if (plugin) catalogId else "",
+                    reload = refresh,
                 ) {
                     onOpenDetail(item.vodId, item.name, item.pic)
                 }
@@ -331,6 +327,27 @@ fun CmsSourceScreen(
                 }
             }
         }
+        if (plugin && openSheet != null) {
+            PluginChoicePanel(
+                openSheet,
+                onChoose = { library.choosePluginSheet(it) },
+                onClose = { library.dismissPluginSheet() },
+            )
+        }
+    }
+    LaunchedEffect(plugin, rows, grid.layoutInfo.visibleItemsInfo.firstOrNull()?.index, grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index) {
+        if (!plugin || rows.isEmpty() || !previews) return@LaunchedEffect
+        val keys = grid.layoutInfo.visibleItemsInfo.map { it.key }.toSet()
+        val last = rows.indexOfLast { (it.vodId.ifBlank { it.name }) in keys }
+        val ahead = if (last < 0) rows.take(8) else rows.drop(last + 1).take(2)
+        if (ahead.isEmpty()) return@LaunchedEffect
+        val generation = app.repository.plugins.coverGeneration(catalogId)
+        val loader = PluginCoverImages.loader(context)
+        ahead.forEach { item ->
+            currentCoroutineContext().ensureActive()
+            if (!PluginCover.allowed(item.pic)) return@forEach
+            loader.execute(pluginCoverRequest(context, catalogId, item.pic, generation))
+        }
     }
 }
 
@@ -347,33 +364,40 @@ fun CmsDetailScreen(
     val motion = CmsMotionClock.contentMs(rememberAnimatorScale())
     val catalog = libraryState.catalogs.firstOrNull { it.id == place.cmsCatalogId }
     val plugin = catalog?.sourcePlatform == "plugin"
-    var detail by remember(place.cmsVodId) { mutableStateOf<CmsDetail?>(null) }
+    val rememberedDetail = if (plugin) library.cachedPluginDetail(place.cmsCatalogId, place.cmsVodId) else null
+    var detail by remember(place.cmsVodId) { mutableStateOf(rememberedDetail) }
     var line by remember(place.cmsVodId) { mutableIntStateOf(0) }
     var error by remember(place.cmsVodId) { mutableStateOf("") }
-    var loading by remember(place.cmsVodId) { mutableStateOf(true) }
+    var loading by remember(place.cmsVodId) { mutableStateOf(rememberedDetail == null) }
     LaunchedEffect(place.cmsCatalogId, place.cmsVodId, plugin) {
-        loading = true
+        if (detail == null) loading = true
         error = ""
         runCatching {
             if (plugin) app.repository.plugins.detail(place.cmsCatalogId, place.cmsVodId)
             else app.repository.cms.detail(place.cmsCatalogId, place.cmsVodId)
         }
             .onSuccess {
-                detail = if (!plugin) {
-                    it
-                } else {
-                    val tags = runCatching { app.repository.plugins.tags(place.cmsCatalogId) }.getOrDefault(emptyList())
-                    val related = runCatching {
-                        app.repository.plugins.related(place.cmsCatalogId, place.cmsVodId)
-                    }.getOrDefault(emptyList())
-                    it.copy(
-                        tags = (it.tags + tags).distinct(),
-                        related = if (it.related.isNotEmpty()) it.related else related,
-                    )
-                }
+                detail = it
+                if (plugin) library.keepPluginDetail(place.cmsCatalogId, place.cmsVodId, it)
                 val remembered = CmsSessions.rememberedLine(place.cmsCatalogId, place.cmsVodId)
                 line = if (remembered != null && remembered in it.lines.indices) remembered else it.lineIndex
                 loading = false
+                if (plugin) {
+                    val merged = coroutineScope {
+                        val tags = async {
+                            runCatching { app.repository.plugins.tags(place.cmsCatalogId) }.getOrDefault(emptyList())
+                        }
+                        val related = async {
+                            runCatching { app.repository.plugins.related(place.cmsCatalogId, place.cmsVodId) }.getOrDefault(emptyList())
+                        }
+                        it.copy(
+                            tags = (it.tags + tags.await()).distinct(),
+                            related = if (it.related.isNotEmpty()) it.related else related.await(),
+                        )
+                    }
+                    detail = merged
+                    library.keepPluginDetail(place.cmsCatalogId, place.cmsVodId, merged)
+                }
             }
             .onFailure {
                 error = it.message ?: "详情加载失败"
@@ -387,7 +411,7 @@ fun CmsDetailScreen(
         if (motion == 0) bodyFade.snapTo(1f) else bodyFade.animateTo(1f, tween(motion))
     }
     HolyPage(
-        title = place.cmsTitle.ifBlank { shown?.item?.name ?: "详情" },
+        title = place.cmsTitle.ifBlank { shown?.item?.name ?: "加载中" },
         pageGlass = true,
         glassHeader = true,
         navigationIcon = {
@@ -396,10 +420,20 @@ fun CmsDetailScreen(
             }
         },
     ) {
-        if (place.cmsPic.isNotBlank() && previews) {
-            CmsStill(place.cmsPic, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)))
-        } else if (place.cmsTitle.isNotBlank()) {
-            CmsLetter(place.cmsTitle, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+        val hero = place.cmsPic.ifBlank { shown?.item?.pic.orEmpty() }
+        val heroTitle = place.cmsTitle.ifBlank { shown?.item?.name.orEmpty() }
+        if (plugin && hero.isNotBlank() && previews) {
+            PluginCoverBox(
+                place.cmsCatalogId,
+                hero,
+                Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)),
+            )
+        } else if (hero.isNotBlank() && previews) {
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp))) {
+                CmsStill(hero, Modifier.fillMaxSize())
+            }
+        } else if (heroTitle.isNotBlank()) {
+            CmsLetter(heroTitle, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
         }
         if (loading && shown == null) {
             InfiniteProgressIndicator(Modifier.padding(top = 24.dp).align(Alignment.CenterHorizontally))
@@ -502,7 +536,12 @@ fun CmsDetailScreen(
                         shown.related.chunked(2).forEach { row ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 row.forEach { related ->
-                                    CmsCoverCell(related, previews, Modifier.weight(1f)) {
+                                    CmsCoverCell(
+                                        related,
+                                        previews,
+                                        Modifier.weight(1f),
+                                        pluginCatalog = if (plugin) place.cmsCatalogId else "",
+                                    ) {
                                         library.requestPlace(
                                             ShellNavigation.openCmsDetail(place, related.vodId, related.name, related.pic),
                                         )
@@ -799,18 +838,86 @@ private fun CmsChips(labels: List<String>, selected: Int, onSelect: (Int) -> Uni
 }
 
 @Composable
+private fun PluginChoicePanel(
+    sheet: PluginSheet,
+    onChoose: (Int) -> Unit,
+    onClose: () -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(max = 280.dp)
+            .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+            .background(MiuixTheme.colorScheme.surfaceContainer)
+            .padding(16.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(sheet.kind, color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body1)
+            Text(
+                "关闭",
+                modifier = Modifier.clickable(onClick = onClose).padding(8.dp),
+                color = MiuixTheme.colorScheme.primary,
+                style = MiuixTheme.textStyles.button,
+            )
+        }
+        if (sheet.note.isNotBlank()) {
+            Text(
+                sheet.note,
+                modifier = Modifier.padding(top = 4.dp),
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                style = MiuixTheme.textStyles.footnote1,
+            )
+        }
+        if (sheet.busy && sheet.rows.isEmpty()) {
+            InfiniteProgressIndicator(Modifier.padding(top = 12.dp))
+        }
+        sheet.rows.forEachIndexed { index, row ->
+            val timing = when {
+                row.latencyMs >= 0 -> "${row.latencyMs}ms"
+                sheet.busy -> "检测中"
+                else -> "不可用"
+            }
+            val mark = if (row.selected) " · 当前" else ""
+            Text(
+                "${row.label} · $timing$mark",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onChoose(index) }
+                    .padding(vertical = 10.dp),
+                color = MiuixTheme.colorScheme.onSurface,
+                style = MiuixTheme.textStyles.body2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
 private fun CmsCoverCell(
     item: CmsItem,
     previews: Boolean,
     modifier: Modifier = Modifier,
     bytes: (suspend (String) -> ByteArray?)? = null,
+    pluginCatalog: String = "",
+    reload: Int = 0,
     onClick: () -> Unit,
 ) {
     val badge = CmsPosterCopy.episodeBadge(item.remarks, item.playFrom, item.playUrl)
     val place = CmsPosterCopy.placeLine(item.typeName, item.area)
     val frame = CmsPosterFrame.FRAME_ASPECT
     val waiting = previews && item.pic.isNotBlank()
-    val bitmap = rememberCmsBitmap(if (waiting) item.pic else "", bytes)
+    val pluginBitmap = rememberPluginBitmap(
+        pluginCatalog,
+        if (pluginCatalog.isNotBlank() && waiting) item.pic else "",
+        reload,
+    )
+    val cmsBitmap = rememberCmsBitmap(if (pluginCatalog.isBlank() && waiting) item.pic else "", bytes)
+    val bitmap = if (pluginCatalog.isNotBlank()) pluginBitmap else cmsBitmap
+    val fade = remember(bitmap) { Animatable(0f) }
+    LaunchedEffect(bitmap) {
+        if (bitmap != null && pluginCatalog.isNotBlank()) fade.animateTo(1f, tween(180)) else fade.snapTo(1f)
+    }
     Column(modifier.cmsPressed(onClick = onClick)) {
         Box(
             Modifier
@@ -823,7 +930,9 @@ private fun CmsCoverCell(
                 Image(
                     bitmap,
                     contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                        alpha = if (pluginCatalog.isBlank()) 1f else fade.value
+                    },
                     contentScale = ContentScale.Crop,
                 )
             } else if (!waiting) {

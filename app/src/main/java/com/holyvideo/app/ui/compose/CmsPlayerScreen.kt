@@ -564,7 +564,12 @@ private fun CmsVideo(
             onRelease = { view -> view.player = null },
         )
         if (showPoster && poster.isNotBlank()) {
-            CmsStill(poster, Modifier.fillMaxSize(), ContentScale.Fit)
+            val coverCatalog = model.coverCatalog
+            if (coverCatalog.isNotBlank()) {
+                PluginCoverBox(coverCatalog, poster, Modifier.fillMaxSize(), ContentScale.Fit)
+            } else {
+                CmsStill(poster, Modifier.fillMaxSize(), ContentScale.Fit)
+            }
         }
         if (showWait) {
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {

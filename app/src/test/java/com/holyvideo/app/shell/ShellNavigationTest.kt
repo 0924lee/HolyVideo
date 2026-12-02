@@ -27,6 +27,15 @@ class ShellNavigationTest {
         assertEquals(ShellPlace(MainTab.Resources), ShellNavigation.back(source))
         assertFalse(ShellNavigation.showBar(source, landscape = false, chromeVisible = true, keyboardOpen = false))
         assertFalse(ShellNavigation.showBar(detail, landscape = false, chromeVisible = true, keyboardOpen = false))
+        val next = ShellNavigation.openCmsDetail(detail, "8", "下一集", "https://cdn.example/b.jpg")
+        val restored = ShellNavigation.back(next)
+        assertEquals(ShellPage.CmsDetail, restored?.page)
+        assertEquals("7", restored?.cmsVodId)
+        assertEquals("示例", restored?.cmsTitle)
+        assertEquals("https://cdn.example/a.jpg", restored?.cmsPic)
+        val packed = packCmsFrames(listOf(CmsFrame("7", "示例", "https://cdn.example/a.jpg")))
+        assertEquals("示例", unpackCmsFrames(packed).single().title)
+        assertEquals("https://cdn.example/a.jpg", unpackCmsFrames(packed).single().pic)
     }
 
     @Test

@@ -65,6 +65,8 @@ import com.holyvideo.app.shell.ShellNavigation
 import com.holyvideo.app.shell.ShellSlideDriver
 import com.holyvideo.app.shell.ShellPage
 import com.holyvideo.app.shell.ShellPlace
+import com.holyvideo.app.shell.packCmsFrames
+import com.holyvideo.app.shell.unpackCmsFrames
 import com.holyvideo.app.shell.ShellSlidePlan
 import com.holyvideo.app.shell.TabPlayback
 import com.holyvideo.app.shell.stored
@@ -373,6 +375,7 @@ class FeedActivity : AppCompatActivity() {
                     cmsVodId = savedInstanceState.getString(STATE_CMS_VOD).orEmpty(),
                     cmsTitle = savedInstanceState.getString(STATE_CMS_TITLE).orEmpty(),
                     cmsPic = savedInstanceState.getString(STATE_CMS_PIC).orEmpty(),
+                    cmsBack = unpackCmsFrames(savedInstanceState.getString(STATE_CMS_BACK).orEmpty()),
                 )
             }
             tabPaused = savedInstanceState.getBoolean(STATE_TAB_PAUSED)
@@ -1803,6 +1806,7 @@ class FeedActivity : AppCompatActivity() {
         outState.putString(STATE_CMS_VOD, place.cmsVodId)
         outState.putString(STATE_CMS_TITLE, place.cmsTitle)
         outState.putString(STATE_CMS_PIC, place.cmsPic)
+        outState.putString(STATE_CMS_BACK, packCmsFrames(place.cmsBack))
         outState.putBoolean(STATE_TAB_PAUSED, tabPaused)
         super.onSaveInstanceState(outState)
     }
@@ -1911,6 +1915,7 @@ class FeedActivity : AppCompatActivity() {
         private const val STATE_CMS_VOD = "feed.cmsVod"
         private const val STATE_CMS_TITLE = "feed.cmsTitle"
         private const val STATE_CMS_PIC = "feed.cmsPic"
+        private const val STATE_CMS_BACK = "feed.cmsBack"
         private const val STATE_TAB_PAUSED = "feed.tabPaused"
     }
 }

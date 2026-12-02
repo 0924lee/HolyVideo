@@ -143,6 +143,9 @@ interface PluginDao {
     @Query("SELECT `key` FROM plugin_storage WHERE pluginId = :pluginId")
     suspend fun storageKeys(pluginId: String): List<String>
 
+    @Query("SELECT * FROM plugin_storage WHERE pluginId = :pluginId")
+    suspend fun storageAll(pluginId: String): List<PluginStorageEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertStorage(row: PluginStorageEntity)
 

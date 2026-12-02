@@ -32,7 +32,7 @@ class PluginInstallTest {
         plugins.install(listOf(PluginPackageParser.parse(packageJson("1.0.0"))), "")
         plugins.install(listOf(PluginPackageParser.parse(packageJson("1.1.0"))), "")
         assertEquals(setOf("com.example.source"), plugins.installedIds())
-        assertEquals("已是最新。", plugins.update("plugin.com.example.source"))
+        assertEquals("已是最新 v1.1.0", plugins.update("plugin.com.example.source"))
         remote = packageJson("1.0.0")
         assertEquals("远端版本更旧，没有更换。", plugins.update("plugin.com.example.source"))
         remote = packageJson("9.0.0", id = "com.example.other")

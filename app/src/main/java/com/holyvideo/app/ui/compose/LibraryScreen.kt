@@ -618,6 +618,9 @@ internal fun CatalogCard(
                                 ) { failed = true }
                             }
                         }
+                        remote.isNotEmpty() && plugin -> {
+                            { PluginCardCover(item.id, remote) { failed = true } }
+                        }
                         remote.isNotEmpty() -> {
                             { CoverImage(model = remote, cacheKey = remote) { failed = true } }
                         }
@@ -691,6 +694,12 @@ private fun telegramStill(catalogId: String, mediaKey: String, enabled: Boolean,
     }
     val file = path.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.isFile } ?: return null
     return WatchedStill(file, generation)
+}
+
+@Composable
+private fun PluginCardCover(catalogId: String, url: String, onFailed: () -> Unit) {
+    val bitmap = rememberPluginBitmap(catalogId, url, onFailed = onFailed)
+    if (bitmap != null) FadedCoverImage(bitmap, "$catalogId:$url")
 }
 
 @Composable
