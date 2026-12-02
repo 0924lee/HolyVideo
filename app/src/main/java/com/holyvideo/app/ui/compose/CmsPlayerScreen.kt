@@ -28,7 +28,9 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -73,6 +75,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalConfiguration
@@ -176,13 +179,21 @@ fun CmsPlayerScreen(
     val showSeek = (showChrome || scrub.active) && !locked
     val scrubClock = PlayerChrome.elapsedShown(landscape, scrub.active) && showSeek
     val view = LocalView.current
+    val bars = remember { mutableStateOf<LandscapeStatusBars?>(null) }
+    val density = LocalDensity.current
     DisposableEffect(landscape) {
         val created = LandscapeStatusBars(view)
+        bars.value = created
         created.sync(landscape, playerVisible = true)
         onDispose {
+            bars.value = null
             created.sync(landscape = false, playerVisible = false)
             created.dispose()
         }
+    }
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    LaunchedEffect(statusTop, landscape) {
+        bars.value?.onStatusTop(with(density) { statusTop.roundToPx() })
     }
     val insets = if (landscape) {
         WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
@@ -193,6 +204,10 @@ fun CmsPlayerScreen(
         Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .pointerInteropFilter { event ->
+                bars.value?.onTopDown(event, with(density) { 48.dp.roundToPx() })
+                false
+            }
             .windowInsetsPadding(insets)
             .graphicsLayer {
                 val scale = CmsTurn.scale(turn.value)
@@ -1044,13 +1059,22 @@ private fun CmsQualitySheet(
 }
 
 @Composable
-internal fun rememberCmsBitmap(url: String): ImageBitmap? {
+internal fun rememberCmsBitmap(
+    url: String,
+    bytes: (suspend (String) -> ByteArray?)? = null,
+): ImageBitmap? {
     val context = LocalContext.current
-    var image by remember(url) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(url) {
+    var image by remember(url, bytes != null) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(url, bytes != null) {
         if (url.isBlank()) {
             image = null
             return@LaunchedEffect
+        }
+        val decoded = bytes?.invoke(url)
+        if (decoded != null && decoded.isNotEmpty()) {
+            val bitmap = android.graphics.BitmapFactory.decodeByteArray(decoded, 0, decoded.size)
+            image = bitmap?.asImageBitmap()
+            if (image != null) return@LaunchedEffect
         }
         val result = SingletonImageLoader.get(context).execute(
             ImageRequest.Builder(context).data(url).size(720).allowHardware(false).build(),

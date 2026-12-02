@@ -85,7 +85,7 @@ object CmsCardCopy {
 object CmsPlayRoute {
     const val PLATFORM = "maccms"
 
-    fun opensSource(platform: String): Boolean = platform == PLATFORM
+    fun opensSource(platform: String): Boolean = platform == PLATFORM || platform == "plugin"
 }
 
 object CmsProgress {

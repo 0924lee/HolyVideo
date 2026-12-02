@@ -67,6 +67,7 @@ pub struct Request {
     pub connect_timeout: Duration,
     pub read_timeout: Duration,
     pub max_body: usize,
+    pub body: Vec<u8>,
 }
 
 pub struct Response {
@@ -173,6 +174,9 @@ fn open_reader(request: Request, roots: Roots) -> Result<Opened, Fail> {
     };
     let payload = build_request(&request, &parsed, &host, port);
     io.write_all(payload.as_bytes()).map_err(|err| map_io(err, secure))?;
+    if !request.body.is_empty() {
+        io.write_all(&request.body).map_err(|err| map_io(err, secure))?;
+    }
     io.flush().map_err(|err| map_io(err, secure))?;
     let (code, headers, pending) = read_headers(&mut io, secure)?;
     let body = HttpBody::new(io, pending, &headers);
@@ -422,6 +426,14 @@ fn build_request(request: &Request, parsed: &Url, host: &str, port: u16) -> Stri
     }
     if !saw_ua {
         text.push_str("User-Agent: Mozilla/5.0\r\n");
+    }
+    if !request.body.is_empty()
+        && !request
+            .headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+    {
+        text.push_str(&format!("Content-Length: {}\r\n", request.body.len()));
     }
     text.push_str("\r\n");
     text
@@ -697,6 +709,7 @@ mod tests {
             connect_timeout: Duration::from_secs(3),
             read_timeout: Duration::from_secs(3),
             max_body: 1024 * 1024,
+            body: Vec::new(),
         }
     }
 

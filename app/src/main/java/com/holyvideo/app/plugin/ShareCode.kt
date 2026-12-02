@@ -1,0 +1,67 @@
+package com.holyvideo.app.plugin
+
+import com.holyvideo.app.cms.CmsPayload
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.util.Base64
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
+
+/**
+ * Offline wrapper for one plugin package.
+ * The prefix is literal. The body is gzip of the package JSON, then unpadded Base64URL.
+ * This is not a password and is not stored as a credential.
+ */
+object ShareCode {
+    const val PREFIX = "hghubx-src://"
+    const val MAX_BODY_CHARS = 512 * 1024
+    const val MAX_UNZIPPED = 2 * 1024 * 1024
+
+    fun matches(text: String): Boolean = text.trim().startsWith(PREFIX)
+
+    fun encode(json: String): String {
+        val gzipped = ByteArrayOutputStream()
+        GZIPOutputStream(gzipped).use { it.write(json.toByteArray(Charsets.UTF_8)) }
+        val body = Base64.getUrlEncoder().withoutPadding().encodeToString(gzipped.toByteArray())
+        return PREFIX + body
+    }
+
+    fun decode(text: String): String {
+        val trimmed = text.trim()
+        val body = if (trimmed.startsWith(PREFIX)) trimmed.removePrefix(PREFIX).trim() else trimmed
+        return decodeBody(body)
+    }
+
+    fun decodeBody(body: String): String {
+        val compact = body.filter { !it.isWhitespace() }
+        if (compact.isEmpty()) throw PluginInputException("分享码是空的。")
+        if (compact.length > MAX_BODY_CHARS) throw PluginInputException("分享码太长。")
+        val bytes = CmsPayload.decodeBase64(compact) ?: throw PluginInputException("分享码无法解码。")
+        val json = try {
+            ungzip(bytes)
+        } catch (_: PluginInputException) {
+            throw PluginInputException("分享码解开后太大。")
+        } catch (_: Exception) {
+            throw PluginInputException("分享码无法解压。")
+        }
+        val text = json.toString(Charsets.UTF_8).removePrefix("\uFEFF").trim()
+        if (!text.startsWith("{")) throw PluginInputException("分享码里不是插件包。")
+        return text
+    }
+
+    private fun ungzip(bytes: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream()
+        GZIPInputStream(ByteArrayInputStream(bytes)).use { input ->
+            val buffer = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                total += read
+                if (total > MAX_UNZIPPED) throw PluginInputException("分享码解开后太大。")
+                out.write(buffer, 0, read)
+            }
+        }
+        return out.toByteArray()
+    }
+}

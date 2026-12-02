@@ -72,6 +72,7 @@ pub extern "system" fn Java_com_holyvideo_app_cms_CmsRustls_nativeOpen<'local>(
             connect_ms,
             read_ms,
             max_body,
+            Vec::new(),
         )
     }));
     let text = match outcome {
@@ -94,6 +95,7 @@ fn open_session(
     connect_ms: jint,
     read_ms: jint,
     max_body: jint,
+    body: Vec<u8>,
 ) -> Result<String, Fail> {
     let pairs = java_strings(env, headers);
     let mut header_pairs = Vec::new();
@@ -122,6 +124,7 @@ fn open_session(
         connect_timeout: Duration::from_millis(connect_ms.max(1) as u64),
         read_timeout: Duration::from_millis(read_ms.max(1) as u64),
         max_body: max_body.max(1) as usize,
+        body,
     };
     let opened = engine::open_for_jni(request, Roots::Webpki)?;
     let id = next_id();
@@ -138,6 +141,48 @@ fn open_session(
         Arc::new(Mutex::new(Session { reader: opened.reader })),
     );
     Ok(encoded)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_holyvideo_app_cms_CmsRustls_nativeOpenBody<'local>(
+    mut env: JNIEnv<'local>,
+    class: JClass<'local>,
+    url: JString<'local>,
+    method: JString<'local>,
+    headers: JObjectArray<'local>,
+    addresses: JObjectArray<'local>,
+    proxy_kind: JString<'local>,
+    proxy_host: JString<'local>,
+    proxy_port: jint,
+    connect_ms: jint,
+    read_ms: jint,
+    max_body: jint,
+    body: JByteArray<'local>,
+) -> jstring {
+    let bytes = env.convert_byte_array(&body).unwrap_or_default();
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        open_session(
+            &mut env,
+            &url,
+            &method,
+            &headers,
+            &addresses,
+            &proxy_kind,
+            &proxy_host,
+            proxy_port,
+            connect_ms,
+            read_ms,
+            max_body,
+            bytes,
+        )
+    }));
+    let text = match outcome {
+        Ok(Ok(value)) => value,
+        Ok(Err(fail)) => format!("ERR\t{}\t", fail.code()),
+        Err(_) => "ERR\thandshake\t".to_string(),
+    };
+    let _ = class;
+    return_string(&mut env, text)
 }
 
 #[no_mangle]

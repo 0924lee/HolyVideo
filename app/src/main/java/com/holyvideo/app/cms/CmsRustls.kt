@@ -112,6 +112,37 @@ internal object CmsRustls {
         return text.substringBefore('%')
     }
 
+    fun openWithBody(call: CmsCall, method: String, body: ByteArray): Opened {
+        ensureLoaded()
+        val pairs = ArrayList<String>(call.headers.size * 2)
+        call.headers.forEach { (key, value) ->
+            pairs += key
+            pairs += value
+        }
+        val addresses = call.addresses.orEmpty().map { addressText(it) }.toTypedArray()
+        val raw = nativeOpenBody(
+            call.url,
+            method.ifBlank { "GET" },
+            pairs.toTypedArray(),
+            addresses,
+            call.proxy.kind,
+            call.proxy.host,
+            call.proxy.port,
+            call.connectTimeoutMs.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt(),
+            call.readTimeoutMs.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt(),
+            call.maxBody.coerceAtLeast(1),
+            body,
+        )
+        if (raw.startsWith("ERR\t")) {
+            val kind = raw.split('\t').getOrNull(1).orEmpty()
+            throw signal(kind, call.proxy.kind)
+        }
+        val parts = raw.split('\t', limit = 4)
+        val handle = parts.getOrNull(1)?.toLongOrNull() ?: throw signal("connect", call.proxy.kind)
+        val code = parts.getOrNull(2)?.toIntOrNull() ?: throw signal("connect", call.proxy.kind)
+        return Opened(handle, code, parseHeaders(parts.getOrNull(3).orEmpty()))
+    }
+
     @JvmStatic
     private external fun nativeOpen(
         url: String,
@@ -124,6 +155,21 @@ internal object CmsRustls {
         connectMs: Int,
         readMs: Int,
         maxBody: Int,
+    ): String
+
+    @JvmStatic
+    private external fun nativeOpenBody(
+        url: String,
+        method: String,
+        headers: Array<String>,
+        addresses: Array<String>,
+        proxyKind: String,
+        proxyHost: String,
+        proxyPort: Int,
+        connectMs: Int,
+        readMs: Int,
+        maxBody: Int,
+        body: ByteArray,
     ): String
 
     @JvmStatic

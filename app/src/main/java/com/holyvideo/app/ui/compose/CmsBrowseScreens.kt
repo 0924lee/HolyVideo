@@ -85,6 +85,7 @@ import com.holyvideo.app.cms.CmsUrls
 import com.holyvideo.app.shell.ShellNavigation
 import com.holyvideo.app.shell.ShellPlace
 import com.holyvideo.app.ui.LibraryViewModel
+import com.holyvideo.app.ui.PluginPreviewUi
 import com.holyvideo.app.ui.SubscriptionPreviewUi
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -104,6 +105,7 @@ fun CmsSourceScreen(
     val app = context.applicationContext as HolyVideoApp
     val libraryState by library.ui.collectAsStateWithLifecycle()
     val catalog = libraryState.catalogs.firstOrNull { it.id == catalogId }
+    val plugin = catalog?.sourcePlatform == "plugin"
     val title = catalog?.displayTitle() ?: "订阅"
     val previews = libraryState.coverPreviews != false
     var query by remember { mutableStateOf("") }
@@ -128,6 +130,7 @@ fun CmsSourceScreen(
         if (loading) return@LaunchedEffect
         if (motion == 0) listFade.snapTo(1f) else listFade.animateTo(1f, tween(motion))
     }
+    val mirrors by library.pluginMirrors.collectAsStateWithLifecycle()
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val headerSeed = with(density) {
         CmsSourceInset.headerSeedDp(statusTop.value, 64f).dp
@@ -135,22 +138,31 @@ fun CmsSourceScreen(
     fun submitSearch() {
         submitted = CmsQuery.confirmed(query)
     }
-    LaunchedEffect(catalogId, refresh) {
+    LaunchedEffect(catalogId, refresh, plugin) {
         loading = true
         error = ""
-        categories = runCatching { app.repository.cms.categories(catalogId, refresh > 0) }.getOrElse {
+        categories = runCatching {
+            if (plugin) app.repository.plugins.categories(catalogId, refresh > 0)
+            else app.repository.cms.categories(catalogId, refresh > 0)
+        }.getOrElse {
             error = it.message ?: "分类加载失败"
             emptyList()
         }
         loading = false
     }
-    LaunchedEffect(catalogId, submitted, typeId, refresh) {
+    LaunchedEffect(catalogId, submitted, typeId, refresh, plugin) {
         page = 1
         loading = true
         error = ""
         val result = runCatching {
-            if (submitted.isEmpty()) app.repository.cms.browse(catalogId, typeId, 1, refresh > 0)
-            else app.repository.cms.search(catalogId, submitted, 1)
+            if (submitted.isEmpty()) {
+                if (plugin) app.repository.plugins.browse(catalogId, typeId, 1, refresh > 0)
+                else app.repository.cms.browse(catalogId, typeId, 1, refresh > 0)
+            } else if (plugin) {
+                app.repository.plugins.search(catalogId, submitted, 1)
+            } else {
+                app.repository.cms.search(catalogId, submitted, 1)
+            }
         }
         result.onSuccess {
             rows = it.items
@@ -175,6 +187,26 @@ fun CmsSourceScreen(
             }
         },
         headerActions = {
+            if (plugin) {
+                Text(
+                    "线路",
+                    modifier = Modifier.clickable { library.probePluginLines(catalogId) }.padding(8.dp),
+                    color = MiuixTheme.colorScheme.primary,
+                    style = MiuixTheme.textStyles.button,
+                )
+                Text(
+                    "镜像",
+                    modifier = Modifier.clickable { library.discoverPluginMirrors(catalogId) }.padding(8.dp),
+                    color = MiuixTheme.colorScheme.primary,
+                    style = MiuixTheme.textStyles.button,
+                )
+                Text(
+                    "更新",
+                    modifier = Modifier.clickable { library.updatePlugin(catalogId) }.padding(8.dp),
+                    color = MiuixTheme.colorScheme.primary,
+                    style = MiuixTheme.textStyles.button,
+                )
+            }
             Text(
                 "刷新",
                 modifier = Modifier.clickable { refresh += 1 }.padding(8.dp),
@@ -239,8 +271,31 @@ fun CmsSourceScreen(
                     )
                 }
             }
+            if (plugin && mirrors?.first == catalogId) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column {
+                        mirrors?.second.orEmpty().forEach { (name, url) ->
+                            Text(
+                                name.ifBlank { url },
+                                modifier = Modifier.clickable { library.usePluginMirror(catalogId, url) }.padding(8.dp),
+                                color = MiuixTheme.colorScheme.primary,
+                                style = MiuixTheme.textStyles.button,
+                            )
+                        }
+                    }
+                }
+            }
             items(rows, key = { it.vodId.ifBlank { it.name } }) { item ->
-                CmsCoverCell(item, previews, Modifier.graphicsLayer { alpha = listFade.value }) {
+                CmsCoverCell(
+                    item,
+                    previews,
+                    Modifier.graphicsLayer { alpha = listFade.value },
+                    bytes = if (plugin) {
+                        { url -> app.repository.plugins.coverBytes(catalogId, url) }
+                    } else {
+                        null
+                    },
+                ) {
                     onOpenDetail(item.vodId, item.name, item.pic)
                 }
             }
@@ -252,8 +307,14 @@ fun CmsSourceScreen(
                         val next = page + 1
                         try {
                             val result = runCatching {
-                                if (submitted.isEmpty()) app.repository.cms.browse(catalogId, typeId, next, false)
-                                else app.repository.cms.search(catalogId, submitted, next)
+                                if (submitted.isEmpty()) {
+                                    if (plugin) app.repository.plugins.browse(catalogId, typeId, next, false)
+                                    else app.repository.cms.browse(catalogId, typeId, next, false)
+                                } else if (plugin) {
+                                    app.repository.plugins.search(catalogId, submitted, next)
+                                } else {
+                                    app.repository.cms.search(catalogId, submitted, next)
+                                }
                             }
                             result.onSuccess {
                                 page = next
@@ -285,16 +346,31 @@ fun CmsDetailScreen(
     val previews = libraryState.coverPreviews != false
     val motion = CmsMotionClock.contentMs(rememberAnimatorScale())
     val catalog = libraryState.catalogs.firstOrNull { it.id == place.cmsCatalogId }
+    val plugin = catalog?.sourcePlatform == "plugin"
     var detail by remember(place.cmsVodId) { mutableStateOf<CmsDetail?>(null) }
     var line by remember(place.cmsVodId) { mutableIntStateOf(0) }
     var error by remember(place.cmsVodId) { mutableStateOf("") }
     var loading by remember(place.cmsVodId) { mutableStateOf(true) }
-    LaunchedEffect(place.cmsCatalogId, place.cmsVodId) {
+    LaunchedEffect(place.cmsCatalogId, place.cmsVodId, plugin) {
         loading = true
         error = ""
-        runCatching { app.repository.cms.detail(place.cmsCatalogId, place.cmsVodId) }
+        runCatching {
+            if (plugin) app.repository.plugins.detail(place.cmsCatalogId, place.cmsVodId)
+            else app.repository.cms.detail(place.cmsCatalogId, place.cmsVodId)
+        }
             .onSuccess {
-                detail = it
+                detail = if (!plugin) {
+                    it
+                } else {
+                    val tags = runCatching { app.repository.plugins.tags(place.cmsCatalogId) }.getOrDefault(emptyList())
+                    val related = runCatching {
+                        app.repository.plugins.related(place.cmsCatalogId, place.cmsVodId)
+                    }.getOrDefault(emptyList())
+                    it.copy(
+                        tags = (it.tags + tags).distinct(),
+                        related = if (it.related.isNotEmpty()) it.related else related,
+                    )
+                }
                 val remembered = CmsSessions.rememberedLine(place.cmsCatalogId, place.cmsVodId)
                 line = if (remembered != null && remembered in it.lines.indices) remembered else it.lineIndex
                 loading = false
@@ -334,6 +410,19 @@ fun CmsDetailScreen(
         }
         if (shown != null) {
             val blurb = shown.item.blurb
+            if (shown.tags.isNotEmpty()) {
+                CmsDetailGroup(title = "标签") {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        shown.tags.forEach { tag ->
+                            CmsEpisodeChip(tag, cleartext = false, selected = false) {}
+                        }
+                    }
+                }
+            }
             if (blurb.isNotBlank()) {
                 CatalogGlassCard {
                     Text(
@@ -393,6 +482,7 @@ fun CmsDetailScreen(
                                                 lineIndex = lineKey,
                                                 episodeIndex = episodeIndex,
                                                 kind = shown.item.typeName,
+                                                lazyPlayback = plugin,
                                             )
                                             CmsPlayerActivity.launch(context, session.id)
                                         }
@@ -401,6 +491,24 @@ fun CmsDetailScreen(
                                         Spacer(Modifier.weight(1f))
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+            if (shown.related.isNotEmpty()) {
+                CmsDetailGroup(title = "相关") {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        shown.related.chunked(2).forEach { row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                row.forEach { related ->
+                                    CmsCoverCell(related, previews, Modifier.weight(1f)) {
+                                        library.requestPlace(
+                                            ShellNavigation.openCmsDetail(place, related.vodId, related.name, related.pic),
+                                        )
+                                    }
+                                }
+                                if (row.size == 1) Spacer(Modifier.weight(1f))
                             }
                         }
                     }
@@ -424,14 +532,14 @@ internal fun SubscriptionImportForm(library: LibraryViewModel) {
     val motion = CmsMotionClock.contentMs(rememberAnimatorScale())
     Column(Modifier.fillMaxWidth().padding(top = 12.dp).animateContentSize(tween(motion))) {
         Text(
-            "粘贴 JSON、选择 .json / .txt，或粘贴 HTTPS 清单地址。资源来自你导入的站点。",
+            "粘贴 JSON、分享码、选择 .json / .txt，或粘贴 HTTPS 清单或插件包地址。资源来自你导入的站点。",
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             style = MiuixTheme.textStyles.footnote1,
         )
         ImportGlassField(
             value = text,
             onValueChange = { text = it },
-            label = "订阅 JSON",
+            label = "订阅 JSON 或分享码",
             modifier = Modifier.padding(top = 12.dp),
         )
         Box(Modifier.padding(top = 12.dp)) {
@@ -467,6 +575,54 @@ internal fun SubscriptionImportForm(library: LibraryViewModel) {
             Text(error, modifier = Modifier.padding(top = 12.dp), color = MiuixTheme.colorScheme.error, style = MiuixTheme.textStyles.body2)
         }
         if (preview != null) SubscriptionPreview(preview!!, busy, library)
+        val plugins by library.pluginPreview.collectAsStateWithLifecycle()
+        if (plugins != null) PluginPreview(plugins!!, busy, library)
+    }
+}
+
+@Composable
+private fun PluginPreview(
+    preview: PluginPreviewUi,
+    busy: Boolean,
+    library: LibraryViewModel,
+) {
+    val probe by library.pluginProbe.collectAsStateWithLifecycle()
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
+        SectionLabel("插件预览")
+        Text(
+            "默认不勾选。确认后写入资源页，不会自动播放。",
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            style = MiuixTheme.textStyles.footnote1,
+        )
+        FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("全选", modifier = Modifier.clickable { library.selectAllPlugins() }.padding(8.dp), color = MiuixTheme.colorScheme.primary, style = MiuixTheme.textStyles.button)
+            Text("全不选", modifier = Modifier.clickable { library.selectNonePlugins() }.padding(8.dp), color = MiuixTheme.colorScheme.primary, style = MiuixTheme.textStyles.button)
+            Text("只选可用", modifier = Modifier.clickable { library.selectAvailablePlugins() }.padding(8.dp), color = MiuixTheme.colorScheme.primary, style = MiuixTheme.textStyles.button)
+        }
+        preview.items.forEach { item ->
+            ToggleRow(
+                title = item.name,
+                summary = listOf(item.version, item.summary, probe[item.id].orEmpty(), if (item.installed) "已安装" else "").filter { it.isNotBlank() }.joinToString(" · "),
+                checked = item.id in preview.selected,
+                extra = {
+                    Text(
+                        "单源再检",
+                        modifier = Modifier.clickable { library.retestPlugin(item.id) }.padding(8.dp),
+                        color = MiuixTheme.colorScheme.primary,
+                        style = MiuixTheme.textStyles.button,
+                    )
+                },
+                onCheckedChange = { library.togglePlugin(item.id) },
+            )
+        }
+        Box(Modifier.padding(top = 12.dp)) {
+            FullButton(
+                label = if (busy) "正在导入" else "导入所选",
+                enabled = !busy && preview.selected.isNotEmpty(),
+                primary = true,
+                onClick = { library.confirmPlugins() },
+            )
+        }
     }
 }
 
@@ -643,12 +799,18 @@ private fun CmsChips(labels: List<String>, selected: Int, onSelect: (Int) -> Uni
 }
 
 @Composable
-private fun CmsCoverCell(item: CmsItem, previews: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun CmsCoverCell(
+    item: CmsItem,
+    previews: Boolean,
+    modifier: Modifier = Modifier,
+    bytes: (suspend (String) -> ByteArray?)? = null,
+    onClick: () -> Unit,
+) {
     val badge = CmsPosterCopy.episodeBadge(item.remarks, item.playFrom, item.playUrl)
     val place = CmsPosterCopy.placeLine(item.typeName, item.area)
     val frame = CmsPosterFrame.FRAME_ASPECT
     val waiting = previews && item.pic.isNotBlank()
-    val bitmap = rememberCmsBitmap(if (waiting) item.pic else "")
+    val bitmap = rememberCmsBitmap(if (waiting) item.pic else "", bytes)
     Column(modifier.cmsPressed(onClick = onClick)) {
         Box(
             Modifier

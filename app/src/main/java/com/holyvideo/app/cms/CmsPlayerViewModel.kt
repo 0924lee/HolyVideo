@@ -239,7 +239,26 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun openCurrent(loaded: CmsPlaybackSession, positionOverride: Long? = null) {
         val line = loaded.lines.getOrNull(loaded.lineIndex) ?: return
-        val episode = line.episodes.getOrNull(loaded.episodeIndex) ?: return
+        val listed = line.episodes.getOrNull(loaded.episodeIndex) ?: return
+        val episode = if (loaded.lazyPlayback && listed.url.isBlank()) {
+            val url = try {
+                graph.repository.plugins.resolvePlayback(
+                    loaded.catalogId,
+                    loaded.vodId,
+                    listed.token.ifBlank { (loaded.episodeIndex + 1).toString() },
+                )
+            } catch (error: Exception) {
+                _ui.update { it.copy(error = error.message ?: "没有拿到播放地址。", ready = true) }
+                return
+            }
+            if (url.isBlank()) {
+                _ui.update { it.copy(error = "没有拿到播放地址。", ready = true) }
+                return
+            }
+            listed.copy(url = url)
+        } else {
+            listed
+        }
         val key = CmsProgress.key(loaded.catalogId, loaded.vodId, line.name, loaded.episodeIndex)
         val saved = if (positionOverride != null) {
             positionOverride

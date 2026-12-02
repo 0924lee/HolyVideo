@@ -22,8 +22,8 @@ android {
         applicationId = "com.holyvideo.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 144
-        versionName = "1.7.119"
+        versionCode = 145
+        versionName = "1.7.120"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
     }
@@ -77,6 +77,7 @@ android {
 
     sourceSets.named("main") {
         jniLibs.srcDir("build/cms-tls/jniLibs")
+        jniLibs.srcDir("build/plugin-qjs/jniLibs")
     }
 
     packaging {
@@ -134,6 +135,7 @@ dependencies {
     // MIT SDK. Do not replace this with the AGPL piko application.
     implementation(libs.pikpak)
     implementation(libs.ktor.okhttp)
+    implementation(libs.jsoup)
     testImplementation(libs.junit)
     testImplementation("org.robolectric:robolectric:4.14.1")
 }
@@ -149,9 +151,20 @@ val buildCmsTls = tasks.register<Exec>("buildCmsTls") {
     outputs.dir(layout.buildDirectory.dir("cms-tls/jniLibs"))
 }
 
+val buildQuickJs = tasks.register<Exec>("buildQuickJs") {
+    val script = rootProject.layout.projectDirectory.file("native/build-quickjs.sh")
+    commandLine("bash", script.asFile.absolutePath, "android")
+    workingDir(rootProject.layout.projectDirectory)
+    inputs.file(script)
+    inputs.dir(rootProject.layout.projectDirectory.dir("native"))
+    inputs.dir(rootProject.layout.projectDirectory.dir("third_party/quickjs"))
+    outputs.dir(layout.buildDirectory.dir("plugin-qjs/jniLibs"))
+}
+
 tasks.configureEach {
     if (name.startsWith("merge") && name.contains("JniLib")) {
         dependsOn(buildCmsTls)
+        dependsOn(buildQuickJs)
     }
 }
 

@@ -501,6 +501,21 @@ class FeedActivity : AppCompatActivity() {
                 }
             }
         }
+        consumeImportLink(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeImportLink(intent)
+    }
+
+    private fun consumeImportLink(incoming: Intent?) {
+        if (incoming?.action != Intent.ACTION_VIEW) return
+        val data = incoming.data ?: return
+        if (!data.scheme.equals("hghubx", ignoreCase = true)) return
+        libraryModel.previewSubscriptionText(data.toString())
+        incoming.data = null
     }
 
     private fun render(state: FeedUi) {

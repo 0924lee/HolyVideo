@@ -7,6 +7,10 @@ import androidx.room.Room
 import androidx.room.withTransaction
 import com.holyvideo.app.cms.CmsRepository
 import com.holyvideo.app.cms.SubscriptionParser
+import com.holyvideo.app.plugin.ImportDecision
+import com.holyvideo.app.plugin.ImportFormatRouter
+import com.holyvideo.app.plugin.PluginDocument
+import com.holyvideo.app.plugin.PluginRepository
 import com.holyvideo.app.catalog.InstalledCatalog
 import com.holyvideo.app.catalog.CatalogExport
 import com.holyvideo.app.catalog.CatalogNames
@@ -91,12 +95,16 @@ class LibraryRepository(
             HolyVideoDatabase.MIGRATION_4_5,
             HolyVideoDatabase.MIGRATION_5_6,
             HolyVideoDatabase.MIGRATION_6_7,
+            HolyVideoDatabase.MIGRATION_7_8,
         )
         .build()
 
     val cms = CmsRepository(db)
+    val plugins = PluginRepository(appContext, db)
     private val _subscriptionArrival = MutableSharedFlow<com.holyvideo.app.cms.SubscriptionDraft>(extraBufferCapacity = 1)
     val subscriptionArrival: SharedFlow<com.holyvideo.app.cms.SubscriptionDraft> = _subscriptionArrival.asSharedFlow()
+    private val _pluginArrival = MutableSharedFlow<List<PluginDocument>>(extraBufferCapacity = 1)
+    val pluginArrival: SharedFlow<List<PluginDocument>> = _pluginArrival.asSharedFlow()
 
     val catalogs: Flow<List<CatalogEntity>> = db.catalogs().observe()
 
@@ -117,11 +125,11 @@ class LibraryRepository(
         awaitReady()
         if (catalogId.isNotBlank() && catalogId != SettingsStore.ALL) {
             val catalog = db.catalogs().get(catalogId)
-            if (catalog?.sourcePlatform == "maccms") return@withContext emptyList()
+            if (sideShelf(catalog?.sourcePlatform.orEmpty())) return@withContext emptyList()
             val rows = db.clips().forCatalog(catalogId)
             return@withContext if (account.isBlank()) rows else rows.filter { it.account == account }
         }
-        val hidden = db.catalogs().all().filter { it.sourcePlatform == "maccms" }.map { it.id }.toSet()
+        val hidden = db.catalogs().all().filter { sideShelf(it.sourcePlatform) }.map { it.id }.toSet()
         val rows = dedupe(db.clips().all()).filter { it.catalogId !in hidden }
         if (account.isBlank()) rows else rows.filter { it.account == account }
     }
@@ -165,26 +173,36 @@ class LibraryRepository(
         }
         val parsed = mutableListOf<Triple<ImportFile, String, com.holyvideo.app.catalog.ParsedFile>>()
         val subscriptionTexts = mutableListOf<String>()
+        val pluginDocuments = mutableListOf<PluginDocument>()
+        val earlyErrors = mutableListOf<String>()
         for (file in files) {
             val text = decode(file.bytes)
             if (SubscriptionParser.looksLike(text)) {
                 subscriptionTexts += text
-            } else {
-                parsed += Triple(file, text, com.holyvideo.app.catalog.CatalogParsers.parseFile(file.displayName, text))
+                continue
+            }
+            when (val decision = ImportFormatRouter.route(text)) {
+                is ImportDecision.Plugin -> pluginDocuments += decision.document
+                is ImportDecision.MacCms -> subscriptionTexts += decision.json
+                is ImportDecision.Failed -> earlyErrors += "${file.displayName}：${decision.message}"
+                is ImportDecision.Playlist, is ImportDecision.Plain, is ImportDecision.Fetch -> {
+                    parsed += Triple(file, text, com.holyvideo.app.catalog.CatalogParsers.parseFile(file.displayName, text))
+                }
             }
         }
+        if (pluginDocuments.isNotEmpty()) _pluginArrival.tryEmit(pluginDocuments)
         val allowHttp = settings.allowHttpSources.first()
         val subscription = if (subscriptionTexts.isEmpty()) null else SubscriptionParser.merge(subscriptionTexts, allowHttp)
         if (subscription != null) _subscriptionArrival.tryEmit(subscription)
         if (parsed.isEmpty()) {
-            return@withContext ImportSummary(0, 0, 0, 0, 0, 0, emptyList(), emptyList(), subscription)
+            return@withContext ImportSummary(0, 0, 0, 0, 0, 0, emptyList(), earlyErrors, subscription)
         }
         var added = 0
         var playable = 0
         var missing = 0
         var skipped = 0
         val ids = mutableListOf<String>()
-        val errors = mutableListOf<String>()
+        val errors = earlyErrors
         db.withTransaction {
             val jsonFirst = parsed.sortedByDescending { (_, _, parsedFile) -> if (parsedFile.format == "json") 1 else 0 }
             for ((file, text, parsedFile) in jsonFirst) {
@@ -301,6 +319,7 @@ class LibraryRepository(
             SourceKind.Telegram -> return@withContext RefreshItemResult(RefreshKind.Skipped, "这份目录来自 Telegram，不会用 X 更新。")
             SourceKind.PikPak -> return@withContext RefreshItemResult(RefreshKind.Skipped, "这份目录来自网盘，不会用 X 更新。")
             SourceKind.MacCms -> return@withContext RefreshItemResult(RefreshKind.Skipped, "订阅源请在卡内刷新分类，或重新导入清单")
+            SourceKind.Plugin -> return@withContext RefreshItemResult(RefreshKind.Skipped, "插件请在卡片上检查更新")
             SourceKind.X -> Unit
         }
         val existing = db.clips().forCatalog(catalog.id)
@@ -559,7 +578,7 @@ class LibraryRepository(
         awaitReady()
         val all = db.catalogs().all()
         val listed = all
-            .filter { it.sourcePlatform != "maccms" }
+            .filter { !sideShelf(it.sourcePlatform) }
             .sortedWith(compareBy<CatalogEntity> { if (it.sourceKind == "bundled") 0 else 1 }.thenByDescending { it.importedAt })
             .map { catalog -> ListedCatalog(catalog, db.clips().forCatalog(catalog.id)) }
         if (listed.isEmpty()) {
@@ -572,6 +591,7 @@ class LibraryRepository(
     suspend fun deleteCatalog(id: String) = withContext(Dispatchers.IO) {
         val catalog = db.catalogs().get(id) ?: return@withContext
         if (catalog.sourceKind == "bundled") settings.dismissBundled(catalog.id)
+        if (catalog.sourcePlatform == PluginRepository.PLATFORM) plugins.delete(id)
         db.withTransaction {
             cms.delete(id)
             db.clips().deleteCatalog(id)
@@ -636,7 +656,7 @@ class LibraryRepository(
 
     private suspend fun refreshCounts() {
         for (catalog in db.catalogs().all()) {
-            if (catalog.sourcePlatform == "maccms") continue
+            if (sideShelf(catalog.sourcePlatform)) continue
             val clips = db.clips().forCatalog(catalog.id)
             db.catalogs().upsert(
                 catalog.copy(
@@ -690,10 +710,14 @@ class LibraryRepository(
         return grouped
     }
 
+    private fun sideShelf(platform: String): Boolean {
+        return platform == "maccms" || platform == PluginRepository.PLATFORM
+    }
+
     private suspend fun allocate(desired: String, fileName: String): Pair<String, CatalogEntity?> {
         val catalogs = db.catalogs().all()
         val sameName = catalogs.firstOrNull {
-            it.sourceKind == "imported" && it.sourcePlatform != "maccms" && it.name == desired
+            it.sourceKind == "imported" && !sideShelf(it.sourcePlatform) && it.name == desired
         }
         if (sameName != null) return sameName.name to sameName
         var name = desired.ifBlank { fileName.substringBeforeLast('.') }

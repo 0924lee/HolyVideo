@@ -34,6 +34,8 @@ data class CmsDetail(
     val item: CmsItem,
     val lines: List<CmsLine>,
     val lineIndex: Int,
+    val tags: List<String> = emptyList(),
+    val related: List<CmsItem> = emptyList(),
 )
 
 object MacCmsJson {
