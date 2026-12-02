@@ -156,8 +156,12 @@ class CmsChannelTest {
             inFlight.decrementAndGet()
             """{"page":1,"pagecount":1,"total":0,"list":[]}"""
         }
-        val results = CmsProbe.run((1..7).map { "https://s$it.example/api.php" }, transport)
+        val seen = mutableListOf<String>()
+        val results = CmsProbe.run((1..7).map { "https://s$it.example/api.php" }, transport) { seen += it.api }
         assertEquals(7, results.count { it.ok })
+        assertEquals(7, seen.size)
+        assertTrue(results.all { it.detail.contains("条") })
+        assertEquals("已检测 2/4 · 通过 1 · 未通过 1", CmsProbe.progress(2, 4, 1, 1))
         assertTrue(max.get() in 2..6)
         assertTrue(timeouts.all { it == CmsProbe.TIMEOUT_MS })
     }

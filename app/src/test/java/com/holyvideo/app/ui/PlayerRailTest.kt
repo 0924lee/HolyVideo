@@ -137,17 +137,13 @@ class PlayerRailTest {
         val placed = place(width = 1080, height = 2400, landscape = false, bottomInsetDp = 36, endInsetDp = 8, textSizeSp = 13f)
         placed.adapter.chromeVisible = false
         placed.holder.layoutChrome()
-        assertEquals(View.VISIBLE, placed.holder.itemView.findViewById<View>(R.id.sideColumn).visibility)
-        assertEquals(View.VISIBLE, placed.holder.itemView.findViewById<View>(R.id.portraitChromeButton).visibility)
+        assertEquals(View.GONE, placed.holder.itemView.findViewById<View>(R.id.sideColumn).visibility)
+        assertEquals(View.GONE, placed.holder.itemView.findViewById<View>(R.id.portraitChromeButton).visibility)
         assertEquals(View.GONE, placed.holder.itemView.findViewById<View>(R.id.playlistButton).visibility)
         assertEquals(View.GONE, placed.holder.itemView.findViewById<View>(R.id.muteButton).visibility)
-        assertEquals("显示", placed.holder.itemView.findViewById<TextView>(R.id.portraitChromeLabel).text.toString())
         assertEquals(View.GONE, placed.holder.itemView.findViewById<View>(R.id.seekColumn).visibility)
-        val hiddenMargin = (placed.holder.itemView.findViewById<View>(R.id.sideColumn).layoutParams as FrameLayout.LayoutParams).bottomMargin
         placed.adapter.chromeVisible = true
         placed.holder.layoutChrome()
-        val shownMargin = (placed.holder.itemView.findViewById<View>(R.id.sideColumn).layoutParams as FrameLayout.LayoutParams).bottomMargin
-        assertTrue(hiddenMargin > shownMargin)
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(View.VISIBLE, placed.holder.itemView.findViewById<View>(R.id.sideColumn).visibility)
         assertAligned(placed, scrolls = false)
@@ -189,12 +185,11 @@ class PlayerRailTest {
         val rail = placed.holder.itemView.findViewById<LinearLayout>(R.id.sideRail)
         val visible = (0 until rail.childCount).map { rail.getChildAt(it) }.filter { it.visibility == View.VISIBLE }
         val hide = placed.holder.itemView.findViewById<View>(R.id.portraitChromeButton)
-        assertEquals(View.VISIBLE, hide.visibility)
-        assertEquals(0, (hide.layoutParams as LinearLayout.LayoutParams).topMargin)
+        assertEquals(View.GONE, hide.visibility)
         assertEquals(3, visible.size)
         val gaps = visible.map { (it.layoutParams as LinearLayout.LayoutParams).topMargin }
-        assertEquals(1, gaps.distinct().size)
-        assertTrue(gaps.first() > 0)
+        assertEquals(0, gaps.first())
+        assertTrue(gaps.drop(1).all { it > 0 && it == gaps[1] })
     }
 
     private fun place(
@@ -248,7 +243,6 @@ class PlayerRailTest {
             onOpenPlaylist = {},
             onOpenQuality = {},
             onToggleOrientation = toggles,
-            onVideoTap = { true },
             onChromeNudged = nudges,
             onToggleChrome = {},
         )

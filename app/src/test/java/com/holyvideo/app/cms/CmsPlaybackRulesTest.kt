@@ -111,6 +111,9 @@ class CmsPlaybackRulesTest {
         assertFalse(called)
         val url = client.endpoint("https://api.example/api.php", mapOf("ac" to "list"))
         assertEquals("https://api.example/api.php?ac=list", url)
+        val proxied = client.endpoint("https://proxy.example/api.php?from=1", mapOf("ac" to "list"))
+        assertTrue(proxied.startsWith("https://proxy.example/api.php?from=1&ac=list"))
+        assertFalse(proxied.contains("?ac="))
     }
 
     @Test

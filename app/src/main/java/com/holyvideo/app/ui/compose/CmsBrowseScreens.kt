@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -74,6 +75,7 @@ import com.holyvideo.app.cms.CmsItem
 import com.holyvideo.app.cms.CmsMotionClock
 import com.holyvideo.app.cms.CmsPlayerActivity
 import com.holyvideo.app.cms.CmsEpisodeGrid
+import com.holyvideo.app.cms.CmsProbe
 import com.holyvideo.app.cms.CmsPosterCopy
 import com.holyvideo.app.cms.CmsPosterFrame
 import com.holyvideo.app.cms.CmsQuery
@@ -118,14 +120,13 @@ fun CmsSourceScreen(
     val grid = rememberLazyGridState()
     val density = LocalDensity.current
     val motion = CmsMotionClock.contentMs(rememberAnimatorScale())
-    val listFade = remember { Animatable(1f) }
-    LaunchedEffect(typeId, submitted) {
-        if (motion == 0) {
-            listFade.snapTo(1f)
-        } else {
-            listFade.snapTo(0f)
-            listFade.animateTo(1f, tween(motion))
-        }
+    val listFade = remember { Animatable(0f) }
+    LaunchedEffect(catalogId, typeId, submitted, refresh) {
+        listFade.snapTo(0f)
+    }
+    LaunchedEffect(loading, rows, error) {
+        if (loading) return@LaunchedEffect
+        if (motion == 0) listFade.snapTo(1f) else listFade.animateTo(1f, tween(motion))
     }
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val headerSeed = with(density) {
@@ -304,6 +305,11 @@ fun CmsDetailScreen(
             }
     }
     val shown = detail
+    val bodyFade = remember(place.cmsVodId) { Animatable(0f) }
+    LaunchedEffect(loading, shown, error) {
+        if (loading && shown == null && error.isBlank()) return@LaunchedEffect
+        if (motion == 0) bodyFade.snapTo(1f) else bodyFade.animateTo(1f, tween(motion))
+    }
     HolyPage(
         title = place.cmsTitle.ifBlank { shown?.item?.name ?: "详情" },
         pageGlass = true,
@@ -322,6 +328,7 @@ fun CmsDetailScreen(
         if (loading && shown == null) {
             InfiniteProgressIndicator(Modifier.padding(top = 24.dp).align(Alignment.CenterHorizontally))
         }
+        Column(Modifier.fillMaxWidth().graphicsLayer { alpha = bodyFade.value }) {
         if (error.isNotBlank()) {
             Text(error, modifier = Modifier.padding(top = 12.dp), color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2)
         }
@@ -400,6 +407,7 @@ fun CmsDetailScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -413,7 +421,8 @@ internal fun SubscriptionImportForm(library: LibraryViewModel) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) library.previewSubscriptionFile(uri)
     }
-    Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+    val motion = CmsMotionClock.contentMs(rememberAnimatorScale())
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp).animateContentSize(tween(motion))) {
         Text(
             "粘贴 JSON、选择 .json / .txt，或粘贴 HTTPS 清单地址。资源来自你导入的站点。",
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -497,25 +506,41 @@ private fun SubscriptionPreview(
             modifier = Modifier.padding(top = 12.dp),
             singleLine = true,
         )
-        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("全选", modifier = Modifier.clickable { library.selectAllSubscriptions() }.padding(8.dp), color = MiuixTheme.colorScheme.primary, style = MiuixTheme.textStyles.button)
+            Text("全不选", modifier = Modifier.clickable { library.selectNoneSubscriptions() }.padding(8.dp), color = MiuixTheme.colorScheme.primary, style = MiuixTheme.textStyles.button)
             Text("只选未安装", modifier = Modifier.clickable { library.selectNewSubscriptions() }.padding(8.dp), color = MiuixTheme.colorScheme.primary, style = MiuixTheme.textStyles.button)
             Text("一键选可用", modifier = Modifier.clickable { library.selectAvailableSubscriptions() }.padding(8.dp), color = MiuixTheme.colorScheme.primary, style = MiuixTheme.textStyles.button)
         }
         val probe by library.subscriptionProbe.collectAsStateWithLifecycle()
         val missing by library.subscriptionMissing.collectAsStateWithLifecycle()
+        val passed = probe.values.count { it.ok }
+        val failed = probe.values.count { !it.ok }
+        Text(
+            CmsProbe.progress(probe.size, preview.items.size, passed, failed),
+            modifier = Modifier.padding(start = 8.dp, top = 4.dp),
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            style = MiuixTheme.textStyles.footnote1,
+        )
         visible.forEach { site ->
             val mark = probe[site.api]
             val state = when {
                 site.cleartext -> "明文 HTTP"
                 mark == null -> "探测中"
-                mark.ok -> "可用"
                 else -> mark.detail
             }
             ToggleRow(
                 title = site.name,
                 summary = listOf(site.host, state, if (site.installed) "已导入" else "").filter { it.isNotBlank() }.joinToString(" · "),
                 checked = site.api in preview.selected,
+                extra = {
+                    Text(
+                        "检测",
+                        modifier = Modifier.cmsPressed(onClick = { library.retestSubscription(site.api) }).padding(8.dp),
+                        color = MiuixTheme.colorScheme.primary,
+                        style = MiuixTheme.textStyles.button,
+                    )
+                },
                 onCheckedChange = { library.toggleSubscription(site.api) },
             )
         }
@@ -648,7 +673,7 @@ private fun CmsCoverCell(item: CmsItem, previews: Boolean, modifier: Modifier = 
         }
         Text(
             item.name,
-            modifier = Modifier.padding(top = 8.dp).heightIn(min = 40.dp),
+            modifier = Modifier.padding(top = 8.dp),
             color = MiuixTheme.colorScheme.onSurface,
             style = MiuixTheme.textStyles.body2,
             maxLines = 2,

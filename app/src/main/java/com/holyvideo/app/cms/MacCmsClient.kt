@@ -55,30 +55,55 @@ class MacCmsClient(private val transport: CmsTransport) {
     private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name())
 }
 
-data class CmsProbeResult(val api: String, val ok: Boolean, val detail: String)
+data class CmsProbeResult(
+    val api: String,
+    val ok: Boolean,
+    val detail: String,
+    val elapsedMs: Long = 0L,
+    val count: Int = 0,
+)
 
 object CmsProbe {
     const val LIMIT = 6
     const val TIMEOUT_MS = 6_000L
 
-    suspend fun run(apis: List<String>, transport: CmsTransport): List<CmsProbeResult> = withContext(Dispatchers.IO) {
+    fun detail(ok: Boolean, elapsedMs: Long, count: Int, failure: String): String {
+        val ms = elapsedMs.coerceAtLeast(0L)
+        return if (ok) "可用 · ${ms}ms · $count 条" else "$failure · ${ms}ms"
+    }
+
+    fun progress(done: Int, total: Int, passed: Int, failed: Int): String {
+        return "已检测 $done/$total · 通过 $passed · 未通过 $failed"
+    }
+
+    suspend fun run(
+        apis: List<String>,
+        transport: CmsTransport,
+        onEach: (CmsProbeResult) -> Unit = {},
+    ): List<CmsProbeResult> = withContext(Dispatchers.IO) {
         val client = MacCmsClient(transport)
         val gate = Semaphore(LIMIT)
         coroutineScope {
             apis.map { api ->
                 async {
                     gate.withPermit {
-                        try {
+                        val started = System.nanoTime()
+                        val result = try {
                             val body = transport.get(
                                 client.endpoint(api, mapOf("ac" to "detail", "pg" to "1")),
                                 TIMEOUT_MS,
                             )
-                            MacCmsJson.page(body, api)
-                            CmsProbeResult(api, true, "可用")
+                            val page = MacCmsJson.page(body, api)
+                            val count = page.total.takeIf { it > 0 } ?: page.items.size
+                            val elapsed = (System.nanoTime() - started) / 1_000_000L
+                            CmsProbeResult(api, true, detail(true, elapsed, count, ""), elapsed, count)
                         } catch (error: Exception) {
                             val text = (if (error is CmsError) error else CmsError.from(error)).message ?: "连不上"
-                            CmsProbeResult(api, false, text)
+                            val elapsed = (System.nanoTime() - started) / 1_000_000L
+                            CmsProbeResult(api, false, detail(false, elapsed, 0, text), elapsed, 0)
                         }
+                        onEach(result)
+                        result
                     }
                 }
             }.awaitAll()

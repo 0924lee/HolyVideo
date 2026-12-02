@@ -39,8 +39,7 @@ class PortraitPlaybackHostTest {
         assertEquals(View.VISIBLE, info.visibility)
         assertEquals(View.VISIBLE, stage.view(R.id.sensitive).visibility)
         assertEquals(View.GONE, stage.view(R.id.muteButton).visibility)
-        assertEquals(View.VISIBLE, stage.view(R.id.portraitChromeButton).visibility)
-        assertEquals("隐藏", stage.text(R.id.portraitChromeLabel).text.toString())
+        assertEquals(View.GONE, stage.view(R.id.portraitChromeButton).visibility)
         assertAligned(stage)
 
         val seek = stage.view(R.id.seek) as SeekBar
@@ -106,7 +105,7 @@ class PortraitPlaybackHostTest {
         assertEquals(View.GONE, stage.text(R.id.positionText).visibility)
         assertEquals(View.VISIBLE, stage.view(R.id.bottomBlock).visibility)
         assertEquals(View.GONE, stage.view(R.id.muteButton).visibility)
-        assertEquals(View.VISIBLE, stage.view(R.id.portraitChromeButton).visibility)
+        assertEquals(View.GONE, stage.view(R.id.portraitChromeButton).visibility)
         assertEquals("竖屏", stage.text(R.id.orientationLabel).text.toString())
 
         stage.adapter.screenLandscape = false
@@ -115,7 +114,7 @@ class PortraitPlaybackHostTest {
         assertEquals(View.GONE, stage.text(R.id.positionText).visibility)
         assertEquals(View.GONE, stage.view(R.id.portraitScrubTime).visibility)
         assertEquals(View.GONE, stage.view(R.id.muteButton).visibility)
-        assertEquals(View.VISIBLE, stage.view(R.id.portraitChromeButton).visibility)
+        assertEquals(View.GONE, stage.view(R.id.portraitChromeButton).visibility)
         assertEquals("横屏", stage.text(R.id.orientationLabel).text.toString())
     }
 
@@ -124,8 +123,7 @@ class PortraitPlaybackHostTest {
         val stage = stage(width = 1080, height = 1920)
         var toggles = 0
         stage.onToggle = { toggles += 1 }
-        stage.view(R.id.portraitChromeButton).performClick()
-        assertEquals(1, toggles)
+        stage.view(R.id.tapShield).performClick()
         val seek = stage.view(R.id.seek) as SeekBar
         dispatch(seek, MotionEvent.ACTION_DOWN, seek.width * 0.3f, seek.height / 2f)
         stage.adapter.chromeVisible = false
@@ -133,23 +131,21 @@ class PortraitPlaybackHostTest {
         stage.relayout()
         assertEquals(View.VISIBLE, stage.view(R.id.portraitScrubTime).visibility)
         assertEquals(View.GONE, stage.view(R.id.bottomBlock).visibility)
-        assertEquals(View.VISIBLE, stage.view(R.id.portraitChromeButton).visibility)
+        assertEquals(View.GONE, stage.view(R.id.portraitChromeButton).visibility)
         assertEquals(View.GONE, stage.view(R.id.playlistButton).visibility)
-        assertEquals("显示", stage.text(R.id.portraitChromeLabel).text.toString())
-        val hiddenLift = (stage.view(R.id.sideColumn).layoutParams as FrameLayout.LayoutParams).bottomMargin
+        assertEquals(View.GONE, stage.view(R.id.sideColumn).visibility)
         dispatch(seek, MotionEvent.ACTION_CANCEL, seek.width * 0.3f, seek.height / 2f)
         stage.relayout()
         assertEquals(View.GONE, stage.view(R.id.portraitScrubTime).visibility)
         assertEquals(View.GONE, stage.view(R.id.seekColumn).visibility)
         assertEquals(View.GONE, stage.view(R.id.bottomBlock).visibility)
-        assertEquals(View.VISIBLE, stage.view(R.id.portraitChromeButton).visibility)
+        assertEquals(View.GONE, stage.view(R.id.sideColumn).visibility)
         stage.adapter.chromeVisible = true
         stage.holder.layoutChrome()
         stage.relayout()
-        val shown = (stage.view(R.id.sideColumn).layoutParams as FrameLayout.LayoutParams).bottomMargin
-        assertTrue("hidden=$hiddenLift shown=$shown", hiddenLift > shown)
-        assertEquals("隐藏", stage.text(R.id.portraitChromeLabel).text.toString())
+        assertEquals(View.VISIBLE, stage.view(R.id.sideColumn).visibility)
         assertEquals(View.VISIBLE, stage.view(R.id.playlistButton).visibility)
+        assertEquals(0, toggles)
     }
 
     @Test
@@ -183,8 +179,7 @@ class PortraitPlaybackHostTest {
             if (height < 500) stage.text(R.id.caption).maxLines = 8
             stage.relayout()
             assertEquals(View.GONE, stage.view(R.id.muteButton).visibility)
-            assertEquals(View.VISIBLE, stage.view(R.id.portraitChromeButton).visibility)
-            stage.assertInside(R.id.portraitChromeButton, "hide ${width}x$height")
+            assertEquals(View.GONE, stage.view(R.id.portraitChromeButton).visibility)
             stage.assertInside(R.id.orientationLabel, "direction ${width}x$height")
             assertEquals(View.GONE, stage.text(R.id.positionText).visibility)
             assertEquals(View.GONE, stage.view(R.id.portraitScrubTime).visibility)
@@ -213,17 +208,14 @@ class PortraitPlaybackHostTest {
         stage.adapter.chromeVisible = false
         stage.holder.layoutChrome()
         stage.relayout()
-        assertEquals(View.VISIBLE, stage.view(R.id.portraitChromeButton).visibility)
-        stage.assertInside(R.id.portraitChromeButton, "hidden landscape")
+        assertEquals(View.GONE, stage.view(R.id.portraitChromeButton).visibility)
+        assertEquals(View.GONE, stage.view(R.id.sideColumn).visibility)
         assertEquals(View.GONE, stage.view(R.id.orientationButton).visibility)
-        assertEquals("显示", stage.text(R.id.portraitChromeLabel).text.toString())
-        val hidden = (stage.view(R.id.sideColumn).layoutParams as FrameLayout.LayoutParams).bottomMargin
         stage.adapter.chromeVisible = true
         stage.holder.layoutChrome()
         stage.relayout()
-        val shown = (stage.view(R.id.sideColumn).layoutParams as FrameLayout.LayoutParams).bottomMargin
-        assertTrue("hidden=$hidden shown=$shown", hidden > shown)
-        assertEquals("隐藏", stage.text(R.id.portraitChromeLabel).text.toString())
+        assertEquals(View.VISIBLE, stage.view(R.id.sideColumn).visibility)
+        assertEquals(View.VISIBLE, stage.view(R.id.orientationButton).visibility)
         showClock(stage, "1:02 / 3:40")
         assertClockCentered(stage, "landscape after restore")
         stage.holder.bind(sample(itemKey = "next", caption = "下一条", sensitive = false), false)
@@ -417,7 +409,6 @@ class PortraitPlaybackHostTest {
             onOpenPlaylist = {},
             onOpenQuality = {},
             onToggleOrientation = {},
-            onVideoTap = { true },
             onChromeNudged = {},
             onToggleChrome = { onToggle() },
         )

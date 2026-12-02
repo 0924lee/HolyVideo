@@ -211,7 +211,6 @@ class FeedActivity : AppCompatActivity() {
             onOpenPlaylist = { showPlaylist() },
             onOpenQuality = { showQuality() },
             onToggleOrientation = { lockOrientation(!landscape) },
-            onVideoTap = { onVideoSurfaceTap() },
             onChromeNudged = { touchChrome() },
             onToggleChrome = { setChromeVisible(!chromeVisible) },
         )
@@ -1688,16 +1687,6 @@ class FeedActivity : AppCompatActivity() {
     private fun applyTopChipWidths() {
         binding.catalogButton.maxWidth = dp(if (landscape) 120 else 160)
         binding.accountButton.maxWidth = dp(if (landscape) 96 else 120)
-    }
-
-    private fun onVideoSurfaceTap(): Boolean {
-        val toggles = PlayerChrome.videoTapTogglesPlayback(chromeVisible, landscape)
-        if (!toggles) {
-            setChromeVisible(true)
-            return false
-        }
-        touchChrome()
-        return true
     }
 
     private fun touchChrome() {

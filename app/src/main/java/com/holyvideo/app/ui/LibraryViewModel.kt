@@ -285,10 +285,24 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
         val available = marks.filterValues { it.ok }.keys
         if (available.isEmpty()) {
-            _toasts.tryEmit("没有探测成功的站点，仍可以手动勾选。")
+            val pending = marks.size < preview.items.size
+            _toasts.tryEmit(if (pending) "还在检测，稍后再选可用的。" else "没有检测成功的站点，仍可以手动勾选。")
             return
         }
         _subscription.update { current -> current?.copy(selected = available) }
+    }
+
+    fun selectNoneSubscriptions() {
+        _subscription.update { current -> current?.copy(selected = emptySet()) }
+    }
+
+    fun retestSubscription(api: String) {
+        if (api.isBlank()) return
+        _subscriptionProbe.update { it - api }
+        viewModelScope.launch {
+            val result = runCatching { repository.cms.probe(listOf(api)) }.getOrNull()?.firstOrNull() ?: return@launch
+            _subscriptionProbe.update { it + (result.api to result) }
+        }
     }
 
     fun setAllowHttpSources(enabled: Boolean) {
@@ -368,7 +382,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             rejected = draft.rejected,
             overLimit = draft.overLimit,
             notice = notice,
-            selected = items.filter { !it.installed }.map { it.api }.toSet(),
+            selected = emptySet(),
             listedApis = draft.listedApis,
         )
         _subscriptionError.value = ""
@@ -382,8 +396,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         _subscriptionProbe.value = emptyMap()
         if (apis.isEmpty()) return
         probeJob = viewModelScope.launch {
-            val results = runCatching { repository.cms.probe(apis) }.getOrDefault(emptyList())
-            _subscriptionProbe.value = results.associateBy { it.api }
+            runCatching {
+                repository.cms.probe(apis) { result ->
+                    _subscriptionProbe.update { it + (result.api to result) }
+                }
+            }
         }
     }
 

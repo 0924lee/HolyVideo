@@ -8,6 +8,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
@@ -100,6 +101,17 @@ class CmsExoPlayback(
 
     fun videoHeight(): Int = if (released) 0 else player.videoSize.height.coerceAtLeast(0)
 
+    fun window(): CmsPlaybackWindow {
+        if (released) return CmsScrubber.playbackWindow(0L, seekable = false, live = false)
+        val timeline = player.currentTimeline
+        if (timeline.isEmpty) return CmsScrubber.playbackWindow(0L, seekable = false, live = false)
+        val index = player.currentMediaItemIndex.coerceAtLeast(0)
+        if (index >= timeline.windowCount) return CmsScrubber.playbackWindow(0L, seekable = false, live = false)
+        val window = Timeline.Window()
+        timeline.getWindow(index, window)
+        return CmsScrubber.playbackWindow(window.durationMs, window.isSeekable, window.isLive)
+    }
+
     fun videoHeights(): List<Int> {
         if (released) return emptyList()
         val found = ArrayList<Int>()
@@ -177,12 +189,20 @@ fun cmsPlayerListener(
     onBuffering: () -> Unit,
     onPlaying: (Boolean) -> Unit,
     onError: (PlaybackException) -> Unit,
+    onTimeline: () -> Unit = {},
 ): Player.Listener = object : Player.Listener {
     override fun onPlaybackStateChanged(playbackState: Int) {
         when (playbackState) {
             Player.STATE_BUFFERING -> onBuffering()
-            Player.STATE_READY -> onReady()
+            Player.STATE_READY -> {
+                onTimeline()
+                onReady()
+            }
         }
+    }
+
+    override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+        onTimeline()
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {

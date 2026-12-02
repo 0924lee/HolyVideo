@@ -91,9 +91,10 @@ class CmsRepository(
         "已导入 $added 个订阅，更新 $updated 个。资源来自你导入的站点。"
     }
 
-    suspend fun probe(apis: List<String>): List<CmsProbeResult> = withContext(Dispatchers.IO) {
-        CmsProbe.run(apis, transport)
-    }
+    suspend fun probe(
+        apis: List<String>,
+        onEach: (CmsProbeResult) -> Unit = {},
+    ): List<CmsProbeResult> = CmsProbe.run(apis, transport, onEach)
 
     suspend fun ensureCover(catalogId: String): String = withContext(Dispatchers.IO) {
         covers.withPermit {

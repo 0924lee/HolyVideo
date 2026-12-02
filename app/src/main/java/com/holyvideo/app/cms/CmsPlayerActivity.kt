@@ -1,11 +1,13 @@
 package com.holyvideo.app.cms
 
+import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -34,6 +36,7 @@ class CmsPlayerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        applyPlayerTransition(this, open = false)
         enableEdgeToEdge()
         val sessionId = intent.getStringExtra(EXTRA_SESSION).orEmpty()
         model.start(sessionId)
@@ -82,8 +85,7 @@ class CmsPlayerActivity : ComponentActivity() {
 
     override fun finish() {
         super.finish()
-        @Suppress("DEPRECATION")
-        overridePendingTransition(R.anim.cms_hold, R.anim.cms_player_out)
+        applyPlayerTransition(this, open = false)
     }
 
     private fun toggleOrientation() {
@@ -105,9 +107,23 @@ class CmsPlayerActivity : ComponentActivity() {
 
         fun launch(context: Context, sessionId: String) {
             context.startActivity(intent(context, sessionId))
-            val activity = context as? android.app.Activity ?: return
-            @Suppress("DEPRECATION")
-            activity.overridePendingTransition(R.anim.cms_player_in, R.anim.cms_hold)
+            val activity = context as? Activity ?: return
+            applyPlayerTransition(activity, open = true)
+        }
+
+        private fun applyPlayerTransition(activity: Activity, open: Boolean) {
+            val enter = if (open) R.anim.cms_player_in else R.anim.cms_hold
+            val exit = if (open) R.anim.cms_hold else R.anim.cms_player_out
+            if (Build.VERSION.SDK_INT >= 34) {
+                activity.overrideActivityTransition(
+                    if (open) Activity.OVERRIDE_TRANSITION_OPEN else Activity.OVERRIDE_TRANSITION_CLOSE,
+                    enter,
+                    exit,
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                activity.overridePendingTransition(enter, exit)
+            }
         }
     }
 }

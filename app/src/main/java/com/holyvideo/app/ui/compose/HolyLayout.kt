@@ -1165,6 +1165,7 @@ internal fun ToggleRow(
     enabled: Boolean = true,
     icon: ImageVector? = null,
     summaryMaxLines: Int = 2,
+    extra: (@Composable () -> Unit)? = null,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -1201,6 +1202,7 @@ internal fun ToggleRow(
                 )
             }
         }
+        extra?.invoke()
         HolySwitch(
             checked = checked,
             onCheckedChange = if (enabled) onCheckedChange else null,

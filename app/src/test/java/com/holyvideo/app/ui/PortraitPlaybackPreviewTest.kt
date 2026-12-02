@@ -74,7 +74,6 @@ class PortraitPlaybackPreviewTest {
             onOpenPlaylist = {},
             onOpenQuality = {},
             onToggleOrientation = {},
-            onVideoTap = { true },
             onChromeNudged = {},
             onToggleChrome = {},
         )

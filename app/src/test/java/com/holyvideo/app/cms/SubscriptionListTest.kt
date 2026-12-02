@@ -124,6 +124,27 @@ class SubscriptionListTest {
     }
 
     @Test
+    fun encodedBodiesBecomeTheSameJson() {
+        val json = """{"api_site":{"one":"https://cdn.example/api.php?from=1"}}"""
+        val base58 = CmsPayload.encodeBase58(json.toByteArray())
+        val base64 = java.util.Base64.getEncoder().encodeToString(json.toByteArray())
+        val urlSafe = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray())
+        assertEquals(1, SubscriptionParser.parse(SubscriptionFetcher.fetch("https://example.com/a") {
+            SubscriptionHop(200, null, "text/plain", base58.toByteArray())
+        }).items.size)
+        assertEquals(1, SubscriptionParser.parse(SubscriptionFetcher.fetch("https://example.com/b") {
+            SubscriptionHop(200, null, "text/plain", base64.toByteArray())
+        }).items.size)
+        assertEquals(1, SubscriptionParser.parse(SubscriptionFetcher.fetch("https://example.com/c") {
+            SubscriptionHop(200, null, "text/plain", urlSafe.toByteArray())
+        }).items.size)
+        assertEquals(byteArrayOf(1).toList(), CmsPayload.decodeBase58("2")!!.toList())
+        assertEquals(byteArrayOf(0, 0).toList(), CmsPayload.decodeBase58("11")!!.toList())
+        val plain = SubscriptionParser.parse(json)
+        assertTrue(plain.items.single().api.contains("?"))
+    }
+
+    @Test
     fun fetchRejectsHttpRedirectsTimeoutsAndCertificates() {
         val redirected = fetchError("https://example.com/list.json") {
             SubscriptionHop(302, "http://example.com/list.json", "", ByteArray(0))

@@ -24,6 +24,8 @@ data class CmsPlayerUi(
     val playing: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
+    val seekable: Boolean = false,
+    val live: Boolean = false,
     val speed: Float = 1f,
     val error: String = "",
     val lineNames: List<String> = emptyList(),
@@ -69,6 +71,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
                 if (playing) markWait(CmsWaitEvent.Playing)
                 _ui.update { it.copy(playing = playing) }
             },
+            onTimeline = { publishWindow() },
             onError = {
                 val message = try {
                     playback.onPlaybackError()
@@ -191,16 +194,18 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshClock() {
-        val duration = playback.player.duration
+        val window = playback.window()
         val heights = playback.videoHeights()
         val current = playback.videoHeight()
         _ui.update {
             it.copy(
                 positionMs = playback.position(),
-                durationMs = if (duration > 0L) duration else 0L,
                 playing = playback.player.playbackState == Player.STATE_READY && playback.player.playWhenReady,
                 qualities = CmsQualities.choices(heights, current),
                 qualityHeight = current,
+                durationMs = if (it.wait == CmsWait.Opening) 0L else window.durationMs,
+                seekable = it.wait != CmsWait.Opening && window.seekable,
+                live = window.live,
                 rateLabel = CmsThroughput.label(CmsTransfer.throughput.perSecond(SystemClock.elapsedRealtime())),
             )
         }
@@ -251,6 +256,8 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
                 showPoster = settings.coverPreviews,
                 cleartext = episode.cleartext,
                 rateLabel = null,
+                durationMs = 0L,
+                seekable = false,
             )
         }
         yield()
@@ -261,6 +268,12 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
             markWait(CmsWaitEvent.Failed)
             _ui.update { it.copy(error = error.message ?: "播不了这一集。可以换线路或重试。", showPoster = false) }
         }
+    }
+
+    private fun publishWindow() {
+        if (_ui.value.wait == CmsWait.Opening) return
+        val window = playback.window()
+        _ui.update { it.copy(durationMs = window.durationMs, seekable = window.seekable, live = window.live) }
     }
 
     private fun markWait(event: CmsWaitEvent) {

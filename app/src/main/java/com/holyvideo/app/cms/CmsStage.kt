@@ -135,23 +135,39 @@ data class CmsScrubResult(
  * Seek-bar drag shared with the import player: follow the finger, snap back
  * on cancel, and do not let the playback clock move the thumb while held.
  */
+data class CmsPlaybackWindow(
+    val durationMs: Long,
+    val seekable: Boolean,
+    val live: Boolean,
+)
+
 object CmsScrubber {
     val BRASS: Int = 0xFFE7B15A.toInt()
 
-    fun canDrag(durationMs: Long): Boolean = durationMs > 0L
+    fun canDrag(durationMs: Long, seekable: Boolean = true): Boolean = seekable && durationMs > 0L
 
-    fun begin(positionMs: Long, durationMs: Long, playing: Boolean): CmsScrub? {
+    /** A window with no positive duration, or one that cannot seek, is not a VOD bar. */
+    fun playbackWindow(durationMs: Long, seekable: Boolean, live: Boolean): CmsPlaybackWindow {
+        val duration = if (durationMs > 0L) durationMs else 0L
+        return CmsPlaybackWindow(duration, seekable && duration > 0L, live)
+    }
+
+    fun begin(positionMs: Long, durationMs: Long, playing: Boolean, fraction: Float? = null): CmsScrub? {
         if (!canDrag(durationMs)) return null
         val origin = positionMs.coerceIn(0L, durationMs)
-        return CmsScrub(active = true, originMs = origin, previewMs = origin, wasPlaying = playing)
+        val preview = if (fraction == null) origin else targetMs(fraction, durationMs)
+        return CmsScrub(active = true, originMs = origin, previewMs = preview, wasPlaying = playing)
+    }
+
+    fun targetMs(fraction: Float, durationMs: Long): Long {
+        val max = SeekMath.barMax(durationMs)
+        val progress = (fraction.coerceIn(0f, 1f) * max).toInt().coerceIn(0, max)
+        return SeekMath.positionMs(progress, max, durationMs)
     }
 
     fun move(scrub: CmsScrub, fraction: Float, durationMs: Long): CmsScrub {
         if (!scrub.active || !canDrag(durationMs)) return scrub
-        val max = SeekMath.barMax(durationMs)
-        val progress = (fraction.coerceIn(0f, 1f) * max).toInt().coerceIn(0, max)
-        val target = SeekMath.positionMs(progress, max, durationMs)
-        return scrub.copy(previewMs = target)
+        return scrub.copy(previewMs = targetMs(fraction, durationMs))
     }
 
     fun finish(scrub: CmsScrub, commit: Boolean): CmsScrubResult {

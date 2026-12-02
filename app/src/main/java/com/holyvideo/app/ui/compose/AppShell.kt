@@ -335,7 +335,7 @@ private fun CatalogPager(
             onPlay = { id -> library.play(id) },
         )
     }
-    val cmsSourceOpen = place.page == ShellPage.CmsSource
+    val cmsSourceOpen = place.page == ShellPage.CmsSource || place.page == ShellPage.CmsDetail
     AnimatedVisibility(
         visible = cmsSourceOpen,
         modifier = Modifier.fillMaxSize(),

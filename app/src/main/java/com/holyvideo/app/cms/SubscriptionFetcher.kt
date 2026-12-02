@@ -40,8 +40,11 @@ object SubscriptionFetcher {
             val text = hop.body.toString(Charsets.UTF_8).removePrefix("\uFEFF")
             if (text.isBlank()) throw CmsError.NotJson("响应是空的。")
             if (looksLikeHtml(hop.contentType, text)) throw CmsError.Html()
-            if (!text.trimStart().startsWith("{")) throw CmsError.NotJson()
-            return text
+            val revealed = CmsPayload.reveal(text)
+            if (looksLikeHtml("", revealed)) throw CmsError.Html()
+            if (!revealed.trimStart().startsWith("{")) throw CmsError.NotJson()
+            if (revealed.length > MAX_BYTES) throw CmsError.Rejected("清单太大。")
+            return revealed
         }
         throw CmsError.Rejected("重定向次数太多。")
     }
