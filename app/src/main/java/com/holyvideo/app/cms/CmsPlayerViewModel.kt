@@ -104,8 +104,9 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
             }
             session = loaded
             settings = graph.settings.readPlayer()
-            playback.apply(settings)
-            publish(loaded, settings.speed)
+            val opening = CmsOpeningSpeed.sessionStart()
+            playback.apply(settings.copy(speed = opening))
+            publish(loaded, opening)
             if (settings.confirmMobileData && CmsExoPlayback.onCellular(getApplication())) {
                 _ui.update { it.copy(confirmMobile = true, showPoster = settings.coverPreviews) }
                 return@launch
@@ -168,7 +169,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         val next = loaded.copy(lineIndex = index)
         session = next
         CmsSessions.rememberLine(next.catalogId, next.vodId, index)
-        publish(next, _ui.value.speed)
+        publish(next, CmsOpeningSpeed.withinSession(_ui.value.speed))
         viewModelScope.launch { openCurrent(next, position) }
     }
 
@@ -179,7 +180,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         remember()
         val next = loaded.copy(episodeIndex = index)
         session = next
-        publish(next, _ui.value.speed)
+        publish(next, CmsOpeningSpeed.withinSession(_ui.value.speed))
         viewModelScope.launch { openCurrent(next) }
     }
 

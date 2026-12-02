@@ -262,6 +262,22 @@ class CmsStageTest {
         assertTrue(CmsPageCover.shown(showPoster = true, position = 0, settled = 0))
         assertFalse(CmsPageCover.shown(showPoster = false, position = 2, settled = 2))
         assertTrue(CmsPageCover.shown(showPoster = false, position = 1, settled = 2))
+        assertEquals(CmsTap.Chrome, CmsPlayerGestures.tap(1))
+        assertEquals(CmsTap.Playback, CmsPlayerGestures.tap(2))
+        assertTrue(CmsVideoTouch.claimsStream())
+        assertTrue(player.contains("CmsVideoTouch.claimsStream()"))
+        assertTrue(player.contains("notifyItemRangeChanged(0, pages.itemCount, CmsEpisodePageAdapter.COVER)"))
+        assertTrue(player.contains("videoSurfaceView"))
+        val model = text("app/src/main/java/com/holyvideo/app/cms/CmsPlayerViewModel.kt")
+        assertTrue(model.contains("CmsOpeningSpeed.sessionStart()"))
+        assertTrue(model.contains("settings.copy(speed = opening)"))
+        assertTrue(model.contains("CmsOpeningSpeed.withinSession"))
+        assertFalse(model.contains("publish(loaded, settings.speed)"))
+        val saved = com.holyvideo.app.catalog.PlayerSettings(speed = 2f)
+        assertEquals(1f, CmsOpeningSpeed.sessionStart())
+        assertEquals(2f, saved.speed)
+        assertEquals(1.5f, CmsOpeningSpeed.withinSession(1.5f))
+        assertEquals(2f, CmsOpeningSpeed.withinSession(2f))
     }
 
     private fun text(relative: String): String {

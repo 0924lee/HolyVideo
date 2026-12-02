@@ -105,6 +105,7 @@ import com.holyvideo.app.cms.CmsMotionClock
 import com.holyvideo.app.cms.CmsWait
 import com.holyvideo.app.cms.CmsWaitCue
 import com.holyvideo.app.cms.CmsEpisodePagerPolicy
+import com.holyvideo.app.cms.CmsVideoTouch
 import com.holyvideo.app.cms.CmsLandscapeBarMetrics
 import com.holyvideo.app.cms.CmsPageCover
 import com.holyvideo.app.cms.CmsPlayerGestures
@@ -653,9 +654,13 @@ private fun CmsEpisodePager(
                 pages.settled = safe
                 pager.setCurrentItem(safe, false)
             }
-            if (idle && (countChanged || posterChanged || lineChanged || pages.coverPending)) {
+            val structural = idle && (countChanged || posterChanged || lineChanged)
+            if (structural) {
                 pages.coverPending = false
                 pages.notifyDataSetChanged()
+            } else if (pages.coverPending && pages.itemCount > 0) {
+                pages.coverPending = false
+                pages.notifyItemRangeChanged(0, pages.itemCount, CmsEpisodePageAdapter.COVER)
             }
         },
         modifier = modifier,
@@ -680,6 +685,10 @@ private class CmsEpisodePageAdapter(
     var poster: android.graphics.Bitmap? = null
     var showPoster: Boolean = true
     var coverPending: Boolean = false
+
+    companion object {
+        const val COVER = "cover"
+    }
 
     override fun getItemCount(): Int = count
 
@@ -723,27 +732,48 @@ private class CmsEpisodePageAdapter(
                 gate.model.longPress(false)
             }
             detector.onTouchEvent(event)
-            false
+            CmsVideoTouch.claimsStream()
         }
         root.setOnTouchListener(touch)
         return Holder(root, image, touch)
     }
 
+    override fun onBindViewHolder(holder: Holder, position: Int, payloads: MutableList<Any>) {
+        if (payloads.isNotEmpty() && payloads.all { it == COVER }) {
+            showCover(holder, position)
+            return
+        }
+        onBindViewHolder(holder, position)
+    }
+
     override fun onBindViewHolder(holder: Holder, position: Int) {
+        showCover(holder, position)
+        val attach = position == settled && !scrolling
+        if (attach) {
+            if (playerView.parent != holder.root) {
+                (playerView.parent as? android.view.ViewGroup)?.removeView(playerView)
+                holder.root.addView(playerView)
+            }
+            holdTouch(playerView, holder.touch)
+        } else if (playerView.parent == holder.root) {
+            holder.root.removeView(playerView)
+        }
+    }
+
+    private fun showCover(holder: Holder, position: Int) {
         holder.image.setImageBitmap(poster)
         holder.image.visibility = if (CmsPageCover.shown(showPoster, position, settled)) {
             android.view.View.VISIBLE
         } else {
             android.view.View.INVISIBLE
         }
-        val attach = position == settled && !scrolling
-        if (attach) {
-            (playerView.parent as? android.view.ViewGroup)?.removeView(playerView)
-            holder.root.addView(playerView)
-            playerView.setOnTouchListener(holder.touch)
-        } else if (playerView.parent == holder.root) {
-            holder.root.removeView(playerView)
-        }
+    }
+
+    private fun holdTouch(view: android.view.View, touch: android.view.View.OnTouchListener) {
+        view.setOnTouchListener(touch)
+        val surface = (view as? PlayerView)?.videoSurfaceView ?: return
+        surface.setOnTouchListener(touch)
+        surface.isClickable = false
     }
 
     class Holder(

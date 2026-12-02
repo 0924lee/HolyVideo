@@ -1,5 +1,6 @@
 package com.holyvideo.app.cms
 
+import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.catalog.formatClock
 import com.holyvideo.app.player.SeekMath
 import com.holyvideo.app.shell.MotionPace
@@ -270,6 +271,28 @@ object CmsPlayerGestures {
 
     /** Detail chips show the episode number. Playback still uses the original title and index. */
     fun episodeChipLabel(index: Int): String = "第${index + 1}集"
+}
+
+/**
+ * A subscription session opens at 1x.
+ * The saved import speed stays where it is. Changing speed while this session
+ * is open, including a later episode or line, keeps that choice.
+ */
+object CmsOpeningSpeed {
+    const val RATE = 1f
+
+    fun sessionStart(): Float = RATE
+
+    fun withinSession(current: Float): Float = PlayerSettings.coerceSpeed(current)
+}
+
+/**
+ * The video surface has to keep the pointer stream.
+ * Returning false on the down lets the pager take the later up, so a tap never completes.
+ * A vertical drag is still intercepted by the pager.
+ */
+object CmsVideoTouch {
+    fun claimsStream(): Boolean = true
 }
 
 /** Vertical episode paging matches the import pager: off when landscape, scrubbing, locked, or there is only one episode. */
