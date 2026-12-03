@@ -396,6 +396,9 @@ object CmsTransfer {
 }
 
 object CmsQualities {
+    const val AUTO = "自动"
+    const val EMPTY = "这一集没有多档。"
+
     fun label(height: Int): String = when {
         height >= 2160 -> "4K"
         height >= 1440 -> "2K"
@@ -406,8 +409,39 @@ object CmsQualities {
         else -> "清晰度"
     }
 
-    fun choices(heights: List<Int>, current: Int = 0): List<Int> {
-        return (heights + current).filter { it > 0 }.distinct().sortedDescending()
+    /**
+     * Distinct positive heights, highest first.
+     * One height, or none, is not a choice: the sheet stays on the empty line.
+     * The decoded frame height is not added in to invent a chip.
+     */
+    fun choices(heights: List<Int>): List<Int> {
+        val distinct = heights.filter { it > 0 }.distinct()
+        if (distinct.size < 2) return emptyList()
+        return distinct.sortedDescending()
+    }
+}
+
+/** Session picture mode. Auto is the opening state; a lock names one real frame height. */
+sealed class QualityMode {
+    data object Auto : QualityMode()
+    data class Locked(val height: Int) : QualityMode()
+}
+
+object QualityLock {
+    /**
+     * Carry [mode] onto a newly observed set of positive heights.
+     * An empty set keeps the lock until the player has settled, so a matching
+     * next episode is not dropped during the gap before its tracks arrive.
+     * A settled empty set, or no height at or below the lock, returns auto.
+     * Otherwise the exact height stays, or the highest height that does not exceed it.
+     */
+    fun reconcile(mode: QualityMode, heights: List<Int>, tracksReady: Boolean): QualityMode {
+        val locked = mode as? QualityMode.Locked ?: return QualityMode.Auto
+        val positive = heights.filter { it > 0 }.distinct()
+        if (positive.isEmpty()) return if (tracksReady) QualityMode.Auto else mode
+        if (locked.height in positive) return QualityMode.Locked(locked.height)
+        val lower = positive.filter { it <= locked.height }.maxOrNull()
+        return if (lower == null) QualityMode.Auto else QualityMode.Locked(lower)
     }
 }
 

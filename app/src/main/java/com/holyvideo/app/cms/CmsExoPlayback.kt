@@ -9,6 +9,7 @@ import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
@@ -126,13 +127,25 @@ class CmsExoPlayback(
         return found
     }
 
-    /** Caps the picture at [height]. A non-positive value leaves the player alone. */
+    /** Locks the picture to the real frame height. Width stays free. */
     fun selectHeight(height: Int) {
         if (released || height <= 0) return
-        player.trackSelectionParameters = player.trackSelectionParameters
-            .buildUpon()
-            .setMaxVideoSize(Int.MAX_VALUE, height)
-            .build()
+        player.trackSelectionParameters = CmsQualityConstraints.locked(
+            player.trackSelectionParameters,
+            height,
+        )
+    }
+
+    /** Clears both the maximum and the minimum video size. */
+    fun selectAuto() {
+        if (released) return
+        player.trackSelectionParameters = CmsQualityConstraints.automatic(player.trackSelectionParameters)
+    }
+
+    fun tracksSettled(): Boolean {
+        if (released) return true
+        val state = player.playbackState
+        return state == Player.STATE_READY || state == Player.STATE_ENDED
     }
 
     fun release() {
@@ -180,6 +193,28 @@ class CmsExoPlayback(
             return caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
                 !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
         }
+    }
+}
+
+@OptIn(UnstableApi::class)
+object CmsQualityConstraints {
+    /** min height = max height = [height]. Width stays 0 … max. */
+    fun locked(existing: TrackSelectionParameters, height: Int): TrackSelectionParameters {
+        return existing.buildUpon()
+            .setMaxVideoSize(Int.MAX_VALUE, height)
+            .setMinVideoSize(0, height)
+            .build()
+    }
+
+    /**
+     * [TrackSelectionParameters.Builder.clearVideoSizeConstraints] only restores the max.
+     * The minimum has to be cleared on its own.
+     */
+    fun automatic(existing: TrackSelectionParameters): TrackSelectionParameters {
+        return existing.buildUpon()
+            .clearVideoSizeConstraints()
+            .setMinVideoSize(0, 0)
+            .build()
     }
 }
 

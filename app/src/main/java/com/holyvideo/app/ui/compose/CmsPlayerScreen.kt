@@ -112,6 +112,7 @@ import com.holyvideo.app.cms.CmsPlayerGestures
 import com.holyvideo.app.cms.CmsSheetChrome
 import com.holyvideo.app.cms.CmsPlayerViewModel
 import com.holyvideo.app.cms.CmsQualities
+import com.holyvideo.app.cms.QualityMode
 import com.holyvideo.app.cms.CmsScrub
 import com.holyvideo.app.cms.CmsScrubber
 import com.holyvideo.app.cms.CmsTap
@@ -326,10 +327,19 @@ fun CmsPlayerScreen(
             }
         }
         CmsSheet(qualityOpen, panel) {
-            CmsQualitySheet(state.qualities, state.qualityCap, { qualityOpen = false }) { height ->
-                qualityOpen = false
-                model.selectQuality(height)
-            }
+            CmsQualitySheet(
+                heights = state.qualities,
+                mode = state.qualityMode,
+                onDismiss = { qualityOpen = false },
+                onAuto = {
+                    qualityOpen = false
+                    model.selectAuto()
+                },
+                onSelect = { height ->
+                    qualityOpen = false
+                    model.selectQuality(height)
+                },
+            )
         }
     }
 }
@@ -1234,8 +1244,9 @@ private fun CmsEpisodeSheet(
 @Composable
 private fun CmsQualitySheet(
     heights: List<Int>,
-    selected: Int,
+    mode: QualityMode,
     onDismiss: () -> Unit,
+    onAuto: () -> Unit,
     onSelect: (Int) -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
@@ -1250,7 +1261,7 @@ private fun CmsQualitySheet(
             Text("清晰度", color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body1)
             if (heights.isEmpty()) {
                 Text(
-                    "这一集没有多档。",
+                    CmsQualities.EMPTY,
                     modifier = Modifier.padding(top = 12.dp),
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     style = MiuixTheme.textStyles.body2,
@@ -1261,8 +1272,14 @@ private fun CmsQualitySheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    CmsEpisodeChip(
+                        CmsQualities.AUTO,
+                        cleartext = false,
+                        selected = mode is QualityMode.Auto,
+                    ) { onAuto() }
                     heights.forEach { height ->
-                        CmsEpisodeChip(CmsQualities.label(height), cleartext = false, selected = height == selected) {
+                        val selected = mode is QualityMode.Locked && mode.height == height
+                        CmsEpisodeChip(CmsQualities.label(height), cleartext = false, selected = selected) {
                             onSelect(height)
                         }
                     }
