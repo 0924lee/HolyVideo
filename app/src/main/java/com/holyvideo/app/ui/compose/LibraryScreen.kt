@@ -28,6 +28,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -135,6 +137,11 @@ fun LibraryScreen(
         extraBottom = extraBottom,
         onBack = onBack,
         active = active,
+        draggingId = state.draggingId,
+        promptOpen = prompt != null,
+        onBeginDrag = model::beginCatalogDrag,
+        onCommitDrag = model::commitCatalogDrag,
+        onCancelDrag = model::cancelCatalogDrag,
         onImport = {
             ScreenLog.action("library", "import")
             onImport()
@@ -242,6 +249,11 @@ internal fun LibraryBody(
     onUpdate: (CatalogEntity) -> Unit,
     onRename: (CatalogEntity) -> Unit,
     onDelete: (CatalogEntity) -> Unit,
+    draggingId: String? = null,
+    promptOpen: Boolean = false,
+    onBeginDrag: (String) -> Boolean = { false },
+    onCommitDrag: (List<String>) -> Unit = {},
+    onCancelDrag: () -> Unit = {},
     cmsCategoryCounts: Map<String, Int> = emptyMap(),
     pluginSummaries: Map<String, String> = emptyMap(),
     onCmsCover: (String) -> Unit = {},
@@ -258,6 +270,10 @@ internal fun LibraryBody(
     }
     val canUpdate = catalogBatchEnabled(locked, busy, catalogs.isNotEmpty(), "更新")
     val canExport = catalogBatchEnabled(locked, busy, catalogs.isNotEmpty(), "导出")
+    val scroll = rememberScrollState()
+    var viewportTop by remember { mutableFloatStateOf(0f) }
+    var viewportBottom by remember { mutableFloatStateOf(0f) }
+    val density = LocalDensity.current
     HolyPage(
         title = title,
         extraBottom = extraBottom,
@@ -265,6 +281,11 @@ internal fun LibraryBody(
         pageGlass = true,
         glassHeader = true,
         navigationIcon = null,
+        scrollState = scroll,
+        onScrollViewport = { top, bottom ->
+            viewportTop = top
+            viewportBottom = bottom
+        },
         headerActions = {
             GlassIconButton(
                 onClick = { menu = true },
@@ -356,7 +377,19 @@ internal fun LibraryBody(
                 EmptyLibraryMark()
             }
         }
-        catalogs.forEach { item ->
+        CatalogReorderColumn(
+            catalogs = catalogs,
+            draggingId = draggingId,
+            enabled = active && !menu && !importing && !refreshing && !promptOpen,
+            motionScale = rememberAnimatorScale(),
+            scroll = scroll,
+            viewportTop = viewportTop,
+            viewportBottom = viewportBottom,
+            bottomGuard = with(density) { extraBottom.toPx() },
+            onBegin = onBeginDrag,
+            onCommit = onCommitDrag,
+            onCancel = onCancelDrag,
+        ) { item, modifier, actionsEnabled ->
             CatalogCard(
                 item = item,
                 busy = busy,
@@ -368,6 +401,8 @@ internal fun LibraryBody(
                 cmsCategoryCount = cmsCategoryCounts[item.id] ?: 0,
                 pluginSummary = pluginSummaries[item.id].orEmpty(),
                 onCmsCover = { onCmsCover(item.id) },
+                actionsEnabled = actionsEnabled,
+                modifier = modifier,
             )
         }
     }
@@ -508,6 +543,8 @@ internal fun CatalogCard(
     cmsCategoryCount: Int = 0,
     pluginSummary: String = "",
     onCmsCover: (String) -> Unit = {},
+    actionsEnabled: Boolean = true,
+    modifier: Modifier = Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
@@ -549,12 +586,13 @@ internal fun CatalogCard(
     }
     val glass = catalogPageSamplesGlass()
     val playPress = remember { MutableInteractionSource() }
+    val actions = !busy && actionsEnabled
     fun playTarget(): Modifier = if (glass) {
-        Modifier.clickable(interactionSource = playPress, indication = null, enabled = !busy, onClick = onPlay)
+        Modifier.clickable(interactionSource = playPress, indication = null, enabled = actions, onClick = onPlay)
     } else {
-        Modifier.clickable(enabled = !busy, onClick = onPlay)
+        Modifier.clickable(enabled = actions, onClick = onPlay)
     }
-    Column(Modifier.padding(top = 12.dp)) {
+    Column(modifier.padding(top = 12.dp)) {
         CatalogGlassPanel(press = if (glass) playPress else null) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val side = catalogCoverSide(maxWidth)
@@ -595,10 +633,10 @@ internal fun CatalogCard(
                         modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, bottom = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        TextAction("更新", enabled = !busy, onClick = onUpdate)
-                        TextAction("改名", enabled = !busy, onClick = onRename)
-                        TextAction("移除", enabled = !busy, destructive = true, onClick = onDelete)
-                        TextAction("播放", enabled = !busy, emphasize = true, onClick = onPlay)
+                        TextAction("更新", enabled = actions, onClick = onUpdate)
+                        TextAction("改名", enabled = actions, onClick = onRename)
+                        TextAction("移除", enabled = actions, destructive = true, onClick = onDelete)
+                        TextAction("播放", enabled = actions, emphasize = true, onClick = onPlay)
                     }
                 }
                 CatalogCoverPane(

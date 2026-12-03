@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -62,6 +63,7 @@ data class LibraryUi(
     val coverPreviews: Boolean? = null,
     val cmsCategoryCounts: Map<String, Int> = emptyMap(),
     val pluginSummaries: Map<String, String> = emptyMap(),
+    val draggingId: String? = null,
 )
 
 data class PluginPreviewUi(
@@ -108,6 +110,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private val cookies = XCookieStore(app)
     private val transport = AndroidXTransport()
     private val _ui = MutableStateFlow(LibraryUi())
+    private var catalogDrag: CatalogDrag? = null
     val ui: StateFlow<LibraryUi> = _ui.asStateFlow()
     private val _toasts = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val toasts: SharedFlow<String> = _toasts.asSharedFlow()
@@ -191,7 +194,16 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             repository.catalogs.collect { catalogs ->
                 val counts = runCatching { repository.cms.categoryCounts() }.getOrDefault(emptyMap())
                 val summaries = runCatching { repository.plugins.summaries() }.getOrDefault(emptyMap())
-                _ui.update { it.copy(loading = false, catalogs = catalogs, cmsCategoryCounts = counts, pluginSummaries = summaries) }
+                val shown = projectCatalogDrag(catalogs)
+                _ui.update {
+                    it.copy(
+                        loading = false,
+                        catalogs = shown,
+                        draggingId = catalogDrag?.id,
+                        cmsCategoryCounts = counts,
+                        pluginSummaries = summaries,
+                    )
+                }
             }
         }
     }
@@ -1017,4 +1029,71 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             _toasts.emit("已从 HolyVideo 移除")
         }
     }
+
+    fun beginCatalogDrag(id: String): Boolean {
+        if (_ui.value.importing || _ui.value.refreshing) return false
+        val ids = _ui.value.catalogs.map { it.id }
+        if (id !in ids || ids.size < 2) return false
+        catalogDrag = CatalogDrag(id, ids)
+        _ui.update { it.copy(draggingId = id) }
+        return true
+    }
+
+    fun commitCatalogDrag(ids: List<String>) {
+        val drag = catalogDrag ?: return
+        val known = _ui.value.catalogs.map { it.id }.toSet()
+        val target = ids.distinct().filter { it in known }
+        if (target == drag.before) {
+            cancelCatalogDrag()
+            return
+        }
+        catalogDrag = drag.copy(holding = true)
+        viewModelScope.launch {
+            try {
+                repository.reorderCatalogs(target)
+                val fresh = repository.catalogs.first()
+                if (catalogDrag?.holding != true) return@launch
+                catalogDrag = null
+                _ui.update { it.copy(catalogs = fresh, draggingId = null, loading = false) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                catalogDrag = null
+                val fresh = runCatching { repository.catalogs.first() }.getOrNull()
+                _ui.update { it.copy(catalogs = fresh ?: it.catalogs, draggingId = null) }
+                _toasts.emit("没有保存新的顺序")
+            }
+        }
+    }
+
+    fun cancelCatalogDrag() {
+        if (catalogDrag == null && _ui.value.draggingId == null) return
+        catalogDrag = null
+        viewModelScope.launch {
+            val fresh = runCatching { repository.catalogs.first() }.getOrNull() ?: return@launch
+            if (catalogDrag != null) return@launch
+            _ui.update { it.copy(catalogs = fresh, draggingId = null, loading = false) }
+        }
+    }
+
+    private fun projectCatalogDrag(incoming: List<CatalogEntity>): List<CatalogEntity> {
+        val drag = catalogDrag ?: return incoming
+        if (drag.holding) return _ui.value.catalogs
+        if (incoming.none { it.id == drag.id }) {
+            catalogDrag = null
+            return incoming
+        }
+        val byId = incoming.associateBy { it.id }
+        val before = drag.before.filter { it in byId }
+        val known = before.toSet()
+        val extras = incoming.map { it.id }.filter { it !in known }
+        catalogDrag = drag.copy(before = extras + before)
+        return (extras + before).mapNotNull { byId[it] }
+    }
 }
+
+private data class CatalogDrag(
+    val id: String,
+    val before: List<String>,
+    val holding: Boolean = false,
+)

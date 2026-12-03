@@ -63,6 +63,7 @@ class PluginInstallTest {
                 HolyVideoDatabase.MIGRATION_5_6,
                 HolyVideoDatabase.MIGRATION_6_7,
                 HolyVideoDatabase.MIGRATION_7_8,
+                HolyVideoDatabase.MIGRATION_8_9,
             )
             .allowMainThreadQueries()
             .build()

@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface CatalogDao {
-    @Query("SELECT * FROM catalogs ORDER BY CASE sourceKind WHEN 'bundled' THEN 0 ELSE 1 END, importedAt DESC")
+    @Query("SELECT * FROM catalogs ORDER BY listOrder ASC, importedAt DESC, id ASC")
     fun observe(): Flow<List<CatalogEntity>>
 
     @Query("SELECT * FROM catalogs")

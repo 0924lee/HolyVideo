@@ -96,6 +96,7 @@ class LibraryRepository(
             HolyVideoDatabase.MIGRATION_5_6,
             HolyVideoDatabase.MIGRATION_6_7,
             HolyVideoDatabase.MIGRATION_7_8,
+            HolyVideoDatabase.MIGRATION_8_9,
         )
         .build()
 
@@ -202,6 +203,7 @@ class LibraryRepository(
         var missing = 0
         var skipped = 0
         val ids = mutableListOf<String>()
+        val newcomers = mutableListOf<String>()
         val errors = earlyErrors
         db.withTransaction {
             val jsonFirst = parsed.sortedByDescending { (_, _, parsedFile) -> if (parsedFile.format == "json") 1 else 0 }
@@ -237,6 +239,7 @@ class LibraryRepository(
                     ),
                     preferStored = false,
                 )
+                if (existing == null) newcomers += id
                 db.catalogs().upsert(
                     CatalogEntity(
                         id = id,
@@ -244,12 +247,14 @@ class LibraryRepository(
                         sourceKind = "imported",
                         fileName = file.displayName,
                         storedPath = stored,
-                        importedAt = System.currentTimeMillis(),
+                        importedAt = existing?.importedAt ?: System.currentTimeMillis(),
                         clipCount = clips.size,
                         playableCount = playableCount,
                         customName = existing?.customName.orEmpty(),
                         sourcePlatform = resolved.platform,
                         sourceAccounts = CatalogSource.encodeAccounts(resolved.handles),
+                        refreshedAt = existing?.refreshedAt ?: 0L,
+                        listOrder = existing?.listOrder ?: 0,
                         coverUrl = CatalogCover.fromFirst(clips),
                     ),
                 )
@@ -262,6 +267,7 @@ class LibraryRepository(
                     errors += "${file.displayName}：${parsedFile.warnings.take(3).joinToString("；")}"
                 }
             }
+            if (newcomers.isNotEmpty()) db.writeListOrder(CatalogListOrder.dense(db.catalogs().all(), newcomers))
         }
         val rematched = rematchUnresolved()
         refreshCounts()
@@ -568,6 +574,13 @@ class LibraryRepository(
         return CatalogJoiner.build(parsed.posts).clips.map { it.toEntity(catalogId) }
     }
 
+    suspend fun reorderCatalogs(ids: List<String>) = withContext(Dispatchers.IO) {
+        awaitReady()
+        db.withTransaction {
+            db.writeListOrder(CatalogListOrder.arrange(db.catalogs().all(), ids))
+        }
+    }
+
     suspend fun renameCatalog(id: String, raw: String) = withContext(Dispatchers.IO) {
         awaitReady()
         val catalog = db.catalogs().get(id) ?: return@withContext
@@ -579,7 +592,7 @@ class LibraryRepository(
         val all = db.catalogs().all()
         val listed = all
             .filter { !sideShelf(it.sourcePlatform) }
-            .sortedWith(compareBy<CatalogEntity> { if (it.sourceKind == "bundled") 0 else 1 }.thenByDescending { it.importedAt })
+            .sortedWith(CatalogListOrder.ORDER)
             .map { catalog -> ListedCatalog(catalog, db.clips().forCatalog(catalog.id)) }
         if (listed.isEmpty()) {
             if (all.any { it.sourcePlatform == "maccms" }) error("订阅源不会放进片单压缩包。")
@@ -596,6 +609,7 @@ class LibraryRepository(
             cms.delete(id)
             db.clips().deleteCatalog(id)
             db.catalogs().delete(id)
+            db.writeListOrder(CatalogListOrder.dense(db.catalogs().all()))
         }
         if (catalog.storedPath.isNotBlank()) File(catalog.storedPath).delete()
         if (settings.current().catalogId == id) {
