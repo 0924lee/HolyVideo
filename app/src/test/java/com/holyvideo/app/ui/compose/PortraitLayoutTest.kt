@@ -33,8 +33,16 @@ class PortraitLayoutTest {
             )
         }
         val library = text("app/src/main/java/com/holyvideo/app/ui/compose/LibraryScreen.kt")
-        assertTrue(library.contains("Modifier.size(side)"))
+        assertTrue(library.contains("catalogCoverSide(cardWidth.toDp())"))
+        assertTrue(library.contains("catalogPlayFits("))
+        assertTrue(library.contains("maxOf(textPlaceable.height, side)"))
+        assertTrue(library.contains("topStart = 0.dp"))
+        assertTrue(library.contains("topEnd = 16.dp"))
+        assertTrue(library.contains("bottomEnd = 16.dp"))
+        assertTrue(library.contains("bottomStart = 0.dp"))
+        assertFalse(library.contains("Modifier.size(side)"))
         assertFalse(library.contains("requiredSize"))
+        assertFalse(library.contains(".fillMaxHeight()"))
     }
 
     @Test

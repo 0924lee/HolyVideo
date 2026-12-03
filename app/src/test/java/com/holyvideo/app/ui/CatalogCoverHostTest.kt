@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.semantics.SemanticsActions
@@ -39,6 +40,7 @@ import com.holyvideo.app.ui.compose.CatalogCard
 import com.holyvideo.app.ui.compose.HolyIcons
 import com.holyvideo.app.ui.compose.HolyTheme
 import com.holyvideo.app.ui.compose.SettingsScreen
+import com.holyvideo.app.ui.compose.catalogCoverSide
 import com.holyvideo.app.ui.compose.catalogMark
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -119,17 +121,21 @@ class CatalogCoverHostTest {
         val cards = cardBands(bitmap)
         assertEquals(7, cards.size)
         val plates = cards.take(6).map { slot ->
-            val plate = squareFromInk(bitmap, slot)
-            assertTrue("square stays on the right $plate card $slot", plate.left > slot.left + (slot.right - slot.left) * 0.45f)
-            assertTrue("square is flush to the card edge", plate.right >= slot.right - 6)
+            val plate = coverSlot(bitmap, slot)
+            assertTrue("cover stays on the right $plate card $slot", plate.left > slot.left + (slot.right - slot.left) * 0.45f)
+            assertTrue("cover is flush to the card edge", plate.right >= slot.right - 6)
+            assertTrue("cover left the top ${plate.top} ${slot.top}", plate.top <= slot.top + 8)
+            assertTrue("cover left the bottom ${plate.bottom} ${slot.bottom}", plate.bottom >= slot.bottom - 8)
             val outside = bitmap.getPixel((plate.left - 8).coerceAtLeast(0), (plate.top + plate.bottom) / 2)
-            assertFalse("the photo paints wider than the square", isPlate(outside))
+            assertFalse("the photo paints wider than the slot", isPlate(outside))
             plate
         }
-        val side = plates.first().bottom - plates.first().top
+        val side = plates.first().right - plates.first().left
+        val tall = plates.first().bottom - plates.first().top
+        assertTrue("cover $tall shorter than side $side", tall + 4 >= side)
         plates.forEach { plate ->
-            assertTrue("slot changed ${plate.bottom - plate.top} vs $side", abs((plate.bottom - plate.top) - side) <= 6)
-            assertTrue(abs((plate.right - plate.left) - side) <= 6)
+            assertTrue("slot height changed ${plate.bottom - plate.top} vs $tall", abs((plate.bottom - plate.top) - tall) <= 6)
+            assertTrue("slot width changed ${plate.right - plate.left} vs $side", abs((plate.right - plate.left) - side) <= 6)
         }
         val heights = cards.map { it.bottom - it.top }
         heights.forEach { height ->
@@ -249,25 +255,36 @@ class CatalogCoverHostTest {
         assertTrue(tap(page, "改名"))
         assertTrue(tap(page, "移除"))
         assertTrue(tap(page, "播放"))
+        assertTrue(tap(page, "奶咪"))
         assertEquals(1, updates)
         assertEquals(1, renames)
         assertEquals(1, deletes)
-        assertEquals(1, plays)
+        assertEquals(2, plays)
         val bitmap = Bitmap.createBitmap(page.width, page.height, Bitmap.Config.ARGB_8888)
         page.draw(android.graphics.Canvas(bitmap))
         val red = bounds(bitmap) { isPlate(it) }
+        val density = page.resources.displayMetrics.density
+        val update = clickableBox(page, "更新")
+        val rename = clickableBox(page, "改名")
+        val delete = clickableBox(page, "移除")
         val play = clickableBox(page, "播放")
+        assertTrue("buttons left the row", play.top < update.bottom && delete.top < update.bottom)
+        assertTrue("gap ${rename.left - update.right}", abs((rename.left - update.right) - 4f * density) <= 8f)
+        assertTrue("gap ${delete.left - rename.right}", abs((delete.left - rename.right) - 4f * density) <= 8f)
+        assertTrue("gap ${play.left - delete.right}", abs((play.left - delete.right) - 4f * density) <= 8f)
         assertTrue("play overlaps the photo", play.right <= red.left + 8f)
-        assertTrue("play target is tall", play.bottom - play.top >= 48f * page.resources.displayMetrics.density - 4f)
+        assertTrue("play target is tall", play.bottom - play.top >= 48f * density - 4f)
         val x = (red.left + red.right) / 2f
-        val y = (play.top + play.bottom) / 2f
+        val y = (red.top + red.bottom) / 2f
         val down = SystemClock.uptimeMillis()
         page.dispatchTouchEvent(MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, x, y, 0))
         shadowOf(Looper.getMainLooper()).idle()
         page.dispatchTouchEvent(MotionEvent.obtain(down, down + 80L, MotionEvent.ACTION_UP, x, y, 0))
         shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(2, plays)
+        assertEquals(3, plays)
         assertEquals(1, updates)
+        assertEquals(1, renames)
+        assertEquals(1, deletes)
     }
 
     @Test
@@ -289,10 +306,23 @@ class CatalogCoverHostTest {
         val page = ComposeView(activity)
         activity.setContentView(page)
         val title = "测试素材 9:16 非真实视频 这是一个非常长的目录标题用来确认窄屏和大字体仍然能读"
+        var plays = 0
+        var updates = 0
+        var renames = 0
+        var deletes = 0
         page.setContent {
             HolyTheme(Appearance(choice = ThemeChoice.Light)) {
                 Box(Modifier.fillMaxSize().background(Color(PAGE))) {
-                    card(platform = "telegram", cover = PHOTO_URL, title = title, preview = plate(9, 16, "9:16"))
+                    card(
+                        platform = "telegram",
+                        cover = PHOTO_URL,
+                        title = title,
+                        preview = plate(9, 16, "9:16"),
+                        onPlay = { plays += 1 },
+                        onUpdate = { updates += 1 },
+                        onRename = { renames += 1 },
+                        onDelete = { deletes += 1 },
+                    )
                 }
             }
         }
@@ -309,11 +339,20 @@ class CatalogCoverHostTest {
         val titleBox = nodes(page).first { textOf(it)?.contains("这是一个非常长的目录标题") == true }
         val titleWidth = widthOf(titleBox)
         assertTrue("title width $titleWidth", titleWidth > width * 0.45f)
-        for (label in listOf("更新", "改名", "移除", "播放")) {
+        assertFalse(nodes(page).any { textOf(it) == "播放" })
+        for (label in listOf("更新", "改名", "移除")) {
             val box = clickableBox(page, label)
             assertTrue("$label width", box.right - box.left > 24f)
             assertTrue("$label height", box.bottom - box.top >= 48f * density - 4f)
         }
+        assertTrue(tap(page, "更新"))
+        assertTrue(tap(page, "改名"))
+        assertTrue(tap(page, "移除"))
+        assertTrue(tap(page, title))
+        assertEquals(1, updates)
+        assertEquals(1, renames)
+        assertEquals(1, deletes)
+        assertEquals(1, plays)
         lateinit var bitmap: Bitmap
         var inkHeight = 0
         for (step in 0 until 16) {
@@ -332,10 +371,28 @@ class CatalogCoverHostTest {
         }
         assertTrue("cover ink is missing", inkHeight > 80)
         val slot = cardBands(bitmap).single()
-        val plate = squareFromInk(bitmap, slot)
+        val plate = coverSlot(bitmap, slot)
         val outside = bitmap.getPixel((plate.left - 8).coerceAtLeast(0), (plate.top + plate.bottom) / 2)
         assertFalse(isPlate(outside))
         assertTrue(plate.left > slot.left + (slot.right - slot.left) * 0.4f)
+        assertTrue("cover left the right edge", plate.right >= slot.right - 6)
+        assertTrue("cover left the top", plate.top <= slot.top + 8)
+        assertTrue("cover left the bottom", plate.bottom >= slot.bottom - 8)
+        listOf("更新", "改名", "移除").forEach { label ->
+            val box = clickableBox(page, label)
+            assertTrue("$label overlaps the cover", box.right <= plate.left + 8f)
+        }
+        val down = SystemClock.uptimeMillis()
+        val x = (plate.left + plate.right) / 2f
+        val y = (plate.top + plate.bottom) / 2f
+        page.dispatchTouchEvent(MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, x, y, 0))
+        shadowOf(Looper.getMainLooper()).idle()
+        page.dispatchTouchEvent(MotionEvent.obtain(down, down + 80L, MotionEvent.ACTION_UP, x, y, 0))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(2, plays)
+        assertEquals(1, updates)
+        assertEquals(1, renames)
+        assertEquals(1, deletes)
         File(repoRoot(), "build/card-previews").mkdirs()
         FileOutputStream(File(repoRoot(), "build/card-previews/rendered-preview-cover-square-narrow-not-a-phone.png")).use {
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
@@ -370,29 +427,35 @@ class CatalogCoverHostTest {
             val bitmap = awaitPlate(page, 1080, 1600, cards = 2)
             val cards = cardBands(bitmap)
             assertEquals(2, cards.size)
-            val squares = cards.map { squareFromInk(bitmap, it) }
-            val side = squares[0].bottom - squares[0].top
+            val squares = cards.map { coverSlot(bitmap, it) }
+            val side = squares[0].right - squares[0].left
+            val tall = squares[0].bottom - squares[0].top
+            assertTrue("cover $tall shorter than side $side", tall + 4 >= side)
             squares.forEach { square ->
-                assertTrue(abs((square.bottom - square.top) - side) <= 8)
+                assertTrue(abs((square.bottom - square.top) - tall) <= 8)
+                assertTrue(abs((square.right - square.left) - side) <= 8)
                 val outside = bitmap.getPixel((square.left - 8).coerceAtLeast(0), (square.top + square.bottom) / 2)
-                assertFalse("decoded image escaped the square", isPlate(outside))
+                assertFalse("decoded image escaped the slot", isPlate(outside))
             }
             assertCrop(bitmap, squares[0], wide = true)
             assertCrop(bitmap, squares[1], wide = false)
+            val density = page.resources.displayMetrics.density
             val covers = nodes(page).mapNotNull { node ->
                 if (clickOf(node) == null || textOf(node) != null) return@mapNotNull null
                 val hit = hitOf(node)
                 val width = hit.right - hit.left
                 val height = hit.bottom - hit.top
-                if (width < 40f || abs(width - height) > 2f) return@mapNotNull null
+                if (width < 96f * density || height + 2f < width) return@mapNotNull null
                 hit
             }
             assertEquals(2, covers.size)
             covers.forEach { hit ->
-                val width = (hit.right - hit.left).toInt()
-                val height = (hit.bottom - hit.top).toInt()
-                assertEquals("cover slot pixels", width, height)
+                val hitWidth = hit.right - hit.left
+                val hitHeight = hit.bottom - hit.top
+                assertTrue("cover slot $hitWidth x $hitHeight", hitHeight + 2f >= hitWidth)
             }
+            assertTrue(abs((covers[0].right - covers[0].left) - (covers[1].right - covers[1].left)) <= 2f)
+            assertTrue(abs((covers[0].bottom - covers[0].top) - (covers[1].bottom - covers[1].top)) <= 2f)
             val wideHit = covers[0]
             val wideSquare = squares[0]
             assertTrue(abs(wideHit.left - wideSquare.left) <= 8f)
@@ -447,7 +510,7 @@ class CatalogCoverHostTest {
         }
         val shown = awaitPlate(page, 1080, 1200)
         assertEquals(listOf("100:7"), watched)
-        val square = squareFromInk(shown, cardBands(shown).single())
+        val square = coverSlot(shown, cardBands(shown).single())
         val outside = shown.getPixel((square.left - 8).coerceAtLeast(0), (square.top + square.bottom) / 2)
         assertFalse(isPlate(outside))
     }
@@ -623,7 +686,7 @@ class CatalogCoverHostTest {
         val bitmap = draw(Appearance(choice = ThemeChoice.Dark)) {
             card(platform = "x", cover = PHOTO_URL, title = "深色渐变 非真实视频", preview = plate(16, 9, "16:9"))
         }
-        val square = squareFromInk(bitmap, cardBands(bitmap).single())
+        val square = coverSlot(bitmap, cardBands(bitmap).single())
         val mid = square.top + (square.bottom - square.top) / 2
         assertEdgeOpensOntoTheCard(bitmap, square)
     }
@@ -681,17 +744,18 @@ class CatalogCoverHostTest {
                 }
             }
             val bitmap = awaitPlate(page, 1080, 1600, cards = 2)
+            val density = page.resources.displayMetrics.density
             val covers = nodes(page).mapNotNull { node ->
                 if (clickOf(node) == null || textOf(node) != null) return@mapNotNull null
                 val hit = hitOf(node)
                 val width = hit.right - hit.left
                 val height = hit.bottom - hit.top
-                if (width < 40f || abs(width - height) > 2f) return@mapNotNull null
-                assertEquals(width.toInt(), height.toInt())
+                if (width < 96f * density || height + 2f < width) return@mapNotNull null
+                assertTrue("cover slot $width x $height", height + 2f >= width)
                 hit
             }
             assertEquals(2, covers.size)
-            val squares = cardBands(bitmap).map { squareFromInk(bitmap, it) }
+            val squares = cardBands(bitmap).map { coverSlot(bitmap, it) }
             assertEquals(2, squares.size)
             assertCrop(bitmap, squares[0], wide = true)
             assertCrop(bitmap, squares[1], wide = false)
@@ -1042,23 +1106,31 @@ class CatalogCoverHostTest {
         return card.bottom - card.top
     }
 
-    private fun squareFromInk(bitmap: Bitmap, slot: Edges): Edges {
-        val ink = bounds(bitmap, slot) { isPlate(it) }
-        val height = ink.bottom - ink.top
+    private fun coverSlot(bitmap: Bitmap, card: Edges): Edges {
+        val ink = bounds(bitmap, card) { isPlate(it) }
+        assertTrue("cover ink is missing", ink.bottom > ink.top && ink.right > ink.left)
+        val density = 3f
+        val cardDp = (card.right - card.left) / density
+        val sidePx = catalogCoverSide(cardDp.dp).value * density
+        val left = (ink.right - sidePx).toInt()
+        val slot = Edges(left, ink.top, ink.right, ink.bottom)
+        val width = slot.right - slot.left
+        val height = slot.bottom - slot.top
         assertTrue("cover ink is missing", height > 80)
-        val left = ink.right - height
-        return Edges(left, ink.top, ink.right, ink.bottom)
+        assertTrue("cover $height shorter than side $width", height + 4 >= width)
+        return slot
     }
 
     private fun assertCrop(bitmap: Bitmap, plate: Edges, wide: Boolean?) {
         val height = plate.bottom - plate.top
-        val inset = (height * 0.04f).toInt().coerceAtLeast(4)
+        val width = plate.right - plate.left
+        val inset = (width * 0.04f).toInt().coerceAtLeast(4)
         val topCount = count(bitmap, plate.left + inset, plate.right - inset, plate.top + 2, plate.top + inset * 2) { isTop(it) }
         val bottomCount = count(bitmap, plate.left + inset, plate.right - inset, plate.bottom - inset * 2, plate.bottom - 2) { isBottom(it) }
         val leftCount = count(
             bitmap,
-            plate.left + (height * 0.16f).toInt(),
-            plate.left + (height * 0.28f).toInt(),
+            plate.left + (width * 0.16f).toInt(),
+            plate.left + (width * 0.28f).toInt(),
             plate.top + inset,
             plate.bottom - inset,
         ) { isLeft(it) }
@@ -1084,7 +1156,10 @@ class CatalogCoverHostTest {
                 assertTrue("tall plate kept the bottom band ($bottomCount)", bottomCount == 0)
             }
             null -> {
-                assertTrue("square plate lost a band $topCount $bottomCount $rightCount", topCount > 4 && bottomCount > 4 && rightCount > 4)
+                assertTrue("square plate lost a band $topCount $bottomCount", topCount > 4 && bottomCount > 4)
+                if (width + 4 >= height) {
+                    assertTrue("square plate lost the right band ($rightCount)", rightCount > 4)
+                }
             }
         }
     }

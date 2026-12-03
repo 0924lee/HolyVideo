@@ -1,6 +1,7 @@
 package com.holyvideo.app.ui.compose
 
 import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -19,5 +20,14 @@ class CatalogCoverLaneTest {
         assertTrue(narrow > 48.dp)
         assertTrue(220.dp - narrow >= 120.dp)
         assertTrue(catalogCoverSide(0.dp) == 0.dp)
+    }
+
+    @Test
+    fun playStaysOnTheRowUntilFourWidthsDoNotFit() {
+        val four = listOf(80, 80, 80, 80)
+        assertTrue(catalogPlayFits(80 * 4 + 4 * 3, four, 4))
+        assertFalse(catalogPlayFits(80 * 4 + 4 * 3 - 1, four, 4))
+        assertFalse(catalogPlayFits(0, four, 4))
+        assertTrue(catalogPlayFits(10, listOf(80, 80, 80), 4))
     }
 }
