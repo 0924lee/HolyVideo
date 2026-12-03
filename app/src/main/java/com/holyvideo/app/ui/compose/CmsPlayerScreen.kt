@@ -279,6 +279,7 @@ fun CmsPlayerScreen(
                 onToggleChrome = { chrome = !chrome },
                 onEpisodes = { episodesOpen = true },
                 onMute = { model.toggleMute() },
+                onQuality = { qualityOpen = true },
                 muted = state.muted,
                 episodeCount = state.episodeTitles.size,
                 showWait = showWait,
@@ -365,6 +366,7 @@ private fun CmsPortrait(
     onToggleChrome: () -> Unit,
     onEpisodes: () -> Unit,
     onMute: () -> Unit,
+    onQuality: () -> Unit,
     muted: Boolean,
     episodeCount: Int,
     showWait: Boolean,
@@ -419,7 +421,7 @@ private fun CmsPortrait(
             }
             Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) {
                 CmsFade(showChrome, motion) {
-                    CmsTransport(episodeCount, muted, onEpisodes, onMute, onRotate)
+                    CmsTransport(episodeCount, muted, onEpisodes, onMute, onQuality, onRotate)
                 }
             }
         }
@@ -1060,6 +1062,7 @@ private fun CmsTransport(
     muted: Boolean,
     onEpisodes: () -> Unit,
     onMute: () -> Unit,
+    onQuality: () -> Unit,
     onRotate: () -> Unit,
 ) {
     Row(
@@ -1071,6 +1074,7 @@ private fun CmsTransport(
         CmsRoundButton(onMute) {
             CmsGlyph(if (muted) R.drawable.ic_volume_off else R.drawable.ic_volume_on, if (muted) "开声" else "静音")
         }
+        CmsRoundButton(onQuality) { CmsGlyph(R.drawable.ic_quality, "清晰度") }
         CmsRoundButton(onRotate) { CmsGlyph(R.drawable.ic_rotate, "横屏") }
     }
 }

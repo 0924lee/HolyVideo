@@ -226,6 +226,25 @@ class CmsStageTest {
     }
 
     @Test
+    fun portraitTransportOpensTheSameQualitySheet() {
+        val player = text("app/src/main/java/com/holyvideo/app/ui/compose/CmsPlayerScreen.kt")
+        val transport = player.substringAfter("private fun CmsTransport").substringBefore("private fun CmsEpisodeBar")
+        val volume = transport.indexOf("ic_volume_on")
+        val quality = transport.indexOf("ic_quality")
+        val rotate = transport.indexOf("ic_rotate")
+        assertTrue(volume >= 0 && quality > volume && rotate > quality)
+        assertTrue(transport.contains("onQuality"))
+        assertTrue(transport.contains("\"清晰度\""))
+        assertFalse(transport.contains("1080"))
+        assertFalse(transport.contains("CmsRoundLabel"))
+        val portrait = player.substringAfter("private fun CmsPortrait").substringBefore("private fun CmsLandscape")
+        assertTrue(portrait.contains("onQuality = { qualityOpen = true }") || player.contains("onQuality = { qualityOpen = true }"))
+        assertEquals(2, Regex("onQuality = \\{ qualityOpen = true \\}").findAll(player).count())
+        assertTrue(player.contains("CmsSheet(qualityOpen, panel)"))
+        assertEquals(1, Regex("fun CmsQualitySheet").findAll(player).count())
+    }
+
+    @Test
     fun turnSettlesFromAShortRotateAndZoom() {
         assertEquals(0.88f, CmsTurn.scale(0f))
         assertEquals(1f, CmsTurn.scale(1f))
