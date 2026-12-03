@@ -1,25 +1,33 @@
 package com.holyvideo.app.ui.compose
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -29,15 +37,37 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.holyvideo.app.data.CatalogEntity
 import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-/** Layout math for the resource-card drag. Positions are layout positions, not the drawn offset. */
+/**
+ * How a resource card is drawn while another card is being reordered.
+ * The list copy keeps touches. The floating copy carries the opaque plate and the lift.
+ */
+internal class CatalogCardFrame(
+    val actionsEnabled: Boolean,
+    val plate: Color? = null,
+    val lift: Float = 1f,
+    val rotation: Float = 0f,
+    val receiveTouches: Boolean = true,
+)
+
+/**
+ * Resource-card drag math.
+ * [visualMids] is the layout midpoint plus the shift for [slot], which is where the
+ * neighboring card is heading. The in-between animation frame is not used, so a slot
+ * cannot flip back while a card is still sliding.
+ */
 object CatalogDragMath {
     fun otherMids(
         ids: List<String>,
@@ -46,6 +76,19 @@ object CatalogDragMath {
         heights: Map<String, Float>,
     ): List<Float> = ids.filter { it != dragged }.map { id ->
         (tops[id] ?: 0f) + (heights[id] ?: 0f) / 2f
+    }
+
+    fun visualMids(
+        ids: List<String>,
+        dragged: String,
+        slot: Int,
+        tops: Map<String, Float>,
+        heights: Map<String, Float>,
+    ): List<Float> {
+        val shift = shifts(ids, dragged, slot, heights)
+        return ids.filter { it != dragged }.map { id ->
+            (tops[id] ?: 0f) + (shift[id] ?: 0f) + (heights[id] ?: 0f) / 2f
+        }
     }
 
     fun insertIndex(center: Float, mids: List<Float>): Int {
@@ -86,7 +129,7 @@ object CatalogDragMath {
 }
 
 private class DragBridge {
-    var onEvent: (Float, Float?, Boolean, Boolean) -> Unit = { _, _, _, _ -> }
+    var onEvent: (Float, Float?, Boolean, Boolean) -> Boolean = { _, _, _, _ -> false }
 }
 
 private class DragLive {
@@ -110,7 +153,7 @@ internal fun CatalogReorderColumn(
     onBegin: (String) -> Boolean,
     onCommit: (List<String>) -> Unit,
     onCancel: () -> Unit,
-    card: @Composable (CatalogEntity, Modifier, Boolean) -> Unit,
+    card: @Composable (CatalogEntity, Modifier, CatalogCardFrame) -> Unit,
 ) {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
@@ -122,13 +165,18 @@ internal fun CatalogReorderColumn(
     var translation by remember { mutableFloatStateOf(0f) }
     var nudge by remember { mutableFloatStateOf(0f) }
     var held by remember { mutableStateOf<String?>(null) }
+    var fingerDown by remember { mutableStateOf(false) }
+    var settling by remember { mutableStateOf(false) }
     var wiggle by remember { mutableFloatStateOf(0f) }
-    val slotRef = remember { intArrayOf(0) }
+    var slot by remember { mutableIntStateOf(0) }
+    var settleJob by remember { mutableStateOf<Job?>(null) }
     val beginNow by rememberUpdatedState(onBegin)
     val commitNow by rememberUpdatedState(onCommit)
     val cancelNow by rememberUpdatedState(onCancel)
     val draggingNow by rememberUpdatedState(draggingId)
+    val settlingNow by rememberUpdatedState(settling)
     val motionNow by rememberUpdatedState(motionScale)
+    val plate = CatalogWashTone.card(catalogWashDark())
     SideEffect {
         live.viewportTop = viewportTop
         live.viewportBottom = viewportBottom
@@ -141,7 +189,11 @@ internal fun CatalogReorderColumn(
     }
     LaunchedEffect(draggingId) {
         if (draggingId == null) {
+            settleJob?.cancel()
+            settleJob = null
             translation = 0f
+            settling = false
+            fingerDown = false
             held = null
             wiggle = 0f
         } else if (motionNow > 0f) {
@@ -151,8 +203,8 @@ internal fun CatalogReorderColumn(
             anim.animateTo(0f, tween(110)) { wiggle = value }
         }
     }
-    LaunchedEffect(draggingId, scroll) {
-        if (draggingId == null) return@LaunchedEffect
+    LaunchedEffect(draggingId, settling, scroll) {
+        if (draggingId == null || settling) return@LaunchedEffect
         val edge = with(density) { 56.dp.toPx() }
         val slow = with(density) { 8.dp.toPx() }
         val fast = with(density) { 12.dp.toPx() }
@@ -180,91 +232,141 @@ internal fun CatalogReorderColumn(
         }
     }
     val ids = catalogs.map { it.id }
-    val dragged = draggingId
-    val shifts = if (dragged != null && dragged in ids) {
-        val center = (tops[dragged] ?: 0f) + translation + (heights[dragged] ?: 0f) / 2f
-        val slot = CatalogDragMath.insertIndex(center, CatalogDragMath.otherMids(ids, dragged, tops, heights))
-        slotRef[0] = slot
+    val dragged = draggingId?.takeIf { it in ids }
+    val shifts = if (dragged != null) {
         CatalogDragMath.shifts(ids, dragged, slot, heights)
     } else {
         emptyMap()
     }
-    val liftPx = with(density) { 2.dp.toPx() }
-    Column {
-        catalogs.forEach { item ->
-            val active = item.id == dragged
-            val lift = active && motionScale > 0f
-            val bridge = remember(item.id) { DragBridge() }
-            SideEffect {
-                bridge.onEvent = onEvent@{ localY, delta, finished, cancelled ->
-                    when {
-                        finished -> {
-                            val id = draggingNow
-                            if (cancelled || id == null || id != item.id) {
-                                if (id == item.id) cancelNow()
-                                held = null
-                            } else {
-                                val order = CatalogDragMath.order(ids, id, slotRef[0])
-                                val gap = shifts[id] ?: 0f
-                                scope.launch {
-                                    if (motionNow > 0f && abs(translation - gap) > 0.5f) {
-                                        val anim = Animatable(translation)
-                                        anim.animateTo(gap, tween(200)) { translation = value }
+    if (dragged != null && !settling) {
+        val center = (tops[dragged] ?: 0f) + translation + (heights[dragged] ?: 0f) / 2f
+        val next = CatalogDragMath.insertIndex(
+            center,
+            CatalogDragMath.visualMids(ids, dragged, slot, tops, heights),
+        )
+        SideEffect {
+            if (!settling && next != slot) slot = next
+        }
+    }
+    Box(Modifier.fillMaxWidth()) {
+        Column {
+            catalogs.forEach { item ->
+                key(item.id) {
+                    val bridge = remember(item.id) { DragBridge() }
+                    val target = if (dragged != null && item.id != dragged) {
+                        with(density) { (shifts[item.id] ?: 0f).toDp() }
+                    } else {
+                        0.dp
+                    }
+                    val spec = if (motionScale > 0f) tween<Dp>(220) else snap()
+                    val animated by animateDpAsState(target, spec, label = "catalog-slot")
+                    val nudgeY = if (item.id == held && dragged == null) nudge.roundToInt() else 0
+                    val placeY = if (dragged != null && item.id != dragged) animated else 0.dp
+                    SideEffect {
+                        bridge.onEvent = onEvent@{ localY, delta, finished, cancelled ->
+                            when {
+                                finished -> {
+                                    fingerDown = false
+                                    val id = draggingNow
+                                    if (cancelled || id == null || id != item.id) {
+                                        if (id == item.id) cancelNow()
+                                        held = null
+                                        false
                                     } else {
-                                        translation = gap
+                                        settling = true
+                                        val order = CatalogDragMath.order(ids, id, slot)
+                                        val gap = shifts[id] ?: 0f
+                                        settleJob?.cancel()
+                                        settleJob = scope.launch {
+                                            if (motionNow > 0f && abs(translation - gap) > 0.5f) {
+                                                val anim = Animatable(translation)
+                                                anim.animateTo(gap, tween(220)) { translation = value }
+                                            } else {
+                                                translation = gap
+                                            }
+                                            if (isActive) commitNow(order)
+                                        }
+                                        true
                                     }
-                                    commitNow(order)
+                                }
+                                delta == null -> {
+                                    if (draggingNow != null || settlingNow) return@onEvent false
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    live.grabY = localY
+                                    held = item.id
+                                    if (beginNow(item.id)) {
+                                        slot = ids.indexOf(item.id).coerceAtLeast(0)
+                                        translation = 0f
+                                        fingerDown = true
+                                        settling = false
+                                        true
+                                    } else {
+                                        scope.launch {
+                                            val anim = Animatable(0f)
+                                            if (motionNow > 0f) {
+                                                val lift = with(density) { 2.dp.toPx() }
+                                                anim.animateTo(-lift, tween(90)) { nudge = value }
+                                                anim.animateTo(0f, tween(140)) { nudge = value }
+                                            }
+                                            if (draggingNow == null) held = null
+                                        }
+                                        false
+                                    }
+                                }
+                                else -> {
+                                    if (draggingNow == item.id && !settlingNow) translation += delta
+                                    true
                                 }
                             }
                         }
-                        delta == null -> {
-                            if (draggingNow != null) return@onEvent
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            live.grabY = localY
-                            held = item.id
-                            if (beginNow(item.id)) {
-                                translation = if (motionNow > 0f) -liftPx else 0f
-                            } else {
-                                scope.launch {
-                                    val anim = Animatable(0f)
-                                    if (motionNow > 0f) {
-                                        anim.animateTo(-liftPx, tween(90)) { nudge = value }
-                                        anim.animateTo(0f, tween(140)) { nudge = value }
-                                    }
-                                    if (draggingNow == null) held = null
-                                }
+                    }
+                    Box(
+                        Modifier
+                            .onGloballyPositioned { coords ->
+                                tops[item.id] = coords.positionInParent().y
+                                heights[item.id] = coords.size.height.toFloat()
+                                windows[item.id] = coords.positionInWindow().y
                             }
+                            .offset {
+                                IntOffset(0, if (placeY != 0.dp) placeY.roundToPx() else nudgeY)
+                            }
+                            .catalogLongDrag(enabled, bridge),
+                    ) {
+                        if (item.id == dragged) {
+                            Spacer(Modifier.fillMaxWidth().height(with(density) { (heights[item.id] ?: 0f).toDp() }))
+                        } else {
+                            card(
+                                item,
+                                Modifier,
+                                CatalogCardFrame(actionsEnabled = !fingerDown),
+                            )
                         }
-                        else -> if (draggingNow == item.id) translation += delta
                     }
                 }
             }
-            card(
-                item,
+        }
+        val floating = dragged?.let { id -> catalogs.firstOrNull { it.id == id } }
+        if (floating != null) {
+            val top = (tops[floating.id] ?: 0f) + translation
+            Box(
                 Modifier
-                    .zIndex(if (active) 1f else 0f)
-                    .onGloballyPositioned { coords ->
-                        tops[item.id] = coords.positionInParent().y
-                        heights[item.id] = coords.size.height.toFloat()
-                        windows[item.id] = coords.positionInWindow().y
-                    }
-                    .graphicsLayer {
-                        translationY = when {
-                            active -> translation
-                            item.id == held && dragged == null -> nudge
-                            else -> shifts[item.id] ?: 0f
-                        }
-                        val scale = if (lift) 1.03f else 1f
-                        scaleX = scale
-                        scaleY = scale
-                        rotationZ = if (active) wiggle else 0f
-                        shadowElevation = if (lift) liftPx * 7f else 0f
-                        shape = RoundedCornerShape(16.dp)
-                        clip = false
-                    }
-                    .catalogLongDrag(enabled, bridge),
-                held == null && dragged == null,
-            )
+                    .zIndex(1f)
+                    .fillMaxWidth()
+                    .offset { IntOffset(0, top.roundToInt()) }
+                    .clearAndSetSemantics { },
+            ) {
+                card(
+                    floating,
+                    Modifier,
+                    CatalogCardFrame(
+                        actionsEnabled = false,
+                        plate = plate,
+                        lift = if (motionScale > 0f) 1.03f else 1f,
+                        rotation = wiggle,
+                        receiveTouches = false,
+                    ),
+                )
+            }
         }
     }
 }
@@ -290,19 +392,20 @@ private fun Modifier.catalogLongDrag(enabled: Boolean, bridge: DragBridge): Modi
             }
         }
         if (abandoned) return@awaitEachGesture
-        bridge.onEvent(down.position.y, null, false, false)
+        val captured = bridge.onEvent(down.position.y, null, false, false)
+        if (!captured) return@awaitEachGesture
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Main)
             val change = event.changes.firstOrNull { it.id == down.id }
-            if (change == null || !change.pressed || event.changes.count { it.pressed } > 1) {
-                bridge.onEvent(0f, null, true, event.changes.count { it.pressed } > 1)
+            val extraFinger = event.changes.count { it.pressed } > 1
+            if (change == null || !change.pressed || extraFinger) {
+                event.changes.forEach { it.consume() }
+                bridge.onEvent(0f, null, true, extraFinger)
                 break
             }
             val delta = change.positionChange().y
-            if (delta != 0f) {
-                change.consume()
-                bridge.onEvent(0f, delta, false, false)
-            }
+            event.changes.forEach { it.consume() }
+            bridge.onEvent(0f, delta, false, false)
         }
     }
 }

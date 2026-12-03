@@ -21,4 +21,17 @@ class CatalogDragMathTest {
         assertEquals(-100f, shifts.getValue("c"))
         assertEquals(100f, shifts.getValue("b"))
     }
+
+    @Test
+    fun insertFollowsTheShiftedVisualMidpoint() {
+        val ids = listOf("a", "b", "c")
+        val tops = mapOf("a" to 0f, "b" to 100f, "c" to 200f)
+        val heights = mapOf("a" to 100f, "b" to 100f, "c" to 100f)
+        val shifted = CatalogDragMath.visualMids(ids, "b", slot = 2, tops, heights)
+        assertEquals(listOf(50f, 150f), shifted)
+        assertEquals(2, CatalogDragMath.insertIndex(180f, shifted))
+        assertEquals(1, CatalogDragMath.insertIndex(140f, shifted))
+        val layout = CatalogDragMath.otherMids(ids, "b", tops, heights)
+        assertEquals(1, CatalogDragMath.insertIndex(180f, layout))
+    }
 }

@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -389,7 +390,7 @@ internal fun LibraryBody(
             onBegin = onBeginDrag,
             onCommit = onCommitDrag,
             onCancel = onCancelDrag,
-        ) { item, modifier, actionsEnabled ->
+        ) { item, modifier, frame ->
             CatalogCard(
                 item = item,
                 busy = busy,
@@ -401,7 +402,11 @@ internal fun LibraryBody(
                 cmsCategoryCount = cmsCategoryCounts[item.id] ?: 0,
                 pluginSummary = pluginSummaries[item.id].orEmpty(),
                 onCmsCover = { onCmsCover(item.id) },
-                actionsEnabled = actionsEnabled,
+                actionsEnabled = frame.actionsEnabled,
+                plate = frame.plate,
+                lift = frame.lift,
+                rotation = frame.rotation,
+                receiveTouches = frame.receiveTouches,
                 modifier = modifier,
             )
         }
@@ -544,6 +549,10 @@ internal fun CatalogCard(
     pluginSummary: String = "",
     onCmsCover: (String) -> Unit = {},
     actionsEnabled: Boolean = true,
+    plate: Color? = null,
+    lift: Float = 1f,
+    rotation: Float = 0f,
+    receiveTouches: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -586,14 +595,34 @@ internal fun CatalogCard(
     }
     val glass = catalogPageSamplesGlass()
     val playPress = remember { MutableInteractionSource() }
-    val actions = !busy && actionsEnabled
-    fun playTarget(): Modifier = if (glass) {
+    val actions = !busy && actionsEnabled && receiveTouches
+    fun playTarget(): Modifier = if (!receiveTouches) {
+        Modifier
+    } else if (glass) {
         Modifier.clickable(interactionSource = playPress, indication = null, enabled = actions, onClick = onPlay)
     } else {
         Modifier.clickable(enabled = actions, onClick = onPlay)
     }
+    val raised = lift > 1.001f || rotation != 0f
     Column(modifier.padding(top = 12.dp)) {
-        CatalogGlassPanel(press = if (glass) playPress else null) {
+        Box(
+            if (!raised) {
+                Modifier
+            } else {
+                Modifier.graphicsLayer {
+                    scaleX = lift
+                    scaleY = lift
+                    rotationZ = rotation
+                    shadowElevation = if (lift > 1.001f) 14.dp.toPx() else 0f
+                    shape = RoundedCornerShape(16.dp)
+                    clip = false
+                }
+            },
+        ) {
+            if (plate != null) {
+                Box(Modifier.matchParentSize().background(plate, RoundedCornerShape(16.dp)))
+            }
+        CatalogGlassPanel(press = if (glass && receiveTouches) playPress else null) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val side = catalogCoverSide(maxWidth)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
@@ -633,10 +662,10 @@ internal fun CatalogCard(
                         modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, bottom = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        TextAction("更新", enabled = actions, onClick = onUpdate)
-                        TextAction("改名", enabled = actions, onClick = onRename)
-                        TextAction("移除", enabled = actions, destructive = true, onClick = onDelete)
-                        TextAction("播放", enabled = actions, emphasize = true, onClick = onPlay)
+                        TextAction("更新", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, onClick = onUpdate)
+                        TextAction("改名", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, onClick = onRename)
+                        TextAction("移除", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, destructive = true, onClick = onDelete)
+                        TextAction("播放", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, emphasize = true, onClick = onPlay)
                     }
                 }
                 CatalogCoverPane(
@@ -667,6 +696,7 @@ internal fun CatalogCard(
                 )
                 }
             }
+        }
         }
     }
 }

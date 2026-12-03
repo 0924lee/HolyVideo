@@ -1423,6 +1423,7 @@ internal fun TextAction(
     label: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
+    clicks: Boolean = true,
     emphasize: Boolean = false,
     destructive: Boolean = false,
 ) {
@@ -1435,7 +1436,7 @@ internal fun TextAction(
     Box(
         Modifier
             .heightIn(min = 48.dp)
-            .clickable(enabled = enabled, onClick = onClick)
+            .then(if (clicks) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier)
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
