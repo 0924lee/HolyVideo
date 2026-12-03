@@ -69,6 +69,14 @@ internal class CatalogCardFrame(
  * cannot flip back while a card is still sliding.
  */
 object CatalogDragMath {
+    /** 拖拽浮层的放大倍数。单侧溢出应小于页面沟槽，避免在 320dp 上横向逼出屏幕。 */
+    const val LIFT = 1.03f
+
+    fun liftSideOverflowDp(cardWidthDp: Float, lift: Float = LIFT): Float {
+        if (cardWidthDp <= 0f || lift <= 1f) return 0f
+        return cardWidthDp * (lift - 1f) / 2f
+    }
+
     fun otherMids(
         ids: List<String>,
         dragged: String,
@@ -361,7 +369,7 @@ internal fun CatalogReorderColumn(
                     CatalogCardFrame(
                         actionsEnabled = false,
                         plate = plate,
-                        lift = if (motionScale > 0f) 1.03f else 1f,
+                        lift = if (motionScale > 0f) CatalogDragMath.LIFT else 1f,
                         rotation = wiggle,
                         receiveTouches = false,
                     ),

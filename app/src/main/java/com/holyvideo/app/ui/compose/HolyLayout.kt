@@ -807,6 +807,9 @@ private fun PagePlate(pageGlass: Boolean, canvas: Color?) {
     Box(Modifier.fillMaxSize().then(plate))
 }
 
+/** 页面正文左右沟槽。资源卡宽度按扣掉它之后的宽度计算，不要在外面再叠一层同样的边距。 */
+internal const val HolyPageGutterDp = 16
+
 /**
  * Fixed header, scrolling body, optional footer.
  * Activity pages keep status, navigation and keyboard insets outside that scroll.
@@ -942,7 +945,7 @@ internal fun HolyPage(
                 )
                 .then(if (scrolling) Modifier.verticalScroll(scroll) else Modifier)
                 .padding(top = if (glassHeader) barHeight else 0.dp)
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = HolyPageGutterDp.dp)
                 .padding(bottom = 20.dp + if (footer == null) extraBottom else 0.dp),
         ) {
             val scope = this
@@ -954,7 +957,7 @@ internal fun HolyPage(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = HolyPageGutterDp.dp)
                     .padding(top = 4.dp, bottom = 12.dp + extraBottom),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 content = footer,
@@ -967,7 +970,7 @@ internal fun HolyPage(
                     .fillMaxSize()
                     .padding(top = if (glassHeader) barHeight else 0.dp)
                     .then(inset)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = HolyPageGutterDp.dp, vertical = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 decoration()
@@ -1071,7 +1074,7 @@ private fun OverlayHolyPage(
                 Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = HolyPageGutterDp.dp)
                     .padding(bottom = 20.dp + clearance),
                 content = content,
             )
@@ -1081,7 +1084,7 @@ private fun OverlayHolyPage(
                 Modifier
                     .fillMaxSize()
                     .padding(top = header, bottom = clearance)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = HolyPageGutterDp.dp, vertical = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 decoration()
@@ -1094,7 +1097,7 @@ private fun OverlayHolyPage(
                 .onSizeChanged { size ->
                     if (size.height != overlayPx) overlayPx = size.height
                 }
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = HolyPageGutterDp.dp)
                 .padding(top = 4.dp, bottom = 12.dp + extraBottom),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             content = footer,
@@ -1272,16 +1275,22 @@ internal fun ChoiceBlock(
                         val on = index == selected
                         Surface(
                             onClick = { onSelect(index) },
+                            modifier = Modifier.heightIn(min = 48.dp),
                             shape = RoundedCornerShape(16.dp),
                             color = if (on) colors.primary else colors.surfaceContainer,
                         ) {
-                            Text(
-                                label,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                color = if (on) colors.onPrimary else colors.onSurface,
-                                style = styles.button,
-                                maxLines = 1,
-                            )
+                            Box(
+                                Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    label,
+                                    color = if (on) colors.onPrimary else colors.onSurface,
+                                    style = styles.button,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }

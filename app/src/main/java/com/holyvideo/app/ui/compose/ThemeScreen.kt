@@ -143,7 +143,7 @@ internal fun ThemeSettingsBody(
                             },
                             color = if (selected) colors.surface else colors.onSurface,
                             style = MiuixTheme.textStyles.button,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
                         )

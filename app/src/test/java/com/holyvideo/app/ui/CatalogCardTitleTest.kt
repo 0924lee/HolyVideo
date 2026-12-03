@@ -39,7 +39,7 @@ class CatalogCardTitleTest {
     @Test
     fun cardTitleIsOneLineWithEllipsisAndTheSourceLineStays() {
         val screen = source("LibraryScreen.kt")
-        val title = screen.substringAfter("item.cardTitle()").substringBefore("\n                        Text(")
+        val title = screen.substringAfter("item.cardTitle()").substringBefore("\n                            Text(")
         assertTrue(title, title.contains("maxLines = 1"))
         assertTrue(title, title.contains("TextOverflow.Ellipsis"))
         assertFalse(title, title.contains("maxLines = 2"))

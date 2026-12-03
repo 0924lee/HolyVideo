@@ -17,13 +17,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -40,6 +40,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
@@ -54,6 +55,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -63,6 +65,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.SingletonImageLoader
@@ -430,6 +433,22 @@ internal fun catalogCoverSide(cardWidth: Dp): Dp {
     return wanted.coerceAtMost((cardWidth - textFloor).coerceAtLeast(0.dp))
 }
 
+/**
+ * 四颗键的单行宽度加间距能否放进按钮行。
+ * 放不下时调用方只收起最后一颗「播放」，前三颗始终留下。
+ */
+internal fun catalogPlayFits(availablePx: Int, buttonWidthsPx: List<Int>, gapPx: Int): Boolean {
+    if (buttonWidthsPx.size < 4) return true
+    if (availablePx <= 0) return false
+    val needed = buttonWidthsPx.sum() + gapPx * buttonWidthsPx.lastIndex
+    return needed <= availablePx
+}
+
+/** 资源卡实际宽度：窗口宽减去 [HolyPage] 左右沟槽。公式仍按卡宽计算。 */
+internal fun catalogCardWidth(windowWidth: Dp): Dp {
+    return (windowWidth - (HolyPageGutterDp * 2).dp).coerceAtLeast(0.dp)
+}
+
 internal fun sourceMarkSize(cardWidth: Dp): Dp = catalogCoverSide(cardWidth) * SourceMarkScale
 
 internal fun catalogBatchEnabled(
@@ -622,78 +641,113 @@ internal fun CatalogCard(
             if (plate != null) {
                 Box(Modifier.matchParentSize().background(plate, RoundedCornerShape(16.dp)))
             }
+        val actionStyle = styles.body2
         CatalogGlassPanel(press = if (glass && receiveTouches) playPress else null) {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val side = catalogCoverSide(maxWidth)
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                Column(Modifier.weight(1f)) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, top = 12.dp, end = 8.dp)
-                            .then(playTarget()),
-                    ) {
-                        Text(
-                            item.cardTitle(),
-                            color = colors.onSurface,
-                            style = styles.body1,
+            // 同一轮测量：先看四颗键能不能排成一行，再量左栏，封面高取左栏和边长的较大值。
+            SubcomposeLayout(Modifier.fillMaxWidth()) { constraints ->
+                val cardWidth = if (constraints.maxWidth == Constraints.Infinity) constraints.minWidth else constraints.maxWidth
+                val side = catalogCoverSide(cardWidth.toDp()).roundToPx().coerceIn(0, cardWidth)
+                val textWidth = (cardWidth - side).coerceAtLeast(0)
+                val actionInset = (8.dp + 4.dp).roundToPx()
+                val gap = 4.dp.roundToPx()
+                val actionBudget = (textWidth - actionInset).coerceAtLeast(0)
+                val buttonWidths = listOf("更新", "改名", "移除", "播放").map { label ->
+                    subcompose("probe-$label") {
+                        val textWidthPx = rememberTextMeasurer().measure(
+                            text = label,
+                            style = actionStyle,
+                            overflow = TextOverflow.Ellipsis,
+                            softWrap = false,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(detail, modifier = Modifier.padding(top = 2.dp), color = colors.onSurfaceVariantSummary, style = styles.footnote1)
-                        Text(
-                            CatalogSource.label(item.sourcePlatform, sourceHandles),
-                            modifier = Modifier.padding(top = 2.dp),
-                            color = colors.onSurfaceVariantSummary,
-                            style = styles.footnote1,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            footer,
-                            modifier = Modifier.padding(top = 2.dp),
-                            color = colors.onSurfaceVariantSummary,
-                            style = styles.footnote2,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, bottom = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        TextAction("更新", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, onClick = onUpdate)
-                        TextAction("改名", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, onClick = onRename)
-                        TextAction("移除", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, destructive = true, onClick = onDelete)
-                        TextAction("播放", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, emphasize = true, onClick = onPlay)
-                    }
+                        ).size.width
+                        val pad = with(LocalDensity.current) { 16.dp.roundToPx() }
+                        Spacer(Modifier.width(with(LocalDensity.current) { (textWidthPx + pad).toDp() }).height(1.dp))
+                    }.first().measure(Constraints(maxWidth = 4096)).width
                 }
-                CatalogCoverPane(
-                    modifier = Modifier.requiredSize(side).clipToBounds().then(playTarget()),
-                    platform = item.sourcePlatform,
-                    showPhoto = showPhoto,
-                    photo = when {
-                        !showPhoto -> null
-                        preview != null -> {
-                            { FadedCoverImage(preview, "preview:${item.id}:${System.identityHashCode(preview)}") }
+                val showPlay = catalogPlayFits(actionBudget, buttonWidths, gap)
+                val textPlaceable = subcompose("copy") {
+                    Column(Modifier.fillMaxWidth()) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, top = 12.dp, end = 8.dp)
+                                .then(playTarget()),
+                        ) {
+                            Text(
+                                item.cardTitle(),
+                                color = colors.onSurface,
+                                style = styles.body1,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(detail, modifier = Modifier.padding(top = 2.dp), color = colors.onSurfaceVariantSummary, style = styles.footnote1)
+                            Text(
+                                CatalogSource.label(item.sourcePlatform, sourceHandles),
+                                modifier = Modifier.padding(top = 2.dp),
+                                color = colors.onSurfaceVariantSummary,
+                                style = styles.footnote1,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                footer,
+                                modifier = Modifier.padding(top = 2.dp),
+                                color = colors.onSurfaceVariantSummary,
+                                style = styles.footnote2,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                        telegramFile != null -> {
-                            {
-                                CoverImage(
-                                    model = telegramFile,
-                                    cacheKey = com.holyvideo.app.telegram.TelegramThumbPlan.coilKey(telegramFile),
-                                ) { failed = true }
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, bottom = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            TextAction("更新", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, onClick = onUpdate)
+                            TextAction("改名", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, onClick = onRename)
+                            TextAction("移除", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, destructive = true, onClick = onDelete)
+                            if (showPlay) {
+                                TextAction("播放", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, emphasize = true, onClick = onPlay)
                             }
                         }
-                        remote.isNotEmpty() && plugin -> {
-                            { PluginCardCover(item.id, remote) { failed = true } }
-                        }
-                        remote.isNotEmpty() -> {
-                            { CoverImage(model = remote, cacheKey = remote) { failed = true } }
-                        }
-                        else -> null
-                    },
-                )
+                    }
+                }.first().measure(Constraints(minWidth = textWidth, maxWidth = textWidth, maxHeight = Constraints.Infinity))
+                val coverHeight = maxOf(textPlaceable.height, side)
+                val coverPlaceable = subcompose("cover") {
+                    CatalogCoverPane(
+                        modifier = Modifier
+                            .width(side.toDp())
+                            .height(coverHeight.toDp())
+                            .clip(CatalogCoverEndShape)
+                            .clipToBounds()
+                            .then(playTarget()),
+                        platform = item.sourcePlatform,
+                        showPhoto = showPhoto,
+                        photo = when {
+                            !showPhoto -> null
+                            preview != null -> {
+                                { FadedCoverImage(preview, "preview:${item.id}:${System.identityHashCode(preview)}") }
+                            }
+                            telegramFile != null -> {
+                                {
+                                    CoverImage(
+                                        model = telegramFile,
+                                        cacheKey = com.holyvideo.app.telegram.TelegramThumbPlan.coilKey(telegramFile),
+                                    ) { failed = true }
+                                }
+                            }
+                            remote.isNotEmpty() && plugin -> {
+                                { PluginCardCover(item.id, remote) { failed = true } }
+                            }
+                            remote.isNotEmpty() -> {
+                                { CoverImage(model = remote, cacheKey = remote) { failed = true } }
+                            }
+                            else -> null
+                        },
+                    )
+                }.first().measure(Constraints.fixed(side, coverHeight))
+                layout(cardWidth, coverHeight) {
+                    textPlaceable.placeRelative(0, 0)
+                    coverPlaceable.placeRelative(cardWidth - side, 0)
                 }
             }
         }
@@ -828,6 +882,7 @@ private fun FadedCoverImage(bitmap: ImageBitmap, cacheKey: String) {
                 paint,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
+                // 位图已经按槽位中心裁切过，这里只按目标宽高贴上去，不再拉伸原图。
                 contentScale = ContentScale.FillBounds,
             )
         }
@@ -924,8 +979,16 @@ private class TelegramCatalogStills(context: android.content.Context) : CatalogS
     override fun release(mediaKey: String, onReady: (String) -> Unit) = client.releaseCover(mediaKey, onReady)
 }
 
-/** Where the cover's own alpha reaches opaque. The slot stays 1:1. */
+/** Where the cover's own alpha reaches opaque, as a fraction of the slot width. */
 private const val CoverFadeEnd = 0.24f
+
+/** 封面只切右上、右下，左缘渐隐保持直边。 */
+private val CatalogCoverEndShape = RoundedCornerShape(
+    topStart = 0.dp,
+    topEnd = 16.dp,
+    bottomEnd = 16.dp,
+    bottomStart = 0.dp,
+)
 
 /** Blur is strongest at the left and gone by here. API 33+ only. */
 private const val CoverBlurEnd = 0.28f

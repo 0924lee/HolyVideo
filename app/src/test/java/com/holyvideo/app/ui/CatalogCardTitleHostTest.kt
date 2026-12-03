@@ -98,7 +98,7 @@ class CatalogCardTitleHostTest {
         assertEquals(1, texts.count { it == "Shared/Selected" })
         assertTrue(texts.any { it == "来源 PikPak account" })
         assertTrue(texts.any { it == "来源 @example" })
-        listOf("更新", "改名", "移除", "播放").forEach { label ->
+        listOf("更新", "改名", "移除").forEach { label ->
             assertTrue(label, texts.any { it == label })
         }
     }

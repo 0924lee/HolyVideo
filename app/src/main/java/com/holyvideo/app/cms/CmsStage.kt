@@ -49,6 +49,45 @@ object CmsEpisodeGrid {
     const val COLUMNS = 4
 }
 
+/**
+ * 源首页网格。
+ * Adaptive 的列数是 max(1, (可用宽 + 间距) / (最小格宽 + 间距))。
+ * 可用宽是窗口减去页面左右 16dp 沟槽。360dp 保持两列，320dp 落到一列。
+ */
+object CmsSourceGrid {
+    const val MIN_CELL_DP = 152
+    const val SPACING_DP = 12
+
+    fun contentWidthDp(windowWidthDp: Int, gutterDp: Int): Int {
+        return (windowWidthDp - gutterDp * 2).coerceAtLeast(0)
+    }
+
+    fun columns(contentWidthDp: Int, spacingDp: Int = SPACING_DP): Int {
+        if (contentWidthDp <= 0) return 1
+        val denom = MIN_CELL_DP + spacingDp
+        if (denom <= 0) return 1
+        return ((contentWidthDp + spacingDp) / denom).coerceAtLeast(1)
+    }
+}
+
+/**
+ * 竖屏播放底栏。圆钮热区对齐 [com.holyvideo.app.catalog.PlayerChrome.MIN_BUTTON_DP]。
+ * 间距在选集胶囊低于 [EPISODE_FLOOR_DP] 时收到 [NARROW_GAP_DP]。
+ */
+object CmsTransportMetrics {
+    const val BUTTON_DP = com.holyvideo.app.catalog.PlayerChrome.MIN_BUTTON_DP
+    const val WIDE_GAP_DP = 10
+    const val NARROW_GAP_DP = 6
+    const val EPISODE_FLOOR_DP = 96
+    const val BUTTONS = 3
+
+    fun gapDp(availableDp: Int): Int {
+        if (availableDp <= 0) return NARROW_GAP_DP
+        val wide = BUTTON_DP * BUTTONS + WIDE_GAP_DP * BUTTONS + EPISODE_FLOOR_DP
+        return if (availableDp >= wide) WIDE_GAP_DP else NARROW_GAP_DP
+    }
+}
+
 /** Search text is sent only after the reader confirms it. */
 object CmsQuery {
     fun confirmed(text: String): String = text.trim()

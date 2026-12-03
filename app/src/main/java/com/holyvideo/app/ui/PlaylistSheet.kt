@@ -18,12 +18,33 @@ import com.holyvideo.app.telegram.TelegramThumbPlan
 import com.holyvideo.app.telegram.TelegramMediaGrid
 import com.holyvideo.app.telegram.TelegramPlayback
 import java.io.File
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.holyvideo.app.R
 import com.holyvideo.app.data.ClipEntity
 import com.holyvideo.app.databinding.DialogPlaylistBinding
 import com.holyvideo.app.databinding.ItemMediaCellBinding
 import com.holyvideo.app.databinding.ItemPlaylistBinding
+
+/**
+ * 当前列表高度取屏幕的 [HEIGHT_PERCENT]%，不用固定 px。
+ * 列表底部留出导航条 inset，最后一行不被系统栏挡住。
+ */
+internal object PlaylistSheetMetrics {
+    const val HEIGHT_PERCENT = 82
+    const val LIST_BOTTOM_PADDING_DP = 24
+
+    fun sheetHeightPx(screenHeightPx: Int): Int {
+        if (screenHeightPx <= 0) return 1
+        return (screenHeightPx.toLong() * HEIGHT_PERCENT / 100).toInt().coerceAtLeast(1)
+    }
+
+    fun listBottomPaddingPx(density: Float, navigationInsetPx: Int): Int {
+        val base = LIST_BOTTOM_PADDING_DP * density.coerceAtLeast(0f)
+        return (base + navigationInsetPx.coerceAtLeast(0)).toInt()
+    }
+}
 
 object PlaylistSheet {
     fun show(
@@ -97,8 +118,19 @@ object PlaylistSheet {
         dialog.window?.setWindowAnimations(0)
         dialog.setOnShowListener {
             val sheet = dialog.findViewById<FrameLayout>(com.google.android.material.R.id.design_bottom_sheet) ?: return@setOnShowListener
-            val height = (activity.resources.displayMetrics.heightPixels * 0.82f).toInt().coerceAtLeast(1)
+            val height = PlaylistSheetMetrics.sheetHeightPx(activity.resources.displayMetrics.heightPixels)
             sheet.layoutParams.height = height
+            val list = binding.list
+            val padStart = list.paddingStart
+            val padTop = list.paddingTop
+            val padEnd = list.paddingEnd
+            ViewCompat.setOnApplyWindowInsetsListener(list) { view, insets ->
+                val nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+                val bottom = PlaylistSheetMetrics.listBottomPaddingPx(view.resources.displayMetrics.density, nav)
+                view.setPaddingRelative(padStart, padTop, padEnd, bottom)
+                insets
+            }
+            ViewCompat.requestApplyInsets(list)
             sheet.translationY = height.toFloat()
             val behavior = BottomSheetBehavior.from(sheet)
             behavior.peekHeight = height

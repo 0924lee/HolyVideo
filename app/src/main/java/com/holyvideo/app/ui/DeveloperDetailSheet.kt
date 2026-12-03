@@ -34,6 +34,7 @@ import com.holyvideo.app.ui.compose.Developer
 import com.holyvideo.app.ui.compose.DeveloperAvatar
 import com.holyvideo.app.ui.compose.GroupedSurface
 import com.holyvideo.app.ui.compose.HolyTheme
+import com.holyvideo.app.ui.compose.PortraitSheet
 import com.holyvideo.app.ui.compose.ScreenLog
 import com.holyvideo.app.ui.compose.isPublicProfile
 import top.yukonga.miuix.kmp.basic.Text
@@ -163,7 +164,7 @@ internal fun DeveloperDetailContent(
 ) {
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
-    val cap = (maxHeightDp * 0.72f).toInt().coerceIn(220, 640)
+    val cap = PortraitSheet.developerCapDp(maxHeightDp)
     Column(
         Modifier
             .fillMaxWidth()

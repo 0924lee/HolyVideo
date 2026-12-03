@@ -243,9 +243,8 @@ internal fun barFace(mini: Boolean): CapsuleFace {
         )
     }
     val density = LocalDensity.current
-    val large = density.fontScale >= DockedBarSpec.LARGE_FONT_SCALE
-    val labelDp = if (large) DockedBarSpec.LARGE_LABEL_DP else DockedBarSpec.LABEL_DP
-    val lineDp = if (large) DockedBarSpec.LARGE_LABEL_LINE_DP else DockedBarSpec.LABEL_LINE_DP
+    val labelDp = DockedBarSpec.labelDp(density.fontScale)
+    val lineDp = DockedBarSpec.labelLineDp(density.fontScale)
     return CapsuleFace(
         capsule = DockedBarSpec.CAPSULE_DP.dp,
         inner = DockedBarSpec.INNER_DP.dp,
