@@ -19,7 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PluginListingCacheEntity::class,
         PluginDetailCacheEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = false,
 )
 abstract class HolyVideoDatabase : RoomDatabase() {
@@ -209,6 +209,34 @@ abstract class HolyVideoDatabase : RoomDatabase() {
                       `payload` TEXT NOT NULL,
                       `fetchedAt` INTEGER NOT NULL,
                       PRIMARY KEY(`catalogId`, `vodId`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE catalogs ADD COLUMN listOrder INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """
+                    UPDATE catalogs
+                    SET listOrder = (
+                        SELECT COUNT(*)
+                        FROM catalogs AS older
+                        WHERE CASE WHEN older.sourceKind = 'bundled' THEN 0 ELSE 1 END
+                                < CASE WHEN catalogs.sourceKind = 'bundled' THEN 0 ELSE 1 END
+                            OR (
+                                CASE WHEN older.sourceKind = 'bundled' THEN 0 ELSE 1 END
+                                    = CASE WHEN catalogs.sourceKind = 'bundled' THEN 0 ELSE 1 END
+                                AND (
+                                    older.importedAt > catalogs.importedAt
+                                    OR (
+                                        older.importedAt = catalogs.importedAt
+                                        AND older.id < catalogs.id
+                                    )
+                                )
+                            )
                     )
                     """.trimIndent(),
                 )

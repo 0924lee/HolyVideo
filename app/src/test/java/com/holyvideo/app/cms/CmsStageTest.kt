@@ -1,5 +1,6 @@
 package com.holyvideo.app.cms
 
+import androidx.media3.common.TrackSelectionParameters
 import com.holyvideo.app.catalog.LandscapeBars
 import com.holyvideo.app.catalog.PlayerChrome
 import com.holyvideo.app.shell.MotionPace
@@ -162,8 +163,85 @@ class CmsStageTest {
         assertEquals("720P", CmsQualities.label(720))
         assertEquals("1080P", CmsQualities.label(1080))
         assertEquals("4K", CmsQualities.label(2160))
-        assertEquals(listOf(1080, 720), CmsQualities.choices(listOf(720, 1080, 720), 0))
-        assertEquals(listOf(480), CmsQualities.choices(emptyList(), 480))
+        assertEquals("720P", CmsQualities.label(722))
+        assertEquals(listOf(1080, 720), CmsQualities.choices(listOf(720, 1080, 720)))
+        assertEquals(listOf(1080, 722), CmsQualities.choices(listOf(722, 1080)))
+        assertEquals(emptyList<Int>(), CmsQualities.choices(emptyList()))
+        assertEquals(emptyList<Int>(), CmsQualities.choices(listOf(480)))
+        assertEquals(emptyList<Int>(), CmsQualities.choices(listOf(1080, 0, -1, 1080)))
+    }
+
+    @Test
+    fun autoClearsMinAndMaxAndLockUsesTheRealHeight() {
+        val open = TrackSelectionParameters.Builder().build()
+        val locked = CmsQualityConstraints.locked(open, 720)
+        assertEquals(0, locked.minVideoWidth)
+        assertEquals(720, locked.minVideoHeight)
+        assertEquals(Int.MAX_VALUE, locked.maxVideoWidth)
+        assertEquals(720, locked.maxVideoHeight)
+        val taller = CmsQualityConstraints.locked(locked, 1080)
+        assertEquals(0, taller.minVideoWidth)
+        assertEquals(1080, taller.minVideoHeight)
+        assertEquals(1080, taller.maxVideoHeight)
+        val auto = CmsQualityConstraints.automatic(taller)
+        assertEquals(0, auto.minVideoWidth)
+        assertEquals(0, auto.minVideoHeight)
+        assertEquals(Int.MAX_VALUE, auto.maxVideoWidth)
+        assertEquals(Int.MAX_VALUE, auto.maxVideoHeight)
+        val clearedMaxOnly = taller.buildUpon().clearVideoSizeConstraints().build()
+        assertEquals(1080, clearedMaxOnly.minVideoHeight)
+        assertEquals(0, CmsQualityConstraints.automatic(clearedMaxOnly).minVideoHeight)
+    }
+
+    @Test
+    fun lockFollowsTheNextEpisodeOrReturnsToAuto() {
+        val locked = QualityMode.Locked(720)
+        assertEquals(QualityMode.Locked(720), QualityLock.reconcile(locked, listOf(1080, 720), tracksReady = true))
+        assertEquals(QualityMode.Locked(720), QualityLock.reconcile(locked, listOf(720), tracksReady = true))
+        assertEquals(QualityMode.Locked(480), QualityLock.reconcile(locked, listOf(480, 1080), tracksReady = true))
+        assertEquals(QualityMode.Auto, QualityLock.reconcile(locked, listOf(1080), tracksReady = true))
+        assertEquals(QualityMode.Auto, QualityLock.reconcile(locked, emptyList(), tracksReady = true))
+        assertEquals(locked, QualityLock.reconcile(locked, emptyList(), tracksReady = false))
+        assertEquals(QualityMode.Auto, QualityLock.reconcile(QualityMode.Auto, listOf(1080, 720), tracksReady = true))
+        assertEquals(QualityMode.Auto, QualityLock.reconcile(QualityMode.Auto, listOf(480), tracksReady = true))
+        val playback = text("app/src/main/java/com/holyvideo/app/cms/CmsExoPlayback.kt")
+        assertTrue(playback.contains("clearVideoSizeConstraints()"))
+        assertTrue(playback.contains("setMinVideoSize(0, 0)"))
+        assertTrue(playback.contains("setMinVideoSize(0, height)"))
+        assertTrue(playback.contains("setMaxVideoSize(Int.MAX_VALUE, height)"))
+        assertFalse(playback.contains("TrackSelectionOverride"))
+        assertFalse(playback.contains("setOverrideForType"))
+        val model = text("app/src/main/java/com/holyvideo/app/cms/CmsPlayerViewModel.kt")
+        assertTrue(model.contains("fun selectAuto()"))
+        assertTrue(model.contains("QualityLock.reconcile"))
+        val player = text("app/src/main/java/com/holyvideo/app/ui/compose/CmsPlayerScreen.kt")
+        assertTrue(player.contains("CmsQualities.AUTO"))
+        assertTrue(player.contains("CmsQualities.EMPTY"))
+        assertTrue(player.contains("model.selectAuto()"))
+        assertTrue(player.contains("mode is QualityMode.Auto"))
+        assertTrue(player.contains("mode is QualityMode.Locked && mode.height == height"))
+        val imported = text("app/src/main/java/com/holyvideo/app/ui/QualitySheet.kt")
+        assertFalse(imported.contains("selectAuto"))
+        assertFalse(imported.contains("QualityMode"))
+    }
+
+    @Test
+    fun portraitTransportOpensTheSameQualitySheet() {
+        val player = text("app/src/main/java/com/holyvideo/app/ui/compose/CmsPlayerScreen.kt")
+        val transport = player.substringAfter("private fun CmsTransport").substringBefore("private fun CmsEpisodeBar")
+        val volume = transport.indexOf("ic_volume_on")
+        val quality = transport.indexOf("ic_quality")
+        val rotate = transport.indexOf("ic_rotate")
+        assertTrue(volume >= 0 && quality > volume && rotate > quality)
+        assertTrue(transport.contains("onQuality"))
+        assertTrue(transport.contains("\"清晰度\""))
+        assertFalse(transport.contains("1080"))
+        assertFalse(transport.contains("CmsRoundLabel"))
+        val portrait = player.substringAfter("private fun CmsPortrait").substringBefore("private fun CmsLandscape")
+        assertTrue(portrait.contains("onQuality = { qualityOpen = true }") || player.contains("onQuality = { qualityOpen = true }"))
+        assertEquals(2, Regex("onQuality = \\{ qualityOpen = true \\}").findAll(player).count())
+        assertTrue(player.contains("CmsSheet(qualityOpen, panel)"))
+        assertEquals(1, Regex("fun CmsQualitySheet").findAll(player).count())
     }
 
     @Test

@@ -2,7 +2,9 @@ package com.holyvideo.app.cms
 
 import androidx.room.withTransaction
 import com.holyvideo.app.data.CatalogEntity
+import com.holyvideo.app.data.CatalogListOrder
 import com.holyvideo.app.data.CmsCategoryEntity
+import com.holyvideo.app.data.writeListOrder
 import com.holyvideo.app.data.CmsDetailCacheEntity
 import com.holyvideo.app.data.CmsListingCacheEntity
 import com.holyvideo.app.data.CmsSourceEntity
@@ -48,6 +50,7 @@ class CmsRepository(
             }.awaitAll()
         }
         val now = System.currentTimeMillis()
+        val newcomers = mutableListOf<String>()
         db.withTransaction {
             enriched.forEach { (write, categories, cover) ->
                 val id = write.catalogId()
@@ -56,6 +59,7 @@ class CmsRepository(
                     is CmsWrite.Insert -> write.site.name
                     is CmsWrite.Update -> if (write.keepName) write.previousName else write.site.name
                 }
+                if (previous == null) newcomers += id
                 db.catalogs().upsert(
                     CatalogEntity(
                         id = id,
@@ -70,6 +74,7 @@ class CmsRepository(
                         sourcePlatform = CmsPlayRoute.PLATFORM,
                         sourceAccounts = write.site.api,
                         refreshedAt = if (categories.isNotEmpty()) now else previous?.refreshedAt ?: 0L,
+                        listOrder = previous?.listOrder ?: 0,
                         coverUrl = cover.ifBlank { previous?.coverUrl.orEmpty() },
                     ),
                 )
@@ -85,6 +90,7 @@ class CmsRepository(
                 )
                 if (categories.isNotEmpty()) storeCategories(id, categories, now)
             }
+            if (newcomers.isNotEmpty()) db.writeListOrder(CatalogListOrder.dense(db.catalogs().all(), newcomers))
         }
         val added = writes.count { it is CmsWrite.Insert }
         val updated = writes.size - added

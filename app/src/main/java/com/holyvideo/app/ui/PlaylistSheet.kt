@@ -91,6 +91,7 @@ object PlaylistSheet {
                 onJump(index)
             }
         }
+        binding.fastScroller.attach(binding.list)
         dialog.setContentView(binding.root)
         dialog.setOnDismissListener { onDismiss() }
         dialog.window?.setWindowAnimations(0)

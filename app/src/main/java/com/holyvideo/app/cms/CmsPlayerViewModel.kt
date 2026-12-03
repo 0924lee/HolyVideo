@@ -41,7 +41,7 @@ data class CmsPlayerUi(
     val muted: Boolean = false,
     val qualities: List<Int> = emptyList(),
     val qualityHeight: Int = 0,
-    val qualityCap: Int = 0,
+    val qualityMode: QualityMode = QualityMode.Auto,
     val wait: CmsWait = CmsWait.Off,
     val waitSinceMs: Long = 0L,
     val rateLabel: String? = null,
@@ -58,6 +58,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     private var started = false
     private val resolvedPlayback = ConcurrentHashMap<String, String>()
     private val resolvingPlayback = ConcurrentHashMap<String, CompletableDeferred<String?>>()
+    private var seenHeights: List<Int>? = null
 
     init {
         playback.player.addListener(cmsPlayerListener(
@@ -146,7 +147,13 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun selectQuality(height: Int) {
         if (height <= 0) return
         playback.selectHeight(height)
-        _ui.update { it.copy(qualityCap = height) }
+        _ui.update { it.copy(qualityMode = QualityMode.Locked(height)) }
+        refreshClock()
+    }
+
+    fun selectAuto() {
+        playback.selectAuto()
+        _ui.update { it.copy(qualityMode = QualityMode.Auto) }
         refreshClock()
     }
 
@@ -201,20 +208,37 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refreshClock() {
         val window = playback.window()
-        val heights = playback.videoHeights()
+        val positive = playback.videoHeights().filter { it > 0 }.distinct().sorted()
         val current = playback.videoHeight()
+        val mode = reconcileQuality(positive)
         _ui.update {
             it.copy(
                 positionMs = playback.position(),
                 playing = playback.player.playbackState == Player.STATE_READY && playback.player.playWhenReady,
-                qualities = CmsQualities.choices(heights, current),
+                qualities = CmsQualities.choices(positive),
                 qualityHeight = current,
+                qualityMode = mode,
                 durationMs = if (it.wait == CmsWait.Opening) 0L else window.durationMs,
                 seekable = it.wait != CmsWait.Opening && window.seekable,
                 live = window.live,
                 rateLabel = CmsThroughput.label(CmsTransfer.throughput.perSecond(SystemClock.elapsedRealtime())),
             )
         }
+    }
+
+    private fun reconcileQuality(positive: List<Int>): QualityMode {
+        val mode = _ui.value.qualityMode
+        if (positive.isEmpty() && !playback.tracksSettled()) return mode
+        if (seenHeights == positive) return mode
+        val next = QualityLock.reconcile(mode, positive, tracksReady = true)
+        seenHeights = positive
+        if (next != mode) {
+            when (next) {
+                QualityMode.Auto -> playback.selectAuto()
+                is QualityMode.Locked -> playback.selectHeight(next.height)
+            }
+        }
+        return next
     }
 
     fun remember() {

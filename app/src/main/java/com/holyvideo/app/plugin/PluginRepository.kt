@@ -6,7 +6,9 @@ import com.holyvideo.app.cms.CmsDetail
 import com.holyvideo.app.cms.CmsPage
 import com.holyvideo.app.cms.CmsUrls
 import com.holyvideo.app.data.CatalogEntity
+import com.holyvideo.app.data.CatalogListOrder
 import com.holyvideo.app.data.HolyVideoDatabase
+import com.holyvideo.app.data.writeListOrder
 import com.holyvideo.app.data.PluginDetailCacheEntity
 import com.holyvideo.app.data.PluginListingCacheEntity
 import com.holyvideo.app.data.PluginSourceEntity
@@ -63,6 +65,7 @@ class PluginRepository(
         if (documents.isEmpty()) return@withContext "没有勾选插件。"
         var added = 0
         var updated = 0
+        val newcomers = mutableListOf<String>()
         documents.forEach { document ->
             val id = document.catalogId
             val existing = db.catalogs().get(id)
@@ -86,6 +89,7 @@ class PluginRepository(
             val now = System.currentTimeMillis()
             val stored = db.plugins().source(id)
             val previousVersion = stored?.version.orEmpty()
+            if (existing == null) newcomers += id
             db.catalogs().upsert(
                 CatalogEntity(
                     id = id,
@@ -100,6 +104,7 @@ class PluginRepository(
                     sourcePlatform = PLATFORM,
                     sourceAccounts = document.id,
                     refreshedAt = now,
+                    listOrder = existing?.listOrder ?: 0,
                     coverUrl = document.poster.ifBlank { existing?.coverUrl.orEmpty() },
                 ),
             )
@@ -125,6 +130,7 @@ class PluginRepository(
             )
             if (existing == null) added += 1 else updated += 1
         }
+        if (newcomers.isNotEmpty()) db.writeListOrder(CatalogListOrder.dense(db.catalogs().all(), newcomers))
         return@withContext "已安装 $added 个插件，更新 $updated 个。"
     }
 

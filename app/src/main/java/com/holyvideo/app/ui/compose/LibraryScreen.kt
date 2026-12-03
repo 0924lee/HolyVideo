@@ -28,6 +28,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +50,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -135,6 +138,11 @@ fun LibraryScreen(
         extraBottom = extraBottom,
         onBack = onBack,
         active = active,
+        draggingId = state.draggingId,
+        promptOpen = prompt != null,
+        onBeginDrag = model::beginCatalogDrag,
+        onCommitDrag = model::commitCatalogDrag,
+        onCancelDrag = model::cancelCatalogDrag,
         onImport = {
             ScreenLog.action("library", "import")
             onImport()
@@ -242,6 +250,11 @@ internal fun LibraryBody(
     onUpdate: (CatalogEntity) -> Unit,
     onRename: (CatalogEntity) -> Unit,
     onDelete: (CatalogEntity) -> Unit,
+    draggingId: String? = null,
+    promptOpen: Boolean = false,
+    onBeginDrag: (String) -> Boolean = { false },
+    onCommitDrag: (List<String>) -> Unit = {},
+    onCancelDrag: () -> Unit = {},
     cmsCategoryCounts: Map<String, Int> = emptyMap(),
     pluginSummaries: Map<String, String> = emptyMap(),
     onCmsCover: (String) -> Unit = {},
@@ -258,6 +271,10 @@ internal fun LibraryBody(
     }
     val canUpdate = catalogBatchEnabled(locked, busy, catalogs.isNotEmpty(), "更新")
     val canExport = catalogBatchEnabled(locked, busy, catalogs.isNotEmpty(), "导出")
+    val scroll = rememberScrollState()
+    var viewportTop by remember { mutableFloatStateOf(0f) }
+    var viewportBottom by remember { mutableFloatStateOf(0f) }
+    val density = LocalDensity.current
     HolyPage(
         title = title,
         extraBottom = extraBottom,
@@ -265,6 +282,11 @@ internal fun LibraryBody(
         pageGlass = true,
         glassHeader = true,
         navigationIcon = null,
+        scrollState = scroll,
+        onScrollViewport = { top, bottom ->
+            viewportTop = top
+            viewportBottom = bottom
+        },
         headerActions = {
             GlassIconButton(
                 onClick = { menu = true },
@@ -356,7 +378,19 @@ internal fun LibraryBody(
                 EmptyLibraryMark()
             }
         }
-        catalogs.forEach { item ->
+        CatalogReorderColumn(
+            catalogs = catalogs,
+            draggingId = draggingId,
+            enabled = active && !menu && !importing && !refreshing && !promptOpen,
+            motionScale = rememberAnimatorScale(),
+            scroll = scroll,
+            viewportTop = viewportTop,
+            viewportBottom = viewportBottom,
+            bottomGuard = with(density) { extraBottom.toPx() },
+            onBegin = onBeginDrag,
+            onCommit = onCommitDrag,
+            onCancel = onCancelDrag,
+        ) { item, modifier, frame ->
             CatalogCard(
                 item = item,
                 busy = busy,
@@ -368,6 +402,12 @@ internal fun LibraryBody(
                 cmsCategoryCount = cmsCategoryCounts[item.id] ?: 0,
                 pluginSummary = pluginSummaries[item.id].orEmpty(),
                 onCmsCover = { onCmsCover(item.id) },
+                actionsEnabled = frame.actionsEnabled,
+                plate = frame.plate,
+                lift = frame.lift,
+                rotation = frame.rotation,
+                receiveTouches = frame.receiveTouches,
+                modifier = modifier,
             )
         }
     }
@@ -508,6 +548,12 @@ internal fun CatalogCard(
     cmsCategoryCount: Int = 0,
     pluginSummary: String = "",
     onCmsCover: (String) -> Unit = {},
+    actionsEnabled: Boolean = true,
+    plate: Color? = null,
+    lift: Float = 1f,
+    rotation: Float = 0f,
+    receiveTouches: Boolean = true,
+    modifier: Modifier = Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
@@ -549,13 +595,34 @@ internal fun CatalogCard(
     }
     val glass = catalogPageSamplesGlass()
     val playPress = remember { MutableInteractionSource() }
-    fun playTarget(): Modifier = if (glass) {
-        Modifier.clickable(interactionSource = playPress, indication = null, enabled = !busy, onClick = onPlay)
+    val actions = !busy && actionsEnabled && receiveTouches
+    fun playTarget(): Modifier = if (!receiveTouches) {
+        Modifier
+    } else if (glass) {
+        Modifier.clickable(interactionSource = playPress, indication = null, enabled = actions, onClick = onPlay)
     } else {
-        Modifier.clickable(enabled = !busy, onClick = onPlay)
+        Modifier.clickable(enabled = actions, onClick = onPlay)
     }
-    Column(Modifier.padding(top = 12.dp)) {
-        CatalogGlassPanel(press = if (glass) playPress else null) {
+    val raised = lift > 1.001f || rotation != 0f
+    Column(modifier.padding(top = 12.dp)) {
+        Box(
+            if (!raised) {
+                Modifier
+            } else {
+                Modifier.graphicsLayer {
+                    scaleX = lift
+                    scaleY = lift
+                    rotationZ = rotation
+                    shadowElevation = if (lift > 1.001f) 14.dp.toPx() else 0f
+                    shape = RoundedCornerShape(16.dp)
+                    clip = false
+                }
+            },
+        ) {
+            if (plate != null) {
+                Box(Modifier.matchParentSize().background(plate, RoundedCornerShape(16.dp)))
+            }
+        CatalogGlassPanel(press = if (glass && receiveTouches) playPress else null) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val side = catalogCoverSide(maxWidth)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
@@ -595,10 +662,10 @@ internal fun CatalogCard(
                         modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, bottom = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        TextAction("更新", enabled = !busy, onClick = onUpdate)
-                        TextAction("改名", enabled = !busy, onClick = onRename)
-                        TextAction("移除", enabled = !busy, destructive = true, onClick = onDelete)
-                        TextAction("播放", enabled = !busy, emphasize = true, onClick = onPlay)
+                        TextAction("更新", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, onClick = onUpdate)
+                        TextAction("改名", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, onClick = onRename)
+                        TextAction("移除", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, destructive = true, onClick = onDelete)
+                        TextAction("播放", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, emphasize = true, onClick = onPlay)
                     }
                 }
                 CatalogCoverPane(
@@ -629,6 +696,7 @@ internal fun CatalogCard(
                 )
                 }
             }
+        }
         }
     }
 }

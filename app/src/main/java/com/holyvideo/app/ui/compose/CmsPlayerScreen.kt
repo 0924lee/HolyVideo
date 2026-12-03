@@ -112,6 +112,7 @@ import com.holyvideo.app.cms.CmsPlayerGestures
 import com.holyvideo.app.cms.CmsSheetChrome
 import com.holyvideo.app.cms.CmsPlayerViewModel
 import com.holyvideo.app.cms.CmsQualities
+import com.holyvideo.app.cms.QualityMode
 import com.holyvideo.app.cms.CmsScrub
 import com.holyvideo.app.cms.CmsScrubber
 import com.holyvideo.app.cms.CmsTap
@@ -278,6 +279,7 @@ fun CmsPlayerScreen(
                 onToggleChrome = { chrome = !chrome },
                 onEpisodes = { episodesOpen = true },
                 onMute = { model.toggleMute() },
+                onQuality = { qualityOpen = true },
                 muted = state.muted,
                 episodeCount = state.episodeTitles.size,
                 showWait = showWait,
@@ -326,10 +328,19 @@ fun CmsPlayerScreen(
             }
         }
         CmsSheet(qualityOpen, panel) {
-            CmsQualitySheet(state.qualities, state.qualityCap, { qualityOpen = false }) { height ->
-                qualityOpen = false
-                model.selectQuality(height)
-            }
+            CmsQualitySheet(
+                heights = state.qualities,
+                mode = state.qualityMode,
+                onDismiss = { qualityOpen = false },
+                onAuto = {
+                    qualityOpen = false
+                    model.selectAuto()
+                },
+                onSelect = { height ->
+                    qualityOpen = false
+                    model.selectQuality(height)
+                },
+            )
         }
     }
 }
@@ -355,6 +366,7 @@ private fun CmsPortrait(
     onToggleChrome: () -> Unit,
     onEpisodes: () -> Unit,
     onMute: () -> Unit,
+    onQuality: () -> Unit,
     muted: Boolean,
     episodeCount: Int,
     showWait: Boolean,
@@ -409,7 +421,7 @@ private fun CmsPortrait(
             }
             Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) {
                 CmsFade(showChrome, motion) {
-                    CmsTransport(episodeCount, muted, onEpisodes, onMute, onRotate)
+                    CmsTransport(episodeCount, muted, onEpisodes, onMute, onQuality, onRotate)
                 }
             }
         }
@@ -1050,6 +1062,7 @@ private fun CmsTransport(
     muted: Boolean,
     onEpisodes: () -> Unit,
     onMute: () -> Unit,
+    onQuality: () -> Unit,
     onRotate: () -> Unit,
 ) {
     Row(
@@ -1061,6 +1074,7 @@ private fun CmsTransport(
         CmsRoundButton(onMute) {
             CmsGlyph(if (muted) R.drawable.ic_volume_off else R.drawable.ic_volume_on, if (muted) "开声" else "静音")
         }
+        CmsRoundButton(onQuality) { CmsGlyph(R.drawable.ic_quality, "清晰度") }
         CmsRoundButton(onRotate) { CmsGlyph(R.drawable.ic_rotate, "横屏") }
     }
 }
@@ -1234,8 +1248,9 @@ private fun CmsEpisodeSheet(
 @Composable
 private fun CmsQualitySheet(
     heights: List<Int>,
-    selected: Int,
+    mode: QualityMode,
     onDismiss: () -> Unit,
+    onAuto: () -> Unit,
     onSelect: (Int) -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
@@ -1250,7 +1265,7 @@ private fun CmsQualitySheet(
             Text("清晰度", color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body1)
             if (heights.isEmpty()) {
                 Text(
-                    "这一集没有多档。",
+                    CmsQualities.EMPTY,
                     modifier = Modifier.padding(top = 12.dp),
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     style = MiuixTheme.textStyles.body2,
@@ -1261,8 +1276,14 @@ private fun CmsQualitySheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    CmsEpisodeChip(
+                        CmsQualities.AUTO,
+                        cleartext = false,
+                        selected = mode is QualityMode.Auto,
+                    ) { onAuto() }
                     heights.forEach { height ->
-                        CmsEpisodeChip(CmsQualities.label(height), cleartext = false, selected = height == selected) {
+                        val selected = mode is QualityMode.Locked && mode.height == height
+                        CmsEpisodeChip(CmsQualities.label(height), cleartext = false, selected = selected) {
                             onSelect(height)
                         }
                     }

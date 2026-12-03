@@ -26,6 +26,8 @@ data class CatalogEntity(
     val refreshedAt: Long = 0L,
     @ColumnInfo(defaultValue = "''")
     val coverUrl: String = "",
+    @ColumnInfo(defaultValue = "0")
+    val listOrder: Int = 0,
 ) {
     fun displayTitle(): String = customName.trim().ifBlank { name }
 

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -34,6 +35,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
@@ -832,6 +835,8 @@ internal fun HolyPage(
     scrolling: Boolean = true,
     contentScrolled: Boolean = false,
     headerSeed: Dp = 0.dp,
+    scrollState: ScrollState? = null,
+    onScrollViewport: ((topPx: Float, bottomPx: Float) -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (footer != null && overlayFooter) {
@@ -853,7 +858,8 @@ internal fun HolyPage(
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
     val density = LocalDensity.current
-    val scroll = rememberScrollState()
+    val rememberedScroll = rememberScrollState()
+    val scroll = scrollState ?: rememberedScroll
     var barHeight by remember { mutableStateOf(headerSeed) }
     var headerSeeded by remember { mutableStateOf(headerSeed > 0.dp) }
     var viewport by remember { mutableStateOf(0.dp) }
@@ -923,6 +929,17 @@ internal fun HolyPage(
                     val body = (raw - if (glassHeader) barHeight else 0.dp).coerceAtLeast(1.dp)
                     if (body != viewport) viewport = body
                 }
+                .then(
+                    if (onScrollViewport != null) {
+                        Modifier.onGloballyPositioned { coords ->
+                            val top = coords.positionInWindow().y
+                            val header = if (glassHeader) with(density) { barHeight.toPx() } else 0f
+                            onScrollViewport(top + header, top + coords.size.height)
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
                 .then(if (scrolling) Modifier.verticalScroll(scroll) else Modifier)
                 .padding(top = if (glassHeader) barHeight else 0.dp)
                 .padding(horizontal = 16.dp)
@@ -1406,6 +1423,7 @@ internal fun TextAction(
     label: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
+    clicks: Boolean = true,
     emphasize: Boolean = false,
     destructive: Boolean = false,
 ) {
@@ -1418,7 +1436,7 @@ internal fun TextAction(
     Box(
         Modifier
             .heightIn(min = 48.dp)
-            .clickable(enabled = enabled, onClick = onClick)
+            .then(if (clicks) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier)
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
