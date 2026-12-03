@@ -152,7 +152,7 @@ class ComposeHostTest {
         listOf("播放全部", "导出全部", "更新全部", "SettingsStore.ALL", "点「导入」").forEach {
             assertFalse(it, library.contains(it))
         }
-        val menu = library.substring(library.indexOf("GlassTransformPopup("), library.indexOf("catalogs.forEach"))
+        val menu = library.substring(library.indexOf("GlassTransformPopup("), library.indexOf("CatalogReorderColumn("))
         assertTrue(menu.indexOf("资源更新") < menu.indexOf("资源导入"))
         assertTrue(menu.indexOf("资源导入") < menu.indexOf("资源导出"))
         assertTrue(menu.contains("GlassPopupSizing"))
@@ -198,11 +198,11 @@ class ComposeHostTest {
         val catalog = repoFile("gradle/libs.versions.toml")
         assertTrue(gradle.contains("minSdk = 26"))
         assertTrue(gradle.contains("applicationId = \"com.holyvideo.app\""))
-        assertTrue(gradle.contains("versionName = \"1.7.128\""))
-        assertTrue(gradle.contains("versionCode = 153"))
+        assertTrue(gradle.contains("versionName = \"1.7.129\""))
+        assertTrue(gradle.contains("versionCode = 154"))
         assertFalse(gradle.contains("versionNameSuffix"))
         assertFalse(gradle.contains("-nodebug"))
-        assertTrue(source("TelegramClient.kt").contains("\"1.7.128\""))
+        assertTrue(source("TelegramClient.kt").contains("\"1.7.129\""))
         assertTrue(gradle.contains("libs.miuix.preference"))
         assertTrue(gradle.contains("libs.miuix.icons"))
         assertTrue(catalog.contains("miuix-preference-android"))
