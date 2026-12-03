@@ -41,6 +41,34 @@ class FloatingBarMetricsTest {
     }
 
     @Test
+    fun commonFontScalesKeepThreeTabsInsideThePhone() {
+        listOf(320f, 360f, 400f, 411f, 480f).forEach { width ->
+            listOf(1f, 1.2f, 1.3f, 1.5f, 1.6f).forEach { scale ->
+                val label = FloatingBarSpec.LABEL_SP * scale * 2f
+                val metrics = FloatingBarSpec.metrics(3, width, label)
+                assertTrue("$width @ $scale capsule ${metrics.capsuleDp}", metrics.capsuleDp <= width + 0.01f)
+                val floatingStack = FloatingBarSpec.ICON_DP + FloatingBarSpec.LABEL_GAP_DP +
+                    FloatingBarSpec.LABEL_LINE_SP * scale
+                assertTrue("$scale stack $floatingStack", floatingStack <= FloatingBarSpec.CAPSULE_DP + 0.01f)
+                val dockedStack = DockedBarSpec.ICON_DP + DockedBarSpec.LABEL_GAP_DP +
+                    DockedBarSpec.labelLineDp(scale)
+                assertTrue("$scale docked $dockedStack", dockedStack <= DockedBarSpec.CAPSULE_DP)
+            }
+        }
+    }
+
+    @Test
+    fun dockedLabelsStayPutUntilTheLargeFontBranch() {
+        listOf(1f, 1.2f, 1.3f, 1.5f).forEach { scale ->
+            assertEquals(DockedBarSpec.LABEL_DP, DockedBarSpec.labelDp(scale))
+            assertEquals(DockedBarSpec.LABEL_LINE_DP, DockedBarSpec.labelLineDp(scale))
+        }
+        assertEquals(DockedBarSpec.LARGE_LABEL_DP, DockedBarSpec.labelDp(1.6f))
+        assertEquals(DockedBarSpec.LARGE_LABEL_LINE_DP, DockedBarSpec.labelLineDp(1.6f))
+        assertEquals(DockedBarSpec.LARGE_LABEL_DP, DockedBarSpec.labelDp(2f))
+    }
+
+    @Test
     fun iconAndTypeStayOnTheReferenceSizes() {
         assertEquals(24, FloatingBarSpec.ICON_DP)
         assertEquals(11, FloatingBarSpec.LABEL_SP)

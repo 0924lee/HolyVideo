@@ -19,6 +19,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -39,6 +40,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -62,9 +64,11 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.holyvideo.app.HolyVideoApp
@@ -85,6 +89,7 @@ import com.holyvideo.app.cms.CmsPosterFrame
 import com.holyvideo.app.cms.CmsQuery
 import com.holyvideo.app.cms.CmsSessions
 import com.holyvideo.app.cms.CmsSheetChrome
+import com.holyvideo.app.cms.CmsSourceGrid
 import com.holyvideo.app.cms.CmsSourceInset
 import com.holyvideo.app.cms.CmsUrls
 import com.holyvideo.app.shell.ShellNavigation
@@ -233,11 +238,11 @@ fun CmsSourceScreen(
         },
     ) {
         LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
+            columns = GridCells.Adaptive(CmsSourceGrid.MIN_CELL_DP.dp),
             state = grid,
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(bottom = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(CmsSourceGrid.SPACING_DP.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -846,24 +851,30 @@ private fun CmsChips(labels: List<String>, selected: Int, onSelect: (Int) -> Uni
             )
             Surface(
                 onClick = { onSelect(index) },
-                modifier = Modifier.onGloballyPositioned { coordinates ->
-                    val start = coordinates.positionInParent().x.roundToInt()
-                    val width = coordinates.size.width
-                    val known = frames[index]
-                    if (known == null || known.first != start || known.second != width) {
-                        frames[index] = start to width
-                    }
-                },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .onGloballyPositioned { coordinates ->
+                        val start = coordinates.positionInParent().x.roundToInt()
+                        val width = coordinates.size.width
+                        val known = frames[index]
+                        if (known == null || known.first != start || known.second != width) {
+                            frames[index] = start to width
+                        }
+                    },
                 shape = RoundedCornerShape(16.dp),
                 color = fill,
             ) {
-                Text(
-                    label,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    color = ink,
-                    style = MiuixTheme.textStyles.button,
-                    maxLines = 1,
-                )
+                Box(
+                    Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        label,
+                        color = ink,
+                        style = MiuixTheme.textStyles.button,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
@@ -875,52 +886,81 @@ private fun PluginChoicePanel(
     onChoose: (Int) -> Unit,
     onClose: () -> Unit,
 ) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(max = 280.dp)
-            .clip(RoundedCornerShape(CmsSheetChrome.RADIUS_DP.dp))
-            .background(MiuixTheme.colorScheme.surfaceContainer)
-            .padding(16.dp),
-    ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(sheet.kind, color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body1)
-            Text(
-                "关闭",
-                modifier = Modifier.clickable(onClick = onClose).padding(8.dp),
-                color = MiuixTheme.colorScheme.primary,
-                style = MiuixTheme.textStyles.button,
-            )
-        }
-        if (sheet.note.isNotBlank()) {
-            Text(
-                sheet.note,
-                modifier = Modifier.padding(top = 4.dp),
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                style = MiuixTheme.textStyles.footnote1,
-            )
-        }
-        if (sheet.busy && sheet.rows.isEmpty()) {
-            InfiniteProgressIndicator(Modifier.padding(top = 12.dp))
-        }
-        sheet.rows.forEachIndexed { index, row ->
-            val timing = when {
-                row.latencyMs >= 0 -> "${row.latencyMs}ms"
-                sheet.busy -> "检测中"
-                else -> "不可用"
+    val windowCap = PortraitSheet.maxHeightDp(LocalConfiguration.current.screenHeightDp).dp
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val cap = if (maxHeight == Dp.Infinity) windowCap else minOf(maxHeight, windowCap)
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = cap)
+                .clip(RoundedCornerShape(CmsSheetChrome.RADIUS_DP.dp))
+                .background(MiuixTheme.colorScheme.surfaceContainer)
+                .padding(16.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    sheet.kind,
+                    modifier = Modifier.weight(1f),
+                    color = MiuixTheme.colorScheme.onSurface,
+                    style = MiuixTheme.textStyles.body1,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Box(
+                    Modifier.heightIn(min = 48.dp).clickable(onClick = onClose).padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "关闭",
+                        color = MiuixTheme.colorScheme.primary,
+                        style = MiuixTheme.textStyles.button,
+                    )
+                }
             }
-            val mark = if (row.selected) " · 当前" else ""
-            Text(
-                "${row.label} · $timing$mark",
-                modifier = Modifier
+            if (sheet.note.isNotBlank()) {
+                Text(
+                    sheet.note,
+                    modifier = Modifier.padding(top = 4.dp),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    style = MiuixTheme.textStyles.footnote1,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Column(
+                Modifier
                     .fillMaxWidth()
-                    .clickable { onChoose(index) }
-                    .padding(vertical = 10.dp),
-                color = MiuixTheme.colorScheme.onSurface,
-                style = MiuixTheme.textStyles.body2,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                if (sheet.busy && sheet.rows.isEmpty()) {
+                    InfiniteProgressIndicator(Modifier.padding(top = 12.dp))
+                }
+                sheet.rows.forEachIndexed { index, row ->
+                    val timing = when {
+                        row.latencyMs >= 0 -> "${row.latencyMs}ms"
+                        sheet.busy -> "检测中"
+                        else -> "不可用"
+                    }
+                    val mark = if (row.selected) " · 当前" else ""
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable { onChoose(index) }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Text(
+                            "${row.label} · $timing$mark",
+                            color = MiuixTheme.colorScheme.onSurface,
+                            style = MiuixTheme.textStyles.body2,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1051,6 +1091,7 @@ internal fun CmsEpisodeChip(
     }
     Box(
         modifier
+            .heightIn(min = 48.dp)
             .cmsPressed(onClick = onClick)
             .clip(RoundedCornerShape(16.dp))
             .background(fill)

@@ -84,6 +84,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -107,6 +108,7 @@ import com.holyvideo.app.cms.CmsWaitCue
 import com.holyvideo.app.cms.CmsEpisodePagerPolicy
 import com.holyvideo.app.cms.CmsVideoTouch
 import com.holyvideo.app.cms.CmsLandscapeBarMetrics
+import com.holyvideo.app.cms.CmsTransportMetrics
 import com.holyvideo.app.cms.CmsPageCover
 import com.holyvideo.app.cms.CmsPlayerGestures
 import com.holyvideo.app.cms.CmsSheetChrome
@@ -1065,26 +1067,35 @@ private fun CmsTransport(
     onQuality: () -> Unit,
     onRotate: () -> Unit,
 ) {
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        CmsEpisodeBar(episodeCount, onEpisodes, Modifier.weight(1f))
-        CmsRoundButton(onMute) {
-            CmsGlyph(if (muted) R.drawable.ic_volume_off else R.drawable.ic_volume_on, if (muted) "开声" else "静音")
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val gap = CmsTransportMetrics.gapDp(maxWidth.value.toInt()).dp
+        val button = CmsTransportMetrics.BUTTON_DP.dp
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(gap),
+        ) {
+            CmsEpisodeBar(episodeCount, onEpisodes, Modifier.weight(1f), height = button)
+            CmsRoundButton(onMute, diameter = button) {
+                CmsGlyph(if (muted) R.drawable.ic_volume_off else R.drawable.ic_volume_on, if (muted) "开声" else "静音")
+            }
+            CmsRoundButton(onQuality, diameter = button) { CmsGlyph(R.drawable.ic_quality, "清晰度") }
+            CmsRoundButton(onRotate, diameter = button) { CmsGlyph(R.drawable.ic_rotate, "横屏") }
         }
-        CmsRoundButton(onQuality) { CmsGlyph(R.drawable.ic_quality, "清晰度") }
-        CmsRoundButton(onRotate) { CmsGlyph(R.drawable.ic_rotate, "横屏") }
     }
 }
 
 @Composable
-private fun CmsEpisodeBar(count: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun CmsEpisodeBar(
+    count: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    height: Dp = CmsLandscapeBarMetrics.CONTROL_DP.dp,
+) {
     Row(
         modifier
-            .height(44.dp)
-            .clip(RoundedCornerShape(22.dp))
+            .height(height)
+            .clip(RoundedCornerShape(height / 2))
             .background(Color.White.copy(alpha = 0.16f))
             .cmsPressed(onClick = onClick)
             .padding(horizontal = 16.dp),
@@ -1106,11 +1117,12 @@ private fun CmsEpisodeBar(count: Int, onClick: () -> Unit, modifier: Modifier = 
 private fun CmsRoundButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    diameter: Dp = CmsLandscapeBarMetrics.CONTROL_DP.dp,
     icon: @Composable () -> Unit,
 ) {
     Box(
         modifier
-            .size(44.dp)
+            .size(diameter)
             .clip(CircleShape)
             .background(Color.White.copy(alpha = 0.16f))
             .cmsPressed(onClick = onClick),
@@ -1165,6 +1177,11 @@ private fun CmsPlayerButton(label: String, modifier: Modifier = Modifier, onClic
     )
 }
 
+@Composable
+private fun cmsSheetCap(): Dp {
+    return PortraitSheet.maxHeightDp(LocalConfiguration.current.screenHeightDp).dp
+}
+
 private fun Modifier.cmsBottomCard(): Modifier = this
     .fillMaxWidth()
     .padding(
@@ -1205,7 +1222,9 @@ private fun CmsChoiceOverlay(
             Modifier
                 .align(Alignment.BottomCenter)
                 .cmsBottomCard()
+                .heightIn(max = cmsSheetCap())
                 .background(MiuixTheme.colorScheme.surface)
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
         ) {
             ChoiceBlock(title, null, labels, selected, onSelect = onSelect)
@@ -1226,7 +1245,7 @@ private fun CmsEpisodeSheet(
             Modifier
                 .align(Alignment.BottomCenter)
                 .cmsBottomCard()
-                .heightIn(max = 360.dp)
+                .heightIn(max = cmsSheetCap())
                 .background(MiuixTheme.colorScheme.surface)
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
@@ -1259,7 +1278,9 @@ private fun CmsQualitySheet(
             Modifier
                 .align(Alignment.BottomCenter)
                 .cmsBottomCard()
+                .heightIn(max = cmsSheetCap())
                 .background(MiuixTheme.colorScheme.surface)
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
         ) {
             Text("清晰度", color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body1)

@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -430,6 +429,11 @@ internal fun catalogCoverSide(cardWidth: Dp): Dp {
     return wanted.coerceAtMost((cardWidth - textFloor).coerceAtLeast(0.dp))
 }
 
+/** 资源卡实际宽度：窗口宽减去 [HolyPage] 左右沟槽。公式仍按卡宽计算。 */
+internal fun catalogCardWidth(windowWidth: Dp): Dp {
+    return (windowWidth - (HolyPageGutterDp * 2).dp).coerceAtLeast(0.dp)
+}
+
 internal fun sourceMarkSize(cardWidth: Dp): Dp = catalogCoverSide(cardWidth) * SourceMarkScale
 
 internal fun catalogBatchEnabled(
@@ -669,7 +673,7 @@ internal fun CatalogCard(
                     }
                 }
                 CatalogCoverPane(
-                    modifier = Modifier.requiredSize(side).clipToBounds().then(playTarget()),
+                    modifier = Modifier.size(side).clipToBounds().then(playTarget()),
                     platform = item.sourcePlatform,
                     showPhoto = showPhoto,
                     photo = when {

@@ -234,6 +234,15 @@ object DockedBarSpec {
     const val LARGE_FONT_SCALE = 1.6f
     const val LABEL_LINE_DP = 14
     const val LARGE_LABEL_LINE_DP = 20
+
+    /** 1.6 以下保持 11dp，达到 1.6 才放大。中间字号不另做冻结。 */
+    fun labelDp(fontScale: Float): Int {
+        return if (fontScale >= LARGE_FONT_SCALE) LARGE_LABEL_DP else LABEL_DP
+    }
+
+    fun labelLineDp(fontScale: Float): Int {
+        return if (fontScale >= LARGE_FONT_SCALE) LARGE_LABEL_LINE_DP else LABEL_LINE_DP
+    }
     const val LABEL_GAP_DP = 1
     const val PILL_DP = 48
     const val OVERHANG_DP = 5
