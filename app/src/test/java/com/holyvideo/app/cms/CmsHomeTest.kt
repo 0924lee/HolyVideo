@@ -1,0 +1,254 @@
+package com.holyvideo.app.cms
+
+import com.holyvideo.app.plugin.PluginCapabilities
+import com.holyvideo.app.plugin.PluginChannel
+import com.holyvideo.app.plugin.PluginDocument
+import com.holyvideo.app.plugin.PluginPackageParser
+import com.holyvideo.app.plugin.PluginSort
+import com.holyvideo.app.shell.ShellNavigation
+import com.holyvideo.app.shell.ShellPage
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class CmsHomeTest {
+    @Test
+    fun doorsStayHiddenUntilTheSourceHasThatCapability() {
+        val none = caps()
+        assertTrue(CmsHomePlan.doors(none).isEmpty())
+        val home = CmsHomePlan.doors(caps(home = true, tags = true))
+        assertEquals(listOf(CmsDoorKind.Latest, CmsDoorKind.Tags), home.map { it.kind })
+        assertFalse(home.any { it.kind == CmsDoorKind.Topics })
+        assertFalse(home.any { it.kind == CmsDoorKind.Authors })
+        assertFalse(home.any { it.kind == CmsDoorKind.Ranking })
+    }
+
+    @Test
+    fun subscriptionHomeKeepsLatestAndCategoriesOnly() {
+        val plan = CmsHomePlan.subscription(
+            listOf(
+                CmsCategory("1", "甲"),
+                CmsCategory("", "空"),
+                CmsCategory("2", "乙"),
+            ),
+        )
+        assertEquals(listOf(CmsDoorKind.Latest), plan.doors.map { it.kind })
+        assertEquals(listOf("最近上新", "甲", "乙"), plan.rails.map { it.title })
+    }
+
+    @Test
+    fun channelRailsKeepSortsAndDoNotInventTopicRows() {
+        val plan = CmsHomePlan.rails(
+            caps(home = true),
+            listOf(PluginChannel("clips", "片段", listOf(PluginSort("new", "最新", true)), route = "clips-route")),
+        )
+        assertEquals(listOf(CmsRailKind.Latest, CmsRailKind.Channel), plan.map { it.kind })
+        assertEquals("clips-route", plan.last().route)
+        assertEquals("最新", plan.last().sorts.single().name)
+    }
+
+    @Test
+    fun shelfShowsAboutTwoAndAQuarterCards() {
+        val card = CmsShelf.cardWidthDp(328f, 12f)
+        val visible = (328f + 12f) / (card + 12f)
+        assertTrue(visible in 2.1f..2.4f)
+        assertTrue(card < 328f / 2f)
+    }
+
+    @Test
+    fun lightDissolveIsTheLightPageAndDarkIsNotAResidue() {
+        assertEquals(0xFFF3F5F8.toInt(), CmsHeroTone.LIGHT)
+        assertEquals(0xFF07080C.toInt(), CmsHeroTone.DARK)
+        assertEquals(CmsHeroTone.LIGHT, CmsHeroTone.argb(false))
+        assertEquals(CmsHeroTone.DARK, CmsHeroTone.argb(true))
+        assertTrue(CmsHeroTone.usesLiveBlur(true))
+        assertFalse(CmsHeroTone.usesLiveBlur(false))
+        val light = CmsHeroTone.LIGHT
+        val red = (light shr 16) and 0xFF
+        val green = (light shr 8) and 0xFF
+        val blue = light and 0xFF
+        assertTrue(red > 200 && green > 200 && blue > 200)
+        assertTrue(((CmsHeroTone.DARK shr 16) and 0xFF) < 40)
+    }
+
+    @Test
+    fun missingScoreAndMarksStayOffTheCard() {
+        assertNull(CmsPosterCopy.scoreText(""))
+        assertNull(CmsPosterCopy.scoreText("0"))
+        assertEquals("8.3", CmsPosterCopy.scoreText("8.30"))
+        assertEquals("8.3分 · 甲类", CmsPosterCopy.metaLine("8.3", "甲类,乙类", "电影", "大陆"))
+        assertEquals("电影 · 大陆", CmsPosterCopy.metaLine("", "", "电影", "大陆"))
+        assertEquals("2.4万", CmsPosterCopy.hitsText("24000"))
+        assertNull(CmsPosterCopy.hitsText("0"))
+        assertNull(CmsPosterCopy.hitsText(""))
+        assertTrue(CmsPosterCopy.marks(emptyList()).isEmpty())
+    }
+
+    @Test
+    fun episodeWindowsPageByTwenty() {
+        val ranges = CmsEpisodeWindows.ranges(45)
+        assertEquals(listOf(0..19, 20..39, 40..44), ranges)
+        assertEquals("21-40", CmsEpisodeWindows.label(ranges[1]))
+        assertEquals(1, CmsEpisodeWindows.indexFor(21, 45))
+        assertTrue(CmsEpisodeWindows.ranges(0).isEmpty())
+    }
+
+    @Test
+    fun continueUsesTheSavedEpisodeAndFallsBackToResume() {
+        val fresh = CmsWatch.choose(null, emptyMap(), "cat", "vod", listOf("主线"), listOf(10))
+        assertEquals("播放", fresh.label)
+        assertFalse(fresh.continued)
+        val saved = CmsWatchMark(0, 5, 0L, "主线")
+        val next = CmsWatch.choose(saved, emptyMap(), "cat", "vod", listOf("主线"), listOf(10))
+        assertEquals("继续播放", next.label)
+        assertEquals("第6集", next.episodeLabel)
+        assertEquals(5, next.episodeIndex)
+        val key = CmsProgress.key("cat", "vod", "主线", 3)
+        val fromResume = CmsWatch.choose(null, mapOf(key to 4_000L), "cat", "vod", listOf("主线"), listOf(10))
+        assertTrue(fromResume.continued)
+        assertEquals(3, fromResume.episodeIndex)
+        val round = CmsWatch.decode(CmsWatch.encode(saved))
+        assertEquals(saved, round)
+    }
+
+    @Test
+    fun listBackReturnsToDetailOrSource() {
+        val source = ShellNavigation.openCms("catalog")
+        val detail = ShellNavigation.openCmsDetail(source, "7", "示例", "https://cdn.example/a.jpg")
+        val tags = ShellNavigation.openCmsList(detail, "tag", "甲类", "甲类")
+        assertEquals(ShellPage.CmsDetail, ShellNavigation.back(tags)?.page)
+        assertEquals("", ShellNavigation.back(tags)?.cmsListKind)
+        val fromSource = ShellNavigation.openCmsList(source, "latest", "", "最近上新")
+        val opened = ShellNavigation.openCmsDetail(fromSource, "8", "下一则", "https://cdn.example/b.jpg")
+        val backToList = ShellNavigation.back(opened)
+        assertEquals(ShellPage.CmsList, backToList?.page)
+        assertEquals("latest", backToList?.cmsListKind)
+        assertEquals(ShellPage.CmsSource, ShellNavigation.back(backToList!!)?.page)
+    }
+
+    @Test
+    fun manifestReadsTopicFlagsAndMoreLabel() {
+        val document = PluginPackageParser.parse(packageJson())
+        assertTrue(document.capabilities.topics)
+        assertTrue(document.capabilities.authors)
+        assertTrue(document.capabilities.rankings)
+        assertFalse(document.capabilities.posts)
+        val channel = document.channels.single()
+        assertEquals("片段", channel.label)
+        assertEquals("route-1", channel.route)
+        assertEquals("post", channel.kind)
+        assertTrue(channel.posts)
+        val doors = CmsHomePlan.plugin(document).doors.map { it.kind }
+        assertEquals(
+            listOf(CmsDoorKind.Latest, CmsDoorKind.Ranking, CmsDoorKind.Topics, CmsDoorKind.Authors),
+            doors,
+        )
+    }
+
+    @Test
+    fun parserKeepsScoreHitsAndExplicitMarksOnly() {
+        val page = com.holyvideo.app.plugin.PluginPages.page(
+            """{"items":[{"id":"1","title":"甲","vod_score":"9.1","vod_hits":"1200","vod_tag":"都市","original":true}]}""",
+            1,
+        )
+        val item = page.items.single()
+        assertEquals("9.1", item.score)
+        assertEquals("1200", item.hits)
+        assertEquals("都市", item.tag)
+        assertEquals(listOf("原创"), item.marks)
+        val plain = com.holyvideo.app.plugin.PluginPages.page(
+            """{"items":[{"id":"2","title":"乙"}]}""",
+            1,
+        ).items.single()
+        assertEquals("", plain.score)
+        assertTrue(plain.marks.isEmpty())
+        assertFalse(CmsHomePlan.videoList(com.holyvideo.app.cms.CmsPage(listOf(plain.copy(pic = "")), 1, 1, 1)))
+    }
+
+    @Test
+    fun heroBlurAndGlassSamplingStayOnSeparateApis() {
+        val browse = source("app/src/main/java/com/holyvideo/app/ui/compose/CmsBrowseScreens.kt")
+        val hero = slice(browse, "private fun CmsHeroCover(")
+        val door = slice(browse, "private fun CmsDoorChip(")
+        val cover = slice(browse, "private fun CmsCoverCell(")
+        assertTrue(hero.contains("isRenderEffectSupported()"))
+        assertFalse(hero.contains("isRuntimeShaderSupported"))
+        assertTrue(door.contains("isRuntimeShaderSupported()"))
+        assertFalse(door.contains("isRenderEffectSupported"))
+        assertTrue(hero.contains("CmsHeroTone"))
+        assertTrue(hero.contains("cmsBlurMask()"))
+        val mask = slice(browse, "private fun Modifier.cmsBlurMask")
+        assertTrue(mask.contains("BlendMode.DstIn"))
+        assertTrue(hero.contains("ContentScale.Crop"))
+        assertFalse(hero.contains("ContentScale.Fit"))
+        assertTrue(cover.contains("ContentScale.Crop"))
+        assertFalse(cover.contains("ContentScale.Fit"))
+        assertFalse(cover.contains("surfaceContainer"))
+        assertTrue(cover.contains("padding(top = 8.dp)"))
+        assertTrue(cover.contains("padding(top = 2.dp)"))
+        val versions = source("gradle/libs.versions.toml")
+        assertTrue(versions.contains("miuix = \"0.9.5-rc01\""))
+        assertFalse(versions.contains("miuix-nav"))
+    }
+
+    private fun slice(text: String, start: String): String {
+        val from = text.indexOf(start)
+        assertTrue(from >= 0)
+        val next = text.indexOf("\nprivate fun ", from + start.length)
+        return text.substring(from, if (next < 0) text.length else next)
+    }
+
+    private fun source(relative: String): String {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        repeat(6) {
+            val current = dir ?: return@repeat
+            val found = File(current, relative)
+            if (found.isFile) return found.readText()
+            dir = current.parentFile
+        }
+        error("$relative not found")
+    }
+
+    private fun caps(
+        home: Boolean = false,
+        tags: Boolean = false,
+    ) = PluginCapabilities(
+        home = home,
+        search = false,
+        categories = false,
+        tags = tags,
+        episodes = false,
+        related = false,
+        hls = false,
+        mp4 = false,
+        lines = false,
+    )
+
+    private fun packageJson(): String = """
+        {
+          "schemaVersion": 1,
+          "manifest": {
+            "id": "com.example.source",
+            "name": "示例源",
+            "version": "1.0.0",
+            "apiVersion": "1",
+            "runtime": {"kind": "quickjs", "entry": "inline"},
+            "network": {"origins": ["https://cdn.example"]},
+            "capabilities": {
+              "home": true,
+              "catalog": {"topics": true, "authors": true, "rankings": true}
+            },
+            "catalog": {
+              "channels": [
+                {"id": "clips", "moreLabel": "片段", "moreKind": "post", "moreCate": "route-1"}
+              ]
+            }
+          },
+          "code": "module.exports = {}",
+          "updateUrls": ["https://cdn.example/pack.json"]
+        }
+    """.trimIndent()
+}

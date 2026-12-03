@@ -202,6 +202,48 @@ class PluginRepository(
         }
     }
 
+    suspend fun document(catalogId: String): PluginDocument = withContext(Dispatchers.IO) {
+        load(catalogId)
+    }
+
+    suspend fun hotTags(catalogId: String): List<String> = withContext(Dispatchers.IO) {
+        val payload = optionalRaw(catalogId, "hotTags", "{}")
+        val parsed = if (payload == null) emptyList() else PluginPages.tags(payload)
+        if (parsed.isNotEmpty()) parsed else tags(catalogId)
+    }
+
+    suspend fun tagVideos(catalogId: String, tag: String, page: Int): CmsPage = withContext(Dispatchers.IO) {
+        val safe = page.coerceAtLeast(1)
+        val quoted = jsonQuote(tag.trim())
+        val payload = optionalRaw(catalogId, "tagVideos", """{"tag":$quoted,"page":$safe,"size":20}""")
+        if (payload == null) return@withContext search(catalogId, tag, safe)
+        finishPage(catalogId, "tag", safe, PluginPages.page(payload, safe))
+    }
+
+    suspend fun topics(catalogId: String, page: Int): CmsPage? = optionalListing(catalogId, "topics", page)
+
+    suspend fun topicVideos(catalogId: String, topic: String, page: Int): CmsPage = namedListing(
+        catalogId,
+        topic,
+        page,
+        "topicVideos",
+        "topic",
+    )
+
+    suspend fun authors(catalogId: String, page: Int): CmsPage? = optionalListing(catalogId, "authors", page)
+
+    suspend fun authorVideos(catalogId: String, author: String, page: Int): CmsPage = namedListing(
+        catalogId,
+        author,
+        page,
+        "authorVideos",
+        "author",
+    )
+
+    suspend fun rankings(catalogId: String, page: Int): CmsPage? {
+        return optionalListing(catalogId, "rankings", page) ?: optionalListing(catalogId, "hot", page)
+    }
+
     suspend fun related(catalogId: String, vodId: String): List<com.holyvideo.app.cms.CmsItem> {
         val quoted = jsonQuote(vodId)
         val items = when (val call = invoke(catalogId, "related", """{"id":$quoted}""")) {
@@ -370,6 +412,33 @@ class PluginRepository(
             PluginListingCacheEntity(catalogId, kind, query, page, payload, System.currentTimeMillis()),
         )
         return finishPage(catalogId, kind, page, PluginPages.page(payload, page))
+    }
+
+    private suspend fun optionalListing(catalogId: String, method: String, page: Int): CmsPage? = withContext(Dispatchers.IO) {
+        val safe = page.coerceAtLeast(1)
+        val payload = optionalRaw(catalogId, method, """{"page":$safe,"size":20}""") ?: return@withContext null
+        finishPage(catalogId, method, safe, PluginPages.page(payload, safe))
+    }
+
+    private suspend fun namedListing(
+        catalogId: String,
+        name: String,
+        page: Int,
+        method: String,
+        field: String,
+    ): CmsPage = withContext(Dispatchers.IO) {
+        val safe = page.coerceAtLeast(1)
+        val quoted = jsonQuote(name.trim())
+        val payload = optionalRaw(catalogId, method, """{"$field":$quoted,"page":$safe,"size":20}""")
+        if (payload == null) return@withContext search(catalogId, name, safe)
+        finishPage(catalogId, method, safe, PluginPages.page(payload, safe))
+    }
+
+    private suspend fun optionalRaw(catalogId: String, method: String, args: String): String? {
+        return when (val call = invoke(catalogId, method, args)) {
+            is PluginCall.Missing -> null
+            is PluginCall.Value -> call.json
+        }
     }
 
     private suspend fun callRaw(catalogId: String, method: String, args: String, missing: String): String {

@@ -840,6 +840,7 @@ internal fun HolyPage(
     headerSeed: Dp = 0.dp,
     scrollState: ScrollState? = null,
     onScrollViewport: ((topPx: Float, bottomPx: Float) -> Unit)? = null,
+    contentBleed: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (footer != null && overlayFooter) {
@@ -944,9 +945,9 @@ internal fun HolyPage(
                     },
                 )
                 .then(if (scrolling) Modifier.verticalScroll(scroll) else Modifier)
-                .padding(top = if (glassHeader) barHeight else 0.dp)
-                .padding(horizontal = HolyPageGutterDp.dp)
-                .padding(bottom = 20.dp + if (footer == null) extraBottom else 0.dp),
+                .padding(top = if (glassHeader && !contentBleed) barHeight else 0.dp)
+                .padding(horizontal = if (contentBleed) 0.dp else HolyPageGutterDp.dp)
+                .padding(bottom = if (contentBleed) 0.dp else 20.dp + if (footer == null) extraBottom else 0.dp),
         ) {
             val scope = this
             CompositionLocalProvider(LocalHolyViewport provides viewport) {

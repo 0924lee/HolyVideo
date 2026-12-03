@@ -335,7 +335,7 @@ private fun CatalogPager(
             onPlay = { id -> library.play(id) },
         )
     }
-    val cmsSourceOpen = place.page == ShellPage.CmsSource || place.page == ShellPage.CmsDetail
+    val cmsSourceOpen = place.page == ShellPage.CmsSource || place.page == ShellPage.CmsDetail || place.page == ShellPage.CmsList
     AnimatedVisibility(
         visible = cmsSourceOpen,
         modifier = Modifier.fillMaxSize(),
@@ -352,10 +352,13 @@ private fun CatalogPager(
     ) {
         CmsSourceScreen(
             library = library,
-            catalogId = place.cmsCatalogId,
+            place = place,
             onBack = { library.requestPlace(ShellNavigation.back(place) ?: place) },
             onOpenDetail = { vodId, title, pic, stream ->
                 library.requestPlace(ShellNavigation.openCmsDetail(place, vodId, title, pic, stream))
+            },
+            onOpenList = { kind, id, title ->
+                library.requestPlace(ShellNavigation.openCmsList(place, kind, id, title))
             },
         )
     }
@@ -378,6 +381,12 @@ private fun CatalogPager(
             library = library,
             place = place,
             onBack = { library.requestPlace(ShellNavigation.back(place) ?: place) },
+            onOpenTag = { tag ->
+                library.requestPlace(ShellNavigation.openCmsList(place, "tag", tag, tag))
+            },
+            onOpenDetail = { vodId, title, pic, stream ->
+                library.requestPlace(ShellNavigation.openCmsDetail(place, vodId, title, pic, stream))
+            },
         )
     }
     val aboutOpen = place.tab == MainTab.Settings && place.page == ShellPage.About

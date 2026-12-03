@@ -13,6 +13,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 
@@ -262,7 +263,40 @@ object PluginPages {
             area = scalar(obj["area"]).ifBlank { scalar(obj["vod_area"]) },
             remarks = scalar(obj["remarks"]).ifBlank { scalar(obj["vod_remarks"]) }.ifBlank { scalar(obj["episode"]) },
             pics = pics,
+            score = scalar(obj["score"]).ifBlank { scalar(obj["vod_score"]) }.ifBlank { scalar(obj["rating"]) },
+            hits = scalar(obj["hits"]).ifBlank { scalar(obj["vod_hits"]) }.ifBlank { scalar(obj["views"]) }
+                .ifBlank { scalar(obj["playCount"]) },
+            tag = scalar(obj["vod_tag"]).ifBlank { scalar(obj["tag"]) }.ifBlank { strings(obj, "tags").joinToString(",") },
+            marks = cornerMarks(obj),
         )
+    }
+
+    private fun cornerMarks(obj: JsonObject): List<String> {
+        val found = mutableListOf<String>()
+        fun add(raw: String) {
+            val text = raw.trim()
+            if (text.isNotBlank() && text.length <= 8 && text !in found) found += text
+        }
+        listOf("badge", "vod_badge", "mark", "corner").forEach { key -> add(scalar(obj[key])) }
+        listOf("badges", "marks").forEach { key ->
+            (obj[key] as? JsonArray)?.forEach { element ->
+                when (element) {
+                    is JsonPrimitive -> add(scalar(element))
+                    is JsonObject -> add(scalar(element["name"]).ifBlank { scalar(element["label"]) })
+                    else -> Unit
+                }
+            }
+        }
+        if (truth(obj, "isNew") || truth(obj, "new")) add("新片")
+        if (truth(obj, "original")) add("原创")
+        if (truth(obj, "hot")) add("热播")
+        return found
+    }
+
+    private fun truth(obj: JsonObject, key: String): Boolean {
+        if (!obj.containsKey(key)) return false
+        val primitive = obj[key] as? JsonPrimitive ?: return false
+        return primitive.booleanOrNull == true || primitive.contentOrNull == "true" || primitive.intOrNull == 1
     }
 
     fun withCovers(page: CmsPage, origin: String): CmsPage {

@@ -35,6 +35,10 @@ data class PluginCapabilities(
     val hls: Boolean,
     val mp4: Boolean,
     val lines: Boolean,
+    val topics: Boolean = false,
+    val authors: Boolean = false,
+    val rankings: Boolean = false,
+    val posts: Boolean = false,
 ) {
     fun summary(): String {
         val parts = buildList {
@@ -42,6 +46,10 @@ data class PluginCapabilities(
             if (search) add("搜索")
             if (categories) add("分类")
             if (tags) add("标签")
+            if (topics) add("专题")
+            if (authors) add("作者")
+            if (rankings) add("热门")
+            if (posts) add("图文")
             if (related) add("相关")
             if (lines) add("线路")
             if (episodes) add("选集")
@@ -219,6 +227,10 @@ object PluginPackageParser {
             hls = flag(playback, "hls"),
             mp4 = flag(playback, "mp4"),
             lines = flag(obj, "lines"),
+            topics = flag(catalog, "topics") || flag(obj, "topics"),
+            authors = flag(catalog, "authors") || flag(obj, "authors"),
+            rankings = flag(catalog, "rankings") || flag(obj, "rankings"),
+            posts = flag(catalog, "posts") || flag(obj, "posts"),
         )
     }
 
@@ -237,9 +249,13 @@ object PluginPackageParser {
         return array.mapNotNull { element ->
             val obj = element as? JsonObject ?: return@mapNotNull null
             val id = primitive(obj["id"]).ifBlank { primitive(obj["key"]) }
-            val label = primitive(obj["label"]).ifBlank { primitive(obj["name"]) }.ifBlank { id }
-            if (id.isBlank()) return@mapNotNull null
             val preview = obj["preview"] as? JsonObject
+            val label = primitive(obj["label"])
+                .ifBlank { primitive(obj["name"]) }
+                .ifBlank { primitive(preview?.get("moreLabel")) }
+                .ifBlank { primitive(obj["moreLabel"]) }
+                .ifBlank { id }
+            if (id.isBlank()) return@mapNotNull null
             val kind = primitive(obj["kind"])
                 .ifBlank { primitive(preview?.get("moreKind")) }
                 .ifBlank { primitive(obj["moreKind"]) }

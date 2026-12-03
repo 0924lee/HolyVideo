@@ -1,5 +1,7 @@
 package com.holyvideo.app.ui.compose
 
+import android.graphics.Bitmap
+import android.graphics.Shader
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -30,10 +33,15 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -55,7 +63,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
@@ -67,6 +83,7 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -75,7 +92,23 @@ import com.holyvideo.app.HolyVideoApp
 import com.holyvideo.app.plugin.PluginCover
 import com.holyvideo.app.plugin.PluginCoverImages
 import com.holyvideo.app.cms.CmsCategory
+import com.holyvideo.app.cms.CmsDoor
+import com.holyvideo.app.cms.CmsDoorKind
+import com.holyvideo.app.cms.CmsEpisodeWindows
+import com.holyvideo.app.cms.CmsHeroTone
+import com.holyvideo.app.cms.CmsHomeLayout
+import com.holyvideo.app.cms.CmsHomePlan
 import com.holyvideo.app.cms.CmsListCopy
+import com.holyvideo.app.cms.CmsPage
+import com.holyvideo.app.cms.CmsRail
+import com.holyvideo.app.cms.CmsRailKind
+import com.holyvideo.app.cms.CmsShelf
+import com.holyvideo.app.cms.CmsWatch
+import com.holyvideo.app.plugin.PluginChannel
+import com.holyvideo.app.plugin.PluginRoutes
+import com.holyvideo.app.plugin.PluginSort
+import com.holyvideo.app.shell.Appearance
+import com.holyvideo.app.shell.ShellPage
 import com.holyvideo.app.cms.CmsChipReveal
 import com.holyvideo.app.cms.CmsDetail
 import com.holyvideo.app.cms.CmsItem
@@ -107,15 +140,24 @@ import kotlinx.coroutines.ensureActive
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.glassPanel
+import top.yukonga.miuix.kmp.material.GlassDefaults
+import top.yukonga.miuix.kmp.material.GlassShape
+import top.yukonga.miuix.kmp.material.isRenderEffectSupported
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun CmsSourceScreen(
     library: LibraryViewModel,
-    catalogId: String,
+    place: ShellPlace,
     onBack: () -> Unit,
     onOpenDetail: (String, String, String, String) -> Unit,
+    onOpenList: (String, String, String) -> Unit,
 ) {
+    val catalogId = place.cmsCatalogId
+    val listing = place.page == ShellPage.CmsList ||
+        (place.page == ShellPage.CmsDetail && place.cmsListKind.isNotBlank())
     val context = LocalContext.current
     val app = context.applicationContext as HolyVideoApp
     val libraryState by library.ui.collectAsStateWithLifecycle()
@@ -125,21 +167,25 @@ fun CmsSourceScreen(
     val previews = libraryState.coverPreviews != false
     var query by remember { mutableStateOf("") }
     var submitted by remember { mutableStateOf("") }
-    var categories by remember { mutableStateOf<List<CmsCategory>>(emptyList()) }
-    var typeId by remember { mutableStateOf<String?>(null) }
+    var doors by remember { mutableStateOf<List<CmsDoor>>(emptyList()) }
+    var rails by remember { mutableStateOf<List<CmsRailRow>>(emptyList()) }
     var rows by remember { mutableStateOf<List<CmsItem>>(emptyList()) }
+    var names by remember { mutableStateOf<List<String>>(emptyList()) }
+    var sorts by remember { mutableStateOf<List<PluginSort>>(emptyList()) }
+    var sortIndex by remember(place.cmsListKind, place.cmsListId) { mutableIntStateOf(0) }
     var page by remember { mutableIntStateOf(1) }
     var pageCount by remember { mutableIntStateOf(1) }
     var loading by remember { mutableStateOf(true) }
     var loadingMore by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
-    var categoryError by remember { mutableStateOf("") }
     var refresh by remember { mutableIntStateOf(0) }
+    var searchFallback by remember { mutableStateOf(false) }
+    var homeScrolled by remember { mutableStateOf(false) }
     val grid = rememberLazyGridState()
     val density = LocalDensity.current
     val motion = CmsMotionClock.contentMs(rememberAnimatorScale())
     val listFade = remember { Animatable(0f) }
-    LaunchedEffect(catalogId, typeId, submitted, refresh) {
+    LaunchedEffect(catalogId, submitted, place.cmsListKind, refresh) {
         listFade.snapTo(0f)
     }
     LaunchedEffect(loading, rows, error) {
@@ -156,31 +202,94 @@ fun CmsSourceScreen(
     fun submitSearch() {
         submitted = CmsQuery.confirmed(query)
     }
-    LaunchedEffect(catalogId, refresh, plugin) {
+    LaunchedEffect(catalogId, refresh, plugin, listing) {
+        if (listing || submitted.isNotEmpty()) return@LaunchedEffect
         loading = true
-        categoryError = ""
-        categories = runCatching {
+        error = ""
+        val categories = runCatching {
             if (plugin) app.repository.plugins.categories(catalogId, refresh > 0)
             else app.repository.cms.categories(catalogId, refresh > 0)
         }.getOrElse {
-            categoryError = it.message ?: "分类加载失败"
+            error = it.message ?: "分类加载失败"
             emptyList()
         }
+        val plan = if (plugin) {
+            runCatching { CmsHomePlan.plugin(app.repository.plugins.document(catalogId)) }.getOrElse {
+                error = it.message ?: error
+                CmsHomeLayout(emptyList(), emptyList())
+            }
+        } else {
+            CmsHomePlan.subscription(categories)
+        }
+        doors = plan.doors
+        val fetched = coroutineScope {
+            plan.rails.map { rail ->
+                async {
+                    val items = runCatching {
+                        cmsPage(app, plugin, catalogId, railKind(rail.kind), rail.id, "", 1, refresh > 0)?.items.orEmpty()
+                    }.getOrDefault(emptyList())
+                    CmsRailRow(rail, items.take(CmsShelf.PREVIEW))
+                }
+            }.map { it.await() }
+        }
+        rails = fetched.filter { it.items.isNotEmpty() }
         loading = false
     }
-    LaunchedEffect(catalogId, submitted, typeId, refresh, plugin) {
+    LaunchedEffect(catalogId, submitted, listing, place.cmsListKind, place.cmsListId, sortIndex, refresh, plugin) {
+        if (listing && submitted.isNotEmpty() && place.cmsListKind in setOf("topics", "authors")) {
+            page = 1
+            loading = true
+            error = ""
+            names = emptyList()
+            val result = runCatching {
+                if (plugin) app.repository.plugins.search(catalogId, submitted, 1)
+                else app.repository.cms.search(catalogId, submitted, 1)
+            }
+            result.onSuccess {
+                rows = it.items
+                pageCount = it.pageCount
+                loading = false
+            }.onFailure {
+                rows = emptyList()
+                error = it.message ?: "加载失败"
+                loading = false
+            }
+            return@LaunchedEffect
+        }
+        if (listing) {
+            page = 1
+            loading = true
+            error = ""
+            searchFallback = false
+            names = emptyList()
+            rows = emptyList()
+            val kind = place.cmsListKind
+            val loaded = runCatching { cmsDirectory(app, plugin, catalogId, kind, place.cmsListId, sortIndex, refresh > 0) }
+            loaded.onSuccess { directory ->
+                sorts = directory.sorts
+                if (sortIndex > directory.sorts.lastIndex) sortIndex = 0
+                when {
+                    directory.fallback -> searchFallback = true
+                    directory.names.isNotEmpty() && directory.rows.isEmpty() -> names = directory.names
+                    else -> {
+                        rows = directory.rows
+                        pageCount = directory.pageCount
+                    }
+                }
+                loading = false
+            }.onFailure {
+                error = it.message ?: "加载失败"
+                loading = false
+            }
+            return@LaunchedEffect
+        }
+        if (submitted.isEmpty()) return@LaunchedEffect
         page = 1
         loading = true
         error = ""
         val result = runCatching {
-            if (submitted.isEmpty()) {
-                if (plugin) app.repository.plugins.browse(catalogId, typeId, 1, refresh > 0)
-                else app.repository.cms.browse(catalogId, typeId, 1, refresh > 0)
-            } else if (plugin) {
-                app.repository.plugins.search(catalogId, submitted, 1)
-            } else {
-                app.repository.cms.search(catalogId, submitted, 1)
-            }
+            if (plugin) app.repository.plugins.search(catalogId, submitted, 1)
+            else app.repository.cms.search(catalogId, submitted, 1)
         }
         result.onSuccess {
             rows = it.items
@@ -193,11 +302,11 @@ fun CmsSourceScreen(
         }
     }
     HolyPage(
-        title = title,
+        title = if (listing) place.cmsListTitle.ifBlank { title } else title,
         pageGlass = true,
         glassHeader = true,
         scrolling = false,
-        contentScrolled = grid.canScrollBackward,
+        contentScrolled = if (listing || submitted.isNotEmpty()) grid.canScrollBackward else homeScrolled,
         headerSeed = headerSeed,
         navigationIcon = {
             top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = onBack) {
@@ -237,113 +346,82 @@ fun CmsSourceScreen(
             )
         },
     ) {
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(CmsSourceGrid.MIN_CELL_DP.dp),
-            state = grid,
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(bottom = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(CmsSourceGrid.SPACING_DP.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column {
-                    CmsSourceSearch(query, { query = it }, onSubmit = { submitSearch() })
-                    CmsChips(
-                        labels = listOf("最新") + categories.map { it.typeName },
-                        selected = if (typeId == null) 0 else categories.indexOfFirst { it.typeId == typeId }.let { if (it < 0) 0 else it + 1 },
-                        onSelect = { index ->
-                            typeId = if (index <= 0) null else categories.getOrNull(index - 1)?.typeId
-                            submitted = if (query.isBlank()) "" else submitted
-                        },
-                    )
-                    Text(
-                        "资源来自你导入的站点。",
-                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        style = MiuixTheme.textStyles.footnote1,
-                    )
-                }
-            }
-            if (loading && rows.isEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                        InfiniteProgressIndicator()
+        if (!listing && submitted.isEmpty()) {
+            CmsSourceHome(
+                scrolled = { homeScrolled = it },
+                query = query,
+                doors = doors,
+                rails = rails,
+                previews = previews,
+                pluginCatalog = if (plugin) catalogId else "",
+                reload = refresh,
+                loading = loading && rails.isEmpty() && doors.isEmpty(),
+                error = error,
+                onQuery = { query = it },
+                onSubmit = { submitSearch() },
+                onRetry = { refresh += 1 },
+                onOpenDoor = { door -> onOpenList(door.kind.name.lowercase(), "", door.label) },
+                onOpenRail = { rail -> onOpenList(railKind(rail.kind), rail.id, rail.title) },
+                onOpenDetail = onOpenDetail,
+                onOpenTag = { tag -> onOpenList("tag", tag, tag) },
+            )
+        } else {
+            CmsPosterGrid(
+                grid = grid,
+                rows = rows,
+                names = names,
+                sorts = sorts,
+                sortIndex = sortIndex,
+                previews = previews,
+                pluginCatalog = if (plugin) catalogId else "",
+                reload = refresh,
+                loading = loading,
+                loadingMore = loadingMore,
+                error = error,
+                searching = !listing && submitted.isNotEmpty(),
+                searchFallback = searchFallback,
+                hasMore = page < pageCount && rows.isNotEmpty(),
+                fade = listFade.value,
+                query = query,
+                onQuery = { query = it },
+                onSubmit = { submitSearch() },
+                onSort = { sortIndex = it },
+                onName = { name ->
+                    val next = when (place.cmsListKind) {
+                        "topics" -> "topic"
+                        "authors" -> "author"
+                        else -> "tag"
                     }
-                }
-            }
-            val failure = when {
-                error.isNotBlank() -> error
-                !loading && rows.isEmpty() && submitted.isBlank() && categoryError.isNotBlank() -> categoryError
-                else -> ""
-            }
-            if (failure.isNotBlank() && rows.isEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Column {
-                        Text(
-                            CmsListCopy.shown(submitted.isNotBlank(), failure),
-                            color = MiuixTheme.colorScheme.onSurface,
-                            style = MiuixTheme.textStyles.body2,
-                        )
-                        Text(
-                            "重试",
-                            modifier = Modifier.clickable { refresh += 1 }.padding(top = 8.dp),
-                            color = MiuixTheme.colorScheme.primary,
-                            style = MiuixTheme.textStyles.button,
-                        )
-                    }
-                }
-            }
-            if (!loading && failure.isBlank() && rows.isEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text(
-                        CmsListCopy.placeholder(submitted.isNotBlank()),
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        style = MiuixTheme.textStyles.body2,
-                    )
-                }
-            }
-            items(rows, key = { it.vodId.ifBlank { it.name } }) { item ->
-                CmsCoverCell(
-                    item,
-                    previews,
-                    Modifier.graphicsLayer { alpha = listFade.value },
-                    pluginCatalog = if (plugin) catalogId else "",
-                    reload = refresh,
-                ) {
-                    onOpenDetail(item.vodId, item.name, item.pic, item.stream)
-                }
-            }
-            if (page < pageCount) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    LaunchedEffect(catalogId, submitted, typeId, page) {
-                        if (page >= pageCount) return@LaunchedEffect
-                        loadingMore = true
-                        val next = page + 1
-                        try {
-                            val result = runCatching {
-                                if (submitted.isEmpty()) {
-                                    if (plugin) app.repository.plugins.browse(catalogId, typeId, next, false)
-                                    else app.repository.cms.browse(catalogId, typeId, next, false)
-                                } else if (plugin) {
-                                    app.repository.plugins.search(catalogId, submitted, next)
-                                } else {
-                                    app.repository.cms.search(catalogId, submitted, next)
-                                }
+                    onOpenList(next, name, name)
+                },
+                onRetry = { refresh += 1 },
+                onOpen = { item -> onOpenDetail(item.vodId, item.name, item.pic, item.stream) },
+                onTag = { tag -> onOpenList("tag", tag, tag) },
+                onLoadMore = {
+                    if (page < pageCount && !loadingMore) {
+                    loadingMore = true
+                    val next = page + 1
+                    try {
+                        val searching = !listing || (submitted.isNotEmpty() && place.cmsListKind in setOf("topics", "authors"))
+                        val loaded = runCatching {
+                            if (searching) {
+                                if (plugin) app.repository.plugins.search(catalogId, submitted, next)
+                                else app.repository.cms.search(catalogId, submitted, next)
+                            } else {
+                                cmsPage(app, plugin, catalogId, place.cmsListKind, place.cmsListId, sorts.getOrNull(sortIndex)?.key.orEmpty(), next, false)
                             }
-                            result.onSuccess {
-                                page = next
-                                pageCount = it.pageCount
-                                rows = rows + it.items
-                            }
-                        } finally {
-                            loadingMore = false
+                        }.getOrNull()
+                        if (loaded != null) {
+                            page = next
+                            pageCount = loaded.pageCount
+                            rows = rows + loaded.items
                         }
+                    } finally {
+                        loadingMore = false
                     }
-                    Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
-                        if (loadingMore) InfiniteProgressIndicator()
                     }
-                }
-            }
+                },
+            )
         }
         if (plugin && openSheet != null) {
             PluginChoicePanel(
@@ -369,11 +447,415 @@ fun CmsSourceScreen(
     }
 }
 
+private data class CmsRailRow(val rail: CmsRail, val items: List<CmsItem>)
+
+private data class CmsDirectory(
+    val rows: List<CmsItem> = emptyList(),
+    val names: List<String> = emptyList(),
+    val sorts: List<PluginSort> = emptyList(),
+    val pageCount: Int = 1,
+    val fallback: Boolean = false,
+)
+
+private fun railKind(kind: CmsRailKind): String = when (kind) {
+    CmsRailKind.Latest -> "latest"
+    CmsRailKind.Ranking -> "ranking"
+    CmsRailKind.Channel -> "channel"
+}
+
+private suspend fun cmsDirectory(
+    app: HolyVideoApp,
+    plugin: Boolean,
+    catalogId: String,
+    kind: String,
+    id: String,
+    sortIndex: Int,
+    force: Boolean,
+): CmsDirectory {
+    if (!plugin && kind != "latest" && kind != "channel" && kind != "search") {
+        return CmsDirectory()
+    }
+    if (!plugin) {
+        val loaded = cmsPage(app, false, catalogId, kind, id, "", 1, force) ?: return CmsDirectory()
+        return CmsDirectory(rows = loaded.items, pageCount = loaded.pageCount)
+    }
+    val plugins = app.repository.plugins
+    when (kind) {
+        "tags" -> return CmsDirectory(names = plugins.hotTags(catalogId))
+        "topics" -> {
+            val loaded = plugins.topics(catalogId, 1) ?: return CmsDirectory(fallback = true)
+            return if (CmsHomePlan.videoList(loaded)) {
+                CmsDirectory(rows = loaded.items, pageCount = loaded.pageCount)
+            } else {
+                CmsDirectory(names = loaded.items.map { it.name }.filter { it.isNotBlank() }.distinct())
+            }
+        }
+        "authors" -> {
+            val loaded = plugins.authors(catalogId, 1) ?: return CmsDirectory(fallback = true)
+            return if (CmsHomePlan.videoList(loaded)) {
+                CmsDirectory(rows = loaded.items, pageCount = loaded.pageCount)
+            } else {
+                CmsDirectory(names = loaded.items.map { it.name }.filter { it.isNotBlank() }.distinct())
+            }
+        }
+    }
+    val channelSorts = if (kind == "channel") {
+        runCatching { plugins.document(catalogId).channels.firstOrNull { it.id == id }?.sorts.orEmpty() }.getOrDefault(emptyList())
+    } else {
+        emptyList()
+    }
+    val sort = channelSorts.getOrNull(sortIndex)?.key
+        ?: channelSorts.firstOrNull { it.default }?.key
+        ?: channelSorts.firstOrNull()?.key.orEmpty()
+    val loaded = cmsPage(app, true, catalogId, kind, id, sort, 1, force)
+        ?: return CmsDirectory(sorts = channelSorts)
+    return CmsDirectory(rows = loaded.items, pageCount = loaded.pageCount, sorts = channelSorts)
+}
+
+private suspend fun cmsPage(
+    app: HolyVideoApp,
+    plugin: Boolean,
+    catalogId: String,
+    kind: String,
+    id: String,
+    sortKey: String,
+    page: Int,
+    force: Boolean,
+): CmsPage? {
+    if (!plugin) {
+        return when (kind) {
+            "latest" -> app.repository.cms.browse(catalogId, null, page, force)
+            "channel" -> app.repository.cms.browse(catalogId, id.ifBlank { null }, page, force)
+            "search" -> app.repository.cms.search(catalogId, id, page)
+            else -> null
+        }
+    }
+    val plugins = app.repository.plugins
+    return when (kind) {
+        "latest" -> plugins.browse(catalogId, null, page, force)
+        "ranking" -> plugins.rankings(catalogId, page)
+        "search" -> plugins.search(catalogId, id, page)
+        "tag" -> plugins.tagVideos(catalogId, id, page)
+        "topic" -> plugins.topicVideos(catalogId, id, page)
+        "author" -> plugins.authorVideos(catalogId, id, page)
+        "channel" -> {
+            val channel = runCatching { plugins.document(catalogId).channels.firstOrNull { it.id == id } }.getOrNull()
+            val typeId = if (channel == null) id else PluginRoutes.chip(channel, sortKey)
+            plugins.browse(catalogId, typeId, page, force)
+        }
+        else -> null
+    }
+}
+
+@Composable
+private fun ColumnScope.CmsSourceHome(
+    scrolled: (Boolean) -> Unit,
+    query: String,
+    doors: List<CmsDoor>,
+    rails: List<CmsRailRow>,
+    previews: Boolean,
+    pluginCatalog: String,
+    reload: Int,
+    loading: Boolean,
+    error: String,
+    onQuery: (String) -> Unit,
+    onSubmit: () -> Unit,
+    onRetry: () -> Unit,
+    onOpenDoor: (CmsDoor) -> Unit,
+    onOpenRail: (CmsRail) -> Unit,
+    onOpenDetail: (String, String, String, String) -> Unit,
+    onOpenTag: (String) -> Unit,
+) {
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(list.canScrollBackward) { scrolled(list.canScrollBackward) }
+    LazyColumn(
+        state = list,
+        modifier = Modifier.weight(1f),
+        contentPadding = PaddingValues(bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        item {
+            Column(Modifier.padding(horizontal = HolyPageGutterDp.dp)) {
+                CmsSourceSearch(query, onQuery, onSubmit)
+                if (doors.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        doors.forEach { door ->
+                            CmsDoorChip(door) { onOpenDoor(door) }
+                        }
+                    }
+                }
+                Text(
+                    "资源来自你导入的站点。",
+                    modifier = Modifier.padding(top = 8.dp),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    style = MiuixTheme.textStyles.footnote1,
+                )
+            }
+        }
+        if (loading) {
+            item {
+                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    InfiniteProgressIndicator()
+                }
+            }
+        }
+        if (error.isNotBlank() && rails.isEmpty() && !loading) {
+            item {
+                Column(Modifier.padding(horizontal = HolyPageGutterDp.dp)) {
+                    Text(error, color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2)
+                    Text(
+                        "重试",
+                        modifier = Modifier.clickable(onClick = onRetry).padding(top = 8.dp),
+                        color = MiuixTheme.colorScheme.primary,
+                        style = MiuixTheme.textStyles.button,
+                    )
+                }
+            }
+        }
+        rails.forEach { row ->
+            item(key = row.rail.kind.name + row.rail.id) {
+                CmsRailBlock(row, previews, pluginCatalog, reload, onOpenRail, onOpenDetail, onOpenTag)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CmsRailBlock(
+    row: CmsRailRow,
+    previews: Boolean,
+    pluginCatalog: String,
+    reload: Int,
+    onOpenRail: (CmsRail) -> Unit,
+    onOpenDetail: (String, String, String, String) -> Unit,
+    onOpenTag: (String) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = HolyPageGutterDp.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                row.rail.title,
+                modifier = Modifier.weight(1f),
+                color = MiuixTheme.colorScheme.onSurface,
+                style = MiuixTheme.textStyles.body1,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                "全部",
+                modifier = Modifier.cmsPressed(onClick = { onOpenRail(row.rail) }).padding(8.dp),
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                style = MiuixTheme.textStyles.button,
+            )
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val card = CmsShelf.cardWidthDp(maxWidth.value, CmsSourceGrid.SPACING_DP.toFloat()).dp
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = HolyPageGutterDp.dp),
+                horizontalArrangement = Arrangement.spacedBy(CmsSourceGrid.SPACING_DP.dp),
+            ) {
+                items(row.items.size, key = { index ->
+                    val item = row.items[index]
+                    item.vodId.ifBlank { item.name } + index
+                }) { index ->
+                    val item = row.items[index]
+                    CmsCoverCell(
+                        item,
+                        previews,
+                        Modifier.width(card),
+                        pluginCatalog = pluginCatalog,
+                        reload = reload,
+                        onTag = onOpenTag,
+                    ) {
+                        onOpenDetail(item.vodId, item.name, item.pic, item.stream)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.CmsPosterGrid(
+    grid: androidx.compose.foundation.lazy.grid.LazyGridState,
+    rows: List<CmsItem>,
+    names: List<String>,
+    sorts: List<PluginSort>,
+    sortIndex: Int,
+    previews: Boolean,
+    pluginCatalog: String,
+    reload: Int,
+    loading: Boolean,
+    loadingMore: Boolean,
+    error: String,
+    searching: Boolean,
+    searchFallback: Boolean,
+    hasMore: Boolean,
+    fade: Float,
+    query: String,
+    onQuery: (String) -> Unit,
+    onSubmit: () -> Unit,
+    onSort: (Int) -> Unit,
+    onName: (String) -> Unit,
+    onRetry: () -> Unit,
+    onOpen: (CmsItem) -> Unit,
+    onTag: (String) -> Unit,
+    onLoadMore: suspend () -> Unit,
+) {
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(CmsSourceGrid.MIN_CELL_DP.dp),
+        state = grid,
+        modifier = Modifier.weight(1f),
+        contentPadding = PaddingValues(start = HolyPageGutterDp.dp, end = HolyPageGutterDp.dp, bottom = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(CmsSourceGrid.SPACING_DP.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column {
+                if (searching || searchFallback) {
+                    CmsSourceSearch(query, onQuery, onSubmit)
+                }
+                if (sorts.size > 1) {
+                    CmsChips(
+                        labels = sorts.map { it.name },
+                        selected = sortIndex.coerceIn(0, sorts.lastIndex),
+                        onSelect = onSort,
+                    )
+                }
+                if (names.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        names.forEach { name ->
+                            CmsEpisodeChip(name, cleartext = false, selected = false) { onName(name) }
+                        }
+                    }
+                }
+                if (searchFallback && !searching) {
+                    Text(
+                        "这个列表没有单独接口，用站内搜索打开。",
+                        modifier = Modifier.padding(top = 8.dp),
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        style = MiuixTheme.textStyles.footnote1,
+                    )
+                }
+            }
+        }
+        if (loading && rows.isEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    InfiniteProgressIndicator()
+                }
+            }
+        }
+        if (error.isNotBlank() && rows.isEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column {
+                    Text(
+                        CmsListCopy.shown(searching, error),
+                        color = MiuixTheme.colorScheme.onSurface,
+                        style = MiuixTheme.textStyles.body2,
+                    )
+                    Text(
+                        "重试",
+                        modifier = Modifier.clickable(onClick = onRetry).padding(top = 8.dp),
+                        color = MiuixTheme.colorScheme.primary,
+                        style = MiuixTheme.textStyles.button,
+                    )
+                }
+            }
+        }
+        if (!loading && error.isBlank() && rows.isEmpty() && names.isEmpty() && !searchFallback) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    CmsListCopy.placeholder(searching),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    style = MiuixTheme.textStyles.body2,
+                )
+            }
+        }
+        items(rows, key = { it.vodId.ifBlank { it.name } }) { item ->
+            CmsCoverCell(
+                item,
+                previews,
+                Modifier.graphicsLayer { alpha = fade },
+                pluginCatalog = pluginCatalog,
+                reload = reload,
+                onTag = onTag,
+            ) { onOpen(item) }
+        }
+        if (hasMore) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                LaunchedEffect(rows.size) { onLoadMore() }
+                Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                    if (loadingMore) InfiniteProgressIndicator()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CmsDoorChip(door: CmsDoor, onClick: () -> Unit) {
+    val dark = catalogWashDark()
+    val backdrop = LocalCatalogPageBackdrop.current
+    val shape = RoundedCornerShape(24.dp)
+    val label = @Composable {
+        Row(
+            Modifier.padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            top.yukonga.miuix.kmp.basic.Icon(
+                cmsDoorIcon(door.kind),
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = MiuixTheme.colorScheme.primary,
+            )
+            Text(
+                door.label,
+                color = MiuixTheme.colorScheme.onSurface,
+                style = MiuixTheme.textStyles.button,
+                maxLines = 1,
+            )
+        }
+    }
+    if (backdrop != null && isRuntimeShaderSupported()) {
+        Box(
+            Modifier
+                .heightIn(min = 48.dp)
+                .glassPanel(
+                    backdrop = backdrop,
+                    shape = GlassShape(24.dp),
+                    style = GlassDefaults.style(dark),
+                    shadow = null,
+                    shading = true,
+                )
+                .cmsPressed(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) { label() }
+    } else {
+        Surface(onClick = onClick, shape = shape, color = MiuixTheme.colorScheme.surfaceContainer) {
+            Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) { label() }
+        }
+    }
+}
+
 @Composable
 fun CmsDetailScreen(
     library: LibraryViewModel,
     place: ShellPlace,
     onBack: () -> Unit,
+    onOpenTag: (String) -> Unit,
+    onOpenDetail: (String, String, String, String) -> Unit,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as HolyVideoApp
@@ -387,51 +869,71 @@ fun CmsDetailScreen(
     var line by remember(place.cmsVodId) { mutableIntStateOf(0) }
     var error by remember(place.cmsVodId) { mutableStateOf("") }
     var loading by remember(place.cmsVodId) { mutableStateOf(rememberedDetail == null) }
+    var linesOpen by remember(place.cmsVodId) { mutableStateOf(false) }
+    var tab by remember(place.cmsVodId) { mutableStateOf(CmsDetailTab.Episodes) }
+    var expanded by remember(place.cmsVodId) { mutableStateOf(false) }
+    var blurbOverflow by remember(place.cmsVodId) { mutableStateOf(false) }
+    var windowIndex by remember(place.cmsVodId) { mutableIntStateOf(0) }
+    var showAll by remember(place.cmsVodId) { mutableStateOf(false) }
+    var continued by remember(place.cmsVodId) { mutableStateOf(CmsWatch.choose(null, emptyMap(), "", "", emptyList(), emptyList())) }
     LaunchedEffect(place.cmsCatalogId, place.cmsVodId, plugin) {
         if (detail == null) loading = true
         error = ""
         runCatching {
             if (plugin) app.repository.plugins.detail(place.cmsCatalogId, place.cmsVodId, place.cmsStream)
             else app.repository.cms.detail(place.cmsCatalogId, place.cmsVodId)
-        }
-            .onSuccess {
-                detail = it
-                if (plugin) library.keepPluginDetail(place.cmsCatalogId, place.cmsVodId, it)
-                val remembered = CmsSessions.rememberedLine(place.cmsCatalogId, place.cmsVodId)
-                line = if (remembered != null && remembered in it.lines.indices) remembered else it.lineIndex
-                loading = false
-                if (plugin) {
-                    val merged = coroutineScope {
-                        val tags = async {
-                            runCatching { app.repository.plugins.tags(place.cmsCatalogId) }.getOrDefault(emptyList())
-                        }
-                        val related = async {
-                            runCatching { app.repository.plugins.related(place.cmsCatalogId, place.cmsVodId) }.getOrDefault(emptyList())
-                        }
-                        it.copy(
-                            tags = (it.tags + tags.await()).distinct(),
-                            related = if (it.related.isNotEmpty()) it.related else related.await(),
-                        )
+        }.onSuccess {
+            detail = it
+            if (plugin) library.keepPluginDetail(place.cmsCatalogId, place.cmsVodId, it)
+            val remembered = CmsSessions.rememberedLine(place.cmsCatalogId, place.cmsVodId)
+            line = if (remembered != null && remembered in it.lines.indices) remembered else it.lineIndex
+            loading = false
+            if (plugin) {
+                val merged = coroutineScope {
+                    val tags = async {
+                        runCatching { app.repository.plugins.tags(place.cmsCatalogId) }.getOrDefault(emptyList())
                     }
-                    detail = merged
-                    library.keepPluginDetail(place.cmsCatalogId, place.cmsVodId, merged)
+                    val related = async {
+                        runCatching { app.repository.plugins.related(place.cmsCatalogId, place.cmsVodId) }.getOrDefault(emptyList())
+                    }
+                    it.copy(
+                        tags = (it.tags + tags.await()).distinct(),
+                        related = if (it.related.isNotEmpty()) it.related else related.await(),
+                    )
                 }
+                detail = merged
+                library.keepPluginDetail(place.cmsCatalogId, place.cmsVodId, merged)
             }
-            .onFailure {
-                error = it.message ?: "详情加载失败"
-                loading = false
-            }
+        }.onFailure {
+            error = it.message ?: "详情加载失败"
+            loading = false
+        }
     }
     val shown = detail
+    LaunchedEffect(shown, place.cmsCatalogId, place.cmsVodId) {
+        val current = shown ?: return@LaunchedEffect
+        val saved = app.settings.readCmsWatch()[CmsWatch.key(place.cmsCatalogId, place.cmsVodId)]?.let(CmsWatch::decode)
+        val resume = app.settings.readResumeMap()
+        val counts = current.lines.map { it.episodes.size }
+        val next = CmsWatch.choose(saved, resume, place.cmsCatalogId, place.cmsVodId, current.lines.map { it.name }, counts)
+        continued = next
+        if (next.continued) {
+            line = next.lineIndex
+            windowIndex = CmsEpisodeWindows.indexFor(next.episodeIndex, counts.getOrNull(next.lineIndex) ?: 0)
+        }
+    }
     val bodyFade = remember(place.cmsVodId) { Animatable(0f) }
     LaunchedEffect(loading, shown, error) {
         if (loading && shown == null && error.isBlank()) return@LaunchedEffect
         if (motion == 0) bodyFade.snapTo(1f) else bodyFade.animateTo(1f, tween(motion))
     }
+    val tone = Color(CmsHeroTone.argb(catalogWashDark()))
     HolyPage(
-        title = place.cmsTitle.ifBlank { shown?.item?.name ?: "加载中" },
+        title = "",
         pageGlass = true,
         glassHeader = true,
+        scrolling = false,
+        contentBleed = true,
         navigationIcon = {
             top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = onBack) {
                 top.yukonga.miuix.kmp.basic.Icon(HolyIcons.Back, contentDescription = "返回", tint = MiuixTheme.colorScheme.onSurface)
@@ -442,100 +944,168 @@ fun CmsDetailScreen(
         val heroCovers = shown?.item?.pics?.filter { it.isNotBlank() }?.distinct()?.takeIf { it.isNotEmpty() }
             ?: listOf(hero).filter { it.isNotBlank() }
         val heroTitle = place.cmsTitle.ifBlank { shown?.item?.name.orEmpty() }
-        if (plugin && heroCovers.isNotEmpty() && previews) {
-            PluginCoverBox(
-                place.cmsCatalogId,
-                heroCovers,
-                Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)),
-            )
-        } else if (heroCovers.isNotEmpty() && previews) {
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp))) {
-                CmsStill(heroCovers, Modifier.fillMaxSize())
-            }
-        } else if (heroTitle.isNotBlank()) {
-            CmsLetter(heroTitle, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
-        }
-        if (loading && shown == null) {
-            InfiniteProgressIndicator(Modifier.padding(top = 24.dp).align(Alignment.CenterHorizontally))
-        }
-        Column(Modifier.fillMaxWidth().graphicsLayer { alpha = bodyFade.value }) {
-        if (error.isNotBlank()) {
-            Text(error, modifier = Modifier.padding(top = 12.dp), color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2)
-        }
-        if (shown != null) {
-            val blurb = shown.item.blurb
-            if (shown.tags.isNotEmpty()) {
-                CmsDetailGroup(title = "标签") {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        shown.tags.forEach { tag ->
-                            CmsEpisodeChip(tag, cleartext = false, selected = false) {}
-                        }
-                    }
-                }
-            }
-            if (blurb.isNotBlank()) {
-                CatalogGlassCard {
-                    Text(
-                        blurb,
-                        modifier = Modifier.padding(16.dp),
-                        color = MiuixTheme.colorScheme.onSurface,
-                        style = MiuixTheme.textStyles.body2,
+        val heroHeight = (LocalConfiguration.current.screenHeightDp * 0.52f).dp.coerceAtLeast(320.dp)
+        LazyColumn(
+            modifier = Modifier.weight(1f).background(tone).graphicsLayer { alpha = bodyFade.value },
+            contentPadding = PaddingValues(bottom = 24.dp),
+        ) {
+            item {
+                Box(Modifier.fillMaxWidth()) {
+                    CmsHeroCover(
+                        plugin = plugin && previews,
+                        catalogId = place.cmsCatalogId,
+                        covers = if (previews) heroCovers else emptyList(),
+                        title = heroTitle,
+                        tone = tone,
+                        modifier = Modifier.fillMaxWidth().height(heroHeight),
                     )
-                }
-            }
-            if (plugin && shown.bodyImages.isNotEmpty()) {
-                Column(
-                    Modifier.fillMaxWidth().padding(top = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    shown.bodyImages.forEach { image ->
-                        CmsBodyImage(place.cmsCatalogId, image)
-                    }
-                }
-            }
-            CmsDetailGroup(
-                title = "线路",
-                summary = if (shown.lines.getOrNull(line)?.episodes?.any { it.cleartext } == true) "含明文地址" else null,
-            ) {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    shown.lines.forEachIndexed { index, playLine ->
-                        CmsEpisodeChip(playLine.name, cleartext = false, selected = index == line) {
-                            line = index
-                            CmsSessions.rememberLine(place.cmsCatalogId, place.cmsVodId, index)
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = heroHeight - 88.dp)
+                            .padding(horizontal = HolyPageGutterDp.dp),
+                    ) {
+                        if (loading && shown == null) {
+                            InfiniteProgressIndicator(Modifier.padding(top = 24.dp).align(Alignment.CenterHorizontally))
+                        }
+                        if (error.isNotBlank()) {
+                            Text(error, color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2)
+                        }
+                        if (shown != null) {
+                            CmsDetailCard(
+                                shown = shown,
+                                line = line,
+                                linesOpen = linesOpen,
+                                continued = continued,
+                                expanded = expanded,
+                                blurbOverflow = blurbOverflow,
+                                onExpanded = { expanded = it },
+                                onOverflow = { blurbOverflow = it },
+                                onLines = { linesOpen = !linesOpen },
+                                onLine = { index ->
+                                    line = index
+                                    linesOpen = false
+                                    showAll = false
+                                    CmsSessions.rememberLine(place.cmsCatalogId, place.cmsVodId, index)
+                                },
+                                onTag = onOpenTag,
+                                onPlay = { episode ->
+                                    val origin = CmsUrls.origin(catalog?.sourceAccounts.orEmpty())
+                                    CmsSessions.rememberLine(place.cmsCatalogId, place.cmsVodId, line)
+                                    val session = CmsSessions.create(
+                                        catalogId = place.cmsCatalogId,
+                                        vodId = place.cmsVodId,
+                                        title = shown.item.name,
+                                        poster = shown.item.pic.ifBlank { place.cmsPic },
+                                        apiOrigin = origin,
+                                        lines = shown.lines,
+                                        lineIndex = line,
+                                        episodeIndex = episode,
+                                        kind = shown.item.typeName,
+                                        lazyPlayback = plugin,
+                                        stream = if (plugin) place.cmsStream else "",
+                                    )
+                                    CmsPlayerActivity.launch(context, session.id)
+                                },
+                            )
                         }
                     }
                 }
             }
-            val episodes = shown.lines.getOrNull(line)?.episodes.orEmpty()
-            if (episodes.isNotEmpty()) {
-                CmsDetailGroup(title = "选集") {
-                    AnimatedContent(
-                        targetState = line,
-                        transitionSpec = {
-                            fadeIn(tween(motion)) togetherWith fadeOut(tween(motion))
-                        },
-                        label = "cms-episodes",
-                    ) { lineKey ->
-                        val shownEpisodes = shown.lines.getOrNull(lineKey)?.episodes.orEmpty()
-                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            shownEpisodes.chunked(CmsEpisodeGrid.COLUMNS).forEachIndexed { rowIndex, row ->
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    row.forEachIndexed { offset, episode ->
-                                        val episodeIndex = rowIndex * CmsEpisodeGrid.COLUMNS + offset
+            if (shown != null) {
+                val episodes = shown.lines.getOrNull(line)?.episodes.orEmpty()
+                val tags = (shown.tags + CmsPosterCopy.tagParts(shown.item.tag)).filter { it.isNotBlank() }.distinct()
+                val tabs = buildList {
+                    if (shown.item.blurb.isNotBlank() || tags.isNotEmpty() || shown.bodyImages.isNotEmpty()) add(CmsDetailTab.Intro)
+                    if (episodes.isNotEmpty()) add(CmsDetailTab.Episodes)
+                    if (shown.related.isNotEmpty()) add(CmsDetailTab.Related)
+                }
+                val shownTab = if (tab in tabs) tab else tabs.firstOrNull()
+                if (shownTab != null) {
+                    item {
+                        CmsDetailTabs(tabs, shownTab, Modifier.padding(horizontal = HolyPageGutterDp.dp, vertical = 12.dp)) { tab = it }
+                    }
+                }
+                when (shownTab) {
+                    CmsDetailTab.Intro -> {
+                        if (shown.item.blurb.isNotBlank()) {
+                            item {
+                                Text(
+                                    shown.item.blurb,
+                                    modifier = Modifier.padding(horizontal = HolyPageGutterDp.dp, vertical = 8.dp),
+                                    color = MiuixTheme.colorScheme.onSurface,
+                                    style = MiuixTheme.textStyles.body2,
+                                )
+                            }
+                        }
+                        if (tags.isNotEmpty()) {
+                            item {
+                                Row(
+                                    Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = HolyPageGutterDp.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    tags.forEach { tagName ->
+                                        CmsEpisodeChip(tagName, cleartext = false, selected = false) { onOpenTag(tagName) }
+                                    }
+                                }
+                            }
+                        }
+                        if (plugin && shown.bodyImages.isNotEmpty()) {
+                            items(shown.bodyImages.size) { index ->
+                                Box(Modifier.padding(horizontal = HolyPageGutterDp.dp, vertical = 8.dp)) {
+                                    CmsBodyImage(place.cmsCatalogId, shown.bodyImages[index])
+                                }
+                            }
+                        }
+                    }
+                    CmsDetailTab.Episodes -> {
+                        val ranges = CmsEpisodeWindows.ranges(episodes.size)
+                        val active = ranges.getOrNull(windowIndex) ?: ranges.firstOrNull()
+                        item {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = HolyPageGutterDp.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("选集", color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body1)
+                                Text(
+                                    "全部 ${episodes.size} 集",
+                                    modifier = Modifier.cmsPressed(onClick = { showAll = !showAll }).padding(8.dp),
+                                    color = MiuixTheme.colorScheme.primary,
+                                    style = MiuixTheme.textStyles.button,
+                                )
+                            }
+                        }
+                        if (ranges.size > 1) {
+                            item {
+                                CmsChips(
+                                    labels = ranges.map(CmsEpisodeWindows::label),
+                                    selected = windowIndex.coerceIn(0, ranges.lastIndex),
+                                    onSelect = {
+                                        windowIndex = it
+                                        showAll = false
+                                    },
+                                )
+                            }
+                        }
+                        val span = if (showAll || active == null) 0 until episodes.size else active
+                        val rowCount = (span.count() + CmsEpisodeGrid.COLUMNS - 1) / CmsEpisodeGrid.COLUMNS
+                        items(rowCount) { row ->
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = HolyPageGutterDp.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                repeat(CmsEpisodeGrid.COLUMNS) { column ->
+                                    val episodeIndex = span.first + row * CmsEpisodeGrid.COLUMNS + column
+                                    if (episodeIndex <= span.last) {
                                         CmsEpisodeChip(
                                             CmsPlayerGestures.episodeChipLabel(episodeIndex),
-                                            episode.cleartext,
+                                            episodes[episodeIndex].cleartext,
+                                            selected = continued.continued && episodeIndex == continued.episodeIndex && line == continued.lineIndex,
                                             modifier = Modifier.weight(1f),
                                         ) {
                                             val origin = CmsUrls.origin(catalog?.sourceAccounts.orEmpty())
+                                            CmsSessions.rememberLine(place.cmsCatalogId, place.cmsVodId, line)
                                             val session = CmsSessions.create(
                                                 catalogId = place.cmsCatalogId,
                                                 vodId = place.cmsVodId,
@@ -543,7 +1113,7 @@ fun CmsDetailScreen(
                                                 poster = shown.item.pic.ifBlank { place.cmsPic },
                                                 apiOrigin = origin,
                                                 lines = shown.lines,
-                                                lineIndex = lineKey,
+                                                lineIndex = line,
                                                 episodeIndex = episodeIndex,
                                                 kind = shown.item.typeName,
                                                 lazyPlayback = plugin,
@@ -551,49 +1121,362 @@ fun CmsDetailScreen(
                                             )
                                             CmsPlayerActivity.launch(context, session.id)
                                         }
-                                    }
-                                    repeat(CmsEpisodeGrid.COLUMNS - row.size) {
+                                    } else {
                                         Spacer(Modifier.weight(1f))
                                     }
                                 }
                             }
                         }
                     }
-                }
-            }
-            if (shown.related.isNotEmpty()) {
-                CmsDetailGroup(title = "相关") {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        shown.related.chunked(2).forEach { row ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                row.forEach { related ->
+                    CmsDetailTab.Related -> {
+                        val relatedRows = shown.related.chunked(2)
+                        items(relatedRows.size) { index ->
+                            val pair = relatedRows[index]
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = HolyPageGutterDp.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(CmsSourceGrid.SPACING_DP.dp),
+                            ) {
+                                pair.forEach { related ->
                                     CmsCoverCell(
                                         related,
                                         previews,
                                         Modifier.weight(1f),
                                         pluginCatalog = if (plugin) place.cmsCatalogId else "",
+                                        onTag = onOpenTag,
                                     ) {
-                                        library.requestPlace(
-                                            ShellNavigation.openCmsDetail(
-                                                place,
-                                                related.vodId,
-                                                related.name,
-                                                related.pic,
-                                                related.stream,
-                                            ),
-                                        )
+                                        onOpenDetail(related.vodId, related.name, related.pic, related.stream)
                                     }
                                 }
-                                if (row.size == 1) Spacer(Modifier.weight(1f))
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
                             }
                         }
+                    }
+                    null -> Unit
+                }
+            }
+        }
+    }
+}
+
+private enum class CmsDetailTab { Intro, Episodes, Related }
+
+@Composable
+private fun CmsDetailTabs(
+    tabs: List<CmsDetailTab>,
+    selected: CmsDetailTab,
+    modifier: Modifier,
+    onSelect: (CmsDetailTab) -> Unit,
+) {
+    CatalogGlassCard(modifier) {
+        Row(Modifier.fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            tabs.forEach { item ->
+                val on = item == selected
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (on) MiuixTheme.colorScheme.surface else Color.Transparent)
+                        .cmsPressed(onClick = { onSelect(item) }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        when (item) {
+                            CmsDetailTab.Intro -> "简介"
+                            CmsDetailTab.Episodes -> "选集"
+                            CmsDetailTab.Related -> "相关"
+                        },
+                        color = if (on) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        style = MiuixTheme.textStyles.button,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CmsDetailCard(
+    shown: CmsDetail,
+    line: Int,
+    linesOpen: Boolean,
+    continued: com.holyvideo.app.cms.CmsContinue,
+    expanded: Boolean,
+    blurbOverflow: Boolean,
+    onExpanded: (Boolean) -> Unit,
+    onOverflow: (Boolean) -> Unit,
+    onLines: () -> Unit,
+    onLine: (Int) -> Unit,
+    onTag: (String) -> Unit,
+    onPlay: (Int) -> Unit,
+) {
+    val tags = (shown.tags + CmsPosterCopy.tagParts(shown.item.tag)).filter { it.isNotBlank() }.distinct()
+    val blurb = shown.item.blurb
+    CatalogGlassCard {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                shown.item.name,
+                color = MiuixTheme.colorScheme.onSurface,
+                style = MiuixTheme.textStyles.title2,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (tags.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    tags.forEach { tag ->
+                        CmsEpisodeChip(tag, cleartext = false, selected = false) { onTag(tag) }
+                    }
+                }
+            }
+            if (blurb.isNotBlank()) {
+                Text(
+                    blurb,
+                    color = MiuixTheme.colorScheme.onSurface,
+                    style = MiuixTheme.textStyles.body2,
+                    maxLines = if (expanded) Int.MAX_VALUE else 2,
+                    overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { layout -> if (!expanded) onOverflow(layout.hasVisualOverflow) },
+                )
+                if (expanded || blurbOverflow) {
+                    Text(
+                        if (expanded) "收起" else "展开",
+                        modifier = Modifier.cmsPressed(onClick = { onExpanded(!expanded) }),
+                        color = MiuixTheme.colorScheme.primary,
+                        style = MiuixTheme.textStyles.button,
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(MiuixTheme.colorScheme.primary)
+                        .cmsPressed(onClick = { onPlay(if (continued.continued) continued.episodeIndex else 0) }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("▶", color = MiuixTheme.colorScheme.onPrimary, style = MiuixTheme.textStyles.button)
+                        Text(continued.label, color = MiuixTheme.colorScheme.onPrimary, style = MiuixTheme.textStyles.button, maxLines = 1)
+                        if (continued.episodeLabel.isNotBlank()) {
+                            Text(continued.episodeLabel, color = MiuixTheme.colorScheme.onPrimary, style = MiuixTheme.textStyles.button, maxLines = 1)
+                        }
+                    }
+                }
+                if (shown.lines.isNotEmpty()) {
+                    Box(
+                        Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MiuixTheme.colorScheme.surface)
+                            .cmsPressed(onClick = onLines),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        top.yukonga.miuix.kmp.basic.Icon(
+                            CmsLineGlyph,
+                            contentDescription = "线路",
+                            modifier = Modifier.size(22.dp),
+                            tint = MiuixTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+            if (linesOpen) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    shown.lines.forEachIndexed { index, playLine ->
+                        CmsEpisodeChip(playLine.name, cleartext = false, selected = index == line) { onLine(index) }
                     }
                 }
             }
         }
-        }
     }
 }
+
+@Composable
+private fun CmsHeroCover(
+    plugin: Boolean,
+    catalogId: String,
+    covers: List<String>,
+    title: String,
+    tone: Color,
+    modifier: Modifier,
+) {
+    var missed by remember(covers, catalogId) { mutableStateOf(false) }
+    val bitmap = if (plugin) {
+        rememberPluginBitmap(catalogId, covers, onFailed = { missed = true })
+    } else {
+        rememberCmsBitmap(covers, onFailed = { missed = true })
+    }
+    val live = CmsHeroTone.usesLiveBlur(isRenderEffectSupported())
+    val softened = remember(bitmap) {
+        if (bitmap == null || live) null else cmsSoftBitmap(bitmap.asAndroidBitmap()).asImageBitmap()
+    }
+    Box(modifier) {
+        if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
+            Image(bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            val blurModifier = if (live) {
+                Modifier.graphicsLayer {
+                    renderEffect = android.graphics.RenderEffect.createBlurEffect(36f, 36f, Shader.TileMode.CLAMP).asComposeRenderEffect()
+                    compositingStrategy = CompositingStrategy.Offscreen
+                }
+            } else {
+                Modifier
+            }
+            val blurred = if (live) bitmap else softened
+            if (blurred != null) {
+                Image(
+                    blurred,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize().then(blurModifier).cmsBlurMask(),
+                    contentScale = ContentScale.Crop,
+                )
+            }
+        } else if (covers.isEmpty() || missed) {
+            CmsLetter(title, Modifier.fillMaxSize())
+        }
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.42f to Color.Transparent,
+                    0.78f to tone.copy(alpha = 0.82f),
+                    1f to tone,
+                ),
+            ),
+        )
+    }
+}
+
+private fun Modifier.cmsBlurMask(): Modifier = drawWithContent {
+    drawContent()
+    drawRect(
+        brush = Brush.verticalGradient(
+            0f to Color.Transparent,
+            0.28f to Color.Transparent,
+            0.62f to Color.Black,
+            1f to Color.Black,
+        ),
+        blendMode = BlendMode.DstIn,
+    )
+}
+
+private fun cmsSoftBitmap(source: Bitmap): Bitmap {
+    val width = 64
+    val height = (width.toFloat() * source.height / source.width.coerceAtLeast(1)).toInt().coerceIn(1, 96)
+    val small = Bitmap.createScaledBitmap(source, width, height, true)
+    val pixels = IntArray(width * height)
+    small.getPixels(pixels, 0, width, 0, 0, width, height)
+    val out = IntArray(pixels.size)
+    val radius = 2
+    for (y in 0 until height) {
+        for (x in 0 until width) {
+            var alpha = 0
+            var red = 0
+            var green = 0
+            var blue = 0
+            var count = 0
+            for (ky in -radius..radius) {
+                val yy = (y + ky).coerceIn(0, height - 1)
+                for (kx in -radius..radius) {
+                    val xx = (x + kx).coerceIn(0, width - 1)
+                    val color = pixels[yy * width + xx]
+                    alpha += (color ushr 24) and 0xFF
+                    red += (color ushr 16) and 0xFF
+                    green += (color ushr 8) and 0xFF
+                    blue += color and 0xFF
+                    count += 1
+                }
+            }
+            out[y * width + x] = ((alpha / count) shl 24) or ((red / count) shl 16) or ((green / count) shl 8) or (blue / count)
+        }
+    }
+    val blurred = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    blurred.setPixels(out, 0, width, 0, 0, width, height)
+    return blurred
+}
+
+private fun cmsDoorIcon(kind: CmsDoorKind): ImageVector = when (kind) {
+    CmsDoorKind.Latest -> CmsDoorClock
+    CmsDoorKind.Ranking -> CmsDoorStar
+    CmsDoorKind.Topics -> CmsDoorLayers
+    CmsDoorKind.Tags -> CmsDoorTag
+    CmsDoorKind.Authors -> CmsDoorPerson
+}
+
+private val CmsDoorClock: ImageVector = cmsGlyph(
+    "M12,4a8,8 0,1 0,0 16a8,8 0,0 0,0 -16zM12.8,8v4.2l3.2,1.9l-0.8,1.3l-4,-2.4V8z",
+)
+private val CmsDoorStar: ImageVector = cmsGlyph(
+    "M12,3.2l2.4,4.9l5.4,0.8l-3.9,3.8l0.9,5.4L12,15.8L7.2,18.1l0.9,-5.4L4.2,8.9l5.4,-0.8z",
+)
+private val CmsDoorLayers: ImageVector = cmsGlyph(
+    "M4,8l8,-4l8,4l-8,4zM4,12l8,4l8,-4M4,16l8,4l8,-4",
+)
+private val CmsDoorTag: ImageVector = cmsGlyph(
+    "M4,12l8,-8h6v6l-8,8zM15.5,8.5a1.2,1.2 0,1 1,0 -0.1z",
+)
+private val CmsDoorPerson: ImageVector = cmsGlyph(
+    "M12,5.2a2.6,2.6 0,1 1,0 5.2a2.6,2.6 0,0 1,0 -5.2zM6,18.2c0.6,-3 2.8,-4.4 6,-4.4s5.4,1.4 6,4.4z",
+)
+private val CmsLineGlyph: ImageVector = cmsGlyph(
+    "M5,7h14v2H5zM5,11h14v2H5zM5,15h10v2H5z",
+)
+
+@Composable
+private fun CmsMarkBadge(label: String) {
+    val fill = when (label) {
+        "新片" -> Color(Appearance.ACCENT)
+        "原创" -> Color(0xFFE6A23C)
+        "热播" -> Color(0xFFE85D4C)
+        else -> Color(0xFF5C6B82)
+    }
+    Text(
+        label,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(fill)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        color = Color.White,
+        style = MiuixTheme.textStyles.footnote2,
+        maxLines = 1,
+    )
+}
+
+@Composable
+private fun CmsScoreBadge(score: String, modifier: Modifier) {
+    Row(
+        modifier
+            .padding(8.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.Black.copy(alpha = 0.55f))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        top.yukonga.miuix.kmp.basic.Icon(
+            CmsDoorStar,
+            contentDescription = null,
+            modifier = Modifier.size(12.dp),
+            tint = Color(0xFFFFC14D),
+        )
+        Text(score, color = Color.White, style = MiuixTheme.textStyles.footnote2, maxLines = 1)
+    }
+}
+
+private fun cmsGlyph(path: String): ImageVector = ImageVector.Builder(
+    name = "Door",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).apply {
+    addPath(pathData = PathParser().parsePathString(path).toNodes(), fill = SolidColor(Color.Black))
+}.build()
 
 @Composable
 internal fun SubscriptionImportForm(library: LibraryViewModel) {
@@ -973,10 +1856,15 @@ private fun CmsCoverCell(
     bytes: (suspend (String) -> ByteArray?)? = null,
     pluginCatalog: String = "",
     reload: Int = 0,
+    onTag: ((String) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val badge = CmsPosterCopy.episodeBadge(item.remarks, item.playFrom, item.playUrl)
-    val place = CmsPosterCopy.placeLine(item.typeName, item.area)
+    val meta = CmsPosterCopy.metaLine(item.score, item.tag, item.typeName, item.area)
+    val score = CmsPosterCopy.scoreText(item.score)
+    val hits = CmsPosterCopy.hitsText(item.hits)
+    val marks = CmsPosterCopy.marks(item.marks)
+    val tag = CmsPosterCopy.tagParts(item.tag).firstOrNull()
     val frame = CmsPosterFrame.FRAME_ASPECT
     val covers = item.pics.filter { it.isNotBlank() }.distinct().ifEmpty { listOf(item.pic).filter { it.isNotBlank() } }
     val waiting = previews && covers.isNotEmpty()
@@ -1002,8 +1890,7 @@ private fun CmsCoverCell(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(frame)
-                .clip(RoundedCornerShape(18.dp))
-                .background(MiuixTheme.colorScheme.surfaceContainer),
+                .clip(RoundedCornerShape(18.dp)),
         ) {
             if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
                 Image(
@@ -1017,8 +1904,19 @@ private fun CmsCoverCell(
             } else if (!waiting || missed) {
                 CmsLetter(item.name, Modifier.fillMaxSize())
             }
+            if (marks.isNotEmpty() && (bitmap != null || !waiting || missed)) {
+                Column(Modifier.align(Alignment.TopStart).padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    marks.forEach { mark -> CmsMarkBadge(mark) }
+                }
+            }
+            if (score != null && (bitmap != null || !waiting || missed)) {
+                CmsScoreBadge(score, Modifier.align(Alignment.TopEnd))
+            }
             if (!badge.isNullOrBlank() && (bitmap != null || !waiting || missed)) {
                 CmsCountBadge(badge, Modifier.align(Alignment.BottomStart))
+            }
+            if (hits != null && (bitmap != null || !waiting || missed)) {
+                CmsCountBadge(hits, Modifier.align(Alignment.BottomEnd))
             }
         }
         Text(
@@ -1030,8 +1928,16 @@ private fun CmsCoverCell(
             overflow = TextOverflow.Ellipsis,
         )
         Text(
-            place.ifBlank { " " },
-            modifier = Modifier.padding(top = 2.dp),
+            meta.ifBlank { " " },
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .then(
+                    if (tag != null && onTag != null) {
+                        Modifier.clickable { onTag(tag) }
+                    } else {
+                        Modifier
+                    },
+                ),
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             style = MiuixTheme.textStyles.footnote2,
             maxLines = 1,
