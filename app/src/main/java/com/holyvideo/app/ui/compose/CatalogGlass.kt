@@ -11,17 +11,23 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassCard
@@ -166,6 +172,34 @@ private fun Modifier.overscanGlass(edge: androidx.compose.ui.unit.Dp): Modifier 
 }
 
 /**
+ * Miuix 0.9.5-rc01 trims a panel's blur padding on any side that reaches the
+ * backdrop's left or top edge, but the glass shader still places the panel at
+ * the full padding inside that recording. The rim and refraction band then
+ * land one padding to the right of (or below) the real edge, inside the clip.
+ * With no reported bounds the padding stays even and the two agree. Blur
+ * samples past the recorded wash read as transparent, which the shader already
+ * discounts.
+ */
+@Stable
+private class UnboundedBackdrop(private val source: Backdrop) : Backdrop {
+    override val isCoordinatesDependent: Boolean get() = source.isCoordinatesDependent
+    override val offsetResidualX: Float get() = source.offsetResidualX
+    override val offsetResidualY: Float get() = source.offsetResidualY
+
+    override fun DrawScope.drawBackdrop(
+        density: Density,
+        coordinates: LayoutCoordinates?,
+        layerBlock: (GraphicsLayerScope.() -> Unit)?,
+        downscaleFactor: Float,
+    ) {
+        with(source) { drawBackdrop(density, coordinates, layerBlock, downscaleFactor) }
+    }
+}
+
+@Composable
+private fun rememberUnboundedBackdrop(backdrop: Backdrop): Backdrop = remember(backdrop) { UnboundedBackdrop(backdrop) }
+
+/**
  * Full-page glass over the wash. No shadow: the page is not a floating card.
  * [GlassDefaults.style] follows the theme. The default style is the light one,
  * which turned a dark page into a pale blue panel.
@@ -174,7 +208,7 @@ private fun Modifier.overscanGlass(edge: androidx.compose.ui.unit.Dp): Modifier 
 internal fun Modifier.catalogPageGlass(backdrop: Backdrop): Modifier {
     val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
     return this.overscanGlass(24.dp).glassPanel(
-        backdrop = backdrop,
+        backdrop = rememberUnboundedBackdrop(backdrop),
         shape = GlassShape(0.dp),
         style = GlassDefaults.style(dark),
         shadow = null,
@@ -216,6 +250,7 @@ internal fun CatalogGlassPanel(
         return
     }
     val dark = catalogWashDark()
+    val sample = rememberUnboundedBackdrop(backdrop)
     Box(
         modifier
             .then(if (press != null) Modifier.glassPress(press) else Modifier)
@@ -223,7 +258,7 @@ internal fun CatalogGlassPanel(
     ) {
         Box(
             Modifier.matchParentSize().overscanGlass(16.dp).glassPanel(
-                backdrop = backdrop,
+                backdrop = sample,
                 shape = GlassShape(0.dp),
                 style = GlassDefaults.style(dark),
                 shadow = null,
