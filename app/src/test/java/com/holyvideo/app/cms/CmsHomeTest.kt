@@ -264,6 +264,49 @@ class CmsHomeTest {
         assertEquals("丙", nameOnly.worksRoute)
         assertEquals("" to "丙", CmsAuthorRef.unpack(nameOnly.worksRoute))
         assertEquals(1, PluginPages.authorDirectory("""{"items":[{"name":"丙"}]}""").pages)
+        assertEquals(6, CmsAuthorCopy.headcount(6, 2))
+        assertEquals(100, CmsAuthorCopy.headcount(21, 100))
+        assertNull(CmsAuthorCopy.headcount(null, 0))
+        val grown = CmsAuthorCopy.absorb(
+            directory,
+            PluginPages.authorDirectory("""{"items":[{"id":"c8","name":"丁"}],"pagination":{"pages":3,"total":21}}"""),
+        )
+        assertEquals(listOf("42", "b7", "c8"), grown.people.map { it.id })
+        assertEquals(21, grown.total)
+        val again = CmsAuthorCopy.absorb(grown, directory)
+        assertEquals(3, again.people.size)
+        assertEquals(21, again.total)
+    }
+
+    @Test
+    fun authorPortraitsUsePersonPicturesAndIgnorePosters() {
+        val directory = PluginPages.authorDirectory(
+            """{"items":[
+              {"username":"a","name":"甲","pic":"https://cdn.example/a.jpg"},
+              {"username":"b","name":"乙","head":{"url":"https://cdn.example/b.jpg"}},
+              {"username":"c","name":"丙","logo":"/c.png"},
+              {"username":"d","name":"丁","icon":"true","avatar":"https://cdn.example/d.jpg"},
+              {"name":"戊","pic":"https://cdn.example/poster.jpg"},
+              {"name":"己","icon":"true"}
+            ]}""",
+        )
+        assertEquals(listOf("甲", "乙", "丙", "丁", "己"), directory.people.map { it.name })
+        assertEquals("https://cdn.example/a.jpg", directory.people[0].avatar)
+        assertEquals("https://cdn.example/b.jpg", directory.people[1].avatar)
+        assertEquals("/c.png", directory.people[2].avatar)
+        assertEquals("https://cdn.example/d.jpg", directory.people[3].avatar)
+        assertEquals("", directory.people[4].avatar)
+    }
+
+    @Test
+    fun replacedAuthorListReturnsToTheSourceHome() {
+        val source = ShellNavigation.openCms("catalog")
+        val authors = ShellNavigation.openCmsList(source, "authors", "", "作者")
+        val works = ShellNavigation.openCmsList(authors, "author", "route", "某人")
+        val back = ShellNavigation.back(works)
+        assertEquals(ShellPage.CmsSource, back?.page)
+        assertEquals("", back?.cmsListKind)
+        assertEquals("", back?.cmsListId)
     }
 
     @Test
@@ -495,7 +538,7 @@ class CmsHomeTest {
         assertEquals(listOf("刷新"), CmsSourceMenu.labels(false, "latest", false, false))
         assertFalse(CmsSourceMenu.sourceActions.any { it.contains("检测") || it.contains("获取") || it.endsWith("中") })
         val browse = source("app/src/main/java/com/holyvideo/app/ui/compose/CmsBrowseScreens.kt")
-        val menu = browse.substring(browse.indexOf("GlassTransformPopup("), browse.indexOf("private fun ColumnScope.CmsSourceHome"))
+        val menu = browse.substring(browse.indexOf("GlassTransformPopup("), browse.indexOf("private fun CmsSourceHome("))
         assertTrue(menu.contains("catalogMenuWidth("))
         assertTrue(menu.contains("GlassPopupItem"))
         assertFalse(menu.contains("检测中"))

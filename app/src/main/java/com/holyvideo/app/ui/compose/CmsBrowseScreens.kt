@@ -6,12 +6,21 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -43,6 +52,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -152,6 +162,7 @@ import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassMotion
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.glass.GlassPopupSizing
 import top.yukonga.miuix.kmp.glass.GlassTransformPopup
@@ -172,6 +183,7 @@ fun CmsSourceScreen(
     onBack: () -> Unit,
     onOpenDetail: (String, String, String, String) -> Unit,
     onOpenList: (String, String, String) -> Unit,
+    showPanels: Boolean = true,
 ) {
     val catalogId = place.cmsCatalogId
     val listing = place.page == ShellPage.CmsList ||
@@ -280,15 +292,20 @@ fun CmsSourceScreen(
             names = emptyList()
             rows = emptyList()
             authorCatalog = CmsAuthorDirectory()
-            val loaded = runCatching { app.repository.plugins.authorDirectory(catalogId) }
-            loaded.onSuccess { directory ->
-                authorCatalog = directory
-                if (directory.people.isEmpty() && directory.videos.isNotEmpty()) rows = directory.videos
-                loading = false
-            }.onFailure {
-                error = it.message ?: "作者目录加载失败"
-                loading = false
+            var kept = false
+            try {
+                app.repository.plugins.authorDirectoryFlow(catalogId).collect { directory ->
+                    authorCatalog = directory
+                    if (directory.people.isEmpty() && directory.videos.isNotEmpty()) rows = directory.videos
+                    kept = directory.people.isNotEmpty() || directory.videos.isNotEmpty() || directory.missing
+                    loading = false
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (!kept) error = failure.message ?: "作者目录加载失败"
             }
+            loading = false
             return@LaunchedEffect
         }
         if (tagDirectory) {
@@ -353,6 +370,79 @@ fun CmsSourceScreen(
             error = it.message ?: "加载失败"
             loading = false
         }
+    }
+    val sourcePoster: @Composable (Modifier) -> Unit = { modifier ->
+        val ranking = place.cmsListKind == "ranking"
+        val visibleRows = if (ranking && submitted.isNotEmpty()) {
+            rows.filter { it.name.contains(submitted, ignoreCase = true) }
+        } else {
+            rows
+        }
+        CmsPosterGrid(
+            modifier = modifier,
+            grid = grid,
+            rows = visibleRows,
+            names = names,
+            sorts = sorts,
+            sortIndex = sortIndex,
+            previews = previews,
+            pluginCatalog = if (plugin) catalogId else "",
+            reload = refresh,
+            loading = loading,
+            loadingMore = loadingMore,
+            error = error,
+            searching = (!listing && submitted.isNotEmpty()) || (ranking && submitted.isNotEmpty()),
+            finder = ranking,
+            searchFallback = searchFallback,
+            hasMore = page < pageCount && rows.isNotEmpty(),
+            fade = listFade.value,
+            query = query,
+            onQuery = { query = it },
+            onSubmit = { submitSearch() },
+            onSort = { sortIndex = it },
+            onName = { name ->
+                val next = when (place.cmsListKind) {
+                    "topics" -> "topic"
+                    "authors" -> "author"
+                    else -> "tag"
+                }
+                onOpenList(next, name, name)
+            },
+            onRetry = { refresh += 1 },
+            onOpen = { item ->
+                if (place.cmsListKind == "topics") {
+                    val key = CmsTopicRef.pack(item.vodId.ifBlank { item.name }, item.slug.ifBlank { item.name })
+                    onOpenList("topic", key, item.name)
+                } else {
+                    onOpenDetail(item.vodId, item.name, item.pic, item.stream)
+                }
+            },
+            onTag = { tag -> onOpenList("tag", tag, tag) },
+            onLoadMore = {
+                if (page < pageCount && !loadingMore) {
+                    loadingMore = true
+                    val next = page + 1
+                    try {
+                        val searching = !listing || (submitted.isNotEmpty() && place.cmsListKind == "authors")
+                        val loaded = runCatching {
+                            if (searching) {
+                                if (plugin) app.repository.plugins.search(catalogId, submitted, next)
+                                else app.repository.cms.search(catalogId, submitted, next)
+                            } else {
+                                cmsPage(app, plugin, catalogId, place.cmsListKind, place.cmsListId, sorts.getOrNull(sortIndex)?.key.orEmpty(), next, false)
+                            }
+                        }.getOrNull()
+                        if (loaded != null) {
+                            page = next
+                            pageCount = loaded.pageCount
+                            rows = rows + loaded.items
+                        }
+                    } finally {
+                        loadingMore = false
+                    }
+                }
+            },
+        )
     }
     HolyPage(
         title = if (listing) place.cmsListTitle.ifBlank { title } else title,
@@ -442,109 +532,55 @@ fun CmsSourceScreen(
                 onRetry = { refresh += 1 },
                 onOpen = { name -> onOpenList("tag", name, name) },
             )
-        } else if (!listing && submitted.isEmpty()) {
-            CmsSourceHome(
-                scrolled = { homeScrolled = it },
-                query = query,
-                doors = doors,
-                rails = rails,
-                previews = previews,
-                pluginCatalog = if (plugin) catalogId else "",
-                reload = refresh,
-                loading = loading && rails.isEmpty() && doors.isEmpty(),
-                error = error,
-                onQuery = { query = it },
-                onSubmit = { submitSearch() },
-                onRetry = { refresh += 1 },
-                onOpenDoor = { door ->
-                    val (kind, id) = CmsHomePlan.target(door)
-                    onOpenList(kind, id, door.label)
-                },
-                onOpenRail = { rail ->
-                    val (kind, id) = CmsHomePlan.target(rail)
-                    onOpenList(kind, id, rail.title)
-                },
-                onOpenDetail = onOpenDetail,
-                onOpenTag = { tag -> onOpenList("tag", tag, tag) },
-            )
-        } else {
-            val ranking = place.cmsListKind == "ranking"
-            val visibleRows = if (ranking && submitted.isNotEmpty()) {
-                rows.filter { it.name.contains(submitted, ignoreCase = true) }
-            } else {
-                rows
-            }
-            CmsPosterGrid(
-                grid = grid,
-                rows = visibleRows,
-                names = names,
-                sorts = sorts,
-                sortIndex = sortIndex,
-                previews = previews,
-                pluginCatalog = if (plugin) catalogId else "",
-                reload = refresh,
-                loading = loading,
-                loadingMore = loadingMore,
-                error = error,
-                searching = (!listing && submitted.isNotEmpty()) || (ranking && submitted.isNotEmpty()),
-                finder = ranking,
-                searchFallback = searchFallback,
-                hasMore = page < pageCount && rows.isNotEmpty(),
-                fade = listFade.value,
-                query = query,
-                onQuery = { query = it },
-                onSubmit = { submitSearch() },
-                onSort = { sortIndex = it },
-                onName = { name ->
-                    val next = when (place.cmsListKind) {
-                        "topics" -> "topic"
-                        "authors" -> "author"
-                        else -> "tag"
-                    }
-                    onOpenList(next, name, name)
-                },
-                onRetry = { refresh += 1 },
-                onOpen = { item ->
-                    if (place.cmsListKind == "topics") {
-                        val key = CmsTopicRef.pack(item.vodId.ifBlank { item.name }, item.slug.ifBlank { item.name })
-                        onOpenList("topic", key, item.name)
+        } else if (!listing) {
+            AnimatedContent(
+                targetState = submitted.isNotEmpty(),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                transitionSpec = {
+                    if (motion == 0) {
+                        fadeIn(tween(0)) togetherWith fadeOut(tween(0))
                     } else {
-                        onOpenDetail(item.vodId, item.name, item.pic, item.stream)
+                        (fadeIn(tween(motion)) + slideInVertically(tween(motion)) { it / 8 }) togetherWith
+                            (fadeOut(tween(motion)) + slideOutVertically(tween(motion)) { it / 8 })
                     }
                 },
-                onTag = { tag -> onOpenList("tag", tag, tag) },
-                onLoadMore = {
-                    if (page < pageCount && !loadingMore) {
-                    loadingMore = true
-                    val next = page + 1
-                    try {
-                        val searching = !listing || (submitted.isNotEmpty() && place.cmsListKind == "authors")
-                        val loaded = runCatching {
-                            if (searching) {
-                                if (plugin) app.repository.plugins.search(catalogId, submitted, next)
-                                else app.repository.cms.search(catalogId, submitted, next)
-                            } else {
-                                cmsPage(app, plugin, catalogId, place.cmsListKind, place.cmsListId, sorts.getOrNull(sortIndex)?.key.orEmpty(), next, false)
-                            }
-                        }.getOrNull()
-                        if (loaded != null) {
-                            page = next
-                            pageCount = loaded.pageCount
-                            rows = rows + loaded.items
-                        }
-                    } finally {
-                        loadingMore = false
-                    }
-                    }
-                },
-            )
+                label = "cms-source-search",
+            ) { searching ->
+                if (searching) {
+                    sourcePoster(Modifier.fillMaxSize())
+                } else {
+                    CmsSourceHome(
+                        scrolled = { homeScrolled = it },
+                        query = query,
+                        doors = doors,
+                        rails = rails,
+                        previews = previews,
+                        pluginCatalog = if (plugin) catalogId else "",
+                        reload = refresh,
+                        loading = loading && rails.isEmpty() && doors.isEmpty(),
+                        error = error,
+                        onQuery = { query = it },
+                        onSubmit = { submitSearch() },
+                        onRetry = { refresh += 1 },
+                        onOpenDoor = { door ->
+                            val (kind, id) = CmsHomePlan.target(door)
+                            onOpenList(kind, id, door.label)
+                        },
+                        onOpenRail = { rail ->
+                            val (kind, id) = CmsHomePlan.target(rail)
+                            onOpenList(kind, id, rail.title)
+                        },
+                        onOpenDetail = onOpenDetail,
+                        onOpenTag = { tag -> onOpenList("tag", tag, tag) },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        } else {
+            sourcePoster(Modifier.weight(1f))
         }
-        if (plugin && openSheet != null) {
-            PluginChoicePanel(
-                openSheet,
-                onChoose = { library.choosePluginSheet(it) },
-                onClose = { library.dismissPluginSheet() },
-            )
+        if (showPanels) {
+            PluginChoiceLayer(plugin, openSheet, library)
         }
     }
     LaunchedEffect(plugin, rows, grid.layoutInfo.visibleItemsInfo.firstOrNull()?.index, grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index) {
@@ -664,7 +700,7 @@ private suspend fun cmsPage(
 }
 
 @Composable
-private fun ColumnScope.CmsSourceHome(
+private fun CmsSourceHome(
     scrolled: (Boolean) -> Unit,
     query: String,
     doors: List<CmsDoor>,
@@ -681,12 +717,13 @@ private fun ColumnScope.CmsSourceHome(
     onOpenRail: (CmsRail) -> Unit,
     onOpenDetail: (String, String, String, String) -> Unit,
     onOpenTag: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(list.canScrollBackward) { scrolled(list.canScrollBackward) }
     LazyColumn(
         state = list,
-        modifier = Modifier.weight(1f),
+        modifier = modifier,
         contentPadding = PaddingValues(bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -792,7 +829,8 @@ private fun CmsRailBlock(
 }
 
 @Composable
-private fun ColumnScope.CmsPosterGrid(
+private fun CmsPosterGrid(
+    modifier: Modifier = Modifier,
     grid: androidx.compose.foundation.lazy.grid.LazyGridState,
     rows: List<CmsItem>,
     names: List<String>,
@@ -822,7 +860,7 @@ private fun ColumnScope.CmsPosterGrid(
     LazyVerticalGrid(
         columns = GridCells.Adaptive(CmsSourceGrid.MIN_CELL_DP.dp),
         state = grid,
-        modifier = Modifier.weight(1f),
+        modifier = modifier,
         contentPadding = PaddingValues(bottom = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(CmsSourceGrid.SPACING_DP.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -945,15 +983,7 @@ private fun ColumnScope.CmsAuthorBoard(
             }
         }
         when {
-            loading -> item {
-                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                    InfiniteProgressIndicator()
-                }
-            }
-            error.isNotBlank() -> item { CmsDirectoryMessage(error, onRetry) }
-            directory.missing -> item { CmsDirectoryMessage("这个源没有作者目录。", onRetry) }
-            people.isEmpty() -> item { CmsDirectoryMessage("这里还没有作者。", onRetry) }
-            else -> grouped.forEach { (title, rows) ->
+            people.isNotEmpty() -> grouped.forEach { (title, rows) ->
                 if (title.isNotBlank()) {
                     item {
                         Text(
@@ -964,7 +994,7 @@ private fun ColumnScope.CmsAuthorBoard(
                         )
                     }
                 }
-                items(rows) { person ->
+                itemsIndexed(rows, key = { index, person -> "$index\u0001${person.id}" }) { _, person ->
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -972,15 +1002,7 @@ private fun ColumnScope.CmsAuthorBoard(
                             .padding(vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (avatarCatalog.isNotBlank() && person.avatar.isNotBlank()) {
-                            val avatar = rememberPluginBitmap(avatarCatalog, person.avatar)
-                            val size = Modifier.padding(end = 10.dp).size(32.dp)
-                            if (avatar == null) {
-                                Spacer(size)
-                            } else {
-                                Image(avatar, null, size.clip(CircleShape), contentScale = ContentScale.Crop)
-                            }
-                        }
+                        CmsAuthorMark(avatarCatalog, person)
                         Column(Modifier.weight(1f)) {
                             Text(
                                 person.name,
@@ -1011,6 +1033,48 @@ private fun ColumnScope.CmsAuthorBoard(
                         }
                     }
                 }
+            }
+            loading -> item {
+                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    InfiniteProgressIndicator()
+                }
+            }
+            error.isNotBlank() -> item { CmsDirectoryMessage(error, onRetry) }
+            directory.missing -> item { CmsDirectoryMessage("这个源没有作者目录。", onRetry) }
+            else -> item { CmsDirectoryMessage("这里还没有作者。", onRetry) }
+        }
+        if (directory.pending && people.isNotEmpty()) {
+            item {
+                Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                    InfiniteProgressIndicator()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CmsAuthorMark(catalogId: String, person: CmsAuthor) {
+    val mark = person.name.trim().take(1).ifBlank { "作" }
+    Box(
+        Modifier.padding(end = 10.dp).size(32.dp).clip(CircleShape).background(MiuixTheme.colorScheme.surfaceContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            mark,
+            color = MiuixTheme.colorScheme.onSurface,
+            style = MiuixTheme.textStyles.button,
+            maxLines = 1,
+        )
+        if (catalogId.isNotBlank() && person.avatar.isNotBlank()) {
+            val avatar = rememberPluginBitmap(catalogId, person.avatar)
+            if (avatar != null) {
+                Image(
+                    avatar,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
             }
         }
     }
@@ -1285,10 +1349,18 @@ fun CmsDetailScreen(
             windowIndex = CmsEpisodeWindows.indexFor(next.episodeIndex, counts.getOrNull(next.lineIndex) ?: 0)
         }
     }
-    val bodyFade = remember(place.cmsVodId) { Animatable(0f) }
-    LaunchedEffect(loading, shown, error) {
-        if (loading && shown == null && error.isBlank()) return@LaunchedEffect
-        if (motion == 0) bodyFade.snapTo(1f) else bodyFade.animateTo(1f, tween(motion))
+    val tabFade = remember(place.cmsVodId) { Animatable(1f) }
+    var tabPlaced by remember(place.cmsVodId) { mutableStateOf(false) }
+    LaunchedEffect(tab) {
+        if (!tabPlaced) {
+            tabPlaced = true
+            tabFade.snapTo(1f)
+            return@LaunchedEffect
+        }
+        if (motion == 0) tabFade.snapTo(1f) else {
+            tabFade.snapTo(0f)
+            tabFade.animateTo(1f, tween(motion))
+        }
     }
     val detailList = androidx.compose.foundation.lazy.rememberLazyListState()
     HolyPage(
@@ -1312,7 +1384,7 @@ fun CmsDetailScreen(
         val heroHeight = cardTop + CmsHeroTone.CARD_OVERLAP_DP.dp
         LazyColumn(
             state = detailList,
-            modifier = Modifier.weight(1f).graphicsLayer { alpha = bodyFade.value },
+            modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(bottom = 24.dp),
         ) {
             item {
@@ -1404,7 +1476,7 @@ fun CmsDetailScreen(
                             item {
                                 Text(
                                     shown.item.blurb,
-                                    modifier = Modifier.padding(horizontal = HolyPageGutterDp.dp, vertical = 8.dp),
+                                    modifier = Modifier.graphicsLayer { alpha = tabFade.value }.padding(horizontal = HolyPageGutterDp.dp, vertical = 8.dp),
                                     color = MiuixTheme.colorScheme.onSurface,
                                     style = MiuixTheme.textStyles.body2,
                                 )
@@ -1412,7 +1484,7 @@ fun CmsDetailScreen(
                         }
                         if (plugin && shown.bodyImages.isNotEmpty()) {
                             items(shown.bodyImages.size) { index ->
-                                Box(Modifier.padding(horizontal = HolyPageGutterDp.dp, vertical = 8.dp)) {
+                                Box(Modifier.graphicsLayer { alpha = tabFade.value }.padding(horizontal = HolyPageGutterDp.dp, vertical = 8.dp)) {
                                     CmsBodyImage(place.cmsCatalogId, shown.bodyImages[index])
                                 }
                             }
@@ -1423,7 +1495,7 @@ fun CmsDetailScreen(
                         val active = ranges.getOrNull(windowIndex) ?: ranges.firstOrNull()
                         item {
                             Row(
-                                Modifier.fillMaxWidth().padding(horizontal = HolyPageGutterDp.dp, vertical = 4.dp),
+                                Modifier.graphicsLayer { alpha = tabFade.value }.fillMaxWidth().padding(horizontal = HolyPageGutterDp.dp, vertical = 4.dp),
                                 horizontalArrangement = Arrangement.End,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -1437,6 +1509,7 @@ fun CmsDetailScreen(
                         }
                         if (ranges.size > 1) {
                             item {
+                                Box(Modifier.graphicsLayer { alpha = tabFade.value }) {
                                 CmsChips(
                                     labels = ranges.map(CmsEpisodeWindows::label),
                                     selected = windowIndex.coerceIn(0, ranges.lastIndex),
@@ -1446,13 +1519,14 @@ fun CmsDetailScreen(
                                         showAll = false
                                     },
                                 )
+                                }
                             }
                         }
                         val span = if (showAll || active == null) 0 until episodes.size else active
                         val rowCount = (span.count() + CmsEpisodeGrid.COLUMNS - 1) / CmsEpisodeGrid.COLUMNS
                         items(rowCount) { row ->
                             Row(
-                                Modifier.fillMaxWidth().padding(horizontal = HolyPageGutterDp.dp, vertical = 4.dp),
+                                Modifier.graphicsLayer { alpha = tabFade.value }.fillMaxWidth().padding(horizontal = HolyPageGutterDp.dp, vertical = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 repeat(CmsEpisodeGrid.COLUMNS) { column ->
@@ -1493,7 +1567,7 @@ fun CmsDetailScreen(
                         items(relatedRows.size) { index ->
                             val pair = relatedRows[index]
                             Row(
-                                Modifier.fillMaxWidth().padding(horizontal = HolyPageGutterDp.dp, vertical = 6.dp),
+                                Modifier.graphicsLayer { alpha = tabFade.value }.fillMaxWidth().padding(horizontal = HolyPageGutterDp.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.spacedBy(CmsSourceGrid.SPACING_DP.dp),
                             ) {
                                 pair.forEach { related ->
@@ -1653,7 +1727,20 @@ private fun CmsDetailCard(
                     }
                 }
             }
-            if (linesOpen) {
+            val lineMotion = CmsMotionClock.contentMs(rememberAnimatorScale())
+            AnimatedVisibility(
+                visible = linesOpen,
+                enter = if (lineMotion == 0) {
+                    EnterTransition.None
+                } else {
+                    fadeIn(tween(lineMotion)) + expandVertically(tween(lineMotion))
+                },
+                exit = if (lineMotion == 0) {
+                    ExitTransition.None
+                } else {
+                    fadeOut(tween(lineMotion)) + shrinkVertically(tween(lineMotion))
+                },
+            ) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     shown.lines.forEachIndexed { index, playLine ->
                         CmsEpisodeChip(playLine.name, cleartext = false, selected = index == line) { onLine(index) }
@@ -2148,6 +2235,43 @@ private fun CmsChips(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PluginChoiceLayer(
+    plugin: Boolean,
+    sheet: PluginSheet?,
+    library: LibraryViewModel,
+) {
+    var held by remember { mutableStateOf<PluginSheet?>(null) }
+    val shown = sheet ?: held
+    androidx.compose.runtime.SideEffect {
+        if (sheet != null) held = sheet
+    }
+    val motion = rememberAnimatorScale() > 0f
+    AnimatedVisibility(
+        visible = plugin && sheet != null && shown != null,
+        enter = if (motion) {
+            fadeIn(GlassMotion.transformContentMaterial(true)) +
+                scaleIn(GlassMotion.transformBounds(true), initialScale = GlassMotion.POPUP_ENTER_SCALE)
+        } else {
+            EnterTransition.None
+        },
+        exit = if (motion) {
+            fadeOut(GlassMotion.transformContentMaterial(false)) +
+                scaleOut(GlassMotion.transformBounds(false), targetScale = GlassMotion.POPUP_EXIT_SCALE)
+        } else {
+            ExitTransition.None
+        },
+    ) {
+        if (shown != null) {
+            PluginChoicePanel(
+                shown,
+                onChoose = { library.choosePluginSheet(it) },
+                onClose = { library.dismissPluginSheet() },
+            )
         }
     }
 }
