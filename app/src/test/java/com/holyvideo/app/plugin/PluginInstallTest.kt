@@ -46,7 +46,8 @@ class PluginInstallTest {
             JsonPrimitive(script).toString(),
         )
         val document = PluginPackageParser.parse(raw)
-        Room.inMemoryDatabaseBuilder(context, HolyVideoDatabase::class.java).build().use { db ->
+        val db = Room.inMemoryDatabaseBuilder(context, HolyVideoDatabase::class.java).build()
+        try {
             val plugins = PluginRepository(context, db, PluginWire { error("目录样例不需要网络") })
             plugins.install(listOf(document), "")
             try {
@@ -63,6 +64,8 @@ class PluginInstallTest {
             } finally {
                 plugins.categories(document.catalogId, force = true)
             }
+        } finally {
+            db.close()
         }
     }
 
