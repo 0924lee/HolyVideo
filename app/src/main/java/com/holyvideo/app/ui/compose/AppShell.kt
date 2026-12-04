@@ -39,6 +39,7 @@ import com.holyvideo.app.shell.MainTab
 import com.holyvideo.app.shell.ShellNavigation
 import com.holyvideo.app.shell.ShellPage
 import com.holyvideo.app.shell.ShellPlace
+import com.holyvideo.app.shell.cmsHomePlace
 import com.holyvideo.app.ui.LibraryViewModel
 import com.holyvideo.app.ui.TelegramCollectViewModel
 import com.holyvideo.app.ui.XCollectViewModel
@@ -285,23 +286,8 @@ private fun CatalogPager(
             )
         }
     }
-    val motion = rememberAnimatorScale() > 0f
-    val ease = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
     val themeOpen = place.tab == MainTab.Settings && place.page == ShellPage.Theme
-    AnimatedVisibility(
-        visible = themeOpen,
-        modifier = Modifier.fillMaxSize(),
-        enter = if (motion) {
-            slideInHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(320), easing = ease)) { it }
-        } else {
-            EnterTransition.None
-        },
-        exit = if (motion) {
-            slideOutHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(260), easing = ease)) { it }
-        } else {
-            ExitTransition.None
-        },
-    ) {
+    CatalogPageSlide(visible = themeOpen, animate = true) {
         ThemeScreen(
             appearance = appearance,
             onAppearance = onAppearance,
@@ -311,20 +297,7 @@ private fun CatalogPager(
         )
     }
     val importOpen = place.tab == MainTab.Resources && place.page == ShellPage.Import
-    AnimatedVisibility(
-        visible = importOpen,
-        modifier = Modifier.fillMaxSize(),
-        enter = if (motion) {
-            slideInHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(320), easing = ease)) { it }
-        } else {
-            EnterTransition.None
-        },
-        exit = if (motion) {
-            slideOutHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(260), easing = ease)) { it }
-        } else {
-            ExitTransition.None
-        },
-    ) {
+    CatalogPageSlide(visible = importOpen, animate = true) {
         ImportScreen(
             library = library,
             x = xCollect,
@@ -336,23 +309,12 @@ private fun CatalogPager(
         )
     }
     val cmsSourceOpen = place.page == ShellPage.CmsSource || place.page == ShellPage.CmsDetail || place.page == ShellPage.CmsList
-    AnimatedVisibility(
-        visible = cmsSourceOpen,
-        modifier = Modifier.fillMaxSize(),
-        enter = if (motion) {
-            slideInHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(320), easing = ease)) { it }
-        } else {
-            EnterTransition.None
-        },
-        exit = if (motion) {
-            slideOutHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(260), easing = ease)) { it }
-        } else {
-            ExitTransition.None
-        },
-    ) {
+    CatalogPageSlide(visible = cmsSourceOpen, animate = true) {
+        val home = if (place.page == ShellPage.CmsSource) place else cmsHomePlace(place)
         CmsSourceScreen(
             library = library,
-            place = place,
+            place = home,
+            showPanels = place.page == ShellPage.CmsSource,
             onBack = { library.requestPlace(ShellNavigation.back(place) ?: place) },
             onOpenDetail = { vodId, title, pic, stream ->
                 library.requestPlace(ShellNavigation.openCmsDetail(place, vodId, title, pic, stream))
@@ -362,36 +324,26 @@ private fun CatalogPager(
             },
         )
     }
-    val cmsDetailOpen = place.page == ShellPage.CmsDetail
-    AnimatedVisibility(
-        visible = cmsDetailOpen,
-        modifier = Modifier.fillMaxSize(),
-        enter = if (motion) {
-            slideInHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(320), easing = ease)) { it }
-        } else {
-            EnterTransition.None
-        },
-        exit = if (motion) {
-            slideOutHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(260), easing = ease)) { it }
-        } else {
-            ExitTransition.None
-        },
-    ) {
-        CmsDetailScreen(
-            library = library,
-            place = place,
-            onBack = { library.requestPlace(ShellNavigation.back(place) ?: place) },
-            onOpenTag = { tag ->
-                library.requestPlace(ShellNavigation.openCmsList(place, "tag", tag, tag))
-            },
-            onOpenDetail = { vodId, title, pic, stream ->
-                library.requestPlace(ShellNavigation.openCmsDetail(place, vodId, title, pic, stream))
-            },
-        )
-    }
+    CmsListSlides(place, library)
+    CmsDetailSlides(place, library)
     val aboutOpen = place.tab == MainTab.Settings && place.page == ShellPage.About
+    CatalogPageSlide(visible = aboutOpen, animate = true) {
+        AboutScreen(onBack = onBackAbout, extraBottom = extraBottom)
+    }
+}
+
+@Composable
+internal fun CatalogPageSlide(
+    visible: Boolean,
+    animate: Boolean,
+    onReady: () -> Unit = {},
+    content: @Composable () -> Unit,
+) {
+    androidx.compose.runtime.SideEffect(onReady)
+    val motion = animate && rememberAnimatorScale() > 0f
+    val ease = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
     AnimatedVisibility(
-        visible = aboutOpen,
+        visible = visible,
         modifier = Modifier.fillMaxSize(),
         enter = if (motion) {
             slideInHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(320), easing = ease)) { it }
@@ -404,7 +356,7 @@ private fun CatalogPager(
             ExitTransition.None
         },
     ) {
-        AboutScreen(onBack = onBackAbout, extraBottom = extraBottom)
+        content()
     }
 }
 

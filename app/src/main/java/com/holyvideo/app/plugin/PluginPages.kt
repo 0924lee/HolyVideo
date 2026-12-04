@@ -219,8 +219,11 @@ object PluginPages {
             val name = present(obj, "name", "nickname", "username", "title", "author") ?: return@directoryItems null
             val fans = fansOf(obj)
             val group = present(obj, "group", "groupName", "letter")
-            val avatar = present(obj, "avatar", "avatarUrl", "avatar_url").orEmpty()
-            val video = pictures(obj).isNotEmpty() || present(obj, "video_id", "vod_id", "playUrl", "vod_play_url") != null
+            val playback = present(obj, "video_id", "vod_id", "playUrl", "vod_play_url", "vod_play_from") != null
+            val person = username.isNotBlank() || fans != null || group != null
+            val avatar = portrait(obj, *AUTHOR_PORTRAITS)
+                ?: if (person && !playback) portrait(obj, "pic", "cover", "image").orEmpty() else ""
+            val video = pictures(obj).isNotEmpty() || playback
             if (video && username.isBlank() && avatar.isBlank() && fans == null && group == null) return@directoryItems null
             val id = present(obj, "id", "user_id", "uid", "authorId", "username") ?: name
             val counts = obj["counts"] as? JsonObject
@@ -240,6 +243,43 @@ object PluginPages {
     }
 
     private val WORK_COUNTS = arrayOf("video_count", "videoCount", "videos", "works", "works_count", "workCount")
+
+    /**
+     * Person pictures only. Poster fields (pic, cover, image) are read by the
+     * caller when the row is already a person and is not a playable item.
+     */
+    private val AUTHOR_PORTRAITS = arrayOf(
+        "avatar", "avatarUrl", "avatar_url", "avatarURL",
+        "head", "headimg", "headImg", "head_img", "headimgurl", "headImgUrl", "head_url",
+        "face", "faceUrl", "face_url",
+        "photo", "photoUrl", "photo_url",
+        "logo", "logoUrl", "logo_url",
+        "icon", "iconUrl", "icon_url",
+        "user_pic", "userPic", "user_avatar", "userAvatar",
+        "profileImage", "profile_image", "profile_pic", "profilePic",
+    )
+
+    /** A string or `{url|src|path}` that can be resolved as a picture. Tokens like "true" are not. */
+    private fun portrait(obj: JsonObject, vararg keys: String): String? {
+        keys.forEach { key ->
+            val raw = when (val value = obj[key]) {
+                is JsonPrimitive -> scalar(value)
+                is JsonObject -> present(value, "url", "src", "path").orEmpty()
+                else -> ""
+            }
+            if (looksLikePicture(raw)) return raw
+        }
+        return null
+    }
+
+    private fun looksLikePicture(raw: String): Boolean {
+        val text = raw.trim()
+        if (text.isEmpty()) return false
+        if (text.startsWith("https://") || text.startsWith("http://") || text.startsWith("//") || text.startsWith("/")) {
+            return true
+        }
+        return '.' in text && ' ' !in text && ':' !in text
+    }
 
     private fun <T : Any> directoryItems(
         root: JsonObject,

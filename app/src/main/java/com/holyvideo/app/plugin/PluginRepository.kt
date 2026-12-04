@@ -1,7 +1,7 @@
 package com.holyvideo.app.plugin
 
 import android.content.Context
-import com.holyvideo.app.cms.CmsAuthor
+import com.holyvideo.app.cms.CmsAuthorCopy
 import com.holyvideo.app.cms.CmsAuthorDirectory
 import com.holyvideo.app.cms.CmsAuthorRef
 import com.holyvideo.app.cms.CmsCategory
@@ -21,9 +21,13 @@ import com.holyvideo.app.data.PluginStorageEntity
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -265,44 +269,99 @@ class PluginRepository(
         finishPage(catalogId, "authors", safe, parsed)
     }
 
-    suspend fun authorDirectory(catalogId: String): CmsAuthorDirectory = withContext(Dispatchers.IO) {
-        var legacyWorks: CmsPage? = null
-        val (method, first) = PluginHostCompat.firstHit(
-            PluginHostCompat.authors,
-            { payload ->
-                val directory = PluginPages.authorDirectory(payload)
-                if (directory.people.isEmpty() && legacyWorks == null) {
-                    legacyWorks = PluginPages.works(payload, 1).takeIf(CmsHomePlan::videoList)
-                }
-                directory
-            },
-            { it.people.isNotEmpty() },
-        ) { method ->
-            invoke(catalogId, method, authorPageArgs(1))
-        } ?: return@withContext CmsAuthorDirectory(missing = true)
-        if (first.people.isEmpty()) {
-            val works = legacyWorks ?: return@withContext first
-            return@withContext first.copy(videos = finishPage(catalogId, "authors", 1, works).items)
-        }
-        val parsed = if (first.pages > 1) first.copy(people = morePeople(catalogId, method, first)) else first
-        if (parsed.people.none { it.avatar.isNotBlank() }) return@withContext parsed
-        val origin = coverOrigin(catalogId)
-        parsed.copy(people = parsed.people.map { it.copy(avatar = PluginCover.absolute(it.avatar, origin)) })
+    /**
+     * Page one is emitted before any later page is requested.
+     * Later pages stay sequential: the script runtime is one thread and the
+     * catalog session is mutex-locked, so overlapping calls are not safe.
+     * A failed later page ends the flow and leaves the pages already emitted.
+     */
+    fun authorDirectoryFlow(catalogId: String): Flow<CmsAuthorDirectory> = flow {
+        collectAuthorDirectory(catalogId)
     }
 
-    /** Later directory pages from the method that answered page one. A failed page keeps what already loaded. */
-    private suspend fun morePeople(catalogId: String, method: String, first: CmsAuthorDirectory): List<CmsAuthor> {
-        val people = LinkedHashMap<String, CmsAuthor>()
-        first.people.forEach { people.putIfAbsent(it.id, it) }
-        for (page in 2..first.pages.coerceAtMost(AUTHOR_PAGES)) {
-            val call = runCatching { invoke(catalogId, method, authorPageArgs(page)) }.getOrNull() ?: break
-            val payload = (call as? PluginCall.Value)?.json ?: break
-            val more = runCatching { PluginPages.authorDirectory(payload) }.getOrNull() ?: break
-            val before = people.size
-            more.people.forEach { people.putIfAbsent(it.id, it) }
-            if (people.size == before) break
+    suspend fun authorDirectory(catalogId: String): CmsAuthorDirectory {
+        var last = CmsAuthorDirectory(missing = true)
+        authorDirectoryFlow(catalogId).collect { last = it }
+        return last
+    }
+
+    private suspend fun FlowCollector<CmsAuthorDirectory>.collectAuthorDirectory(catalogId: String) {
+        var legacyWorks: CmsPage? = null
+        val hit = withContext(Dispatchers.IO) {
+            PluginHostCompat.firstHit(
+                PluginHostCompat.authors,
+                { payload ->
+                    val directory = PluginPages.authorDirectory(payload)
+                    if (directory.people.isEmpty() && legacyWorks == null) {
+                        legacyWorks = PluginPages.works(payload, 1).takeIf(CmsHomePlan::videoList)
+                    }
+                    directory
+                },
+                { it.people.isNotEmpty() },
+            ) { method ->
+                invoke(catalogId, method, authorPageArgs(1))
+            }
         }
-        return people.values.toList()
+        if (hit == null) {
+            emit(CmsAuthorDirectory(missing = true))
+            return
+        }
+        val (method, first) = hit
+        if (first.people.isEmpty()) {
+            val works = legacyWorks
+            val directory = if (works == null) {
+                first
+            } else {
+                val videos = withContext(Dispatchers.IO) { finishPage(catalogId, "authors", 1, works).items }
+                first.copy(videos = videos)
+            }
+            emit(presentAuthors(catalogId, directory, pending = false))
+            return
+        }
+        val limit = first.pages.coerceAtMost(AUTHOR_PAGES)
+        val more = limit > 1
+        emit(presentAuthors(catalogId, first, pending = more))
+        if (!more) return
+        var current = first
+        var open = true
+        for (page in 2..limit) {
+            val payload = nextAuthorPage(catalogId, method, page) ?: break
+            val parsed = runCatching { PluginPages.authorDirectory(payload) }.getOrNull() ?: break
+            val merged = CmsAuthorCopy.absorb(current, parsed)
+            if (merged.people.size == current.people.size) break
+            current = merged
+            open = page < limit
+            emit(presentAuthors(catalogId, current, pending = open))
+        }
+        if (open) emit(presentAuthors(catalogId, current, pending = false))
+    }
+
+    /** Later directory pages. A failed page returns null and keeps what already loaded. */
+    private suspend fun nextAuthorPage(catalogId: String, method: String, page: Int): String? {
+        val call = try {
+            withContext(Dispatchers.IO) { invoke(catalogId, method, authorPageArgs(page)) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return null
+        }
+        return (call as? PluginCall.Value)?.json
+    }
+
+    private suspend fun presentAuthors(
+        catalogId: String,
+        directory: CmsAuthorDirectory,
+        pending: Boolean,
+    ): CmsAuthorDirectory {
+        val counted = directory.copy(
+            total = CmsAuthorCopy.headcount(directory.total, directory.people.size),
+            pending = pending,
+        )
+        if (counted.people.none { it.avatar.isNotBlank() }) return counted
+        val origin = withContext(Dispatchers.IO) { coverOrigin(catalogId) }
+        return counted.copy(people = counted.people.map { person ->
+            if (person.avatar.isBlank()) person else person.copy(avatar = PluginCover.absolute(person.avatar, origin))
+        })
     }
 
     private fun authorPageArgs(page: Int): String = """{"page":$page,"size":$AUTHOR_PAGE_SIZE}"""

@@ -22,6 +22,8 @@ data class CmsAuthorDirectory(
     val videos: List<CmsItem> = emptyList(),
     val missing: Boolean = false,
     val pages: Int = 1,
+    /** Later pages are still being requested. The people already here stay on screen. */
+    val pending: Boolean = false,
 )
 
 object CmsAuthorCopy {
@@ -30,6 +32,31 @@ object CmsAuthorCopy {
         author.fans?.takeIf { it.isNotBlank() }?.let { "$it 粉丝" },
         author.works?.takeIf { it.isNotBlank() }?.let { "$it 部" },
     ).joinToString(" · ")
+
+    /**
+     * Header count. A reported total that is smaller than the people already
+     * shown is wrong for this directory, so the larger of the two is used.
+     */
+    fun headcount(reported: Int?, loaded: Int): Int? {
+        val count = loaded.coerceAtLeast(0)
+        val known = reported?.takeIf { it > 0 }
+        if (known == null && count == 0) return null
+        return maxOf(known ?: 0, count)
+    }
+
+    /** Append a later page. Ids already shown stay first. The header never undercounts. */
+    fun absorb(current: CmsAuthorDirectory, page: CmsAuthorDirectory): CmsAuthorDirectory {
+        val people = LinkedHashMap<String, CmsAuthor>()
+        current.people.forEach { people.putIfAbsent(it.id, it) }
+        page.people.forEach { people.putIfAbsent(it.id, it) }
+        val reported = listOfNotNull(current.total, page.total).maxOrNull()
+        return current.copy(
+            people = people.values.toList(),
+            total = headcount(reported, people.size),
+            pages = maxOf(current.pages, page.pages),
+            missing = false,
+        )
+    }
 }
 
 object CmsAuthorRef {

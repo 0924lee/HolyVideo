@@ -6,6 +6,7 @@ import com.holyvideo.app.data.LibraryRepository
 import com.holyvideo.app.data.SettingsStore
 import com.holyvideo.app.xcollect.XSession
 import com.holyvideo.app.xcollect.XTransport
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -16,6 +17,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.atomic.AtomicInteger
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
@@ -195,6 +197,54 @@ class PluginInstallTest {
             XTransport { _, _ -> error("不应该请求 X") },
         )
         assertTrue(refreshed.message.contains("插件请在卡片上检查更新"))
+    }
+
+    @Test
+    fun authorDirectoryShowsTheFirstPageBeforeLaterPages() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val document = PluginPackageParser.parse(packageJson("1.0.0", "com.example.authors"))
+        val db = Room.inMemoryDatabaseBuilder(context, HolyVideoDatabase::class.java).build()
+        val inflight = AtomicInteger(0)
+        val peak = AtomicInteger(0)
+        try {
+            val plugins = PluginRepository(context, db, PluginWire { error("作者目录不需要网络") }) {
+                FakeRuntime { method, argsJson ->
+                    val now = inflight.incrementAndGet()
+                    peak.updateAndGet { maxOf(it, now) }
+                    try {
+                        val args = Json.parseToJsonElement(argsJson).jsonObject
+                        if (method != "popularAuthors") {
+                            PluginCall.Missing
+                        } else if (args["page"].toString().toInt() >= 2) {
+                            error("后页失败")
+                        } else {
+                            val people = (1..3).joinToString(",") { index ->
+                                """{"id":$index,"username":"u$index","nickname":"作者$index","head":{"url":"/h$index.jpg"}}"""
+                            }
+                            PluginCall.Value("""{"items":[$people],"pagination":{"page":1,"pages":4,"total":2}}""")
+                        }
+                    } finally {
+                        inflight.decrementAndGet()
+                    }
+                }
+            }
+            plugins.install(listOf(document), "")
+            val emitted = mutableListOf<com.holyvideo.app.cms.CmsAuthorDirectory>()
+            plugins.authorDirectoryFlow(document.catalogId).toList(emitted)
+            assertTrue(emitted.size >= 2)
+            assertEquals(3, emitted.first().people.size)
+            assertTrue(emitted.first().pending)
+            assertEquals(3, emitted.first().total)
+            assertEquals("https://example.com/h1.jpg", emitted.first().people.first().avatar)
+            val last = plugins.authorDirectory(document.catalogId)
+            assertEquals(3, last.people.size)
+            assertEquals(3, last.total)
+            assertFalse(last.pending)
+            assertFalse(last.missing)
+            assertEquals(1, peak.get())
+        } finally {
+            db.close()
+        }
     }
 
     private fun database(context: android.content.Context, name: String): HolyVideoDatabase {
