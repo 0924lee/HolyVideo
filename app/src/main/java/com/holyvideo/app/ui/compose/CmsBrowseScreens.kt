@@ -50,9 +50,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -91,6 +93,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -114,6 +117,7 @@ import com.holyvideo.app.cms.CmsAuthorCopy
 import com.holyvideo.app.cms.CmsAuthorDirectory
 import com.holyvideo.app.cms.CmsDoorLayout
 import com.holyvideo.app.cms.CmsHomeLayout
+import com.holyvideo.app.cms.CmsHomeLoading
 import com.holyvideo.app.cms.CmsHomePlan
 import com.holyvideo.app.cms.CmsTagDirectory
 import com.holyvideo.app.cms.CmsListCopy
@@ -212,11 +216,13 @@ fun CmsSourceScreen(
     var sourceMenu by remember { mutableStateOf(false) }
     val sourceMenuAnchor = rememberGlassPopupAnchor()
     var searchFallback by remember { mutableStateOf(false) }
-    var homeScrolled by remember { mutableStateOf(false) }
     var authorCatalog by remember { mutableStateOf(CmsAuthorDirectory()) }
     var tagCatalog by remember { mutableStateOf(CmsTagDirectory()) }
     var directoryQuery by remember { mutableStateOf("") }
     val grid = rememberLazyGridState()
+    val homeList = rememberLazyListState()
+    val authorList = rememberLazyListState()
+    val tagList = rememberLazyListState()
     val density = LocalDensity.current
     val motion = CmsMotionClock.contentMs(rememberAnimatorScale())
     val listFade = remember { Animatable(0f) }
@@ -444,14 +450,24 @@ fun CmsSourceScreen(
             },
         )
     }
+    val authorBoard = authorDirectory && (authorCatalog.people.isNotEmpty() || rows.isEmpty())
+    val homeOpen = !listing && submitted.isEmpty()
+    // Lazy pages do not scroll the HolyPage column. Bleed lets each list draw
+    // under the shared glass bar; the bar height is that list's top padding.
+    val contentScrolled = when {
+        authorBoard -> authorList.canScrollBackward
+        tagDirectory -> tagList.canScrollBackward
+        homeOpen -> homeList.canScrollBackward
+        else -> grid.canScrollBackward
+    }
     HolyPage(
         title = if (listing) place.cmsListTitle.ifBlank { title } else title,
         pageGlass = true,
         glassHeader = true,
         scrolling = false,
-        contentScrolled = if (listing || submitted.isNotEmpty()) grid.canScrollBackward else homeScrolled,
+        contentScrolled = contentScrolled,
         headerSeed = headerSeed,
-        horizontalBleed = !listing && submitted.isEmpty(),
+        contentBleed = true,
         navigationIcon = {
             top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = onBack) {
                 top.yukonga.miuix.kmp.basic.Icon(HolyIcons.Back, contentDescription = "返回", tint = MiuixTheme.colorScheme.onSurface)
@@ -511,7 +527,7 @@ fun CmsSourceScreen(
             }
         },
     ) {
-        if (authorDirectory && (authorCatalog.people.isNotEmpty() || rows.isEmpty())) {
+        if (authorBoard) {
             CmsAuthorBoard(
                 directory = authorCatalog,
                 avatarCatalog = catalogId.takeIf { previews && plugin }.orEmpty(),
@@ -521,6 +537,7 @@ fun CmsSourceScreen(
                 onQuery = { directoryQuery = it },
                 onRetry = { refresh += 1 },
                 onOpen = { person -> onOpenList("author", person.worksRoute, person.name) },
+                listState = authorList,
             )
         } else if (tagDirectory) {
             CmsTagBoard(
@@ -531,6 +548,7 @@ fun CmsSourceScreen(
                 onQuery = { directoryQuery = it },
                 onRetry = { refresh += 1 },
                 onOpen = { name -> onOpenList("tag", name, name) },
+                listState = tagList,
             )
         } else if (!listing) {
             AnimatedContent(
@@ -550,14 +568,14 @@ fun CmsSourceScreen(
                     sourcePoster(Modifier.fillMaxSize())
                 } else {
                     CmsSourceHome(
-                        scrolled = { homeScrolled = it },
+                        listState = homeList,
                         query = query,
                         doors = doors,
                         rails = rails,
                         previews = previews,
                         pluginCatalog = if (plugin) catalogId else "",
                         reload = refresh,
-                        loading = loading && rails.isEmpty() && doors.isEmpty(),
+                        loading = loading && rails.isEmpty(),
                         error = error,
                         onQuery = { query = it },
                         onSubmit = { submitSearch() },
@@ -580,8 +598,14 @@ fun CmsSourceScreen(
             sourcePoster(Modifier.weight(1f))
         }
         if (showPanels) {
-            PluginChoiceLayer(plugin, openSheet, library)
+            PluginChoiceLayer(
+                plugin,
+                openSheet,
+                library,
+                modifier = Modifier.padding(horizontal = if (homeOpen) 0.dp else HolyPageGutterDp.dp),
+            )
         }
+        Spacer(Modifier.height(20.dp))
     }
     LaunchedEffect(plugin, rows, grid.layoutInfo.visibleItemsInfo.firstOrNull()?.index, grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index) {
         if (!plugin || rows.isEmpty() || !previews) return@LaunchedEffect
@@ -701,7 +725,7 @@ private suspend fun cmsPage(
 
 @Composable
 private fun CmsSourceHome(
-    scrolled: (Boolean) -> Unit,
+    listState: LazyListState,
     query: String,
     doors: List<CmsDoor>,
     rails: List<CmsRailRow>,
@@ -719,54 +743,133 @@ private fun CmsSourceHome(
     onOpenTag: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val list = androidx.compose.foundation.lazy.rememberLazyListState()
-    LaunchedEffect(list.canScrollBackward) { scrolled(list.canScrollBackward) }
-    LazyColumn(
-        state = list,
-        modifier = modifier,
-        contentPadding = PaddingValues(bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        item {
-            Column(Modifier.padding(horizontal = HolyPageGutterDp.dp)) {
-                CmsSourceSearch(query, onQuery, onSubmit)
-                if (doors.isNotEmpty()) {
-                    CmsDoorBoard(doors, onOpenDoor)
-                }
-                Text(
-                    "资源来自你导入的站点。",
-                    modifier = Modifier.padding(top = 8.dp),
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    style = MiuixTheme.textStyles.footnote1,
-                )
-            }
-        }
-        if (loading) {
-            item {
-                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                    InfiniteProgressIndicator()
-                }
-            }
-        }
-        if (error.isNotBlank() && rails.isEmpty() && !loading) {
+    val bar = LocalHolyBarHeight.current
+    val density = LocalDensity.current
+    var chromeHeight by remember { mutableStateOf(0.dp) }
+    val phase = rememberCmsHomeLoadPhase(loading)
+    val showFootnote = CmsHomeLoading.showFootnote(loading, rails.isEmpty(), error)
+    Box(modifier) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = bar, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
             item {
                 Column(Modifier.padding(horizontal = HolyPageGutterDp.dp)) {
-                    Text(error, color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2)
-                    Text(
-                        "重试",
-                        modifier = Modifier.clickable(onClick = onRetry).padding(top = 8.dp),
-                        color = MiuixTheme.colorScheme.primary,
-                        style = MiuixTheme.textStyles.button,
-                    )
+                    Column(
+                        Modifier.onSizeChanged { size ->
+                            chromeHeight = with(density) { size.height.toDp() }
+                        },
+                    ) {
+                        CmsSourceSearch(query, onQuery, onSubmit)
+                        if (doors.isNotEmpty()) {
+                            CmsDoorBoard(doors, onOpenDoor)
+                        }
+                    }
+                    if (showFootnote) {
+                        Text(
+                            CmsHomeLoading.EMPTY,
+                            modifier = Modifier.padding(top = 8.dp),
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            style = MiuixTheme.textStyles.footnote1,
+                        )
+                    }
+                }
+            }
+            if (error.isNotBlank() && rails.isEmpty() && !loading) {
+                item {
+                    Column(Modifier.padding(horizontal = HolyPageGutterDp.dp)) {
+                        Text(error, color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2)
+                        Text(
+                            "重试",
+                            modifier = Modifier.clickable(onClick = onRetry).padding(top = 8.dp),
+                            color = MiuixTheme.colorScheme.primary,
+                            style = MiuixTheme.textStyles.button,
+                        )
+                    }
+                }
+            }
+            rails.forEach { row ->
+                item(key = row.rail.kind.name + row.rail.id) {
+                    CmsRailBlock(row, previews, pluginCatalog, reload, onOpenRail, onOpenDetail, onOpenTag)
                 }
             }
         }
-        rails.forEach { row ->
-            item(key = row.rail.kind.name + row.rail.id) {
-                CmsRailBlock(row, previews, pluginCatalog, reload, onOpenRail, onOpenDetail, onOpenTag)
+        if (phase.shown) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = phase.alpha },
+            ) {
+                Spacer(Modifier.height(bar + chromeHeight))
+                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        InfiniteProgressIndicator(
+                            color = MiuixTheme.colorScheme.primary,
+                            size = CmsHomeLoading.INDICATOR_DP.dp,
+                        )
+                        Text(
+                            phase.caption,
+                            modifier = Modifier.padding(top = 10.dp),
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            style = MiuixTheme.textStyles.body2,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
             }
         }
     }
+}
+
+private data class CmsHomeLoadPhase(val shown: Boolean, val caption: String, val alpha: Float)
+
+@Composable
+private fun rememberCmsHomeLoadPhase(busy: Boolean): CmsHomeLoadPhase {
+    var shown by remember { mutableStateOf(false) }
+    var caption by remember { mutableStateOf(CmsHomeLoading.BUSY) }
+    val alpha = remember { Animatable(0f) }
+    val scale = rememberAnimatorScale()
+    LaunchedEffect(busy) {
+        if (!busy) {
+            if (alpha.value > 0f && scale > 0f) {
+                alpha.animateTo(0f, tween(CmsHomeLoading.FADE_MS))
+            } else {
+                alpha.snapTo(0f)
+            }
+            shown = false
+            caption = CmsHomeLoading.BUSY
+            return@LaunchedEffect
+        }
+        caption = CmsHomeLoading.BUSY
+        alpha.snapTo(0f)
+        shown = false
+        delay(CmsHomeLoading.APPEAR_MS)
+        shown = true
+        if (scale > 0f) {
+            alpha.animateTo(1f, tween(CmsHomeLoading.FADE_MS))
+        } else {
+            alpha.snapTo(1f)
+        }
+    }
+    LaunchedEffect(busy) {
+        if (!busy) return@LaunchedEffect
+        delay(CmsHomeLoading.SLOW_MS)
+        caption = CmsHomeLoading.caption(CmsHomeLoading.SLOW_MS)
+    }
+    val visible = shown && (busy || alpha.value > 0f)
+    return CmsHomeLoadPhase(visible, caption, alpha.value)
+}
+
+@Composable
+private fun cmsUnderBarPadding(): PaddingValues {
+    return PaddingValues(
+        start = HolyPageGutterDp.dp,
+        top = LocalHolyBarHeight.current,
+        end = HolyPageGutterDp.dp,
+        bottom = 20.dp,
+    )
 }
 
 @Composable
@@ -861,7 +964,7 @@ private fun CmsPosterGrid(
         columns = GridCells.Adaptive(CmsSourceGrid.MIN_CELL_DP.dp),
         state = grid,
         modifier = modifier,
-        contentPadding = PaddingValues(bottom = 20.dp),
+        contentPadding = cmsUnderBarPadding(),
         horizontalArrangement = Arrangement.spacedBy(CmsSourceGrid.SPACING_DP.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -962,13 +1065,18 @@ private fun ColumnScope.CmsAuthorBoard(
     onQuery: (String) -> Unit,
     onRetry: () -> Unit,
     onOpen: (CmsAuthor) -> Unit,
+    listState: LazyListState,
 ) {
     val needle = query.trim()
     val people = directory.people.filter {
         needle.isEmpty() || it.name.contains(needle, ignoreCase = true) || it.username.contains(needle, ignoreCase = true)
     }
     val grouped = people.groupBy { it.group.orEmpty() }
-    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 20.dp)) {
+    LazyColumn(
+        modifier = Modifier.weight(1f),
+        state = listState,
+        contentPadding = cmsUnderBarPadding(),
+    ) {
         item {
             Column {
                 CmsSourceSearch(query, onQuery, {}, label = "搜索")
@@ -1089,6 +1197,7 @@ private fun ColumnScope.CmsTagBoard(
     onQuery: (String) -> Unit,
     onRetry: () -> Unit,
     onOpen: (String) -> Unit,
+    listState: LazyListState,
 ) {
     val needle = query.trim()
     val groups = directory.groups.mapNotNull { group ->
@@ -1096,8 +1205,9 @@ private fun ColumnScope.CmsTagBoard(
         if (tags.isEmpty()) null else group.copy(tags = tags)
     }
     LazyColumn(
-        Modifier.weight(1f),
-        contentPadding = PaddingValues(bottom = 20.dp),
+        modifier = Modifier.weight(1f),
+        state = listState,
+        contentPadding = cmsUnderBarPadding(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item {
@@ -2244,6 +2354,7 @@ private fun PluginChoiceLayer(
     plugin: Boolean,
     sheet: PluginSheet?,
     library: LibraryViewModel,
+    modifier: Modifier = Modifier,
 ) {
     var held by remember { mutableStateOf<PluginSheet?>(null) }
     val shown = sheet ?: held
@@ -2253,6 +2364,7 @@ private fun PluginChoiceLayer(
     val motion = rememberAnimatorScale() > 0f
     AnimatedVisibility(
         visible = plugin && sheet != null && shown != null,
+        modifier = modifier,
         enter = if (motion) {
             fadeIn(GlassMotion.transformContentMaterial(true)) +
                 scaleIn(GlassMotion.transformBounds(true), initialScale = GlassMotion.POPUP_ENTER_SCALE)
