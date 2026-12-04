@@ -58,6 +58,25 @@ object CmsHomePlan {
         if (caps.authors) add(CmsDoor(CmsDoorKind.Authors, AUTHORS))
     }
 
+    /**
+     * Topics is shown when the manifest says so. When the flag is omitted and
+     * categories exist, the home may probe the topic list and add the door only
+     * if albums come back. An explicit false does not probe.
+     */
+    fun topicsProbe(caps: PluginCapabilities): Boolean {
+        return caps.categories && !caps.topics && !caps.topicsDeclared
+    }
+
+    fun withTopics(doors: List<CmsDoor>): List<CmsDoor> {
+        if (doors.any { it.kind == CmsDoorKind.Topics }) return doors
+        val door = CmsDoor(CmsDoorKind.Topics, TOPICS)
+        val at = doors.indexOfFirst { it.kind == CmsDoorKind.Tags || it.kind == CmsDoorKind.Authors }
+        if (at < 0) return doors + door
+        return doors.toMutableList().apply { add(at, door) }
+    }
+
+    fun albumReady(page: CmsPage?): Boolean = page?.items?.any { it.name.isNotBlank() } == true
+
     fun rails(caps: PluginCapabilities, channels: List<PluginChannel>): List<CmsRail> = buildList {
         if (caps.home) add(CmsRail(CmsRailKind.Latest, "home", LATEST))
         if (caps.rankings) add(CmsRail(CmsRailKind.Ranking, "rank", RANKING))
@@ -111,11 +130,12 @@ object CmsShelf {
 }
 
 /**
- * Detail cover dissolves into a flat page tone.
- * Light is the catalog gray, dark is the near-black page. Live blur is the
+ * Detail cover dissolves into the theme page color supplied by the caller.
+ * The sharp cover ends where the glass card begins. Live blur is the
  * render-effect path only. Glass sampling is a different API and is not used here.
  */
 object CmsHeroTone {
+    const val SHARP_END = 0.62f
     const val LIGHT: Int = 0xFFF3F5F8.toInt()
     const val DARK: Int = 0xFF07080C.toInt()
 
@@ -146,4 +166,35 @@ object CmsEpisodeWindows {
     }
 
     fun label(range: IntRange): String = "${range.first + 1}-${range.last + 1}"
+}
+
+/** Toolbar actions for a source page. Busy states disable an item; they do not rename it. */
+object CmsSourceMenu {
+    val sourceActions: List<String> = listOf("线路", "镜像", "更新", "刷新")
+    val refreshOnly: List<String> = listOf("刷新")
+
+    fun labels(plugin: Boolean, kind: String, authorDirectory: Boolean, tagDirectory: Boolean): List<String> {
+        val narrow = !plugin || kind == "ranking" || authorDirectory || tagDirectory
+        return if (narrow) refreshOnly else sourceActions
+    }
+}
+
+/** One route id carries both topic fields when they differ. */
+object CmsTopicRef {
+    private const val SPLIT = '\u001f'
+
+    fun pack(id: String, slug: String): String {
+        val topic = id.trim()
+        val alias = slug.trim()
+        if (topic.isBlank()) return alias
+        if (alias.isBlank() || alias == topic) return topic
+        return "$topic$SPLIT$alias"
+    }
+
+    fun unpack(raw: String): Pair<String, String> {
+        val parts = raw.split(SPLIT, limit = 2)
+        val topic = parts[0].trim()
+        val slug = parts.getOrNull(1)?.trim().orEmpty().ifBlank { topic }
+        return topic to slug
+    }
 }

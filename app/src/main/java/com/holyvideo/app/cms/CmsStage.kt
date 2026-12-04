@@ -169,8 +169,10 @@ object CmsPosterCopy {
         if (total != null) return "全 ${total.groupValues[1].toInt()} 集"
         val updated = Regex("""更新(?:至|到)\s*第?\s*(\d+)\s*集""").find(text)
         if (updated != null) return "更新至 ${updated.groupValues[1].toInt()} 集"
-        val bare = Regex("""^第?\s*(\d+)\s*集$""").find(text) ?: return null
-        return "全 ${bare.groupValues[1].toInt()} 集"
+        val bare = Regex("""^第?\s*(\d+)\s*集$""").find(text)
+        if (bare != null) return "全 ${bare.groupValues[1].toInt()} 集"
+        val parts = Regex("""^(?:全|共)?\s*(\d+)\s*部$""").find(text) ?: return null
+        return "${parts.groupValues[1].toInt()} 部"
     }
 }
 

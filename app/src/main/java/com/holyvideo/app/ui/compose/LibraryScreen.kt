@@ -91,7 +91,6 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassIconButton
-import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.glass.GlassPopupSizing
 import top.yukonga.miuix.kmp.glass.GlassTransformPopup
@@ -212,25 +211,6 @@ fun LibraryScreen(
         }
         null -> Unit
     }
-}
-
-/**
- * Official menus floor their width at 200dp. These four-character labels are
- * narrower than that, so the floor leaves an empty band on the right.
- * The item still reserves its check slot, so the panel stays as wide as the
- * official row. This floor only stops the 200dp minimum from adding more.
- */
-@Composable
-private fun catalogMenuWidth(): Dp {
-    val style = TextStyle(
-        fontSize = MiuixTheme.textStyles.body1.fontSize,
-        fontWeight = FontWeight.Medium,
-    )
-    val measurer = rememberTextMeasurer()
-    val widest = listOf("资源更新", "资源导入", "资源导出").maxOf { label ->
-        measurer.measure(label, style = style, maxLines = 1, softWrap = false).size.width
-    }
-    return with(LocalDensity.current) { widest.toDp() } + GlassPopupDefaults.ItemPaddingHorizontal * 2 + 2.dp
 }
 
 @Composable

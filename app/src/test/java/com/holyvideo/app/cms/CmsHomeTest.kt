@@ -1,10 +1,13 @@
 package com.holyvideo.app.cms
 
+import com.holyvideo.app.plugin.PluginCall
 import com.holyvideo.app.plugin.PluginCapabilities
 import com.holyvideo.app.plugin.PluginChannel
 import com.holyvideo.app.plugin.PluginDocument
+import com.holyvideo.app.plugin.PluginHostCompat
 import com.holyvideo.app.plugin.PluginPackageParser
 import com.holyvideo.app.plugin.PluginSort
+import kotlinx.coroutines.runBlocking
 import com.holyvideo.app.shell.ShellNavigation
 import com.holyvideo.app.shell.ShellPage
 import org.junit.Assert.assertEquals
@@ -198,11 +201,138 @@ class CmsHomeTest {
         assertNull(tags.groups.single().tags[1].heat)
         val hot = com.holyvideo.app.plugin.PluginPages.tagDirectory("""{"tags":["甲"]}""")
         val merged = CmsTagDirectory.mergeHot(tags, hot)
-        assertEquals("热门", merged.groups.first().title)
-        assertTrue(merged.names().count { it == "甲" } >= 1)
+        assertEquals(listOf("一组"), merged.groups.map { it.title })
+        assertTrue(merged.names().contains("甲"))
         assertTrue(merged.names().contains("乙"))
         val same = CmsTagDirectory.mergeHot(tags, tags)
         assertEquals(tags.groups.map { it.title }, same.groups.map { it.title })
+        val supplemented = CmsTagDirectory.mergeHot(CmsTagDirectory(missing = true), hot)
+        assertEquals(listOf("热门"), supplemented.groups.map { it.title })
+        assertEquals(listOf("甲"), supplemented.names())
+    }
+
+    @Test
+    fun alternateFieldsKeepPeopleAlbumsAndTagGroups() {
+        val authors = com.holyvideo.app.plugin.PluginPages.authorDirectory(
+            """{"items":[{"nickname":"甲","avatar":"https://cdn.example/a.jpg","counts":{"fans":1200}},{"username":"乙"}]}""",
+        )
+        assertEquals(listOf("甲", "乙"), authors.people.map { it.name })
+        assertEquals("1200", authors.people[0].fans)
+        assertNull(authors.people[1].fans)
+        val ranked = com.holyvideo.app.plugin.PluginPages.page(
+            """{"items":[{"video_id":"9","title":"丙"}]}""",
+            1,
+        )
+        assertEquals("9", ranked.items.single().vodId)
+        val albums = com.holyvideo.app.plugin.PluginPages.page(
+            """{"data":{"items":[{"id":"t1","title":"丁","slug":"ding","video_count":12}]}}""",
+            1,
+            albums = true,
+        )
+        assertEquals("t1", albums.items.single().vodId)
+        assertEquals("ding", albums.items.single().slug)
+        assertEquals("12 部", albums.items.single().remarks)
+        assertEquals("12 部", CmsPosterCopy.episodeBadge("12 部"))
+        val tags = com.holyvideo.app.plugin.PluginPages.tagDirectory(
+            """{"categories":[{"cate_name":"一组","tags":[{"slug":"戊","hot_score":4}]}]}""",
+        )
+        assertEquals("一组", tags.groups.single().title)
+        assertEquals("戊", tags.groups.single().tags.single().name)
+        assertEquals("4", tags.groups.single().tags.single().heat)
+    }
+
+    @Test
+    fun missingMethodTriesTheNextNameAndAValueStopsTheWalk() = runBlocking {
+        val tried = mutableListOf<String>()
+        val alias = PluginHostCompat.firstValue(PluginHostCompat.topicList) { method ->
+            tried += method
+            if (method == "topics") PluginCall.Missing else PluginCall.Value("""{"items":[]}""")
+        }
+        assertEquals("""{"items":[]}""", alias)
+        assertEquals(listOf("topics", "api_topics"), tried)
+        val stopped = mutableListOf<String>()
+        val empty = PluginHostCompat.firstValue(PluginHostCompat.authors) { method ->
+            stopped += method
+            PluginCall.Value("{}")
+        }
+        assertEquals("{}", empty)
+        assertEquals(listOf("authors"), stopped)
+        val kinds = mutableListOf<String>()
+        val ranked = PluginHostCompat.firstRank(
+            PluginHostCompat.rank,
+            PluginHostCompat.rankKinds,
+            { method, kind ->
+                kinds += "$method:$kind"
+                if (method == "rankings") PluginCall.Missing else PluginCall.Value("""{"kind":"$kind"}""")
+            },
+        ) { json -> json.contains("recommend") }
+        assertEquals("""{"kind":"recommend"}""", ranked)
+        assertEquals(listOf("rankings:hot", "hot:hot", "hot:recommend"), kinds)
+    }
+
+    @Test
+    fun omittedTopicsProbeOnlyWhenCategoriesExist() {
+        val omitted = PluginPackageParser.parse(
+            packageJson().replace(
+                """"catalog": {"topics": true, "authors": true, "rankings": true}""",
+                """"catalog": {"categories": true, "authors": true}""",
+            ),
+        ).capabilities
+        assertFalse(omitted.topics)
+        assertFalse(omitted.topicsDeclared)
+        assertTrue(CmsHomePlan.topicsProbe(omitted))
+        assertFalse(CmsHomePlan.doors(omitted).any { it.kind == CmsDoorKind.Topics })
+        val explicit = PluginPackageParser.parse(
+            packageJson().replace(
+                """"catalog": {"topics": true, "authors": true, "rankings": true}""",
+                """"catalog": {"categories": true, "topics": false}""",
+            ),
+        ).capabilities
+        assertTrue(explicit.topicsDeclared)
+        assertFalse(explicit.topics)
+        assertFalse(CmsHomePlan.topicsProbe(explicit))
+        val shown = CmsHomePlan.withTopics(CmsHomePlan.doors(omitted))
+        assertEquals(
+            listOf(CmsDoorKind.Latest, CmsDoorKind.Topics, CmsDoorKind.Authors),
+            shown.map { it.kind },
+        )
+        assertFalse(CmsHomePlan.albumReady(null))
+        assertFalse(CmsHomePlan.albumReady(CmsPage(emptyList(), 1, 0, 0)))
+        assertTrue(CmsHomePlan.albumReady(CmsPage(listOf(CmsItem("1", "甲", "", "", "", "", "", "")), 1, 1, 1)))
+        val (topic, slug) = CmsTopicRef.unpack(CmsTopicRef.pack("t1", "ding"))
+        assertEquals("t1", topic)
+        assertEquals("ding", slug)
+        assertEquals("t1", CmsTopicRef.pack("t1", "t1"))
+    }
+
+    @Test
+    fun sourceMenusKeepFixedLabelsAndMeasureTheirOwnText() {
+        assertEquals(listOf("线路", "镜像", "更新", "刷新"), CmsSourceMenu.labels(true, "channel", false, false))
+        assertEquals(listOf("线路", "镜像", "更新", "刷新"), CmsSourceMenu.labels(true, "", false, false))
+        assertEquals(listOf("刷新"), CmsSourceMenu.labels(true, "ranking", false, false))
+        assertEquals(listOf("刷新"), CmsSourceMenu.labels(true, "authors", true, false))
+        assertEquals(listOf("刷新"), CmsSourceMenu.labels(true, "tags", false, true))
+        assertEquals(listOf("刷新"), CmsSourceMenu.labels(false, "latest", false, false))
+        assertFalse(CmsSourceMenu.sourceActions.any { it.contains("检测") || it.contains("获取") || it.endsWith("中") })
+        val browse = source("app/src/main/java/com/holyvideo/app/ui/compose/CmsBrowseScreens.kt")
+        val menu = browse.substring(browse.indexOf("GlassTransformPopup("), browse.indexOf("private fun ColumnScope.CmsSourceHome"))
+        assertTrue(menu.contains("catalogMenuWidth("))
+        assertTrue(menu.contains("GlassPopupItem"))
+        assertFalse(menu.contains("检测中"))
+        assertFalse(menu.contains("获取中"))
+        assertFalse(menu.contains("更新中"))
+        assertFalse(menu.contains("刷新中"))
+        val detail = slice(browse, "fun CmsDetailScreen(")
+        assertTrue(detail.contains("GroupedSurface.page"))
+        assertFalse(detail.contains("CmsHeroTone.argb"))
+        assertFalse(detail.contains("07080C"))
+        val card = slice(browse, "private fun CmsDetailCard(")
+        val glass = card.indexOf("CatalogGlassCard")
+        val plate = card.indexOf("background(page)")
+        assertTrue(glass in 0 until plate)
+        assertFalse(card.substring(glass, plate).contains("onPlay"))
+        val hero = slice(browse, "private fun CmsHeroCover(")
+        assertTrue(hero.contains("fillMaxHeight(CmsHeroTone.SHARP_END)"))
     }
 
     @Test

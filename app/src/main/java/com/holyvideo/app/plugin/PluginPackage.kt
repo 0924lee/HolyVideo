@@ -39,6 +39,7 @@ data class PluginCapabilities(
     val authors: Boolean = false,
     val rankings: Boolean = false,
     val posts: Boolean = false,
+    val topicsDeclared: Boolean = false,
 ) {
     fun summary(): String {
         val parts = buildList {
@@ -231,6 +232,7 @@ object PluginPackageParser {
             authors = flag(catalog, "authors") || flag(obj, "authors"),
             rankings = flag(catalog, "rankings") || flag(obj, "rankings"),
             posts = flag(catalog, "posts") || flag(obj, "posts"),
+            topicsDeclared = catalog?.containsKey("topics") == true || obj?.containsKey("topics") == true,
         )
     }
 

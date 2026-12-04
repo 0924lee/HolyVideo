@@ -34,36 +34,17 @@ data class CmsTagDirectory(
 
     companion object {
         /**
-         * Hot tags are a leading group only. They never replace a fuller catalog,
-         * and an identical flat list is not repeated.
+         * Hot tags fill in only when the full catalog parsed no groups.
+         * A catalog that already has groups is kept as it arrived.
          */
         fun mergeHot(full: CmsTagDirectory, hot: CmsTagDirectory): CmsTagDirectory {
-            val hotTags = hot.names()
+            if (full.names().isNotEmpty()) return full.copy(missing = false)
+            val hotTags = hot.groups.flatMap { it.tags }.distinctBy { it.name }
             if (hotTags.isEmpty()) return full
-            if (full.missing || full.names().isEmpty()) {
-                val group = CmsTagGroup("热门", hot.groups.flatMap { it.tags }.distinctBy { it.name })
-                return CmsTagDirectory(
-                    groups = listOf(group),
-                    total = hot.total ?: full.total,
-                    groupCount = null,
-                    missing = false,
-                )
-            }
-            val known = full.names().toSet()
-            val extra = hot.groups.flatMap { it.tags }.filter { it.name in known }.distinctBy { it.name }
-            if (extra.isEmpty()) return full.copy(missing = false)
-            if (extra.map { it.name }.toSet() == known) {
-                val heat = extra.associate { it.name to it.heat }
-                val merged = full.groups.map { group ->
-                    group.copy(tags = group.tags.map { tag ->
-                        val value = heat[tag.name]
-                        if (tag.heat == null && !value.isNullOrBlank()) tag.copy(heat = value) else tag
-                    })
-                }
-                return full.copy(groups = merged, missing = false)
-            }
-            return full.copy(
-                groups = listOf(CmsTagGroup("热门", extra)) + full.groups,
+            return CmsTagDirectory(
+                groups = listOf(CmsTagGroup("热门", hotTags)),
+                total = hot.total ?: full.total,
+                groupCount = null,
                 missing = false,
             )
         }

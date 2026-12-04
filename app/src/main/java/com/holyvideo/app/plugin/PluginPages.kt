@@ -28,18 +28,21 @@ data class PostBody(val text: String, val images: List<String>)
 object PluginPages {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
-    fun page(text: String, fallbackPage: Int): CmsPage {
+    fun page(text: String, fallbackPage: Int, albums: Boolean = false): CmsPage {
         val root = objectOf(text)
-        val list = array(root, "items", "list", "videos")
-        val items = list.mapNotNull { element -> (element as? JsonObject)?.let(::item) }.take(20)
-        val pagination = root["pagination"] as? JsonObject
-        val page = number(root, "page", "pg").takeIf { it > 0 }
+        val nested = root["data"] as? JsonObject
+        val top = array(root, "items", "list", "videos")
+        val scope = if (top.isNotEmpty() || nested == null) root else nested
+        val list = if (scope === root) top else array(scope, "items", "list", "videos")
+        val items = list.mapNotNull { element -> (element as? JsonObject)?.let { item(it, albums) } }.take(20)
+        val pagination = scope["pagination"] as? JsonObject
+        val page = number(scope, "page", "pg").takeIf { it > 0 }
             ?: pagination?.let { number(it, "page", "current") }?.takeIf { it > 0 }
             ?: fallbackPage.coerceAtLeast(1)
-        val pageCount = number(root, "pagecount", "pageCount", "pages").takeIf { it > 0 }
+        val pageCount = number(scope, "pagecount", "pageCount", "pages").takeIf { it > 0 }
             ?: pagination?.let { number(it, "pageCount", "pages", "pagecount") }?.takeIf { it > 0 }
             ?: 1
-        val total = number(root, "total").takeIf { it > 0 }
+        val total = number(scope, "total").takeIf { it > 0 }
             ?: pagination?.let { number(it, "total") }?.takeIf { it > 0 }
             ?: 0
         return CmsPage(items, page, pageCount, total)
@@ -206,8 +209,9 @@ object PluginPages {
         val people = array(root, "authors", "items", "list").mapNotNull { element ->
             val obj = element as? JsonObject ?: return@mapNotNull null
             val name = scalar(obj["name"]).ifBlank { scalar(obj["title"]) }.ifBlank { scalar(obj["author"]) }
+                .ifBlank { scalar(obj["nickname"]) }.ifBlank { scalar(obj["username"]) }
             if (name.isBlank()) return@mapNotNull null
-            val fans = present(obj, "fans", "followers", "followerCount", "fansCount")?.let(::countText)
+            val fans = fansOf(obj)
             val group = present(obj, "group", "groupName", "letter")
             val video = scalar(obj["pic"]).isNotBlank() ||
                 scalar(obj["vod_pic"]).isNotBlank() ||
@@ -224,11 +228,12 @@ object PluginPages {
     /** Grouped tag catalog. Heat and totals stay hidden unless the payload has them. */
     fun tagDirectory(text: String): CmsTagDirectory {
         val root = payload(text)
-        val explicit = root["groups"] as? JsonArray
+        val explicit = (root["groups"] as? JsonArray) ?: (root["categories"] as? JsonArray)
         if (explicit != null) {
             val groups = explicit.mapNotNull { element ->
                 val obj = element as? JsonObject ?: return@mapNotNull null
                 val title = scalar(obj["name"]).ifBlank { scalar(obj["title"]) }.ifBlank { scalar(obj["group"]) }
+                    .ifBlank { scalar(obj["cate_name"]) }
                 val tags = tagChips(obj["tags"] ?: obj["items"]).map { it.chip }
                 if (title.isBlank() || tags.isEmpty()) null else CmsTagGroup(title, tags)
             }
@@ -309,10 +314,12 @@ object PluginPages {
         }
     }
 
-    private fun item(obj: JsonObject): CmsItem {
+    private fun item(obj: JsonObject, albums: Boolean = false): CmsItem {
         val pics = pictures(obj)
+        val remarks = scalar(obj["remarks"]).ifBlank { scalar(obj["vod_remarks"]) }.ifBlank { scalar(obj["episode"]) }
+            .ifBlank { if (albums) albumCount(obj) else "" }
         return CmsItem(
-            vodId = scalar(obj["id"]).ifBlank { scalar(obj["vod_id"]) },
+            vodId = scalar(obj["id"]).ifBlank { scalar(obj["vod_id"]) }.ifBlank { scalar(obj["video_id"]) },
             name = scalar(obj["name"]).ifBlank { scalar(obj["title"]) }.ifBlank { scalar(obj["vod_name"]) },
             pic = pics.firstOrNull().orEmpty(),
             blurb = scalar(obj["blurb"]).ifBlank { scalar(obj["vod_blurb"]) }
@@ -320,14 +327,34 @@ object PluginPages {
             typeName = scalar(obj["type"]).ifBlank { scalar(obj["type_name"]) }.ifBlank { scalar(obj["vod_type"]) },
             year = scalar(obj["year"]).ifBlank { scalar(obj["vod_year"]) },
             area = scalar(obj["area"]).ifBlank { scalar(obj["vod_area"]) },
-            remarks = scalar(obj["remarks"]).ifBlank { scalar(obj["vod_remarks"]) }.ifBlank { scalar(obj["episode"]) },
+            remarks = remarks,
             pics = pics,
             score = scalar(obj["score"]).ifBlank { scalar(obj["vod_score"]) }.ifBlank { scalar(obj["rating"]) },
             hits = scalar(obj["hits"]).ifBlank { scalar(obj["vod_hits"]) }.ifBlank { scalar(obj["views"]) }
                 .ifBlank { scalar(obj["playCount"]) },
             tag = scalar(obj["vod_tag"]).ifBlank { scalar(obj["tag"]) }.ifBlank { strings(obj, "tags").joinToString(",") },
             marks = cornerMarks(obj),
+            slug = scalar(obj["slug"]),
         )
+    }
+
+    private fun albumCount(obj: JsonObject): String {
+        if (scalar(obj["playUrl"]).isNotBlank() || scalar(obj["vod_play_url"]).isNotBlank()) return ""
+        val raw = present(obj, "works", "partCount", "parts", "video_count", "videoCount") ?: return ""
+        val count = raw.filter { it.isDigit() }.toLongOrNull() ?: return ""
+        if (count <= 0L) return ""
+        return "$count 部"
+    }
+
+    private fun fansOf(obj: JsonObject): String? {
+        present(obj, "fans", "followers", "followerCount", "fansCount")?.let { return countText(it) }
+        val counts = obj["counts"] as? JsonObject ?: return null
+        present(counts, "fans", "followers", "followerCount", "fansCount")?.let { return countText(it) }
+        val nested = counts.entries.firstOrNull { (key, _) ->
+            val token = key.lowercase()
+            token.contains("fan") || token.contains("follow")
+        }?.value
+        return nested?.let { countText(scalar(it)) }
     }
 
     private fun cornerMarks(obj: JsonObject): List<String> {
@@ -432,8 +459,9 @@ object PluginPages {
                 }
                 is JsonObject -> {
                     val name = scalar(element["name"]).ifBlank { scalar(element["label"]) }.ifBlank { scalar(element["tag"]) }
+                        .ifBlank { scalar(element["slug"]) }
                     if (name.isBlank()) return@mapNotNull null
-                    val heat = present(element, "heat", "hot", "count", "value")?.let(::countText)
+                    val heat = present(element, "heat", "hot", "count", "value", "hot_score", "video_count")?.let(::countText)
                     val group = present(element, "group", "groupName")
                     LooseTag(CmsTagChip(name, heat), group)
                 }

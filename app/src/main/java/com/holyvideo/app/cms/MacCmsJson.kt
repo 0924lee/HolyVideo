@@ -28,6 +28,7 @@ data class CmsItem(
     val hits: String = "",
     val tag: String = "",
     val marks: List<String> = emptyList(),
+    val slug: String = "",
 )
 
 data class CmsPage(

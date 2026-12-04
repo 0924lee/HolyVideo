@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -129,6 +130,8 @@ import com.holyvideo.app.cms.CmsSessions
 import com.holyvideo.app.cms.CmsSheetChrome
 import com.holyvideo.app.cms.CmsSourceGrid
 import com.holyvideo.app.cms.CmsSourceInset
+import com.holyvideo.app.cms.CmsSourceMenu
+import com.holyvideo.app.cms.CmsTopicRef
 import com.holyvideo.app.cms.CmsUrls
 import com.holyvideo.app.shell.ShellNavigation
 import com.holyvideo.app.shell.ShellPlace
@@ -142,10 +145,18 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.GlassPopupSizing
+import top.yukonga.miuix.kmp.glass.GlassTransformPopup
 import top.yukonga.miuix.kmp.glass.glassPanel
+import top.yukonga.miuix.kmp.glass.glassPopupAnchor
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.material.GlassDefaults
 import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.material.isRenderEffectSupported
@@ -184,6 +195,8 @@ fun CmsSourceScreen(
     var loadingMore by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var refresh by remember { mutableIntStateOf(0) }
+    var sourceMenu by remember { mutableStateOf(false) }
+    val sourceMenuAnchor = rememberGlassPopupAnchor()
     var searchFallback by remember { mutableStateOf(false) }
     var homeScrolled by remember { mutableStateOf(false) }
     var authorCatalog by remember { mutableStateOf(CmsAuthorDirectory()) }
@@ -221,15 +234,25 @@ fun CmsSourceScreen(
             error = it.message ?: "分类加载失败"
             emptyList()
         }
-        val plan = if (plugin) {
-            runCatching { CmsHomePlan.plugin(app.repository.plugins.document(catalogId)) }.getOrElse {
+        val document = if (plugin) {
+            runCatching { app.repository.plugins.document(catalogId) }.getOrElse {
                 error = it.message ?: error
-                CmsHomeLayout(emptyList(), emptyList())
+                null
             }
         } else {
-            CmsHomePlan.subscription(categories)
+            null
         }
-        doors = plan.doors
+        val plan = when {
+            document != null -> CmsHomePlan.plugin(document)
+            plugin -> CmsHomeLayout(emptyList(), emptyList())
+            else -> CmsHomePlan.subscription(categories)
+        }
+        var nextDoors = plan.doors
+        if (document != null && CmsHomePlan.topicsProbe(document.capabilities)) {
+            val albums = runCatching { app.repository.plugins.topics(catalogId, 1) }.getOrNull()
+            if (CmsHomePlan.albumReady(albums)) nextDoors = CmsHomePlan.withTopics(nextDoors)
+        }
+        doors = nextDoors
         val fetched = coroutineScope {
             plan.rails.map { rail ->
                 async {
@@ -279,26 +302,6 @@ fun CmsSourceScreen(
                 loading = false
             }.onFailure {
                 error = it.message ?: "标签目录加载失败"
-                loading = false
-            }
-            return@LaunchedEffect
-        }
-        if (listing && submitted.isNotEmpty() && place.cmsListKind == "topics") {
-            page = 1
-            loading = true
-            error = ""
-            names = emptyList()
-            val result = runCatching {
-                if (plugin) app.repository.plugins.search(catalogId, submitted, 1)
-                else app.repository.cms.search(catalogId, submitted, 1)
-            }
-            result.onSuccess {
-                rows = it.items
-                pageCount = it.pageCount
-                loading = false
-            }.onFailure {
-                rows = emptyList()
-                error = it.message ?: "加载失败"
                 loading = false
             }
             return@LaunchedEffect
@@ -362,36 +365,57 @@ fun CmsSourceScreen(
             }
         },
         headerActions = {
-            if (plugin && !authorDirectory && !tagDirectory) {
-                Text(
-                    if (openSheet != null && openSheet.kind == "线路" && openSheet.busy) "检测中" else "线路",
-                    modifier = Modifier.clickable { library.openPluginLines(catalogId) }.padding(8.dp),
-                    color = MiuixTheme.colorScheme.primary,
-                    style = MiuixTheme.textStyles.button,
-                )
-                Text(
-                    if (openSheet != null && openSheet.kind == "镜像" && openSheet.busy) "获取中" else "镜像",
-                    modifier = Modifier.clickable { library.openPluginMirrors(catalogId) }.padding(8.dp),
-                    color = MiuixTheme.colorScheme.primary,
-                    style = MiuixTheme.textStyles.button,
-                )
-                Text(
-                    if (updating == catalogId) "更新中" else "更新",
-                    modifier = Modifier.clickable { library.updatePlugin(catalogId) }.padding(8.dp),
-                    color = MiuixTheme.colorScheme.primary,
-                    style = MiuixTheme.textStyles.button,
+            GlassIconButton(
+                onClick = { sourceMenu = true },
+                modifier = Modifier.glassPopupAnchor(sourceMenuAnchor, cornerRadius = 22.dp),
+            ) {
+                Icon(
+                    HolyIcons.Menu,
+                    contentDescription = "更多",
+                    modifier = Modifier.size(22.dp).glassPopupAnchorContent(sourceMenuAnchor),
+                    tint = MiuixTheme.colorScheme.onSurface,
                 )
             }
-            Text(
-                if (loading && refresh > 0) "刷新中" else "刷新",
-                modifier = Modifier.clickable {
-                    loading = true
-                    error = ""
-                    refresh += 1
-                }.padding(8.dp),
-                color = MiuixTheme.colorScheme.primary,
-                style = MiuixTheme.textStyles.button,
-            )
+        },
+        pageOverlay = {
+            val labels = CmsSourceMenu.labels(plugin, place.cmsListKind, authorDirectory, tagDirectory)
+            val colors = MiuixTheme.colorScheme
+            GlassTransformPopup(
+                show = sourceMenu,
+                onDismissRequest = { sourceMenu = false },
+                anchor = sourceMenuAnchor,
+                sizing = GlassPopupSizing(minWidth = catalogMenuWidth(labels)),
+                backdrop = LocalCatalogContentBackdrop.current ?: LocalCatalogPageBackdrop.current,
+                anchorContent = {
+                    Icon(HolyIcons.Menu, contentDescription = null, modifier = Modifier.size(22.dp), tint = colors.onSurface)
+                },
+            ) {
+                labels.forEachIndexed { index, label ->
+                    if (index > 0) Hairline()
+                    GlassPopupItem(
+                        text = label,
+                        enabled = sourceActionEnabled(
+                            label,
+                            openSheet,
+                            updating == catalogId,
+                            loading && refresh > 0,
+                        ),
+                        onClick = {
+                            sourceMenu = false
+                            when (label) {
+                                "线路" -> library.openPluginLines(catalogId)
+                                "镜像" -> library.openPluginMirrors(catalogId)
+                                "更新" -> library.updatePlugin(catalogId)
+                                "刷新" -> {
+                                    loading = true
+                                    error = ""
+                                    refresh += 1
+                                }
+                            }
+                        },
+                    )
+                }
+            }
         },
     ) {
         if (authorDirectory && (authorCatalog.people.isNotEmpty() || rows.isEmpty())) {
@@ -434,9 +458,15 @@ fun CmsSourceScreen(
                 onOpenTag = { tag -> onOpenList("tag", tag, tag) },
             )
         } else {
+            val ranking = place.cmsListKind == "ranking"
+            val visibleRows = if (ranking && submitted.isNotEmpty()) {
+                rows.filter { it.name.contains(submitted, ignoreCase = true) }
+            } else {
+                rows
+            }
             CmsPosterGrid(
                 grid = grid,
-                rows = rows,
+                rows = visibleRows,
                 names = names,
                 sorts = sorts,
                 sortIndex = sortIndex,
@@ -446,7 +476,8 @@ fun CmsSourceScreen(
                 loading = loading,
                 loadingMore = loadingMore,
                 error = error,
-                searching = !listing && submitted.isNotEmpty(),
+                searching = (!listing && submitted.isNotEmpty()) || (ranking && submitted.isNotEmpty()),
+                finder = ranking,
                 searchFallback = searchFallback,
                 hasMore = page < pageCount && rows.isNotEmpty(),
                 fade = listFade.value,
@@ -463,14 +494,21 @@ fun CmsSourceScreen(
                     onOpenList(next, name, name)
                 },
                 onRetry = { refresh += 1 },
-                onOpen = { item -> onOpenDetail(item.vodId, item.name, item.pic, item.stream) },
+                onOpen = { item ->
+                    if (place.cmsListKind == "topics") {
+                        val key = CmsTopicRef.pack(item.vodId.ifBlank { item.name }, item.slug.ifBlank { item.name })
+                        onOpenList("topic", key, item.name)
+                    } else {
+                        onOpenDetail(item.vodId, item.name, item.pic, item.stream)
+                    }
+                },
                 onTag = { tag -> onOpenList("tag", tag, tag) },
                 onLoadMore = {
                     if (page < pageCount && !loadingMore) {
                     loadingMore = true
                     val next = page + 1
                     try {
-                        val searching = !listing || (submitted.isNotEmpty() && place.cmsListKind in setOf("topics", "authors"))
+                        val searching = !listing || (submitted.isNotEmpty() && place.cmsListKind == "authors")
                         val loaded = runCatching {
                             if (searching) {
                                 if (plugin) app.repository.plugins.search(catalogId, submitted, next)
@@ -525,6 +563,16 @@ private data class CmsDirectory(
     val fallback: Boolean = false,
 )
 
+private fun sourceActionEnabled(label: String, sheet: PluginSheet?, updating: Boolean, refreshing: Boolean): Boolean {
+    return when (label) {
+        "线路" -> !(sheet != null && sheet.kind == "线路" && sheet.busy)
+        "镜像" -> !(sheet != null && sheet.kind == "镜像" && sheet.busy)
+        "更新" -> !updating
+        "刷新" -> !refreshing
+        else -> true
+    }
+}
+
 private fun railKind(kind: CmsRailKind): String = when (kind) {
     CmsRailKind.Latest -> "latest"
     CmsRailKind.Ranking -> "ranking"
@@ -551,12 +599,8 @@ private suspend fun cmsDirectory(
     when (kind) {
         "tags" -> return CmsDirectory(names = plugins.hotTags(catalogId))
         "topics" -> {
-            val loaded = plugins.topics(catalogId, 1) ?: return CmsDirectory(fallback = true)
-            return if (CmsHomePlan.videoList(loaded)) {
-                CmsDirectory(rows = loaded.items, pageCount = loaded.pageCount)
-            } else {
-                CmsDirectory(names = loaded.items.map { it.name }.filter { it.isNotBlank() }.distinct())
-            }
+            val loaded = plugins.topics(catalogId, 1) ?: return CmsDirectory()
+            return CmsDirectory(rows = loaded.items, pageCount = loaded.pageCount)
         }
         "authors" -> {
             val loaded = plugins.authors(catalogId, 1) ?: return CmsDirectory(fallback = true)
@@ -757,6 +801,7 @@ private fun ColumnScope.CmsPosterGrid(
     loadingMore: Boolean,
     error: String,
     searching: Boolean,
+    finder: Boolean = false,
     searchFallback: Boolean,
     hasMore: Boolean,
     fade: Float,
@@ -780,7 +825,7 @@ private fun ColumnScope.CmsPosterGrid(
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column {
-                if (searching || searchFallback) {
+                if (searching || searchFallback || finder) {
                     CmsSourceSearch(query, onQuery, onSubmit)
                 }
                 if (sorts.size > 1) {
@@ -1221,7 +1266,7 @@ fun CmsDetailScreen(
         if (loading && shown == null && error.isBlank()) return@LaunchedEffect
         if (motion == 0) bodyFade.snapTo(1f) else bodyFade.animateTo(1f, tween(motion))
     }
-    val tone = Color(CmsHeroTone.argb(catalogWashDark()))
+    val tone = GroupedSurface.page(MiuixTheme.colorScheme)
     val detailList = androidx.compose.foundation.lazy.rememberLazyListState()
     HolyPage(
         title = "",
@@ -1259,14 +1304,20 @@ fun CmsDetailScreen(
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .padding(top = heroHeight * 0.62f)
-                            .padding(horizontal = HolyPageGutterDp.dp),
+                            .padding(top = heroHeight * CmsHeroTone.SHARP_END),
                     ) {
                         if (loading && shown == null) {
-                            InfiniteProgressIndicator(Modifier.padding(top = 24.dp).align(Alignment.CenterHorizontally))
+                            InfiniteProgressIndicator(
+                                Modifier.padding(top = 24.dp).padding(horizontal = HolyPageGutterDp.dp).align(Alignment.CenterHorizontally),
+                            )
                         }
                         if (error.isNotBlank()) {
-                            Text(error, color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2)
+                            Text(
+                                error,
+                                modifier = Modifier.padding(horizontal = HolyPageGutterDp.dp),
+                                color = MiuixTheme.colorScheme.onSurface,
+                                style = MiuixTheme.textStyles.body2,
+                            )
                         }
                         if (shown != null) {
                             CmsDetailCard(
@@ -1286,6 +1337,7 @@ fun CmsDetailScreen(
                                     CmsSessions.rememberLine(place.cmsCatalogId, place.cmsVodId, index)
                                 },
                                 onTag = onOpenTag,
+                                page = tone,
                                 onPlay = { episode ->
                                     val origin = CmsUrls.origin(catalog?.sourceAccounts.orEmpty())
                                     CmsSessions.rememberLine(place.cmsCatalogId, place.cmsVodId, line)
@@ -1494,11 +1546,13 @@ private fun CmsDetailCard(
     onLines: () -> Unit,
     onLine: (Int) -> Unit,
     onTag: (String) -> Unit,
+    page: Color,
     onPlay: (Int) -> Unit,
 ) {
     val tags = (shown.tags + CmsPosterCopy.tagParts(shown.item.tag)).filter { it.isNotBlank() }.distinct()
     val blurb = shown.item.blurb
-    CatalogGlassCard {
+    Column(Modifier.fillMaxWidth()) {
+    CatalogGlassCard(Modifier.padding(horizontal = HolyPageGutterDp.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
                 shown.item.name,
@@ -1535,6 +1589,12 @@ private fun CmsDetailCard(
                     )
                 }
             }
+        }
+    }
+        Column(
+            Modifier.fillMaxWidth().background(page).padding(horizontal = HolyPageGutterDp.dp).padding(top = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier
@@ -1603,7 +1663,12 @@ private fun CmsHeroCover(
     }
     Box(modifier) {
         if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
-            Image(bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Image(
+                bitmap,
+                contentDescription = null,
+                modifier = Modifier.fillMaxWidth().fillMaxHeight(CmsHeroTone.SHARP_END),
+                contentScale = ContentScale.Crop,
+            )
             val blurModifier = if (live) {
                 Modifier.graphicsLayer {
                     renderEffect = android.graphics.RenderEffect.createBlurEffect(36f, 36f, Shader.TileMode.CLAMP).asComposeRenderEffect()
