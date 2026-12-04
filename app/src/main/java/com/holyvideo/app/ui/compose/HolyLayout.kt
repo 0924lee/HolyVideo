@@ -840,6 +840,8 @@ internal fun HolyPage(
     headerSeed: Dp = 0.dp,
     scrollState: ScrollState? = null,
     onScrollViewport: ((topPx: Float, bottomPx: Float) -> Unit)? = null,
+    contentBleed: Boolean = false,
+    horizontalBleed: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (footer != null && overlayFooter) {
@@ -944,9 +946,9 @@ internal fun HolyPage(
                     },
                 )
                 .then(if (scrolling) Modifier.verticalScroll(scroll) else Modifier)
-                .padding(top = if (glassHeader) barHeight else 0.dp)
-                .padding(horizontal = HolyPageGutterDp.dp)
-                .padding(bottom = 20.dp + if (footer == null) extraBottom else 0.dp),
+                .padding(top = if (glassHeader && !contentBleed) barHeight else 0.dp)
+                .padding(horizontal = if (contentBleed || horizontalBleed) 0.dp else HolyPageGutterDp.dp)
+                .padding(bottom = if (contentBleed) 0.dp else 20.dp + if (footer == null) extraBottom else 0.dp),
         ) {
             val scope = this
             CompositionLocalProvider(LocalHolyViewport provides viewport) {
@@ -1159,10 +1161,10 @@ internal fun SectionHeading(
 }
 
 @Composable
-internal fun GroupCard(content: @Composable ColumnScope.() -> Unit) {
+internal fun GroupCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val colors = MiuixTheme.colorScheme
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.defaultColors(
             color = GroupedSurface.card(colors),
             contentColor = colors.onSurfaceContainer,

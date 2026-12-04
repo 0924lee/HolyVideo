@@ -24,6 +24,11 @@ data class CmsItem(
     val playUrl: String = "",
     val stream: String = "",
     val pics: List<String> = emptyList(),
+    val score: String = "",
+    val hits: String = "",
+    val tag: String = "",
+    val marks: List<String> = emptyList(),
+    val slug: String = "",
 )
 
 data class CmsPage(
@@ -108,7 +113,34 @@ object MacCmsJson {
             playFrom = scalar(obj["vod_play_from"]),
             playUrl = scalar(obj["vod_play_url"]),
             pics = pics,
+            score = scalar(obj["vod_score"]).ifBlank { scalar(obj["score"]) },
+            hits = scalar(obj["vod_hits"]).ifBlank { scalar(obj["hits"]) },
+            tag = scalar(obj["vod_tag"]).ifBlank { scalar(obj["tag"]) },
+            marks = cornerMarks(obj),
         )
+    }
+
+    /** Corner text only when the payload actually carries it. */
+    private fun cornerMarks(obj: JsonObject): List<String> {
+        val found = mutableListOf<String>()
+        fun add(raw: String) {
+            val text = raw.trim()
+            if (text.isNotBlank() && text.length <= 8 && text !in found) found += text
+        }
+        listOf("vod_badge", "badge", "mark", "corner").forEach { key -> add(scalar(obj[key])) }
+        listOf("badges", "marks").forEach { key ->
+            (obj[key] as? JsonArray)?.forEach { element -> add(scalar(element)) }
+        }
+        if (truth(obj, "isNew") || truth(obj, "new")) add("新片")
+        if (truth(obj, "original")) add("原创")
+        if (truth(obj, "hot")) add("热播")
+        return found
+    }
+
+    private fun truth(obj: JsonObject, key: String): Boolean {
+        if (!obj.containsKey(key)) return false
+        val primitive = obj[key] as? JsonPrimitive ?: return false
+        return primitive.booleanOrNull == true || primitive.contentOrNull == "true" || primitive.intOrNull == 1
     }
 
     private fun pictures(obj: JsonObject): List<String> {

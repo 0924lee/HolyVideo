@@ -9,20 +9,29 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassCard
+import top.yukonga.miuix.kmp.glass.GlassCardDefaults
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.glass.glassPress
@@ -147,8 +156,8 @@ internal fun catalogWashDark(): Boolean = MiuixTheme.colorScheme.background.lumi
  * edge, about 16dp on a 1440-wide screen. Draw the effect past that edge so
  * the strip falls outside the page.
  */
-private fun Modifier.coverPageEdge(): Modifier = layout { measurable, constraints ->
-    val extra = 24.dp.roundToPx()
+private fun Modifier.overscanGlass(edge: androidx.compose.ui.unit.Dp): Modifier = layout { measurable, constraints ->
+    val extra = edge.roundToPx()
     val width = constraints.maxWidth
     val height = constraints.maxHeight
     if (width == Constraints.Infinity || height == Constraints.Infinity) {
@@ -163,6 +172,34 @@ private fun Modifier.coverPageEdge(): Modifier = layout { measurable, constraint
 }
 
 /**
+ * Miuix 0.9.5-rc01 trims a panel's blur padding on any side that reaches the
+ * backdrop's left or top edge, but the glass shader still places the panel at
+ * the full padding inside that recording. The rim and refraction band then
+ * land one padding to the right of (or below) the real edge, inside the clip.
+ * With no reported bounds the padding stays even and the two agree. Blur
+ * samples past the recorded wash read as transparent, which the shader already
+ * discounts.
+ */
+@Stable
+private class UnboundedBackdrop(private val source: Backdrop) : Backdrop {
+    override val isCoordinatesDependent: Boolean get() = source.isCoordinatesDependent
+    override val offsetResidualX: Float get() = source.offsetResidualX
+    override val offsetResidualY: Float get() = source.offsetResidualY
+
+    override fun DrawScope.drawBackdrop(
+        density: Density,
+        coordinates: LayoutCoordinates?,
+        layerBlock: (GraphicsLayerScope.() -> Unit)?,
+        downscaleFactor: Float,
+    ) {
+        with(source) { drawBackdrop(density, coordinates, layerBlock, downscaleFactor) }
+    }
+}
+
+@Composable
+private fun rememberUnboundedBackdrop(backdrop: Backdrop): Backdrop = remember(backdrop) { UnboundedBackdrop(backdrop) }
+
+/**
  * Full-page glass over the wash. No shadow: the page is not a floating card.
  * [GlassDefaults.style] follows the theme. The default style is the light one,
  * which turned a dark page into a pale blue panel.
@@ -170,8 +207,8 @@ private fun Modifier.coverPageEdge(): Modifier = layout { measurable, constraint
 @Composable
 internal fun Modifier.catalogPageGlass(backdrop: Backdrop): Modifier {
     val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
-    return this.coverPageEdge().glassPanel(
-        backdrop = backdrop,
+    return this.overscanGlass(24.dp).glassPanel(
+        backdrop = rememberUnboundedBackdrop(backdrop),
         shape = GlassShape(0.dp),
         style = GlassDefaults.style(dark),
         shadow = null,
@@ -190,32 +227,46 @@ internal fun CatalogGlassCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (!catalogPageSamplesGlass()) {
-        GroupCard(content)
+        GroupCard(modifier, content)
         return
     }
     GlassCard(modifier = modifier, content = content)
 }
 
 /**
- * Resource card body. Same translucent [GlassCard] as the settings groups.
- * It does not sample its own backdrop, so the shader fringe on the start
- * corner is not drawn. [press] drives the official glass press on the play targets.
+ * The resource card and source shortcuts share the 1.7.75 card treatment:
+ * draw the square, shadowless glass past the edge so the shader margin is
+ * outside the single rounded clip used for both glass and children.
  */
 @Composable
 internal fun CatalogGlassPanel(
-    press: InteractionSource?,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    press: InteractionSource? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (!catalogPageSamplesGlass()) {
-        GroupCard(content)
+    val backdrop = LocalCatalogPageBackdrop.current
+    if (backdrop == null || !isRuntimeShaderSupported()) {
+        GroupCard(modifier, content)
         return
     }
-    GlassCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(if (press != null) Modifier.glassPress(press) else Modifier),
-        content = content,
-    )
+    val dark = catalogWashDark()
+    val sample = rememberUnboundedBackdrop(backdrop)
+    Box(
+        modifier
+            .then(if (press != null) Modifier.glassPress(press) else Modifier)
+            .clip(RoundedCornerShape(GlassCardDefaults.CornerRadius)),
+    ) {
+        Box(
+            Modifier.matchParentSize().overscanGlass(16.dp).glassPanel(
+                backdrop = sample,
+                shape = GlassShape(0.dp),
+                style = GlassDefaults.style(dark),
+                shadow = null,
+                shading = true,
+            ),
+        )
+        Column(Modifier.fillMaxWidth(), content = content)
+    }
 }
 
 /**

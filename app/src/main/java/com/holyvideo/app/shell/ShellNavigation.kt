@@ -6,7 +6,7 @@ package com.holyvideo.app.shell
  */
 enum class MainTab { Play, Resources, Settings }
 
-enum class ShellPage { Root, Theme, Import, About, CmsSource, CmsDetail }
+enum class ShellPage { Root, Theme, Import, About, CmsSource, CmsList, CmsDetail }
 
 data class CmsFrame(val vodId: String, val title: String, val pic: String, val stream: String = "")
 
@@ -36,6 +36,9 @@ data class ShellPlace(
     val cmsPic: String = "",
     val cmsBack: List<CmsFrame> = emptyList(),
     val cmsStream: String = "",
+    val cmsListKind: String = "",
+    val cmsListId: String = "",
+    val cmsListTitle: String = "",
 )
 
 object ShellNavigation {
@@ -72,6 +75,16 @@ object ShellNavigation {
         cmsCatalogId = catalogId,
     )
 
+    fun openCmsList(place: ShellPlace, kind: String, id: String, title: String): ShellPlace {
+        return place.copy(
+            tab = MainTab.Resources,
+            page = ShellPage.CmsList,
+            cmsListKind = kind,
+            cmsListId = id,
+            cmsListTitle = title,
+        )
+    }
+
     fun openCmsDetail(place: ShellPlace, vodId: String, title: String, pic: String, stream: String = ""): ShellPlace {
         val back = if (place.page == ShellPage.CmsDetail && place.cmsVodId.isNotBlank() && place.cmsVodId != vodId) {
             place.cmsBack + CmsFrame(place.cmsVodId, place.cmsTitle, place.cmsPic, place.cmsStream)
@@ -106,6 +119,15 @@ object ShellNavigation {
                     cmsStream = previous.stream,
                     cmsBack = place.cmsBack.dropLast(1),
                 )
+            } else if (place.cmsListKind.isNotBlank()) {
+                place.copy(
+                    page = ShellPage.CmsList,
+                    cmsVodId = "",
+                    cmsTitle = "",
+                    cmsPic = "",
+                    cmsStream = "",
+                    cmsBack = emptyList(),
+                )
             } else {
                 place.copy(
                     page = ShellPage.CmsSource,
@@ -116,6 +138,21 @@ object ShellNavigation {
                     cmsBack = emptyList(),
                 )
             }
+        }
+        ShellPage.CmsList -> if (place.cmsVodId.isNotBlank()) {
+            place.copy(
+                page = ShellPage.CmsDetail,
+                cmsListKind = "",
+                cmsListId = "",
+                cmsListTitle = "",
+            )
+        } else {
+            place.copy(
+                page = ShellPage.CmsSource,
+                cmsListKind = "",
+                cmsListId = "",
+                cmsListTitle = "",
+            )
         }
         ShellPage.Root -> if (place.tab != MainTab.Play) ShellPlace(MainTab.Play) else null
         else -> ShellPlace(place.tab)

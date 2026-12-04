@@ -11,7 +11,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 
-data class PluginChip(val id: String, val label: String)
+data class PluginChip(val id: String, val label: String, val sorts: List<PluginSort> = emptyList())
 
 data class PluginSort(val key: String, val name: String, val default: Boolean)
 
@@ -35,6 +35,11 @@ data class PluginCapabilities(
     val hls: Boolean,
     val mp4: Boolean,
     val lines: Boolean,
+    val topics: Boolean = false,
+    val authors: Boolean = false,
+    val rankings: Boolean = false,
+    val posts: Boolean = false,
+    val topicsDeclared: Boolean = false,
 ) {
     fun summary(): String {
         val parts = buildList {
@@ -42,6 +47,10 @@ data class PluginCapabilities(
             if (search) add("搜索")
             if (categories) add("分类")
             if (tags) add("标签")
+            if (topics) add("专题")
+            if (authors) add("作者")
+            if (rankings) add("热门")
+            if (posts) add("图文")
             if (related) add("相关")
             if (lines) add("线路")
             if (episodes) add("选集")
@@ -69,6 +78,13 @@ data class PluginDocument(
     val signaturePresent: Boolean,
 ) {
     val catalogId: String get() = PluginIds.catalogId(id)
+
+    /** A declared channel, or a shortcut, which pages through the same category call. */
+    fun channel(channelId: String): PluginChannel? {
+        channels.firstOrNull { it.id == channelId }?.let { return it }
+        val shortcut = shortcuts.firstOrNull { it.id == channelId } ?: return null
+        return PluginChannel(shortcut.id, shortcut.label, shortcut.sorts)
+    }
 }
 
 object PluginIds {
@@ -219,6 +235,11 @@ object PluginPackageParser {
             hls = flag(playback, "hls"),
             mp4 = flag(playback, "mp4"),
             lines = flag(obj, "lines"),
+            topics = flag(catalog, "topics") || flag(obj, "topics"),
+            authors = flag(catalog, "authors") || flag(obj, "authors"),
+            rankings = flag(catalog, "rankings") || flag(obj, "rankings"),
+            posts = flag(catalog, "posts") || flag(obj, "posts"),
+            topicsDeclared = catalog?.containsKey("topics") == true || obj?.containsKey("topics") == true,
         )
     }
 
@@ -228,7 +249,7 @@ object PluginPackageParser {
             val obj = element as? JsonObject ?: return@mapNotNull null
             val id = primitive(obj["id"]).ifBlank { primitive(obj["key"]) }
             val label = primitive(obj["label"]).ifBlank { primitive(obj["name"]) }.ifBlank { id }
-            if (id.isBlank()) null else PluginChip(id, label)
+            if (id.isBlank()) null else PluginChip(id, label, sorts(obj["sorts"]))
         }
     }
 
@@ -237,9 +258,13 @@ object PluginPackageParser {
         return array.mapNotNull { element ->
             val obj = element as? JsonObject ?: return@mapNotNull null
             val id = primitive(obj["id"]).ifBlank { primitive(obj["key"]) }
-            val label = primitive(obj["label"]).ifBlank { primitive(obj["name"]) }.ifBlank { id }
-            if (id.isBlank()) return@mapNotNull null
             val preview = obj["preview"] as? JsonObject
+            val label = primitive(obj["label"])
+                .ifBlank { primitive(obj["name"]) }
+                .ifBlank { primitive(preview?.get("moreLabel")) }
+                .ifBlank { primitive(obj["moreLabel"]) }
+                .ifBlank { id }
+            if (id.isBlank()) return@mapNotNull null
             val kind = primitive(obj["kind"])
                 .ifBlank { primitive(preview?.get("moreKind")) }
                 .ifBlank { primitive(obj["moreKind"]) }

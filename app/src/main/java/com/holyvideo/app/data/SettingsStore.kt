@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.catalog.ScaleMode
+import com.holyvideo.app.cms.CmsWatch
 import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.shell.stored
 import androidx.datastore.core.DataStore
@@ -132,6 +133,14 @@ class SettingsStore internal constructor(
         store.edit { it[KEY_RESUME_MAP] = PlayerSettings.encodeResumeMap(entries) }
     }
 
+    suspend fun readCmsWatch(): Map<String, String> {
+        return CmsWatch.decodeMap(store.data.first()[KEY_CMS_WATCH])
+    }
+
+    suspend fun writeCmsWatch(entries: Map<String, String>) {
+        store.edit { it[KEY_CMS_WATCH] = CmsWatch.encodeMap(entries) }
+    }
+
     suspend fun dismissedBundled(): Set<String> = store.data.first()[KEY_DISMISSED].orEmpty()
 
     suspend fun dismissBundled(id: String) {
@@ -209,6 +218,7 @@ class SettingsStore internal constructor(
         private val KEY_COVER_PREVIEWS = booleanPreferencesKey("cover_previews")
         private val KEY_ALLOW_HTTP_CMS = booleanPreferencesKey("cms_allow_http")
         private val KEY_RESUME_MAP = stringPreferencesKey("player_resume_map")
+        private val KEY_CMS_WATCH = stringPreferencesKey("cms_watch_map")
         private val KEY_THEME_CHOICE = stringPreferencesKey("theme_choice")
         private val KEY_THEME_MONET = booleanPreferencesKey("theme_monet")
         private val KEY_THEME_BLUR = booleanPreferencesKey("theme_blur")

@@ -105,6 +105,55 @@ object CmsPosterCopy {
         return listOf(typeName.trim(), area.trim()).filter { it.isNotBlank() }.joinToString(" · ")
     }
 
+    /** Blank and zero scores stay off the card. */
+    fun scoreText(raw: String): String? {
+        val text = raw.trim().removeSuffix("分").trim()
+        if (text.isBlank()) return null
+        val number = text.toFloatOrNull()
+        if (number != null) {
+            if (number <= 0f) return null
+            return if (number % 1f == 0f) number.toInt().toString() else String.format(java.util.Locale.US, "%.1f", number)
+        }
+        return text
+    }
+
+    fun scoreLine(raw: String): String? = scoreText(raw)?.let { "${it}分" }
+
+    fun hitsText(raw: String): String? {
+        val text = raw.trim()
+        if (text.isBlank()) return null
+        val number = text.toLongOrNull() ?: return text
+        if (number <= 0L) return null
+        if (number < 10_000L) return number.toString()
+        val wan = number / 10_000.0
+        val shown = if (wan >= 100.0 || wan % 1.0 == 0.0) wan.toLong().toString() else String.format(java.util.Locale.US, "%.1f", wan)
+        return "${shown}万"
+    }
+
+    /**
+     * Score or a real tag replaces the category line.
+     * Without either, the card stays on category and area.
+     */
+    fun metaLine(score: String, tag: String, typeName: String, area: String): String {
+        val scored = scoreLine(score)
+        val labeled = tagParts(tag).firstOrNull().orEmpty()
+        if (scored != null || labeled.isNotBlank()) {
+            return listOfNotNull(scored, labeled.ifBlank { null }).joinToString(" · ")
+        }
+        return placeLine(typeName, area)
+    }
+
+    fun tagParts(raw: String): List<String> {
+        return raw.split(',', '，', '/', '|', '、')
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+    }
+
+    fun marks(values: List<String>): List<String> {
+        return values.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+    }
+
     private fun listedCount(playFrom: String, playUrl: String): Int? {
         if (playFrom.isBlank() && playUrl.isBlank()) return null
         val lines = PlayUrlParser.parse(playFrom, playUrl)
@@ -120,8 +169,10 @@ object CmsPosterCopy {
         if (total != null) return "全 ${total.groupValues[1].toInt()} 集"
         val updated = Regex("""更新(?:至|到)\s*第?\s*(\d+)\s*集""").find(text)
         if (updated != null) return "更新至 ${updated.groupValues[1].toInt()} 集"
-        val bare = Regex("""^第?\s*(\d+)\s*集$""").find(text) ?: return null
-        return "全 ${bare.groupValues[1].toInt()} 集"
+        val bare = Regex("""^第?\s*(\d+)\s*集$""").find(text)
+        if (bare != null) return "全 ${bare.groupValues[1].toInt()} 集"
+        val parts = Regex("""^(?:全|共)?\s*(\d+)\s*部$""").find(text) ?: return null
+        return "${parts.groupValues[1].toInt()} 部"
     }
 }
 

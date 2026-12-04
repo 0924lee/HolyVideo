@@ -243,16 +243,28 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun remember() {
         val loaded = session ?: return
+        val position = playback.position()
+        rememberWatch(loaded, if (settings.resumePosition) position else 0L)
         if (!settings.resumePosition) return
         val episode = loaded.lines.getOrNull(loaded.lineIndex)?.episodes?.getOrNull(loaded.episodeIndex) ?: return
         val key = CmsProgress.key(loaded.catalogId, loaded.vodId, loaded.lines[loaded.lineIndex].name, loaded.episodeIndex)
         viewModelScope.launch {
             val existing = graph.settings.readResumeMap()
             graph.settings.writeResumeMap(
-                PlayerSettings.rememberPosition(existing, key, playback.position()),
+                PlayerSettings.rememberPosition(existing, key, position),
             )
         }
         if (episode.url.isBlank()) return
+    }
+
+    private fun rememberWatch(loaded: CmsPlaybackSession, positionMs: Long) {
+        val line = loaded.lines.getOrNull(loaded.lineIndex) ?: return
+        val mark = CmsWatchMark(loaded.lineIndex, loaded.episodeIndex, positionMs.coerceAtLeast(0L), line.name)
+        val watchKey = CmsWatch.key(loaded.catalogId, loaded.vodId)
+        viewModelScope.launch {
+            val existing = graph.settings.readCmsWatch()
+            graph.settings.writeCmsWatch(CmsWatch.remember(existing, watchKey, mark))
+        }
     }
 
     fun pauseForLeave() {
@@ -295,6 +307,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             0L
         }
+        rememberWatch(loaded, saved)
         CmsTransfer.reset()
         markWait(CmsWaitEvent.Open)
         _ui.update {

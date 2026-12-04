@@ -14,7 +14,7 @@ class PluginRouteTest {
         assertEquals("category", videoPlan.method)
         assertEquals("new", videoPlan.channelId)
         assertEquals(
-            """{"cate":"new","page":1,"size":20,"sort":""}""",
+            """{"cate":"new","page":1,"size":20,"sort":null}""",
             PluginRoutes.args(false, "new", "", 1, ::quote),
         )
         val post = PluginChannel("feed", "动态", listOf(PluginSort("hot", "热门", true)), "post", "feed-route")
