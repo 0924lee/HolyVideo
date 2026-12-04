@@ -7,7 +7,9 @@ import com.holyvideo.app.data.SettingsStore
 import com.holyvideo.app.xcollect.XSession
 import com.holyvideo.app.xcollect.XTransport
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -22,33 +24,34 @@ class PluginInstallTest {
     @Test
     fun sourceDirectoriesTryAliasesAndOpenWorksByUsername() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
-        val script = """
-            module.exports = {
-              rankings: function() { return { items: [] }; },
-              hot: function() { return { items: [{}] }; },
-              api_rank: function(args) {
-                return { type: args.kind, items: args.kind === "recommend" ?
-                  [{ video_id: 7, title: "推荐作品", cover: "/rank.jpg" }] : [] };
-              },
-              authors: function() { return { items: [] }; },
-              api_popular_authors: function(args) {
-                if (args.page !== 1 || !(args.size > 0)) throw new Error("缺少作者分页参数");
-                return { items: [{ username: "alice", nickname: "小艾", avatar: "/alice.jpg", counts: { fans: 42 } }] };
-              },
-              authorVideos: function(args) {
-                if (args.author !== "alice" || args.username !== "alice") throw new Error("没有用用户名取作品");
-                return { items: [{ video_id: 8, title: "作者作品" }] };
-              }
-            };
-        """.trimIndent()
-        val raw = packageJson("1.0.0", "com.example.directories").replace(
-            JsonPrimitive("module.exports = { init: function(){ return {ok:true}; } };").toString(),
-            JsonPrimitive(script).toString(),
-        )
-        val document = PluginPackageParser.parse(raw)
+        val document = PluginPackageParser.parse(packageJson("1.0.0", "com.example.directories"))
         val db = Room.inMemoryDatabaseBuilder(context, HolyVideoDatabase::class.java).build()
         try {
-            val plugins = PluginRepository(context, db, PluginWire { error("目录样例不需要网络") })
+            val plugins = PluginRepository(context, db, PluginWire { error("目录样例不需要网络") }) {
+                FakeRuntime { method, argsJson ->
+                    val args = Json.parseToJsonElement(argsJson).jsonObject
+                    when (method) {
+                        "rankings", "authors" -> PluginCall.Value("""{"items":[]}""")
+                        "hot" -> PluginCall.Value("""{"items":[{}]}""")
+                        "api_rank" -> if (args["kind"] == JsonPrimitive("recommend")) {
+                            PluginCall.Value("""{"type":"recommend","items":[{"video_id":7,"title":"推荐作品","cover":"/rank.jpg"}]}""")
+                        } else {
+                            PluginCall.Value("""{"type":"hot","items":[]}""")
+                        }
+                        "api_popular_authors" -> {
+                            assertEquals(JsonPrimitive(1), args["page"])
+                            assertEquals(JsonPrimitive(80), args["size"])
+                            PluginCall.Value("""{"items":[{"username":"alice","nickname":"小艾","avatar":"/alice.jpg","counts":{"fans":42}}]}""")
+                        }
+                        "authorVideos" -> {
+                            assertEquals(JsonPrimitive("alice"), args["author"])
+                            assertEquals(JsonPrimitive("alice"), args["username"])
+                            PluginCall.Value("""{"items":[{"video_id":8,"title":"作者作品"}]}""")
+                        }
+                        else -> PluginCall.Missing
+                    }
+                }
+            }
             plugins.install(listOf(document), "")
             try {
                 val ranked = plugins.rankings(document.catalogId, 1)!!.items.single()
@@ -139,9 +142,11 @@ class PluginInstallTest {
         """.trimIndent()
     }
 
-    private class FakeRuntime : PluginRuntime {
+    private class FakeRuntime(
+        private val response: (String, String) -> PluginCall = { _, _ -> PluginCall.Value("""{"ok":true}""") },
+    ) : PluginRuntime {
         override fun install(code: String, timeoutMs: Int) = Unit
-        override fun call(method: String, argsJson: String, timeoutMs: Int): PluginCall = PluginCall.Value("""{"ok":true}""")
+        override fun call(method: String, argsJson: String, timeoutMs: Int): PluginCall = response(method, argsJson)
         override fun close() = Unit
     }
 }
