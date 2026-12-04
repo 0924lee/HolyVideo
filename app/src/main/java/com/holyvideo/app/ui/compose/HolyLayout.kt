@@ -763,6 +763,14 @@ internal fun glyphInk(icon: ImageVector): GlyphInk {
 internal val LocalHolyViewport = staticCompositionLocalOf { 0.dp }
 
 /**
+ * Measured glass-header height, including the status-bar inset.
+ * A non-scrolling page that bleeds under the bar uses this as the lazy list's
+ * top content padding, so the first item rests below the bar and can still
+ * scroll into the header's backdrop sample.
+ */
+internal val LocalHolyBarHeight = staticCompositionLocalOf { 0.dp }
+
+/**
  * A child inside the scrolling page can publish one overlay drawn with the
  * page chrome, outside the scroll. The scroll's height is unbounded, so a
  * glass popup composed in the list would be clipped or stretched.
@@ -951,7 +959,10 @@ internal fun HolyPage(
                 .padding(bottom = if (contentBleed) 0.dp else 20.dp + if (footer == null) extraBottom else 0.dp),
         ) {
             val scope = this
-            CompositionLocalProvider(LocalHolyViewport provides viewport) {
+            CompositionLocalProvider(
+                LocalHolyViewport provides viewport,
+                LocalHolyBarHeight provides if (glassHeader) barHeight else 0.dp,
+            ) {
                 scope.content()
             }
         }

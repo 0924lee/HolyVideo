@@ -234,3 +234,27 @@ object CmsTopicRef {
         return topic to slug
     }
 }
+
+/**
+ * Wait copy for the shared source home. The spinner is the stock indicator.
+ * It stays hidden for a short beat so a fast reply never flashes, then the
+ * caption changes if the connection is still open. No glass shader here.
+ */
+object CmsHomeLoading {
+    const val APPEAR_MS = 180L
+    const val SLOW_MS = 3_000L
+    const val FADE_MS = 200
+    const val INDICATOR_DP = 38
+
+    const val BUSY = "正在加载"
+    const val SLOW = "连接较慢，请稍候"
+    const val EMPTY = "资源来自你导入的站点。"
+
+    fun caption(elapsedMs: Long): String = if (elapsedMs >= SLOW_MS) SLOW else BUSY
+
+    fun showFootnote(busy: Boolean, railsEmpty: Boolean, error: String): Boolean {
+        if (busy) return false
+        if (railsEmpty && error.isNotBlank()) return false
+        return true
+    }
+}
