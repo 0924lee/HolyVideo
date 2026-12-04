@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -23,6 +25,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassCard
+import top.yukonga.miuix.kmp.glass.GlassCardDefaults
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.glass.glassPress
@@ -147,8 +150,8 @@ internal fun catalogWashDark(): Boolean = MiuixTheme.colorScheme.background.lumi
  * edge, about 16dp on a 1440-wide screen. Draw the effect past that edge so
  * the strip falls outside the page.
  */
-private fun Modifier.coverPageEdge(): Modifier = layout { measurable, constraints ->
-    val extra = 24.dp.roundToPx()
+private fun Modifier.overscanGlass(edge: androidx.compose.ui.unit.Dp): Modifier = layout { measurable, constraints ->
+    val extra = edge.roundToPx()
     val width = constraints.maxWidth
     val height = constraints.maxHeight
     if (width == Constraints.Infinity || height == Constraints.Infinity) {
@@ -170,7 +173,7 @@ private fun Modifier.coverPageEdge(): Modifier = layout { measurable, constraint
 @Composable
 internal fun Modifier.catalogPageGlass(backdrop: Backdrop): Modifier {
     val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
-    return this.coverPageEdge().glassPanel(
+    return this.overscanGlass(24.dp).glassPanel(
         backdrop = backdrop,
         shape = GlassShape(0.dp),
         style = GlassDefaults.style(dark),
@@ -190,32 +193,45 @@ internal fun CatalogGlassCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (!catalogPageSamplesGlass()) {
-        GroupCard(content)
+        GroupCard(modifier, content)
         return
     }
     GlassCard(modifier = modifier, content = content)
 }
 
 /**
- * Resource card body. Same translucent [GlassCard] as the settings groups.
- * It does not sample its own backdrop, so the shader fringe on the start
- * corner is not drawn. [press] drives the official glass press on the play targets.
+ * The resource card and source shortcuts share the 1.7.75 card treatment:
+ * draw the square, shadowless glass past the edge so the shader margin is
+ * outside the single rounded clip used for both glass and children.
  */
 @Composable
 internal fun CatalogGlassPanel(
-    press: InteractionSource?,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    press: InteractionSource? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (!catalogPageSamplesGlass()) {
-        GroupCard(content)
+    val backdrop = LocalCatalogPageBackdrop.current
+    if (backdrop == null || !isRuntimeShaderSupported()) {
+        GroupCard(modifier, content)
         return
     }
-    GlassCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(if (press != null) Modifier.glassPress(press) else Modifier),
-        content = content,
-    )
+    val dark = catalogWashDark()
+    Box(
+        modifier
+            .then(if (press != null) Modifier.glassPress(press) else Modifier)
+            .clip(RoundedCornerShape(GlassCardDefaults.CornerRadius)),
+    ) {
+        Box(
+            Modifier.matchParentSize().overscanGlass(16.dp).glassPanel(
+                backdrop = backdrop,
+                shape = GlassShape(0.dp),
+                style = GlassDefaults.style(dark),
+                shadow = null,
+                shading = true,
+            ),
+        )
+        Column(Modifier.fillMaxWidth(), content = content)
+    }
 }
 
 /**

@@ -28,13 +28,18 @@ data class PostBody(val text: String, val images: List<String>)
 object PluginPages {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
-    fun page(text: String, fallbackPage: Int, albums: Boolean = false): CmsPage {
+    fun page(text: String, fallbackPage: Int, albums: Boolean = false): CmsPage =
+        listing(text, fallbackPage, albums, requireId = false, limit = 20)
+
+    fun works(text: String, fallbackPage: Int): CmsPage =
+        listing(text, fallbackPage, albums = false, requireId = true, limit = null)
+
+    private fun listing(text: String, fallbackPage: Int, albums: Boolean, requireId: Boolean, limit: Int?): CmsPage {
         val root = objectOf(text)
-        val nested = root["data"] as? JsonObject
-        val top = array(root, "items", "list", "videos")
-        val scope = if (top.isNotEmpty() || nested == null) root else nested
-        val list = if (scope === root) top else array(scope, "items", "list", "videos")
-        val items = list.mapNotNull { element -> (element as? JsonObject)?.let { item(it, albums) } }.take(20)
+        val (scope, parsed) = directoryItems(root, "items", "list", "videos") { obj ->
+            item(obj, albums).takeIf { it.name.isNotBlank() && (!requireId || it.vodId.isNotBlank()) }
+        }
+        val items = if (limit == null) parsed else parsed.take(limit)
         val pagination = scope["pagination"] as? JsonObject
         val page = number(scope, "page", "pg").takeIf { it > 0 }
             ?: pagination?.let { number(it, "page", "current") }?.takeIf { it > 0 }
@@ -205,24 +210,35 @@ object PluginPages {
 
     /** Author rows from fields the payload actually carries. Media rows are not renamed into people. */
     fun authorDirectory(text: String): CmsAuthorDirectory {
-        val root = payload(text)
-        val people = array(root, "authors", "items", "list").mapNotNull { element ->
-            val obj = element as? JsonObject ?: return@mapNotNull null
-            val name = scalar(obj["name"]).ifBlank { scalar(obj["title"]) }.ifBlank { scalar(obj["author"]) }
-                .ifBlank { scalar(obj["nickname"]) }.ifBlank { scalar(obj["username"]) }
-            if (name.isBlank()) return@mapNotNull null
+        val (scope, people) = directoryItems(objectOf(text), "authors", "items", "list") { obj ->
+            val username = scalar(obj["username"])
+            val name = present(obj, "name", "nickname", "username", "title", "author") ?: return@directoryItems null
             val fans = fansOf(obj)
             val group = present(obj, "group", "groupName", "letter")
-            val video = scalar(obj["pic"]).isNotBlank() ||
-                scalar(obj["vod_pic"]).isNotBlank() ||
-                scalar(obj["playUrl"]).isNotBlank() ||
-                scalar(obj["vod_play_url"]).isNotBlank()
-            if (video && fans == null && group == null) return@mapNotNull null
-            val id = scalar(obj["id"]).ifBlank { scalar(obj["authorId"]) }.ifBlank { name }
-            CmsAuthor(id, name, fans, group)
+            val avatar = present(obj, "avatar", "avatarUrl", "avatar_url").orEmpty()
+            val video = pictures(obj).isNotEmpty() || present(obj, "video_id", "vod_id", "playUrl", "vod_play_url") != null
+            if (video && username.isBlank() && avatar.isBlank() && fans == null && group == null) return@directoryItems null
+            val id = present(obj, "id", "authorId", "username") ?: name
+            CmsAuthor(id = id, name = name, fans = fans, group = group, username = username, avatar = avatar)
         }
-        val total = number(root, "total", "count").takeIf { it > 0 }
+        val total = number(scope, "total", "count").takeIf { it > 0 }
         return CmsAuthorDirectory(people = people, total = total)
+    }
+
+    private fun <T : Any> directoryItems(
+        root: JsonObject,
+        vararg keys: String,
+        parse: (JsonObject) -> T?,
+    ): Pair<JsonObject, List<T>> {
+        val nested = root["data"] as? JsonObject
+        for (scope in listOfNotNull(root, nested)) {
+            for (key in keys) {
+                val array = scope[key] as? JsonArray ?: continue
+                val items = array.mapNotNull { (it as? JsonObject)?.let(parse) }
+                if (items.isNotEmpty()) return scope to items
+            }
+        }
+        return (nested ?: root) to emptyList()
     }
 
     /** Grouped tag catalog. Heat and totals stay hidden unless the payload has them. */
@@ -472,9 +488,7 @@ object PluginPages {
 
     private fun present(obj: JsonObject, vararg keys: String): String? {
         keys.forEach { key ->
-            if (!obj.containsKey(key)) return@forEach
-            val text = scalar(obj[key])
-            return text.ifBlank { null }
+            scalar(obj[key]).takeIf { it.isNotBlank() }?.let { return it }
         }
         return null
     }

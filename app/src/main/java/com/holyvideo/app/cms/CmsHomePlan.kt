@@ -35,9 +35,14 @@ object CmsHomePlan {
     const val AUTHORS = "作者"
 
     fun plugin(document: PluginDocument): CmsHomeLayout {
-        val caps = document.capabilities
+        val hasRankShortcut = document.shortcuts.any {
+            it.label.trim() == RANKING || it.id.trim().lowercase() in rankShortcuts
+        }
+        val caps = document.capabilities.let { it.copy(rankings = it.rankings || hasRankShortcut) }
         return CmsHomeLayout(doors(caps), rails(caps, document.channels))
     }
+
+    private val rankShortcuts = setOf("rank", "ranking", "rankings", "hot", "recommend", "api_rank")
 
     fun subscription(categories: List<CmsCategory>): CmsHomeLayout {
         val rails = buildList {
@@ -103,18 +108,14 @@ object CmsHomePlan {
     }
 }
 
-/**
- * Door tiles. Five doors use two equal tiles, then one equal tile beside two half tiles.
- * Any smaller set is split into even rows so a missing door does not leave a narrow tile on the left.
- */
+/** Split the doors into rows of equal-width tiles. */
 object CmsDoorLayout {
-    fun rows(count: Int): List<List<Int>> {
+    fun rows(count: Int): List<Int> {
         if (count <= 0) return emptyList()
-        if (count == 5) return listOf(listOf(1, 1), listOf(2, 1, 1))
-        if (count <= 2) return listOf(List(count) { 1 })
-        if (count == 3) return listOf(listOf(1, 1), listOf(1))
+        if (count <= 2) return listOf(count)
+        if (count == 3) return listOf(2, 1)
         val top = count / 2
-        return listOf(List(top) { 1 }, List(count - top) { 1 })
+        return listOf(top, count - top)
     }
 }
 
@@ -130,16 +131,13 @@ object CmsShelf {
 }
 
 /**
- * Detail cover dissolves into the theme page color supplied by the caller.
- * The sharp cover ends where the glass card begins. Live blur is the
- * render-effect path only. Glass sampling is a different API and is not used here.
+ * The cover loses opacity into the actual page wash/glass, including custom
+ * backgrounds. It ends inside the information card's vertical extent.
  */
 object CmsHeroTone {
     const val SHARP_END = 0.62f
-    const val LIGHT: Int = 0xFFF3F5F8.toInt()
-    const val DARK: Int = 0xFF07080C.toInt()
-
-    fun argb(dark: Boolean): Int = if (dark) DARK else LIGHT
+    const val CARD_OVERLAP_DP = 24
+    const val DISSOLVE_START = 0.42f
 
     fun usesLiveBlur(renderEffectSupported: Boolean): Boolean = renderEffectSupported
 }

@@ -5,7 +5,11 @@ data class CmsAuthor(
     val name: String,
     val fans: String? = null,
     val group: String? = null,
-)
+    val username: String = "",
+    val avatar: String = "",
+) {
+    val worksKey: String get() = username.ifBlank { name }
+}
 
 data class CmsAuthorDirectory(
     val people: List<CmsAuthor> = emptyList(),

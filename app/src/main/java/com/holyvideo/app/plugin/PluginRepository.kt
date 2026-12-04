@@ -1,9 +1,12 @@
 package com.holyvideo.app.plugin
 
 import android.content.Context
+import com.holyvideo.app.cms.CmsAuthorDirectory
 import com.holyvideo.app.cms.CmsCategory
 import com.holyvideo.app.cms.CmsDetail
+import com.holyvideo.app.cms.CmsHomePlan
 import com.holyvideo.app.cms.CmsPage
+import com.holyvideo.app.cms.CmsTagDirectory
 import com.holyvideo.app.cms.CmsUrls
 import com.holyvideo.app.data.CatalogEntity
 import com.holyvideo.app.data.CatalogListOrder
@@ -223,83 +226,101 @@ class PluginRepository(
     suspend fun topics(catalogId: String, page: Int): CmsPage? = withContext(Dispatchers.IO) {
         val safe = page.coerceAtLeast(1)
         val args = """{"page":$safe,"size":20}"""
-        val payload = PluginHostCompat.firstValue(PluginHostCompat.topicList) { method ->
+        val parsed = PluginHostCompat.firstValue(
+            PluginHostCompat.topicList,
+            { PluginPages.page(it, safe, albums = true) },
+            { it.items.isNotEmpty() },
+        ) { method ->
             invoke(catalogId, method, args)
         } ?: return@withContext null
-        finishPage(catalogId, "topics", safe, PluginPages.page(payload, safe, albums = true))
+        finishPage(catalogId, "topics", safe, parsed)
     }
 
     suspend fun topicVideos(catalogId: String, topic: String, page: Int): CmsPage = withContext(Dispatchers.IO) {
         val safe = page.coerceAtLeast(1)
         val (id, slug) = com.holyvideo.app.cms.CmsTopicRef.unpack(topic)
         val args = """{"topic":${jsonQuote(id)},"slug":${jsonQuote(slug)},"page":$safe,"size":20}"""
-        val payload = PluginHostCompat.firstValue(PluginHostCompat.topicDetail) { method ->
+        val parsed = PluginHostCompat.firstValue(
+            PluginHostCompat.topicDetail,
+            { PluginPages.page(it, safe, albums = true) },
+            { it.items.isNotEmpty() },
+        ) { method ->
             invoke(catalogId, method, args)
-        }
-        if (payload == null) return@withContext CmsPage(emptyList(), safe, 0, 0)
-        finishPage(catalogId, "topic", safe, PluginPages.page(payload, safe, albums = true))
+        } ?: return@withContext CmsPage(emptyList(), safe, 0, 0)
+        finishPage(catalogId, "topic", safe, parsed)
     }
 
     suspend fun authors(catalogId: String, page: Int): CmsPage? = withContext(Dispatchers.IO) {
         val safe = page.coerceAtLeast(1)
         val args = """{"page":$safe,"size":20}"""
-        val payload = PluginHostCompat.firstValue(PluginHostCompat.authors) { method ->
+        val parsed = PluginHostCompat.firstValue(
+            PluginHostCompat.authors,
+            { PluginPages.page(it, safe) },
+            { it.items.isNotEmpty() },
+        ) { method ->
             invoke(catalogId, method, args)
         } ?: return@withContext null
-        finishPage(catalogId, "authors", safe, PluginPages.page(payload, safe))
+        finishPage(catalogId, "authors", safe, parsed)
     }
 
-    suspend fun authorDirectory(catalogId: String): com.holyvideo.app.cms.CmsAuthorDirectory = withContext(Dispatchers.IO) {
-        val payload = PluginHostCompat.firstValue(PluginHostCompat.authors) { method ->
+    suspend fun authorDirectory(catalogId: String): CmsAuthorDirectory = withContext(Dispatchers.IO) {
+        var legacyWorks: CmsPage? = null
+        val parsed = PluginHostCompat.firstValue(
+            PluginHostCompat.authors,
+            { payload ->
+                val directory = PluginPages.authorDirectory(payload)
+                if (directory.people.isEmpty() && legacyWorks == null) {
+                    legacyWorks = PluginPages.works(payload, 1).takeIf(CmsHomePlan::videoList)
+                }
+                directory
+            },
+            { it.people.isNotEmpty() },
+        ) { method ->
             invoke(catalogId, method, """{"page":1,"size":80}""")
-        } ?: return@withContext com.holyvideo.app.cms.CmsAuthorDirectory(missing = true)
-        val parsed = PluginPages.authorDirectory(payload)
-        if (parsed.people.isNotEmpty()) return@withContext parsed
-        val page = finishPage(catalogId, "authors", 1, PluginPages.page(payload, 1))
-        if (com.holyvideo.app.cms.CmsHomePlan.videoList(page)) parsed.copy(videos = page.items) else parsed
+        } ?: return@withContext CmsAuthorDirectory(missing = true)
+        if (parsed.people.isEmpty()) {
+            val works = legacyWorks ?: return@withContext parsed
+            return@withContext parsed.copy(videos = finishPage(catalogId, "authors", 1, works).items)
+        }
+        if (parsed.people.none { it.avatar.isNotBlank() }) return@withContext parsed
+        val origin = coverOrigin(catalogId)
+        parsed.copy(people = parsed.people.map { it.copy(avatar = PluginCover.absolute(it.avatar, origin)) })
     }
 
-    suspend fun tagDirectory(catalogId: String): com.holyvideo.app.cms.CmsTagDirectory = withContext(Dispatchers.IO) {
-        val fullPayload = PluginHostCompat.firstValue(PluginHostCompat.tags) { method ->
+    suspend fun tagDirectory(catalogId: String): CmsTagDirectory = withContext(Dispatchers.IO) {
+        val full = PluginHostCompat.firstValue(
+            PluginHostCompat.tags, PluginPages::tagDirectory, { it.groups.isNotEmpty() },
+        ) { method ->
             invoke(catalogId, method, "{}")
-        }
-        val full = if (fullPayload == null) {
-            com.holyvideo.app.cms.CmsTagDirectory(missing = true)
-        } else {
-            PluginPages.tagDirectory(fullPayload)
-        }
+        } ?: CmsTagDirectory(missing = true)
         if (full.names().isNotEmpty()) return@withContext full.copy(missing = false)
-        val hotPayload = PluginHostCompat.firstValue(PluginHostCompat.hotTags) { method ->
+        val hot = PluginHostCompat.firstValue(
+            PluginHostCompat.hotTags, PluginPages::tagDirectory, { it.groups.isNotEmpty() },
+        ) { method ->
             invoke(catalogId, method, "{}")
-        }
-        val hot = if (hotPayload == null) {
-            com.holyvideo.app.cms.CmsTagDirectory()
-        } else {
-            PluginPages.tagDirectory(hotPayload)
-        }
-        com.holyvideo.app.cms.CmsTagDirectory.mergeHot(full, hot)
+        } ?: CmsTagDirectory()
+        CmsTagDirectory.mergeHot(full, hot)
     }
 
-    suspend fun authorVideos(catalogId: String, author: String, page: Int): CmsPage = namedListing(
-        catalogId,
-        author,
-        page,
-        "authorVideos",
-        "author",
-    )
+    suspend fun authorVideos(catalogId: String, author: String, page: Int): CmsPage = withContext(Dispatchers.IO) {
+        val safe = page.coerceAtLeast(1)
+        val key = jsonQuote(author.trim())
+        val args = """{"author":$key,"username":$key,"page":$safe,"size":20}"""
+        val payload = optionalRaw(catalogId, "authorVideos", args) ?: return@withContext search(catalogId, author, safe)
+        finishPage(catalogId, "authorVideos", safe, PluginPages.works(payload, safe))
+    }
 
     suspend fun rankings(catalogId: String, page: Int): CmsPage? = withContext(Dispatchers.IO) {
         val safe = page.coerceAtLeast(1)
-        val payload = PluginHostCompat.firstRank(
+        val parsed = PluginHostCompat.firstRank(
             PluginHostCompat.rank,
             PluginHostCompat.rankKinds,
-            { method, kind ->
-                invoke(catalogId, method, """{"kind":"$kind","page":$safe,"size":20}""")
-            },
-        ) { json ->
-            runCatching { PluginPages.page(json, safe).items.isNotEmpty() }.getOrDefault(false)
+            { PluginPages.works(it, safe) },
+            { it.items.isNotEmpty() },
+        ) { method, kind ->
+            invoke(catalogId, method, """{"kind":"$kind","page":$safe,"size":20}""")
         } ?: return@withContext null
-        finishPage(catalogId, "ranking", safe, PluginPages.page(payload, safe))
+        finishPage(catalogId, "ranking", safe, parsed)
     }
 
     suspend fun related(catalogId: String, vodId: String): List<com.holyvideo.app.cms.CmsItem> {
@@ -470,20 +491,6 @@ class PluginRepository(
             PluginListingCacheEntity(catalogId, kind, query, page, payload, System.currentTimeMillis()),
         )
         return finishPage(catalogId, kind, page, PluginPages.page(payload, page))
-    }
-
-    private suspend fun namedListing(
-        catalogId: String,
-        name: String,
-        page: Int,
-        method: String,
-        field: String,
-    ): CmsPage = withContext(Dispatchers.IO) {
-        val safe = page.coerceAtLeast(1)
-        val quoted = jsonQuote(name.trim())
-        val payload = optionalRaw(catalogId, method, """{"$field":$quoted,"page":$safe,"size":20}""")
-        if (payload == null) return@withContext search(catalogId, name, safe)
-        finishPage(catalogId, method, safe, PluginPages.page(payload, safe))
     }
 
     private suspend fun optionalRaw(catalogId: String, method: String, args: String): String? {

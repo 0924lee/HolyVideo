@@ -65,7 +65,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -85,6 +85,7 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -421,12 +422,13 @@ fun CmsSourceScreen(
         if (authorDirectory && (authorCatalog.people.isNotEmpty() || rows.isEmpty())) {
             CmsAuthorBoard(
                 directory = authorCatalog,
+                avatarCatalog = catalogId.takeIf { previews && plugin }.orEmpty(),
                 query = directoryQuery,
                 loading = loading,
                 error = error,
                 onQuery = { directoryQuery = it },
                 onRetry = { refresh += 1 },
-                onOpen = { person -> onOpenList("author", person.name, person.name) },
+                onOpen = { person -> onOpenList("author", person.worksKey, person.name) },
             )
         } else if (tagDirectory) {
             CmsTagBoard(
@@ -913,6 +915,7 @@ private fun ColumnScope.CmsPosterGrid(
 @Composable
 private fun ColumnScope.CmsAuthorBoard(
     directory: CmsAuthorDirectory,
+    avatarCatalog: String,
     query: String,
     loading: Boolean,
     error: String,
@@ -921,7 +924,9 @@ private fun ColumnScope.CmsAuthorBoard(
     onOpen: (CmsAuthor) -> Unit,
 ) {
     val needle = query.trim()
-    val people = directory.people.filter { needle.isEmpty() || needle in it.name }
+    val people = directory.people.filter {
+        needle.isEmpty() || it.name.contains(needle, ignoreCase = true) || it.username.contains(needle, ignoreCase = true)
+    }
     val grouped = people.groupBy { it.group.orEmpty() }
     LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 20.dp)) {
         item {
@@ -957,7 +962,7 @@ private fun ColumnScope.CmsAuthorBoard(
                         )
                     }
                 }
-                items(rows, key = { it.id + it.name }) { person ->
+                items(rows) { person ->
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -965,6 +970,15 @@ private fun ColumnScope.CmsAuthorBoard(
                             .padding(vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (avatarCatalog.isNotBlank() && person.avatar.isNotBlank()) {
+                            val avatar = rememberPluginBitmap(avatarCatalog, person.avatar)
+                            val size = Modifier.padding(end = 10.dp).size(32.dp)
+                            if (avatar == null) {
+                                Spacer(size)
+                            } else {
+                                Image(avatar, null, size.clip(CircleShape), contentScale = ContentScale.Crop)
+                            }
+                        }
                         Text(
                             person.name,
                             modifier = Modifier.weight(1f),
@@ -1076,18 +1090,28 @@ private fun CmsDirectoryMessage(text: String, onRetry: () -> Unit) {
 
 @Composable
 private fun CmsDoorBoard(doors: List<CmsDoor>, onOpen: (CmsDoor) -> Unit) {
-    val plan = CmsDoorLayout.rows(doors.size)
+    val measurer = rememberTextMeasurer()
+    val textStyle = MiuixTheme.textStyles.button
     var cursor = 0
     Column(
         Modifier.fillMaxWidth().padding(top = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        plan.forEach { weights ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                weights.forEach { weight ->
-                    val door = doors[cursor]
-                    cursor += 1
-                    CmsDoorChip(door, Modifier.weight(weight.toFloat())) { onOpen(door) }
+        CmsDoorLayout.rows(doors.size).forEach { count ->
+            val row = doors.subList(cursor, cursor + count)
+            cursor += count
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val cellWidth = (maxWidth - 8.dp * (count - 1)) / count
+                val inline = with(LocalDensity.current) {
+                    row.all { door ->
+                        val textWidth = measurer.measure(door.label, style = textStyle, maxLines = 1).size.width.toDp()
+                        textWidth + 46.dp <= cellWidth
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { door ->
+                        CmsDoorChip(door, Modifier.weight(1f), inline) { onOpen(door) }
+                    }
                 }
             }
         }
@@ -1095,48 +1119,34 @@ private fun CmsDoorBoard(doors: List<CmsDoor>, onOpen: (CmsDoor) -> Unit) {
 }
 
 @Composable
-private fun CmsDoorChip(door: CmsDoor, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val dark = catalogWashDark()
-    val backdrop = LocalCatalogPageBackdrop.current
-    val shape = RoundedCornerShape(16.dp)
+private fun CmsDoorChip(door: CmsDoor, modifier: Modifier, inline: Boolean, onClick: () -> Unit) {
     val label = @Composable {
-        Row(
-            Modifier.padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            CmsDoorMark(cmsDoorIcon(door.kind))
-            Text(
-                door.label,
-                color = MiuixTheme.colorScheme.onSurface,
-                style = MiuixTheme.textStyles.button,
-                maxLines = 1,
-            )
-        }
+        Text(
+            door.label,
+            color = MiuixTheme.colorScheme.onSurface,
+            style = MiuixTheme.textStyles.button,
+            textAlign = TextAlign.Center,
+        )
     }
-    if (backdrop != null && isRuntimeShaderSupported()) {
+    CatalogGlassPanel(modifier = modifier.cmsPressed(onClick = onClick)) {
         Box(
-            modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .glassPanel(
-                    backdrop = backdrop,
-                    shape = GlassShape(16.dp),
-                    style = GlassDefaults.style(dark),
-                    shadow = null,
-                    shading = true,
-                )
-                .cmsPressed(onClick = onClick),
-            contentAlignment = Alignment.CenterStart,
-        ) { label() }
-    } else {
-        Surface(
-            onClick = onClick,
-            modifier = modifier.fillMaxWidth().heightIn(min = 48.dp),
-            shape = shape,
-            color = MiuixTheme.colorScheme.surfaceContainer,
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 6.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) { label() }
+            if (inline) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    CmsDoorMark(cmsDoorIcon(door.kind))
+                    label()
+                }
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    CmsDoorMark(cmsDoorIcon(door.kind))
+                    label()
+                }
+            }
         }
     }
 }
@@ -1266,7 +1276,6 @@ fun CmsDetailScreen(
         if (loading && shown == null && error.isBlank()) return@LaunchedEffect
         if (motion == 0) bodyFade.snapTo(1f) else bodyFade.animateTo(1f, tween(motion))
     }
-    val tone = GroupedSurface.page(MiuixTheme.colorScheme)
     val detailList = androidx.compose.foundation.lazy.rememberLazyListState()
     HolyPage(
         title = "",
@@ -1285,10 +1294,11 @@ fun CmsDetailScreen(
         val heroCovers = shown?.item?.pics?.filter { it.isNotBlank() }?.distinct()?.takeIf { it.isNotEmpty() }
             ?: listOf(hero).filter { it.isNotBlank() }
         val heroTitle = place.cmsTitle.ifBlank { shown?.item?.name.orEmpty() }
-        val heroHeight = (LocalConfiguration.current.screenHeightDp * 0.52f).dp.coerceAtLeast(320.dp)
+        val cardTop = (LocalConfiguration.current.screenHeightDp * 0.52f).dp.coerceAtLeast(320.dp) * CmsHeroTone.SHARP_END
+        val heroHeight = cardTop + CmsHeroTone.CARD_OVERLAP_DP.dp
         LazyColumn(
             state = detailList,
-            modifier = Modifier.weight(1f).background(tone).graphicsLayer { alpha = bodyFade.value },
+            modifier = Modifier.weight(1f).graphicsLayer { alpha = bodyFade.value },
             contentPadding = PaddingValues(bottom = 24.dp),
         ) {
             item {
@@ -1298,13 +1308,13 @@ fun CmsDetailScreen(
                         catalogId = place.cmsCatalogId,
                         covers = if (previews) heroCovers else emptyList(),
                         title = heroTitle,
-                        tone = tone,
+                        sharpFraction = cardTop / heroHeight,
                         modifier = Modifier.fillMaxWidth().height(heroHeight),
                     )
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .padding(top = heroHeight * CmsHeroTone.SHARP_END),
+                            .padding(top = cardTop),
                     ) {
                         if (loading && shown == null) {
                             InfiniteProgressIndicator(
@@ -1337,7 +1347,6 @@ fun CmsDetailScreen(
                                     CmsSessions.rememberLine(place.cmsCatalogId, place.cmsVodId, index)
                                 },
                                 onTag = onOpenTag,
-                                page = tone,
                                 onPlay = { episode ->
                                     val origin = CmsUrls.origin(catalog?.sourceAccounts.orEmpty())
                                     CmsSessions.rememberLine(place.cmsCatalogId, place.cmsVodId, line)
@@ -1546,7 +1555,6 @@ private fun CmsDetailCard(
     onLines: () -> Unit,
     onLine: (Int) -> Unit,
     onTag: (String) -> Unit,
-    page: Color,
     onPlay: (Int) -> Unit,
 ) {
     val tags = (shown.tags + CmsPosterCopy.tagParts(shown.item.tag)).filter { it.isNotBlank() }.distinct()
@@ -1592,7 +1600,7 @@ private fun CmsDetailCard(
         }
     }
         Column(
-            Modifier.fillMaxWidth().background(page).padding(horizontal = HolyPageGutterDp.dp).padding(top = 10.dp),
+            Modifier.fillMaxWidth().padding(horizontal = HolyPageGutterDp.dp).padding(top = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1648,7 +1656,7 @@ private fun CmsHeroCover(
     catalogId: String,
     covers: List<String>,
     title: String,
-    tone: Color,
+    sharpFraction: Float,
     modifier: Modifier,
 ) {
     var missed by remember(covers, catalogId) { mutableStateOf(false) }
@@ -1661,12 +1669,22 @@ private fun CmsHeroCover(
     val softened = remember(bitmap) {
         if (bitmap == null || live) null else cmsSoftBitmap(bitmap.asAndroidBitmap()).asImageBitmap()
     }
-    Box(modifier) {
+    // Drop the cover's alpha over the existing HolyPage plate. The fixed wash
+    // (or custom photo) remains continuous while the cover scrolls away.
+    Box(
+        modifier
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .cmsHeroMask(
+                0f to Color.Black,
+                CmsHeroTone.DISSOLVE_START to Color.Black,
+                1f to Color.Transparent,
+            ),
+    ) {
         if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
             Image(
                 bitmap,
                 contentDescription = null,
-                modifier = Modifier.fillMaxWidth().fillMaxHeight(CmsHeroTone.SHARP_END),
+                modifier = Modifier.fillMaxWidth().fillMaxHeight(sharpFraction),
                 contentScale = ContentScale.Crop,
             )
             val blurModifier = if (live) {
@@ -1682,38 +1700,30 @@ private fun CmsHeroCover(
                 Image(
                     blurred,
                     contentDescription = null,
-                    modifier = Modifier.fillMaxSize().then(blurModifier).cmsBlurMask(),
+                    modifier = Modifier.fillMaxSize()
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .cmsHeroMask(
+                            0f to Color.Transparent,
+                            0.32f to Color.Transparent,
+                            0.72f to Color.Black,
+                            1f to Color.Black,
+                        )
+                        .then(blurModifier),
                     contentScale = ContentScale.Crop,
                 )
             }
         } else if (covers.isEmpty() || missed) {
             CmsLetter(title, Modifier.fillMaxSize())
         }
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    0f to Color.Transparent,
-                    0.34f to Color.Transparent,
-                    0.52f to tone.copy(alpha = 0.55f),
-                    0.68f to tone,
-                    1f to tone,
-                ),
-            ),
-        )
     }
 }
 
-private fun Modifier.cmsBlurMask(): Modifier = drawWithContent {
-    drawContent()
-    drawRect(
-        brush = Brush.verticalGradient(
-            0f to Color.Transparent,
-            0.22f to Color.Transparent,
-            0.48f to Color.Black,
-            1f to Color.Black,
-        ),
-        blendMode = BlendMode.DstIn,
-    )
+private fun Modifier.cmsHeroMask(vararg stops: Pair<Float, Color>): Modifier = drawWithCache {
+    val mask = Brush.verticalGradient(*stops)
+    onDrawWithContent {
+        drawContent()
+        drawRect(brush = mask, blendMode = BlendMode.DstIn)
+    }
 }
 
 private fun cmsSoftBitmap(source: Bitmap): Bitmap {

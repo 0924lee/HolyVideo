@@ -1161,10 +1161,10 @@ internal fun SectionHeading(
 }
 
 @Composable
-internal fun GroupCard(content: @Composable ColumnScope.() -> Unit) {
+internal fun GroupCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val colors = MiuixTheme.colorScheme
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.defaultColors(
             color = GroupedSurface.card(colors),
             contentColor = colors.onSurfaceContainer,

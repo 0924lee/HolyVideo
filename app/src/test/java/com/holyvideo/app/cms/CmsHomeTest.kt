@@ -3,9 +3,9 @@ package com.holyvideo.app.cms
 import com.holyvideo.app.plugin.PluginCall
 import com.holyvideo.app.plugin.PluginCapabilities
 import com.holyvideo.app.plugin.PluginChannel
-import com.holyvideo.app.plugin.PluginDocument
 import com.holyvideo.app.plugin.PluginHostCompat
 import com.holyvideo.app.plugin.PluginPackageParser
+import com.holyvideo.app.plugin.PluginPages
 import com.holyvideo.app.plugin.PluginSort
 import kotlinx.coroutines.runBlocking
 import com.holyvideo.app.shell.ShellNavigation
@@ -55,13 +55,12 @@ class CmsHomeTest {
 
     @Test
     fun doorTilesStayEvenWhenADoorIsMissing() {
-        assertEquals(listOf(listOf(1, 1), listOf(2, 1, 1)), CmsDoorLayout.rows(5))
-        assertEquals(listOf(listOf(1, 1), listOf(1, 1)), CmsDoorLayout.rows(4))
-        assertEquals(listOf(listOf(1, 1), listOf(1)), CmsDoorLayout.rows(3))
-        assertEquals(listOf(listOf(1, 1)), CmsDoorLayout.rows(2))
-        assertEquals(listOf(listOf(1)), CmsDoorLayout.rows(1))
+        assertEquals(listOf(2, 3), CmsDoorLayout.rows(5))
+        assertEquals(listOf(2, 2), CmsDoorLayout.rows(4))
+        assertEquals(listOf(2, 1), CmsDoorLayout.rows(3))
+        assertEquals(listOf(2), CmsDoorLayout.rows(2))
+        assertEquals(listOf(1), CmsDoorLayout.rows(1))
         assertTrue(CmsDoorLayout.rows(0).isEmpty())
-        assertTrue(CmsDoorLayout.rows(4).all { row -> row.all { it == row.first() } })
     }
 
     @Test
@@ -73,19 +72,14 @@ class CmsHomeTest {
     }
 
     @Test
-    fun lightDissolveIsTheLightPageAndDarkIsNotAResidue() {
-        assertEquals(0xFFF3F5F8.toInt(), CmsHeroTone.LIGHT)
-        assertEquals(0xFF07080C.toInt(), CmsHeroTone.DARK)
-        assertEquals(CmsHeroTone.LIGHT, CmsHeroTone.argb(false))
-        assertEquals(CmsHeroTone.DARK, CmsHeroTone.argb(true))
-        assertTrue(CmsHeroTone.usesLiveBlur(true))
-        assertFalse(CmsHeroTone.usesLiveBlur(false))
-        val light = CmsHeroTone.LIGHT
-        val red = (light shr 16) and 0xFF
-        val green = (light shr 8) and 0xFF
-        val blue = light and 0xFF
-        assertTrue(red > 200 && green > 200 && blue > 200)
-        assertTrue(((CmsHeroTone.DARK shr 16) and 0xFF) < 40)
+    fun heroDissolveEndsInsideTheCardPaddingEvenOnTallScreens() {
+        for (height in listOf(320, 420, 800, 1200)) {
+            val cardTop = height * CmsHeroTone.SHARP_END
+            val end = cardTop + CmsHeroTone.CARD_OVERLAP_DP
+            assertTrue(end * CmsHeroTone.DISSOLVE_START < cardTop)
+            assertTrue(end > cardTop)
+            assertTrue(end < cardTop + 32) // Top and bottom padding alone, before counting the title.
+        }
     }
 
     @Test
@@ -160,6 +154,21 @@ class CmsHomeTest {
             listOf(CmsDoorKind.Latest, CmsDoorKind.Ranking, CmsDoorKind.Topics, CmsDoorKind.Authors),
             doors,
         )
+    }
+
+    @Test
+    fun rankingShortcutOpensRankingEvenWithoutTheCapabilityFlag() {
+        val document = PluginPackageParser.parse(
+            packageJson().replace(
+                """"catalog": {"topics": true, "authors": true, "rankings": true}""",
+                """"catalog":{"shortcuts":[{"id":"featured","label":"热门推荐"},{"id":"other","label":"其他"}]}""",
+            ),
+        )
+        assertFalse(document.capabilities.rankings)
+        val home = CmsHomePlan.plugin(document)
+        assertEquals("热门推荐", home.doors.single { it.kind == CmsDoorKind.Ranking }.label)
+        assertEquals("热门推荐", home.rails.single { it.kind == CmsRailKind.Ranking }.title)
+        assertFalse(CmsHomePlan.plugin(document.copy(shortcuts = document.shortcuts.drop(1))).doors.any { it.kind == CmsDoorKind.Ranking })
     }
 
     @Test
@@ -242,32 +251,73 @@ class CmsHomeTest {
     }
 
     @Test
-    fun missingMethodTriesTheNextNameAndAValueStopsTheWalk() = runBlocking {
+    fun authorCompatibilityTriesAliasesAfterEmptyOrUnusableItems() = runBlocking {
+        for (primary in listOf(PluginCall.Missing, PluginCall.Value("""{"items":[]}"""), PluginCall.Value("""{"items":[{},{"id":5}]}"""))) {
+            val tried = mutableListOf<String>()
+            val authors = PluginHostCompat.firstValue(
+                PluginHostCompat.authors, PluginPages::authorDirectory, { it.people.isNotEmpty() },
+            ) { method ->
+                tried += method
+                if (method == "authors") primary else PluginCall.Value(
+                    """{"authors":[],"items":[{"id":42,"username":"alice","nickname":"甲","avatar":"/a.jpg","counts":{"followers":1234}},{"name":"","username":"bob"},{"name":"丙","id":"c"}]}""",
+                )
+            }!!
+            assertEquals(listOf("authors", "api_popular_authors"), tried)
+            assertEquals(listOf("甲", "bob", "丙"), authors.people.map { it.name })
+            assertEquals(listOf("42", "bob", "c"), authors.people.map { it.id })
+            assertEquals(listOf("alice", "bob", "丙"), authors.people.map { it.worksKey })
+            assertEquals("/a.jpg", authors.people.first().avatar)
+            assertEquals("1234", authors.people.first().fans)
+        }
+    }
+
+    @Test
+    fun populatedPrimaryStopsAndEmptyIsNotMissing() = runBlocking {
         val tried = mutableListOf<String>()
-        val alias = PluginHostCompat.firstValue(PluginHostCompat.topicList) { method ->
+        val primary = PluginHostCompat.firstValue(
+            PluginHostCompat.authors, PluginPages::authorDirectory, { it.people.isNotEmpty() },
+        ) { method ->
             tried += method
-            if (method == "topics") PluginCall.Missing else PluginCall.Value("""{"items":[]}""")
+            PluginCall.Value("""{"items":[{"username":"主方法"}]}""")
         }
-        assertEquals("""{"items":[]}""", alias)
-        assertEquals(listOf("topics", "api_topics"), tried)
-        val stopped = mutableListOf<String>()
-        val empty = PluginHostCompat.firstValue(PluginHostCompat.authors) { method ->
-            stopped += method
-            PluginCall.Value("{}")
+        assertEquals("主方法", primary?.people?.single()?.name)
+        assertEquals(listOf("authors"), tried)
+        val empty = PluginHostCompat.firstValue(
+            PluginHostCompat.authors, PluginPages::authorDirectory, { it.people.isNotEmpty() },
+        ) { method ->
+            if (method == "authors") PluginCall.Value("""{"items":[]}""") else PluginCall.Missing
         }
-        assertEquals("{}", empty)
-        assertEquals(listOf("authors"), stopped)
+        assertEquals(CmsAuthorDirectory(), empty)
+        val missing = PluginHostCompat.firstValue(
+            PluginHostCompat.authors, PluginPages::authorDirectory, { it.people.isNotEmpty() },
+        ) { PluginCall.Missing }
+        assertNull(missing)
+    }
+
+    @Test
+    fun rankingTriesBothKindsThenTheNextMethodAndKeepsAllValidItems() = runBlocking {
         val kinds = mutableListOf<String>()
+        val items = (1..23).joinToString(",") { """{"video_id":$it,"title":"第${it}部","cover":"/$it.jpg"}""" }
         val ranked = PluginHostCompat.firstRank(
             PluginHostCompat.rank,
             PluginHostCompat.rankKinds,
-            { method, kind ->
-                kinds += "$method:$kind"
-                if (method == "rankings") PluginCall.Missing else PluginCall.Value("""{"kind":"$kind"}""")
-            },
-        ) { json -> json.contains("recommend") }
-        assertEquals("""{"kind":"recommend"}""", ranked)
-        assertEquals(listOf("rankings:hot", "hot:hot", "hot:recommend"), kinds)
+            { PluginPages.works(it, 1) },
+            { it.items.isNotEmpty() },
+        ) { method, kind ->
+            kinds += "$method:$kind"
+            when {
+                method == "hot" -> PluginCall.Missing
+                method == "api_rank" && kind == "recommend" -> PluginCall.Value(
+                    """{"type":"recommend","items":[{"id":"x","name":"甲","cover":"/x.jpg"},$items,{}]}""",
+                )
+                kind == "hot" -> PluginCall.Value("""{"type":"hot","items":[]}""")
+                else -> PluginCall.Value("""{"items":[{},{"id":9},{"title":"缺编号"}]}""")
+            }
+        }!!
+        assertEquals(listOf("rankings:hot", "rankings:recommend", "hot:hot", "api_rank:hot", "api_rank:recommend"), kinds)
+        assertEquals(listOf("x") + (1..23).map(Int::toString), ranked.items.map { it.vodId })
+        assertEquals("甲", ranked.items.first().name)
+        assertEquals("/23.jpg", ranked.items.last().pic)
     }
 
     @Test
@@ -322,32 +372,38 @@ class CmsHomeTest {
         assertFalse(menu.contains("获取中"))
         assertFalse(menu.contains("更新中"))
         assertFalse(menu.contains("刷新中"))
-        val detail = slice(browse, "fun CmsDetailScreen(")
-        assertTrue(detail.contains("GroupedSurface.page"))
-        assertFalse(detail.contains("CmsHeroTone.argb"))
-        assertFalse(detail.contains("07080C"))
-        val card = slice(browse, "private fun CmsDetailCard(")
-        val glass = card.indexOf("CatalogGlassCard")
-        val plate = card.indexOf("background(page)")
-        assertTrue(glass in 0 until plate)
-        assertFalse(card.substring(glass, plate).contains("onPlay"))
-        val hero = slice(browse, "private fun CmsHeroCover(")
-        assertTrue(hero.contains("fillMaxHeight(CmsHeroTone.SHARP_END)"))
     }
 
     @Test
-    fun heroBlurAndGlassSamplingStayOnSeparateApis() {
+    fun heroRevealsTheSamePagePlateAndDoorsShareTheResourceCardGlass() {
         val browse = source("app/src/main/java/com/holyvideo/app/ui/compose/CmsBrowseScreens.kt")
+        val detail = slice(browse, "fun CmsDetailScreen(")
+        val card = slice(browse, "private fun CmsDetailCard(")
         val hero = slice(browse, "private fun CmsHeroCover(")
         val door = slice(browse, "private fun CmsDoorChip(")
+        val doors = slice(browse, "private fun CmsDoorBoard(")
         val cover = slice(browse, "private fun CmsCoverCell(")
+        val glass = source("app/src/main/java/com/holyvideo/app/ui/compose/CatalogGlass.kt")
+        val panel = glass.substringAfter("internal fun CatalogGlassPanel(").substringBefore("internal fun CatalogGlassHeader(")
+        assertTrue(slice(browse, "fun CmsSourceScreen(").contains("pageGlass = true"))
+        assertTrue(detail.contains("pageGlass = true"))
+        assertTrue(detail.contains("heroHeight = cardTop + CmsHeroTone.CARD_OVERLAP_DP.dp"))
+        assertFalse(detail.contains(".background("))
+        assertFalse(card.contains(".background(page)"))
         assertTrue(hero.contains("isRenderEffectSupported()"))
         assertFalse(hero.contains("isRuntimeShaderSupported"))
-        assertTrue(door.contains("isRuntimeShaderSupported()"))
-        assertFalse(door.contains("isRenderEffectSupported"))
-        assertTrue(hero.contains("CmsHeroTone"))
-        assertTrue(hero.contains("cmsBlurMask()"))
-        val mask = slice(browse, "private fun Modifier.cmsBlurMask")
+        assertTrue(hero.contains("CompositingStrategy.Offscreen"))
+        assertTrue(hero.contains("1f to Color.Transparent"))
+        assertTrue(door.contains("CatalogGlassPanel"))
+        assertFalse(door.contains("glassPanel("))
+        assertTrue(doors.contains("Modifier.weight(1f)"))
+        assertTrue(panel.contains("isRuntimeShaderSupported()"))
+        assertTrue(panel.contains("GroupCard(modifier, content)"))
+        assertTrue(panel.contains("RoundedCornerShape(GlassCardDefaults.CornerRadius)"))
+        assertTrue(panel.contains("overscanGlass(16.dp)"))
+        assertTrue(panel.contains("GlassShape(0.dp)"))
+        assertTrue(panel.contains("shadow = null"))
+        val mask = slice(browse, "private fun Modifier.cmsHeroMask")
         assertTrue(mask.contains("BlendMode.DstIn"))
         assertTrue(hero.contains("ContentScale.Crop"))
         assertFalse(hero.contains("ContentScale.Fit"))
