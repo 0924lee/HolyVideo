@@ -51,6 +51,17 @@ class CmsHomeTest {
     }
 
     @Test
+    fun doorTilesStayEvenWhenADoorIsMissing() {
+        assertEquals(listOf(listOf(1, 1), listOf(2, 1, 1)), CmsDoorLayout.rows(5))
+        assertEquals(listOf(listOf(1, 1), listOf(1, 1)), CmsDoorLayout.rows(4))
+        assertEquals(listOf(listOf(1, 1), listOf(1)), CmsDoorLayout.rows(3))
+        assertEquals(listOf(listOf(1, 1)), CmsDoorLayout.rows(2))
+        assertEquals(listOf(listOf(1)), CmsDoorLayout.rows(1))
+        assertTrue(CmsDoorLayout.rows(0).isEmpty())
+        assertTrue(CmsDoorLayout.rows(4).all { row -> row.all { it == row.first() } })
+    }
+
+    @Test
     fun shelfShowsAboutTwoAndAQuarterCards() {
         val card = CmsShelf.cardWidthDp(328f, 12f)
         val visible = (328f + 12f) / (card + 12f)
@@ -166,6 +177,32 @@ class CmsHomeTest {
         assertEquals("", plain.score)
         assertTrue(plain.marks.isEmpty())
         assertFalse(CmsHomePlan.videoList(com.holyvideo.app.cms.CmsPage(listOf(plain.copy(pic = "")), 1, 1, 1)))
+    }
+
+    @Test
+    fun directoriesKeepOnlyFieldsThePayloadHas() {
+        val authors = com.holyvideo.app.plugin.PluginPages.authorDirectory(
+            """{"total":2,"items":[{"id":"a","name":"甲","fans":24000,"group":"一组"},{"name":"乙"},{"name":"丙","pic":"https://cdn.example/c.jpg","playUrl":"https://cdn.example/c.m3u8"}]}""",
+        )
+        assertEquals(2, authors.total)
+        assertEquals(2, authors.people.size)
+        assertEquals("2.4万", authors.people[0].fans)
+        assertEquals("一组", authors.people[0].group)
+        assertNull(authors.people[1].fans)
+        val tags = com.holyvideo.app.plugin.PluginPages.tagDirectory(
+            """{"total":3,"groupCount":1,"groups":[{"name":"一组","tags":[{"name":"甲","heat":12},"乙"]}]}""",
+        )
+        assertEquals(3, tags.total)
+        assertEquals(1, tags.groupCount)
+        assertEquals("12", tags.groups.single().tags[0].heat)
+        assertNull(tags.groups.single().tags[1].heat)
+        val hot = com.holyvideo.app.plugin.PluginPages.tagDirectory("""{"tags":["甲"]}""")
+        val merged = CmsTagDirectory.mergeHot(tags, hot)
+        assertEquals("热门", merged.groups.first().title)
+        assertTrue(merged.names().count { it == "甲" } >= 1)
+        assertTrue(merged.names().contains("乙"))
+        val same = CmsTagDirectory.mergeHot(tags, tags)
+        assertEquals(tags.groups.map { it.title }, same.groups.map { it.title })
     }
 
     @Test

@@ -232,6 +232,31 @@ class PluginRepository(
 
     suspend fun authors(catalogId: String, page: Int): CmsPage? = optionalListing(catalogId, "authors", page)
 
+    suspend fun authorDirectory(catalogId: String): com.holyvideo.app.cms.CmsAuthorDirectory = withContext(Dispatchers.IO) {
+        val payload = optionalRaw(catalogId, "authors", """{"page":1,"size":80}""")
+            ?: return@withContext com.holyvideo.app.cms.CmsAuthorDirectory(missing = true)
+        val parsed = PluginPages.authorDirectory(payload)
+        if (parsed.people.isNotEmpty()) return@withContext parsed
+        val page = finishPage(catalogId, "authors", 1, PluginPages.page(payload, 1))
+        if (com.holyvideo.app.cms.CmsHomePlan.videoList(page)) parsed.copy(videos = page.items) else parsed
+    }
+
+    suspend fun tagDirectory(catalogId: String): com.holyvideo.app.cms.CmsTagDirectory = withContext(Dispatchers.IO) {
+        val fullPayload = optionalRaw(catalogId, "tags", "{}")
+        val hotPayload = optionalRaw(catalogId, "hotTags", "{}")
+        val full = if (fullPayload == null) {
+            com.holyvideo.app.cms.CmsTagDirectory(missing = true)
+        } else {
+            PluginPages.tagDirectory(fullPayload)
+        }
+        val hot = if (hotPayload == null) {
+            com.holyvideo.app.cms.CmsTagDirectory()
+        } else {
+            PluginPages.tagDirectory(hotPayload)
+        }
+        com.holyvideo.app.cms.CmsTagDirectory.mergeHot(full, hot)
+    }
+
     suspend fun authorVideos(catalogId: String, author: String, page: Int): CmsPage = namedListing(
         catalogId,
         author,

@@ -84,6 +84,21 @@ object CmsHomePlan {
     }
 }
 
+/**
+ * Door tiles. Five doors use two equal tiles, then one equal tile beside two half tiles.
+ * Any smaller set is split into even rows so a missing door does not leave a narrow tile on the left.
+ */
+object CmsDoorLayout {
+    fun rows(count: Int): List<List<Int>> {
+        if (count <= 0) return emptyList()
+        if (count == 5) return listOf(listOf(1, 1), listOf(2, 1, 1))
+        if (count <= 2) return listOf(List(count) { 1 })
+        if (count == 3) return listOf(listOf(1, 1), listOf(1))
+        val top = count / 2
+        return listOf(List(top) { 1 }, List(count - top) { 1 })
+    }
+}
+
 /** Horizontal preview rail. About 2.25 cards stay in the viewport. */
 object CmsShelf {
     const val VISIBLE = 2.25f
