@@ -1,7 +1,7 @@
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use flate2::read::GzDecoder;
 use rustls::pki_types::{CertificateDer, ServerName};
@@ -79,16 +79,37 @@ pub struct Response {
 pub struct Live {
     pub code: u16,
     pub headers: Vec<(String, String)>,
-    pub reader: Box<dyn Read + Send>,
+    kind: BodyKind,
+    key: PoolKey,
+    reusable: bool,
+    parked: bool,
+}
+
+impl Read for Live {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match &mut self.kind {
+            BodyKind::Plain(body) => body.read(buf),
+            BodyKind::Gzip(body) => body.read(buf),
+            BodyKind::Empty => Ok(0),
+        }
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        if self.parked {
+            return;
+        }
+        self.parked = true;
+        let kind = std::mem::replace(&mut self.kind, BodyKind::Empty);
+        if let Some(io) = take_reusable(kind, self.reusable) {
+            pool_put(self.key.clone(), io);
+        }
+    }
 }
 
 pub fn open_for_jni(request: Request, roots: Roots) -> Result<Live, Fail> {
-    let opened = open_reader(request, roots)?;
-    Ok(Live {
-        code: opened.code,
-        headers: opened.headers,
-        reader: opened.reader,
-    })
+    open_live(request, roots)
 }
 
 enum IoStream {
@@ -121,40 +142,127 @@ impl Write for IoStream {
     }
 }
 
+impl IoStream {
+    fn set_timeouts(&self, timeout: Duration) {
+        let tcp = match self {
+            IoStream::Tls(stream) => stream.get_ref(),
+            IoStream::Plain(stream) => stream,
+        };
+        let _ = tcp.set_read_timeout(Some(timeout));
+        let _ = tcp.set_write_timeout(Some(timeout));
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct PoolKey {
+    scheme: String,
+    host: String,
+    port: u16,
+    proxy: String,
+}
+
+struct Parked {
+    io: IoStream,
+    at: Instant,
+}
+
+enum BodyKind {
+    Plain(HttpBody),
+    Gzip(GzDecoder<HttpBody>),
+    Empty,
+}
+
+fn pool() -> &'static Mutex<Vec<(PoolKey, Parked)>> {
+    static POOL: OnceLock<Mutex<Vec<(PoolKey, Parked)>>> = OnceLock::new();
+    POOL.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn pool_lock() -> std::sync::MutexGuard<'static, Vec<(PoolKey, Parked)>> {
+    pool().lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+const POOL_IDLE: Duration = Duration::from_secs(180);
+const POOL_CAP: usize = 8;
+
+fn pool_take(key: &PoolKey) -> Option<IoStream> {
+    let mut slots = pool_lock();
+    let now = Instant::now();
+    slots.retain(|(_, parked)| now.saturating_duration_since(parked.at) < POOL_IDLE);
+    let index = slots.iter().rposition(|(slot, _)| slot == key)?;
+    Some(slots.remove(index).1.io)
+}
+
+fn pool_put(key: PoolKey, io: IoStream) {
+    let mut slots = pool_lock();
+    let now = Instant::now();
+    slots.retain(|(_, parked)| now.saturating_duration_since(parked.at) < POOL_IDLE);
+    if slots.len() >= POOL_CAP {
+        slots.remove(0);
+    }
+    slots.push((key, Parked { io, at: now }));
+}
+
+fn proxy_label(proxy: Option<&Proxy>) -> String {
+    match proxy {
+        None => "none".to_string(),
+        Some(Proxy::Http { host, port }) => format!("http {host}:{port}"),
+        Some(Proxy::Socks5 { host, port }) => format!("socks {host}:{port}"),
+    }
+}
+
+fn connection_reusable(version: &str, headers: &[(String, String)]) -> bool {
+    let close = header_is(headers, "connection", "close");
+    if version.starts_with("HTTP/1.0") {
+        header_is(headers, "connection", "keep-alive") && !close
+    } else {
+        !close
+    }
+}
+
+fn take_reusable(kind: BodyKind, reusable: bool) -> Option<IoStream> {
+    if !reusable {
+        return None;
+    }
+    let body = match kind {
+        BodyKind::Plain(body) => body,
+        BodyKind::Gzip(decoder) => decoder.into_inner(),
+        BodyKind::Empty => return None,
+    };
+    if !body.complete {
+        return None;
+    }
+    let (io, leftover) = body.into_parts()?;
+    if leftover.is_empty() { Some(io) } else { None }
+}
+
 pub fn exchange(request: Request, roots: Roots) -> Result<Response, Fail> {
-    let mut opened = open_reader(request, roots)?;
+    let max_body = request.max_body;
+    let mut live = open_live(request, roots)?;
     let mut body = Vec::new();
     let mut chunk = [0u8; 8192];
     loop {
-        if body.len() > opened.max_body {
+        if body.len() > max_body {
             return Err(Fail::new(FailKind::Connect));
         }
-        let size = opened.reader.read(&mut chunk).map_err(|err| map_io(err, false))?;
+        let size = live.read(&mut chunk).map_err(|err| map_io(err, false))?;
         if size == 0 {
             break;
         }
-        let room = opened.max_body.saturating_add(1).saturating_sub(body.len());
+        let room = max_body.saturating_add(1).saturating_sub(body.len());
         let take = size.min(room);
         body.extend_from_slice(&chunk[..take]);
-        if body.len() > opened.max_body {
+        if body.len() > max_body {
             return Err(Fail::new(FailKind::Connect));
         }
     }
     Ok(Response {
-        code: opened.code,
-        headers: opened.headers,
+        code: live.code,
+        headers: std::mem::take(&mut live.headers),
         body,
     })
 }
 
-struct Opened {
-    code: u16,
-    headers: Vec<(String, String)>,
-    reader: Box<dyn Read + Send>,
-    max_body: usize,
-}
-
-fn open_reader(request: Request, roots: Roots) -> Result<Opened, Fail> {
+fn open_live(request: Request, roots: Roots) -> Result<Live, Fail> {
     let parsed = Url::parse(&request.url).map_err(|_| Fail::new(FailKind::Connect))?;
     let scheme = parsed.scheme();
     if scheme != "https" && scheme != "http" {
@@ -162,34 +270,61 @@ fn open_reader(request: Request, roots: Roots) -> Result<Opened, Fail> {
     }
     let host = parsed.host_str().ok_or_else(|| Fail::new(FailKind::Dns))?.to_string();
     let port = parsed.port_or_known_default().ok_or_else(|| Fail::new(FailKind::Connect))?;
+    let key = PoolKey {
+        scheme: scheme.to_string(),
+        host: host.to_ascii_lowercase(),
+        port,
+        proxy: proxy_label(request.proxy.as_ref()),
+    };
+    let secure = scheme == "https";
+    if let Some(io) = pool_take(&key) {
+        if let Ok(live) = speak(io, &request, &parsed, &host, port, key.clone(), secure) {
+            return Ok(live);
+        }
+    }
     let explicit = parse_addresses(&request.addresses)?;
     let tcp = connect_tcp(&host, port, &explicit, request.proxy.as_ref(), request.connect_timeout, request.read_timeout)?;
-    let secure = scheme == "https";
-    let mut io = if secure {
+    let io = if secure {
         IoStream::Tls(tls_wrap(tcp, &host, &roots)?)
     } else {
-        let _ = tcp.set_read_timeout(Some(request.read_timeout));
-        let _ = tcp.set_write_timeout(Some(request.read_timeout));
         IoStream::Plain(tcp)
     };
-    let payload = build_request(&request, &parsed, &host, port);
+    speak(io, &request, &parsed, &host, port, key, secure)
+}
+
+fn speak(
+    mut io: IoStream,
+    request: &Request,
+    parsed: &Url,
+    host: &str,
+    port: u16,
+    key: PoolKey,
+    secure: bool,
+) -> Result<Live, Fail> {
+    io.set_timeouts(request.read_timeout);
+    let payload = build_request(request, parsed, host, port);
     io.write_all(payload.as_bytes()).map_err(|err| map_io(err, secure))?;
     if !request.body.is_empty() {
         io.write_all(&request.body).map_err(|err| map_io(err, secure))?;
     }
     io.flush().map_err(|err| map_io(err, secure))?;
-    let (code, headers, pending) = read_headers(&mut io, secure)?;
+    let (version, code, headers, pending) = read_headers(&mut io, secure)?;
+    let framed = header_is(&headers, "transfer-encoding", "chunked")
+        || headers.iter().any(|(name, _)| name == "content-length");
+    let reusable = framed && connection_reusable(&version, &headers);
     let body = HttpBody::new(io, pending, &headers);
-    let reader: Box<dyn Read + Send> = if header_is(&headers, "content-encoding", "gzip") {
-        Box::new(GzDecoder::new(body))
+    let kind = if header_is(&headers, "content-encoding", "gzip") {
+        BodyKind::Gzip(GzDecoder::new(body))
     } else {
-        Box::new(body)
+        BodyKind::Plain(body)
     };
-    Ok(Opened {
+    Ok(Live {
         code,
         headers,
-        reader,
-        max_body: request.max_body,
+        kind,
+        key,
+        reusable,
+        parked: false,
     })
 }
 
@@ -410,7 +545,7 @@ fn build_request(request: &Request, parsed: &Url, host: &str, port: u16) -> Stri
         path.push_str(query);
     }
     let method = if request.method.is_empty() { "GET" } else { request.method.as_str() };
-    let mut text = format!("{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n", host_header(host, port, parsed.scheme()));
+    let mut text = format!("{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: keep-alive\r\n", host_header(host, port, parsed.scheme()));
     let mut saw_ua = false;
     for (name, value) in &request.headers {
         if name.eq_ignore_ascii_case("host") || name.eq_ignore_ascii_case("connection") {
@@ -449,7 +584,7 @@ fn display_host(host: &str) -> String {
     if host.contains(':') { format!("[{host}]") } else { host.to_string() }
 }
 
-fn read_headers(stream: &mut IoStream, handshake: bool) -> Result<(u16, Vec<(String, String)>, Vec<u8>), Fail> {
+fn read_headers(stream: &mut IoStream, handshake: bool) -> Result<(String, u16, Vec<(String, String)>, Vec<u8>), Fail> {
     let mut buf = Vec::new();
     let mut tmp = [0u8; 1024];
     loop {
@@ -466,6 +601,7 @@ fn read_headers(stream: &mut IoStream, handshake: bool) -> Result<(u16, Vec<(Str
         let pending = buf[end + 4..].to_vec();
         let mut lines = text.split("\r\n");
         let status = lines.next().unwrap_or("");
+        let version = status.split_whitespace().next().unwrap_or("HTTP/1.1").to_string();
         let code = status.split_whitespace().nth(1).unwrap_or("0").parse::<u16>().unwrap_or(0);
         if code == 0 {
             return Err(Fail::new(FailKind::Connect));
@@ -479,7 +615,7 @@ fn read_headers(stream: &mut IoStream, handshake: bool) -> Result<(u16, Vec<(Str
             }
             headers.push((key, value.trim().to_string()));
         }
-        return Ok((code, headers, pending));
+        return Ok((version, code, headers, pending));
     }
 }
 
@@ -491,11 +627,12 @@ fn header_is(headers: &[(String, String)], name: &str, needle: &str) -> bool {
     headers.iter().any(|(key, value)| key == name && value.to_ascii_lowercase().contains(needle))
 }
 
-struct HttpBody<R> {
-    inner: R,
+struct HttpBody {
+    inner: Option<IoStream>,
     pending: Vec<u8>,
     pending_at: usize,
     mode: BodyMode,
+    complete: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -514,8 +651,8 @@ enum ChunkState {
     Trailer,
 }
 
-impl<R: Read> HttpBody<R> {
-    fn new(inner: R, pending: Vec<u8>, headers: &[(String, String)]) -> Self {
+impl HttpBody {
+    fn new(inner: IoStream, pending: Vec<u8>, headers: &[(String, String)]) -> Self {
         let chunked = header_is(headers, "transfer-encoding", "chunked");
         let length = headers.iter().find(|(key, _)| key == "content-length").and_then(|(_, value)| value.parse::<u64>().ok());
         let mode = if chunked {
@@ -525,7 +662,17 @@ impl<R: Read> HttpBody<R> {
         } else {
             BodyMode::Eof
         };
-        Self { inner, pending, pending_at: 0, mode }
+        Self { inner: Some(inner), pending, pending_at: 0, mode, complete: false }
+    }
+
+    fn into_parts(self) -> Option<(IoStream, Vec<u8>)> {
+        let io = self.inner?;
+        let leftover = if self.pending_at < self.pending.len() {
+            self.pending[self.pending_at..].to_vec()
+        } else {
+            Vec::new()
+        };
+        Some((io, leftover))
     }
 
     fn pull(&mut self, buf: &mut [u8]) -> io::Result<usize> {
@@ -536,12 +683,14 @@ impl<R: Read> HttpBody<R> {
             self.pending_at += size;
             return Ok(size);
         }
-        self.inner.read(buf)
+        self.inner
+            .as_mut()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "closed"))?
+            .read(buf)
     }
-
 }
 
-impl<R: Read> Read for HttpBody<R> {
+impl Read for HttpBody {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         if buf.is_empty() {
             return Ok(0);
@@ -551,6 +700,7 @@ impl<R: Read> Read for HttpBody<R> {
             BodyMode::Len(left) => {
                 if left == 0 {
                     self.mode = BodyMode::Done;
+                    self.complete = true;
                     return Ok(0);
                 }
                 let ask = (left as usize).min(buf.len());
@@ -558,7 +708,13 @@ impl<R: Read> Read for HttpBody<R> {
                 if size == 0 {
                     return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "short"));
                 }
-                self.mode = BodyMode::Len(left - size as u64);
+                let next = left - size as u64;
+                if next == 0 {
+                    self.mode = BodyMode::Done;
+                    self.complete = true;
+                } else {
+                    self.mode = BodyMode::Len(next);
+                }
                 Ok(size)
             }
             BodyMode::Eof => self.pull(buf),
@@ -567,7 +723,7 @@ impl<R: Read> Read for HttpBody<R> {
     }
 }
 
-impl<R: Read> HttpBody<R> {
+impl HttpBody {
     fn read_chunk(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         loop {
             let state = match &self.mode {
@@ -614,6 +770,7 @@ impl<R: Read> HttpBody<R> {
                     let line = self.read_line()?;
                     if line.is_empty() {
                         self.mode = BodyMode::Done;
+                        self.complete = true;
                         return Ok(0);
                     }
                 }
@@ -932,5 +1089,62 @@ mod tests {
         });
         let untrusted = exchange(request(&format!("https://cdn.example:{port}/a"), &["127.0.0.1"], None), Roots::Webpki);
         assert_eq!(untrusted.err().unwrap().kind, FailKind::CertUntrusted);
+    }
+
+    fn read_one_request(stream: &mut TcpStream) {
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 1024];
+        loop {
+            let size = stream.read(&mut tmp).unwrap();
+            assert!(size > 0);
+            buf.extend_from_slice(&tmp[..size]);
+            if buf.windows(4).any(|window| window == b"\r\n\r\n") {
+                break;
+            }
+        }
+    }
+
+    #[test]
+    fn idle_http_connection_is_reused() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = accepted.clone();
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            read_one_request(&mut stream);
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\none").unwrap();
+            read_one_request(&mut stream);
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\ntwo").unwrap();
+            let _ = stream.read(&mut [0u8; 8]);
+        });
+        let first = exchange(request(&format!("http://127.0.0.1:{port}/a"), &[], None), Roots::Webpki).unwrap();
+        let second = exchange(request(&format!("http://127.0.0.1:{port}/b"), &[], None), Roots::Webpki).unwrap();
+        assert_eq!(first.body, b"one");
+        assert_eq!(second.body, b"two");
+        assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn connection_close_opens_a_new_socket() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = accepted.clone();
+        thread::spawn(move || {
+            for word in ["one", "two"] {
+                let (mut stream, _) = listener.accept().unwrap();
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                read_one_request(&mut stream);
+                let body = format!("HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\n{word}");
+                stream.write_all(body.as_bytes()).unwrap();
+            }
+        });
+        let first = exchange(request(&format!("http://127.0.0.1:{port}/a"), &[], None), Roots::Webpki).unwrap();
+        let second = exchange(request(&format!("http://127.0.0.1:{port}/b"), &[], None), Roots::Webpki).unwrap();
+        assert_eq!(first.body, b"one");
+        assert_eq!(second.body, b"two");
+        assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 }

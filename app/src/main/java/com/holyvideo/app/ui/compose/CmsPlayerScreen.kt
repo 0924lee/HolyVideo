@@ -1326,10 +1326,11 @@ internal fun rememberCmsBitmap(
     urls: List<String>,
     bytes: (suspend (String) -> ByteArray?)? = null,
     onFailed: () -> Unit = {},
+    size: Pair<Int, Int> = 720 to 720,
 ): ImageBitmap? {
     val context = LocalContext.current
-    var image by remember(urls, bytes != null) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(urls, bytes != null) {
+    var image by remember(urls, bytes != null, size) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(urls, bytes != null, size) {
         val ready = urls.map { it.trim() }.filter { it.isNotBlank() }.distinct()
         if (ready.isEmpty()) {
             image = null
@@ -1342,7 +1343,7 @@ internal fun rememberCmsBitmap(
                 if (direct != null && direct.width > 0 && direct.height > 0) return@first direct.asImageBitmap()
             }
             val result = SingletonImageLoader.get(context).execute(
-                ImageRequest.Builder(context).data(url).size(720).allowHardware(false).build(),
+                ImageRequest.Builder(context).data(url).size(size.first, size.second).allowHardware(false).build(),
             )
             val painted = (result.image?.asDrawable(context.resources) as? BitmapDrawable)?.bitmap
             painted?.takeIf { it.width > 0 && it.height > 0 }?.asImageBitmap()

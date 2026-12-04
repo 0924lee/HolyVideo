@@ -40,6 +40,10 @@ class CmsConnector(
     private val exchange: CmsExchange = RustlsCmsExchange,
 ) {
     fun execute(url: String, timeoutMs: Long): CmsHttpResult {
+        return IdempotentRetry.get { once(url, timeoutMs) }
+    }
+
+    private fun once(url: String, timeoutMs: Long): CmsHttpResult {
         val headers = linkedMapOf(
             "Accept" to "application/json",
             "Accept-Encoding" to "gzip",

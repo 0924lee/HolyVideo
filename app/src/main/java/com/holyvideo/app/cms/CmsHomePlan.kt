@@ -108,6 +108,11 @@ object CmsHomePlan {
 
     fun albumReady(page: CmsPage?): Boolean = page?.items?.any { it.name.isNotBlank() } == true
 
+    /** Arrived rails stay in the planned order. A later rail can show before an earlier one. */
+    fun visibleRails(order: List<String>, arrived: Set<String>): List<String> {
+        return order.filter { it in arrived }
+    }
+
     fun rails(caps: PluginCapabilities, channels: List<PluginChannel>, rankShortcut: PluginChip? = null): List<CmsRail> = buildList {
         if (caps.home) add(CmsRail(CmsRailKind.Latest, "home", LATEST))
         if (rankShortcut != null) {

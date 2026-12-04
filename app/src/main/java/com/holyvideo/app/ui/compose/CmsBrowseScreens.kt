@@ -67,7 +67,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -161,6 +164,10 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Surface
@@ -243,17 +250,25 @@ fun CmsSourceScreen(
     fun submitSearch() {
         submitted = CmsQuery.confirmed(query)
     }
+    val latestDoors by rememberUpdatedState(doors)
+    val latestRails by rememberUpdatedState(rails)
+    DisposableEffect(catalogId) {
+        onDispose { CmsHomeMemory.keep(catalogId, latestDoors, latestRails) }
+    }
     LaunchedEffect(catalogId, refresh, plugin, listing) {
         if (listing || submitted.isNotEmpty()) return@LaunchedEffect
-        loading = true
-        error = ""
-        val categories = runCatching {
-            if (plugin) app.repository.plugins.categories(catalogId, refresh > 0)
-            else app.repository.cms.categories(catalogId, refresh > 0)
-        }.getOrElse {
-            error = it.message ?: "分类加载失败"
-            emptyList()
+        val remembered = if (refresh == 0) CmsHomeMemory.recall(catalogId) else null
+        if (remembered != null) {
+            doors = remembered.doors
+            rails = remembered.rails
+            loading = remembered.rails.isEmpty()
+        } else {
+            loading = true
+            doors = emptyList()
+            rails = emptyList()
         }
+        error = ""
+        val force = refresh > 0
         val document = if (plugin) {
             runCatching { app.repository.plugins.document(catalogId) }.getOrElse {
                 error = it.message ?: error
@@ -262,29 +277,28 @@ fun CmsSourceScreen(
         } else {
             null
         }
-        val plan = when {
-            document != null -> CmsHomePlan.plugin(document)
-            plugin -> CmsHomeLayout(emptyList(), emptyList())
-            else -> CmsHomePlan.subscription(categories)
-        }
-        var nextDoors = plan.doors
-        if (document != null && CmsHomePlan.topicsProbe(document.capabilities)) {
-            val albums = runCatching { app.repository.plugins.topics(catalogId, 1) }.getOrNull()
-            if (CmsHomePlan.albumReady(albums)) nextDoors = CmsHomePlan.withTopics(nextDoors)
-        }
-        doors = nextDoors
-        val fetched = coroutineScope {
-            plan.rails.map { rail ->
-                async {
-                    val (kind, id) = CmsHomePlan.target(rail)
-                    val items = runCatching {
-                        cmsPage(app, plugin, catalogId, kind, id, "", 1, refresh > 0)?.items.orEmpty()
-                    }.getOrDefault(emptyList())
-                    CmsRailRow(rail, items.take(CmsShelf.PREVIEW))
+        if (plugin) {
+            val plan = if (document != null) CmsHomePlan.plugin(document) else CmsHomeLayout(emptyList(), emptyList())
+            publishHome(app, plugin, catalogId, force, document, plan, rails) { nextDoors, nextRails, busy ->
+                doors = nextDoors
+                rails = nextRails
+                loading = busy
+            }
+        } else {
+            var seen: List<String>? = null
+            app.repository.cms.categoriesFlow(catalogId, force).collect { categories ->
+                val ids = categories.map { it.typeId }
+                if (seen == ids) return@collect
+                seen = ids
+                val plan = CmsHomePlan.subscription(categories)
+                publishHome(app, false, catalogId, force, null, plan, rails) { nextDoors, nextRails, busy ->
+                    doors = nextDoors
+                    rails = nextRails
+                    loading = busy
                 }
-            }.map { it.await() }
+            }
         }
-        rails = fetched.filter { it.items.isNotEmpty() }
+        CmsHomeMemory.keep(catalogId, doors, rails)
         loading = false
     }
     val authorDirectory = listing && place.cmsListKind == "authors" && place.cmsListId.isBlank()
@@ -300,7 +314,7 @@ fun CmsSourceScreen(
             authorCatalog = CmsAuthorDirectory()
             var kept = false
             try {
-                app.repository.plugins.authorDirectoryFlow(catalogId).collect { directory ->
+                app.repository.plugins.authorDirectoryFlow(catalogId, refresh > 0).collect { directory ->
                     authorCatalog = directory
                     if (directory.people.isEmpty() && directory.videos.isNotEmpty()) rows = directory.videos
                     kept = directory.people.isNotEmpty() || directory.videos.isNotEmpty() || directory.missing
@@ -322,12 +336,13 @@ fun CmsSourceScreen(
             names = emptyList()
             rows = emptyList()
             tagCatalog = CmsTagDirectory()
-            val loaded = runCatching { app.repository.plugins.tagDirectory(catalogId) }
-            loaded.onSuccess {
-                tagCatalog = it
-                loading = false
+            runCatching {
+                app.repository.plugins.tagDirectoryFlow(catalogId, refresh > 0).collect {
+                    tagCatalog = it
+                    loading = false
+                }
             }.onFailure {
-                error = it.message ?: "标签目录加载失败"
+                if (tagCatalog.names().isEmpty()) error = it.message ?: "标签目录加载失败"
                 loading = false
             }
             return@LaunchedEffect
@@ -340,21 +355,22 @@ fun CmsSourceScreen(
             names = emptyList()
             rows = emptyList()
             val kind = place.cmsListKind
-            val loaded = runCatching { cmsDirectory(app, plugin, catalogId, kind, place.cmsListId, sortIndex, refresh > 0) }
-            loaded.onSuccess { directory ->
-                sorts = directory.sorts
-                if (sortIndex > directory.sorts.lastIndex) sortIndex = 0
-                when {
-                    directory.fallback -> searchFallback = true
-                    directory.names.isNotEmpty() && directory.rows.isEmpty() -> names = directory.names
-                    else -> {
-                        rows = directory.rows
-                        pageCount = directory.pageCount
+            runCatching {
+                cmsDirectoryFlow(app, plugin, catalogId, kind, place.cmsListId, sortIndex, refresh > 0).collect { directory ->
+                    sorts = directory.sorts
+                    if (sortIndex > directory.sorts.lastIndex) sortIndex = 0
+                    when {
+                        directory.fallback -> searchFallback = true
+                        directory.names.isNotEmpty() && directory.rows.isEmpty() -> names = directory.names
+                        else -> {
+                            rows = directory.rows
+                            pageCount = directory.pageCount
+                        }
                     }
+                    loading = false
                 }
-                loading = false
             }.onFailure {
-                error = it.message ?: "加载失败"
+                if (rows.isEmpty() && names.isEmpty()) error = it.message ?: "加载失败"
                 loading = false
             }
             return@LaunchedEffect
@@ -363,17 +379,22 @@ fun CmsSourceScreen(
         page = 1
         loading = true
         error = ""
-        val result = runCatching {
-            if (plugin) app.repository.plugins.search(catalogId, submitted, 1)
-            else app.repository.cms.search(catalogId, submitted, 1)
-        }
-        result.onSuccess {
-            rows = it.items
-            pageCount = it.pageCount
-            loading = false
+        runCatching {
+            val pages = if (plugin) {
+                app.repository.plugins.searchFlow(catalogId, submitted, 1, refresh > 0)
+            } else {
+                app.repository.cms.searchFlow(catalogId, submitted, 1, refresh > 0)
+            }
+            pages.collect {
+                rows = it.items
+                pageCount = it.pageCount
+                loading = false
+            }
         }.onFailure {
-            rows = emptyList()
-            error = it.message ?: "加载失败"
+            if (rows.isEmpty()) {
+                rows = emptyList()
+                error = it.message ?: "加载失败"
+            }
             loading = false
         }
     }
@@ -393,6 +414,7 @@ fun CmsSourceScreen(
             sortIndex = sortIndex,
             previews = previews,
             pluginCatalog = if (plugin) catalogId else "",
+            warmCatalog = catalogId,
             reload = refresh,
             loading = loading,
             loadingMore = loadingMore,
@@ -574,6 +596,7 @@ fun CmsSourceScreen(
                         rails = rails,
                         previews = previews,
                         pluginCatalog = if (plugin) catalogId else "",
+                        warmCatalog = catalogId,
                         reload = refresh,
                         loading = loading && rails.isEmpty(),
                         error = error,
@@ -623,7 +646,7 @@ fun CmsSourceScreen(
     }
 }
 
-private data class CmsRailRow(val rail: CmsRail, val items: List<CmsItem>)
+internal data class CmsRailRow(val rail: CmsRail, val items: List<CmsItem>)
 
 private data class CmsDirectory(
     val rows: List<CmsItem> = emptyList(),
@@ -643,7 +666,56 @@ private fun sourceActionEnabled(label: String, sheet: PluginSheet?, updating: Bo
     }
 }
 
-private suspend fun cmsDirectory(
+private suspend fun publishHome(
+    app: HolyVideoApp,
+    plugin: Boolean,
+    catalogId: String,
+    force: Boolean,
+    document: com.holyvideo.app.plugin.PluginDocument?,
+    plan: CmsHomeLayout,
+    seed: List<CmsRailRow>,
+    publish: (List<CmsDoor>, List<CmsRailRow>, Boolean) -> Unit,
+) {
+    var nextDoors = plan.doors
+    val slots = arrayOfNulls<CmsRailRow>(plan.rails.size)
+    plan.rails.forEachIndexed { index, rail ->
+        slots[index] = seed.firstOrNull { it.rail.kind == rail.kind && it.rail.id == rail.id }
+    }
+    fun paint(busy: Boolean) {
+        val rows = slots.filterNotNull().filter { it.items.isNotEmpty() }
+        publish(nextDoors, rows, busy && rows.isEmpty())
+    }
+    paint(busy = true)
+    coroutineScope {
+        if (document != null && CmsHomePlan.topicsProbe(document.capabilities)) {
+            launch {
+                runCatching {
+                    app.repository.plugins.topicsFlow(catalogId, 1, force).collect { page ->
+                        if (!CmsHomePlan.albumReady(page)) return@collect
+                        nextDoors = CmsHomePlan.withTopics(nextDoors)
+                        paint(busy = true)
+                    }
+                }
+            }
+        }
+        plan.rails.mapIndexed { index, rail ->
+            async {
+                val (kind, id) = CmsHomePlan.target(rail)
+                runCatching {
+                    cmsPageFlow(app, plugin, catalogId, kind, id, "", 1, force).collect { page ->
+                        val items = page?.items.orEmpty().take(CmsShelf.PREVIEW)
+                        if (items.isEmpty()) return@collect
+                        slots[index] = CmsRailRow(rail, items)
+                        paint(busy = true)
+                    }
+                }
+            }
+        }.forEach { it.await() }
+    }
+    paint(busy = false)
+}
+
+private fun cmsDirectoryFlow(
     app: HolyVideoApp,
     plugin: Boolean,
     catalogId: String,
@@ -651,28 +723,40 @@ private suspend fun cmsDirectory(
     id: String,
     sortIndex: Int,
     force: Boolean,
-): CmsDirectory {
+): Flow<CmsDirectory> = flow {
     if (!plugin && kind != "latest" && kind != "channel" && kind != "search") {
-        return CmsDirectory()
+        emit(CmsDirectory())
+        return@flow
     }
     if (!plugin) {
-        val loaded = cmsPage(app, false, catalogId, kind, id, "", 1, force) ?: return CmsDirectory()
-        return CmsDirectory(rows = loaded.items, pageCount = loaded.pageCount)
+        cmsPageFlow(app, false, catalogId, kind, id, "", 1, force).collect { loaded ->
+            emit(if (loaded == null) CmsDirectory() else CmsDirectory(rows = loaded.items, pageCount = loaded.pageCount))
+        }
+        return@flow
     }
     val plugins = app.repository.plugins
     when (kind) {
-        "tags" -> return CmsDirectory(names = plugins.hotTags(catalogId))
+        "tags" -> {
+            emit(CmsDirectory(names = plugins.hotTags(catalogId)))
+            return@flow
+        }
         "topics" -> {
-            val loaded = plugins.topics(catalogId, 1) ?: return CmsDirectory()
-            return CmsDirectory(rows = loaded.items, pageCount = loaded.pageCount)
+            plugins.topicsFlow(catalogId, 1, force).collect { loaded ->
+                emit(if (loaded == null) CmsDirectory() else CmsDirectory(rows = loaded.items, pageCount = loaded.pageCount))
+            }
+            return@flow
         }
         "authors" -> {
-            val loaded = plugins.authors(catalogId, 1) ?: return CmsDirectory(fallback = true)
-            return if (CmsHomePlan.videoList(loaded)) {
-                CmsDirectory(rows = loaded.items, pageCount = loaded.pageCount)
-            } else {
-                CmsDirectory(names = loaded.items.map { it.name }.filter { it.isNotBlank() }.distinct())
+            plugins.authorsFlow(catalogId, 1, force).collect { loaded ->
+                emit(
+                    when {
+                        loaded == null -> CmsDirectory(fallback = true)
+                        CmsHomePlan.videoList(loaded) -> CmsDirectory(rows = loaded.items, pageCount = loaded.pageCount)
+                        else -> CmsDirectory(names = loaded.items.map { it.name }.filter { it.isNotBlank() }.distinct())
+                    },
+                )
             }
+            return@flow
         }
     }
     val channelSorts = if (kind == "channel") {
@@ -683,9 +767,48 @@ private suspend fun cmsDirectory(
     val sort = channelSorts.getOrNull(sortIndex)?.key
         ?: channelSorts.firstOrNull { it.default }?.key
         ?: channelSorts.firstOrNull()?.key.orEmpty()
-    val loaded = cmsPage(app, true, catalogId, kind, id, sort, 1, force)
-        ?: return CmsDirectory(sorts = channelSorts)
-    return CmsDirectory(rows = loaded.items, pageCount = loaded.pageCount, sorts = channelSorts)
+    cmsPageFlow(app, true, catalogId, kind, id, sort, 1, force).collect { loaded ->
+        emit(
+            if (loaded == null) CmsDirectory(sorts = channelSorts)
+            else CmsDirectory(rows = loaded.items, pageCount = loaded.pageCount, sorts = channelSorts),
+        )
+    }
+}
+
+private fun cmsPageFlow(
+    app: HolyVideoApp,
+    plugin: Boolean,
+    catalogId: String,
+    kind: String,
+    id: String,
+    sortKey: String,
+    page: Int,
+    force: Boolean,
+): Flow<CmsPage?> = flow {
+    if (!plugin) {
+        when (kind) {
+            "latest" -> app.repository.cms.browseFlow(catalogId, null, page, force).collect { emit(it) }
+            "channel" -> app.repository.cms.browseFlow(catalogId, id.ifBlank { null }, page, force).collect { emit(it) }
+            "search" -> app.repository.cms.searchFlow(catalogId, id, page, force).collect { emit(it) }
+            else -> emit(null)
+        }
+        return@flow
+    }
+    val plugins = app.repository.plugins
+    when (kind) {
+        "latest" -> plugins.browseFlow(catalogId, null, page, force).collect { emit(it) }
+        "ranking" -> plugins.rankingsFlow(catalogId, page, force).collect { emit(it) }
+        "search" -> plugins.searchFlow(catalogId, id, page, force).collect { emit(it) }
+        "tag" -> plugins.tagVideosFlow(catalogId, id, page, force).collect { emit(it) }
+        "topic" -> plugins.topicVideosFlow(catalogId, id, page, force).collect { emit(it) }
+        "author" -> plugins.authorVideosFlow(catalogId, id, page, force).collect { emit(it) }
+        "channel" -> {
+            val channel = runCatching { plugins.document(catalogId).channel(id) }.getOrNull()
+            val typeId = if (channel == null) id else PluginRoutes.chip(channel, sortKey)
+            plugins.browseFlow(catalogId, typeId, page, force).collect { emit(it) }
+        }
+        else -> emit(null)
+    }
 }
 
 private suspend fun cmsPage(
@@ -697,31 +820,7 @@ private suspend fun cmsPage(
     sortKey: String,
     page: Int,
     force: Boolean,
-): CmsPage? {
-    if (!plugin) {
-        return when (kind) {
-            "latest" -> app.repository.cms.browse(catalogId, null, page, force)
-            "channel" -> app.repository.cms.browse(catalogId, id.ifBlank { null }, page, force)
-            "search" -> app.repository.cms.search(catalogId, id, page)
-            else -> null
-        }
-    }
-    val plugins = app.repository.plugins
-    return when (kind) {
-        "latest" -> plugins.browse(catalogId, null, page, force)
-        "ranking" -> plugins.rankings(catalogId, page)
-        "search" -> plugins.search(catalogId, id, page)
-        "tag" -> plugins.tagVideos(catalogId, id, page)
-        "topic" -> plugins.topicVideos(catalogId, id, page)
-        "author" -> plugins.authorVideos(catalogId, id, page)
-        "channel" -> {
-            val channel = runCatching { plugins.document(catalogId).channel(id) }.getOrNull()
-            val typeId = if (channel == null) id else PluginRoutes.chip(channel, sortKey)
-            plugins.browse(catalogId, typeId, page, force)
-        }
-        else -> null
-    }
-}
+): CmsPage? = cmsPageFlow(app, plugin, catalogId, kind, id, sortKey, page, force).first()
 
 @Composable
 private fun CmsSourceHome(
@@ -731,6 +830,7 @@ private fun CmsSourceHome(
     rails: List<CmsRailRow>,
     previews: Boolean,
     pluginCatalog: String,
+    warmCatalog: String,
     reload: Int,
     loading: Boolean,
     error: String,
@@ -792,7 +892,7 @@ private fun CmsSourceHome(
             }
             rails.forEach { row ->
                 item(key = row.rail.kind.name + row.rail.id) {
-                    CmsRailBlock(row, previews, pluginCatalog, reload, onOpenRail, onOpenDetail, onOpenTag)
+                    CmsRailBlock(row, previews, pluginCatalog, warmCatalog, reload, onOpenRail, onOpenDetail, onOpenTag)
                 }
             }
         }
@@ -877,6 +977,7 @@ private fun CmsRailBlock(
     row: CmsRailRow,
     previews: Boolean,
     pluginCatalog: String,
+    warmCatalog: String,
     reload: Int,
     onOpenRail: (CmsRail) -> Unit,
     onOpenDetail: (String, String, String, String) -> Unit,
@@ -920,6 +1021,7 @@ private fun CmsRailBlock(
                         previews,
                         Modifier.width(card),
                         pluginCatalog = pluginCatalog,
+                        warmCatalog = warmCatalog,
                         reload = reload,
                         onTag = onOpenTag,
                     ) {
@@ -941,6 +1043,7 @@ private fun CmsPosterGrid(
     sortIndex: Int,
     previews: Boolean,
     pluginCatalog: String,
+    warmCatalog: String,
     reload: Int,
     loading: Boolean,
     loadingMore: Boolean,
@@ -1040,6 +1143,7 @@ private fun CmsPosterGrid(
                 previews,
                 Modifier.graphicsLayer { alpha = fade },
                 pluginCatalog = pluginCatalog,
+                warmCatalog = warmCatalog,
                 reload = reload,
                 onTag = onTag,
             ) { onOpen(item) }
@@ -1175,7 +1279,8 @@ private fun CmsAuthorMark(catalogId: String, person: CmsAuthor) {
             maxLines = 1,
         )
         if (catalogId.isNotBlank() && person.avatar.isNotBlank()) {
-            val avatar = rememberPluginBitmap(catalogId, person.avatar)
+            val avatarPx = with(LocalDensity.current) { 32.dp.roundToPx() }
+            val avatar = rememberPluginBitmap(catalogId, person.avatar, size = CoverDecode.box(avatarPx, 1f))
             if (avatar != null) {
                 Image(
                     avatar,
@@ -1416,33 +1521,63 @@ fun CmsDetailScreen(
     LaunchedEffect(place.cmsCatalogId, place.cmsVodId, plugin) {
         if (detail == null) loading = true
         error = ""
+        val pages = if (plugin) {
+            app.repository.plugins.detailFlow(place.cmsCatalogId, place.cmsVodId, place.cmsStream)
+        } else {
+            app.repository.cms.detailFlow(place.cmsCatalogId, place.cmsVodId)
+        }
         runCatching {
-            if (plugin) app.repository.plugins.detail(place.cmsCatalogId, place.cmsVodId, place.cmsStream)
-            else app.repository.cms.detail(place.cmsCatalogId, place.cmsVodId)
-        }.onSuccess {
-            detail = it
-            if (plugin) library.keepPluginDetail(place.cmsCatalogId, place.cmsVodId, it)
-            val remembered = CmsSessions.rememberedLine(place.cmsCatalogId, place.cmsVodId)
-            line = if (remembered != null && remembered in it.lines.indices) remembered else it.lineIndex
-            loading = false
-            if (plugin) {
-                val merged = coroutineScope {
-                    val tags = async {
-                        runCatching { app.repository.plugins.tags(place.cmsCatalogId) }.getOrDefault(emptyList())
+            coroutineScope {
+                val scope = this
+                launch {
+                    var extras = false
+                    pages.collect { incoming ->
+                        val previous = detail
+                        val merged = if (previous == null) {
+                            incoming
+                        } else {
+                            incoming.copy(
+                                tags = incoming.tags.ifEmpty { previous.tags },
+                                related = incoming.related.ifEmpty { previous.related },
+                            )
+                        }
+                        detail = merged
+                        if (plugin) library.keepPluginDetail(place.cmsCatalogId, place.cmsVodId, merged)
+                        val remembered = CmsSessions.rememberedLine(place.cmsCatalogId, place.cmsVodId)
+                        line = if (remembered != null && remembered in merged.lines.indices) remembered else merged.lineIndex
+                        loading = false
+                        if (plugin && !extras) {
+                            extras = true
+                            scope.launch {
+                                runCatching {
+                                    app.repository.plugins.relatedFlow(place.cmsCatalogId, place.cmsVodId).collect { related ->
+                                        if (related.isEmpty()) return@collect
+                                        val current = detail ?: return@collect
+                                        val next = current.copy(related = related)
+                                        detail = next
+                                        library.keepPluginDetail(place.cmsCatalogId, place.cmsVodId, next)
+                                    }
+                                }
+                            }
+                            if (merged.tags.isEmpty()) {
+                                scope.launch {
+                                    runCatching {
+                                        app.repository.plugins.tagsFlow(place.cmsCatalogId).collect { tags ->
+                                            if (tags.isEmpty()) return@collect
+                                            val current = detail ?: return@collect
+                                            val next = current.copy(tags = (current.tags + tags).distinct())
+                                            detail = next
+                                            library.keepPluginDetail(place.cmsCatalogId, place.cmsVodId, next)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
-                    val related = async {
-                        runCatching { app.repository.plugins.related(place.cmsCatalogId, place.cmsVodId) }.getOrDefault(emptyList())
-                    }
-                    it.copy(
-                        tags = (it.tags + tags.await()).distinct(),
-                        related = if (it.related.isNotEmpty()) it.related else related.await(),
-                    )
                 }
-                detail = merged
-                library.keepPluginDetail(place.cmsCatalogId, place.cmsVodId, merged)
             }
         }.onFailure {
-            error = it.message ?: "详情加载失败"
+            if (detail == null) error = it.message ?: "详情加载失败"
             loading = false
         }
     }
@@ -1686,6 +1821,7 @@ fun CmsDetailScreen(
                                         previews,
                                         Modifier.weight(1f),
                                         pluginCatalog = if (plugin) place.cmsCatalogId else "",
+                                        warmCatalog = place.cmsCatalogId,
                                         onTag = onOpenTag,
                                     ) {
                                         onOpenDetail(related.vodId, related.name, related.pic, related.stream)
@@ -1871,10 +2007,23 @@ private fun CmsHeroCover(
     modifier: Modifier,
 ) {
     var missed by remember(covers, catalogId) { mutableStateOf(false) }
-    val bitmap = if (plugin) {
-        rememberPluginBitmap(catalogId, covers, onFailed = { missed = true })
+    BoxWithConstraints(modifier) {
+    val widthPx = if (maxWidth == Dp.Infinity) {
+        CoverDecode.MAX_PX
     } else {
-        rememberCmsBitmap(covers, onFailed = { missed = true })
+        with(LocalDensity.current) { maxWidth.roundToPx() }
+    }
+    val heightPx = if (maxHeight == Dp.Infinity) {
+        widthPx
+    } else {
+        with(LocalDensity.current) { maxHeight.roundToPx() }
+    }
+    val aspect = if (heightPx <= 0) 1f else widthPx.toFloat() / heightPx.toFloat()
+    val box = CoverDecode.box(widthPx, aspect)
+    val bitmap = if (plugin) {
+        rememberPluginBitmap(catalogId, covers, onFailed = { missed = true }, size = box)
+    } else {
+        rememberCmsBitmap(covers, onFailed = { missed = true }, size = box)
     }
     val live = CmsHeroTone.usesLiveBlur(isRenderEffectSupported())
     val softened = remember(bitmap) {
@@ -1883,7 +2032,7 @@ private fun CmsHeroCover(
     // Drop the cover's alpha over the existing HolyPage plate. The fixed wash
     // (or custom photo) remains continuous while the cover scrolls away.
     Box(
-        modifier
+        Modifier.fillMaxSize()
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .cmsHeroMask(
                 0f to Color.Black,
@@ -1926,6 +2075,7 @@ private fun CmsHeroCover(
         } else if (covers.isEmpty() || missed) {
             CmsLetter(title, Modifier.fillMaxSize())
         }
+    }
     }
 }
 
@@ -2480,6 +2630,7 @@ private fun CmsCoverCell(
     modifier: Modifier = Modifier,
     bytes: (suspend (String) -> ByteArray?)? = null,
     pluginCatalog: String = "",
+    warmCatalog: String = "",
     reload: Int = 0,
     onTag: ((String) -> Unit)? = null,
     onClick: () -> Unit,
@@ -2494,23 +2645,54 @@ private fun CmsCoverCell(
     val covers = item.pics.filter { it.isNotBlank() }.distinct().ifEmpty { listOf(item.pic).filter { it.isNotBlank() } }
     val waiting = previews && covers.isNotEmpty()
     var missed by remember(covers, pluginCatalog, reload) { mutableStateOf(false) }
-    val pluginBitmap = rememberPluginBitmap(
+    val context = LocalContext.current
+    val app = context.applicationContext as HolyVideoApp
+    val scope = rememberCoroutineScope()
+    BoxWithConstraints(modifier) {
+    val widthPx = if (maxWidth == Dp.Infinity) 360 else with(LocalDensity.current) { maxWidth.roundToPx() }
+    val box = CoverDecode.box(widthPx, frame)
+    val painted = rememberPluginPaint(
         pluginCatalog,
         if (pluginCatalog.isNotBlank() && waiting) covers else emptyList(),
         reload,
         onFailed = { missed = true },
+        size = box,
     )
     val cmsBitmap = rememberCmsBitmap(
         if (pluginCatalog.isBlank() && waiting) covers else emptyList(),
         bytes,
         onFailed = { missed = true },
+        size = box,
     )
-    val bitmap = if (pluginCatalog.isNotBlank()) pluginBitmap else cmsBitmap
+    val bitmap = if (pluginCatalog.isNotBlank()) painted?.bitmap else cmsBitmap
+    val fromMemory = pluginCatalog.isNotBlank() && painted?.fromMemory == true
     val fade = remember(bitmap) { Animatable(0f) }
-    LaunchedEffect(bitmap) {
-        if (bitmap != null && pluginCatalog.isNotBlank()) fade.animateTo(1f, tween(180)) else fade.snapTo(1f)
+    LaunchedEffect(bitmap, fromMemory) {
+        when {
+            bitmap == null -> fade.snapTo(0f)
+            pluginCatalog.isBlank() || fromMemory -> fade.snapTo(1f)
+            else -> fade.animateTo(1f, tween(180))
+        }
     }
-    Column(modifier.cmsPressed(onClick = onClick)) {
+    Column(
+        Modifier.fillMaxWidth().cmsPressed(
+            onPress = {
+                val catalog = warmCatalog.ifBlank { pluginCatalog }
+                val vodId = item.vodId
+                if (catalog.isBlank() || vodId.isBlank()) return@cmsPressed
+                scope.launch {
+                    runCatching {
+                        if (pluginCatalog.isNotBlank()) {
+                            app.repository.plugins.prefetchDetail(catalog, vodId, item.stream)
+                        } else {
+                            app.repository.cms.prefetchDetail(catalog, vodId)
+                        }
+                    }
+                }
+            },
+            onClick = onClick,
+        ),
+    ) {
         Box(
             Modifier
                 .fillMaxWidth()
@@ -2568,6 +2750,7 @@ private fun CmsCoverCell(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
     }
 }
 
@@ -2725,10 +2908,18 @@ private fun CmsLetter(name: String, modifier: Modifier) {
 }
 
 @Composable
-internal fun Modifier.cmsPressed(enabled: Boolean = true, onClick: () -> Unit): Modifier {
+internal fun Modifier.cmsPressed(
+    enabled: Boolean = true,
+    onPress: () -> Unit = {},
+    onClick: () -> Unit,
+): Modifier {
     val motion = CmsMotionClock.pressMs(rememberAnimatorScale())
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val pressAction by rememberUpdatedState(onPress)
+    LaunchedEffect(pressed) {
+        if (pressed && enabled) pressAction()
+    }
     val scale by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (pressed && enabled) 0.96f else 1f,
         animationSpec = tween(motion),
@@ -2743,6 +2934,26 @@ internal fun Modifier.cmsPressed(enabled: Boolean = true, onClick: () -> Unit): 
         indication = null,
         onClick = onClick,
     )
+}
+
+internal object CmsHomeMemory {
+    private const val CAP = 4
+    private val order = ArrayDeque<String>()
+    private val pages = LinkedHashMap<String, Snapshot>()
+
+    data class Snapshot(val doors: List<CmsDoor>, val rails: List<CmsRailRow>)
+
+    fun recall(catalogId: String): Snapshot? = synchronized(pages) { pages[catalogId] }
+
+    fun keep(catalogId: String, doors: List<CmsDoor>, rails: List<CmsRailRow>) {
+        if (catalogId.isBlank() || (doors.isEmpty() && rails.isEmpty())) return
+        synchronized(pages) {
+            pages[catalogId] = Snapshot(doors, rails)
+            order.remove(catalogId)
+            order.addLast(catalogId)
+            while (order.size > CAP) pages.remove(order.removeFirst())
+        }
+    }
 }
 
 @Composable
