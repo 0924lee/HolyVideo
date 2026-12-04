@@ -7,6 +7,7 @@ import com.holyvideo.app.data.SettingsStore
 import com.holyvideo.app.xcollect.XSession
 import com.holyvideo.app.xcollect.XTransport
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -18,6 +19,53 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = android.app.Application::class)
 class PluginInstallTest {
+    @Test
+    fun sourceDirectoriesTryAliasesAndOpenWorksByUsername() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val script = """
+            module.exports = {
+              rankings: function() { return { items: [] }; },
+              hot: function() { return { items: [{}] }; },
+              api_rank: function(args) {
+                return { type: args.kind, items: args.kind === "recommend" ?
+                  [{ video_id: 7, title: "推荐作品", cover: "/rank.jpg" }] : [] };
+              },
+              authors: function() { return { items: [] }; },
+              api_popular_authors: function(args) {
+                if (args.page !== 1 || !(args.size > 0)) throw new Error("缺少作者分页参数");
+                return { items: [{ username: "alice", nickname: "小艾", avatar: "/alice.jpg", counts: { fans: 42 } }] };
+              },
+              authorVideos: function(args) {
+                if (args.author !== "alice" || args.username !== "alice") throw new Error("没有用用户名取作品");
+                return { items: [{ video_id: 8, title: "作者作品" }] };
+              }
+            };
+        """.trimIndent()
+        val raw = packageJson("1.0.0", "com.example.directories").replace(
+            JsonPrimitive("module.exports = { init: function(){ return {ok:true}; } };").toString(),
+            JsonPrimitive(script).toString(),
+        )
+        val document = PluginPackageParser.parse(raw)
+        Room.inMemoryDatabaseBuilder(context, HolyVideoDatabase::class.java).build().use { db ->
+            val plugins = PluginRepository(context, db, PluginWire { error("目录样例不需要网络") })
+            plugins.install(listOf(document), "")
+            try {
+                val ranked = plugins.rankings(document.catalogId, 1)!!.items.single()
+                assertEquals("7", ranked.vodId)
+                assertEquals("https://example.com/rank.jpg", ranked.pic)
+                val person = plugins.authorDirectory(document.catalogId).people.single()
+                assertEquals("小艾", person.name)
+                assertEquals("42", person.fans)
+                assertEquals("https://example.com/alice.jpg", person.avatar)
+                val work = plugins.authorVideos(document.catalogId, person.worksKey, 1).items.single()
+                assertEquals("8", work.vodId)
+                assertEquals("作者作品", work.name)
+            } finally {
+                plugins.categories(document.catalogId, force = true)
+            }
+        }
+    }
+
     @Test
     fun installOverwritesSameIdAndStaysOutOfClipsAndRefresh() = runBlocking {
         val context = RuntimeEnvironment.getApplication()

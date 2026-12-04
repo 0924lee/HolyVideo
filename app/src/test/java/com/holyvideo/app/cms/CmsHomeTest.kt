@@ -161,7 +161,10 @@ class CmsHomeTest {
         val document = PluginPackageParser.parse(
             packageJson().replace(
                 """"catalog": {"topics": true, "authors": true, "rankings": true}""",
-                """"catalog":{"shortcuts":[{"id":"featured","label":"热门推荐"},{"id":"other","label":"其他"}]}""",
+                """"catalog": {"topics": true, "authors": true}""",
+            ).replace(
+                """"channels": [""",
+                """"shortcuts":[{"id":"featured","label":"热门推荐"},{"id":"other","label":"其他"}],"channels": [""",
             ),
         )
         assertFalse(document.capabilities.rankings)
