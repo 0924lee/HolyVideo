@@ -33,6 +33,7 @@ object PluginRoutes {
 
     fun args(post: Boolean, route: String, sort: String, page: Int, quote: (String) -> String): String {
         val key = if (post) "route" else "cate"
-        return """{"$key":${quote(route)},"page":$page,"size":20,"sort":${quote(sort)}}"""
+        val sortValue = if (sort.isBlank()) "null" else quote(sort)
+        return """{"$key":${quote(route)},"page":$page,"size":20,"sort":$sortValue}"""
     }
 }

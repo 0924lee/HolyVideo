@@ -11,7 +11,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 
-data class PluginChip(val id: String, val label: String)
+data class PluginChip(val id: String, val label: String, val sorts: List<PluginSort> = emptyList())
 
 data class PluginSort(val key: String, val name: String, val default: Boolean)
 
@@ -78,6 +78,13 @@ data class PluginDocument(
     val signaturePresent: Boolean,
 ) {
     val catalogId: String get() = PluginIds.catalogId(id)
+
+    /** A declared channel, or a shortcut, which pages through the same category call. */
+    fun channel(channelId: String): PluginChannel? {
+        channels.firstOrNull { it.id == channelId }?.let { return it }
+        val shortcut = shortcuts.firstOrNull { it.id == channelId } ?: return null
+        return PluginChannel(shortcut.id, shortcut.label, shortcut.sorts)
+    }
 }
 
 object PluginIds {
@@ -242,7 +249,7 @@ object PluginPackageParser {
             val obj = element as? JsonObject ?: return@mapNotNull null
             val id = primitive(obj["id"]).ifBlank { primitive(obj["key"]) }
             val label = primitive(obj["label"]).ifBlank { primitive(obj["name"]) }.ifBlank { id }
-            if (id.isBlank()) null else PluginChip(id, label)
+            if (id.isBlank()) null else PluginChip(id, label, sorts(obj["sorts"]))
         }
     }
 

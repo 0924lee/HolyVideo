@@ -100,6 +100,7 @@ import com.holyvideo.app.cms.CmsDoorKind
 import com.holyvideo.app.cms.CmsEpisodeWindows
 import com.holyvideo.app.cms.CmsHeroTone
 import com.holyvideo.app.cms.CmsAuthor
+import com.holyvideo.app.cms.CmsAuthorCopy
 import com.holyvideo.app.cms.CmsAuthorDirectory
 import com.holyvideo.app.cms.CmsDoorLayout
 import com.holyvideo.app.cms.CmsHomeLayout
@@ -257,8 +258,9 @@ fun CmsSourceScreen(
         val fetched = coroutineScope {
             plan.rails.map { rail ->
                 async {
+                    val (kind, id) = CmsHomePlan.target(rail)
                     val items = runCatching {
-                        cmsPage(app, plugin, catalogId, railKind(rail.kind), rail.id, "", 1, refresh > 0)?.items.orEmpty()
+                        cmsPage(app, plugin, catalogId, kind, id, "", 1, refresh > 0)?.items.orEmpty()
                     }.getOrDefault(emptyList())
                     CmsRailRow(rail, items.take(CmsShelf.PREVIEW))
                 }
@@ -428,7 +430,7 @@ fun CmsSourceScreen(
                 error = error,
                 onQuery = { directoryQuery = it },
                 onRetry = { refresh += 1 },
-                onOpen = { person -> onOpenList("author", person.worksKey, person.name) },
+                onOpen = { person -> onOpenList("author", person.worksRoute, person.name) },
             )
         } else if (tagDirectory) {
             CmsTagBoard(
@@ -454,8 +456,14 @@ fun CmsSourceScreen(
                 onQuery = { query = it },
                 onSubmit = { submitSearch() },
                 onRetry = { refresh += 1 },
-                onOpenDoor = { door -> onOpenList(door.kind.name.lowercase(), "", door.label) },
-                onOpenRail = { rail -> onOpenList(railKind(rail.kind), rail.id, rail.title) },
+                onOpenDoor = { door ->
+                    val (kind, id) = CmsHomePlan.target(door)
+                    onOpenList(kind, id, door.label)
+                },
+                onOpenRail = { rail ->
+                    val (kind, id) = CmsHomePlan.target(rail)
+                    onOpenList(kind, id, rail.title)
+                },
                 onOpenDetail = onOpenDetail,
                 onOpenTag = { tag -> onOpenList("tag", tag, tag) },
             )
@@ -575,12 +583,6 @@ private fun sourceActionEnabled(label: String, sheet: PluginSheet?, updating: Bo
     }
 }
 
-private fun railKind(kind: CmsRailKind): String = when (kind) {
-    CmsRailKind.Latest -> "latest"
-    CmsRailKind.Ranking -> "ranking"
-    CmsRailKind.Channel -> "channel"
-}
-
 private suspend fun cmsDirectory(
     app: HolyVideoApp,
     plugin: Boolean,
@@ -614,7 +616,7 @@ private suspend fun cmsDirectory(
         }
     }
     val channelSorts = if (kind == "channel") {
-        runCatching { plugins.document(catalogId).channels.firstOrNull { it.id == id }?.sorts.orEmpty() }.getOrDefault(emptyList())
+        runCatching { plugins.document(catalogId).channel(id)?.sorts.orEmpty() }.getOrDefault(emptyList())
     } else {
         emptyList()
     }
@@ -653,7 +655,7 @@ private suspend fun cmsPage(
         "topic" -> plugins.topicVideos(catalogId, id, page)
         "author" -> plugins.authorVideos(catalogId, id, page)
         "channel" -> {
-            val channel = runCatching { plugins.document(catalogId).channels.firstOrNull { it.id == id } }.getOrNull()
+            val channel = runCatching { plugins.document(catalogId).channel(id) }.getOrNull()
             val typeId = if (channel == null) id else PluginRoutes.chip(channel, sortKey)
             plugins.browse(catalogId, typeId, page, force)
         }
@@ -979,17 +981,29 @@ private fun ColumnScope.CmsAuthorBoard(
                                 Image(avatar, null, size.clip(CircleShape), contentScale = ContentScale.Crop)
                             }
                         }
-                        Text(
-                            person.name,
-                            modifier = Modifier.weight(1f),
-                            color = MiuixTheme.colorScheme.onSurface,
-                            style = MiuixTheme.textStyles.body1,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (!person.fans.isNullOrBlank()) {
+                        Column(Modifier.weight(1f)) {
                             Text(
-                                person.fans,
+                                person.name,
+                                color = MiuixTheme.colorScheme.onSurface,
+                                style = MiuixTheme.textStyles.body1,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (person.bio.isNotBlank()) {
+                                Text(
+                                    person.bio,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    style = MiuixTheme.textStyles.footnote1,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        val counts = CmsAuthorCopy.counts(person)
+                        if (counts.isNotBlank()) {
+                            Text(
+                                counts,
+                                modifier = Modifier.padding(start = 8.dp),
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                 style = MiuixTheme.textStyles.footnote1,
                                 maxLines = 1,

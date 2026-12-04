@@ -6,6 +6,7 @@ import com.holyvideo.app.plugin.PluginChannel
 import com.holyvideo.app.plugin.PluginHostCompat
 import com.holyvideo.app.plugin.PluginPackageParser
 import com.holyvideo.app.plugin.PluginPages
+import com.holyvideo.app.plugin.PluginRoutes
 import com.holyvideo.app.plugin.PluginSort
 import kotlinx.coroutines.runBlocking
 import com.holyvideo.app.shell.ShellNavigation
@@ -164,14 +165,105 @@ class CmsHomeTest {
                 """"catalog": {"topics": true, "authors": true}""",
             ).replace(
                 """"channels": [""",
-                """"shortcuts":[{"id":"featured","label":"热门推荐"},{"id":"other","label":"其他"}],"channels": [""",
+                """"shortcuts":[{"id":"featured","label":"热门推荐","sorts":[{"key":"week","name":"本周"}]},{"id":"other","label":"其他"}],"channels": [""",
             ),
         )
         assertFalse(document.capabilities.rankings)
         val home = CmsHomePlan.plugin(document)
-        assertEquals("热门推荐", home.doors.single { it.kind == CmsDoorKind.Ranking }.label)
-        assertEquals("热门推荐", home.rails.single { it.kind == CmsRailKind.Ranking }.title)
+        val door = home.doors.single { it.kind == CmsDoorKind.Ranking }
+        val rail = home.rails.single { it.kind == CmsRailKind.Ranking }
+        assertEquals("热门推荐", door.label)
+        assertEquals("热门推荐", rail.title)
         assertFalse(CmsHomePlan.plugin(document.copy(shortcuts = document.shortcuts.drop(1))).doors.any { it.kind == CmsDoorKind.Ranking })
+    }
+
+    @Test
+    fun rankingShortcutPagesThroughItsCategoryInsteadOfAnEmptyRank() {
+        val document = PluginPackageParser.parse(
+            packageJson().replace(
+                """"channels": [""",
+                """"shortcuts":[{"id":"featured","label":"热门推荐","sorts":[{"key":"week","name":"本周"}]}],"channels": [""",
+            ),
+        )
+        val home = CmsHomePlan.plugin(document)
+        val door = home.doors.single { it.kind == CmsDoorKind.Ranking }
+        val rail = home.rails.single { it.kind == CmsRailKind.Ranking }
+        assertEquals("channel" to "featured", CmsHomePlan.target(door))
+        assertEquals("channel" to "featured", CmsHomePlan.target(rail))
+        val channel = document.channel("featured")!!
+        assertEquals("热门推荐", channel.label)
+        assertEquals(listOf("week"), channel.sorts.map { it.key })
+        assertTrue(channel.sorts.single().default)
+        assertEquals("""{"cate":"featured","page":1,"size":20,"sort":null}""", PluginRoutes.args(false, "featured", "", 1) { "\"$it\"" })
+        val ranked = CmsHomePlan.plugin(document.copy(shortcuts = emptyList()))
+        assertEquals("ranking" to "", CmsHomePlan.target(ranked.doors.single { it.kind == CmsDoorKind.Ranking }))
+        assertEquals("ranking" to "rank", CmsHomePlan.target(ranked.rails.single { it.kind == CmsRailKind.Ranking }))
+        assertEquals("authors" to "", CmsHomePlan.target(ranked.doors.single { it.kind == CmsDoorKind.Authors }))
+        assertNull(document.channel("missing"))
+    }
+
+    @Test
+    fun videoCardFieldsReachTheCard() {
+        val items = PluginPages.page(
+            """{"items":[
+              {"id":1,"title":"甲","cate_name":"短剧","hot":125000,"is_original":1,"is_hot":true,"episode_count":12,"total_episodes":24,"is_finished":false},
+              {"id":2,"title":"乙","hot":true,"episode_count":8,"total_episodes":8,"is_finished":true},
+              {"video_id":3,"title":"丙","metrics":{"play":4200},"episode_count":5},
+              {"id":4,"title":"丁","hot":1,"is_finished":false}
+            ]}""",
+            1,
+        ).items
+        assertEquals("短剧", items[0].typeName)
+        assertEquals("125000", items[0].hits)
+        assertEquals(listOf("原创", "热播"), items[0].marks)
+        assertEquals("更新至 12 集", CmsPosterCopy.episodeBadge(items[0].remarks))
+        assertEquals("", items[1].hits)
+        assertEquals(listOf("热播"), items[1].marks)
+        assertEquals("全 8 集", CmsPosterCopy.episodeBadge(items[1].remarks))
+        assertEquals("4200", items[2].hits)
+        assertEquals("全 5 集", CmsPosterCopy.episodeBadge(items[2].remarks))
+        assertEquals("", items[3].hits)
+        assertEquals("", items[3].remarks)
+    }
+
+    @Test
+    fun topicDetailReadsTheNestedWorksPage() {
+        val page = PluginPages.page(
+            """{"topic":{"id":1,"slug":"a","title":"专题"},"videos":{"items":[{"id":7,"title":"甲"},{"id":8,"title":"乙"}],"pagination":{"page":1,"pages":3,"size":2,"total":6}},"related":[{"id":2,"title":"别的专题"}]}""",
+            1,
+            albums = true,
+        )
+        assertEquals(listOf("7", "8"), page.items.map { it.vodId })
+        assertEquals(3, page.pageCount)
+        assertEquals(6, page.total)
+    }
+
+    @Test
+    fun authorDirectoryKeepsIdsCountsAndPagination() {
+        val directory = PluginPages.authorDirectory(
+            """{"items":[
+              {"user_id":42,"username":"alice","nickname":"甲","avatar":"/a.jpg","sign":"简介","counts":{"following":9,"followers":24000,"video_count":12}},
+              {"id":"b7","name":"乙","counts":{"following":3}}
+            ],"pagination":{"page":1,"pages":3,"size":2,"total":6}}""",
+        )
+        assertEquals(3, directory.pages)
+        assertEquals(6, directory.total)
+        val first = directory.people[0]
+        assertEquals("42", first.id)
+        assertEquals("2.4万", first.fans)
+        assertEquals("12", first.works)
+        assertEquals("简介", first.bio)
+        assertEquals("2.4万 粉丝 · 12 部", CmsAuthorCopy.counts(first))
+        assertEquals("42" to "alice", CmsAuthorRef.unpack(first.worksRoute))
+        val second = directory.people[1]
+        assertNull(second.fans)
+        assertNull(second.works)
+        assertEquals("", CmsAuthorCopy.counts(second))
+        assertEquals("b7" to "乙", CmsAuthorRef.unpack(second.worksRoute))
+        val nameOnly = PluginPages.authorDirectory("""{"items":[{"name":"丙"}]}""").people.single()
+        assertEquals("丙", nameOnly.worksRoute)
+        assertEquals("" to "丙", CmsAuthorRef.unpack(nameOnly.worksRoute))
+        assertEquals(1, PluginPages.authorDirectory("""{"items":[{"name":"丙"}]}""").pages)
     }
 
     @Test
@@ -261,11 +353,15 @@ class CmsHomeTest {
                 PluginHostCompat.authors, PluginPages::authorDirectory, { it.people.isNotEmpty() },
             ) { method ->
                 tried += method
-                if (method == "authors") primary else PluginCall.Value(
-                    """{"authors":[],"items":[{"id":42,"username":"alice","nickname":"甲","avatar":"/a.jpg","counts":{"followers":1234}},{"name":"","username":"bob"},{"name":"丙","id":"c"}]}""",
-                )
+                when (method) {
+                    "popularAuthors" -> primary
+                    "authors" -> PluginCall.Missing
+                    else -> PluginCall.Value(
+                        """{"authors":[],"items":[{"id":42,"username":"alice","nickname":"甲","avatar":"/a.jpg","counts":{"followers":1234}},{"name":"","username":"bob"},{"name":"丙","id":"c"}]}""",
+                    )
+                }
             }!!
-            assertEquals(listOf("authors", "api_popular_authors"), tried)
+            assertEquals(listOf("popularAuthors", "authors", "api_popular_authors"), tried)
             assertEquals(listOf("甲", "bob", "丙"), authors.people.map { it.name })
             assertEquals(listOf("42", "bob", "c"), authors.people.map { it.id })
             assertEquals(listOf("alice", "bob", "丙"), authors.people.map { it.worksKey })
@@ -284,7 +380,7 @@ class CmsHomeTest {
             PluginCall.Value("""{"items":[{"username":"主方法"}]}""")
         }
         assertEquals("主方法", primary?.people?.single()?.name)
-        assertEquals(listOf("authors"), tried)
+        assertEquals(listOf("popularAuthors"), tried)
         val empty = PluginHostCompat.firstValue(
             PluginHostCompat.authors, PluginPages::authorDirectory, { it.people.isNotEmpty() },
         ) { method ->
@@ -309,7 +405,7 @@ class CmsHomeTest {
         ) { method, kind ->
             kinds += "$method:$kind"
             when {
-                method == "hot" -> PluginCall.Missing
+                method == "rank" || method == "hot" -> PluginCall.Missing
                 method == "api_rank" && kind == "recommend" -> PluginCall.Value(
                     """{"type":"recommend","items":[{"id":"x","name":"甲","cover":"/x.jpg"},$items,{}]}""",
                 )
@@ -317,10 +413,41 @@ class CmsHomeTest {
                 else -> PluginCall.Value("""{"items":[{},{"id":9},{"title":"缺编号"}]}""")
             }
         }!!
-        assertEquals(listOf("rankings:hot", "rankings:recommend", "hot:hot", "api_rank:hot", "api_rank:recommend"), kinds)
+        assertEquals(
+            listOf("rank:hot", "rankings:hot", "rankings:recommend", "rankings:potential", "hot:hot", "api_rank:hot", "api_rank:recommend"),
+            kinds,
+        )
         assertEquals(listOf("x") + (1..23).map(Int::toString), ranked.items.map { it.vodId })
         assertEquals("甲", ranked.items.first().name)
         assertEquals("/23.jpg", ranked.items.last().pic)
+    }
+
+    @Test
+    fun rankExportAnswersFirstAndKeepsRankItemFields() = runBlocking {
+        val kinds = mutableListOf<String>()
+        val ranked = PluginHostCompat.firstRank(
+            PluginHostCompat.rank,
+            PluginHostCompat.rankKinds,
+            { PluginPages.works(it, 1) },
+            { it.items.isNotEmpty() },
+        ) { method, kind ->
+            kinds += "$method:$kind"
+            if (method != "rank") error("别名不该被调用：$method")
+            when (kind) {
+                "hot" -> PluginCall.Value("""{"type":"hot","items":[]}""")
+                "recommend" -> PluginCall.Value("""{"type":"recommend","items":[]}""")
+                else -> PluginCall.Value(
+                    """{"type":"potential","items":[{"rank":1,"video_id":5,"title":"甲","cover":"/5.jpg","cate_name":"短剧","score":8.5,"episode_count":6,"is_finished":true,"metric_label":"热度","metric_value":900,"metrics":{"play":12000}}]}""",
+                )
+            }
+        }!!
+        assertEquals(listOf("rank:hot", "rank:recommend", "rank:potential"), kinds)
+        val item = ranked.items.single()
+        assertEquals("5", item.vodId)
+        assertEquals("短剧", item.typeName)
+        assertEquals("8.5", item.score)
+        assertEquals("12000", item.hits)
+        assertEquals("全 6 集", CmsPosterCopy.episodeBadge(item.remarks))
     }
 
     @Test

@@ -3,10 +3,10 @@ package com.holyvideo.app.plugin
 /** Keep the primary method first, but prefer a response with usable entries. */
 object PluginHostCompat {
     val topicList: List<String> = listOf("topics", "api_topics")
-    val topicDetail: List<String> = listOf("topicVideos", "api_topic")
-    val rank: List<String> = listOf("rankings", "hot", "api_rank")
-    val rankKinds: List<String> = listOf("hot", "recommend")
-    val authors: List<String> = listOf("authors", "api_popular_authors")
+    val topicDetail: List<String> = listOf("topic", "topicVideos", "api_topic")
+    val rank: List<String> = listOf("rank", "rankings", "hot", "api_rank")
+    val rankKinds: List<String> = listOf("hot", "recommend", "potential")
+    val authors: List<String> = listOf("popularAuthors", "authors", "api_popular_authors")
     val tags: List<String> = listOf("tags", "api_tags")
     val hotTags: List<String> = listOf("hotTags", "api_hot_tags")
 
@@ -15,15 +15,23 @@ object PluginHostCompat {
         parse: (String) -> T,
         hasItems: (T) -> Boolean,
         call: suspend (String) -> PluginCall,
-    ): T? {
-        var empty: T? = null
+    ): T? = firstHit(methods, parse, hasItems, call)?.second
+
+    /** Same as [firstValue], and also names the method that answered. */
+    suspend fun <T : Any> firstHit(
+        methods: List<String>,
+        parse: (String) -> T,
+        hasItems: (T) -> Boolean,
+        call: suspend (String) -> PluginCall,
+    ): Pair<String, T>? {
+        var empty: Pair<String, T>? = null
         for (method in methods) {
             when (val result = call(method)) {
                 is PluginCall.Missing -> continue
                 is PluginCall.Value -> {
                     val parsed = parse(result.json)
-                    if (hasItems(parsed)) return parsed
-                    if (empty == null) empty = parsed
+                    if (hasItems(parsed)) return method to parsed
+                    if (empty == null) empty = method to parsed
                 }
             }
         }

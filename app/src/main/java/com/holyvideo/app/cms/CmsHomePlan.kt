@@ -2,12 +2,14 @@ package com.holyvideo.app.cms
 
 import com.holyvideo.app.plugin.PluginCapabilities
 import com.holyvideo.app.plugin.PluginChannel
+import com.holyvideo.app.plugin.PluginChip
 import com.holyvideo.app.plugin.PluginDocument
 import com.holyvideo.app.plugin.PluginSort
 
 enum class CmsDoorKind { Latest, Ranking, Topics, Tags, Authors }
 
-data class CmsDoor(val kind: CmsDoorKind, val label: String)
+/** [channel] set means the door pages through that declared channel or shortcut instead of its own method. */
+data class CmsDoor(val kind: CmsDoorKind, val label: String, val channel: String = "")
 
 enum class CmsRailKind { Latest, Ranking, Channel }
 
@@ -18,6 +20,7 @@ data class CmsRail(
     val posts: Boolean = false,
     val sorts: List<PluginSort> = emptyList(),
     val route: String = "",
+    val channel: String = "",
 )
 
 data class CmsHomeLayout(val doors: List<CmsDoor>, val rails: List<CmsRail>)
@@ -34,12 +37,19 @@ object CmsHomePlan {
     const val TAGS = "标签"
     const val AUTHORS = "作者"
 
+    /**
+     * A ranking shortcut is a declared category key, so the door and rail page
+     * through `category` with that key. The `rank` method is used only when no
+     * shortcut covers the ranking.
+     */
     fun plugin(document: PluginDocument): CmsHomeLayout {
-        val hasRankShortcut = document.shortcuts.any {
-            it.label.trim() == RANKING || it.id.trim().lowercase() in rankShortcuts
-        }
-        val caps = document.capabilities.let { it.copy(rankings = it.rankings || hasRankShortcut) }
-        return CmsHomeLayout(doors(caps), rails(caps, document.channels))
+        val shortcut = rankingShortcut(document)
+        val caps = document.capabilities.let { it.copy(rankings = it.rankings || shortcut != null) }
+        return CmsHomeLayout(doors(caps, shortcut), rails(caps, document.channels, shortcut))
+    }
+
+    fun rankingShortcut(document: PluginDocument): PluginChip? = document.shortcuts.firstOrNull {
+        it.label.trim() == RANKING || it.id.trim().lowercase() in rankShortcuts
     }
 
     private val rankShortcuts = setOf("rank", "ranking", "rankings", "hot", "recommend", "api_rank")
@@ -55,9 +65,13 @@ object CmsHomePlan {
         return CmsHomeLayout(listOf(CmsDoor(CmsDoorKind.Latest, LATEST)), rails)
     }
 
-    fun doors(caps: PluginCapabilities): List<CmsDoor> = buildList {
+    fun doors(caps: PluginCapabilities, rankShortcut: PluginChip? = null): List<CmsDoor> = buildList {
         if (caps.home) add(CmsDoor(CmsDoorKind.Latest, LATEST))
-        if (caps.rankings) add(CmsDoor(CmsDoorKind.Ranking, RANKING))
+        if (rankShortcut != null) {
+            add(CmsDoor(CmsDoorKind.Ranking, rankShortcut.label.ifBlank { RANKING }, rankShortcut.id))
+        } else if (caps.rankings) {
+            add(CmsDoor(CmsDoorKind.Ranking, RANKING))
+        }
         if (caps.topics) add(CmsDoor(CmsDoorKind.Topics, TOPICS))
         if (caps.tags) add(CmsDoor(CmsDoorKind.Tags, TAGS))
         if (caps.authors) add(CmsDoor(CmsDoorKind.Authors, AUTHORS))
@@ -80,11 +94,35 @@ object CmsHomePlan {
         return doors.toMutableList().apply { add(at, door) }
     }
 
+    /** List kind and id a door opens. */
+    fun target(door: CmsDoor): Pair<String, String> {
+        if (door.channel.isNotBlank()) return "channel" to door.channel
+        return door.kind.name.lowercase() to ""
+    }
+
+    /** List kind and id a rail previews and opens. */
+    fun target(rail: CmsRail): Pair<String, String> {
+        if (rail.channel.isNotBlank()) return "channel" to rail.channel
+        return rail.kind.name.lowercase() to rail.id
+    }
+
     fun albumReady(page: CmsPage?): Boolean = page?.items?.any { it.name.isNotBlank() } == true
 
-    fun rails(caps: PluginCapabilities, channels: List<PluginChannel>): List<CmsRail> = buildList {
+    fun rails(caps: PluginCapabilities, channels: List<PluginChannel>, rankShortcut: PluginChip? = null): List<CmsRail> = buildList {
         if (caps.home) add(CmsRail(CmsRailKind.Latest, "home", LATEST))
-        if (caps.rankings) add(CmsRail(CmsRailKind.Ranking, "rank", RANKING))
+        if (rankShortcut != null) {
+            add(
+                CmsRail(
+                    kind = CmsRailKind.Ranking,
+                    id = rankShortcut.id,
+                    title = rankShortcut.label.ifBlank { RANKING },
+                    sorts = rankShortcut.sorts,
+                    channel = rankShortcut.id,
+                ),
+            )
+        } else if (caps.rankings) {
+            add(CmsRail(CmsRailKind.Ranking, "rank", RANKING))
+        }
         channels.forEach { channel ->
             if (channel.id.isBlank() || channel.label.isBlank()) return@forEach
             add(

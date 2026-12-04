@@ -35,7 +35,11 @@ object PluginPages {
         listing(text, fallbackPage, albums = false, requireId = true, limit = null)
 
     private fun listing(text: String, fallbackPage: Int, albums: Boolean, requireId: Boolean, limit: Int?): CmsPage {
-        val root = objectOf(text)
+        val top = objectOf(text)
+        // A topic answers with its own card beside a nested page of works.
+        val root = (top["videos"] as? JsonObject)
+            ?: ((top["data"] as? JsonObject)?.get("videos") as? JsonObject)
+            ?: top
         val (scope, parsed) = directoryItems(root, "items", "list", "videos") { obj ->
             item(obj, albums).takeIf { it.name.isNotBlank() && (!requireId || it.vodId.isNotBlank()) }
         }
@@ -218,12 +222,24 @@ object PluginPages {
             val avatar = present(obj, "avatar", "avatarUrl", "avatar_url").orEmpty()
             val video = pictures(obj).isNotEmpty() || present(obj, "video_id", "vod_id", "playUrl", "vod_play_url") != null
             if (video && username.isBlank() && avatar.isBlank() && fans == null && group == null) return@directoryItems null
-            val id = present(obj, "id", "authorId", "username") ?: name
-            CmsAuthor(id = id, name = name, fans = fans, group = group, username = username, avatar = avatar)
+            val id = present(obj, "id", "user_id", "uid", "authorId", "username") ?: name
+            val counts = obj["counts"] as? JsonObject
+            val works = (present(obj, *WORK_COUNTS) ?: counts?.let { present(it, *WORK_COUNTS) })
+                ?.let(::countText)?.takeIf { it != "0" }
+            val bio = present(obj, "sign", "desc", "intro", "bio").orEmpty()
+            CmsAuthor(id = id, name = name, fans = fans, group = group, username = username, avatar = avatar, works = works, bio = bio)
         }
+        val pagination = scope["pagination"] as? JsonObject
         val total = number(scope, "total", "count").takeIf { it > 0 }
-        return CmsAuthorDirectory(people = people, total = total)
+            ?: pagination?.let { number(it, "total", "count") }?.takeIf { it > 0 }
+        val pages = number(scope, "pagecount", "pageCount", "pages").takeIf { it > 0 }
+            ?: pagination?.let { number(it, "pages", "pageCount", "pagecount", "total_pages", "page_count", "last_page") }
+                ?.takeIf { it > 0 }
+            ?: 1
+        return CmsAuthorDirectory(people = people, total = total, pages = pages)
     }
+
+    private val WORK_COUNTS = arrayOf("video_count", "videoCount", "videos", "works", "works_count", "workCount")
 
     private fun <T : Any> directoryItems(
         root: JsonObject,
@@ -333,25 +349,47 @@ object PluginPages {
     private fun item(obj: JsonObject, albums: Boolean = false): CmsItem {
         val pics = pictures(obj)
         val remarks = scalar(obj["remarks"]).ifBlank { scalar(obj["vod_remarks"]) }.ifBlank { scalar(obj["episode"]) }
-            .ifBlank { if (albums) albumCount(obj) else "" }
+            .ifBlank { if (albums) albumCount(obj) else episodeCount(obj) }
         return CmsItem(
             vodId = scalar(obj["id"]).ifBlank { scalar(obj["vod_id"]) }.ifBlank { scalar(obj["video_id"]) },
             name = scalar(obj["name"]).ifBlank { scalar(obj["title"]) }.ifBlank { scalar(obj["vod_name"]) },
             pic = pics.firstOrNull().orEmpty(),
             blurb = scalar(obj["blurb"]).ifBlank { scalar(obj["vod_blurb"]) }
                 .ifBlank { scalar(obj["desc"]) }.ifBlank { scalar(obj["description"]) },
-            typeName = scalar(obj["type"]).ifBlank { scalar(obj["type_name"]) }.ifBlank { scalar(obj["vod_type"]) },
+            typeName = scalar(obj["type"]).ifBlank { scalar(obj["type_name"]) }.ifBlank { scalar(obj["vod_type"]) }
+                .ifBlank { scalar(obj["cate_name"]) },
             year = scalar(obj["year"]).ifBlank { scalar(obj["vod_year"]) },
             area = scalar(obj["area"]).ifBlank { scalar(obj["vod_area"]) },
             remarks = remarks,
             pics = pics,
             score = scalar(obj["score"]).ifBlank { scalar(obj["vod_score"]) }.ifBlank { scalar(obj["rating"]) },
             hits = scalar(obj["hits"]).ifBlank { scalar(obj["vod_hits"]) }.ifBlank { scalar(obj["views"]) }
-                .ifBlank { scalar(obj["playCount"]) },
+                .ifBlank { scalar(obj["playCount"]) }.ifBlank { heat(obj) },
             tag = scalar(obj["vod_tag"]).ifBlank { scalar(obj["tag"]) }.ifBlank { strings(obj, "tags").joinToString(",") },
             marks = cornerMarks(obj),
             slug = scalar(obj["slug"]),
         )
+    }
+
+    /** A numeric heat or play count. A `hot` flag of true or 1 is a mark, not a count. */
+    private fun heat(obj: JsonObject): String {
+        val hot = (obj["hot"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
+        if (hot != null && hot > 1L) return hot.toString()
+        val metrics = obj["metrics"] as? JsonObject
+        return scalar(metrics?.get("play")).ifBlank { scalar(obj["plays"]) }
+    }
+
+    /** Episode fields become the same remark text subscription sources use. */
+    private fun episodeCount(obj: JsonObject): String {
+        val total = number(obj, "total_episodes", "totalEpisodes")
+        val current = number(obj, "episode_count", "episodeCount")
+        val flag = listOf("is_finished", "finished").firstOrNull { obj.containsKey(it) }
+        if (flag != null && !truth(obj, flag)) return if (current > 0) "更新至 $current 集" else ""
+        return when {
+            total > 0 -> "全 $total 集"
+            current > 0 -> "$current 集"
+            else -> ""
+        }
     }
 
     private fun albumCount(obj: JsonObject): String {
@@ -363,15 +401,19 @@ object PluginPages {
     }
 
     private fun fansOf(obj: JsonObject): String? {
-        present(obj, "fans", "followers", "followerCount", "fansCount")?.let { return countText(it) }
+        present(obj, *FAN_COUNTS)?.let { return countText(it) }
         val counts = obj["counts"] as? JsonObject ?: return null
-        present(counts, "fans", "followers", "followerCount", "fansCount")?.let { return countText(it) }
+        present(counts, *FAN_COUNTS)?.let { return countText(it) }
         val nested = counts.entries.firstOrNull { (key, _) ->
             val token = key.lowercase()
-            token.contains("fan") || token.contains("follow")
+            token.contains("fan") || token.contains("follower")
         }?.value
         return nested?.let { countText(scalar(it)) }
     }
+
+    private val FAN_COUNTS = arrayOf(
+        "fans", "followers", "followerCount", "fansCount", "follower_count", "followers_count", "fans_count",
+    )
 
     private fun cornerMarks(obj: JsonObject): List<String> {
         val found = mutableListOf<String>()
@@ -390,8 +432,8 @@ object PluginPages {
             }
         }
         if (truth(obj, "isNew") || truth(obj, "new")) add("新片")
-        if (truth(obj, "original")) add("原创")
-        if (truth(obj, "hot")) add("热播")
+        if (truth(obj, "original") || truth(obj, "is_original")) add("原创")
+        if (truth(obj, "hot") || truth(obj, "is_hot")) add("热播")
         return found
     }
 
