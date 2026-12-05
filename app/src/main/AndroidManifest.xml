@@ -86,6 +86,14 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".challenge.ChallengeActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.HolyVideo"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".cms.CmsPlayerActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
             android:exported="false"

@@ -83,6 +83,7 @@ class LibraryRepository(
     context: Context,
     private val settings: SettingsStore,
     databaseName: String = "holyvideo.db",
+    pluginChallenges: com.holyvideo.app.plugin.PluginChallengeGate = com.holyvideo.app.plugin.PluginChallengeGate.Off,
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -101,7 +102,7 @@ class LibraryRepository(
         .build()
 
     val cms = CmsRepository(db)
-    val plugins = PluginRepository(appContext, db)
+    val plugins = PluginRepository(appContext, db, challenges = pluginChallenges)
     private val _subscriptionArrival = MutableSharedFlow<com.holyvideo.app.cms.SubscriptionDraft>(extraBufferCapacity = 1)
     val subscriptionArrival: SharedFlow<com.holyvideo.app.cms.SubscriptionDraft> = _subscriptionArrival.asSharedFlow()
     private val _pluginArrival = MutableSharedFlow<List<PluginDocument>>(extraBufferCapacity = 1)

@@ -50,6 +50,7 @@ class PluginRepository(
     context: Context,
     private val db: HolyVideoDatabase,
     private val wire: PluginWire = RustlsPluginWire(),
+    private val challenges: PluginChallengeGate = PluginChallengeGate.Off,
     private val runtimeOf: (PluginHost) -> PluginRuntime = { host -> QuickJsRuntime(host) },
 ) {
     private val root = File(context.applicationContext.filesDir, "plugin-packages")
@@ -70,14 +71,17 @@ class PluginRepository(
 
     suspend fun probe(document: PluginDocument): String = withContext(scriptDispatchers.first()) {
         val facts = facts(document, "")
-        val host = PluginHost(facts, MemoryPluginStorage(), wire)
+        val host = PluginHost(facts, MemoryPluginStorage(), wire, challenges)
         val runtime = runtimeOf(host)
         try {
             runtime.install(document.code, INIT_TIMEOUT)
-            when (runtime.call("init", "{}", INIT_TIMEOUT)) {
-                is PluginCall.Missing -> "可以安装。"
-                is PluginCall.Value -> "可以安装。"
+            try {
+                runtime.call("init", "{}", INIT_TIMEOUT)
+            } catch (error: PluginInputException) {
+                // The check is answered on first use, so it does not block installing.
+                if (host.takeChallenge() == null) throw error
             }
+            "可以安装。"
         } finally {
             runtime.close()
         }
@@ -861,10 +865,39 @@ class PluginRepository(
         return if (stream == PluginRoutes.POST) "post:$vodId" else vodId
     }
 
+    /**
+     * A call that meets a site check stops, the user answers the check outside the script
+     * lane, and the same call runs again. Pages already shown stay where they are.
+     */
     private suspend fun invoke(catalogId: String, method: String, args: String): PluginCall {
-        return withSession(catalogId) { live ->
-            live.runtime.call(method, args, CALL_TIMEOUT)
+        var rounds = 0
+        while (true) {
+            val blocked = try {
+                when (val attempt = withSession(catalogId) { live -> attempt(live, method, args) }) {
+                    is Attempt.Done -> return attempt.call
+                    is Attempt.Blocked -> attempt.challenge
+                }
+            } catch (blocked: PluginChallengeBlocked) {
+                blocked.challenge
+            }
+            rounds += 1
+            if (rounds > CHALLENGE_ROUNDS) throw PluginInputException("验证后站点仍在拦截，请稍后再试。")
+            if (!challenges.verify(blocked)) throw PluginInputException("需要先完成站点的人机验证才能加载。")
         }
+    }
+
+    private fun attempt(live: Live, method: String, args: String): Attempt {
+        val call = try {
+            live.runtime.call(method, args, CALL_TIMEOUT)
+        } catch (error: PluginInputException) {
+            return live.host.takeChallenge()?.let { Attempt.Blocked(it) } ?: throw error
+        }
+        return live.host.takeChallenge()?.let { Attempt.Blocked(it) } ?: Attempt.Done(call)
+    }
+
+    private sealed class Attempt {
+        class Done(val call: PluginCall) : Attempt()
+        class Blocked(val challenge: PluginChallenge) : Attempt()
     }
 
     private suspend fun <T> withSession(catalogId: String, block: suspend (Live) -> T): T {
@@ -882,7 +915,7 @@ class PluginRepository(
         val source = db.plugins().source(catalogId)
         val facts = facts(document, source?.activeOrigin.orEmpty())
         val storage = sharedStorage(catalogId)
-        val host = PluginHost(facts, storage, wire)
+        val host = PluginHost(facts, storage, wire, challenges)
         val runtime = runtimeOf(host)
         try {
             runtime.install(document.code, INIT_TIMEOUT)
@@ -892,9 +925,14 @@ class PluginRepository(
             }
         } catch (error: Exception) {
             runtime.close()
+            host.takeChallenge()?.let { throw PluginChallengeBlocked(it) }
             throw error
         }
-        return Live(runtime, facts, storage)
+        host.takeChallenge()?.let { seen ->
+            runtime.close()
+            throw PluginChallengeBlocked(seen)
+        }
+        return Live(runtime, facts, storage, host)
     }
 
     private suspend fun sharedStorage(catalogId: String): MemoryPluginStorage {
@@ -978,6 +1016,7 @@ class PluginRepository(
         val runtime: PluginRuntime,
         val facts: PluginFacts,
         val storage: MemoryPluginStorage,
+        val host: PluginHost,
     ) : AutoCloseable {
         override fun close() = runtime.close()
     }
@@ -992,6 +1031,7 @@ class PluginRepository(
         const val PLATFORM = "plugin"
         const val INIT_TIMEOUT = 6_000
         const val CALL_TIMEOUT = 12_000
+        const val CHALLENGE_ROUNDS = 3
         const val LISTING_TTL_MS = 10L * 60L * 1000L
         const val DETAIL_TTL_MS = 30L * 60L * 1000L
         const val DETAIL_CAP = 16
