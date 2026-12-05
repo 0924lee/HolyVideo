@@ -235,8 +235,11 @@ class CmsPlaybackRulesTest {
         assertTrue(pluginFactory.contains("DefaultHttpDataSource.Factory()"))
         assertTrue(pluginFactory.contains("setDefaultRequestProperties(headers)"))
         assertFalse(pluginFactory.contains("CmsRustls"))
-        assertFalse(pluginFactory.contains("Cookie"))
-        assertFalse(pluginFactory.contains("WebView"))
+        // 认证 Cookie 不能从这个通道带出去：既不读 WebView 的 CookieManager，也不自己塞 Cookie 头。
+        assertFalse(pluginFactory.contains("android.webkit"))
+        assertFalse(pluginFactory.contains("CookieManager"))
+        assertFalse(pluginFactory.contains("getCookie"))
+        assertFalse(pluginFactory.contains("\"Cookie\""))
 
         val rustlsFactory = text("app/src/main/java/com/holyvideo/app/cms/CmsHttpDataSourceFactory.kt")
         assertTrue(rustlsFactory.contains("override fun createDataSource(): DataSource = CmsRustlsDataSource(headers)"))
