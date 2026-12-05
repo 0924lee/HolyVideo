@@ -72,33 +72,39 @@ class MemoryPluginStorage : PluginStorage {
     private val dirty = linkedMapOf<String, String?>()
 
     fun replace(saved: Map<String, String>) {
-        rows.clear()
-        rows.putAll(saved)
-        dirty.clear()
+        synchronized(this) {
+            rows.clear()
+            rows.putAll(saved)
+            dirty.clear()
+        }
     }
 
     fun drain(): Map<String, String?> {
-        val copy = dirty.toMap()
-        dirty.clear()
-        return copy
+        synchronized(this) {
+            val copy = dirty.toMap()
+            dirty.clear()
+            return copy
+        }
     }
 
-    override fun get(key: String): String? = rows[key]
+    override fun get(key: String): String? = synchronized(this) { rows[key] }
 
     override fun set(key: String, value: String?) {
-        if (value.isNullOrEmpty()) {
-            rows.remove(key)
-            dirty[key] = null
-            return
+        synchronized(this) {
+            if (value.isNullOrEmpty()) {
+                rows.remove(key)
+                dirty[key] = null
+                return
+            }
+            if (value.toByteArray(Charsets.UTF_8).size > PluginHost.VALUE_LIMIT) {
+                throw PluginInputException("这条记录太长。")
+            }
+            if (key !in rows && rows.size >= PluginHost.KEY_LIMIT) {
+                throw PluginInputException("这个插件的记录已经满了。")
+            }
+            rows[key] = value
+            dirty[key] = value
         }
-        if (value.toByteArray(Charsets.UTF_8).size > PluginHost.VALUE_LIMIT) {
-            throw PluginInputException("这条记录太长。")
-        }
-        if (key !in rows && rows.size >= PluginHost.KEY_LIMIT) {
-            throw PluginInputException("这个插件的记录已经满了。")
-        }
-        rows[key] = value
-        dirty[key] = value
     }
 }
 
@@ -202,7 +208,8 @@ class PluginHost(
             if (!current.startsWith("https://")) throw PluginInputException("只接受 HTTPS。")
             if (CmsUrls.blockedHost(CmsUrls.host(current))) throw PluginInputException("不能访问内网或本机地址。")
             if (!hostAllowed(current, facts.fetchOrigins())) throw PluginInputException("这个地址不在插件允许的来源里。")
-            response = wire.exchange(PluginHttpRequest(current, verb, headers, payload, timeout))
+            val hop = PluginHttpRequest(current, verb, headers, payload, timeout)
+            response = PluginFetchOffThread.exchange(wire, hop)
             if (response.body.size > RESPONSE_LIMIT) throw PluginInputException("响应太大。")
             if (response.status !in 300..399) {
                 return buildJsonObject {

@@ -21,13 +21,20 @@ import com.holyvideo.app.data.PluginStorageEntity
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import com.holyvideo.app.cms.CmsCacheFirst
+import com.holyvideo.app.cms.CmsDirectoryCache
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -46,8 +53,14 @@ class PluginRepository(
     private val runtimeOf: (PluginHost) -> PluginRuntime = { host -> QuickJsRuntime(host) },
 ) {
     private val root = File(context.applicationContext.filesDir, "plugin-packages")
-    private val sessions = ConcurrentHashMap<String, Live>()
-    private val locks = ConcurrentHashMap<String, Mutex>()
+    private val methods = PluginMethodMemory()
+    private val memories = ConcurrentHashMap<String, MemoryPluginStorage>()
+    private val storageGate = Mutex()
+    private val detailFlights = ConcurrentHashMap<String, CompletableDeferred<CmsDetail>>()
+    private val warm = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lanes by lazy {
+        PluginScriptLanes<Live>(dispatchers = scriptDispatchers) { catalogId -> openSession(catalogId) }
+    }
 
     suspend fun summaries(): Map<String, String> {
         return db.plugins().sources().associate { it.catalogId to it.capabilities }
@@ -55,7 +68,7 @@ class PluginRepository(
 
     suspend fun installedIds(): Set<String> = db.plugins().sources().map { it.manifestId }.toSet()
 
-    suspend fun probe(document: PluginDocument): String = withContext(scriptDispatcher) {
+    suspend fun probe(document: PluginDocument): String = withContext(scriptDispatchers.first()) {
         val facts = facts(document, "")
         val host = PluginHost(facts, MemoryPluginStorage(), wire)
         val runtime = runtimeOf(host)
@@ -148,135 +161,135 @@ class PluginRepository(
         PluginPages.categories(load(catalogId))
     }
 
-    suspend fun browse(catalogId: String, typeId: String?, page: Int, force: Boolean): CmsPage = withContext(Dispatchers.IO) {
+    fun browseFlow(catalogId: String, typeId: String?, page: Int, force: Boolean): Flow<CmsPage> = flow {
         val safePage = page.coerceAtLeast(1)
         if (typeId.isNullOrBlank()) {
-            return@withContext callPage(catalogId, "home", "home", "", safePage, force) { pageNumber ->
+            callPageFlow(catalogId, "home", "home", "", safePage, force) { pageNumber ->
                 """{"page":$pageNumber,"size":20}"""
-            }
+            }.collect { emit(it) }
+            return@flow
         }
         val plan = PluginRoutes.plan(typeId)
-        val channel = load(catalogId).channel(plan.channelId)
+        val channel = withContext(Dispatchers.IO) { load(catalogId).channel(plan.channelId) }
         val route = channel?.route?.ifBlank { plan.channelId } ?: plan.channelId
-        val listed = callPage(catalogId, plan.cacheKind, plan.method, plan.cacheQuery, safePage, force) { pageNumber ->
+        callPageFlow(catalogId, plan.cacheKind, plan.method, plan.cacheQuery, safePage, force) { pageNumber ->
             PluginRoutes.args(plan.post, route, plan.sort, pageNumber, ::jsonQuote)
-        }
-        return@withContext if (plan.post) {
-            listed.copy(items = listed.items.map { it.copy(stream = PluginRoutes.POST) })
-        } else {
-            listed
+        }.collect { listed ->
+            emit(
+                if (plan.post) listed.copy(items = listed.items.map { it.copy(stream = PluginRoutes.POST) }) else listed,
+            )
         }
     }
 
-    suspend fun search(catalogId: String, word: String, page: Int): CmsPage = withContext(Dispatchers.IO) {
+    suspend fun browse(catalogId: String, typeId: String?, page: Int, force: Boolean): CmsPage {
+        return browseFlow(catalogId, typeId, page, force).first()
+    }
+
+    fun searchFlow(catalogId: String, word: String, page: Int, force: Boolean = false): Flow<CmsPage> = flow {
         val query = word.trim()
         if (query.isEmpty()) throw PluginInputException("空的搜索词不会发出请求。")
         val quoted = jsonQuote(query)
-        return@withContext callPage(catalogId, "search", "search", query, page.coerceAtLeast(1), force = false) { pageNumber ->
+        callPageFlow(catalogId, "search", "search", query, page.coerceAtLeast(1), force) { pageNumber ->
             """{"q":$quoted,"page":$pageNumber,"size":20,"kind":""}"""
+        }.collect { emit(it) }
+    }
+
+    suspend fun search(catalogId: String, word: String, page: Int): CmsPage = searchFlow(catalogId, word, page).first()
+
+    fun detailFlow(catalogId: String, vodId: String, stream: String = "", force: Boolean = false): Flow<CmsDetail> = flow {
+        val cached = if (force) null else withContext(Dispatchers.IO) { freshDetail(catalogId, vodId, stream) }
+        CmsCacheFirst.updates(cached) { loadDetail(catalogId, vodId, stream) }.collect { emit(it) }
+    }
+
+    suspend fun detail(catalogId: String, vodId: String, stream: String = ""): CmsDetail {
+        return detailFlow(catalogId, vodId, stream).first()
+    }
+
+    fun prefetchDetail(catalogId: String, vodId: String, stream: String = "") {
+        warm.launch {
+            runCatching {
+                if (freshDetail(catalogId, vodId, stream) != null) return@runCatching
+                loadDetail(catalogId, vodId, stream)
+            }
         }
     }
 
-    suspend fun detail(catalogId: String, vodId: String, stream: String = ""): CmsDetail = withContext(Dispatchers.IO) {
-        val cacheId = cacheVod(vodId, stream)
-        val cached = db.plugins().detail(catalogId, cacheId)
-        val payload = if (cached != null && System.currentTimeMillis() - cached.fetchedAt < DETAIL_TTL_MS) {
-            cached.payload
-        } else {
-            val quoted = jsonQuote(vodId)
-            val fresh = if (stream == PluginRoutes.POST) {
-                when (val call = invoke(catalogId, "post", PluginPages.idArgs(vodId, ::jsonQuote))) {
-                    is PluginCall.Missing -> callRaw(catalogId, "detail", """{"id":$quoted}""", "这个插件没有详情。")
-                    is PluginCall.Value -> call.json
+    fun tagsFlow(catalogId: String, force: Boolean = false): Flow<List<String>> = flow {
+        val cached = if (force) null else withContext(Dispatchers.IO) { freshRaw(catalogId, "siteTags", "", 1) }
+        val cachedTags = cached?.let { PluginPages.tags(it) }
+        CmsCacheFirst.updates(cachedTags) {
+            when (val call = invoke(catalogId, "tags", "{}")) {
+                is PluginCall.Missing -> emptyList()
+                is PluginCall.Value -> {
+                    storeRaw(catalogId, "siteTags", "", 1, call.json)
+                    PluginPages.tags(call.json)
                 }
-            } else {
-                callRaw(catalogId, "detail", """{"id":$quoted}""", "这个插件没有详情。")
             }
-            db.plugins().upsertDetail(PluginDetailCacheEntity(catalogId, cacheId, fresh, System.currentTimeMillis()))
-            val order = db.plugins().detailOrder(catalogId)
-            if (order.size > DETAIL_CAP) {
-                order.take(order.size - DETAIL_CAP).forEach { id -> db.plugins().deleteDetail(catalogId, id) }
-            }
-            fresh
-        }
-        val parsed = PluginPages.detail(payload, vodId)
-        val played = if (stream == PluginRoutes.POST) postPlayback(catalogId, vodId, payload, parsed) else parsed
-        return@withContext presentDetail(catalogId, played, stream)
+        }.collect { emit(it) }
     }
 
-    suspend fun tags(catalogId: String): List<String> {
-        return when (val call = invoke(catalogId, "tags", "{}")) {
-            is PluginCall.Missing -> emptyList()
-            is PluginCall.Value -> PluginPages.tags(call.json)
-        }
-    }
+    suspend fun tags(catalogId: String): List<String> = tagsFlow(catalogId).first()
 
     suspend fun document(catalogId: String): PluginDocument = withContext(Dispatchers.IO) {
         load(catalogId)
     }
 
     suspend fun hotTags(catalogId: String): List<String> = withContext(Dispatchers.IO) {
-        val payload = optionalRaw(catalogId, "hotTags", "{}")
-        val parsed = if (payload == null) emptyList() else PluginPages.tags(payload)
+        val hit = methods.resolve(
+            catalogId,
+            "hotTags",
+            PluginHostCompat.hotTags,
+            force = false,
+            parse = PluginPages::tags,
+            hasItems = { it.isNotEmpty() },
+        ) { method -> invoke(catalogId, method, "{}") }
+        val parsed = if (hit == null) emptyList() else PluginPages.tags(hit.json)
         if (parsed.isNotEmpty()) parsed else tags(catalogId)
     }
 
-    suspend fun tagVideos(catalogId: String, tag: String, page: Int): CmsPage = withContext(Dispatchers.IO) {
+    fun tagVideosFlow(catalogId: String, tag: String, page: Int, force: Boolean = false): Flow<CmsPage> = flow {
         val safe = page.coerceAtLeast(1)
-        val quoted = jsonQuote(tag.trim())
-        val payload = optionalRaw(catalogId, "tagVideos", """{"tag":$quoted,"page":$safe,"size":20}""")
-        if (payload == null) return@withContext search(catalogId, tag, safe)
-        finishPage(catalogId, "tag", safe, PluginPages.page(payload, safe))
+        val query = tag.trim()
+        val cached = if (force) null else freshPage(catalogId, "tag", query, safe) { PluginPages.page(it, safe) }
+        CmsCacheFirst.updates(cached) { fetchTagVideos(catalogId, query, safe) }.collect { emit(it) }
     }
 
-    suspend fun topics(catalogId: String, page: Int): CmsPage? = withContext(Dispatchers.IO) {
+    suspend fun tagVideos(catalogId: String, tag: String, page: Int): CmsPage = tagVideosFlow(catalogId, tag, page).first()
+
+    fun topicsFlow(catalogId: String, page: Int, force: Boolean = false): Flow<CmsPage?> = flow {
         val safe = page.coerceAtLeast(1)
-        val args = """{"page":$safe,"size":20}"""
-        val parsed = PluginHostCompat.firstValue(
-            PluginHostCompat.topicList,
-            { PluginPages.page(it, safe, albums = true) },
-            { it.items.isNotEmpty() },
-        ) { method ->
-            invoke(catalogId, method, args)
-        } ?: return@withContext null
-        finishPage(catalogId, "topics", safe, parsed)
+        val cached = if (force) null else freshPage(catalogId, "topics", "", safe) { PluginPages.page(it, safe, albums = true) }
+        CmsCacheFirst.updates(cached) { fetchTopics(catalogId, safe, force) }.collect { emit(it) }
     }
 
-    suspend fun topicVideos(catalogId: String, topic: String, page: Int): CmsPage = withContext(Dispatchers.IO) {
+    suspend fun topics(catalogId: String, page: Int, force: Boolean = false): CmsPage? = topicsFlow(catalogId, page, force).first()
+
+    fun topicVideosFlow(catalogId: String, topic: String, page: Int, force: Boolean = false): Flow<CmsPage> = flow {
         val safe = page.coerceAtLeast(1)
-        val (id, slug) = com.holyvideo.app.cms.CmsTopicRef.unpack(topic)
-        val args = """{"topic":${jsonQuote(id)},"slug":${jsonQuote(slug)},"page":$safe,"size":20}"""
-        val parsed = PluginHostCompat.firstValue(
-            PluginHostCompat.topicDetail,
-            { PluginPages.page(it, safe, albums = true) },
-            { it.items.isNotEmpty() },
-        ) { method ->
-            invoke(catalogId, method, args)
-        } ?: return@withContext CmsPage(emptyList(), safe, 0, 0)
-        finishPage(catalogId, "topic", safe, parsed)
+        val cached = if (force) null else freshPage(catalogId, "topic", topic, safe) { PluginPages.page(it, safe, albums = true) }
+        CmsCacheFirst.updates(cached) { fetchTopicVideos(catalogId, topic, safe, force) }.collect { emit(it) }
     }
 
-    suspend fun authors(catalogId: String, page: Int): CmsPage? = withContext(Dispatchers.IO) {
+    suspend fun topicVideos(catalogId: String, topic: String, page: Int): CmsPage = topicVideosFlow(catalogId, topic, page).first()
+
+    fun authorsFlow(catalogId: String, page: Int, force: Boolean = false): Flow<CmsPage?> = flow {
         val safe = page.coerceAtLeast(1)
-        val args = """{"page":$safe,"size":20}"""
-        val parsed = PluginHostCompat.firstValue(
-            PluginHostCompat.authors,
-            { PluginPages.page(it, safe) },
-            { it.items.isNotEmpty() },
-        ) { method ->
-            invoke(catalogId, method, args)
-        } ?: return@withContext null
-        finishPage(catalogId, "authors", safe, parsed)
+        val cached = if (force) null else freshPage(catalogId, "authors", "", safe) { PluginPages.page(it, safe) }
+        CmsCacheFirst.updates(cached) { fetchAuthors(catalogId, safe, force) }.collect { emit(it) }
     }
+
+    suspend fun authors(catalogId: String, page: Int, force: Boolean = false): CmsPage? = authorsFlow(catalogId, page, force).first()
 
     /**
      * Page one is emitted before any later page is requested.
-     * Later pages stay sequential: the script runtime is one thread and the
-     * catalog session is mutex-locked, so overlapping calls are not safe.
-     * A failed later page ends the flow and leaves the pages already emitted.
+     * Later pages stay sequential so a partial directory is never dropped by a later failure.
+     * A cached directory is shown first when it is still fresh.
      */
-    fun authorDirectoryFlow(catalogId: String): Flow<CmsAuthorDirectory> = flow {
-        collectAuthorDirectory(catalogId)
+    fun authorDirectoryFlow(catalogId: String, force: Boolean = false): Flow<CmsAuthorDirectory> = flow {
+        val cached = if (force) null else freshAuthorDirectory(catalogId)
+        val floor = cached?.people?.size ?: 0
+        if (cached != null) emit(cached)
+        collectAuthorDirectory(catalogId, force, floor)
     }
 
     suspend fun authorDirectory(catalogId: String): CmsAuthorDirectory {
@@ -285,15 +298,24 @@ class PluginRepository(
         return last
     }
 
-    private suspend fun FlowCollector<CmsAuthorDirectory>.collectAuthorDirectory(catalogId: String) {
+    private suspend fun FlowCollector<CmsAuthorDirectory>.collectAuthorDirectory(
+        catalogId: String,
+        force: Boolean,
+        floor: Int,
+    ) {
         var legacyWorks: CmsPage? = null
+        var legacyRaw: String? = null
         val hit = withContext(Dispatchers.IO) {
-            PluginHostCompat.firstHit(
+            methods.resolve(
+                catalogId,
+                "authors",
                 PluginHostCompat.authors,
+                force,
                 { payload ->
                     val directory = PluginPages.authorDirectory(payload)
                     if (directory.people.isEmpty() && legacyWorks == null) {
                         legacyWorks = PluginPages.works(payload, 1).takeIf(CmsHomePlan::videoList)
+                        legacyRaw = payload
                     }
                     directory
                 },
@@ -302,25 +324,33 @@ class PluginRepository(
                 invoke(catalogId, method, authorPageArgs(1))
             }
         }
+        suspend fun emitKept(directory: CmsAuthorDirectory) {
+            if (directory.people.size >= floor || !directory.pending || directory.missing) emit(directory)
+            if (!directory.pending && !directory.missing) storeAuthorDirectory(catalogId, directory)
+        }
         if (hit == null) {
-            emit(CmsAuthorDirectory(missing = true))
+            emitKept(CmsAuthorDirectory(missing = true))
             return
         }
-        val (method, first) = hit
+        val method = hit.method
+        val first = PluginPages.authorDirectory(hit.json)
         if (first.people.isEmpty()) {
             val works = legacyWorks
+            val raw = legacyRaw
             val directory = if (works == null) {
                 first
             } else {
+                if (raw != null) storeRaw(catalogId, "authors", "", 1, raw)
                 val videos = withContext(Dispatchers.IO) { finishPage(catalogId, "authors", 1, works).items }
                 first.copy(videos = videos)
             }
-            emit(presentAuthors(catalogId, directory, pending = false))
+            emitKept(presentAuthors(catalogId, directory, pending = false))
             return
         }
+        storeRaw(catalogId, "authors", "", 1, hit.json)
         val limit = first.pages.coerceAtMost(AUTHOR_PAGES)
         val more = limit > 1
-        emit(presentAuthors(catalogId, first, pending = more))
+        emitKept(presentAuthors(catalogId, first, pending = more))
         if (!more) return
         var current = first
         var open = true
@@ -331,9 +361,11 @@ class PluginRepository(
             if (merged.people.size == current.people.size) break
             current = merged
             open = page < limit
-            emit(presentAuthors(catalogId, current, pending = open))
+            emitKept(presentAuthors(catalogId, current, pending = open))
         }
-        if (open) emit(presentAuthors(catalogId, current, pending = false))
+        if (open && current.people.size >= floor) {
+            emitKept(presentAuthors(catalogId, current, pending = false))
+        }
     }
 
     /** Later directory pages. A failed page returns null and keeps what already loaded. */
@@ -366,54 +398,40 @@ class PluginRepository(
 
     private fun authorPageArgs(page: Int): String = """{"page":$page,"size":$AUTHOR_PAGE_SIZE}"""
 
-    suspend fun tagDirectory(catalogId: String): CmsTagDirectory = withContext(Dispatchers.IO) {
-        val full = PluginHostCompat.firstValue(
-            PluginHostCompat.tags, PluginPages::tagDirectory, { it.groups.isNotEmpty() },
-        ) { method ->
-            invoke(catalogId, method, "{}")
-        } ?: CmsTagDirectory(missing = true)
-        if (full.names().isNotEmpty()) return@withContext full.copy(missing = false)
-        val hot = PluginHostCompat.firstValue(
-            PluginHostCompat.hotTags, PluginPages::tagDirectory, { it.groups.isNotEmpty() },
-        ) { method ->
-            invoke(catalogId, method, "{}")
-        } ?: CmsTagDirectory()
-        CmsTagDirectory.mergeHot(full, hot)
+    fun tagDirectoryFlow(catalogId: String, force: Boolean = false): Flow<CmsTagDirectory> = flow {
+        val cached = if (force) null else freshTagDirectory(catalogId)
+        CmsCacheFirst.updates(cached) { loadTagDirectory(catalogId, force) }.collect { emit(it) }
     }
 
-    suspend fun authorVideos(catalogId: String, author: String, page: Int): CmsPage = withContext(Dispatchers.IO) {
+    suspend fun tagDirectory(catalogId: String): CmsTagDirectory = tagDirectoryFlow(catalogId).first()
+
+    fun authorVideosFlow(catalogId: String, author: String, page: Int, force: Boolean = false): Flow<CmsPage> = flow {
         val safe = page.coerceAtLeast(1)
-        val (sourceId, name) = CmsAuthorRef.unpack(author)
-        if (sourceId.isNotBlank()) {
-            val byId = optionalRaw(catalogId, "userVideos", """{"id":${PluginPages.idLiteral(sourceId, ::jsonQuote)},"page":$safe,"size":20}""")
-            if (byId != null) return@withContext finishPage(catalogId, "authorVideos", safe, PluginPages.works(byId, safe))
-        }
-        val key = jsonQuote(name)
-        val args = """{"author":$key,"username":$key,"page":$safe,"size":20}"""
-        val payload = optionalRaw(catalogId, "authorVideos", args) ?: return@withContext search(catalogId, name, safe)
-        finishPage(catalogId, "authorVideos", safe, PluginPages.works(payload, safe))
+        val cached = if (force) null else freshPage(catalogId, "authorVideos", author, safe) { PluginPages.works(it, safe) }
+        CmsCacheFirst.updates(cached) { fetchAuthorVideos(catalogId, author, safe) }.collect { emit(it) }
     }
 
-    suspend fun rankings(catalogId: String, page: Int): CmsPage? = withContext(Dispatchers.IO) {
+    suspend fun authorVideos(catalogId: String, author: String, page: Int): CmsPage {
+        return authorVideosFlow(catalogId, author, page).first()
+    }
+
+    fun rankingsFlow(catalogId: String, page: Int, force: Boolean = false): Flow<CmsPage?> = flow {
         val safe = page.coerceAtLeast(1)
-        val parsed = PluginHostCompat.firstRank(
-            PluginHostCompat.rank,
-            PluginHostCompat.rankKinds,
-            { PluginPages.works(it, safe) },
-            { it.items.isNotEmpty() },
-        ) { method, kind ->
-            invoke(catalogId, method, """{"kind":"$kind","page":$safe,"size":20}""")
-        } ?: return@withContext null
-        finishPage(catalogId, "ranking", safe, parsed)
+        val cached = if (force) null else freshPage(catalogId, "ranking", "", safe) { PluginPages.works(it, safe) }
+        CmsCacheFirst.updates(cached) { fetchRankings(catalogId, safe, force) }.collect { emit(it) }
+    }
+
+    suspend fun rankings(catalogId: String, page: Int, force: Boolean = false): CmsPage? {
+        return rankingsFlow(catalogId, page, force).first()
+    }
+
+    fun relatedFlow(catalogId: String, vodId: String, force: Boolean = false): Flow<List<com.holyvideo.app.cms.CmsItem>> = flow {
+        val cached = if (force) null else freshRelated(catalogId, vodId)
+        CmsCacheFirst.updates(cached) { fetchRelated(catalogId, vodId) }.collect { emit(it) }
     }
 
     suspend fun related(catalogId: String, vodId: String): List<com.holyvideo.app.cms.CmsItem> {
-        val quoted = jsonQuote(vodId)
-        val items = when (val call = invoke(catalogId, "related", """{"id":$quoted}""")) {
-            is PluginCall.Missing -> emptyList()
-            is PluginCall.Value -> PluginPages.related(call.json)
-        }
-        return PluginPages.withCovers(items, coverOrigin(catalogId))
+        return relatedFlow(catalogId, vodId).first()
     }
 
     suspend fun resolvePlayback(catalogId: String, vodId: String, episode: String, stream: String = ""): String {
@@ -552,7 +570,221 @@ class PluginRepository(
         File(root, catalogId).deleteRecursively()
     }
 
-    private suspend fun callPage(
+    private suspend fun freshDetail(catalogId: String, vodId: String, stream: String): CmsDetail? {
+        val cacheId = cacheVod(vodId, stream)
+        val cached = db.plugins().detail(catalogId, cacheId) ?: return null
+        if (System.currentTimeMillis() - cached.fetchedAt >= DETAIL_TTL_MS) return null
+        val parsed = PluginPages.detail(cached.payload, vodId)
+        val played = if (stream == PluginRoutes.POST) postPlayback(catalogId, vodId, cached.payload, parsed) else parsed
+        return presentDetail(catalogId, played, stream)
+    }
+
+    private suspend fun loadDetail(catalogId: String, vodId: String, stream: String): CmsDetail {
+        val cacheId = cacheVod(vodId, stream)
+        val key = "$catalogId\u0000$cacheId"
+        while (true) {
+            val mine = CompletableDeferred<CmsDetail>()
+            val prior = detailFlights.putIfAbsent(key, mine)
+            if (prior != null) return prior.await()
+            try {
+                val quoted = jsonQuote(vodId)
+                val fresh = if (stream == PluginRoutes.POST) {
+                    when (val call = invoke(catalogId, "post", PluginPages.idArgs(vodId, ::jsonQuote))) {
+                        is PluginCall.Missing -> callRaw(catalogId, "detail", """{"id":$quoted}""", "这个插件没有详情。")
+                        is PluginCall.Value -> call.json
+                    }
+                } else {
+                    callRaw(catalogId, "detail", """{"id":$quoted}""", "这个插件没有详情。")
+                }
+                db.plugins().upsertDetail(PluginDetailCacheEntity(catalogId, cacheId, fresh, System.currentTimeMillis()))
+                val order = db.plugins().detailOrder(catalogId)
+                if (order.size > DETAIL_CAP) {
+                    order.take(order.size - DETAIL_CAP).forEach { id -> db.plugins().deleteDetail(catalogId, id) }
+                }
+                val parsed = PluginPages.detail(fresh, vodId)
+                val played = if (stream == PluginRoutes.POST) postPlayback(catalogId, vodId, fresh, parsed) else parsed
+                val ready = presentDetail(catalogId, played, stream)
+                mine.complete(ready)
+                return ready
+            } catch (error: Throwable) {
+                mine.completeExceptionally(error)
+                throw error
+            } finally {
+                detailFlights.remove(key, mine)
+            }
+        }
+    }
+
+    private suspend fun freshRaw(catalogId: String, kind: String, query: String, page: Int): String? {
+        val row = db.plugins().listing(catalogId, kind, query, page) ?: return null
+        if (System.currentTimeMillis() - row.fetchedAt >= LISTING_TTL_MS) return null
+        return row.payload
+    }
+
+    private suspend fun freshPage(
+        catalogId: String,
+        kind: String,
+        query: String,
+        page: Int,
+        parse: (String) -> CmsPage,
+    ): CmsPage? {
+        val payload = freshRaw(catalogId, kind, query, page) ?: return null
+        return finishPage(catalogId, kind, page, parse(payload))
+    }
+
+    private suspend fun storeRaw(catalogId: String, kind: String, query: String, page: Int, payload: String) {
+        db.plugins().upsertListing(
+            PluginListingCacheEntity(catalogId, kind, query, page, payload, System.currentTimeMillis()),
+        )
+    }
+
+    private suspend fun fetchTagVideos(catalogId: String, tag: String, page: Int): CmsPage {
+        val quoted = jsonQuote(tag)
+        val payload = optionalRaw(catalogId, "tagVideos", """{"tag":$quoted,"page":$page,"size":20}""")
+        if (payload == null) return search(catalogId, tag, page)
+        storeRaw(catalogId, "tag", tag, page, payload)
+        return finishPage(catalogId, "tag", page, PluginPages.page(payload, page))
+    }
+
+    private suspend fun fetchTopics(catalogId: String, page: Int, force: Boolean): CmsPage? {
+        val args = """{"page":$page,"size":20}"""
+        val hit = methods.resolve(
+            catalogId,
+            "topics",
+            PluginHostCompat.topicList,
+            force,
+            { PluginPages.page(it, page, albums = true) },
+            { it.items.isNotEmpty() },
+        ) { method -> invoke(catalogId, method, args) } ?: return null
+        storeRaw(catalogId, "topics", "", page, hit.json)
+        return finishPage(catalogId, "topics", page, PluginPages.page(hit.json, page, albums = true))
+    }
+
+    private suspend fun fetchTopicVideos(catalogId: String, topic: String, page: Int, force: Boolean): CmsPage {
+        val (id, slug) = com.holyvideo.app.cms.CmsTopicRef.unpack(topic)
+        val args = """{"topic":${jsonQuote(id)},"slug":${jsonQuote(slug)},"page":$page,"size":20}"""
+        val hit = methods.resolve(
+            catalogId,
+            "topic",
+            PluginHostCompat.topicDetail,
+            force,
+            { PluginPages.page(it, page, albums = true) },
+            { it.items.isNotEmpty() },
+        ) { method -> invoke(catalogId, method, args) }
+        if (hit == null) return CmsPage(emptyList(), page, 0, 0)
+        storeRaw(catalogId, "topic", topic, page, hit.json)
+        return finishPage(catalogId, "topic", page, PluginPages.page(hit.json, page, albums = true))
+    }
+
+    private suspend fun fetchAuthors(catalogId: String, page: Int, force: Boolean): CmsPage? {
+        val args = """{"page":$page,"size":20}"""
+        val hit = methods.resolve(
+            catalogId,
+            "authorList",
+            PluginHostCompat.authors,
+            force,
+            { PluginPages.page(it, page) },
+            { it.items.isNotEmpty() },
+        ) { method -> invoke(catalogId, method, args) } ?: return null
+        storeRaw(catalogId, "authors", "", page, hit.json)
+        return finishPage(catalogId, "authors", page, PluginPages.page(hit.json, page))
+    }
+
+    private suspend fun freshAuthorDirectory(catalogId: String): CmsAuthorDirectory? {
+        val payload = freshRaw(catalogId, "authorDirectory", "", 1) ?: return null
+        return CmsDirectoryCache.readAuthors(payload)
+    }
+
+    private suspend fun storeAuthorDirectory(catalogId: String, directory: CmsAuthorDirectory) {
+        storeRaw(catalogId, "authorDirectory", "", 1, CmsDirectoryCache.writeAuthors(directory))
+    }
+
+    private suspend fun freshTagDirectory(catalogId: String): CmsTagDirectory? {
+        val payload = freshRaw(catalogId, "tagDirectory", "", 1) ?: return null
+        return CmsDirectoryCache.readTags(payload)
+    }
+
+    private suspend fun loadTagDirectory(catalogId: String, force: Boolean): CmsTagDirectory {
+        val fullHit = methods.resolve(
+            catalogId,
+            "tags",
+            PluginHostCompat.tags,
+            force,
+            PluginPages::tagDirectory,
+            { it.groups.isNotEmpty() },
+        ) { method -> invoke(catalogId, method, "{}") }
+        val full = fullHit?.let { PluginPages.tagDirectory(it.json) } ?: CmsTagDirectory(missing = true)
+        val ready = if (full.names().isNotEmpty()) {
+            full.copy(missing = false)
+        } else {
+            val hotHit = methods.resolve(
+                catalogId,
+                "hotTagDirectory",
+                PluginHostCompat.hotTags,
+                force,
+                PluginPages::tagDirectory,
+                { it.groups.isNotEmpty() },
+            ) { method -> invoke(catalogId, method, "{}") }
+            val hot = hotHit?.let { PluginPages.tagDirectory(it.json) } ?: CmsTagDirectory()
+            CmsTagDirectory.mergeHot(full, hot)
+        }
+        storeRaw(catalogId, "tagDirectory", "", 1, CmsDirectoryCache.writeTags(ready))
+        return ready
+    }
+
+    private suspend fun fetchAuthorVideos(catalogId: String, author: String, page: Int): CmsPage {
+        val (sourceId, name) = CmsAuthorRef.unpack(author)
+        if (sourceId.isNotBlank()) {
+            val byId = optionalRaw(
+                catalogId,
+                "userVideos",
+                """{"id":${PluginPages.idLiteral(sourceId, ::jsonQuote)},"page":$page,"size":20}""",
+            )
+            if (byId != null) {
+                storeRaw(catalogId, "authorVideos", author, page, byId)
+                return finishPage(catalogId, "authorVideos", page, PluginPages.works(byId, page))
+            }
+        }
+        val key = jsonQuote(name)
+        val args = """{"author":$key,"username":$key,"page":$page,"size":20}"""
+        val payload = optionalRaw(catalogId, "authorVideos", args) ?: return search(catalogId, name, page)
+        storeRaw(catalogId, "authorVideos", author, page, payload)
+        return finishPage(catalogId, "authorVideos", page, PluginPages.works(payload, page))
+    }
+
+    private suspend fun fetchRankings(catalogId: String, page: Int, force: Boolean): CmsPage? {
+        val hit = methods.resolveRank(
+            catalogId,
+            force,
+            PluginHostCompat.rank,
+            PluginHostCompat.rankKinds,
+            { PluginPages.works(it, page) },
+            { it.items.isNotEmpty() },
+        ) { method, kind ->
+            invoke(catalogId, method, """{"kind":"$kind","page":$page,"size":20}""")
+        } ?: return null
+        storeRaw(catalogId, "ranking", "", page, hit.json)
+        return finishPage(catalogId, "ranking", page, PluginPages.works(hit.json, page))
+    }
+
+    private suspend fun freshRelated(catalogId: String, vodId: String): List<com.holyvideo.app.cms.CmsItem>? {
+        val payload = freshRaw(catalogId, "related", vodId, 1) ?: return null
+        return PluginPages.withCovers(PluginPages.related(payload), coverOrigin(catalogId))
+    }
+
+    private suspend fun fetchRelated(catalogId: String, vodId: String): List<com.holyvideo.app.cms.CmsItem> {
+        val quoted = jsonQuote(vodId)
+        val items = when (val call = invoke(catalogId, "related", """{"id":$quoted}""")) {
+            is PluginCall.Missing -> emptyList()
+            is PluginCall.Value -> {
+                storeRaw(catalogId, "related", vodId, 1, call.json)
+                PluginPages.related(call.json)
+            }
+        }
+        return PluginPages.withCovers(items, coverOrigin(catalogId))
+    }
+
+    private fun callPageFlow(
         catalogId: String,
         kind: String,
         method: String,
@@ -560,21 +792,18 @@ class PluginRepository(
         page: Int,
         force: Boolean,
         args: (Int) -> String,
-    ): CmsPage {
-        val cached = db.plugins().listing(catalogId, kind, query, page)
-        if (!force && cached != null && System.currentTimeMillis() - cached.fetchedAt < LISTING_TTL_MS) {
-            return finishPage(catalogId, kind, page, PluginPages.page(cached.payload, page))
-        }
+    ): Flow<CmsPage> = flow {
         val missing = when (method) {
             "home" -> "这个插件没有首页。"
             "search" -> "这个插件不能搜索。"
             else -> "这个插件没有这个分类。"
         }
-        val payload = callRaw(catalogId, method, args(page), missing)
-        db.plugins().upsertListing(
-            PluginListingCacheEntity(catalogId, kind, query, page, payload, System.currentTimeMillis()),
-        )
-        return finishPage(catalogId, kind, page, PluginPages.page(payload, page))
+        val cached = if (force) null else freshPage(catalogId, kind, query, page) { PluginPages.page(it, page) }
+        CmsCacheFirst.updates(cached) {
+            val payload = callRaw(catalogId, method, args(page), missing)
+            storeRaw(catalogId, kind, query, page, payload)
+            finishPage(catalogId, kind, page, PluginPages.page(payload, page))
+        }.collect { emit(it) }
     }
 
     private suspend fun optionalRaw(catalogId: String, method: String, args: String): String? {
@@ -639,15 +868,11 @@ class PluginRepository(
     }
 
     private suspend fun <T> withSession(catalogId: String, block: suspend (Live) -> T): T {
-        return withContext(scriptDispatcher) {
-            val mutex = locks.getOrPut(catalogId) { Mutex() }
-            mutex.withLock {
-                val live = sessions[catalogId] ?: openSession(catalogId).also { sessions[catalogId] = it }
-                try {
-                    block(live)
-                } finally {
-                    flushStorage(catalogId, live.storage)
-                }
+        return lanes.use(catalogId) { live ->
+            try {
+                block(live)
+            } finally {
+                flushStorage(catalogId, live.storage)
             }
         }
     }
@@ -656,8 +881,7 @@ class PluginRepository(
         val document = load(catalogId)
         val source = db.plugins().source(catalogId)
         val facts = facts(document, source?.activeOrigin.orEmpty())
-        val storage = MemoryPluginStorage()
-        storage.replace(db.plugins().storageAll(catalogId).associate { it.key to it.value })
+        val storage = sharedStorage(catalogId)
         val host = PluginHost(facts, storage, wire)
         val runtime = runtimeOf(host)
         try {
@@ -673,6 +897,17 @@ class PluginRepository(
         return Live(runtime, facts, storage)
     }
 
+    private suspend fun sharedStorage(catalogId: String): MemoryPluginStorage {
+        memories[catalogId]?.let { return it }
+        return storageGate.withLock {
+            memories[catalogId]?.let { return@withLock it }
+            val created = MemoryPluginStorage()
+            created.replace(db.plugins().storageAll(catalogId).associate { it.key to it.value })
+            memories[catalogId] = created
+            created
+        }
+    }
+
     private suspend fun flushStorage(catalogId: String, storage: MemoryPluginStorage) {
         storage.drain().forEach { (key, value) ->
             if (value.isNullOrEmpty()) {
@@ -684,14 +919,10 @@ class PluginRepository(
     }
 
     private suspend fun closeSession(catalogId: String) {
-        withContext(scriptDispatcher) {
-            val mutex = locks.getOrPut(catalogId) { Mutex() }
-            mutex.withLock {
-                val live = sessions.remove(catalogId) ?: return@withLock
-                flushStorage(catalogId, live.storage)
-                live.runtime.close()
-            }
-        }
+        lanes.close(catalogId)
+        methods.forgetAll(catalogId)
+        val storage = memories.remove(catalogId) ?: return
+        flushStorage(catalogId, storage)
     }
 
     private fun load(catalogId: String): PluginDocument {
@@ -743,12 +974,21 @@ class PluginRepository(
         return out.toString()
     }
 
-    private class Live(val runtime: PluginRuntime, val facts: PluginFacts, val storage: MemoryPluginStorage)
+    private class Live(
+        val runtime: PluginRuntime,
+        val facts: PluginFacts,
+        val storage: MemoryPluginStorage,
+    ) : AutoCloseable {
+        override fun close() = runtime.close()
+    }
 
     companion object {
-        private val scriptDispatcher: CoroutineDispatcher = Executors.newSingleThreadExecutor { runnable ->
-            Thread(runnable, "hv-plugin-script").apply { isDaemon = true }
-        }.asCoroutineDispatcher()
+        private const val SCRIPT_THREADS = 4
+        private val scriptDispatchers: List<CoroutineDispatcher> = List(SCRIPT_THREADS) { index ->
+            Executors.newSingleThreadExecutor { runnable ->
+                Thread(runnable, "hv-plugin-script-${index + 1}").apply { isDaemon = true }
+            }.asCoroutineDispatcher()
+        }
         const val PLATFORM = "plugin"
         const val INIT_TIMEOUT = 6_000
         const val CALL_TIMEOUT = 12_000

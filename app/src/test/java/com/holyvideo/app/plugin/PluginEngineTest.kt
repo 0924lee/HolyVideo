@@ -1,5 +1,6 @@
 package com.holyvideo.app.plugin
 
+import java.util.concurrent.CountDownLatch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -111,6 +112,65 @@ class PluginEngineTest {
     }
 
     @Test
+    fun aRuntimeMovedToAnotherThreadDoesNotReportAFalseStackOverflow() {
+        val holder = java.util.concurrent.atomic.AtomicReference<QuickJsRuntime>()
+        val parked = CountDownLatch(1)
+        val callFromParked = CountDownLatch(1)
+        val failures = mutableListOf<String>()
+        val parkedThread = Thread({
+            parked.countDown()
+            if (callFromParked.await(8, java.util.concurrent.TimeUnit.SECONDS)) {
+                val runtime = holder.get()
+                if (runtime != null) synchronized(failures) { failures += callPing(runtime, 200, "200") }
+            }
+        }, "qjs-parked")
+        parkedThread.start()
+        assertTrue(parked.await(8, java.util.concurrent.TimeUnit.SECONDS))
+        val openerReady = CountDownLatch(1)
+        val runDeep = CountDownLatch(1)
+        val deepDone = CountDownLatch(1)
+        val deepMessage = java.util.concurrent.atomic.AtomicReference("")
+        val opener = Thread({
+            val runtime = runtime()
+            runtime.install(
+                """
+                module.exports = {
+                  ping: function(args) {
+                    function dive(n) { return n <= 0 ? 0 : dive(n - 1) + 1; }
+                    return dive(args.n);
+                  }
+                };
+                """.trimIndent(),
+                6_000,
+            )
+            holder.set(runtime)
+            openerReady.countDown()
+            if (runDeep.await(8, java.util.concurrent.TimeUnit.SECONDS)) {
+                deepMessage.set(runCatching { runtime.call("ping", """{"n":20000}""", 6_000) }.exceptionOrNull()?.message.orEmpty())
+                deepDone.countDown()
+            }
+            runtime.close()
+        }, "qjs-open")
+        opener.start()
+        assertTrue(openerReady.await(8, java.util.concurrent.TimeUnit.SECONDS))
+        callFromParked.countDown()
+        parkedThread.join(8_000)
+        repeat(4) { index ->
+            val caller = Thread({
+                val runtime = holder.get()
+                if (runtime != null) synchronized(failures) { failures += callPing(runtime, 200, "200") }
+            }, "qjs-call-$index")
+            caller.start()
+            caller.join(8_000)
+        }
+        runDeep.countDown()
+        assertTrue(deepDone.await(8, java.util.concurrent.TimeUnit.SECONDS))
+        opener.join(8_000)
+        assertEquals(listOf("", "", "", "", ""), failures)
+        assertTrue(deepMessage.get(), deepMessage.get().contains("Maximum call stack size exceeded"))
+    }
+
+    @Test
     fun pagesReadPaginationEpisodeNumberAndDescription() {
         val page = PluginPages.page("""{"items":[{"id":"1","title":"示例","description":"简介"}],"pagination":{"page":2,"pages":4,"total":9}}""", 1)
         assertEquals("示例", page.items.single().name)
@@ -133,6 +193,15 @@ class PluginEngineTest {
                 PluginWire { PluginHttpResponse(true, 200, it.url, emptyMap(), ByteArray(0)) },
             ),
         )
+    }
+
+    private fun callPing(runtime: QuickJsRuntime, depth: Int, expected: String): String {
+        return try {
+            val body = json(runtime.call("ping", """{"n":$depth}""", 6_000)).trim()
+            if (body == expected) "" else body
+        } catch (error: Throwable) {
+            error.message ?: error.toString()
+        }
     }
 
     private fun json(call: PluginCall): String = (call as PluginCall.Value).json

@@ -12,7 +12,7 @@ use jni::JNIEnv;
 use crate::engine::{self, Fail, Proxy, Request, Roots};
 
 struct Session {
-    reader: Box<dyn Read + Send>,
+    reader: engine::Live,
 }
 
 fn sessions() -> &'static Mutex<HashMap<i64, Arc<Mutex<Session>>>> {
@@ -138,7 +138,7 @@ fn open_session(
     }
     sessions().lock().map_err(|_| Fail::new(engine::FailKind::Connect))?.insert(
         id,
-        Arc::new(Mutex::new(Session { reader: opened.reader })),
+        Arc::new(Mutex::new(Session { reader: opened })),
     );
     Ok(encoded)
 }

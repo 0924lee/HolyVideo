@@ -62,6 +62,23 @@ internal fun cmsHomePlace(place: ShellPlace): ShellPlace = place.copy(
     cmsListTitle = "",
 )
 
+/**
+ * The source layer stays up while it slides away.
+ * Back has already switched to the resource root and cleared the catalog id,
+ * so the exit keeps the place it is leaving.
+ */
+internal fun cmsSourceLayerPlace(open: Boolean, current: ShellPlace, held: ShellPlace): ShellPlace {
+    return if (open) current else held
+}
+
+/**
+ * A reload needs the catalog row. An empty id, or a missing row that would
+ * make a plugin look like a subscription, must not start a request.
+ */
+internal fun cmsSourceCanLoad(catalogId: String, catalogPresent: Boolean): Boolean {
+    return catalogId.isNotBlank() && catalogPresent
+}
+
 /** Oldest frame first, then the detail that is open. Each place is frozen for that frame. */
 internal fun cmsDetailFrames(place: ShellPlace): List<Pair<String, ShellPlace>> {
     if (place.page != ShellPage.CmsDetail || place.cmsVodId.isBlank()) return emptyList()

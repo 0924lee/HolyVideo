@@ -90,6 +90,14 @@ static const char BOOT[] =
     "  return JSON.stringify(result);\n"
     "}\n";
 
+/* QuickJS compares the C stack pointer with the top recorded when the runtime
+ * was created. A later call on another worker sits farther than HV_STACK_LIMIT
+ * below that top and is reported as "Maximum call stack size exceeded".
+ * Record the top on the thread that is about to enter the runtime. */
+static void note_stack(HvRuntime *hv) {
+    if (hv != NULL && hv->rt != NULL) JS_UpdateStackTop(hv->rt);
+}
+
 static int64_t now_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -189,6 +197,7 @@ static jstring call_named(JNIEnv *env, HvRuntime *hv, const char *name, int argc
     JSValue fn;
     JSValue result;
     jstring out;
+    note_stack(hv);
     hv->env = env;
     hv->timed_out = 0;
     hv->deadline_ms = now_ms() + (timeout_ms > 0 ? timeout_ms : 12000);
@@ -251,6 +260,7 @@ JNIEXPORT jlong JNICALL Java_com_holyvideo_app_plugin_QuickJsNative_nativeCreate
     JS_SetPropertyStr(hv->ctx, global, "__hvBridge", bridge);
     JS_FreeValue(hv->ctx, global);
     hv->env = env;
+    note_stack(hv);
     boot = JS_Eval(hv->ctx, BOOT, sizeof(BOOT) - 1, "hv-boot.js", JS_EVAL_TYPE_GLOBAL);
     hv->env = NULL;
     if (JS_IsException(boot)) {
