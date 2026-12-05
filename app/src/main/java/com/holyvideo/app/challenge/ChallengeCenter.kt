@@ -16,10 +16,13 @@ object ChallengeCenter {
 
     val coordinator: ChallengeCoordinator? get() = installed
 
-    fun install(app: Application): ChallengeCoordinator {
-        installed?.let { return it }
-        val wires = SessionWires(app)
-        val coordinator = ChallengeCoordinator(sessionWire = wires::get, book = PrefsOriginBook(app))
+    fun install(
+        app: Application,
+        coordinator: ChallengeCoordinator = ChallengeCoordinator(
+            sessionWire = SessionWires(app)::get,
+            book = PrefsOriginBook(app),
+        ),
+    ): ChallengeCoordinator {
         installed = coordinator
         ChallengePresenter(coordinator).attach(app)
         return coordinator
