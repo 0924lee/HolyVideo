@@ -2642,7 +2642,7 @@ private fun CmsCoverCell(
     val badge = CmsPosterCopy.episodeBadge(item.remarks, item.playFrom, item.playUrl)
     val meta = CmsPosterCopy.metaLine(item.score, item.tag, item.typeName, item.area)
     val score = CmsPosterCopy.scoreText(item.score)
-    val hits = CmsPosterCopy.hitsText(item.hits)
+    val hits = CmsPosterCopy.hitsText(item.hits) ?: CmsPosterCopy.durationText(item.duration)
     val marks = CmsPosterCopy.marks(item.marks)
     val tag = CmsPosterCopy.tagParts(item.tag).firstOrNull()
     val frame = CmsPosterFrame.FRAME_ASPECT

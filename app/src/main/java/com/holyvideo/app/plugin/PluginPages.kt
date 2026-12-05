@@ -408,6 +408,7 @@ object PluginPages {
             tag = scalar(obj["vod_tag"]).ifBlank { scalar(obj["tag"]) }.ifBlank { strings(obj, "tags").joinToString(",") },
             marks = cornerMarks(obj),
             slug = scalar(obj["slug"]),
+            duration = present(obj, "duration", "vod_duration").orEmpty(),
         )
     }
 

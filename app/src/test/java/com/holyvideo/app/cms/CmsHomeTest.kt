@@ -97,6 +97,19 @@ class CmsHomeTest {
     }
 
     @Test
+    fun runningTimeIsShownAsWrittenOrFromSeconds() {
+        assertEquals("2:07:22", CmsPosterCopy.durationText(" 2:07:22 "))
+        assertEquals("12:05", CmsPosterCopy.durationText("12:05"))
+        assertEquals("12:05", CmsPosterCopy.durationText("725"))
+        assertEquals("1:00:00", CmsPosterCopy.durationText("3600"))
+        assertNull(CmsPosterCopy.durationText(""))
+        assertNull(CmsPosterCopy.durationText("0"))
+        assertNull(CmsPosterCopy.durationText("HD"))
+        assertNull(CmsPosterCopy.durationText("更新至8集"))
+        assertNull(CmsPosterCopy.durationText("2:7"))
+    }
+
+    @Test
     fun episodeWindowsPageByTwenty() {
         val ranges = CmsEpisodeWindows.ranges(45)
         assertEquals(listOf(0..19, 20..39, 40..44), ranges)
@@ -326,6 +339,15 @@ class CmsHomeTest {
         ).items.single()
         assertEquals("", plain.score)
         assertTrue(plain.marks.isEmpty())
+        assertEquals("", plain.duration)
+        val timed = com.holyvideo.app.plugin.PluginPages.page(
+            """{"items":[{"id":"3","title":"丙","duration":"1:59:38","badges":["无码影片","中文字幕"]},{"id":"4","title":"丁","vod_duration":725,"vod_hits":"30"}]}""",
+            1,
+        ).items
+        assertEquals("1:59:38", timed[0].duration)
+        assertEquals(listOf("无码影片", "中文字幕"), timed[0].marks)
+        assertEquals("1:59:38", CmsPosterCopy.hitsText(timed[0].hits) ?: CmsPosterCopy.durationText(timed[0].duration))
+        assertEquals("30", CmsPosterCopy.hitsText(timed[1].hits) ?: CmsPosterCopy.durationText(timed[1].duration))
         assertFalse(CmsHomePlan.videoList(com.holyvideo.app.cms.CmsPage(listOf(plain.copy(pic = "")), 1, 1, 1)))
     }
 
