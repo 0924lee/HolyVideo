@@ -2,6 +2,7 @@ package com.holyvideo.app.cms
 
 import android.app.Application
 import android.os.SystemClock
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.Player
@@ -78,7 +79,9 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
                 _ui.update { it.copy(playing = playing) }
             },
             onTimeline = { publishWindow() },
-            onError = {
+            onError = { cause ->
+                val status = httpStatusOf(cause)
+                if (status != null) Log.e(PLUGIN_WIRE_TAG, "播放失败 HTTP=$status", cause)
                 val message = try {
                     playback.onPlaybackError()
                 } catch (error: Exception) {
@@ -86,7 +89,9 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 if (!message.isNullOrBlank()) {
                     markWait(CmsWaitEvent.Failed)
-                    _ui.update { state -> state.copy(error = message, showPoster = false) }
+                    // 把 CDN 的拒绝码显示出来，便于区分是通道被拒还是内容本身有问题。
+                    val shown = if (status != null) "站点返回 HTTP $status。" else message
+                    _ui.update { state -> state.copy(error = shown, showPoster = false) }
                 } else {
                     markWait(CmsWaitEvent.Open)
                 }

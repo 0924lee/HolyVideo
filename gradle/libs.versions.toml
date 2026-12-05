@@ -58,6 +58,8 @@ coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version
 gsy-java = { module = "io.github.carguo:gsyvideoplayer-java", version.ref = "gsy" }
 gsy-exo2 = { module = "io.github.carguo:gsyvideoplayer-exo2", version.ref = "gsy" }
 media3-exoplayer-hls = { module = "androidx.media3:media3-exoplayer-hls", version.ref = "media3" }
+# 插件播放取流用：OkHttp 走 Android 系统 TLS，并由 ALPN 协商 HTTP/2。
+media3-datasource-okhttp = { module = "androidx.media3:media3-datasource-okhttp", version.ref = "media3" }
 pikpak = { module = "io.github.nihildigit:pikpak-kotlin", version.ref = "pikpak" }
 ktor-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
 junit = { module = "junit:junit", version.ref = "junit" }

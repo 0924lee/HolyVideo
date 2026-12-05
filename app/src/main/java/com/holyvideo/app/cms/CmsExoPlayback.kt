@@ -3,6 +3,8 @@ package com.holyvideo.app.cms
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -164,20 +166,22 @@ class CmsExoPlayback(
 
     private fun prepare(current: CmsRefererStep, positionMs: Long) {
         val headers = CmsReferer.headers(current, apiOrigin, url, opening.attachOrigin)
-        val kind = resolveKind(url, headers)
-        if (kind == CmsMediaKind.Unknown) {
-            failed = true
-            throw CmsError.NoPlayable("认不出这个地址。可以换线路。")
-        }
-        // Plugin sources use the Android system network stack (DefaultHttpDataSource) which
-        // supports HTTP/2 negotiation and system TLS. All other sources (CMS, PikPak,
-        // Telegram, X) remain on the rustls path via CmsHttpDataSourceFactory.
-        // The system stack does not access WebView cookies, so challenge-page auth tokens
-        // are never forwarded to the stream channel.
+        // 清单、分片、密钥共用同一个工厂和同一套头。插件源走 OkHttp
+        // （Android 系统 TLS + ALPN 协商 HTTP/2），且不在 UI 线程做嗅探；
+        // CMS、PikPak、Telegram、X 一律保持原有的 rustls 路径与嗅探逻辑。
         val factory: DataSource.Factory = if (opening.plugin) {
             PluginHttpDataSourceFactory(headers)
         } else {
             CmsHttpDataSourceFactory(headers)
+        }
+        val kind = if (opening.plugin) {
+            resolvePluginKind(url)
+        } else {
+            resolveKind(url, headers)
+        }
+        if (kind == CmsMediaKind.Unknown) {
+            failed = true
+            throw CmsError.NoPlayable("认不出这个地址。可以换线路。")
         }
         val item = cmsMediaItem(url)
         val source: MediaSource = when (kind) {
@@ -200,6 +204,19 @@ class CmsExoPlayback(
             throw CmsError.from(error)
         }
         return CmsContentSniffer.classify(target, head)
+    }
+
+    /**
+     * 插件源不在 prepare() 里发嗅探请求。prepare() 在 UI 线程执行，一次带
+     * 连接/读取超时的阻塞请求会卡住主线程；而且额外一次探测同样可能被 CDN
+     * 拒绝。地址能从后缀判断就直接判断，判断不出时按 HLS 处理，由
+     * HlsMediaSource 在播放器线程用同一条取流通道拉清单。
+     */
+    private fun resolvePluginKind(target: String): CmsMediaKind {
+        val direct = CmsContentSniffer.classify(target)
+        if (direct != CmsMediaKind.Unknown) return direct
+        Log.w(PLUGIN_WIRE_TAG, "播放地址没有扩展名，按 HLS 处理: ${Uri.parse(target).host}")
+        return CmsMediaKind.Hls
     }
 
     companion object {

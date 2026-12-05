@@ -1,8 +1,12 @@
 package com.holyvideo.app.cms
 
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -212,7 +216,17 @@ class CmsPlaybackRulesTest {
     }
 
     @Test
+    @OptIn(UnstableApi::class)
     fun pluginPlaybackRunsOnTheSystemStackWhileCmsKeepsRustls() {
+        val wire = PluginHttpDataSourceFactory(
+            mapOf(
+                "User-Agent" to CmsHeaderPolicy.USER_AGENT,
+                "Referer" to "https://missav.ai",
+                "Origin" to "https://missav.ai",
+            ),
+        )
+        assertTrue(wire.createDataSource() is OkHttpDataSource)
+        assertTrue(CmsHttpDataSourceFactory(emptyMap()).createDataSource() is CmsRustlsDataSource)
         val pluginOn = CmsPlaybackOpening.plan("https://missav.ai/dm1", plugin = true, siteOrigin = "https://missav.ai")
         assertTrue(pluginOn.plugin)
         assertEquals("https://missav.ai", pluginOn.headers("https://surrit.com/a/playlist.m3u8")["Referer"])
@@ -229,11 +243,22 @@ class CmsPlaybackRulesTest {
         assertTrue(prepare.contains("if (opening.plugin)"))
         assertTrue(prepare.contains("PluginHttpDataSourceFactory(headers)"))
         assertTrue(prepare.contains("CmsHttpDataSourceFactory(headers)"))
+        assertTrue(prepare.contains("resolvePluginKind(url)"))
         assertTrue(prepare.contains("HlsMediaSource.Factory(factory)"))
+        // 插件路径不能在 prepare() 里做阻塞嗅探：既会退回 rustls，也会卡住 UI 线程。
+        assertFalse(playback.contains("pluginHead("))
+        assertTrue(playback.contains("RustlsHeadReader()")) // CMS 仍用原有嗅探
+        assertTrue(playback.substringAfter("private fun resolvePluginKind").substringBefore("companion object").contains("return CmsMediaKind.Hls"))
+        assertFalse(playback.substringAfter("private fun resolvePluginKind").substringBefore("companion object").contains("Rustls"))
 
         val pluginFactory = text("app/src/main/java/com/holyvideo/app/cms/PluginHttpDataSourceFactory.kt")
-        assertTrue(pluginFactory.contains("DefaultHttpDataSource.Factory()"))
-        assertTrue(pluginFactory.contains("setDefaultRequestProperties(headers)"))
+        assertTrue(pluginFactory.contains("OkHttpDataSource.Factory(PluginWire.client)"))
+        assertTrue(pluginFactory.contains("Protocol.HTTP_2"))
+        assertTrue(pluginFactory.contains("CookieJar.NO_COOKIES"))
+        assertTrue(pluginFactory.contains("setDefaultRequestProperties(defaults)"))
+        // HttpURLConnection 只会发 HTTP/1.1，不能作为插件取流通道。
+        assertFalse(pluginFactory.contains("DefaultHttpDataSource.Factory()"))
+        assertFalse(pluginFactory.contains("import androidx.media3.datasource.DefaultHttpDataSource"))
         assertFalse(pluginFactory.contains("CmsRustls"))
         // 认证 Cookie 不能从这个通道带出去：既不读 WebView 的 CookieManager，也不自己塞 Cookie 头。
         assertFalse(pluginFactory.contains("android.webkit"))
@@ -243,6 +268,13 @@ class CmsPlaybackRulesTest {
 
         val rustlsFactory = text("app/src/main/java/com/holyvideo/app/cms/CmsHttpDataSourceFactory.kt")
         assertTrue(rustlsFactory.contains("override fun createDataSource(): DataSource = CmsRustlsDataSource(headers)"))
+        val gradle = text("app/build.gradle.kts")
+        assertTrue(gradle.contains("libs.media3.datasource.okhttp"))
+        val keep = text("app/src/main/keepRules/app.keep")
+        assertTrue(keep.contains("androidx.media3.datasource.okhttp.OkHttpDataSource\$Factory"))
+
+        assertEquals(403, httpStatusOf(RuntimeException("Response code: 403 Forbidden")))
+        assertNull(httpStatusOf(RuntimeException("连接被重置")))
     }
 
     private fun text(relative: String): String {

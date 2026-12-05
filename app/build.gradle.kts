@@ -132,6 +132,8 @@ dependencies {
     // Same 1.10.1 GSY 14.1.0 already brings in. Declared so CMS can construct
     // HlsMediaSource directly. The resolution rule below refuses a newer Media3.
     implementation(libs.media3.exoplayer.hls)
+    // 只在插件播放取流工厂里构造 OkHttpDataSource；其他播放源不受影响。
+    implementation(libs.media3.datasource.okhttp)
     // MIT SDK. Do not replace this with the AGPL piko application.
     implementation(libs.pikpak)
     implementation(libs.ktor.okhttp)

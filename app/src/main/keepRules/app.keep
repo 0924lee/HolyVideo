@@ -58,3 +58,10 @@
 -keep class androidx.media3.exoplayer.source.ProgressiveMediaSource$Factory {
     public <init>(androidx.media3.datasource.DataSource$Factory);
 }
+
+# Plugin playback builds its OkHttp data source itself. R8 full mode can inline the
+# factory away; keep both the factory and the source so HTTP/2 negotiation survives.
+-keep class androidx.media3.datasource.okhttp.OkHttpDataSource { *; }
+-keep class androidx.media3.datasource.okhttp.OkHttpDataSource$Factory { *; }
+-keep class com.holyvideo.app.cms.PluginHttpDataSourceFactory { *; }
+-keep class com.holyvideo.app.cms.PluginWire { *; }
