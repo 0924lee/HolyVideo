@@ -6,6 +6,7 @@ import com.shuyu.gsyvideoplayer.player.PlayerFactory
 import com.shuyu.gsyvideoplayer.utils.Debuger
 import com.shuyu.gsyvideoplayer.utils.GSYVideoType
 import com.holyvideo.app.catalog.PlayerSettings
+import com.holyvideo.app.challenge.ChallengeCenter
 import com.holyvideo.app.data.LibraryRepository
 import com.holyvideo.app.data.SettingsStore
 import com.holyvideo.app.pikpak.PikPakStreamSource
@@ -46,7 +47,7 @@ class HolyVideoApp : Application() {
         ExoSourceManager.setHttpConnectTimeout(12_000)
         ExoSourceManager.setHttpReadTimeout(20_000)
         ExoSourceManager.setExoMediaSourceInterceptListener(TwimgHttpFactory)
-        repository = LibraryRepository(this, settings)
+        repository = LibraryRepository(this, settings, pluginChallenges = ChallengeCenter.install(this))
         PluginCoverBridge.bind(RustlsPluginWire(), repository.plugins::coverSpec)
         preloader = NeighborPreloader(this)
         repository.start()

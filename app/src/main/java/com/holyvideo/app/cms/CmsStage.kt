@@ -119,6 +119,22 @@ object CmsPosterCopy {
 
     fun scoreLine(raw: String): String? = scoreText(raw)?.let { "${it}分" }
 
+    /** A running time as the site writes it (1:59:38, 12:05) or whole seconds. Anything else stays off the card. */
+    fun durationText(raw: String): String? {
+        val text = raw.trim()
+        if (text.isBlank()) return null
+        if (Regex("""^(?:\d{1,2}:)?\d{1,2}:\d{2}$""").matches(text)) return text
+        val seconds = text.toLongOrNull()?.takeIf { it in 1L until 100L * 3600L } ?: return null
+        val hours = seconds / 3600L
+        val minutes = seconds % 3600L / 60L
+        val rest = seconds % 60L
+        return if (hours > 0L) {
+            String.format(java.util.Locale.US, "%d:%02d:%02d", hours, minutes, rest)
+        } else {
+            String.format(java.util.Locale.US, "%d:%02d", minutes, rest)
+        }
+    }
+
     fun hitsText(raw: String): String? {
         val text = raw.trim()
         if (text.isBlank()) return null

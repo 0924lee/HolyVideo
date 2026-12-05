@@ -31,6 +31,7 @@ class CmsExoPlayback(
     var released: Boolean = false
         private set
     private var step = CmsRefererStep.None
+    private var opening = CmsPlaybackOpening(CmsRefererStep.None, "", attachOrigin = false)
     private var url = ""
     private var apiOrigin = ""
     private var startMs = 0L
@@ -50,11 +51,17 @@ class CmsExoPlayback(
     }
 
     fun open(target: String, origin: String, positionMs: Long) {
+        open(target, CmsPlaybackOpening(CmsRefererStep.None, origin, attachOrigin = false), positionMs)
+    }
+
+    /** [opening] decides the first request. A later failure still walks the Referer ladder from there. */
+    fun open(target: String, opening: CmsPlaybackOpening, positionMs: Long) {
         if (released) return
         url = target
-        apiOrigin = origin
+        this.opening = opening
+        apiOrigin = opening.origin
         startMs = positionMs
-        step = CmsRefererStep.None
+        step = opening.step
         failed = false
         prepare(step, positionMs)
     }
@@ -62,7 +69,7 @@ class CmsExoPlayback(
     fun retry() {
         if (released || url.isBlank()) return
         failed = false
-        step = CmsRefererStep.None
+        step = opening.step
         prepare(step, player.currentPosition.coerceAtLeast(startMs))
     }
 
@@ -155,12 +162,13 @@ class CmsExoPlayback(
     }
 
     private fun prepare(current: CmsRefererStep, positionMs: Long) {
-        val headers = CmsReferer.headers(current, apiOrigin, url)
+        val headers = CmsReferer.headers(current, apiOrigin, url, opening.attachOrigin)
         val kind = resolveKind(url, headers)
         if (kind == CmsMediaKind.Unknown) {
             failed = true
             throw CmsError.NoPlayable("认不出这个地址。可以换线路。")
         }
+        // One factory, so the playlist, every segment and the key all reuse these headers.
         val factory = CmsHttpDataSourceFactory(headers)
         val item = cmsMediaItem(url)
         val source: MediaSource = when (kind) {

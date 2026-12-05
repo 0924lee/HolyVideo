@@ -200,6 +200,34 @@ class PluginInstallTest {
     }
 
     @Test
+    fun playbackRefererFallsBackToThePluginSiteNotItsId() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val db = Room.inMemoryDatabaseBuilder(context, HolyVideoDatabase::class.java).build()
+        try {
+            val plugins = PluginRepository(context, db, PluginWire { error("取站点地址不需要网络") }) { FakeRuntime() }
+            val document = PluginPackageParser.parse(packageJson("1.0.0", "com.example.site"))
+            plugins.install(listOf(document), "")
+            assertEquals("", com.holyvideo.app.cms.CmsUrls.origin("com.example.site"))
+            val site = plugins.siteOrigin(document.catalogId)
+            assertEquals("https://example.com", site)
+            assertEquals("", plugins.siteOrigin("plugin.com.example.missing"))
+            val play = "https://cdn.example/v/playlist.m3u8"
+            listOf("", "com.example.site", "plugin.com.example.site").forEach { sessionOrigin ->
+                val opening = com.holyvideo.app.cms.CmsPlaybackOpening.plan(sessionOrigin, plugin = true, siteOrigin = site)
+                assertEquals(com.holyvideo.app.cms.CmsRefererStep.ApiOrigin, opening.step)
+                val headers = opening.headers(play)
+                assertEquals("https://example.com", headers["Referer"])
+                assertEquals("https://example.com", headers["Origin"])
+                val wire = com.holyvideo.app.cms.CmsHeaderPolicy.sanitize(headers)
+                assertEquals("https://example.com", wire["Referer"])
+                assertEquals("https://example.com", wire["Origin"])
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
     fun authorDirectoryShowsTheFirstPageBeforeLaterPages() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         val document = PluginPackageParser.parse(packageJson("1.0.0", "com.example.authors"))

@@ -128,8 +128,17 @@ class PluginHost(
     val facts: PluginFacts,
     val storage: PluginStorage,
     val wire: PluginWire,
+    val challenges: PluginChallengeGate = PluginChallengeGate.Off,
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    @Volatile private var challenge: PluginChallenge? = null
+
+    /** The check seen during the last script call, cleared on read. */
+    fun takeChallenge(): PluginChallenge? {
+        val seen = challenge
+        challenge = null
+        return seen
+    }
     private val ecdhKeys = object : LinkedHashMap<String, PrivateKey>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PrivateKey>?) = size > 8
     }
@@ -204,13 +213,27 @@ class PluginHost(
         var verb = method
         var payload = if (rawBody.isEmpty()) ByteArray(0) else bytes
         var response = PluginHttpResponse(false, 0, current, emptyMap(), ByteArray(0))
+        val gated = challenges !== PluginChallengeGate.Off
         repeat(MAX_REDIRECTS) {
             if (!current.startsWith("https://")) throw PluginInputException("只接受 HTTPS。")
             if (CmsUrls.blockedHost(CmsUrls.host(current))) throw PluginInputException("不能访问内网或本机地址。")
             if (!hostAllowed(current, facts.fetchOrigins())) throw PluginInputException("这个地址不在插件允许的来源里。")
+            // Later calls in the same script stop here instead of hitting the check again.
+            if (gated && challenge != null) throw PluginInputException(CHALLENGE_MESSAGE)
             val hop = PluginHttpRequest(current, verb, headers, payload, timeout)
-            response = PluginFetchOffThread.exchange(wire, hop)
+            response = PluginFetchOffThread.exchange(if (gated) challenges.wireFor(current) ?: wire else wire, hop)
             if (response.body.size > RESPONSE_LIMIT) throw PluginInputException("响应太大。")
+            if (gated && PluginChallengeSniffer.challenged(response.status, response.headers, response.body)) {
+                challenge = PluginChallenge.of(current, verb)
+                throw PluginInputException(CHALLENGE_MESSAGE)
+            }
+            val landed = response.url.ifBlank { current }
+            if (gated && landed != current) {
+                // A same-stack wire follows redirects itself, so its final address is checked here.
+                if (!landed.startsWith("https://")) throw PluginInputException("只接受 HTTPS。")
+                if (CmsUrls.blockedHost(CmsUrls.host(landed))) throw PluginInputException("不能访问内网或本机地址。")
+                if (!hostAllowed(landed, facts.fetchOrigins())) throw PluginInputException("这个地址不在插件允许的来源里。")
+            }
             if (response.status !in 300..399) {
                 return buildJsonObject {
                     put("ok", response.ok)
@@ -492,6 +515,7 @@ class PluginHost(
         const val RESULT_LIMIT = 200
         const val DEFAULT_TIMEOUT = 10_000
         const val MAX_REDIRECTS = 5
+        const val CHALLENGE_MESSAGE = "站点要求先完成人机验证。"
         val BLOCKED_HEADERS = setOf(
             "cookie",
             "cookie2",
