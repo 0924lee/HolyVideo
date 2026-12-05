@@ -249,7 +249,7 @@ class UpdateSheetThemeTest {
     private fun sample(harness: Harness, name: String): Painted {
         pump(200)
         val host = harness.host
-        assertTrue(host.semanticsText().contains("1.7.137"))
+        assertTrue(host.semanticsText().contains("1.7.138"))
         val bitmap = Bitmap.createBitmap(host.width, host.height, Bitmap.Config.ARGB_8888)
         host.draw(Canvas(bitmap))
         val top = sheetTop(bitmap)
