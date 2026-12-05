@@ -1,5 +1,6 @@
 package com.holyvideo.app.cms
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -72,6 +73,7 @@ class CmsPlaybackRulesTest {
         assertFalse(first.containsKey("Referer"))
         val second = CmsReferer.headers(CmsRefererStep.ApiOrigin, "https://api.example", "https://cdn.example/a.m3u8")
         assertEquals("https://api.example", second["Referer"])
+        assertFalse(second.containsKey("Origin"))
         assertEquals(
             CmsRefererStep.PlayOrigin,
             CmsReferer.next(CmsRefererStep.ApiOrigin, "https://api.example", "https://cdn.example/a.m3u8"),
@@ -80,6 +82,64 @@ class CmsPlaybackRulesTest {
             null,
             CmsReferer.next(CmsRefererStep.ApiOrigin, "https://cdn.example", "https://cdn.example/a.m3u8"),
         )
+    }
+
+    @Test
+    fun pluginPlaybackStartsOnTheSiteWithRefererAndOrigin() {
+        val play = "https://surrit.com/2e65c3db-09dc-4d91-91a0-fe64e20dae9b/playlist.m3u8"
+        listOf("", "local.missav.ai", "plugin.local.missav.ai").forEach { sessionOrigin ->
+            val opening = CmsPlaybackOpening.plan(sessionOrigin, plugin = true, siteOrigin = "https://missav.ai")
+            assertEquals(sessionOrigin, CmsRefererStep.ApiOrigin, opening.step)
+            val headers = opening.headers(play)
+            assertEquals("https://missav.ai", headers["Referer"])
+            assertEquals("https://missav.ai", headers["Origin"])
+            val wire = CmsHeaderPolicy.sanitize(headers)
+            assertEquals("https://missav.ai", wire["Referer"])
+            assertEquals("https://missav.ai", wire["Origin"])
+            assertEquals(
+                CmsRefererStep.PlayOrigin,
+                CmsReferer.next(opening.step, opening.origin, play),
+            )
+        }
+        val page = CmsPlaybackOpening.plan("https://missav.ai/dm247/cn/item", plugin = true, siteOrigin = "https://other.example")
+        assertEquals("https://missav.ai", page.headers(play)["Referer"])
+        assertEquals("https://missav.ai", page.headers(play)["Origin"])
+        val nowhere = CmsPlaybackOpening.plan("local.missav.ai", plugin = true, siteOrigin = "not a url")
+        assertEquals(CmsRefererStep.None, nowhere.step)
+        assertFalse(nowhere.headers(play).containsKey("Referer"))
+        assertFalse(nowhere.headers(play).containsKey("Origin"))
+        val blocked = CmsPlaybackOpening.plan("https://x.com/i", plugin = true, siteOrigin = "")
+        assertFalse(blocked.headers(play).values.any { it.contains("x.com") })
+        val cms = CmsPlaybackOpening.plan("https://api.example/api.php", plugin = false, siteOrigin = "https://missav.ai")
+        assertEquals(CmsRefererStep.None, cms.step)
+        assertEquals("https://api.example/api.php", cms.origin)
+        assertFalse(cms.attachOrigin)
+        assertFalse(cms.headers(play).containsKey("Referer"))
+        assertFalse(cms.headers(play).containsKey("Origin"))
+        val cmsRetry = CmsReferer.headers(CmsReferer.next(cms.step, cms.origin, play)!!, cms.origin, play, cms.attachOrigin)
+        assertEquals("https://api.example/api.php", cmsRetry["Referer"])
+        assertFalse(cmsRetry.containsKey("Origin"))
+    }
+
+    @Test
+    fun thePlayerUsesThatOpeningForTheFirstRequestAndForRetry() {
+        val model = text("app/src/main/java/com/holyvideo/app/cms/CmsPlayerViewModel.kt")
+        val openCurrent = model.substringAfter("private suspend fun openCurrent").substringBefore("private fun prefetchAround")
+        assertTrue(openCurrent.contains("CmsPlaybackOpening.plan"))
+        assertTrue(openCurrent.contains("plugin = loaded.lazyPlayback"))
+        assertTrue(openCurrent.contains("plugins.siteOrigin"))
+        assertTrue(openCurrent.contains("playback.open(episode.url, opening, saved)"))
+        assertFalse(openCurrent.contains("apiOrigin.ifBlank"))
+        val playback = text("app/src/main/java/com/holyvideo/app/cms/CmsExoPlayback.kt")
+        val open = playback.substringAfter("fun open(target: String, opening: CmsPlaybackOpening").substringBefore("fun retry()")
+        assertTrue(open.contains("step = opening.step"))
+        assertFalse(open.contains("CmsRefererStep.None"))
+        val retry = playback.substringAfter("fun retry()").substringBefore("fun onPlaybackError")
+        assertTrue(retry.contains("step = opening.step"))
+        assertFalse(retry.contains("CmsRefererStep.None"))
+        val prepare = playback.substringAfter("private fun prepare").substringBefore("private fun resolveKind")
+        assertTrue(prepare.contains("opening.attachOrigin"))
+        assertTrue(prepare.contains("HlsMediaSource.Factory(factory)"))
     }
 
     @Test
@@ -149,5 +209,16 @@ class CmsPlaybackRulesTest {
         assertTrue(CmsPlayRoute.opensSource("maccms"))
         assertFalse(CmsPlayRoute.opensSource("x"))
         assertTrue(CmsProgress.key("c", "v", "主线", 1).startsWith("cms\u001f"))
+    }
+
+    private fun text(relative: String): String {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        repeat(6) {
+            val current = dir ?: return@repeat
+            val found = File(current, relative)
+            if (found.isFile) return found.readText()
+            dir = current.parentFile
+        }
+        error("$relative not found")
     }
 }

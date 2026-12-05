@@ -40,13 +40,22 @@ object CmsHeaderPolicy {
 enum class CmsRefererStep { None, ApiOrigin, PlayOrigin }
 
 object CmsReferer {
-    fun headers(step: CmsRefererStep, apiOrigin: String, playUrl: String): Map<String, String> {
+    fun headers(
+        step: CmsRefererStep,
+        apiOrigin: String,
+        playUrl: String,
+        attachOrigin: Boolean = false,
+    ): Map<String, String> {
         val referer = when (step) {
             CmsRefererStep.None -> null
             CmsRefererStep.ApiOrigin -> apiOrigin.takeIf { it.startsWith("http://") || it.startsWith("https://") }
             CmsRefererStep.PlayOrigin -> CmsUrls.origin(playUrl).ifBlank { null }
         }
-        return CmsHeaderPolicy.requestHeaders(referer)
+        val headers = CmsHeaderPolicy.requestHeaders(referer)
+        if (!attachOrigin || referer.isNullOrBlank()) return headers
+        val origin = CmsUrls.origin(referer)
+        if (origin.isBlank() || CmsHeaderPolicy.forbidden(origin)) return headers
+        return LinkedHashMap(headers).apply { put("Origin", origin) }
     }
 
     fun next(step: CmsRefererStep, apiOrigin: String, playUrl: String): CmsRefererStep? {
@@ -63,4 +72,35 @@ object CmsReferer {
     }
 
     private fun sameOrigin(left: String, right: String): Boolean = left.trimEnd('/') == right.trimEnd('/')
+}
+
+/**
+ * What the first media request of a playback should send.
+ * CMS starts with no Referer and only offers the API origin after a failure.
+ * A plugin starts on its own site, with that site as both Referer and Origin,
+ * so a host that rejects a bare request never sees one.
+ * A session origin counts only when it is already http(s); a plugin id does not.
+ */
+data class CmsPlaybackOpening(
+    val step: CmsRefererStep,
+    val origin: String,
+    val attachOrigin: Boolean,
+) {
+    fun headers(playUrl: String): Map<String, String> = CmsReferer.headers(step, origin, playUrl, attachOrigin)
+
+    companion object {
+        fun plan(sessionOrigin: String, plugin: Boolean, siteOrigin: String): CmsPlaybackOpening {
+            if (!plugin) return CmsPlaybackOpening(CmsRefererStep.None, sessionOrigin, attachOrigin = false)
+            val site = webOrigin(sessionOrigin).ifBlank { webOrigin(siteOrigin) }
+            if (site.isBlank()) return CmsPlaybackOpening(CmsRefererStep.None, "", attachOrigin = false)
+            return CmsPlaybackOpening(CmsRefererStep.ApiOrigin, site, attachOrigin = true)
+        }
+
+        fun webOrigin(raw: String): String {
+            val text = raw.trim()
+            if (!text.startsWith("https://") && !text.startsWith("http://")) return ""
+            val origin = CmsUrls.origin(text)
+            return if (origin.startsWith("https://") || origin.startsWith("http://")) origin else ""
+        }
+    }
 }

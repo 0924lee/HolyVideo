@@ -321,11 +321,13 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         yield()
-        val referer = loaded.apiOrigin.ifBlank {
-            if (loaded.lazyPlayback) graph.repository.plugins.siteOrigin(loaded.catalogId) else ""
-        }
+        val opening = CmsPlaybackOpening.plan(
+            sessionOrigin = loaded.apiOrigin,
+            plugin = loaded.lazyPlayback,
+            siteOrigin = if (loaded.lazyPlayback) graph.repository.plugins.siteOrigin(loaded.catalogId) else "",
+        )
         try {
-            playback.open(episode.url, referer, saved)
+            playback.open(episode.url, opening, saved)
             playback.setMuted(_ui.value.muted)
         } catch (error: Exception) {
             markWait(CmsWaitEvent.Failed)

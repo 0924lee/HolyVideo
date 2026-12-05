@@ -208,14 +208,20 @@ class PluginInstallTest {
             val document = PluginPackageParser.parse(packageJson("1.0.0", "com.example.site"))
             plugins.install(listOf(document), "")
             assertEquals("", com.holyvideo.app.cms.CmsUrls.origin("com.example.site"))
-            assertEquals("https://example.com", plugins.siteOrigin(document.catalogId))
+            val site = plugins.siteOrigin(document.catalogId)
+            assertEquals("https://example.com", site)
             assertEquals("", plugins.siteOrigin("plugin.com.example.missing"))
-            val headers = com.holyvideo.app.cms.CmsReferer.headers(
-                com.holyvideo.app.cms.CmsRefererStep.ApiOrigin,
-                plugins.siteOrigin(document.catalogId),
-                "https://cdn.example/v/playlist.m3u8",
-            )
-            assertEquals("https://example.com", headers["Referer"])
+            val play = "https://cdn.example/v/playlist.m3u8"
+            listOf("", "com.example.site", "plugin.com.example.site").forEach { sessionOrigin ->
+                val opening = com.holyvideo.app.cms.CmsPlaybackOpening.plan(sessionOrigin, plugin = true, siteOrigin = site)
+                assertEquals(com.holyvideo.app.cms.CmsRefererStep.ApiOrigin, opening.step)
+                val headers = opening.headers(play)
+                assertEquals("https://example.com", headers["Referer"])
+                assertEquals("https://example.com", headers["Origin"])
+                val wire = com.holyvideo.app.cms.CmsHeaderPolicy.sanitize(headers)
+                assertEquals("https://example.com", wire["Referer"])
+                assertEquals("https://example.com", wire["Origin"])
+            }
         } finally {
             db.close()
         }
