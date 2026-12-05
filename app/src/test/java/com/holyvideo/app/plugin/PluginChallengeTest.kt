@@ -126,6 +126,29 @@ class PluginChallengeTest {
         assertEquals(1, plain.get())
     }
 
+    @Test
+    fun theRealRuntimeStopsOnACheckAndRunsCleanOnTheSessionStack() {
+        val plain = PluginWire { request -> PluginHttpResponse(false, 403, request.url, challengeHeaders(), challengePage()) }
+        val gate = RecordingGate()
+        gate.session = PluginWire { request ->
+            PluginHttpResponse(true, 200, request.url, emptyMap(), """{"items":[{"id":"v1","name":"条目1"}],"page":1}""".toByteArray())
+        }
+        val host = PluginHost(facts(), MemoryPluginStorage(), plain, gate)
+        val runtime = QuickJsRuntime(host)
+        try {
+            runtime.install(PluginChallengeFlowTest.SCRIPT, 6_000)
+            val failed = runCatching { runtime.call("home", """{"page":1}""", 12_000) }.exceptionOrNull()
+            assertTrue(failed is PluginInputException)
+            assertEquals(PluginChallenge("https://guarded.example", "https://guarded.example/list?page=1"), host.takeChallenge())
+            gate.verified += "https://guarded.example"
+            val page = runtime.call("home", """{"page":1}""", 12_000) as PluginCall.Value
+            assertEquals(listOf("条目1"), PluginPages.page(page.json, 1).items.map { it.name })
+            assertNull(host.takeChallenge())
+        } finally {
+            runtime.close()
+        }
+    }
+
     private fun facts() = PluginFacts(
         "com.example.guarded",
         "1.0.0",

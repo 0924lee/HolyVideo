@@ -9,6 +9,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -17,7 +20,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
-/** The whole plugin path, with the real QuickJS runtime and fake wires on both stacks. */
+/**
+ * The repository path with the real host and fake wires on both stacks. The script is played
+ * by [ScriptedRuntime] because the QuickJS library can only bind to one class loader per JVM;
+ * the real runtime is covered in [PluginChallengeTest].
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = android.app.Application::class)
 class PluginChallengeFlowTest {
@@ -67,7 +74,7 @@ class PluginChallengeFlowTest {
         val sites = Sites()
         sites.plainChallenges = true
         val gate = UserGate(sites)
-        withRepository(sites, gate, code = SWALLOWING) { plugins ->
+        withRepository(sites, gate, swallow = true) { plugins ->
             val page = plugins.browse(CATALOG, null, 1, force = true)
             assertEquals(listOf("条目1"), page.items.map { it.name })
             assertEquals(1, gate.asked.get())
@@ -146,14 +153,14 @@ class PluginChallengeFlowTest {
     private suspend fun withRepository(
         sites: Sites,
         gate: PluginChallengeGate,
-        code: String = SCRIPT,
+        swallow: Boolean = false,
         block: suspend (PluginRepository) -> Unit,
     ) {
         val context = RuntimeEnvironment.getApplication()
         val db = Room.inMemoryDatabaseBuilder(context, HolyVideoDatabase::class.java).build()
         try {
-            val plugins = PluginRepository(context, db, sites.plainWire, gate) { host -> QuickJsRuntime(host) }
-            plugins.install(listOf(PluginPackageParser.parse(packageJson(code))), "")
+            val plugins = PluginRepository(context, db, sites.plainWire, gate) { host -> ScriptedRuntime(host, swallow) }
+            plugins.install(listOf(PluginPackageParser.parse(packageJson(SCRIPT))), "")
             try {
                 block(plugins)
             } finally {
@@ -226,6 +233,43 @@ class PluginChallengeFlowTest {
         }
     }
 
+    /** Plays [SCRIPT] against the real host, the way the QuickJS bootstrap does. */
+    private class ScriptedRuntime(private val host: PluginHost, private val swallow: Boolean) : PluginRuntime {
+        override fun install(code: String, timeoutMs: Int) = Unit
+
+        override fun call(method: String, argsJson: String, timeoutMs: Int): PluginCall {
+            val args = Json.parseToJsonElement(argsJson).jsonObject
+            return when (method) {
+                "home" -> {
+                    val page = args["page"]!!.jsonPrimitive.content
+                    val answer = fetch("https://guarded.example/list?page=$page")
+                    if (answer == null) PluginCall.Value("""{"items":[],"page":$page,"pagecount":0}""") else PluginCall.Value(answer)
+                }
+                "playback" -> {
+                    val id = args["id"]!!.jsonPrimitive.content
+                    val answer = fetch("https://guarded.example/v/$id") ?: "{}"
+                    PluginCall.Value(answer)
+                }
+                else -> PluginCall.Missing
+            }
+        }
+
+        private fun fetch(url: String): String? {
+            val result = Json.parseToJsonElement(
+                host.dispatch("fetch", """{"url":"$url","headers":{"Accept":"text/html"}}"""),
+            ).jsonObject
+            val message = result["message"]?.jsonPrimitive?.content
+            if (result["ok"]?.jsonPrimitive?.content == "false" && message != null) {
+                if (swallow) return null
+                throw PluginInputException("脚本：$message")
+            }
+            if (result["ok"]?.jsonPrimitive?.content != "true") throw PluginInputException("脚本：HTTP ${result["status"]}")
+            return result["text"]!!.jsonPrimitive.content
+        }
+
+        override fun close() = Unit
+    }
+
     companion object {
         const val CATALOG = "plugin.com.example.guarded"
 
@@ -240,19 +284,6 @@ class PluginChallengeFlowTest {
                 var r = host.fetch({ url: 'https://guarded.example/v/' + args.id, headers: { Accept: 'text/html' } });
                 if (!r.ok) throw new Error('HTTP ' + r.status);
                 return { url: JSON.parse(r.text).url };
-              }
-            };
-        """.trimIndent()
-
-        val SWALLOWING = """
-            module.exports = {
-              home: function(args) {
-                try {
-                  var r = host.fetch({ url: host.info.baseUrl + '/list?page=' + args.page });
-                  return JSON.parse(r.text);
-                } catch (e) {
-                  return { items: [], page: args.page, pagecount: 0 };
-                }
               }
             };
         """.trimIndent()
