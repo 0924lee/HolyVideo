@@ -47,4 +47,40 @@ class CmsPanesTest {
         assertEquals(ShellPage.CmsSource, back?.page)
         assertEquals("", back?.cmsListKind)
     }
+
+    @Test
+    fun leavingTheSourceHomeKeepsTheCatalogUntilTheExitFinishes() {
+        val source = ShellNavigation.openCms("catalog")
+        val root = ShellNavigation.back(source)
+        assertEquals(ShellPage.Root, root?.page)
+        assertEquals("", root?.cmsCatalogId)
+        val held = cmsSourceLayerPlace(open = false, current = root!!, held = source)
+        assertEquals(source, held)
+        assertEquals("catalog", cmsHomePlace(held).cmsCatalogId)
+        assertEquals(ShellPage.CmsSource, cmsHomePlace(held).page)
+        val listed = ShellNavigation.openCmsList(source, "latest", "", "最近上新")
+        assertEquals(listed, cmsSourceLayerPlace(open = true, current = listed, held = source))
+        assertEquals("catalog", cmsHomePlace(cmsSourceLayerPlace(open = true, current = listed, held = source)).cmsCatalogId)
+        assertFalse(cmsSourceCanLoad("", catalogPresent = false))
+        assertFalse(cmsSourceCanLoad("", catalogPresent = true))
+        assertFalse(cmsSourceCanLoad("catalog", catalogPresent = false))
+        assertTrue(cmsSourceCanLoad("catalog", catalogPresent = true))
+        val shell = text("app/src/main/java/com/holyvideo/app/ui/compose/AppShell.kt")
+        val browse = text("app/src/main/java/com/holyvideo/app/ui/compose/CmsBrowseScreens.kt")
+        assertTrue(shell.contains("cmsSourceLayerPlace"))
+        assertTrue(shell.contains("if (cmsSourceOpen) heldCms = place"))
+        assertTrue(browse.contains("cmsSourceCanLoad(catalogId, catalogReady)"))
+        assertTrue(browse.contains("categoriesFlow"))
+    }
+
+    private fun text(relative: String): String {
+        var dir: java.io.File? = java.io.File(System.getProperty("user.dir") ?: ".").absoluteFile
+        repeat(6) {
+            val current = dir ?: return@repeat
+            val found = java.io.File(current, relative)
+            if (found.isFile) return found.readText()
+            dir = current.parentFile
+        }
+        error("$relative not found")
+    }
 }

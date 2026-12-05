@@ -154,6 +154,7 @@ import com.holyvideo.app.cms.CmsTopicRef
 import com.holyvideo.app.cms.CmsUrls
 import com.holyvideo.app.shell.ShellNavigation
 import com.holyvideo.app.shell.ShellPlace
+import com.holyvideo.app.shell.cmsSourceCanLoad
 import com.holyvideo.app.ui.LibraryViewModel
 import com.holyvideo.app.ui.PluginSheet
 import com.holyvideo.app.ui.PluginPreviewUi
@@ -203,6 +204,7 @@ fun CmsSourceScreen(
     val app = context.applicationContext as HolyVideoApp
     val libraryState by library.ui.collectAsStateWithLifecycle()
     val catalog = libraryState.catalogs.firstOrNull { it.id == catalogId }
+    val catalogReady = catalog != null
     val plugin = catalog?.sourcePlatform == "plugin"
     val title = catalog?.displayTitle() ?: "订阅"
     val previews = libraryState.coverPreviews != false
@@ -255,8 +257,9 @@ fun CmsSourceScreen(
     DisposableEffect(catalogId) {
         onDispose { CmsHomeMemory.keep(catalogId, latestDoors, latestRails) }
     }
-    LaunchedEffect(catalogId, refresh, plugin, listing) {
+    LaunchedEffect(catalogId, refresh, plugin, listing, catalogReady) {
         if (listing || submitted.isNotEmpty()) return@LaunchedEffect
+        if (!cmsSourceCanLoad(catalogId, catalogReady)) return@LaunchedEffect
         val remembered = if (refresh == 0) CmsHomeMemory.recall(catalogId) else null
         if (remembered != null) {
             doors = remembered.doors
@@ -303,7 +306,8 @@ fun CmsSourceScreen(
     }
     val authorDirectory = listing && place.cmsListKind == "authors" && place.cmsListId.isBlank()
     val tagDirectory = listing && place.cmsListKind == "tags" && place.cmsListId.isBlank()
-    LaunchedEffect(catalogId, submitted, listing, place.cmsListKind, place.cmsListId, sortIndex, refresh, plugin) {
+    LaunchedEffect(catalogId, submitted, listing, place.cmsListKind, place.cmsListId, sortIndex, refresh, plugin, catalogReady) {
+        if (!cmsSourceCanLoad(catalogId, catalogReady)) return@LaunchedEffect
         if (authorDirectory) {
             page = 1
             loading = true
