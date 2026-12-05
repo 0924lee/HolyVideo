@@ -211,6 +211,37 @@ class CmsPlaybackRulesTest {
         assertTrue(CmsProgress.key("c", "v", "主线", 1).startsWith("cms\u001f"))
     }
 
+    @Test
+    fun pluginPlaybackRunsOnTheSystemStackWhileCmsKeepsRustls() {
+        val pluginOn = CmsPlaybackOpening.plan("https://missav.ai/dm1", plugin = true, siteOrigin = "https://missav.ai")
+        assertTrue(pluginOn.plugin)
+        assertEquals("https://missav.ai", pluginOn.headers("https://surrit.com/a/playlist.m3u8")["Referer"])
+        assertEquals("https://missav.ai", pluginOn.headers("https://surrit.com/a/playlist.m3u8")["Origin"])
+        val noSite = CmsPlaybackOpening.plan("", plugin = true, siteOrigin = "not a url")
+        assertEquals(CmsRefererStep.None, noSite.step)
+        assertTrue("a plugin with no resolvable site still plays on the system stack", noSite.plugin)
+        assertFalse(noSite.headers("https://surrit.com/a/playlist.m3u8").containsKey("Referer"))
+        val cmsOff = CmsPlaybackOpening.plan("https://api.example/api.php", plugin = false, siteOrigin = "https://missav.ai")
+        assertFalse(cmsOff.plugin)
+
+        val playback = text("app/src/main/java/com/holyvideo/app/cms/CmsExoPlayback.kt")
+        val prepare = playback.substringAfter("private fun prepare").substringBefore("private fun resolveKind")
+        assertTrue(prepare.contains("if (opening.plugin)"))
+        assertTrue(prepare.contains("PluginHttpDataSourceFactory(headers)"))
+        assertTrue(prepare.contains("CmsHttpDataSourceFactory(headers)"))
+        assertTrue(prepare.contains("HlsMediaSource.Factory(factory)"))
+
+        val pluginFactory = text("app/src/main/java/com/holyvideo/app/cms/PluginHttpDataSourceFactory.kt")
+        assertTrue(pluginFactory.contains("DefaultHttpDataSource.Factory()"))
+        assertTrue(pluginFactory.contains("setDefaultRequestProperties(headers)"))
+        assertFalse(pluginFactory.contains("CmsRustls"))
+        assertFalse(pluginFactory.contains("Cookie"))
+        assertFalse(pluginFactory.contains("WebView"))
+
+        val rustlsFactory = text("app/src/main/java/com/holyvideo/app/cms/CmsHttpDataSourceFactory.kt")
+        assertTrue(rustlsFactory.contains("override fun createDataSource(): DataSource = CmsRustlsDataSource(headers)"))
+    }
+
     private fun text(relative: String): String {
         var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
         repeat(6) {

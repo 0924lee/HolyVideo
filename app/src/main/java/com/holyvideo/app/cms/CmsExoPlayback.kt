@@ -31,7 +31,7 @@ class CmsExoPlayback(
     var released: Boolean = false
         private set
     private var step = CmsRefererStep.None
-    private var opening = CmsPlaybackOpening(CmsRefererStep.None, "", attachOrigin = false)
+    private var opening = CmsPlaybackOpening(CmsRefererStep.None, "", attachOrigin = false, plugin = false)
     private var url = ""
     private var apiOrigin = ""
     private var startMs = 0L
@@ -51,7 +51,7 @@ class CmsExoPlayback(
     }
 
     fun open(target: String, origin: String, positionMs: Long) {
-        open(target, CmsPlaybackOpening(CmsRefererStep.None, origin, attachOrigin = false), positionMs)
+        open(target, CmsPlaybackOpening(CmsRefererStep.None, origin, attachOrigin = false, plugin = false), positionMs)
     }
 
     /** [opening] decides the first request. A later failure still walks the Referer ladder from there. */
@@ -168,8 +168,16 @@ class CmsExoPlayback(
             failed = true
             throw CmsError.NoPlayable("认不出这个地址。可以换线路。")
         }
-        // One factory, so the playlist, every segment and the key all reuse these headers.
-        val factory = CmsHttpDataSourceFactory(headers)
+        // Plugin sources use the Android system network stack (DefaultHttpDataSource) which
+        // supports HTTP/2 negotiation and system TLS. All other sources (CMS, PikPak,
+        // Telegram, X) remain on the rustls path via CmsHttpDataSourceFactory.
+        // The system stack does not access WebView cookies, so challenge-page auth tokens
+        // are never forwarded to the stream channel.
+        val factory: DataSource.Factory = if (opening.plugin) {
+            PluginHttpDataSourceFactory(headers)
+        } else {
+            CmsHttpDataSourceFactory(headers)
+        }
         val item = cmsMediaItem(url)
         val source: MediaSource = when (kind) {
             CmsMediaKind.Hls -> HlsMediaSource.Factory(factory).createMediaSource(item)

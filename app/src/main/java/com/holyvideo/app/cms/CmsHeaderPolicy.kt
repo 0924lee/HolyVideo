@@ -85,15 +85,18 @@ data class CmsPlaybackOpening(
     val step: CmsRefererStep,
     val origin: String,
     val attachOrigin: Boolean,
+    val plugin: Boolean,
 ) {
     fun headers(playUrl: String): Map<String, String> = CmsReferer.headers(step, origin, playUrl, attachOrigin)
 
     companion object {
         fun plan(sessionOrigin: String, plugin: Boolean, siteOrigin: String): CmsPlaybackOpening {
-            if (!plugin) return CmsPlaybackOpening(CmsRefererStep.None, sessionOrigin, attachOrigin = false)
+            if (!plugin) return CmsPlaybackOpening(CmsRefererStep.None, sessionOrigin, attachOrigin = false, plugin = false)
             val site = webOrigin(sessionOrigin).ifBlank { webOrigin(siteOrigin) }
-            if (site.isBlank()) return CmsPlaybackOpening(CmsRefererStep.None, "", attachOrigin = false)
-            return CmsPlaybackOpening(CmsRefererStep.ApiOrigin, site, attachOrigin = true)
+            // 站点解析不出来时只是没有 Referer 可带，通道仍是插件播放，
+            // 不能退回 plugin = false，否则又会走回 rustls 并丢掉系统栈的 HTTP/2。
+            if (site.isBlank()) return CmsPlaybackOpening(CmsRefererStep.None, "", attachOrigin = false, plugin = true)
+            return CmsPlaybackOpening(CmsRefererStep.ApiOrigin, site, attachOrigin = true, plugin = true)
         }
 
         fun webOrigin(raw: String): String {
