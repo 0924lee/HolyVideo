@@ -168,12 +168,16 @@ class PluginLoadNetworkTest {
 
     @Test
     fun scriptLanesOverlapAndCloseTheirRuntimes() = runBlocking {
-        val pool = Executors.newFixedThreadPool(3)
-        val dispatcher = pool.asCoroutineDispatcher()
+        val pools = List(3) { index ->
+            Executors.newSingleThreadExecutor { runnable ->
+                Thread(runnable, "lane-$index").apply { isDaemon = true }
+            }
+        }
+        val dispatchers = pools.map { it.asCoroutineDispatcher() }
         val current = AtomicInteger(0)
         val peak = AtomicInteger(0)
         val closed = AtomicInteger(0)
-        val lanes = PluginScriptLanes<AutoCloseable>(dispatcher = dispatcher) {
+        val lanes = PluginScriptLanes<AutoCloseable>(dispatchers = dispatchers) {
             AutoCloseable { closed.incrementAndGet() }
         }
         try {
@@ -193,8 +197,64 @@ class PluginLoadNetworkTest {
             lanes.close("source")
             assertTrue(closed.get() >= 2)
         } finally {
-            dispatcher.close()
-            pool.shutdownNow()
+            dispatchers.forEach { it.close() }
+            pools.forEach { it.shutdownNow() }
+        }
+    }
+
+    @Test
+    fun scriptRuntimeStaysOnItsThreadAndIsNotClosedWhileRunning() = runBlocking {
+        val pools = List(3) { index ->
+            Executors.newSingleThreadExecutor { runnable ->
+                Thread(runnable, "pin-$index").apply { isDaemon = true }
+            }
+        }
+        val dispatchers = pools.map { it.asCoroutineDispatcher() }
+        val pins = java.util.Collections.synchronizedList(mutableListOf<PinnedRuntime>())
+        val inUse = AtomicInteger(0)
+        val lanes = PluginScriptLanes<PinnedRuntime>(dispatchers = dispatchers) {
+            PinnedRuntime(Thread.currentThread(), inUse).also { pins.add(it) }
+        }
+        try {
+            val threads = mutableSetOf<String>()
+            coroutineScope {
+                repeat(3) {
+                    launch {
+                        lanes.use("source") { pin ->
+                            assertEquals(pin.owner, Thread.currentThread())
+                            synchronized(threads) { threads.add(pin.owner.name) }
+                            delay(40)
+                        }
+                    }
+                }
+            }
+            assertTrue(threads.size >= 2)
+            lanes.use("source") { pin ->
+                assertEquals(pin.owner, Thread.currentThread())
+                assertTrue(pin.owner.name.startsWith("pin-"))
+            }
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val running = launch(kotlinx.coroutines.Dispatchers.Default) {
+                lanes.use("source") {
+                    inUse.incrementAndGet()
+                    entered.countDown()
+                    assertTrue(release.await(3, TimeUnit.SECONDS))
+                    inUse.decrementAndGet()
+                }
+            }
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            val closing = launch { lanes.close("source") }
+            delay(120)
+            assertTrue(closing.isActive)
+            release.countDown()
+            closing.join()
+            running.join()
+            assertTrue(pins.isNotEmpty())
+            assertTrue(pins.all { it.closedOn == it.owner && !it.closedWhileRunning })
+        } finally {
+            dispatchers.forEach { it.close() }
+            pools.forEach { it.shutdownNow() }
         }
     }
 
@@ -247,5 +307,18 @@ class PluginLoadNetworkTest {
         }
         assertNull(CmsHomeMemory.recall("memory-0"))
         assertEquals(1, CmsHomeMemory.recall("memory-4")?.doors?.size)
+    }
+}
+
+private class PinnedRuntime(
+    val owner: Thread,
+    private val inUse: AtomicInteger,
+) : AutoCloseable {
+    var closedOn: Thread? = null
+    var closedWhileRunning: Boolean = false
+
+    override fun close() {
+        closedOn = Thread.currentThread()
+        closedWhileRunning = inUse.get() != 0
     }
 }

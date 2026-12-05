@@ -59,7 +59,7 @@ class PluginRepository(
     private val detailFlights = ConcurrentHashMap<String, CompletableDeferred<CmsDetail>>()
     private val warm = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lanes by lazy {
-        PluginScriptLanes<Live>(dispatcher = scriptDispatcher) { catalogId -> openSession(catalogId) }
+        PluginScriptLanes<Live>(dispatchers = scriptDispatchers) { catalogId -> openSession(catalogId) }
     }
 
     suspend fun summaries(): Map<String, String> {
@@ -68,7 +68,7 @@ class PluginRepository(
 
     suspend fun installedIds(): Set<String> = db.plugins().sources().map { it.manifestId }.toSet()
 
-    suspend fun probe(document: PluginDocument): String = withContext(scriptDispatcher) {
+    suspend fun probe(document: PluginDocument): String = withContext(scriptDispatchers.first()) {
         val facts = facts(document, "")
         val host = PluginHost(facts, MemoryPluginStorage(), wire)
         val runtime = runtimeOf(host)
@@ -983,9 +983,12 @@ class PluginRepository(
     }
 
     companion object {
-        private val scriptDispatcher: CoroutineDispatcher = Executors.newFixedThreadPool(4) { runnable ->
-            Thread(runnable, "hv-plugin-script").apply { isDaemon = true }
-        }.asCoroutineDispatcher()
+        private const val SCRIPT_THREADS = 4
+        private val scriptDispatchers: List<CoroutineDispatcher> = List(SCRIPT_THREADS) { index ->
+            Executors.newSingleThreadExecutor { runnable ->
+                Thread(runnable, "hv-plugin-script-${index + 1}").apply { isDaemon = true }
+            }.asCoroutineDispatcher()
+        }
         const val PLATFORM = "plugin"
         const val INIT_TIMEOUT = 6_000
         const val CALL_TIMEOUT = 12_000

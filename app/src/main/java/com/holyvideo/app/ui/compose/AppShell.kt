@@ -40,6 +40,7 @@ import com.holyvideo.app.shell.ShellNavigation
 import com.holyvideo.app.shell.ShellPage
 import com.holyvideo.app.shell.ShellPlace
 import com.holyvideo.app.shell.cmsHomePlace
+import com.holyvideo.app.shell.cmsSourceLayerPlace
 import com.holyvideo.app.ui.LibraryViewModel
 import com.holyvideo.app.ui.TelegramCollectViewModel
 import com.holyvideo.app.ui.XCollectViewModel
@@ -309,18 +310,23 @@ private fun CatalogPager(
         )
     }
     val cmsSourceOpen = place.page == ShellPage.CmsSource || place.page == ShellPage.CmsDetail || place.page == ShellPage.CmsList
+    var heldCms by remember { mutableStateOf(place) }
+    val cmsPlace = cmsSourceLayerPlace(cmsSourceOpen, place, heldCms)
+    SideEffect {
+        if (cmsSourceOpen) heldCms = place
+    }
     CatalogPageSlide(visible = cmsSourceOpen, animate = true) {
-        val home = if (place.page == ShellPage.CmsSource) place else cmsHomePlace(place)
+        val home = if (cmsPlace.page == ShellPage.CmsSource) cmsPlace else cmsHomePlace(cmsPlace)
         CmsSourceScreen(
             library = library,
             place = home,
-            showPanels = place.page == ShellPage.CmsSource,
-            onBack = { library.requestPlace(ShellNavigation.back(place) ?: place) },
+            showPanels = cmsPlace.page == ShellPage.CmsSource,
+            onBack = { library.requestPlace(ShellNavigation.back(cmsPlace) ?: cmsPlace) },
             onOpenDetail = { vodId, title, pic, stream ->
-                library.requestPlace(ShellNavigation.openCmsDetail(place, vodId, title, pic, stream))
+                library.requestPlace(ShellNavigation.openCmsDetail(cmsPlace, vodId, title, pic, stream))
             },
             onOpenList = { kind, id, title ->
-                library.requestPlace(ShellNavigation.openCmsList(place, kind, id, title))
+                library.requestPlace(ShellNavigation.openCmsList(cmsPlace, kind, id, title))
             },
         )
     }
