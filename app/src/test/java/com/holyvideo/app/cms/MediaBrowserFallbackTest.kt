@@ -27,6 +27,18 @@ class MediaBrowserFallbackTest {
         browser.remember(playlist)
         assertEquals(MediaBrowserFallback.Transport.Browser, MediaBrowserFallback.select(browser, playlist, null))
         assertEquals(
+            MediaBrowserFallback.Transport.Browser,
+            MediaBrowserFallback.select(browser, playlist, null, transportFailed = true),
+        )
+        assertEquals(
+            MediaBrowserFallback.Transport.Direct,
+            MediaBrowserFallback.select(null, playlist, null, transportFailed = true),
+        )
+        assertEquals(
+            MediaBrowserFallback.Transport.Direct,
+            MediaBrowserFallback.select(browser, "http://cdn.example/a.m3u8", null, transportFailed = true),
+        )
+        assertEquals(
             MediaBrowserFallback.Transport.Direct,
             MediaBrowserFallback.select(browser, "https://other.example/a.m3u8", null),
         )

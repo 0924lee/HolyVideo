@@ -87,10 +87,20 @@ internal class CmsRustlsDataSource(
             requestHeaders.putAll(CmsHeaderPolicy.sanitize(headers))
             rangeHeader(dataSpec)?.let { requestHeaders["Range"] = it }
             val proxy = runCatching { CmsProxy.choose(URI(current)) }.getOrDefault(CmsProxyChoice("none"))
-            val openedCall = connector.withRoute(current, proxy) { addresses ->
-                CmsRustls.open(
-                    CmsCall(current, requestHeaders, addresses, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, proxy, 1),
-                )
+            val openedCall = try {
+                connector.withRoute(current, proxy) { addresses ->
+                    CmsRustls.open(
+                        CmsCall(current, requestHeaders, addresses, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, proxy, 1),
+                    )
+                }
+            } catch (error: Exception) {
+                if (error is CmsError.Rejected) throw error
+                if (MediaBrowserFallback.select(browser, current, null, transportFailed = true) ==
+                    MediaBrowserFallback.Transport.Browser
+                ) {
+                    return openBrowser(current, dataSpec)
+                }
+                throw error
             }
             if (openedCall.code in 300..399) {
                 CmsRustls.close(openedCall.handle)

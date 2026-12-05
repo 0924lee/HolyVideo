@@ -49,10 +49,15 @@ internal object MediaBrowserFallback {
         return host.isNotBlank() && !CmsUrls.blockedHost(host)
     }
 
-    fun select(browser: BrowserMedia?, url: String, directStatus: Int?): Transport {
+    fun select(
+        browser: BrowserMedia?,
+        url: String,
+        directStatus: Int?,
+        transportFailed: Boolean = false,
+    ): Transport {
         if (browser == null || !eligible(url)) return Transport.Direct
         if (browser.prefers(url)) return Transport.Browser
-        if (directStatus != null && rejected(directStatus)) return Transport.Browser
+        if (transportFailed || (directStatus != null && rejected(directStatus))) return Transport.Browser
         return Transport.Direct
     }
 
