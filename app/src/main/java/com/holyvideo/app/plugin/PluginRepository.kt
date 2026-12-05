@@ -473,6 +473,17 @@ class PluginRepository(
         db.plugins().source(catalogId)?.activeOrigin.orEmpty()
     }
 
+    /** The plugin's own site. Playback offers it as the Referer only after a plain request has failed. */
+    suspend fun siteOrigin(catalogId: String): String = withContext(Dispatchers.IO) {
+        try {
+            coverOrigin(catalogId)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
     fun timeOrigin(url: String): Int = PluginCover.timeHttps(url, wire)
 
     suspend fun lineNote(catalogId: String): String = withContext(Dispatchers.IO) {

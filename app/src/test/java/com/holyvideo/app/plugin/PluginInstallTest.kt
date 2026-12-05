@@ -200,6 +200,28 @@ class PluginInstallTest {
     }
 
     @Test
+    fun playbackRefererFallsBackToThePluginSiteNotItsId() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val db = Room.inMemoryDatabaseBuilder(context, HolyVideoDatabase::class.java).build()
+        try {
+            val plugins = PluginRepository(context, db, PluginWire { error("取站点地址不需要网络") }) { FakeRuntime() }
+            val document = PluginPackageParser.parse(packageJson("1.0.0", "com.example.site"))
+            plugins.install(listOf(document), "")
+            assertEquals("", com.holyvideo.app.cms.CmsUrls.origin("com.example.site"))
+            assertEquals("https://example.com", plugins.siteOrigin(document.catalogId))
+            assertEquals("", plugins.siteOrigin("plugin.com.example.missing"))
+            val headers = com.holyvideo.app.cms.CmsReferer.headers(
+                com.holyvideo.app.cms.CmsRefererStep.ApiOrigin,
+                plugins.siteOrigin(document.catalogId),
+                "https://cdn.example/v/playlist.m3u8",
+            )
+            assertEquals("https://example.com", headers["Referer"])
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
     fun authorDirectoryShowsTheFirstPageBeforeLaterPages() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         val document = PluginPackageParser.parse(packageJson("1.0.0", "com.example.authors"))

@@ -321,8 +321,11 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         yield()
+        val referer = loaded.apiOrigin.ifBlank {
+            if (loaded.lazyPlayback) graph.repository.plugins.siteOrigin(loaded.catalogId) else ""
+        }
         try {
-            playback.open(episode.url, loaded.apiOrigin, saved)
+            playback.open(episode.url, referer, saved)
             playback.setMuted(_ui.value.muted)
         } catch (error: Exception) {
             markWait(CmsWaitEvent.Failed)
