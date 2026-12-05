@@ -49,6 +49,11 @@
 -keep class com.holyvideo.app.cms.CmsRustls { *; }
 -keep class com.holyvideo.app.plugin.QuickJsNative { *; }
 
+# The blank media page calls this bridge by name. R8 must keep the methods.
+-keepclassmembers class com.holyvideo.app.cms.WebViewMediaWire$Bridge {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
 # CMS playback builds Media3 HLS and progressive sources itself.
 # Keep the public factory constructors the player calls.
 -keep class androidx.media3.exoplayer.hls.HlsMediaSource$Factory {

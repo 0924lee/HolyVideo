@@ -169,7 +169,18 @@ class CmsExoPlayback(
             throw CmsError.NoPlayable("认不出这个地址。可以换线路。")
         }
         // One factory, so the playlist, every segment and the key all reuse these headers.
-        val factory = CmsHttpDataSourceFactory(headers)
+        // Plugin playback can read through the site's browser stack when this client is rejected.
+        // The page stays blank, so a site script that navigates away never runs here.
+        val browser = if (
+            opening.attachOrigin &&
+            opening.origin.startsWith("https://") &&
+            !CmsHeaderPolicy.forbidden(opening.origin)
+        ) {
+            WebViewMediaFetch.forOrigin(appContext, opening.origin)
+        } else {
+            null
+        }
+        val factory = CmsHttpDataSourceFactory(headers, browser)
         val item = cmsMediaItem(url)
         val source: MediaSource = when (kind) {
             CmsMediaKind.Hls -> HlsMediaSource.Factory(factory).createMediaSource(item)

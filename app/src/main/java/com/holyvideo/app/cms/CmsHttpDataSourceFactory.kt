@@ -11,10 +11,13 @@ import androidx.media3.datasource.DataSpec
 import java.net.URI
 
 @OptIn(UnstableApi::class)
-class CmsHttpDataSourceFactory(
+class CmsHttpDataSourceFactory internal constructor(
     private val headers: Map<String, String>,
+    private val browser: BrowserMedia?,
 ) : DataSource.Factory {
-    override fun createDataSource(): DataSource = CmsRustlsDataSource(headers)
+    constructor(headers: Map<String, String>) : this(headers, null)
+
+    override fun createDataSource(): DataSource = CmsRustlsDataSource(headers, browser = browser)
 }
 
 fun interface CmsHeadReader {
@@ -60,26 +63,44 @@ class RustlsHeadReader(
 internal class CmsRustlsDataSource(
     private val headers: Map<String, String>,
     private val connector: CmsConnector = CmsConnector(),
+    private val browser: BrowserMedia? = null,
 ) : BaseDataSource(true) {
     private var opened = false
     private var handle = 0L
+    private var memory: ByteArray? = null
+    private var memoryOffset = 0
     private var currentUri: Uri? = null
     private var remaining = C.LENGTH_UNSET.toLong()
     private val response = linkedMapOf<String, List<String>>()
 
     override fun open(dataSpec: DataSpec): Long {
         transferInitializing(dataSpec)
+        memory = null
+        memoryOffset = 0
         var current = dataSpec.uri.toString()
         var live: CmsRustls.Opened? = null
         for (hop in 0 until SubscriptionFetcher.MAX_HOPS) {
+            if (MediaBrowserFallback.select(browser, current, null) == MediaBrowserFallback.Transport.Browser) {
+                return openBrowser(current, dataSpec)
+            }
             val requestHeaders = linkedMapOf("User-Agent" to CmsHeaderPolicy.USER_AGENT)
             requestHeaders.putAll(CmsHeaderPolicy.sanitize(headers))
             rangeHeader(dataSpec)?.let { requestHeaders["Range"] = it }
             val proxy = runCatching { CmsProxy.choose(URI(current)) }.getOrDefault(CmsProxyChoice("none"))
-            val openedCall = connector.withRoute(current, proxy) { addresses ->
-                CmsRustls.open(
-                    CmsCall(current, requestHeaders, addresses, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, proxy, 1),
-                )
+            val openedCall = try {
+                connector.withRoute(current, proxy) { addresses ->
+                    CmsRustls.open(
+                        CmsCall(current, requestHeaders, addresses, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, proxy, 1),
+                    )
+                }
+            } catch (error: Exception) {
+                if (error is CmsError.Rejected) throw error
+                if (MediaBrowserFallback.select(browser, current, null, transportFailed = true) ==
+                    MediaBrowserFallback.Transport.Browser
+                ) {
+                    return openBrowser(current, dataSpec)
+                }
+                throw error
             }
             if (openedCall.code in 300..399) {
                 CmsRustls.close(openedCall.handle)
@@ -94,6 +115,9 @@ internal class CmsRustlsDataSource(
         val ready = live ?: throw CmsError.Rejected("重定向次数太多。")
         if (ready.code !in 200..299 && ready.code != 206) {
             CmsRustls.close(ready.handle)
+            if (MediaBrowserFallback.select(browser, current, ready.code) == MediaBrowserFallback.Transport.Browser) {
+                return openBrowser(current, dataSpec)
+            }
             throw CmsError.Http(ready.code)
         }
         handle = ready.handle
@@ -120,7 +144,17 @@ internal class CmsRustlsDataSource(
             length.toLong().coerceAtMost(remaining).toInt().coerceAtLeast(0)
         }
         if (ask == 0) return C.RESULT_END_OF_INPUT
-        val size = CmsRustls.read(handle, buffer, offset, ask)
+        val cached = memory
+        val size = if (cached != null) {
+            if (memoryOffset >= cached.size) return C.RESULT_END_OF_INPUT
+            val count = ask.coerceAtMost(cached.size - memoryOffset)
+            if (count <= 0) return C.RESULT_END_OF_INPUT
+            cached.copyInto(buffer, offset, memoryOffset, memoryOffset + count)
+            memoryOffset += count
+            count
+        } else {
+            CmsRustls.read(handle, buffer, offset, ask)
+        }
         if (size < 0) return C.RESULT_END_OF_INPUT
         if (remaining != C.LENGTH_UNSET.toLong()) remaining -= size
         bytesTransferred(size)
@@ -132,6 +166,8 @@ internal class CmsRustlsDataSource(
     override fun getResponseHeaders(): Map<String, List<String>> = response
 
     override fun close() {
+        memory = null
+        memoryOffset = 0
         if (handle != 0L) {
             CmsRustls.close(handle)
             handle = 0L
@@ -141,6 +177,32 @@ internal class CmsRustlsDataSource(
             transferEnded()
         }
         currentUri = null
+    }
+
+    /**
+     * Reads [current] with the browser stack and keeps [getUri] on the final address.
+     * The host is remembered only after a real media body comes back.
+     */
+    private fun openBrowser(current: String, dataSpec: DataSpec): Long {
+        val live = browser ?: throw CmsError.Network("没有浏览器通道。")
+        val fetched = live.get(current, headers, READ_TIMEOUT_MS)
+        if (fetched.status !in 200..299 && fetched.status != 206) throw CmsError.Http(fetched.status)
+        if (MediaBrowserFallback.looksLikeHtml(fetched.bytes)) {
+            throw CmsError.Html("站点返回了网页，不是播放列表。")
+        }
+        val servedUrl = MediaBrowserFallback.finalUrl(current, fetched.url)
+        live.remember(current)
+        val bytes = MediaBrowserFallback.slice(fetched.bytes, fetched.status, dataSpec.position, dataSpec.length)
+        memory = bytes
+        memoryOffset = 0
+        handle = 0L
+        currentUri = Uri.parse(servedUrl)
+        response.clear()
+        response.putAll(MediaBrowserFallback.responseHeaders(fetched.headers, bytes.size))
+        remaining = bytes.size.toLong()
+        transferStarted(dataSpec)
+        opened = true
+        return remaining
     }
 
     private fun discard(bytes: Long) {

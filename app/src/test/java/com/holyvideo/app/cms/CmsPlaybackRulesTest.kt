@@ -139,6 +139,8 @@ class CmsPlaybackRulesTest {
         assertFalse(retry.contains("CmsRefererStep.None"))
         val prepare = playback.substringAfter("private fun prepare").substringBefore("private fun resolveKind")
         assertTrue(prepare.contains("opening.attachOrigin"))
+        assertTrue(prepare.contains("WebViewMediaFetch.forOrigin"))
+        assertTrue(prepare.contains("CmsHttpDataSourceFactory(headers, browser)"))
         assertTrue(prepare.contains("HlsMediaSource.Factory(factory)"))
     }
 
