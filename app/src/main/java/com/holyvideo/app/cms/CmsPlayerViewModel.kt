@@ -325,6 +325,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
             sessionOrigin = loaded.apiOrigin,
             plugin = loaded.lazyPlayback,
             siteOrigin = if (loaded.lazyPlayback) graph.repository.plugins.siteOrigin(loaded.catalogId) else "",
+            attachSite = loaded.attachSite,
         )
         try {
             playback.open(episode.url, opening, saved)

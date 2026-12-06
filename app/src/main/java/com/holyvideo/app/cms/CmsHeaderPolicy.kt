@@ -89,8 +89,8 @@ data class CmsPlaybackOpening(
     fun headers(playUrl: String): Map<String, String> = CmsReferer.headers(step, origin, playUrl, attachOrigin)
 
     companion object {
-        fun plan(sessionOrigin: String, plugin: Boolean, siteOrigin: String): CmsPlaybackOpening {
-            if (!plugin) return CmsPlaybackOpening(CmsRefererStep.None, sessionOrigin, attachOrigin = false)
+        fun plan(sessionOrigin: String, plugin: Boolean, siteOrigin: String, attachSite: Boolean = false): CmsPlaybackOpening {
+            if (!plugin && !attachSite) return CmsPlaybackOpening(CmsRefererStep.None, sessionOrigin, attachOrigin = false)
             val site = webOrigin(sessionOrigin).ifBlank { webOrigin(siteOrigin) }
             if (site.isBlank()) return CmsPlaybackOpening(CmsRefererStep.None, "", attachOrigin = false)
             return CmsPlaybackOpening(CmsRefererStep.ApiOrigin, site, attachOrigin = true)

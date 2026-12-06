@@ -26,6 +26,7 @@ import com.holyvideo.app.plugin.PluginDocument
 import com.holyvideo.app.plugin.PluginPreview
 import com.holyvideo.app.plugin.PluginPreviewItem
 import com.holyvideo.app.data.SettingsStore
+import com.holyvideo.app.shell.MainTab
 import com.holyvideo.app.shell.ShellNavigation
 import com.holyvideo.app.shell.ShellPlace
 import com.holyvideo.app.telegram.TelegramClient
@@ -246,6 +247,15 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 _ui.update { it.copy(importing = false) }
             }
+        }
+    }
+
+    fun addWebsite(key: String) {
+        viewModelScope.launch {
+            val message = runCatching { repository.park.install(key) }
+                .getOrElse { error -> error.message ?: "没有加入资源" }
+            _toasts.emit(message)
+            if (message.startsWith("已")) requestPlace(ShellNavigation.select(MainTab.Resources))
         }
     }
 
@@ -847,6 +857,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                             _toasts.emit(message)
                             return@launch
                         }
+                        SourceKind.Park -> {
+                            notice.result(gen, "")
+                            _toasts.emit(source.message.ifBlank { "网站源随应用更新，打开站点即可。" })
+                            return@launch
+                        }
                         SourceKind.X -> Unit
                     }
                 } else if (prepared.none { it.second.kind == SourceKind.X || it.second.kind == SourceKind.Telegram || it.second.kind == SourceKind.PikPak || it.second.kind == SourceKind.MacCms || it.second.kind == SourceKind.Plugin }) {
@@ -897,6 +912,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 if (source.kind == SourceKind.Plugin) {
                     progress = CatalogRefresh.note(progress, RefreshKind.Skipped)
                     notes += "$title：插件请在卡片上检查更新"
+                    return@forEachIndexed
+                }
+                if (source.kind == SourceKind.Park) {
+                    progress = CatalogRefresh.note(progress, RefreshKind.Skipped)
+                    notes += "$title：网站源随应用更新，打开站点即可。"
                     return@forEachIndexed
                 }
                 if (source.kind == SourceKind.PikPak) {

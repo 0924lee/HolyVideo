@@ -12,6 +12,7 @@ enum class SourceKind {
     PikPak,
     MacCms,
     Plugin,
+    Park,
     Unsupported,
     NeedsConfig,
 }
@@ -28,6 +29,7 @@ data class ResolvedSource(
             SourceKind.PikPak -> "pikpak"
             SourceKind.MacCms -> "maccms"
             SourceKind.Plugin -> "plugin"
+            SourceKind.Park -> "park"
             SourceKind.Unsupported -> "unsupported"
             SourceKind.NeedsConfig -> ""
         }
@@ -59,7 +61,7 @@ object CatalogSource {
         if (preferStored && stored != null) return stored
         val inferred = infer(document)
         if (!preferStored && inferred.kind != SourceKind.NeedsConfig) return inferred
-        if (stored != null && (stored.kind == SourceKind.X || stored.kind == SourceKind.Telegram || stored.kind == SourceKind.PikPak || stored.kind == SourceKind.MacCms || stored.kind == SourceKind.Plugin)) return stored
+        if (stored != null && (stored.kind == SourceKind.X || stored.kind == SourceKind.Telegram || stored.kind == SourceKind.PikPak || stored.kind == SourceKind.MacCms || stored.kind == SourceKind.Plugin || stored.kind == SourceKind.Park)) return stored
         if (preferStored && document.storedPlatform == "unsupported") {
             return unsupported(document.rawText)
         }
@@ -76,6 +78,7 @@ object CatalogSource {
     }
 
     fun label(platform: String, handles: List<String>): String = when {
+        platform == "park" -> "来源 网站"
         platform == "plugin" -> "来源 插件"
         platform == "maccms" -> {
             val host = com.holyvideo.app.cms.CmsUrls.host(handles.firstOrNull().orEmpty())
@@ -101,6 +104,11 @@ object CatalogSource {
 
     private fun storedSource(platform: String, accounts: String): ResolvedSource? {
         val handles = decodeAccounts(accounts)
+        if (platform == "park") {
+            val key = accounts.lineSequence().map { it.trim() }.firstOrNull { it.isNotBlank() }.orEmpty()
+            if (key.isBlank()) return null
+            return ResolvedSource(SourceKind.Park, listOf(key), "网站源随应用更新，打开站点即可。")
+        }
         if (platform == "plugin") {
             val id = accounts.lineSequence().map { it.trim() }.firstOrNull { it.isNotBlank() }.orEmpty()
             if (id.isBlank()) return null
