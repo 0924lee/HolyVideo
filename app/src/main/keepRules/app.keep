@@ -61,6 +61,9 @@
 -keepclassmembers class com.holyvideo.app.park.ParkBrowser$Bridge {
     @android.webkit.JavascriptInterface <methods>;
 }
+-keepclassmembers class com.holyvideo.app.park.ParkBrowserMedia$Bridge {
+    @android.webkit.JavascriptInterface <methods>;
+}
 
 # CMS playback builds Media3 HLS and progressive sources itself.
 # Keep the public factory constructors the player calls.

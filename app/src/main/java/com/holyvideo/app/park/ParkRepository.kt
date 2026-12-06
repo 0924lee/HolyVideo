@@ -62,6 +62,13 @@ class ParkRepository(
         engine.forget(clean)
     }
 
+    suspend fun manifestDocument(catalogId: String): kotlinx.serialization.json.JsonObject {
+        val key = keyOf(catalogId)
+        engine.document(key)?.let { return it }
+        manifestFor(catalogId)
+        return engine.document(key) ?: throw ParkException("站点没有声明有效的媒体权限", "CONFIG")
+    }
+
     suspend fun manifestFor(catalogId: String): ParkManifest = withContext(Dispatchers.IO) {
         val key = keyOf(catalogId)
         val entry = catalog.find(key) ?: throw ParkException("没有这个站点", "CONFIG")

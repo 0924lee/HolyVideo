@@ -47,8 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.holyvideo.app.HolyVideoApp
-import com.holyvideo.app.cms.CmsPlayerActivity
-import com.holyvideo.app.cms.CmsSessions
+import com.holyvideo.app.park.ParkPlayerActivity
 import com.holyvideo.app.park.ParkCatalog
 import com.holyvideo.app.park.ParkLoads
 import com.holyvideo.app.park.ParkDecrypt
@@ -420,7 +419,7 @@ private fun ParkSourcePage(
                             if (current?.category == "shortvideo") {
                                 scope.launch {
                                     try {
-                                        playPark(context, app, catalogId, item.id, "_", item.title, item.cover, current.homepage)
+                                        playPark(context, app, catalogId, item.id, "_", item.title, item.cover)
                                     } catch (failure: Throwable) {
                                         error = ParkLoads.failureMessage(failure, "没有播放地址") ?: throw failure
                                     }
@@ -560,7 +559,7 @@ private fun ParkDetailPage(
                             } else if (manifest?.canVideos == true) {
                                 scope.launch {
                                     try {
-                                        playPark(context, app, catalogId, shown.id, shown.readId(), shown.title, shown.cover, manifest?.homepage.orEmpty())
+                                        playPark(context, app, catalogId, shown.id, shown.readId(), shown.title, shown.cover)
                                     } catch (failure: Throwable) {
                                         error = ParkLoads.failureMessage(failure, "没有播放地址") ?: throw failure
                                     }
@@ -591,7 +590,7 @@ private fun ParkDetailPage(
                                     if (image) reading = chapter.id
                                     else scope.launch {
                                         try {
-                                            playPark(context, app, catalogId, shown.id, chapter.id, shown.title, shown.cover, manifest?.homepage.orEmpty())
+                                            playPark(context, app, catalogId, shown.id, chapter.id, shown.title, shown.cover)
                                         } catch (failure: Throwable) {
                                             error = ParkLoads.failureMessage(failure, "没有播放地址") ?: throw failure
                                         }
@@ -805,25 +804,17 @@ private suspend fun playPark(
     episodeId: String,
     title: String,
     cover: String,
-    homepage: String,
 ) {
     val videos = app.repository.park.videos(catalogId, workId, episodeId)
     if (videos.isEmpty()) throw IllegalStateException("没有播放地址")
-    val lines = ParkPlayback.lines(videos)
-    val session = CmsSessions.create(
-        catalogId = catalogId,
-        vodId = workId,
-        title = title,
-        poster = cover,
-        apiOrigin = ParkPlayback.origin(homepage),
-        lines = lines,
-        lineIndex = ParkPlayback.preferred(videos, lines),
-        episodeIndex = 0,
-        kind = "park",
-        lazyPlayback = false,
-        attachSite = true,
-    )
-    CmsPlayerActivity.launch(context, session.id)
+    val document = app.repository.park.manifestDocument(catalogId)
+    val session = com.holyvideo.app.park.ParkMediaSessions.open(context.applicationContext, document, videos, title)
+    try {
+        ParkPlayerActivity.launch(context, session)
+    } catch (failure: Throwable) {
+        com.holyvideo.app.park.ParkMediaSessions.close(session)
+        throw failure
+    }
 }
 
 private fun parkInitials(name: String): String {

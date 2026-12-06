@@ -3,7 +3,6 @@ package com.holyvideo.app.park
 import android.annotation.SuppressLint
 import android.content.Context
 import android.os.SystemClock
-import android.view.MotionEvent
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -12,6 +11,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.annotation.Keep
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.holyvideo.app.cms.CmsHeaderPolicy
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -92,6 +93,9 @@ class ParkBrowser(
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(created, true)
         created.addJavascriptInterface(Bridge(), "ParkBrowser")
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(created, ParkChallenge.DOCUMENT_SCRIPT, setOf("*"))
+        }
         created.isFocusable = false
         created.isFocusableInTouchMode = false
         view = created
@@ -100,6 +104,7 @@ class ParkBrowser(
 
     private fun prepare(web: WebView) {
         web.onResume()
+        ParkWebWindow.attach(web)
         val width = View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY)
         val height = View.MeasureSpec.makeMeasureSpec(1800, View.MeasureSpec.EXACTLY)
         web.measure(width, height)
@@ -128,8 +133,7 @@ class ParkBrowser(
                 stable = 0
                 lastLength = -1
                 if (!clicked && SystemClock.uptimeMillis() - started > 5_000L) {
-                    click(web)
-                    clicked = true
+                    clicked = ParkChallengeInput.click(web)
                 }
                 continue
             }
@@ -173,8 +177,7 @@ class ParkBrowser(
                 if (probe.challenge) {
                     stable = 0
                     if (!clicked && SystemClock.uptimeMillis() - started > 5_000L) {
-                        click(web)
-                        clicked = true
+                        clicked = ParkChallengeInput.click(web)
                     }
                     continue
                 }
@@ -196,6 +199,7 @@ class ParkBrowser(
             status.set(200)
             landed.set(url.orEmpty())
             startedNav.set(true)
+            view?.evaluateJavascript(ParkChallenge.DOCUMENT_SCRIPT, null)
         }
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
@@ -345,32 +349,6 @@ class ParkBrowser(
             body = body,
             url = finalUrl,
         )
-    }
-
-    private fun click(web: WebView) {
-        web.evaluateJavascript(
-            """
-            (function(){
-              var frame = document.querySelector('iframe[src*="challenges.cloudflare.com"], iframe[src*="turnstile"]');
-              if (!frame) return '';
-              var rect = frame.getBoundingClientRect();
-              return JSON.stringify({x: rect.left + Math.min(28, rect.width / 2), y: rect.top + rect.height / 2});
-            })()
-            """.trimIndent(),
-        ) { raw ->
-            val text = unwrap(raw)
-            if (text.isBlank()) return@evaluateJavascript
-            val obj = runCatching { Json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return@evaluateJavascript
-            val x = obj.str("x").toFloatOrNull() ?: return@evaluateJavascript
-            val y = obj.str("y").toFloatOrNull() ?: return@evaluateJavascript
-            val now = SystemClock.uptimeMillis()
-            val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
-            val up = MotionEvent.obtain(now, now + 40, MotionEvent.ACTION_UP, x, y, 0)
-            web.dispatchTouchEvent(down)
-            web.dispatchTouchEvent(up)
-            down.recycle()
-            up.recycle()
-        }
     }
 
     private fun applyCookies(request: ParkRequest) {

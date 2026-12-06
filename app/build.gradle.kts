@@ -22,8 +22,8 @@ android {
         applicationId = "com.holyvideo.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 166
-        versionName = "1.7.141"
+        versionCode = 167
+        versionName = "1.7.142"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
     }
@@ -132,6 +132,9 @@ dependencies {
     // Same 1.10.1 GSY 14.1.0 already brings in. Declared so CMS can construct
     // HlsMediaSource directly. The resolution rule below refuses a newer Media3.
     implementation(libs.media3.exoplayer.hls)
+    implementation(libs.media3.extractor)
+    implementation(libs.media3.muxer)
+    implementation(libs.androidx.webkit)
     // MIT SDK. Do not replace this with the AGPL piko application.
     implementation(libs.pikpak)
     implementation(libs.ktor.okhttp)

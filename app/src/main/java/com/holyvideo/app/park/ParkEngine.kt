@@ -52,7 +52,19 @@ class ParkEngine(
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val runtimes = LinkedHashMap<String, SourceRuntime>()
+    private val documents = ConcurrentHashMap<String, JsonObject>()
+    private val lastUsed = HashMap<String, Long>()
+    private val busy = HashMap<String, Int>()
     private val gate = Mutex()
+
+    init {
+        scope.launch {
+            while (isActive) {
+                kotlinx.coroutines.delay(30_000)
+                gate.withLock { trimLocked() }
+            }
+        }
+    }
     private val runtimeJs: String by lazy {
         app.assets.open("park/runtime/park_runtime.js").bufferedReader().use { it.readText() }
     }
@@ -85,7 +97,9 @@ class ParkEngine(
     }
     private val http = ParkHttp(cookies) { request -> browser.fetch(request) }
 
-    suspend fun setup(key: String, script: String): ParkManifest {
+    fun document(key: String): JsonObject? = documents[key]
+
+    suspend fun setup(key: String, script: String): ParkManifest = retain(key) {
         val runtime = runtime(key, script)
         val state = buildJsonObject {
             put("settings", buildJsonObject {})
@@ -99,10 +113,11 @@ class ParkEngine(
             val error = element["error"] as? JsonObject
             throw ParkException(error?.str("message")?.ifBlank { "站点初始化失败" } ?: "站点初始化失败", error?.str("code") ?: "PARSE")
         }
-        return ParkModels.manifest(element)
+        if (element is JsonObject) documents[key] = element
+        ParkModels.manifest(element)
     }
 
-    suspend fun invoke(key: String, script: String, path: String, args: String): JsonObject {
+    suspend fun invoke(key: String, script: String, path: String, args: String): JsonObject = retain(key) {
         val runtime = runtime(key, script)
         val invocation = "p" + System.nanoTime().toString(16)
         val raw = runtime.eval("Park.invoke(${js(key)}, ${js(path)}, $args, ${js(invocation)})")
@@ -112,7 +127,31 @@ class ParkEngine(
             val error = obj["error"] as? JsonObject
             throw ParkException(error?.str("message")?.ifBlank { "加载失败" } ?: "加载失败", error?.str("code") ?: "PARSE")
         }
-        return obj
+        obj
+    }
+
+    private suspend fun <T> retain(key: String, block: suspend () -> T): T {
+        gate.withLock { busy[key] = (busy[key] ?: 0) + 1 }
+        try {
+            return block()
+        } finally {
+            gate.withLock {
+                busy[key] = ((busy[key] ?: 1) - 1).coerceAtLeast(0)
+                lastUsed[key] = android.os.SystemClock.elapsedRealtime()
+                trimLocked()
+            }
+        }
+    }
+
+    private fun trimLocked() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val snapshot = runtimes.keys.map { key ->
+            ParkRuntimePool.Runtime(key, lastUsed[key] ?: now, (busy[key] ?: 0) > 0)
+        }
+        ParkRuntimePool.victims(snapshot, now).forEach { key ->
+            runtimes.remove(key)?.let { runtime -> main.post { runtime.destroy() } }
+            lastUsed.remove(key)
+        }
     }
 
     fun forget(key: String) {
@@ -123,17 +162,14 @@ class ParkEngine(
     }
 
     private suspend fun runtime(key: String, script: String): SourceRuntime = gate.withLock {
+        lastUsed[key] = android.os.SystemClock.elapsedRealtime()
         val existing = runtimes[key]
         if (existing != null) {
             existing.ready.await()
             return existing
         }
+        trimLocked()
         val created = withContext(Dispatchers.Main) {
-            while (runtimes.size >= 4) {
-                val oldest = runtimes.entries.firstOrNull() ?: break
-                runtimes.remove(oldest.key)
-                oldest.value.destroy()
-            }
             SourceRuntime(key, script).also {
                 runtimes[key] = it
                 it.start()

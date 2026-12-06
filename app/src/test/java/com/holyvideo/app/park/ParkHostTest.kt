@@ -8,6 +8,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -135,6 +136,121 @@ class ParkHostTest {
         val engine = File(repoRoot(), "app/src/main/java/com/holyvideo/app/park/ParkEngine.kt").readText()
         assertTrue(engine.contains("__parkEpoch"))
         assertTrue(engine.contains("closedEvals"))
+        assertTrue(engine.contains("ParkRuntimePool"))
+        assertFalse(screens.contains("CmsPlayerActivity"))
+        assertTrue(screens.contains("ParkPlayerActivity"))
+    }
+
+    @Test
+    fun runtimeStaysWhileACallIsRunningAndLeavesAfterItIsIdle() {
+        val now = 1_000_000L
+        val warm = listOf(
+            ParkRuntimePool.Runtime("missav", now - 1_000, busy = true),
+            ParkRuntimePool.Runtime("jable", now - 10_000, busy = false),
+        )
+        assertEquals(emptyList<String>(), ParkRuntimePool.victims(warm, now))
+        val idle = List(ParkRuntimePool.MAX + 1) { index ->
+            ParkRuntimePool.Runtime("s$index", now - 30_000 - index, busy = false)
+        }
+        val excess = ParkRuntimePool.victims(idle, now)
+        assertEquals("s${ParkRuntimePool.MAX}", excess.single())
+        val stale = listOf(ParkRuntimePool.Runtime("old", now - ParkRuntimePool.IDLE_MS - 1, busy = false))
+        assertEquals(listOf("old"), ParkRuntimePool.victims(stale, now))
+        val held = listOf(ParkRuntimePool.Runtime("old", now - ParkRuntimePool.IDLE_MS - 1, busy = true))
+        assertEquals(emptyList<String>(), ParkRuntimePool.victims(held, now))
+    }
+
+    @Test
+    fun mediaPolicySplitsBrowserAndNativeAndRejectsAForeignAddress() {
+        val browser = ParkMediaPolicy.fromManifest(
+            Json.parseToJsonElement(
+                """{"key":"missav","homepage":"https://missav.ai/","media":{"mode":"browser","scope":"session","origin":"https://missav.ai"}}""",
+            ).jsonObject,
+            "https://missav.ai/video.m3u8",
+        )
+        assertTrue(browser.browser())
+        assertEquals("https://missav.ai", browser.origin)
+        browser.validate("https://missav.ai/video.m3u8")
+        try {
+            browser.validate("https://cdn.example/a.ts")
+            error("unauthorized media was accepted")
+        } catch (failure: ParkException) {
+            assertEquals("CONFIG", failure.code)
+        }
+        val native = ParkMediaPolicy.fromManifest(
+            Json.parseToJsonElement(
+                """{"key":"demo","homepage":"https://demo.example/","domains":["demo.example"],"media":{"mode":"native","origin":"https://demo.example","domains":["cdn.demo.example"]}}""",
+            ).jsonObject,
+        )
+        assertFalse(native.browser())
+        native.validate("https://cdn.demo.example/a.mp4")
+        try {
+            native.validate("https://evil.example/a.mp4")
+            error("foreign media was accepted")
+        } catch (failure: ParkException) {
+            assertEquals("CONFIG", failure.code)
+        }
+        val headers = native.requestHeaders(mapOf("Referer" to "https://demo.example/play"))
+        assertEquals("https://demo.example/play", headers["Referer"])
+        try {
+            native.requestHeaders(mapOf("Cookie" to "sid=1"))
+            error("cookie header was accepted")
+        } catch (failure: ParkException) {
+            assertEquals("CONFIG", failure.code)
+        }
+    }
+
+    @Test
+    fun challengeIsNotAFirewallBlockAndALongTsListIsRecognized() {
+        assertTrue(ParkChallenge.markers("<html>", "Just a moment..."))
+        assertFalse(ParkChallenge.markers("<html>cf-error-details you have been blocked error code: 1006</html>", "Attention Required"))
+        assertTrue(ParkChallenge.frameAllowed("https://challenges.cloudflare.com/cdn-cgi/challenge", false))
+        assertFalse(ParkChallenge.frameAllowed("https://challenges.cloudflare.com/cdn-cgi/challenge", true))
+        assertFalse(ParkChallenge.firewall("<html>Just a moment</html>"))
+        val playlist = """
+            #EXTM3U
+            #EXT-X-TARGETDURATION:6
+            #EXTINF:6,
+            https://cdn.example/a.ts
+            #EXTINF:6,
+            seg-1.ts
+        """.trimIndent()
+        val media = ParkHls.media(playlist, "https://cdn.example/list.m3u8")
+        assertEquals(listOf("https://cdn.example/a.ts", "https://cdn.example/seg-1.ts"), media.segments)
+        val local = ParkHls.local(media) { index -> "s/$index" }
+        assertTrue(local.contains("s/0"))
+        assertTrue(local.contains("s/1"))
+        assertFalse(local.contains("https://cdn.example/a.ts"))
+        val encrypted = """
+            #EXTM3U
+            #EXT-X-TARGETDURATION:6
+            #EXT-X-KEY:METHOD=AES-128,URI="https://cdn.example/key"
+            #EXTINF:6,
+            https://cdn.example/a.ts
+            #EXT-X-ENDLIST
+        """.trimIndent()
+        val locked = ParkHls.media(encrypted, "https://cdn.example/list.m3u8")
+        assertEquals("https://cdn.example/key", locked.keys.single()?.url)
+        assertEquals(16, locked.keys.single()?.iv?.size)
+        val rewritten = ParkHls.local(locked) { index -> "s/$index" }
+        assertTrue(rewritten.contains("s/0"))
+        assertFalse(rewritten.contains("#EXT-X-KEY"))
+        assertFalse(rewritten.contains("https://cdn.example/key"))
+        val cipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
+        val secret = ByteArray(16) { (it + 1).toByte() }
+        val vector = ByteArray(16)
+        cipher.init(
+            javax.crypto.Cipher.ENCRYPT_MODE,
+            javax.crypto.spec.SecretKeySpec(secret, "AES"),
+            javax.crypto.spec.IvParameterSpec(vector),
+        )
+        val plain = "segment-bytes!!".toByteArray()
+        assertEquals("segment-bytes!!", ParkHls.clear(cipher.doFinal(plain), secret, vector).toString(Charsets.UTF_8))
+        assertTrue(ParkRemux.singleTransportStream("ts", "https://cdn.example/a.ts", 1))
+        assertFalse(ParkRemux.singleTransportStream("ts", "https://cdn.example/a.ts", 40))
+        assertTrue(ParkRemux.longTransportPlaylist(121, "https://cdn.example/a.ts"))
+        assertFalse(ParkRemux.longTransportPlaylist(121, "https://cdn.example/a.m4s"))
+        assertFalse(ParkRemux.singleTransportStream("hls", "https://cdn.example/a.m3u8", 40))
     }
 
     @Test
