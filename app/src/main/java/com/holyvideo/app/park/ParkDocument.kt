@@ -44,6 +44,16 @@ object ParkDocument {
         return stablePolls >= 2 && length >= 1_500 && readyState == "interactive"
     }
 
+    /**
+     * LeePark hands the document over once it has a real body and has stayed
+     * on that page for about half a second. Waiting for the HTML length to
+     * stop changing keeps a live listing spinning.
+     */
+    fun settled(readyState: String, length: Int, heldMs: Long, challenged: Boolean): Boolean {
+        if (challenged || length < 200 || heldMs < 500) return false
+        return readyState == "complete" || readyState == "interactive"
+    }
+
     fun sameHost(left: String, right: String): Boolean {
         val a = host(left)
         val b = host(right)

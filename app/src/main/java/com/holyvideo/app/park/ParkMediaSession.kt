@@ -17,6 +17,7 @@ internal class ParkSession(
     val title: String,
     private val server: ParkLocalServer?,
     private val pipe: ParkMediaPipe,
+    val live: Boolean = false,
 ) {
     fun close() {
         server?.close()
@@ -27,8 +28,14 @@ internal class ParkSession(
 internal object ParkMediaSessions {
     private val open = java.util.concurrent.ConcurrentHashMap<String, ParkSession>()
 
-    suspend fun open(app: Context, document: JsonObject, videos: List<ParkVideo>, title: String): String {
-        val video = videos.firstOrNull { it.preferred } ?: videos.firstOrNull()
+    suspend fun open(
+        app: Context,
+        document: JsonObject,
+        videos: List<ParkVideo>,
+        title: String,
+        choice: ParkVideo? = null,
+    ): String {
+        val video = choice ?: videos.firstOrNull { it.preferred } ?: videos.firstOrNull()
             ?: throw ParkException("没有播放地址", "UNSUPPORTED")
         val policy = ParkMediaPolicy.fromManifest(document, video.url)
         policy.validate(video.url)
@@ -78,11 +85,15 @@ internal object ParkMediaSessions {
             if (policy.session) policy.authorize(key)
             policy.validate(key)
         }
+        media.mapUrl?.let { map ->
+            if (policy.session) policy.authorize(map)
+            policy.validate(map)
+        }
         if (ParkRemux.singleTransportStream(video.format, media.segments.singleOrNull().orEmpty(), media.segments.size)) {
             return remuxed(app, pipe, media.segments.single(), title)
         }
         val server = ParkLocalServer.hls(pipe, media)
-        return ParkSession(UUID.randomUUID().toString(), server.url, title, server, pipe)
+        return ParkSession(UUID.randomUUID().toString(), server.url, title, server, pipe, live = !media.ended)
     }
 
     private suspend fun progressive(app: Context, policy: ParkMediaPolicy, pipe: ParkMediaPipe, video: ParkVideo, title: String): ParkSession {
@@ -131,6 +142,7 @@ internal class ParkLocalServer private constructor(
     private val fileUrl: String?,
     private val fixed: ByteArray?,
     private val fixedType: String,
+    private val mapUrl: String? = null,
 ) {
     private val token = UUID.randomUUID().toString().replace("-", "")
     private val keyBytes = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
@@ -180,6 +192,10 @@ internal class ParkLocalServer private constructor(
             return
         }
         when {
+            path.endsWith("/map.bin") && pipe != null && mapUrl != null -> {
+                val body = runBlocking(Dispatchers.IO) { pipe.bytes(mapUrl, 8 * 1024 * 1024).bytes }
+                write(client, 200, "video/mp4", body, null)
+            }
             path.endsWith("/index.m3u8") -> {
                 val text = playlist
                 if (text == null) write(client, 404, "text/plain", ByteArray(0), null)
@@ -187,8 +203,8 @@ internal class ParkLocalServer private constructor(
             }
             path.contains("/s/") && pipe != null -> {
                 val index = path.substringAfterLast('/').toIntOrNull()
-                val target = index?.let { segments.getOrNull(it) }
-                if (target == null || index == null) {
+                val target = if (index == null) null else segments.getOrNull(index)
+                if (index == null || target == null) {
                     write(client, 404, "text/plain", ByteArray(0), null)
                 } else {
                     val body = runBlocking(Dispatchers.IO) { plaintext(index, pipe.bytes(target, 16 * 1024 * 1024).bytes) }
@@ -247,7 +263,16 @@ internal class ParkLocalServer private constructor(
     companion object {
         fun hls(pipe: ParkMediaPipe, media: ParkHls.Media): ParkLocalServer {
             val text = ParkHls.local(media) { index -> "s/$index" }
-            return ParkLocalServer(pipe, text, media.segments, media.keys, null, null, "application/vnd.apple.mpegurl").start()
+            return ParkLocalServer(
+                pipe,
+                text,
+                media.segments,
+                media.keys,
+                null,
+                null,
+                "application/vnd.apple.mpegurl",
+                media.mapUrl,
+            ).start()
         }
 
         fun file(pipe: ParkNativeMedia, url: String): ParkLocalServer {

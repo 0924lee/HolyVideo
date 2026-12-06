@@ -96,7 +96,13 @@ class ParkRepository(
     }
 
     suspend fun detail(catalogId: String, id: String): ParkDetail = withContext(Dispatchers.IO) {
-        ParkModels.detail(call(catalogId, "detail", jsonArray(id)), id)
+        val work = ParkIds.work(id)
+        ParkModels.detail(call(catalogId, "detail", jsonArray(work)), work)
+    }
+
+    suspend fun related(catalogId: String, id: String): ParkPage = withContext(Dispatchers.IO) {
+        val work = ParkIds.work(id)
+        ParkModels.page(call(catalogId, "related", jsonArray(work, pageObject(1, null))), 1)
     }
 
     suspend fun chapter(catalogId: String, id: String, chapterId: String): ParkChapter = withContext(Dispatchers.IO) {
@@ -122,7 +128,7 @@ class ParkRepository(
         }
 
     suspend fun videos(catalogId: String, id: String, episodeId: String): List<ParkVideo> = withContext(Dispatchers.IO) {
-        val rows = ParkModels.videos(call(catalogId, "videos", jsonArray(id, episodeId)))
+        val rows = ParkModels.videos(call(catalogId, "videos", jsonArray(ParkIds.work(id), episodeId)))
         val key = keyOf(catalogId)
         ParkPlayback.remember(key, rows, cookies)
         rows

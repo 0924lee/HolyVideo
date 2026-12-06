@@ -298,6 +298,7 @@ class FeedActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         val splashScreen = installSplashScreen()
         val splashHoldUntil = SystemClock.uptimeMillis() + SPLASH_HOLD_MS
         splashScreen.setKeepOnScreenCondition { SystemClock.uptimeMillis() < splashHoldUntil }

@@ -39,7 +39,6 @@
             android:name=".ui.FeedActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
             android:exported="true"
-            android:screenOrientation="portrait"
             android:theme="@style/Theme.HolyVideo.Splash"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -97,8 +96,7 @@
             android:name=".park.ParkPlayerActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
             android:exported="false"
-            android:theme="@style/Theme.HolyVideo"
-            android:screenOrientation="sensorLandscape" />
+            android:theme="@style/Theme.HolyVideo" />
 
         <activity
             android:name=".cms.CmsPlayerActivity"

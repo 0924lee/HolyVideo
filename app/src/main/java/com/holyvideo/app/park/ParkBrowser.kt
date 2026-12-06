@@ -121,19 +121,20 @@ class ParkBrowser(
         web.webViewClient = client(status, startedNav, landed)
         web.loadUrl(request.url, extraHeaders(request.headers))
         val started = SystemClock.uptimeMillis()
-        var lastLength = -1
-        var stable = 0
-        var clicked = false
+        var contentSince = 0L
+        var clicks = 0
+        var lastClick = 0L
         while (true) {
             coroutineContext.ensureActive()
             if (ticket != generation) throw ParkException("页面已切换", "CANCELLED", url = request.url)
             kotlinx.coroutines.delay(350)
             val probe = probe(web) ?: continue
+            val now = SystemClock.uptimeMillis()
             if (probe.challenge) {
-                stable = 0
-                lastLength = -1
-                if (!clicked && SystemClock.uptimeMillis() - started > 5_000L) {
-                    clicked = ParkChallengeInput.click(web)
+                contentSince = 0L
+                if (clicks < 3 && now - started > 5_000L && now - lastClick > 3_000L) {
+                    lastClick = now
+                    if (ParkChallengeInput.click(web)) clicks++
                 }
                 continue
             }
@@ -143,10 +144,16 @@ class ParkBrowser(
             if (stillThePreviousPage) continue
             val landedHere = startedNav.get() && probe.href.isNotBlank() && probe.href != before &&
                 ParkDocument.sameDocument(landed.get(), probe.href)
-            if (!requested && !landedHere) continue
-            stable = if (probe.length == lastLength) stable + 1 else 0
-            lastLength = probe.length
-            if (!ParkDocument.accept(probe.ready, probe.length, stable, false)) continue
+            if (!requested && !landedHere) {
+                contentSince = 0L
+                continue
+            }
+            if (probe.length < 200) {
+                contentSince = 0L
+                continue
+            }
+            if (contentSince == 0L) contentSince = now
+            if (!ParkDocument.settled(probe.ready, probe.length, now - contentSince, false)) continue
             if (requested && ParkDocument.sameHost(request.url, probe.href)) {
                 val html = dump(web, probe.href)
                 if (html.length >= 200 && !ParkDocument.challenge("", html)) {
@@ -167,24 +174,28 @@ class ParkBrowser(
             web.webViewClient = client(status, java.util.concurrent.atomic.AtomicBoolean(true), java.util.concurrent.atomic.AtomicReference(origin))
             web.loadUrl(origin, extraHeaders(request.headers))
             val started = SystemClock.uptimeMillis()
-            var clicked = false
-            var last = -1
-            var stable = 0
+            var contentSince = 0L
+            var clicks = 0
+            var lastClick = 0L
             while (true) {
                 coroutineContext.ensureActive()
                 kotlinx.coroutines.delay(350)
                 val probe = probe(web) ?: continue
+                val now = SystemClock.uptimeMillis()
                 if (probe.challenge) {
-                    stable = 0
-                    if (!clicked && SystemClock.uptimeMillis() - started > 5_000L) {
-                        clicked = ParkChallengeInput.click(web)
+                    contentSince = 0L
+                    if (clicks < 3 && now - started > 5_000L && now - lastClick > 3_000L) {
+                        lastClick = now
+                        if (ParkChallengeInput.click(web)) clicks++
                     }
                     continue
                 }
-                if (!ParkDocument.sameHost(origin, probe.href)) continue
-                stable = if (probe.length == last) stable + 1 else 0
-                last = probe.length
-                if (ParkDocument.accept(probe.ready, probe.length, stable, false)) break
+                if (!ParkDocument.sameHost(origin, probe.href) || probe.length < 200) {
+                    contentSince = 0L
+                    continue
+                }
+                if (contentSince == 0L) contentSince = now
+                if (ParkDocument.settled(probe.ready, probe.length, now - contentSince, false)) break
             }
         }
         return scripted(web, request)

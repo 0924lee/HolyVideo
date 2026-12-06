@@ -19,6 +19,7 @@ import java.lang.ref.WeakReference
 internal object ParkWebWindow : Application.ActivityLifecycleCallbacks {
     private var activity = WeakReference<Activity>(null)
     private var host: FrameLayout? = null
+    private val pending = mutableListOf<WeakReference<WebView>>()
 
     fun install(app: Application) {
         app.unregisterActivityLifecycleCallbacks(this)
@@ -26,6 +27,8 @@ internal object ParkWebWindow : Application.ActivityLifecycleCallbacks {
     }
 
     fun attach(web: WebView) {
+        pending.removeAll { it.get() == null || it.get() === web }
+        pending += WeakReference(web)
         val window = activity.get() ?: return
         if (window.isFinishing || window.isDestroyed) return
         val container = ensure(window) ?: return
@@ -68,6 +71,7 @@ internal object ParkWebWindow : Application.ActivityLifecycleCallbacks {
     override fun onActivityResumed(resumed: Activity) {
         if (resumed is ChallengeActivity) return
         activity = WeakReference(resumed)
+        pending.mapNotNull { it.get() }.forEach { web -> attach(web) }
     }
 
     override fun onActivityDestroyed(destroyed: Activity) {

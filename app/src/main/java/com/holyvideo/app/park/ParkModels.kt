@@ -32,6 +32,8 @@ data class ParkManifest(
     val canSearch: Boolean,
     val canVideos: Boolean,
     val canChapter: Boolean,
+    val browseLayout: String = "",
+    val canRelated: Boolean = false,
 ) {
     fun openingFeed(): String {
         val keys = feeds.map { it.key }
@@ -48,13 +50,17 @@ data class ParkWork(
     val title: String,
     val cover: String,
     val subtitle: String,
+    val presentation: String = "work",
 )
+
+data class ParkSection(val title: String, val items: List<ParkWork>)
 
 data class ParkPage(
     val items: List<ParkWork>,
     val page: Int,
     val hasNext: Boolean,
     val cursor: String?,
+    val sections: List<ParkSection> = emptyList(),
 )
 
 data class ParkChapterInfo(val id: String, val title: String)
@@ -68,6 +74,8 @@ data class ParkDetail(
     val singleChapterId: String,
     val tags: List<String>,
     val pageUrl: String,
+    val related: List<ParkWork> = emptyList(),
+    val relatedSections: List<ParkSection> = emptyList(),
 ) {
     fun readId(chapter: ParkChapterInfo? = null): String {
         if (chapter != null && chapter.id.isNotBlank()) return chapter.id
@@ -130,6 +138,8 @@ object ParkModels {
             canSearch = caps.flag("search"),
             canVideos = caps.flag("videos"),
             canChapter = caps.flag("chapter"),
+            browseLayout = obj.str("browseLayout"),
+            canRelated = caps.flag("related"),
         )
     }
 
@@ -143,7 +153,7 @@ object ParkModels {
         val items = raw.mapNotNull { work(it) }
         val page = (obj["page"] as? JsonPrimitive)?.intOrNull ?: requestedPage
         val hasNext = (obj["hasNext"] as? JsonPrimitive)?.booleanOrNull == true
-        return ParkPage(items, page, hasNext, cursor(obj["cursor"]))
+        return ParkPage(items, page, hasNext, cursor(obj["cursor"]), sections(obj["sections"]))
     }
 
     fun detail(element: JsonElement?, fallbackId: String): ParkDetail {
@@ -163,6 +173,8 @@ object ParkModels {
             singleChapterId = primitive(obj["singleChapterId"]),
             tags = tags(obj["tags"]),
             pageUrl = obj.str("url"),
+            related = works(obj["related"]),
+            relatedSections = sections(obj["relatedSections"]),
         )
     }
 
@@ -208,7 +220,27 @@ object ParkModels {
             title = obj.str("title").ifBlank { id },
             cover = obj.str("cover"),
             subtitle = obj.str("subtitle"),
+            presentation = obj.str("presentation").ifBlank { "work" },
         )
+    }
+
+    private fun sections(element: JsonElement?): List<ParkSection> {
+        val rows = element as? JsonArray ?: return emptyList()
+        return rows.mapNotNull { row ->
+            val section = row as? JsonObject ?: return@mapNotNull null
+            val items = ((section["items"] as? JsonArray) ?: return@mapNotNull null).mapNotNull { work(it) }
+            if (items.isEmpty()) return@mapNotNull null
+            ParkSection(section.str("title"), items)
+        }
+    }
+
+    private fun works(element: JsonElement?): List<ParkWork> {
+        val rows = when (element) {
+            is JsonArray -> element
+            is JsonObject -> element["items"] as? JsonArray
+            else -> null
+        } ?: return emptyList()
+        return rows.mapNotNull { work(it) }
     }
 
     private fun image(element: JsonElement): ParkPageImage? {

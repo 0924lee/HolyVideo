@@ -13,6 +13,7 @@ object ParkHls {
         val targetDuration: Int,
         val ended: Boolean,
         val keys: List<Keying?>,
+        val mapUrl: String? = null,
     )
     data class Master(val variants: List<String>)
 
@@ -45,6 +46,7 @@ object ParkHls {
         var sequence = 0L
         var keyUrl: String? = null
         var keyIv: ByteArray? = null
+        var mapUrl: String? = null
         for (line in lines) {
             val trimmed = line.trim()
             if (trimmed.startsWith("#EXT-X-TARGETDURATION:")) {
@@ -54,6 +56,12 @@ object ParkHls {
                 sequence = trimmed.substringAfter(':').trim().toLongOrNull() ?: sequence
             }
             if (trimmed == "#EXT-X-ENDLIST") ended = true
+            if (trimmed.startsWith("#EXT-X-MAP:")) {
+                val uri = Regex("""URI="([^"]+)"""").find(trimmed)?.groupValues?.get(1).orEmpty()
+                if (uri.isBlank()) throw ParkException("媒体数据无效", "PARSE")
+                mapUrl = resolve(base, uri)
+                continue
+            }
             if (trimmed.startsWith("#EXT-X-KEY:")) {
                 val parsed = key(trimmed.substringAfter(':'), base)
                 keyUrl = parsed?.first
@@ -67,23 +75,39 @@ object ParkHls {
             segments += resolve(base, trimmed)
             sequence++
         }
-        return Media(segments, lines, duration, ended, keys)
+        return Media(segments, lines, duration, ended, keys, mapUrl)
     }
 
+    /**
+     * Every segment stays on the timeline and is fetched when the player asks.
+     * A finished list is marked VOD so it can be seeked. A list without
+     * ENDLIST stays a live snapshot and does not grow a fake ending.
+     * An init map is rewritten to the local session.
+     */
     fun local(media: Media, segmentPath: (Int) -> String): String {
         val out = StringBuilder()
         var index = 0
+        var typed = false
         for (line in media.lines) {
             val trimmed = line.trim()
             if (trimmed.startsWith("#EXT-X-KEY:")) continue
+            if (trimmed.startsWith("#EXT-X-MAP:")) {
+                if (media.mapUrl != null) out.append("#EXT-X-MAP:URI=\"map.bin\"\n")
+                continue
+            }
             if (trimmed.isEmpty() || trimmed.startsWith("#")) {
                 out.append(line).append('\n')
+                if (media.ended && !typed && trimmed == "#EXTM3U" &&
+                    media.lines.none { it.trim().startsWith("#EXT-X-PLAYLIST-TYPE:") }
+                ) {
+                    out.append("#EXT-X-PLAYLIST-TYPE:VOD\n")
+                    typed = true
+                }
             } else {
                 out.append(segmentPath(index)).append('\n')
                 index++
             }
         }
-        if (!media.ended) out.append("#EXT-X-ENDLIST\n")
         return out.toString()
     }
 

@@ -20,9 +20,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.itemsIndexed as columnItemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,8 +49,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.holyvideo.app.HolyVideoApp
-import com.holyvideo.app.park.ParkPlayerActivity
 import com.holyvideo.app.park.ParkCatalog
+import com.holyvideo.app.park.ParkLayout
 import com.holyvideo.app.park.ParkLoads
 import com.holyvideo.app.park.ParkDecrypt
 import com.holyvideo.app.park.ParkDetail
@@ -56,6 +58,7 @@ import com.holyvideo.app.park.ParkGroup
 import com.holyvideo.app.park.ParkManifest
 import com.holyvideo.app.park.ParkPageImage
 import com.holyvideo.app.park.ParkPlayback
+import com.holyvideo.app.park.ParkSection
 import com.holyvideo.app.park.ParkSourceEntry
 import com.holyvideo.app.park.ParkWork
 import com.holyvideo.app.shell.ShellPlace
@@ -228,16 +231,24 @@ internal fun ParkBrowseScreen(
     onOpenDetail: (String, String, String) -> Unit,
 ) {
     val catalogId = place.cmsCatalogId
+    val detailOpen = place.page == com.holyvideo.app.shell.ShellPage.CmsDetail && place.cmsVodId.isNotBlank()
+    var heldDetail by remember(catalogId) { mutableStateOf(Triple("", "", "")) }
+    val currentDetail = Triple(place.cmsVodId, place.cmsTitle, place.cmsPic)
+    if (detailOpen && heldDetail != currentDetail) heldDetail = currentDetail
+    val detail = if (detailOpen) currentDetail else heldDetail
     Box(Modifier.fillMaxSize()) {
         ParkSourcePage(library, catalogId, onBack, onOpenDetail)
-        CatalogPageSlide(visible = place.page == com.holyvideo.app.shell.ShellPage.CmsDetail && place.cmsVodId.isNotBlank(), animate = true) {
-            ParkDetailPage(
-                catalogId = catalogId,
-                workId = place.cmsVodId,
-                title = place.cmsTitle,
-                cover = place.cmsPic,
-                onBack = onBack,
-            )
+        CatalogPageSlide(visible = detailOpen, animate = true) {
+            if (detail.first.isNotBlank()) {
+                ParkDetailPage(
+                    catalogId = catalogId,
+                    workId = detail.first,
+                    title = detail.second,
+                    cover = detail.third,
+                    onBack = onBack,
+                    onOpen = onOpenDetail,
+                )
+            }
         }
     }
 }
@@ -258,6 +269,8 @@ private fun ParkSourcePage(
     var query by remember(catalogId) { mutableStateOf("") }
     var submitted by remember(catalogId) { mutableStateOf("") }
     var items by remember(catalogId) { mutableStateOf<List<ParkWork>>(emptyList()) }
+    var sections by remember(catalogId) { mutableStateOf<List<ParkSection>>(emptyList()) }
+    var playback by remember(catalogId) { mutableStateOf<ParkShow?>(null) }
     var page by remember(catalogId) { mutableIntStateOf(1) }
     var cursor by remember(catalogId) { mutableStateOf<String?>(null) }
     var hasNext by remember(catalogId) { mutableStateOf(false) }
@@ -289,6 +302,7 @@ private fun ParkSourcePage(
         loading = true
         error = ""
         items = emptyList()
+        sections = emptyList()
         page = 1
         cursor = null
         try {
@@ -300,6 +314,7 @@ private fun ParkSourcePage(
             ensureActive()
             if (loadTicket != ticket) return@LaunchedEffect
             items = loaded.items
+            sections = loaded.sections
             page = loaded.page
             cursor = loaded.cursor
             hasNext = loaded.hasNext
@@ -307,12 +322,20 @@ private fun ParkSourcePage(
             if (loadTicket != ticket) throw failure
             val message = ParkLoads.failureMessage(failure, "加载失败") ?: throw failure
             items = emptyList()
+            sections = emptyList()
             error = message
         } finally {
             if (loadTicket == ticket) loading = false
         }
         if (current.key.isBlank()) return@LaunchedEffect
     }
+    val kind = ParkLayout.kind(
+        manifest?.type.orEmpty(),
+        manifest?.browseLayout.orEmpty(),
+        items.map { it.presentation },
+        sections.size,
+    )
+    Box(Modifier.fillMaxSize()) {
     HolyPage(
         title = title,
         pageGlass = true,
@@ -367,65 +390,102 @@ private fun ParkSourcePage(
                 }
             }
             when {
-                loading && items.isEmpty() -> Box(Modifier.fillMaxWidth().padding(top = 28.dp), contentAlignment = Alignment.Center) {
+                loading && items.isEmpty() && sections.isEmpty() -> Box(Modifier.fillMaxWidth().padding(top = 28.dp), contentAlignment = Alignment.Center) {
                     InfiniteProgressIndicator()
                 }
-                error.isNotBlank() && items.isEmpty() -> Text(
-                    error,
-                    modifier = Modifier.padding(HolyPageGutterDp.dp),
-                    color = MiuixTheme.colorScheme.onSurface,
-                    style = MiuixTheme.textStyles.body2,
-                )
-                items.isEmpty() && !loading -> Text(
+                error.isNotBlank() && items.isEmpty() && sections.isEmpty() -> Column(Modifier.padding(HolyPageGutterDp.dp)) {
+                    Text(error, color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2)
+                    Text(
+                        "重试",
+                        modifier = Modifier
+                            .padding(top = 12.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { reload++ }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        color = MiuixTheme.colorScheme.primary,
+                        style = MiuixTheme.textStyles.button,
+                    )
+                }
+                items.isEmpty() && sections.isEmpty() && !loading -> Text(
                     "这里还没有内容。",
                     modifier = Modifier.padding(HolyPageGutterDp.dp),
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     style = MiuixTheme.textStyles.body2,
                 )
-                else -> LazyVerticalGrid(
-                    columns = GridCells.Adaptive(148.dp),
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = HolyPageGutterDp.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    itemsIndexed(items, key = { index, item -> "$index:${item.id}" }) { index, item ->
-                        if (index >= items.lastIndex - 2 && hasNext && !loading) {
-                            LaunchedEffect(page, cursor, index) {
-                                val ticket = ++loadTicket
-                                loading = true
-                                val next = page + 1
+                else -> {
+                    val openWork: (ParkWork) -> Unit = { item ->
+                        if (manifest?.category == "shortvideo") {
+                            scope.launch {
                                 try {
-                                    val loaded = if (submitted.isNotBlank()) {
-                                        app.repository.park.search(catalogId, submitted, next, cursor)
-                                    } else {
-                                        app.repository.park.feed(catalogId, feed, next, cursor)
-                                    }
-                                    ensureActive()
-                                    if (loadTicket != ticket) return@LaunchedEffect
-                                    items = items + loaded.items
-                                    page = loaded.page
-                                    cursor = loaded.cursor
-                                    hasNext = loaded.hasNext
+                                    playback = openParkShow(context, app, catalogId, item.id, "_", item.title)
                                 } catch (failure: Throwable) {
-                                    if (ParkLoads.failureMessage(failure, "加载失败") == null || loadTicket != ticket) throw failure
-                                } finally {
-                                    if (loadTicket == ticket) loading = false
+                                    error = ParkLoads.failureMessage(failure, "没有播放地址") ?: throw failure
+                                }
+                            }
+                        } else {
+                            onOpenDetail(item.id, item.title, item.cover)
+                        }
+                    }
+                    when (kind) {
+                        ParkLayout.Kind.Sections -> LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = HolyPageGutterDp.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            columnItemsIndexed(sections, key = { index, section -> "$index:${section.title}" }) { index, section ->
+                                if (index >= sections.lastIndex && hasNext && !loading) {
+                                    ParkAppend(app, catalogId, submitted, feed, page, cursor, { loadTicket }, { loadTicket = it }, { loading = it }) { loaded ->
+                                        items = items + loaded.items
+                                        sections = sections + loaded.sections
+                                        page = loaded.page
+                                        cursor = loaded.cursor
+                                        hasNext = loaded.hasNext
+                                    }
+                                }
+                                Text(section.title.ifBlank { "分组" }, color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body1)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 8.dp)) {
+                                    columnItemsIndexed(section.items, key = { index, item -> "$index:${item.id}" }) { _, item ->
+                                        ParkWorkCard(item, manifest, catalogId, ParkLayout.Kind.Grid, Modifier.width(148.dp)) { openWork(item) }
+                                    }
                                 }
                             }
                         }
-                        ParkWorkCard(item, manifest, catalogId) {
-                            val current = manifest
-                            if (current?.category == "shortvideo") {
-                                scope.launch {
-                                    try {
-                                        playPark(context, app, catalogId, item.id, "_", item.title, item.cover)
-                                    } catch (failure: Throwable) {
-                                        error = ParkLoads.failureMessage(failure, "没有播放地址") ?: throw failure
+                        ParkLayout.Kind.List, ParkLayout.Kind.Posts -> LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = HolyPageGutterDp.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            columnItemsIndexed(items, key = { index, item -> "$index:${item.id}" }) { index, item ->
+                                if (index >= items.lastIndex - 2 && hasNext && !loading) {
+                                    ParkAppend(app, catalogId, submitted, feed, page, cursor, { loadTicket }, { loadTicket = it }, { loading = it }) { loaded ->
+                                        items = items + loaded.items
+                                        sections = sections + loaded.sections
+                                        page = loaded.page
+                                        cursor = loaded.cursor
+                                        hasNext = loaded.hasNext
                                     }
                                 }
-                            } else {
-                                onOpenDetail(item.id, item.title, item.cover)
+                                ParkWorkCard(item, manifest, catalogId, kind, Modifier.fillMaxWidth()) { openWork(item) }
+                            }
+                        }
+                        else -> LazyVerticalGrid(
+                            columns = GridCells.Adaptive(148.dp),
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = HolyPageGutterDp.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            itemsIndexed(items, key = { index, item -> "$index:${item.id}" }) { index, item ->
+                                if (index >= items.lastIndex - 2 && hasNext && !loading) {
+                                    ParkAppend(app, catalogId, submitted, feed, page, cursor, { loadTicket }, { loadTicket = it }, { loading = it }) { loaded ->
+                                        items = items + loaded.items
+                                        sections = sections + loaded.sections
+                                        page = loaded.page
+                                        cursor = loaded.cursor
+                                        hasNext = loaded.hasNext
+                                    }
+                                }
+                                ParkWorkCard(item, manifest, catalogId, ParkLayout.Kind.Grid, Modifier.fillMaxWidth()) { openWork(item) }
                             }
                         }
                     }
@@ -433,13 +493,114 @@ private fun ParkSourcePage(
             }
         }
     }
+    playback?.let { playing ->
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            ParkStage(
+                show = playing,
+                closeOnBack = true,
+                onClose = { playback = null },
+                onQuality = { index -> playback = switchParkShow(context, app, playing, index) },
+            )
+        }
+    }
+    }
 }
 
 @Composable
-private fun ParkWorkCard(work: ParkWork, manifest: ParkManifest?, catalogId: String, onClick: () -> Unit) {
+private fun ParkAppend(
+    app: HolyVideoApp,
+    catalogId: String,
+    submitted: String,
+    feed: String,
+    page: Int,
+    cursor: String?,
+    ticket: () -> Int,
+    setTicket: (Int) -> Unit,
+    setLoading: (Boolean) -> Unit,
+    onLoaded: (com.holyvideo.app.park.ParkPage) -> Unit,
+) {
+    LaunchedEffect(page, cursor) {
+        val mine = ticket() + 1
+        setTicket(mine)
+        setLoading(true)
+        val next = page + 1
+        try {
+            val loaded = if (submitted.isNotBlank()) {
+                app.repository.park.search(catalogId, submitted, next, cursor)
+            } else {
+                app.repository.park.feed(catalogId, feed, next, cursor)
+            }
+            ensureActive()
+            if (ticket() != mine) return@LaunchedEffect
+            onLoaded(loaded)
+        } catch (failure: Throwable) {
+            if (ParkLoads.failureMessage(failure, "加载失败") == null || ticket() != mine) throw failure
+        } finally {
+            if (ticket() == mine) setLoading(false)
+        }
+    }
+}
+
+@Composable
+private fun ParkWorkCard(
+    work: ParkWork,
+    manifest: ParkManifest?,
+    catalogId: String,
+    kind: ParkLayout.Kind,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+    val wide = kind == ParkLayout.Kind.List || kind == ParkLayout.Kind.Posts
+    if (wide) {
+        Row(modifier.clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+            ParkPoster(
+                work,
+                manifest,
+                catalogId,
+                Modifier.width(if (kind == ParkLayout.Kind.Posts) 72.dp else 112.dp).height(84.dp).clip(RoundedCornerShape(14.dp)),
+            )
+            Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                Text(work.title, color = colors.onSurface, style = styles.body1, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (work.subtitle.isNotBlank()) {
+                    Text(
+                        work.subtitle,
+                        modifier = Modifier.padding(top = 4.dp),
+                        color = colors.onSurfaceVariantSummary,
+                        style = styles.footnote1,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    } else {
+        Column(modifier.clickable(onClick = onClick)) {
+            ParkPoster(work, manifest, catalogId, Modifier.fillMaxWidth().height(196.dp).clip(RoundedCornerShape(16.dp)))
+            Text(
+                work.title,
+                modifier = Modifier.padding(top = 6.dp),
+                color = colors.onSurface,
+                style = styles.body2,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ParkPoster(work: ParkWork, manifest: ParkManifest?, catalogId: String, modifier: Modifier) {
+    if (work.cover.isBlank()) {
+        Box(modifier.background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) {
+            Icon(
+                if (manifest?.imageSource() == true || work.presentation == "media") HolyIcons.Resources else HolyIcons.Play,
+                contentDescription = null,
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
+    } else {
         ParkRemoteImage(
             catalogId = catalogId,
             url = work.cover,
@@ -450,16 +611,8 @@ private fun ParkWorkCard(work: ParkWork, manifest: ParkManifest?, catalogId: Str
             browserImages = manifest?.imageBrowser == true,
             imageOrigin = manifest?.imageOrigin.orEmpty(),
             homepage = manifest?.homepage.orEmpty(),
-            modifier = Modifier.fillMaxWidth().height(196.dp).clip(RoundedCornerShape(16.dp)),
+            modifier = modifier,
             scale = ContentScale.Crop,
-        )
-        Text(
-            work.title,
-            modifier = Modifier.padding(top = 6.dp),
-            color = colors.onSurface,
-            style = styles.body2,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -471,17 +624,26 @@ private fun ParkDetailPage(
     title: String,
     cover: String,
     onBack: () -> Unit,
+    onOpen: (String, String, String) -> Unit,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as HolyVideoApp
     var detail by remember(catalogId, workId) { mutableStateOf<ParkDetail?>(null) }
     var manifest by remember(catalogId) { mutableStateOf<ParkManifest?>(null) }
+    var related by remember(catalogId, workId) { mutableStateOf<List<ParkWork>>(emptyList()) }
+    var relatedSections by remember(catalogId, workId) { mutableStateOf<List<ParkSection>>(emptyList()) }
     var error by remember(catalogId, workId) { mutableStateOf("") }
     var loading by remember(catalogId, workId) { mutableStateOf(true) }
     var reading by remember(catalogId, workId) { mutableStateOf<String?>(null) }
+    var playback by remember(catalogId, workId) { mutableStateOf<ParkShow?>(null) }
+    var attempt by remember(catalogId, workId) { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     BackHandler(enabled = reading != null) { reading = null }
-    LaunchedEffect(catalogId, workId) {
+    LaunchedEffect(catalogId, workId, attempt) {
+        if (workId.isBlank()) {
+            loading = false
+            return@LaunchedEffect
+        }
         loading = true
         error = ""
         try {
@@ -490,13 +652,29 @@ private fun ParkDetailPage(
             ensureActive()
             manifest = loadedManifest
             detail = loadedDetail
+            related = loadedDetail.related
+            relatedSections = loadedDetail.relatedSections
         } catch (failure: Throwable) {
             error = ParkLoads.failureMessage(failure, "详情没有打开") ?: throw failure
+        } finally {
+            loading = false
         }
-        loading = false
+    }
+    LaunchedEffect(detail?.id, manifest?.canRelated) {
+        val shown = detail ?: return@LaunchedEffect
+        if (shown.related.isNotEmpty() || shown.relatedSections.isNotEmpty() || manifest?.canRelated != true) return@LaunchedEffect
+        try {
+            val page = app.repository.park.related(catalogId, shown.id)
+            ensureActive()
+            related = page.items
+            relatedSections = page.sections
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Throwable) {
+        }
     }
     val shown = detail
-    val name = shown?.title?.ifBlank { title } ?: title
+    val name = shown?.title?.ifBlank { null } ?: title.ifBlank { "详情" }
     Box(Modifier.fillMaxSize()) {
         HolyPage(
             title = name,
@@ -509,27 +687,40 @@ private fun ParkDetailPage(
                 }
             },
         ) {
+            playback?.let { playing ->
+                ParkStage(
+                    show = playing,
+                    closeOnBack = false,
+                    onClose = { playback = null },
+                    onQuality = { index -> playback = switchParkShow(context, app, playing, index) },
+                )
+            }
             if (loading && shown == null) {
                 InfiniteProgressIndicator(Modifier.padding(top = 24.dp).align(Alignment.CenterHorizontally))
             }
             if (error.isNotBlank()) {
                 Text(error, color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2)
+                Text(
+                    "重试",
+                    modifier = Modifier
+                        .padding(top = 12.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { attempt++ }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    color = MiuixTheme.colorScheme.primary,
+                    style = MiuixTheme.textStyles.button,
+                )
             }
             if (shown != null) {
                 val image = shown.imageSource(manifest)
-                ParkRemoteImage(
-                    catalogId = catalogId,
-                    url = shown.cover.ifBlank { cover },
-                    headers = manifest?.imageHeaders.orEmpty(),
-                    decrypt = manifest?.imageDecrypt,
-                    segments = 0,
-                    maxEdge = 1080,
-                    browserImages = manifest?.imageBrowser == true,
-                    imageOrigin = manifest?.imageOrigin.orEmpty(),
-                    homepage = manifest?.homepage.orEmpty(),
-                    modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(18.dp)),
-                    scale = ContentScale.Crop,
-                )
+                if (playback == null) {
+                    ParkPoster(
+                        shown.toWork(cover),
+                        manifest,
+                        catalogId,
+                        Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(18.dp)),
+                    )
+                }
                 if (shown.description.isNotBlank()) {
                     Text(
                         shown.description,
@@ -559,7 +750,7 @@ private fun ParkDetailPage(
                             } else if (manifest?.canVideos == true) {
                                 scope.launch {
                                     try {
-                                        playPark(context, app, catalogId, shown.id, shown.readId(), shown.title, shown.cover)
+                                        playback = openParkShow(context, app, catalogId, shown.id, shown.readId(), shown.title)
                                     } catch (failure: Throwable) {
                                         error = ParkLoads.failureMessage(failure, "没有播放地址") ?: throw failure
                                     }
@@ -590,7 +781,7 @@ private fun ParkDetailPage(
                                     if (image) reading = chapter.id
                                     else scope.launch {
                                         try {
-                                            playPark(context, app, catalogId, shown.id, chapter.id, shown.title, shown.cover)
+                                            playback = openParkShow(context, app, catalogId, shown.id, chapter.id, shown.title)
                                         } catch (failure: Throwable) {
                                             error = ParkLoads.failureMessage(failure, "没有播放地址") ?: throw failure
                                         }
@@ -599,6 +790,30 @@ private fun ParkDetailPage(
                                 .padding(vertical = 8.dp),
                             color = MiuixTheme.colorScheme.onSurface,
                             style = MiuixTheme.textStyles.body1,
+                        )
+                    }
+                }
+                val relatedItems = relatedSections.ifEmpty {
+                    if (related.isEmpty()) emptyList() else listOf(ParkSection("相关", related))
+                }
+                relatedItems.forEach { section ->
+                    Text(
+                        section.title.ifBlank { "相关" },
+                        modifier = Modifier.padding(top = 18.dp, bottom = 8.dp),
+                        color = MiuixTheme.colorScheme.onSurface,
+                        style = MiuixTheme.textStyles.body1,
+                    )
+                    section.items.forEach { item ->
+                        Text(
+                            item.title,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpen(item.id, item.title, item.cover) }
+                                .padding(vertical = 8.dp),
+                            color = MiuixTheme.colorScheme.onSurface,
+                            style = MiuixTheme.textStyles.body2,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -796,26 +1011,52 @@ private fun ParkDetail.imageSource(manifest: ParkManifest?): Boolean {
     return manifest.imageSource() || type == "comic"
 }
 
-private suspend fun playPark(
+private suspend fun openParkShow(
     context: android.content.Context,
     app: HolyVideoApp,
     catalogId: String,
     workId: String,
     episodeId: String,
     title: String,
-    cover: String,
-) {
+): ParkShow {
     val videos = app.repository.park.videos(catalogId, workId, episodeId)
     if (videos.isEmpty()) throw IllegalStateException("没有播放地址")
     val document = app.repository.park.manifestDocument(catalogId)
-    val session = com.holyvideo.app.park.ParkMediaSessions.open(context.applicationContext, document, videos, title)
-    try {
-        ParkPlayerActivity.launch(context, session)
-    } catch (failure: Throwable) {
-        com.holyvideo.app.park.ParkMediaSessions.close(session)
-        throw failure
-    }
+    val index = videos.indexOfFirst { it.preferred }.let { if (it < 0) 0 else it }
+    val session = com.holyvideo.app.park.ParkMediaSessions.open(
+        context.applicationContext,
+        document,
+        videos,
+        title,
+        videos[index],
+    )
+    return ParkShow(session, title, videos, index, catalogId, workId, episodeId)
 }
+
+private suspend fun switchParkShow(
+    context: android.content.Context,
+    app: HolyVideoApp,
+    show: ParkShow,
+    index: Int,
+): ParkShow {
+    val video = show.videos.getOrNull(index) ?: return show
+    val document = app.repository.park.manifestDocument(show.catalogId)
+    val session = com.holyvideo.app.park.ParkMediaSessions.open(
+        context.applicationContext,
+        document,
+        show.videos,
+        show.title,
+        video,
+    )
+    return show.copy(session = session, index = index)
+}
+
+private fun ParkDetail.toWork(fallbackCover: String): ParkWork = ParkWork(
+    id = id,
+    title = title,
+    cover = cover.ifBlank { fallbackCover },
+    subtitle = "",
+)
 
 private fun parkInitials(name: String): String {
     val letters = name.filter { !it.isWhitespace() }

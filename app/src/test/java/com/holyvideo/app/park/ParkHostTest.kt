@@ -109,6 +109,11 @@ class ParkHostTest {
         assertTrue(ParkDocument.accept("interactive", 8000, 2, false))
         assertFalse(ParkDocument.accept("interactive", 8000, 2, true))
         assertTrue(ParkDocument.accept("complete", 400, 1, false))
+        assertFalse(ParkDocument.settled("complete", 400, 400, false))
+        assertTrue(ParkDocument.settled("complete", 400, 500, false))
+        assertTrue(ParkDocument.settled("interactive", 2_000, 500, false))
+        assertFalse(ParkDocument.settled("interactive", 2_000, 500, true))
+        assertFalse(ParkDocument.settled("loading", 2_000, 800, false))
         val packed = "playlist.m3u8".repeat(20_000)
         val parts = ParkDocument.chunks(packed)
         assertTrue(parts.size > 1)
@@ -138,7 +143,11 @@ class ParkHostTest {
         assertTrue(engine.contains("closedEvals"))
         assertTrue(engine.contains("ParkRuntimePool"))
         assertFalse(screens.contains("CmsPlayerActivity"))
-        assertTrue(screens.contains("ParkPlayerActivity"))
+        assertFalse(screens.contains("ParkPlayerActivity"))
+        assertTrue(screens.contains("ParkStage"))
+        assertTrue(screens.contains("重试"))
+        val manifest = File(repoRoot(), "app/src/main/AndroidManifest.xml").readText()
+        assertFalse(manifest.contains("sensorLandscape"))
     }
 
     @Test
@@ -220,7 +229,31 @@ class ParkHostTest {
         val local = ParkHls.local(media) { index -> "s/$index" }
         assertTrue(local.contains("s/0"))
         assertTrue(local.contains("s/1"))
+        assertFalse(local.contains("#EXT-X-ENDLIST"))
         assertFalse(local.contains("https://cdn.example/a.ts"))
+        val mapped = ParkHls.media(
+            """
+            #EXTM3U
+            #EXT-X-MAP:URI="init.mp4"
+            #EXTINF:6,
+            https://cdn.example/a.m4s
+            #EXT-X-ENDLIST
+            """.trimIndent(),
+            "https://cdn.example/list.m3u8",
+        )
+        assertEquals("https://cdn.example/init.mp4", mapped.mapUrl)
+        val rewrittenMap = ParkHls.local(mapped) { index -> "s/$index" }
+        assertTrue(rewrittenMap.contains("#EXT-X-MAP:URI=\"map.bin\""))
+        assertFalse(rewrittenMap.contains("https://cdn.example/init.mp4"))
+        assertTrue(rewrittenMap.contains("#EXT-X-PLAYLIST-TYPE:VOD"))
+        assertTrue(rewrittenMap.contains("#EXT-X-ENDLIST"))
+        val many = (0 until 121).joinToString("\n") { index -> "#EXTINF:6,\nhttps://cdn.example/$index.ts" }
+        val longList = ParkHls.media("#EXTM3U\n$many\n#EXT-X-ENDLIST\n", "https://cdn.example/list.m3u8")
+        val longLocal = ParkHls.local(longList) { index -> "s/$index" }
+        assertEquals(121, longList.segments.size)
+        assertTrue(longLocal.contains("s/0"))
+        assertTrue(longLocal.contains("s/120"))
+        assertTrue(longList.ended)
         val encrypted = """
             #EXTM3U
             #EXT-X-TARGETDURATION:6
@@ -251,6 +284,21 @@ class ParkHostTest {
         assertTrue(ParkRemux.longTransportPlaylist(121, "https://cdn.example/a.ts"))
         assertFalse(ParkRemux.longTransportPlaylist(121, "https://cdn.example/a.m4s"))
         assertFalse(ParkRemux.singleTransportStream("hls", "https://cdn.example/a.m3u8", 40))
+        assertEquals("xvsr-912", ParkIds.work("https://missav.ai/dm18/cn/xvsr-912"))
+        assertEquals("xvsr-912", ParkIds.work("xvsr-912"))
+        assertEquals(ParkLayout.Kind.Grid, ParkLayout.kind("video", "", listOf("work"), 0))
+        assertEquals(ParkLayout.Kind.List, ParkLayout.kind("video", "list", listOf("work"), 0))
+        assertEquals(ParkLayout.Kind.Posts, ParkLayout.kind("video", "grid", listOf("post"), 0))
+        assertEquals(ParkLayout.Kind.Sections, ParkLayout.kind("comic", "", listOf("work"), 2))
+        val grouped = ParkModels.page(
+            Json.parseToJsonElement(
+                """{"sections":[{"title":"推荐","items":[{"id":"1","title":"甲"}]},{"title":"最新","items":[{"id":"2","title":"乙","cover":""}]}],"page":1,"hasNext":false}""",
+            ),
+            1,
+        )
+        assertEquals(2, grouped.sections.size)
+        assertEquals(ParkLayout.Kind.Sections, ParkLayout.kind("comic", "", grouped.items.map { it.presentation }, grouped.sections.size))
+        assertEquals("", grouped.sections[1].items.single().cover)
     }
 
     @Test
