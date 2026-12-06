@@ -512,15 +512,16 @@ class FeedAdapter(
             if (item.mediaType == "telegram" && !item.mp4Url.startsWith("http")) {
                 telegramFullTried = false
                 sawFrame = false
-                binding.buffering.visibility = View.VISIBLE
                 hideStatus()
+                // Keep the still up; only spin when there is no cover to look at.
+                showWaitingChrome(item)
                 onTelegram?.invoke(item, if (seekMs >= 0L) seekMs else 0L, stayPaused)
                 return
             }
             if (item.mediaType == "pikpak") {
                 sawFrame = false
-                binding.buffering.visibility = View.VISIBLE
                 hideStatus()
+                showWaitingChrome(item)
                 onPikPak?.invoke(item, if (seekMs >= 0L) seekMs else 0L, stayPaused)
                 return
             }
@@ -962,7 +963,8 @@ class FeedAdapter(
             val cover = item.previewImageUrl.ifBlank { previewOf?.invoke(item.mediaKey).orEmpty() }
             keepCover = stream && cover.isNotBlank()
             showCover(cover)
-            binding.buffering.visibility = View.VISIBLE
+            // Cover-backed streams should not flash a full-screen spinner over the still.
+            binding.buffering.visibility = if (keepCover) View.GONE else View.VISIBLE
             binding.seek.isEnabled = true
             if (seekMs > 0L) {
                 pendingSeekMs = seekMs
@@ -983,7 +985,14 @@ class FeedAdapter(
                     GSYVideoView.CURRENT_STATE_PREPAREING,
                     GSYVideoView.CURRENT_STATE_PLAYING_BUFFERING_START,
                     -> {
-                        binding.buffering.visibility = View.VISIBLE
+                        val showSpinner = when {
+                            // First open with a cover: still is enough; wait for the frame.
+                            stream && keepCover && !sawFrame &&
+                                state == GSYVideoView.CURRENT_STATE_PREPAREING -> false
+                            // Real rebuffer after a frame, or no cover at all.
+                            else -> true
+                        }
+                        binding.buffering.visibility = if (showSpinner) View.VISIBLE else View.GONE
                         if (state == GSYVideoView.CURRENT_STATE_PLAYING_BUFFERING_START &&
                             !stream &&
                             url.startsWith("http")
@@ -1408,7 +1417,6 @@ class FeedAdapter(
 
         fun showBufferNote(message: String) {
             showTapTrace()
-            binding.buffering.visibility = View.VISIBLE
             val item = clip
             val cover = item?.previewImageUrl.orEmpty().ifBlank {
                 previewOf?.invoke(item?.mediaKey.orEmpty()).orEmpty()
@@ -1416,11 +1424,27 @@ class FeedAdapter(
             if ((item?.mediaType == "telegram" || item?.mediaType == "pikpak") && cover.isNotBlank()) {
                 keepCover = true
                 showCover(cover)
+                // Do not put a spinner on top of the still while TDLib / PikPak resolve.
+                binding.buffering.visibility = View.GONE
                 hideStatus()
                 return
             }
             keepCover = false
+            binding.buffering.visibility = View.VISIBLE
             showStatus("正在缓冲", message, retry = false, rematch = false)
+        }
+
+        /** Spinner only when there is no still to cover the wait. */
+        private fun showWaitingChrome(item: ClipEntity) {
+            val cover = item.previewImageUrl.ifBlank { previewOf?.invoke(item.mediaKey).orEmpty() }
+            if (cover.isNotBlank()) {
+                keepCover = true
+                showCover(cover)
+                binding.buffering.visibility = View.GONE
+            } else {
+                keepCover = false
+                binding.buffering.visibility = View.VISIBLE
+            }
         }
 
         fun showReadFailure(message: String) {

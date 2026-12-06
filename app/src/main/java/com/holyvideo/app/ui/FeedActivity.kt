@@ -734,6 +734,20 @@ class FeedActivity : AppCompatActivity() {
             neighbors = neighborTargets(state.clips, position, adapter.qualityTier),
             prefetch = state.player.prefetch,
         )
+        // Start the next X ExoPlayer warm immediately. Byte prefetch still waits for
+        // onEffectivePlaying so the current clip keeps the HTTP budget; the warm slot
+        // uses its own player and can finish prepare before the next swipe.
+        if (http && xPlayback.enabled && state.player.prefetch && state.player.xWarm) {
+            val next = state.clips.getOrNull(position + 1)
+            if (next != null && next.mp4Url.startsWith("http")) {
+                val nextUrl = next.playbackUrl(adapter.qualityTier)
+                when (val offer = xPlayback.offer(currentIsHttp = true, nextUrl = nextUrl)) {
+                    XOffer.PREPARE -> PlaybackDebug.note("x-prepare-early", "url" to nextUrl)
+                    XOffer.ALREADY -> PlaybackDebug.note("x-prepare-early", "url" to nextUrl, "kept" to "true")
+                    XOffer.SKIP -> Unit
+                }
+            }
+        }
     }
 
     private fun neighborTargets(clips: List<ClipEntity>, position: Int, tier: QualityTier): List<NeighborTarget> {

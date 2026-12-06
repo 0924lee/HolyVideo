@@ -391,10 +391,11 @@ private class GatedLoadControl : DefaultLoadControl(
     }
 
     private companion object {
-        const val MIN_BUFFER_MS = 1_500
+        const val MIN_BUFFER_MS = 1_200
         const val MAX_BUFFER_MS = 2_500
-        const val PLAYBACK_MS = 1_000
-        const val REBUFFER_MS = 1_500
+        // Warm promote should be allowed to start once ~0.5s of media is buffered.
+        const val PLAYBACK_MS = 500
+        const val REBUFFER_MS = 1_000
         const val TARGET_BYTES = 3 * 1024 * 1024
     }
 }
