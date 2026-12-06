@@ -5,7 +5,6 @@ import android.content.Context
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
@@ -23,6 +22,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.NonCancellable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
@@ -35,10 +35,10 @@ import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 
 /**
- * Site requests that ask for a browser. The WebView is attached to the
- * resumed activity so loading and layout actually finish, then the document
- * is polled instead of waiting for a single onPageFinished. Page text comes
- * back through the bridge in pieces.
+ * Site requests that ask for a browser. The WebView stays off the Compose
+ * hierarchy: inserting it into the current screen cancels the load that is
+ * still reading it. The document is polled, then returned through the bridge
+ * in pieces so a large page is not cut off.
  */
 @SuppressLint("SetJavaScriptEnabled")
 class ParkBrowser(
@@ -51,20 +51,12 @@ class ParkBrowser(
     private var view: WebView? = null
     private var generation = 0
 
-    init {
-        ParkHostActivity.whenGone { activity ->
-            val web = view ?: return@whenGone
-            val parent = web.parent as? View ?: return@whenGone
-            if (parent.context === activity) (parent as? ViewGroup)?.removeView(web)
-        }
-    }
-
     suspend fun fetch(request: ParkRequest): ParkHttpResult {
         return mutex.withLock {
             try {
                 withContext(Dispatchers.Main) {
                     val web = ensure()
-                    attach(web)
+                    prepare(web)
                     withTimeout(request.timeoutMs.coerceIn(8_000L, 35_000L)) {
                         val method = request.method.uppercase()
                         if (request.responseBase64 || (method != "GET" && method != "HEAD")) {
@@ -106,14 +98,12 @@ class ParkBrowser(
         return created
     }
 
-    private fun attach(web: WebView) {
-        val activity = ParkHostActivity.current() ?: return
-        val root = activity.window?.decorView as? ViewGroup ?: return
-        if (web.parent === root) return
-        (web.parent as? ViewGroup)?.removeView(web)
-        web.alpha = 0f
-        web.translationX = -8000f
-        root.addView(web, ViewGroup.LayoutParams(1080, 1800))
+    private fun prepare(web: WebView) {
+        web.onResume()
+        val width = View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY)
+        val height = View.MeasureSpec.makeMeasureSpec(1800, View.MeasureSpec.EXACTLY)
+        web.measure(width, height)
+        web.layout(0, 0, 1080, 1800)
     }
 
     private suspend fun readDocument(web: WebView, request: ParkRequest): ParkHttpResult {
@@ -122,7 +112,8 @@ class ParkBrowser(
         val status = AtomicInteger(200)
         val startedNav = java.util.concurrent.atomic.AtomicBoolean(false)
         val landed = java.util.concurrent.atomic.AtomicReference("")
-        web.webViewClient = client(request.url, status, startedNav, landed)
+        val before = readLocation(web)
+        web.webViewClient = client(status, startedNav, landed)
         web.loadUrl(request.url, extraHeaders(request.headers))
         val started = SystemClock.uptimeMillis()
         var lastLength = -1
@@ -132,7 +123,6 @@ class ParkBrowser(
             coroutineContext.ensureActive()
             if (ticket != generation) throw ParkException("页面已切换", "CANCELLED", url = request.url)
             kotlinx.coroutines.delay(350)
-            if (!startedNav.get()) continue
             val probe = probe(web) ?: continue
             if (probe.challenge) {
                 stable = 0
@@ -143,19 +133,22 @@ class ParkBrowser(
                 }
                 continue
             }
-            if (!ParkDocument.sameHost(request.url, probe.href)) continue
             val requested = ParkDocument.sameDocument(request.url, probe.href)
-            val committed = requested || ParkDocument.sameDocument(landed.get(), probe.href)
-            if (!committed) continue
+            val stillThePreviousPage = requested && before.isNotBlank() &&
+                ParkDocument.sameDocument(request.url, before) && !startedNav.get()
+            if (stillThePreviousPage) continue
+            val landedHere = startedNav.get() && probe.href.isNotBlank() && probe.href != before &&
+                ParkDocument.sameDocument(landed.get(), probe.href)
+            if (!requested && !landedHere) continue
             stable = if (probe.length == lastLength) stable + 1 else 0
             lastLength = probe.length
             if (!ParkDocument.accept(probe.ready, probe.length, stable, false)) continue
-            if (requested) {
+            if (requested && ParkDocument.sameHost(request.url, probe.href)) {
                 val html = dump(web, probe.href)
                 if (html.length >= 200 && !ParkDocument.challenge("", html)) {
                     return result(request, status.get(), html, probe.href)
                 }
-            } else {
+            } else if (landedHere) {
                 return pageFetch(web, request)
             }
         }
@@ -167,7 +160,7 @@ class ParkBrowser(
         if (origin.startsWith("http") && !ParkDocument.sameHost(origin, here)) {
             applyCookies(request)
             val status = AtomicInteger(200)
-            web.webViewClient = client(origin, status, java.util.concurrent.atomic.AtomicBoolean(true), java.util.concurrent.atomic.AtomicReference(origin))
+            web.webViewClient = client(status, java.util.concurrent.atomic.AtomicBoolean(true), java.util.concurrent.atomic.AtomicReference(origin))
             web.loadUrl(origin, extraHeaders(request.headers))
             val started = SystemClock.uptimeMillis()
             var clicked = false
@@ -195,7 +188,6 @@ class ParkBrowser(
     }
 
     private fun client(
-        allowed: String,
         status: AtomicInteger,
         startedNav: java.util.concurrent.atomic.AtomicBoolean,
         landed: java.util.concurrent.atomic.AtomicReference<String>,
@@ -208,11 +200,6 @@ class ParkBrowser(
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
             if (request.isForMainFrame) status.set(errorResponse.statusCode)
-        }
-
-        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-            if (!request.isForMainFrame) return false
-            return !ParkDocument.sameHost(allowed, request.url?.toString().orEmpty())
         }
     }
 
@@ -313,22 +300,24 @@ class ParkBrowser(
     }
 
     private suspend fun probe(web: WebView): Probe? {
-        val raw = eval(
-            web,
-            """
-            (function(){
-              var html = document.documentElement ? document.documentElement.outerHTML : '';
-              var title = document.title || '';
-              var head = title + '\n' + html.slice(0, 4000);
-              return JSON.stringify({
-                ready: document.readyState || '',
-                href: location.href || '',
-                length: html.length,
-                challenge: /challenges\.cloudflare\.com|cf-challenge|just a moment/i.test(head)
-              });
-            })()
-            """.trimIndent(),
-        )
+        val raw = withTimeoutOrNull(3_000) {
+            eval(
+                web,
+                """
+                (function(){
+                  var html = document.documentElement ? document.documentElement.outerHTML : '';
+                  var title = document.title || '';
+                  var head = title + '\n' + html.slice(0, 4000);
+                  return JSON.stringify({
+                    ready: document.readyState || '',
+                    href: location.href || '',
+                    length: html.length,
+                    challenge: /challenges\.cloudflare\.com|cf-challenge|just a moment/i.test(head)
+                  });
+                })()
+                """.trimIndent(),
+            )
+        } ?: return null
         val obj = runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
         return Probe(
             ready = obj.str("ready"),
@@ -338,7 +327,8 @@ class ParkBrowser(
         )
     }
 
-    private suspend fun readLocation(web: WebView): String = eval(web, "location.href")
+    private suspend fun readLocation(web: WebView): String =
+        withTimeoutOrNull(2_000) { eval(web, "location.href") }.orEmpty()
 
     private suspend fun eval(web: WebView, expression: String): String = kotlinx.coroutines.suspendCancellableCoroutine { cont ->
         web.evaluateJavascript(expression) { raw ->

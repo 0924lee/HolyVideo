@@ -11,10 +11,13 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.annotation.Keep
 import com.holyvideo.app.cms.CmsHeaderPolicy
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -34,8 +37,7 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
+import kotlin.coroutines.coroutineContext
 
 /**
  * One headless WebView per source. The page stays on a private origin and
@@ -57,7 +59,7 @@ class ParkEngine(
     private val browser = ParkBrowser(app, cookies)
 
     suspend fun fetchBytes(source: String, url: String, headers: Map<String, String>, origin: String): ByteArray? {
-        return runCatching {
+        return try {
             val result = browser.fetch(
                 ParkRequest(
                     method = "GET",
@@ -73,9 +75,13 @@ class ParkEngine(
                     origin = origin,
                 ),
             )
-            if (result.status !in 200..299 || result.body.isBlank()) return@runCatching null
-            java.util.Base64.getDecoder().decode(result.body)
-        }.getOrNull()
+            if (result.status !in 200..299 || result.body.isBlank()) null
+            else java.util.Base64.getDecoder().decode(result.body)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Throwable) {
+            null
+        }
     }
     private val http = ParkHttp(cookies) { request -> browser.fetch(request) }
 
@@ -155,6 +161,10 @@ class ParkEngine(
         private val booted = AtomicBoolean(false)
         private val hostCalls = ConcurrentHashMap<String, CompletableDeferred<String>>()
         private val pulls = ConcurrentHashMap<String, List<String>>()
+        private val bridgeJobs = ConcurrentHashMap<String, Pair<Int, Job>>()
+        private val closedEvals = HashSet<Int>()
+        private val bridgeGate = Any()
+        private val evalToken = AtomicInteger()
         private val ids = AtomicInteger()
         private var web: WebView? = null
         private var bridge: JsBridge? = null
@@ -200,12 +210,13 @@ class ParkEngine(
 
         suspend fun eval(expression: String): String {
             ready.await()
+            val token = evalToken.incrementAndGet()
             val id = ids.incrementAndGet().toString()
             val deferred = CompletableDeferred<String>()
             hostCalls[id] = deferred
             withContext(Dispatchers.Main) {
                 web?.evaluateJavascript(
-                    "window.__parkHostCall(${js(id)}, ${js(expression)})",
+                    "window.__parkEpoch=$token;window.__parkHostCall(${js(id)}, ${js(expression)})",
                     null,
                 )
             }
@@ -213,7 +224,19 @@ class ParkEngine(
                 withTimeout(90_000) { deferred.await() }
             } finally {
                 hostCalls.remove(id)
+                if (!coroutineContext.isActive) cancelBridge(token)
             }
+        }
+
+        private fun cancelBridge(token: Int) {
+            val jobs = synchronized(bridgeGate) {
+                closedEvals.add(token)
+                closedEvals.removeIf { it < token - 8 }
+                bridgeJobs.filterValues { it.first == token }.keys.toList().map { bridgeId ->
+                    bridgeJobs.remove(bridgeId)!!.second
+                }
+            }
+            jobs.forEach { it.cancel() }
         }
 
         fun finish(id: String, json: String) {
@@ -224,6 +247,7 @@ class ParkEngine(
             ready.completeExceptionally(ParkException("站点已关闭", "CANCELLED"))
             hostCalls.values.forEach { it.completeExceptionally(ParkException("站点已关闭", "CANCELLED")) }
             hostCalls.clear()
+            cancelBridge(evalToken.get())
             web?.apply {
                 removeJavascriptInterface("ParkBridge")
                 destroy()
@@ -234,24 +258,36 @@ class ParkEngine(
         @Keep
         inner class JsBridge(private val view: WebView) {
             @JavascriptInterface
-            fun post(id: String, name: String, payload: String) {
-                scope.launch {
-                    val outcome = runCatching { dispatch(name, payload) }
-                    val ok = outcome.isSuccess
-                    val reply = outcome.getOrElse { error ->
-                        val park = error as? ParkException ?: ParkException(error.message ?: "网络连接失败", "NETWORK")
-                        ParkReply(errorJson(park))
-                    }
-                    val parts = reply.body?.let { ParkDocument.chunks(it) }.orEmpty()
-                    if (parts.isNotEmpty()) pulls[id] = parts
-                    main.post {
-                        view.evaluateJavascript(
-                            "window.__parkDone(${js(id)}, $ok, ${js(reply.json)}, ${parts.size})",
-                        ) {
-                            pulls.remove(id)
+            fun post(id: String, name: String, payload: String, epoch: String) {
+                val token = epoch.toIntOrNull() ?: return
+                val job = synchronized(bridgeGate) {
+                    if (token != evalToken.get() || token in closedEvals) return
+                    val launched = scope.launch {
+                        var ok = true
+                        val reply = try {
+                            dispatch(name, payload)
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (error: Throwable) {
+                            ok = false
+                            val park = error as? ParkException ?: ParkException(error.message ?: "网络连接失败", "NETWORK")
+                            ParkReply(errorJson(park))
+                        }
+                        val parts = reply.body?.let { ParkDocument.chunks(it) }.orEmpty()
+                        if (parts.isNotEmpty()) pulls[id] = parts
+                        val succeeded = ok
+                        main.post {
+                            view.evaluateJavascript(
+                                "window.__parkDone(${js(id)}, $succeeded, ${js(reply.json)}, ${parts.size})",
+                            ) {
+                                pulls.remove(id)
+                            }
                         }
                     }
+                    bridgeJobs[id] = token to launched
+                    launched
                 }
+                job.invokeOnCompletion { synchronized(bridgeGate) { bridgeJobs.remove(id, token to job) } }
             }
 
             @JavascriptInterface
@@ -362,7 +398,7 @@ class ParkEngine(
                 return new Promise(function(resolve, reject){
                   var id = String(Date.now()) + Math.random().toString(16).slice(2);
                   pending[id] = {resolve: resolve, reject: reject};
-                  ParkBridge.post(id, name, JSON.stringify(payload == null ? null : payload));
+                  ParkBridge.post(id, name, JSON.stringify(payload == null ? null : payload), String(window.__parkEpoch || 0));
                 });
               }
               window.__parkDone = function(id, ok, json, parts){

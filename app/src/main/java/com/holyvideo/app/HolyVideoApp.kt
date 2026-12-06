@@ -11,7 +11,6 @@ import com.holyvideo.app.data.LibraryRepository
 import com.holyvideo.app.data.SettingsStore
 import com.holyvideo.app.pikpak.PikPakStreamSource
 import com.holyvideo.app.player.NeighborPreloader
-import com.holyvideo.app.park.ParkHostActivity
 import com.holyvideo.app.player.PlaybackDebug
 import com.holyvideo.app.player.TwimgHttpFactory
 import com.holyvideo.app.plugin.PluginCoverBridge
@@ -32,7 +31,6 @@ class HolyVideoApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        ParkHostActivity.install(this)
         PikPakStreamSource.appContext = this
         PlaybackDebug.install(File(filesDir, "debug-log"))
         Debuger.disable()

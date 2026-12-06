@@ -27,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.ensureActive
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -49,6 +50,7 @@ import com.holyvideo.app.HolyVideoApp
 import com.holyvideo.app.cms.CmsPlayerActivity
 import com.holyvideo.app.cms.CmsSessions
 import com.holyvideo.app.park.ParkCatalog
+import com.holyvideo.app.park.ParkLoads
 import com.holyvideo.app.park.ParkDecrypt
 import com.holyvideo.app.park.ParkDetail
 import com.holyvideo.app.park.ParkGroup
@@ -263,39 +265,53 @@ private fun ParkSourcePage(
     var loading by remember(catalogId) { mutableStateOf(true) }
     var error by remember(catalogId) { mutableStateOf("") }
     var reload by remember(catalogId) { mutableIntStateOf(0) }
+    var loadTicket by remember(catalogId) { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(catalogId, reload) {
+        val ticket = ++loadTicket
         loading = true
         error = ""
-        runCatching { app.repository.park.manifestFor(catalogId) }
-            .onSuccess {
-                manifest = it
-                if (feed.isBlank()) feed = it.openingFeed()
-            }
-            .onFailure { error = it.message ?: "站点没有打开" }
-        loading = false
+        try {
+            val loaded = app.repository.park.manifestFor(catalogId)
+            ensureActive()
+            manifest = loaded
+            if (feed.isBlank()) feed = loaded.openingFeed()
+        } catch (failure: Throwable) {
+            if (loadTicket != ticket) throw failure
+            error = ParkLoads.failureMessage(failure, "站点没有打开") ?: throw failure
+        } finally {
+            if (loadTicket == ticket) loading = false
+        }
     }
     LaunchedEffect(catalogId, feed, submitted, reload, manifest) {
         val current = manifest ?: return@LaunchedEffect
         if (submitted.isBlank() && feed.isBlank()) return@LaunchedEffect
+        val ticket = ++loadTicket
         loading = true
         error = ""
+        items = emptyList()
         page = 1
         cursor = null
-        val loaded = runCatching {
-            if (submitted.isNotBlank()) app.repository.park.search(catalogId, submitted, 1, null)
-            else app.repository.park.feed(catalogId, feed, 1, null)
-        }
-        loaded.onSuccess {
-            items = it.items
-            page = it.page
-            cursor = it.cursor
-            hasNext = it.hasNext
-        }.onFailure {
+        try {
+            val loaded = if (submitted.isNotBlank()) {
+                app.repository.park.search(catalogId, submitted, 1, null)
+            } else {
+                app.repository.park.feed(catalogId, feed, 1, null)
+            }
+            ensureActive()
+            if (loadTicket != ticket) return@LaunchedEffect
+            items = loaded.items
+            page = loaded.page
+            cursor = loaded.cursor
+            hasNext = loaded.hasNext
+        } catch (failure: Throwable) {
+            if (loadTicket != ticket) throw failure
+            val message = ParkLoads.failureMessage(failure, "加载失败") ?: throw failure
             items = emptyList()
-            error = it.message ?: "加载失败"
+            error = message
+        } finally {
+            if (loadTicket == ticket) loading = false
         }
-        loading = false
         if (current.key.isBlank()) return@LaunchedEffect
     }
     HolyPage(
@@ -377,27 +393,37 @@ private fun ParkSourcePage(
                     itemsIndexed(items, key = { index, item -> "$index:${item.id}" }) { index, item ->
                         if (index >= items.lastIndex - 2 && hasNext && !loading) {
                             LaunchedEffect(page, cursor, index) {
+                                val ticket = ++loadTicket
                                 loading = true
                                 val next = page + 1
-                                val loaded = runCatching {
-                                    if (submitted.isNotBlank()) app.repository.park.search(catalogId, submitted, next, cursor)
-                                    else app.repository.park.feed(catalogId, feed, next, cursor)
+                                try {
+                                    val loaded = if (submitted.isNotBlank()) {
+                                        app.repository.park.search(catalogId, submitted, next, cursor)
+                                    } else {
+                                        app.repository.park.feed(catalogId, feed, next, cursor)
+                                    }
+                                    ensureActive()
+                                    if (loadTicket != ticket) return@LaunchedEffect
+                                    items = items + loaded.items
+                                    page = loaded.page
+                                    cursor = loaded.cursor
+                                    hasNext = loaded.hasNext
+                                } catch (failure: Throwable) {
+                                    if (ParkLoads.failureMessage(failure, "加载失败") == null || loadTicket != ticket) throw failure
+                                } finally {
+                                    if (loadTicket == ticket) loading = false
                                 }
-                                loaded.onSuccess {
-                                    items = items + it.items
-                                    page = it.page
-                                    cursor = it.cursor
-                                    hasNext = it.hasNext
-                                }
-                                loading = false
                             }
                         }
                         ParkWorkCard(item, manifest, catalogId) {
                             val current = manifest
                             if (current?.category == "shortvideo") {
                                 scope.launch {
-                                    runCatching { playPark(context, app, catalogId, item.id, "_", item.title, item.cover, current.homepage) }
-                                        .onFailure { error = it.message ?: "没有播放地址" }
+                                    try {
+                                        playPark(context, app, catalogId, item.id, "_", item.title, item.cover, current.homepage)
+                                    } catch (failure: Throwable) {
+                                        error = ParkLoads.failureMessage(failure, "没有播放地址") ?: throw failure
+                                    }
                                 }
                             } else {
                                 onOpenDetail(item.id, item.title, item.cover)
@@ -459,10 +485,15 @@ private fun ParkDetailPage(
     LaunchedEffect(catalogId, workId) {
         loading = true
         error = ""
-        runCatching {
-            manifest = app.repository.park.manifestFor(catalogId)
-            app.repository.park.detail(catalogId, workId)
-        }.onSuccess { detail = it }.onFailure { error = it.message ?: "详情没有打开" }
+        try {
+            val loadedManifest = app.repository.park.manifestFor(catalogId)
+            val loadedDetail = app.repository.park.detail(catalogId, workId)
+            ensureActive()
+            manifest = loadedManifest
+            detail = loadedDetail
+        } catch (failure: Throwable) {
+            error = ParkLoads.failureMessage(failure, "详情没有打开") ?: throw failure
+        }
         loading = false
     }
     val shown = detail
@@ -528,9 +559,11 @@ private fun ParkDetailPage(
                                 reading = shown.readId()
                             } else if (manifest?.canVideos == true) {
                                 scope.launch {
-                                    runCatching {
+                                    try {
                                         playPark(context, app, catalogId, shown.id, shown.readId(), shown.title, shown.cover, manifest?.homepage.orEmpty())
-                                    }.onFailure { error = it.message ?: "没有播放地址" }
+                                    } catch (failure: Throwable) {
+                                        error = ParkLoads.failureMessage(failure, "没有播放地址") ?: throw failure
+                                    }
                                 }
                             } else if (shown.pageUrl.startsWith("http")) {
                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(shown.pageUrl)))
@@ -557,9 +590,11 @@ private fun ParkDetailPage(
                                 .clickable {
                                     if (image) reading = chapter.id
                                     else scope.launch {
-                                        runCatching {
+                                        try {
                                             playPark(context, app, catalogId, shown.id, chapter.id, shown.title, shown.cover, manifest?.homepage.orEmpty())
-                                        }.onFailure { error = it.message ?: "没有播放地址" }
+                                        } catch (failure: Throwable) {
+                                            error = ParkLoads.failureMessage(failure, "没有播放地址") ?: throw failure
+                                        }
                                     }
                                 }
                                 .padding(vertical = 8.dp),
@@ -600,9 +635,13 @@ private fun ParkReader(
     LaunchedEffect(catalogId, workId, chapterId) {
         loading = true
         error = ""
-        runCatching { app.repository.park.chapter(catalogId, workId, chapterId) }
-            .onSuccess { pages = it.pages }
-            .onFailure { error = it.message ?: "读不了这一话" }
+        try {
+            val loaded = app.repository.park.chapter(catalogId, workId, chapterId).pages
+            ensureActive()
+            pages = loaded
+        } catch (failure: Throwable) {
+            error = ParkLoads.failureMessage(failure, "读不了这一话") ?: throw failure
+        }
         loading = false
     }
     HolyPage(
@@ -692,34 +731,47 @@ private fun ParkRemoteImage(
     LaunchedEffect(url, token, segments, decrypt, index) {
         image = null
         failed = false
-        var page = ParkPageImage(url, headers, token, segments, fallbacks)
-        if (page.url.isBlank() && token.isNotBlank() && workId.isNotBlank()) {
-            page = runCatching {
-                app.repository.park.resolveImage(catalogId, workId, chapterId, index, token, 0)
-            }.getOrElse {
-                runCatching {
-                    app.repository.park.resolveImage(catalogId, workId, chapterId, index, token, 1)
-                }.getOrElse { page }
+        try {
+            var page = ParkPageImage(url, headers, token, segments, fallbacks)
+            if (page.url.isBlank() && token.isNotBlank() && workId.isNotBlank()) {
+                page = try {
+                    app.repository.park.resolveImage(catalogId, workId, chapterId, index, token, 0)
+                } catch (failure: Throwable) {
+                    if (ParkLoads.failureMessage(failure, "图片没有打开") == null) throw failure
+                    try {
+                        app.repository.park.resolveImage(catalogId, workId, chapterId, index, token, 1)
+                    } catch (again: Throwable) {
+                        if (ParkLoads.failureMessage(again, "图片没有打开") == null) throw again
+                        page
+                    }
+                }
             }
+            val candidates = (listOf(page.url) + page.fallbacks + fallbacks).map { absoluteParkUrl(it, homepage) }.filter { it.startsWith("http") }.distinct()
+            val pageHeaders = headers + page.headers
+            val bitmap = candidates.firstNotNullOfOrNull { candidate ->
+                try {
+                    app.repository.park.bitmap(
+                        catalogId,
+                        candidate,
+                        pageHeaders,
+                        decrypt,
+                        page.segments,
+                        maxEdge,
+                        browserImages,
+                        imageOrigin,
+                    )
+                } catch (failure: Throwable) {
+                    if (ParkLoads.failureMessage(failure, "图片没有打开") == null) throw failure
+                    null
+                }
+            }
+            ensureActive()
+            if (bitmap == null) failed = candidates.isNotEmpty() || token.isNotBlank()
+            image = bitmap?.asImageBitmap()
+        } catch (failure: Throwable) {
+            if (ParkLoads.failureMessage(failure, "图片没有打开") == null) throw failure
+            failed = true
         }
-        val candidates = (listOf(page.url) + page.fallbacks + fallbacks).map { absoluteParkUrl(it, homepage) }.filter { it.startsWith("http") }.distinct()
-        val pageHeaders = headers + page.headers
-        val bitmap = candidates.firstNotNullOfOrNull { candidate ->
-            runCatching {
-                app.repository.park.bitmap(
-                    catalogId,
-                    candidate,
-                    pageHeaders,
-                    decrypt,
-                    page.segments,
-                    maxEdge,
-                    browserImages,
-                    imageOrigin,
-                )
-            }.getOrNull()
-        }
-        if (bitmap == null) failed = candidates.isNotEmpty() || token.isNotBlank()
-        image = bitmap?.asImageBitmap()
     }
     val shown = image
     when {

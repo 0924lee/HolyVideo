@@ -2,6 +2,10 @@ package com.holyvideo.app.park
 
 import com.holyvideo.app.cms.CmsPlayRoute
 import com.holyvideo.app.ui.compose.ImportMethod
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonPrimitive
@@ -110,6 +114,27 @@ class ParkHostTest {
         assertTrue(parts.all { it.length <= ParkDocument.CHUNK })
         assertEquals(packed, ParkDocument.assemble(parts))
         assertTrue(packed.length > ParkDocument.INLINE_BODY)
+    }
+
+    @Test
+    fun leavingTheCompositionIsNotShownAsALoadFailure() {
+        val left = CancellationException("The coroutine was canceled because it left the composition")
+        assertEquals(null, ParkLoads.failureMessage(left, "加载失败"))
+        val timedOut = runBlocking {
+            runCatching { withTimeout(1) { delay(5_000) } }.exceptionOrNull()
+        }
+        assertEquals("页面响应超时", ParkLoads.failureMessage(timedOut ?: error("timeout missing"), "加载失败"))
+        assertEquals("页面响应超时", ParkLoads.failureMessage(ParkException("页面响应超时", "NETWORK"), "加载失败"))
+        assertEquals("加载失败", ParkLoads.failureMessage(IllegalStateException(" "), "加载失败"))
+        val screens = File(repoRoot(), "app/src/main/java/com/holyvideo/app/ui/compose/ParkScreens.kt").readText()
+        assertTrue(screens.contains("ParkLoads.failureMessage"))
+        assertFalse(screens.contains("error = it.message"))
+        val browser = File(repoRoot(), "app/src/main/java/com/holyvideo/app/park/ParkBrowser.kt").readText()
+        assertFalse(browser.contains("decorView"))
+        assertFalse(browser.contains("addView"))
+        val engine = File(repoRoot(), "app/src/main/java/com/holyvideo/app/park/ParkEngine.kt").readText()
+        assertTrue(engine.contains("__parkEpoch"))
+        assertTrue(engine.contains("closedEvals"))
     }
 
     @Test
