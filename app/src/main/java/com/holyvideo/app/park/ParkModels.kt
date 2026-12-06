@@ -27,6 +27,8 @@ data class ParkManifest(
     val defaultFeed: String,
     val imageHeaders: Map<String, String>,
     val imageDecrypt: ParkDecrypt?,
+    val imageBrowser: Boolean = false,
+    val imageOrigin: String = "",
     val canSearch: Boolean,
     val canVideos: Boolean,
     val canChapter: Boolean,
@@ -110,6 +112,7 @@ object ParkModels {
             if (type == "aes-cbc" && key.isNotBlank() && iv.isNotBlank()) ParkDecrypt(type, key, iv) else null
         }
         val caps = obj["capabilities"] as? JsonObject
+        val imageNetwork = obj["imageNetwork"] as? JsonObject
         return ParkManifest(
             key = obj.str("key"),
             name = obj.str("name"),
@@ -122,6 +125,8 @@ object ParkModels {
             defaultFeed = obj.str("defaultFeed"),
             imageHeaders = stringMap(obj["imageHeaders"]),
             imageDecrypt = parsedDecrypt,
+            imageBrowser = imageNetwork?.str("mode") == "browser",
+            imageOrigin = imageNetwork?.str("origin").orEmpty(),
             canSearch = caps.flag("search"),
             canVideos = caps.flag("videos"),
             canChapter = caps.flag("chapter"),

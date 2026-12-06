@@ -35,27 +35,36 @@ object ParkImages {
         .followRedirects(true)
         .build()
 
-    fun load(
+    suspend fun load(
         cacheRoot: File,
         url: String,
         headers: Map<String, String>,
         decrypt: ParkDecrypt?,
         segments: Int,
         maxEdge: Int,
+        preferBrowser: Boolean = false,
+        browser: (suspend (String, Map<String, String>) -> ByteArray?)? = null,
     ): Bitmap? {
-        val bytes = read(cacheRoot, url, headers, decrypt) ?: return null
+        val bytes = read(cacheRoot, url, headers, decrypt, preferBrowser, browser) ?: return null
         val bitmap = decode(bytes, maxEdge) ?: return null
         if (segments <= 1) return bitmap
         return unscramble(bitmap, segments)
     }
 
-    private fun read(cacheRoot: File, url: String, headers: Map<String, String>, decrypt: ParkDecrypt?): ByteArray? {
-        val file = File(cacheRoot, sha(url + "|" + (decrypt?.key ?: "") + "|" + (decrypt?.iv ?: "")))
+    private suspend fun read(
+        cacheRoot: File,
+        url: String,
+        headers: Map<String, String>,
+        decrypt: ParkDecrypt?,
+        preferBrowser: Boolean,
+        browser: (suspend (String, Map<String, String>) -> ByteArray?)?,
+    ): ByteArray? {
+        val file = File(cacheRoot, sha(url + "|" + (decrypt?.key ?: "") + "|" + (decrypt?.iv ?: "") + "|" + preferBrowser))
         if (file.isFile && file.length() > 32) {
             val cached = file.readBytes()
-            if (looksLikeImage(cached) || decrypt == null) return cached
+            if (looksLikeImage(cached)) return cached
         }
-        val downloaded = fetch(url, headers) ?: return null
+        val downloaded = obtain(url, headers, preferBrowser, browser) ?: return null
         val plain = if (looksLikeImage(downloaded) || decrypt == null) {
             downloaded
         } else {
@@ -67,7 +76,21 @@ object ParkImages {
         return plain
     }
 
-    private fun fetch(url: String, headers: Map<String, String>): ByteArray? {
+    private suspend fun obtain(
+        url: String,
+        headers: Map<String, String>,
+        preferBrowser: Boolean,
+        browser: (suspend (String, Map<String, String>) -> ByteArray?)?,
+    ): ByteArray? {
+        if (preferBrowser && browser != null) return browser(url, headers)?.takeIf { it.size <= 20 * 1024 * 1024 }
+        val direct = fetch(url, headers)
+        if (direct != null && looksLikeImage(direct.bytes) && !looksLikeHtml(direct.bytes)) return direct.bytes
+        val rejected = direct == null || direct.status == 401 || direct.status == 403 || direct.status == 429 || direct.status == 503 || looksLikeHtml(direct.bytes)
+        if (rejected && browser != null) return browser(url, headers)?.takeIf { it.size <= 20 * 1024 * 1024 }
+        return direct?.bytes
+    }
+
+    private fun fetch(url: String, headers: Map<String, String>): Grab? {
         if (!url.startsWith("https://") && !url.startsWith("http://")) return null
         val builder = Request.Builder().url(url).header("User-Agent", CmsHeaderPolicy.USER_AGENT)
         headers.forEach { (key, value) ->
@@ -75,15 +98,16 @@ object ParkImages {
         }
         return runCatching {
             client.newCall(builder.build()).execute().use { response ->
-                if (!response.isSuccessful) return@use null
                 val body = response.body
                 val size = body.contentLength()
-                if (size > 20L * 1024 * 1024) return@use null
+                if (size > 20L * 1024 * 1024) return@use Grab(response.code, ByteArray(0))
                 val bytes = body.bytes()
-                if (bytes.size > 20 * 1024 * 1024) null else bytes
+                if (bytes.size > 20 * 1024 * 1024) Grab(response.code, ByteArray(0)) else Grab(response.code, bytes)
             }
         }.getOrNull()
     }
+
+    private class Grab(val status: Int, val bytes: ByteArray)
 
     private fun decode(bytes: ByteArray, maxEdge: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -119,8 +143,15 @@ object ParkImages {
         if (bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()) return true
         if (bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte()) return true
         if (bytes[0] == 'G'.code.toByte() && bytes[1] == 'I'.code.toByte()) return true
-        val riff = bytes[0] == 'R'.code.toByte() && bytes[8] == 'W'.code.toByte()
-        return riff
+        if (bytes[0] == 'R'.code.toByte() && bytes[8] == 'W'.code.toByte()) return true
+        return bytes[4] == 'f'.code.toByte() && bytes[5] == 't'.code.toByte() && bytes[6] == 'y'.code.toByte() && bytes[7] == 'p'.code.toByte()
+    }
+
+    private fun looksLikeHtml(bytes: ByteArray): Boolean {
+        val count = minOf(bytes.size, 64)
+        if (count == 0) return false
+        val text = bytes.copyOfRange(0, count).toString(Charsets.ISO_8859_1).trimStart().lowercase()
+        return text.startsWith("<!doctype") || text.startsWith("<html") || text.startsWith("<head")
     }
 
     private fun sha(text: String): String {

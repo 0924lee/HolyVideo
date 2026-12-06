@@ -392,7 +392,7 @@ private fun ParkSourcePage(
                                 loading = false
                             }
                         }
-                        ParkWorkCard(item, manifest) {
+                        ParkWorkCard(item, manifest, catalogId) {
                             val current = manifest
                             if (current?.category == "shortvideo") {
                                 scope.launch {
@@ -411,16 +411,20 @@ private fun ParkSourcePage(
 }
 
 @Composable
-private fun ParkWorkCard(work: ParkWork, manifest: ParkManifest?, onClick: () -> Unit) {
+private fun ParkWorkCard(work: ParkWork, manifest: ParkManifest?, catalogId: String, onClick: () -> Unit) {
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         ParkRemoteImage(
+            catalogId = catalogId,
             url = work.cover,
             headers = manifest?.imageHeaders.orEmpty(),
             decrypt = manifest?.imageDecrypt,
             segments = 0,
             maxEdge = 480,
+            browserImages = manifest?.imageBrowser == true,
+            imageOrigin = manifest?.imageOrigin.orEmpty(),
+            homepage = manifest?.homepage.orEmpty(),
             modifier = Modifier.fillMaxWidth().height(196.dp).clip(RoundedCornerShape(16.dp)),
             scale = ContentScale.Crop,
         )
@@ -484,11 +488,15 @@ private fun ParkDetailPage(
             if (shown != null) {
                 val image = shown.imageSource(manifest)
                 ParkRemoteImage(
+                    catalogId = catalogId,
                     url = shown.cover.ifBlank { cover },
                     headers = manifest?.imageHeaders.orEmpty(),
                     decrypt = manifest?.imageDecrypt,
                     segments = 0,
                     maxEdge = 1080,
+                    browserImages = manifest?.imageBrowser == true,
+                    imageOrigin = manifest?.imageOrigin.orEmpty(),
+                    homepage = manifest?.homepage.orEmpty(),
                     modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(18.dp)),
                     scale = ContentScale.Crop,
                 )
@@ -593,14 +601,7 @@ private fun ParkReader(
         loading = true
         error = ""
         runCatching { app.repository.park.chapter(catalogId, workId, chapterId) }
-            .onSuccess { chapter ->
-                pages = chapter.pages.mapIndexed { index, page ->
-                    if (page.url.isNotBlank() || page.token.isBlank()) page
-                    else runCatching {
-                        app.repository.park.resolveImage(catalogId, workId, chapterId, index, page.token, 0)
-                    }.getOrElse { page }
-                }
-            }
+            .onSuccess { pages = it.pages }
             .onFailure { error = it.message ?: "读不了这一话" }
         loading = false
     }
@@ -627,6 +628,12 @@ private fun ParkReader(
                 color = MiuixTheme.colorScheme.onSurface,
                 style = MiuixTheme.textStyles.body2,
             )
+            pages.isEmpty() -> Text(
+                "这一话没有图片。",
+                modifier = Modifier.padding(top = bar, start = HolyPageGutterDp.dp, end = HolyPageGutterDp.dp),
+                color = MiuixTheme.colorScheme.onSurface,
+                style = MiuixTheme.textStyles.body2,
+            )
             else -> LazyColumn(
                 Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = bar, bottom = 24.dp),
@@ -636,11 +643,20 @@ private fun ParkReader(
                     val page = pages[index]
                     val headers = manifest?.imageHeaders.orEmpty() + page.headers
                     ParkRemoteImage(
-                        url = page.url.ifBlank { page.fallbacks.firstOrNull().orEmpty() },
+                        catalogId = catalogId,
+                        url = page.url,
                         headers = headers,
                         decrypt = manifest?.imageDecrypt,
                         segments = page.segments,
                         maxEdge = 1600,
+                        workId = workId,
+                        chapterId = chapterId,
+                        index = index,
+                        token = page.token,
+                        fallbacks = page.fallbacks,
+                        browserImages = manifest?.imageBrowser == true,
+                        imageOrigin = manifest?.imageOrigin.orEmpty(),
+                        homepage = manifest?.homepage.orEmpty(),
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                         scale = ContentScale.FillWidth,
                     )
@@ -652,6 +668,7 @@ private fun ParkReader(
 
 @Composable
 private fun ParkRemoteImage(
+    catalogId: String,
     url: String,
     headers: Map<String, String>,
     decrypt: ParkDecrypt?,
@@ -659,22 +676,68 @@ private fun ParkRemoteImage(
     maxEdge: Int,
     modifier: Modifier,
     scale: ContentScale,
+    workId: String = "",
+    chapterId: String = "",
+    index: Int = 0,
+    token: String = "",
+    fallbacks: List<String> = emptyList(),
+    browserImages: Boolean = false,
+    imageOrigin: String = "",
+    homepage: String = "",
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as HolyVideoApp
-    var image by remember(url, segments) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(url, segments, decrypt) {
+    var image by remember(url, token, segments) { mutableStateOf<ImageBitmap?>(null) }
+    var failed by remember(url, token, segments) { mutableStateOf(false) }
+    LaunchedEffect(url, token, segments, decrypt, index) {
         image = null
-        if (url.isBlank()) return@LaunchedEffect
-        val bitmap = runCatching { app.repository.park.bitmap(url, headers, decrypt, segments, maxEdge) }.getOrNull()
+        failed = false
+        var page = ParkPageImage(url, headers, token, segments, fallbacks)
+        if (page.url.isBlank() && token.isNotBlank() && workId.isNotBlank()) {
+            page = runCatching {
+                app.repository.park.resolveImage(catalogId, workId, chapterId, index, token, 0)
+            }.getOrElse {
+                runCatching {
+                    app.repository.park.resolveImage(catalogId, workId, chapterId, index, token, 1)
+                }.getOrElse { page }
+            }
+        }
+        val candidates = (listOf(page.url) + page.fallbacks + fallbacks).map { absoluteParkUrl(it, homepage) }.filter { it.startsWith("http") }.distinct()
+        val pageHeaders = headers + page.headers
+        val bitmap = candidates.firstNotNullOfOrNull { candidate ->
+            runCatching {
+                app.repository.park.bitmap(
+                    catalogId,
+                    candidate,
+                    pageHeaders,
+                    decrypt,
+                    page.segments,
+                    maxEdge,
+                    browserImages,
+                    imageOrigin,
+                )
+            }.getOrNull()
+        }
+        if (bitmap == null) failed = candidates.isNotEmpty() || token.isNotBlank()
         image = bitmap?.asImageBitmap()
     }
     val shown = image
-    if (shown == null) {
-        Box(modifier.background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f)))
-    } else {
-        Image(shown, contentDescription = null, modifier = modifier, contentScale = scale)
+    when {
+        shown != null -> Image(shown, contentDescription = null, modifier = modifier, contentScale = scale)
+        failed -> Box(modifier.background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) {
+            Text("图片没有打开", color = MiuixTheme.colorScheme.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
+        }
+        else -> Box(modifier.background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f)))
     }
+}
+
+private fun absoluteParkUrl(url: String, homepage: String): String {
+    if (url.startsWith("https://") || url.startsWith("http://")) return url
+    if (url.startsWith("//")) return "https:$url"
+    if (url.startsWith("/") && (homepage.startsWith("https://") || homepage.startsWith("http://"))) {
+        return ParkPlayback.origin(homepage).trimEnd('/') + url
+    }
+    return url
 }
 
 private fun ParkDetail.imageSource(manifest: ParkManifest?): Boolean {

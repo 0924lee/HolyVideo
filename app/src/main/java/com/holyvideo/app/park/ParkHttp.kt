@@ -30,6 +30,7 @@ data class ParkRequest(
     val followRedirects: Boolean,
     val responseBase64: Boolean,
     val source: String,
+    val origin: String = "",
 )
 
 data class ParkHttpResult(
@@ -181,6 +182,7 @@ class ParkHttp(
                 followRedirects = obj["followRedirects"]?.jsonPrimitive?.content != "false",
                 responseBase64 = obj.str("responseType") == "base64",
                 source = obj.str("source").ifBlank { fallbackSource },
+                origin = obj.str("origin"),
             )
         }
     }

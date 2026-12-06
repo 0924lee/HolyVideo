@@ -71,6 +71,45 @@ class ParkHostTest {
         assertEquals("https://cdn.example/a.m3u8", lines.single().episodes.single().url)
         assertEquals(0, ParkPlayback.preferred(videos, lines))
         assertEquals("https://site.example/", ParkPlayback.origin("https://site.example/play"))
+        val progressive = ParkModels.videos(
+            Json.parseToJsonElement("""[{"url":"https://cdn.example/a.mp4","format":"mp4","label":"原片"}]"""),
+        )
+        assertEquals("mp4", progressive.single().format)
+        assertEquals("原片", ParkPlayback.lines(progressive).single().name)
+        val manifest = ParkModels.manifest(
+            Json.parseToJsonElement(
+                """{"key":"pix","name":"Pix","type":"comic","category":"gallery","imageNetwork":{"mode":"browser","origin":"https://cdn.example"}}""",
+            ),
+        )
+        assertTrue(manifest.imageBrowser)
+        assertEquals("https://cdn.example", manifest.imageOrigin)
+        assertTrue(manifest.imageSource())
+    }
+
+    @Test
+    fun browserDocumentMatchesTheRequestedPageAndSurvivesASplit() {
+        assertTrue(
+            ParkDocument.sameDocument(
+                "https://missav.ai/cn/today-hot",
+                "https://missav.ai/cn/today-hot?__cf_chl_tk=abc&__cf_chl_f_tk=def",
+            ),
+        )
+        assertTrue(ParkDocument.sameDocument("https://missav.ai/cn/release/", "https://missav.ai/cn/release"))
+        assertFalse(ParkDocument.sameDocument("https://missav.ai/cn/tcd-359", "https://missav.ai/cn/release"))
+        assertFalse(ParkDocument.sameHost("https://missav.ai/cn/tcd-359", "https://example.com/"))
+        assertTrue(ParkDocument.challenge("Just a moment...", "<html>"))
+        assertFalse(ParkDocument.challenge("TCD-359", "<html><h1>TCD-359</h1>"))
+        assertFalse(ParkDocument.accept("loading", 8000, 4, false))
+        assertFalse(ParkDocument.accept("interactive", 8000, 1, false))
+        assertTrue(ParkDocument.accept("interactive", 8000, 2, false))
+        assertFalse(ParkDocument.accept("interactive", 8000, 2, true))
+        assertTrue(ParkDocument.accept("complete", 400, 1, false))
+        val packed = "playlist.m3u8".repeat(20_000)
+        val parts = ParkDocument.chunks(packed)
+        assertTrue(parts.size > 1)
+        assertTrue(parts.all { it.length <= ParkDocument.CHUNK })
+        assertEquals(packed, ParkDocument.assemble(parts))
+        assertTrue(packed.length > ParkDocument.INLINE_BODY)
     }
 
     @Test

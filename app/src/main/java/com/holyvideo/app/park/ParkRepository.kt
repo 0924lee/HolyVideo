@@ -122,13 +122,25 @@ class ParkRepository(
     }
 
     suspend fun bitmap(
+        catalogId: String,
         url: String,
         headers: Map<String, String>,
         decrypt: ParkDecrypt?,
         segments: Int,
         maxEdge: Int,
+        browserImages: Boolean,
+        imageOrigin: String,
     ): Bitmap? = withContext(Dispatchers.IO) {
-        ParkImages.load(images, url, headers, decrypt, segments, maxEdge)
+        val key = keyOf(catalogId)
+        val merged = LinkedHashMap(headers)
+        val cookie = cookies.header(key, url)
+        if (cookie.isNotBlank() && merged.keys.none { it.equals("cookie", true) }) merged["Cookie"] = cookie
+        val browser: (suspend (String, Map<String, String>) -> ByteArray?)? = if (browserImages || imageOrigin.startsWith("http")) {
+            { target, hdrs -> engine.fetchBytes(key, target, hdrs, imageOrigin.ifBlank { ParkPlayback.origin(target) }) }
+        } else {
+            null
+        }
+        ParkImages.load(images, url, merged, decrypt, segments, maxEdge, browserImages, browser)
     }
 
     private suspend fun call(catalogId: String, path: String, args: String): JsonElement {

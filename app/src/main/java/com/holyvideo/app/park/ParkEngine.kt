@@ -4,9 +4,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
-import android.view.MotionEvent
-import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -57,7 +54,29 @@ class ParkEngine(
     private val runtimeJs: String by lazy {
         app.assets.open("park/runtime/park_runtime.js").bufferedReader().use { it.readText() }
     }
-    private val browser = ParkBrowser(app, cookies, main)
+    private val browser = ParkBrowser(app, cookies)
+
+    suspend fun fetchBytes(source: String, url: String, headers: Map<String, String>, origin: String): ByteArray? {
+        return runCatching {
+            val result = browser.fetch(
+                ParkRequest(
+                    method = "GET",
+                    url = url,
+                    headers = headers,
+                    body = null,
+                    bodyBase64 = null,
+                    mode = "browser",
+                    timeoutMs = 20_000L,
+                    followRedirects = true,
+                    responseBase64 = true,
+                    source = source,
+                    origin = origin,
+                ),
+            )
+            if (result.status !in 200..299 || result.body.isBlank()) return@runCatching null
+            java.util.Base64.getDecoder().decode(result.body)
+        }.getOrNull()
+    }
     private val http = ParkHttp(cookies) { request -> browser.fetch(request) }
 
     suspend fun setup(key: String, script: String): ParkManifest {
@@ -135,6 +154,7 @@ class ParkEngine(
         val ready = CompletableDeferred<Unit>()
         private val booted = AtomicBoolean(false)
         private val hostCalls = ConcurrentHashMap<String, CompletableDeferred<String>>()
+        private val pulls = ConcurrentHashMap<String, List<String>>()
         private val ids = AtomicInteger()
         private var web: WebView? = null
         private var bridge: JsBridge? = null
@@ -218,19 +238,24 @@ class ParkEngine(
                 scope.launch {
                     val outcome = runCatching { dispatch(name, payload) }
                     val ok = outcome.isSuccess
-                    val json = outcome.getOrElse { error ->
+                    val reply = outcome.getOrElse { error ->
                         val park = error as? ParkException ?: ParkException(error.message ?: "网络连接失败", "NETWORK")
-                        errorJson(park)
+                        ParkReply(errorJson(park))
                     }
-                    val literal = JsonPrimitive(json).toString()
+                    val parts = reply.body?.let { ParkDocument.chunks(it) }.orEmpty()
+                    if (parts.isNotEmpty()) pulls[id] = parts
                     main.post {
                         view.evaluateJavascript(
-                            "window.__parkDone(${js(id)}, $ok, $literal)",
-                            null,
-                        )
+                            "window.__parkDone(${js(id)}, $ok, ${js(reply.json)}, ${parts.size})",
+                        ) {
+                            pulls.remove(id)
+                        }
                     }
                 }
             }
+
+            @JavascriptInterface
+            fun pull(id: String, index: Int): String = pulls[id]?.getOrNull(index).orEmpty()
 
             @JavascriptInterface
             fun hostDone(id: String, json: String) {
@@ -241,28 +266,33 @@ class ParkEngine(
             fun log(message: String?) = Unit
         }
 
-        private suspend fun dispatch(name: String, payload: String): String {
+        private suspend fun dispatch(name: String, payload: String): ParkReply {
             val obj = runCatching { Json.parseToJsonElement(payload).jsonObject }.getOrDefault(buildJsonObject {})
             return when (name) {
                 "request" -> {
                     val result = http.execute(ParkHttp.parse(obj, key))
-                    buildJsonObject {
-                        put("status", result.status)
-                        put("url", result.url)
-                        put("body", result.body)
-                        put("headers", buildJsonObject { result.headers.forEach { (name, value) -> put(name, value) } })
-                    }.toString()
+                    val headers = buildJsonObject { result.headers.forEach { (header, value) -> put(header, value) } }
+                    val inline = result.body.length <= ParkDocument.INLINE_BODY
+                    ParkReply(
+                        buildJsonObject {
+                            put("status", result.status)
+                            put("url", result.url)
+                            if (inline) put("body", result.body)
+                            put("headers", headers)
+                        }.toString(),
+                        body = if (inline) null else result.body,
+                    )
                 }
                 "chatRequest" -> throw ParkException("直播聊天还没接入", "UNSUPPORTED")
                 "crypto" -> {
                     val args = (obj["args"] as? JsonObject)?.mapValues { it.value }.orEmpty()
-                    ParkCrypto.call(obj.str("op"), args).toString()
+                    ParkReply(ParkCrypto.call(obj.str("op"), args).toString())
                 }
-                "cookies" -> cookieOp(obj)
+                "cookies" -> ParkReply(cookieOp(obj))
                 "persist" -> {
                     val data = obj["data"]?.toString() ?: "{}"
                     writeStore(key, data)
-                    "null"
+                    ParkReply("null")
                 }
                 else -> throw ParkException("不支持的宿主调用", "UNSUPPORTED")
             }
@@ -322,6 +352,8 @@ class ParkEngine(
             }
         }.toString()
 
+        private class ParkReply(val json: String, val body: String? = null)
+
         private val BOOTSTRAP = """
             <!DOCTYPE html><html><head><meta charset="utf-8"></head><body><script>
             (function(){
@@ -333,12 +365,17 @@ class ParkEngine(
                   ParkBridge.post(id, name, JSON.stringify(payload == null ? null : payload));
                 });
               }
-              window.__parkDone = function(id, ok, json){
+              window.__parkDone = function(id, ok, json, parts){
                 var item = pending[id];
                 if (!item) return;
                 delete pending[id];
                 var value;
                 try { value = JSON.parse(json); } catch (e) { item.reject(e); return; }
+                if (ok && parts > 0 && value && typeof value === 'object') {
+                  var body = '';
+                  for (var i = 0; i < parts; i++) body += ParkBridge.pull(id, i);
+                  value.body = body;
+                }
                 if (ok) item.resolve(value); else item.reject(value);
               };
               window.__parkHostCall = function(id, source){
@@ -368,183 +405,5 @@ class ParkEngine(
             })();
             </script></body></html>
         """.trimIndent()
-    }
-}
-
-/**
- * Browser-mode fallback. A second WebView navigates or fetches on the site
- * origin so Cloudflare and same-origin pages stay off the script runtime.
- */
-@SuppressLint("SetJavaScriptEnabled")
-private class ParkBrowser(
-    private val app: Context,
-    private val cookies: ParkCookies,
-    private val main: Handler,
-) {
-    private var view: WebView? = null
-    private val pending = ConcurrentHashMap<String, CompletableDeferred<String>>()
-
-    suspend fun fetch(request: ParkRequest): ParkHttpResult = withContext(Dispatchers.Main) {
-        val web = view ?: WebView(app).also { created ->
-            created.settings.javaScriptEnabled = true
-            created.settings.domStorageEnabled = true
-            created.settings.userAgentString = CmsHeaderPolicy.USER_AGENT
-            CookieManager.getInstance().setAcceptCookie(true)
-            CookieManager.getInstance().setAcceptThirdPartyCookies(created, true)
-            created.addJavascriptInterface(Bridge(), "ParkBrowser")
-            created.layout(0, 0, 1080, 1920)
-            view = created
-        }
-        withTimeout(request.timeoutMs.coerceIn(3_000L, 90_000L)) {
-            load(web, request)
-        }
-    }
-
-    private suspend fun load(web: WebView, request: ParkRequest): ParkHttpResult {
-        applyCookies(request)
-        val method = request.method.uppercase()
-        if (method == "GET" || method == "HEAD") {
-            var body = navigate(web, request.url, request.headers)
-            if (challenge(body)) {
-                click(web)
-                kotlinx.coroutines.delay(2500)
-                body = readDocument(web)
-            }
-            val finalUrl = readLocation(web).ifBlank { request.url }
-            cookies.importHeader(request.source, finalUrl, CookieManager.getInstance().getCookie(finalUrl).orEmpty())
-            return ParkHttpResult(200, mapOf("content-type" to "text/html"), body, finalUrl)
-        }
-        val origin = ParkPlayback.origin(request.url).ifBlank { request.url }
-        if (!readLocation(web).startsWith(origin.removeSuffix("/"))) {
-            navigate(web, origin, request.headers)
-        }
-        val id = System.nanoTime().toString()
-        val deferred = CompletableDeferred<String>()
-        pending[id] = deferred
-        val payload = buildJsonObject {
-            put("id", id)
-            put("url", request.url)
-            put("method", method)
-            put("body", request.body ?: "")
-            put(
-                "headers",
-                buildJsonObject {
-                    request.headers.forEach { (key, value) ->
-                        if (!key.equals("cookie", true) && !key.equals("user-agent", true) && !key.equals("referer", true)) {
-                            put(key, value)
-                        }
-                    }
-                },
-            )
-        }
-        web.evaluateJavascript(
-            """
-            (function(){
-              var req = $payload;
-              var init = {method: req.method, headers: req.headers, credentials: 'include', mode: 'same-origin', redirect: 'follow'};
-              if (req.body && req.method !== 'GET' && req.method !== 'HEAD') init.body = req.body;
-              fetch(req.url, init).then(function(r){
-                return r.text().then(function(body){
-                  ParkBrowser.done(req.id, JSON.stringify({status: r.status, url: r.url, body: body}));
-                });
-              }).catch(function(e){
-                ParkBrowser.done(req.id, JSON.stringify({error: String(e && e.message || e)}));
-              });
-            })();
-            """.trimIndent(),
-            null,
-        )
-        val raw = deferred.await()
-        pending.remove(id)
-        val obj = Json.parseToJsonElement(raw).jsonObject
-        if (obj.containsKey("error")) {
-            throw ParkException("浏览器请求失败", "NETWORK", url = request.url, diagnostics = mapOf("transport" to "browser", "reason" to "CONNECTION"))
-        }
-        val finalUrl = obj.str("url").ifBlank { request.url }
-        cookies.importHeader(request.source, finalUrl, CookieManager.getInstance().getCookie(finalUrl).orEmpty())
-        return ParkHttpResult(
-            status = obj.str("status").toIntOrNull() ?: 0,
-            headers = mapOf("content-type" to "text/plain"),
-            body = obj.str("body"),
-            url = finalUrl,
-        )
-    }
-
-    private suspend fun navigate(web: WebView, url: String, headers: Map<String, String>): String {
-        return suspendCancellableCoroutine { cont ->
-            web.webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView, finished: String) {
-                    if (!cont.isActive) return
-                    view.evaluateJavascript("document.documentElement?document.documentElement.outerHTML:''") { raw ->
-                        if (cont.isActive) cont.resume(unwrap(raw))
-                    }
-                }
-            }
-            val extra = headers.filterKeys { !it.equals("cookie", true) && !it.equals("user-agent", true) }
-            web.loadUrl(url, extra)
-        }
-    }
-
-    private suspend fun readDocument(web: WebView): String = eval(web, "document.documentElement?document.documentElement.outerHTML:''")
-
-    private suspend fun readLocation(web: WebView): String = eval(web, "location.href")
-
-    private suspend fun eval(web: WebView, expression: String): String = suspendCancellableCoroutine { cont ->
-        web.evaluateJavascript(expression) { raw ->
-            if (cont.isActive) cont.resume(unwrap(raw))
-        }
-    }
-
-    private fun click(web: WebView) {
-        web.evaluateJavascript(
-            """
-            (function(){
-              var frame = document.querySelector('iframe[src*="challenges.cloudflare.com"], iframe[src*="turnstile"]');
-              if (!frame) return '';
-              var rect = frame.getBoundingClientRect();
-              return JSON.stringify({x: rect.left + Math.min(28, rect.width / 2), y: rect.top + rect.height / 2});
-            })()
-            """.trimIndent(),
-        ) { raw ->
-            val text = unwrap(raw)
-            if (text.isBlank()) return@evaluateJavascript
-            val obj = runCatching { Json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return@evaluateJavascript
-            val x = obj.str("x").toFloatOrNull() ?: return@evaluateJavascript
-            val y = obj.str("y").toFloatOrNull() ?: return@evaluateJavascript
-            val now = SystemClock.uptimeMillis()
-            val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
-            val up = MotionEvent.obtain(now, now + 40, MotionEvent.ACTION_UP, x, y, 0)
-            web.dispatchTouchEvent(down)
-            web.dispatchTouchEvent(up)
-            down.recycle()
-            up.recycle()
-        }
-    }
-
-    private fun applyCookies(request: ParkRequest) {
-        val manager = CookieManager.getInstance()
-        val header = cookies.header(request.source, request.url)
-        header.split(";").map { it.trim() }.filter { it.contains("=") }.forEach { pair ->
-            manager.setCookie(request.url, "$pair; Path=/")
-        }
-        manager.flush()
-    }
-
-    private fun challenge(html: String): Boolean {
-        val sample = html.take(12_000).lowercase()
-        return "challenges.cloudflare.com" in sample || "cf-challenge" in sample || "just a moment" in sample
-    }
-
-    private fun unwrap(raw: String?): String {
-        if (raw.isNullOrBlank() || raw == "null") return ""
-        return runCatching { Json.parseToJsonElement(raw).jsonPrimitive.content }.getOrDefault(raw.trim('"'))
-    }
-
-    @Keep
-    private inner class Bridge {
-        @JavascriptInterface
-        fun done(id: String, json: String) {
-            pending.remove(id)?.complete(json)
-        }
     }
 }
