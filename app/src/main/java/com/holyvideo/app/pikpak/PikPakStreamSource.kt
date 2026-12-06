@@ -98,7 +98,8 @@ class PikPakStreamSource(private val appContext: Context) : BaseDataSource(false
         @Volatile
         var appContext: Context? = null
 
-        private val io = Executors.newFixedThreadPool(2) { runnable ->
+        // Warm + foreground open/read can overlap; two threads serialized the SDK IO.
+        private val io = Executors.newFixedThreadPool(4) { runnable ->
             Thread(runnable, "holyvideo-pikpak-read").apply { isDaemon = true }
         }.asCoroutineDispatcher()
     }
