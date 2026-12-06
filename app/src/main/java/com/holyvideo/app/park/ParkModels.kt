@@ -11,7 +11,20 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-data class ParkFeed(val key: String, val label: String)
+data class ParkChoice(val value: String, val label: String)
+
+data class ParkOption(
+    val key: String,
+    val label: String,
+    val dynamic: Boolean = false,
+    val values: List<ParkChoice> = emptyList(),
+)
+
+data class ParkFeed(
+    val key: String,
+    val label: String,
+    val options: List<ParkOption> = emptyList(),
+)
 
 data class ParkDecrypt(val type: String, val key: String, val iv: String)
 
@@ -34,6 +47,13 @@ data class ParkManifest(
     val canChapter: Boolean,
     val browseLayout: String = "",
     val canRelated: Boolean = false,
+    val hasAccount: Boolean = false,
+    val accountRequired: Boolean = false,
+    val accountLoginUrl: String = "",
+    val searchHint: String = "",
+    val searchFilters: List<ParkOption> = emptyList(),
+    val canFilterOptions: Boolean = false,
+    val canInteraction: Boolean = false,
 ) {
     fun openingFeed(): String {
         val keys = feeds.map { it.key }
@@ -51,6 +71,12 @@ data class ParkWork(
     val cover: String,
     val subtitle: String,
     val presentation: String = "work",
+    val duration: String = "",
+    val badge: String = "",
+    val uploaded: String = "",
+    val workCode: String = "",
+    val editions: List<String> = emptyList(),
+    val coverAspect: Float? = null,
 )
 
 data class ParkSection(val title: String, val items: List<ParkWork>)
@@ -76,6 +102,11 @@ data class ParkDetail(
     val pageUrl: String,
     val related: List<ParkWork> = emptyList(),
     val relatedSections: List<ParkSection> = emptyList(),
+    val uploaded: String = "",
+    val workCode: String = "",
+    val editions: List<String> = emptyList(),
+    val variants: List<ParkWork> = emptyList(),
+    val duration: String = "",
 ) {
     fun readId(chapter: ParkChapterInfo? = null): String {
         if (chapter != null && chapter.id.isNotBlank()) return chapter.id
@@ -110,7 +141,7 @@ object ParkModels {
             val feed = row as? JsonObject ?: return@mapNotNull null
             val key = feed.str("key")
             if (key.isBlank()) return@mapNotNull null
-            ParkFeed(key, feed.str("label").ifBlank { key })
+            ParkFeed(key, feed.str("label").ifBlank { key }, options(feed["options"]))
         }
         val decrypt = obj["imageDecrypt"] as? JsonObject
         val parsedDecrypt = decrypt?.let {
@@ -121,6 +152,7 @@ object ParkModels {
         }
         val caps = obj["capabilities"] as? JsonObject
         val imageNetwork = obj["imageNetwork"] as? JsonObject
+        val account = obj["account"] as? JsonObject
         return ParkManifest(
             key = obj.str("key"),
             name = obj.str("name"),
@@ -140,6 +172,13 @@ object ParkModels {
             canChapter = caps.flag("chapter"),
             browseLayout = obj.str("browseLayout"),
             canRelated = caps.flag("related"),
+            hasAccount = account != null,
+            accountRequired = account.flag("required"),
+            accountLoginUrl = account?.str("loginUrl").orEmpty(),
+            searchHint = obj.str("searchHint"),
+            searchFilters = options(obj["searchFilters"]),
+            canFilterOptions = caps.flag("filterOptions"),
+            canInteraction = caps.flag("interaction"),
         )
     }
 
@@ -175,7 +214,17 @@ object ParkModels {
             pageUrl = obj.str("url"),
             related = works(obj["related"]),
             relatedSections = sections(obj["relatedSections"]),
+            uploaded = obj.str("uploaded"),
+            workCode = obj.str("workCode"),
+            editions = strings(obj["editions"]),
+            variants = works(obj["variants"]),
+            duration = obj.str("duration"),
         )
+    }
+
+    fun choices(element: JsonElement?): List<ParkChoice> {
+        val rows = element as? JsonArray ?: return emptyList()
+        return rows.mapNotNull { choice(it) }
     }
 
     fun chapter(element: JsonElement?): ParkChapter {
@@ -215,12 +264,19 @@ object ParkModels {
         val obj = element as? JsonObject ?: return null
         val id = primitive(obj["id"])
         if (id.isBlank()) return null
+        val aspect = obj.str("coverAspect").toFloatOrNull()?.takeIf { it > 0f }
         return ParkWork(
             id = id,
             title = obj.str("title").ifBlank { id },
             cover = obj.str("cover"),
             subtitle = obj.str("subtitle"),
             presentation = obj.str("presentation").ifBlank { "work" },
+            duration = obj.str("duration"),
+            badge = obj.str("badge"),
+            uploaded = obj.str("uploaded"),
+            workCode = obj.str("workCode"),
+            editions = strings(obj["editions"]),
+            coverAspect = aspect,
         )
     }
 
@@ -256,6 +312,31 @@ object ParkModels {
         }
         val fallbacks = (obj["fallbacks"] as? JsonArray).orEmpty().mapNotNull { primitive(it).takeIf { text -> text.startsWith("http") } }
         return ParkPageImage(url, stringMap(obj["headers"]), token, segments, fallbacks)
+    }
+
+    private fun options(element: JsonElement?): List<ParkOption> {
+        val rows = element as? JsonArray ?: return emptyList()
+        return rows.mapNotNull { row ->
+            val obj = row as? JsonObject ?: return@mapNotNull null
+            val key = obj.str("key")
+            if (key.isBlank()) return@mapNotNull null
+            val values = (obj["values"] as? JsonArray).orEmpty().mapNotNull { choice(it) }
+            val dynamic = (obj["dynamic"] as? JsonPrimitive)?.booleanOrNull == true
+            ParkOption(key, obj.str("label").ifBlank { key }, dynamic, values)
+        }
+    }
+
+    private fun choice(element: JsonElement): ParkChoice? {
+        val obj = element as? JsonObject ?: return null
+        val value = obj.str("value")
+        val label = obj.str("label").ifBlank { value }
+        if (label.isBlank() && value.isBlank()) return null
+        return ParkChoice(value, label.ifBlank { value })
+    }
+
+    private fun strings(element: JsonElement?): List<String> {
+        val rows = element as? JsonArray ?: return emptyList()
+        return rows.mapNotNull { primitive(it).takeIf { text -> text.isNotBlank() } }
     }
 
     private fun tags(element: JsonElement?): List<String> {

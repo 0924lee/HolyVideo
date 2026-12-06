@@ -75,24 +75,94 @@ class ParkRepository(
         engine.setup(key, script(entry))
     }
 
-    suspend fun feed(catalogId: String, feed: String, page: Int, cursor: String?): ParkPage = withContext(Dispatchers.IO) {
-        val value = call(catalogId, "feed", jsonArray(feed, pageObject(page, cursor)))
-        ParkModels.page(value, page)
+    suspend fun feed(
+        catalogId: String,
+        feed: String,
+        page: Int,
+        cursor: String?,
+        options: Map<String, String> = emptyMap(),
+    ): ParkPage = withContext(Dispatchers.IO) {
+        val cacheKey = ParkHomeCache.key(catalogId, "feed", feed, page, cursor, options)
+        ParkHomeCache.fresh(cacheKey)?.let { return@withContext it }
+        try {
+            val loaded = ParkModels.page(call(catalogId, "feed", jsonArray(feed, pageObject(page, cursor, options))), page)
+            ParkHomeCache.save(cacheKey, loaded)
+            loaded
+        } catch (error: ParkException) {
+            if (error.code == "LOGIN_REQUIRED" || error.code == "AUTH" || error.code == "NOT_FOUND") ParkHomeCache.drop(cacheKey)
+            if (error.code == "NETWORK" || error.code == "TIMEOUT") ParkHomeCache.any(cacheKey)?.let { return@withContext it }
+            throw error
+        }
     }
 
-    suspend fun search(catalogId: String, keyword: String, page: Int, cursor: String?): ParkPage = withContext(Dispatchers.IO) {
+    suspend fun search(
+        catalogId: String,
+        keyword: String,
+        page: Int,
+        cursor: String?,
+        filters: Map<String, String> = emptyMap(),
+    ): ParkPage = withContext(Dispatchers.IO) {
+        val cacheKey = ParkHomeCache.key(catalogId, "search", keyword, page, cursor, filters)
+        ParkHomeCache.fresh(cacheKey)?.let { return@withContext it }
+        try {
+            val value = call(
+                catalogId,
+                "search",
+                jsonArray(
+                    buildJsonObject {
+                        put("keyword", keyword)
+                        put("page", page)
+                        if (!cursor.isNullOrBlank()) put("cursor", cursor)
+                        if (filters.isNotEmpty()) {
+                            put("filters", buildJsonObject { filters.forEach { (key, text) -> put(key, text) } })
+                        }
+                    },
+                ),
+            )
+            val loaded = ParkModels.page(value, page)
+            ParkHomeCache.save(cacheKey, loaded)
+            loaded
+        } catch (error: ParkException) {
+            if (error.code == "LOGIN_REQUIRED" || error.code == "AUTH" || error.code == "NOT_FOUND") ParkHomeCache.drop(cacheKey)
+            if (error.code == "NETWORK" || error.code == "TIMEOUT") ParkHomeCache.any(cacheKey)?.let { return@withContext it }
+            throw error
+        }
+    }
+
+    suspend fun filterOptions(
+        catalogId: String,
+        scope: String,
+        filter: String,
+        feed: String?,
+        values: Map<String, String>,
+    ): List<ParkChoice> = withContext(Dispatchers.IO) {
         val value = call(
             catalogId,
-            "search",
+            "filterOptions",
             jsonArray(
                 buildJsonObject {
-                    put("keyword", keyword)
-                    put("page", page)
-                    if (!cursor.isNullOrBlank()) put("cursor", cursor)
+                    put("scope", scope)
+                    put("filter", filter)
+                    if (!feed.isNullOrBlank()) put("feed", feed)
+                    put("values", buildJsonObject { values.forEach { (key, text) -> put(key, text) } })
                 },
             ),
         )
-        ParkModels.page(value, page)
+        ParkModels.choices(value)
+    }
+
+    suspend fun interaction(catalogId: String, id: String, favorite: Boolean) = withContext(Dispatchers.IO) {
+        call(
+            catalogId,
+            "interaction",
+            jsonArray(
+                ParkIds.work(id),
+                buildJsonObject {
+                    put("type", "favorite")
+                    put("value", favorite)
+                },
+            ),
+        )
     }
 
     suspend fun detail(catalogId: String, id: String): ParkDetail = withContext(Dispatchers.IO) {
@@ -181,15 +251,19 @@ class ParkRepository(
             when (value) {
                 is String -> add(kotlinx.serialization.json.JsonPrimitive(value))
                 is Int -> add(kotlinx.serialization.json.JsonPrimitive(value))
+                is Boolean -> add(kotlinx.serialization.json.JsonPrimitive(value))
                 is kotlinx.serialization.json.JsonObject -> add(value)
                 else -> add(kotlinx.serialization.json.JsonPrimitive(value.toString()))
             }
         }
     }.toString()
 
-    private fun pageObject(page: Int, cursor: String?) = buildJsonObject {
+    private fun pageObject(page: Int, cursor: String?, options: Map<String, String> = emptyMap()) = buildJsonObject {
         put("page", page)
         if (!cursor.isNullOrBlank()) put("cursor", cursor)
+        if (options.isNotEmpty()) {
+            put("options", buildJsonObject { options.forEach { (key, text) -> put(key, text) } })
+        }
     }
 
     companion object {

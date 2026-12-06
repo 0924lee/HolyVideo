@@ -45,13 +45,16 @@ object ParkDocument {
     }
 
     /**
-     * LeePark hands the document over once it has a real body and has stayed
-     * on that page for about half a second. Waiting for the HTML length to
-     * stop changing keeps a live listing spinning.
+     * LeePark hands a document over once the body is real and has stayed on
+     * that page for about half a second. It does not wait for readyState.
+     * A listing can stay "loading" while scripts keep running, even though
+     * the server-rendered cards are already in the document. Waiting for
+     * complete is what left the source home spinning.
      */
+    @Suppress("UNUSED_PARAMETER")
     fun settled(readyState: String, length: Int, heldMs: Long, challenged: Boolean): Boolean {
         if (challenged || length < 200 || heldMs < 500) return false
-        return readyState == "complete" || readyState == "interactive"
+        return true
     }
 
     fun sameHost(left: String, right: String): Boolean {

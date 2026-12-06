@@ -15,4 +15,20 @@ object ParkLayout {
         if (browseLayout == "list" || type == "novel" || type == "voice") return Kind.List
         return Kind.Grid
     }
+
+    /** LeePark gridColumnsFor. A phone at least 360dp wide is three columns. */
+    fun columns(widthDp: Float): Int = when {
+        widthDp >= 1200f -> 7
+        widthDp >= 900f -> 5
+        widthDp >= 600f -> 4
+        widthDp >= 360f -> 3
+        else -> 2
+    }
+
+    /** Median cover aspect declared by the items. Playable works default to 16:9. */
+    fun aspect(aspects: List<Float>, playable: Boolean): Float {
+        val usable = aspects.filter { it > 0f }.sorted()
+        if (usable.isEmpty()) return if (playable) 16f / 9f else 0.7f
+        return usable[usable.size / 2].coerceIn(0.5f, 1.9f)
+    }
 }

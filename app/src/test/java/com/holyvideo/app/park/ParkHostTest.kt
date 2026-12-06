@@ -113,7 +113,9 @@ class ParkHostTest {
         assertTrue(ParkDocument.settled("complete", 400, 500, false))
         assertTrue(ParkDocument.settled("interactive", 2_000, 500, false))
         assertFalse(ParkDocument.settled("interactive", 2_000, 500, true))
-        assertFalse(ParkDocument.settled("loading", 2_000, 800, false))
+        assertTrue(ParkDocument.settled("loading", 2_000, 800, false))
+        assertFalse(ParkDocument.settled("loading", 80, 800, false))
+        assertFalse(ParkDocument.settled("loading", 2_000, 200, false))
         val packed = "playlist.m3u8".repeat(20_000)
         val parts = ParkDocument.chunks(packed)
         assertTrue(parts.size > 1)
@@ -146,6 +148,14 @@ class ParkHostTest {
         assertFalse(screens.contains("ParkPlayerActivity"))
         assertTrue(screens.contains("ParkStage"))
         assertTrue(screens.contains("重试"))
+        assertTrue(screens.contains("ParkLayout.columns"))
+        assertFalse(screens.contains("GridCells.Adaptive"))
+        assertTrue(screens.contains("登录后可使用原站账号功能"))
+        assertTrue(screens.contains("继续播放"))
+        assertTrue(screens.contains("相关推荐"))
+        assertTrue(screens.contains("站内查找版本"))
+        assertTrue(screens.contains("跨站查找版本"))
+        assertTrue(screens.contains("已经到底了"))
         val manifest = File(repoRoot(), "app/src/main/AndroidManifest.xml").readText()
         assertFalse(manifest.contains("sensorLandscape"))
     }
@@ -299,6 +309,77 @@ class ParkHostTest {
         assertEquals(2, grouped.sections.size)
         assertEquals(ParkLayout.Kind.Sections, ParkLayout.kind("comic", "", grouped.items.map { it.presentation }, grouped.sections.size))
         assertEquals("", grouped.sections[1].items.single().cover)
+        assertEquals(3, ParkLayout.columns(390f))
+        assertEquals(2, ParkLayout.columns(320f))
+        assertEquals(4, ParkLayout.columns(600f))
+        assertEquals(5, ParkLayout.columns(900f))
+        assertEquals(7, ParkLayout.columns(1200f))
+        assertEquals(16f / 9f, ParkLayout.aspect(emptyList(), true))
+        assertEquals(0.7f, ParkLayout.aspect(emptyList(), false))
+        assertEquals(ParkLayout.Kind.Grid, ParkLayout.kind("video", "", listOf("media"), 0))
+        val marked = ParkModels.page(
+            Json.parseToJsonElement("""{"items":[{"id":"dldss-592","title":"作品","duration":"2:35:22","badge":"4K","coverAspect":1.77,"workCode":"DLDSS-592","editions":["中文字幕"]}],"page":1,"hasNext":false}"""),
+            1,
+        ).items.single()
+        assertEquals("2:35:22", marked.duration)
+        assertEquals("4K", marked.badge)
+        assertEquals("DLDSS-592", marked.workCode)
+        assertEquals(listOf("中文字幕"), marked.editions)
+        val unmarked = ParkModels.page(
+            Json.parseToJsonElement("""{"items":[{"id":"plain","title":"无角标"}],"page":1,"hasNext":false}"""),
+            1,
+        ).items.single()
+        assertEquals("", unmarked.badge)
+        assertEquals("", unmarked.duration)
+        val detail = ParkModels.detail(
+            Json.parseToJsonElement(
+                """{"id":"dldss-592","title":"完整标题","uploaded":"2026-12-05","workCode":"DLDSS-592","tags":[{"namespace":"genre","label":"类型","tags":[{"name":"人妻"}]}],"variants":[{"id":"dldss-592-uncensored","title":"无码","editions":["无码"]}],"related":[{"id":"other","title":"相关"}]}""",
+            ),
+            "dldss-592",
+        )
+        assertEquals("2026-12-05", detail.uploaded)
+        assertEquals("人妻", detail.tags.single())
+        assertEquals("无码", detail.variants.single().editions.single())
+        assertEquals("other", detail.related.single().id)
+        val manifest = ParkModels.manifest(
+            Json.parseToJsonElement(
+                """{"key":"missav","name":"MissAV","type":"video","category":"jav","browseLayout":"","defaultFeed":"today-hot","feeds":[{"key":"new","label":"最近更新"},{"key":"categories","label":"分类","options":[{"key":"category","label":"分类","dynamic":true,"values":[]}]}],"searchFilters":[{"key":"sort","label":"排序","values":[{"value":"released_at","label":"发行日期"}]}],"account":{"type":"cookies","loginUrl":"https://missav.ai","required":false},"capabilities":{"search":true,"videos":true,"related":true,"filterOptions":true,"interaction":true}}""",
+            ),
+        )
+        assertTrue(manifest.hasAccount)
+        assertFalse(manifest.accountRequired)
+        assertEquals("https://missav.ai", manifest.accountLoginUrl)
+        assertTrue(manifest.feeds.first { it.key == "categories" }.options.single().dynamic)
+        assertEquals("发行日期", manifest.searchFilters.single().values.single().label)
+        assertEquals(ParkLayout.Kind.Grid, ParkLayout.kind(manifest.type, manifest.browseLayout, listOf("work"), 0))
+        val root = repoRoot()
+        val missav = File(root, "app/src/main/assets/park/sources/missav.js").readText()
+        val jm = File(root, "app/src/main/assets/park/sources/jm.js").readText()
+        val posts = File(root, "app/src/main/assets/park/sources/x.js").readText()
+        val listed = File(root, "app/src/main/assets/park/sources/literotica_audio.js").readText()
+        assertTrue(missav.contains("duration"))
+        assertFalse(missav.contains("browseLayout"))
+        assertEquals(ParkLayout.Kind.Grid, ParkLayout.kind("video", "", listOf("work"), 0))
+        assertTrue(jm.contains("sections"))
+        assertEquals(ParkLayout.Kind.Sections, ParkLayout.kind("comic", "", listOf("work"), 2))
+        assertTrue(posts.contains("presentation:'post'") || posts.contains("presentation: 'post'"))
+        assertEquals(ParkLayout.Kind.Posts, ParkLayout.kind("video", "", listOf("post"), 0))
+        assertTrue(listed.contains("browseLayout: 'list'"))
+        assertEquals(ParkLayout.Kind.List, ParkLayout.kind("voice", "list", listOf("work"), 0))
+        val cacheKey = ParkHomeCache.key("park-missav", "feed", "today-hot", 1, null)
+        val cached = ParkModels.page(Json.parseToJsonElement("""{"items":[{"id":"a","title":"甲","duration":"1:00"}],"page":1,"hasNext":false}"""), 1)
+        ParkHomeCache.save(cacheKey, cached, now = 1_000L)
+        assertEquals("1:00", ParkHomeCache.fresh(cacheKey, now = 1_000L + 60_000)?.items?.single()?.duration)
+        assertEquals(null, ParkHomeCache.fresh(cacheKey, now = 1_000L + ParkHomeCache.FRESH_MS + 1))
+        assertEquals("甲", ParkHomeCache.any(cacheKey)?.items?.single()?.title)
+        ParkHomeCache.drop(cacheKey)
+        assertEquals(null, ParkHomeCache.any(cacheKey))
+        val emptyKey = ParkHomeCache.key("park-missav", "feed", "empty", 1, null)
+        ParkHomeCache.save(emptyKey, ParkModels.page(Json.parseToJsonElement("""{"items":[],"page":1,"hasNext":false}"""), 1), now = 5L)
+        assertEquals(null, ParkHomeCache.any(emptyKey))
+        ParkWatch.mark("park-missav", "dldss-592", 6_000L)
+        assertTrue(ParkWatch.resumed("park-missav", "dldss-592"))
+        assertFalse(ParkWatch.resumed("park-missav", "other"))
     }
 
     @Test

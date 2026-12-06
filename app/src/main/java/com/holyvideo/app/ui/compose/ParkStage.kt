@@ -67,6 +67,7 @@ internal data class ParkShow(
     val catalogId: String,
     val workId: String,
     val episodeId: String,
+    val startMs: Long = 0L,
 )
 
 /**
@@ -80,6 +81,7 @@ internal fun ParkStage(
     closeOnBack: Boolean,
     onClose: () -> Unit,
     onQuality: suspend (Int) -> Unit,
+    onProgress: (Long) -> Unit = {},
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -139,7 +141,8 @@ internal fun ParkStage(
         val resume = player.currentPosition
         player.setMediaItem(MediaItem.fromUri(url))
         player.prepare()
-        if (resume > 0L) player.seekTo(resume)
+        val target = if (resume > 0L) resume else show.startMs
+        if (target > 0L) player.seekTo(target)
         player.playWhenReady = true
     }
     LaunchedEffect(player) {
@@ -147,6 +150,7 @@ internal fun ParkStage(
             position = player.currentPosition.coerceAtLeast(0L)
             duration = player.duration.coerceAtLeast(0L)
             playing = player.isPlaying
+            if (position > 0L) onProgress(position)
             delay(250)
         }
     }
