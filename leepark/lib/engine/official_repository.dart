@@ -23,7 +23,7 @@ bool isOfficialAsset(Object? value, String relativePath) {
   final parts = url.pathSegments;
   return parts.length >= 4 &&
       parts[0] == 'drdon1234' &&
-      parts[1] == 'Lee-Park' &&
+      parts[1] == 'Hentai-Park' &&
       _commit.stringMatch(parts[2]) == parts[2] &&
       value == '$officialRawBase/${parts[2]}/$relativePath';
 }

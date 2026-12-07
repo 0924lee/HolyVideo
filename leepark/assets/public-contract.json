@@ -29,7 +29,7 @@
     {"id": "ar", "name": "العربية", "translationId": "ar"}
   ],
   "officialRepositories": {
-    "base": "https://raw.githubusercontent.com/drdon1234/Lee-Park",
+    "base": "https://raw.githubusercontent.com/drdon1234/Hentai-Park",
     "channels": ["sources", "reverse-search", "metadata"],
     "tagTranslations": "tag-translations"
   }

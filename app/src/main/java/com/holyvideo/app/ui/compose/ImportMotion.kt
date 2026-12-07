@@ -95,7 +95,6 @@ internal fun ImportMethodStage(
     pikpak: @Composable () -> Unit,
     file: @Composable () -> Unit,
     subscription: @Composable () -> Unit,
-    website: @Composable () -> Unit = {},
 ) {
     val context = LocalContext.current
     val motion = remember(context) { importSwitchMotionMs(animatorDurationScale(context)) }
@@ -164,7 +163,6 @@ internal fun ImportMethodStage(
                                 ImportMethod.PikPak -> pikpak()
                                 ImportMethod.File -> file()
                                 ImportMethod.Subscription -> subscription()
-                                ImportMethod.Website -> website()
                             }
                         }
                     },

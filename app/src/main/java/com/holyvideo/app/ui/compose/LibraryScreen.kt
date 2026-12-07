@@ -324,6 +324,14 @@ internal fun LibraryBody(
                         }
                     },
                 )
+                Hairline()
+                GlassPopupItem(
+                    text = "秘密基地",
+                    onClick = {
+                        menu = false
+                        openLeePark(context)
+                    },
+                )
             }
         },
     ) {

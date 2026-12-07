@@ -10,12 +10,22 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.display.DisplayManager
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
+import android.util.Log
 import android.view.Display
 import android.view.KeyEvent
+import android.view.Surface
+import android.view.SurfaceControl
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.core.app.ActivityCompat
 import androidx.core.view.ViewCompat
@@ -27,12 +37,16 @@ import androidx.webkit.WebViewFeature
 import com.pichillilorenzo.flutter_inappwebview_android.InAppWebViewFlutterPlugin
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.FlutterJNI
 import io.flutter.plugin.common.MethodChannel
 
 /**
  * Native hooks used by lib/ui/platform.dart: FLAG_SECURE, volume-key paging in the reader and
  * plain system notifications (library updates) without an extra plugin, and the preferred
  * display refresh rate (many 90/120/144 Hz phones keep apps at 60 Hz unless they ask).
+ *
+ * HolyVideo 的 Compose 页不改窗口模式，ColorOS 按应用的高刷新设置给主进程 120Hz。
+ * 这一页不是启动 Activity，又跑在 :leepark 进程里，系统不会自动给满。
  */
 class MainActivity : FlutterFragmentActivity() {
     private var channel: MethodChannel? = null
@@ -52,15 +66,79 @@ class MainActivity : FlutterFragmentActivity() {
 
     /** Requested refresh rate in Hz; 0 = the highest the display offers at the current resolution. */
     private var refreshRate = 0.0
+    private var appliedModeId = Int.MIN_VALUE
+    private var appliedRate = -1f
+    private var flutterAlignedHz = -1f
+    private var engineReady = false
+    private var loggedModes = false
+    private var loggedSurfaceHz = -1f
+    private var displayListenerRegistered = false
+    private var applyingRefresh = false
+    /** onStart 到 onStop 之间才投票。后台清掉 Surface 票，避免停手后还钉着高刷。 */
+    private var acceptingFrameRate = false
+    private var refreshRangeLookupDone = false
+    private var refreshRangeFields: Pair<java.lang.reflect.Field, java.lang.reflect.Field>? = null
+    private var watchedDecor: View? = null
+    private val hookedSurfaces = java.util.Collections.newSetFromMap(java.util.WeakHashMap<SurfaceView, Boolean>())
+    private val surfaceCallback = object : SurfaceHolder.Callback {
+        override fun surfaceCreated(holder: SurfaceHolder) = pushSurfaceFrameRate(holder)
+        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = pushSurfaceFrameRate(holder)
+        override fun surfaceDestroyed(holder: SurfaceHolder) {
+            surfaceViewFor(holder)?.let { clearSurfaceVote(it) }
+        }
+    }
+    private val decorLayoutListener = android.view.ViewTreeObserver.OnGlobalLayoutListener { bindFlutterSurfaces() }
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) {}
+        override fun onDisplayRemoved(displayId: Int) {}
+        override fun onDisplayChanged(displayId: Int) {
+            if (applyingRefresh) return
+            val refresh = currentDisplay()?.refreshRate
+            if (!acceptingFrameRate) {
+                Log.i(TAG, "displayChanged id=$displayId refresh=$refresh ignored")
+                return
+            }
+            // 分辨率或模式被系统改掉时马上再钉一次，不等下一次滑动才爬回来。
+            Log.i(TAG, "displayChanged id=$displayId refresh=$refresh reapply")
+            applyRefreshRate()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // 窗口在 attach 之后就存在。先写高刷新，再让 FlutterFragmentActivity 换主题、建容器。
+        // 这时还不能碰 decorView，否则会用启动主题提前装上窗口。
+        // 引擎要到 onStart 里的 Fragment 事务才创建，所以这里还来得及。
+        applyRefreshRate(includeSurfaces = false)
         super.onCreate(savedInstanceState)
+        // setTheme 可能清掉上面的 attributes，引擎仍未创建，再写一次。
         applyRefreshRate()
+        registerDisplayListener()
+        ensureSurfaceWatch()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        applyRefreshRate()
+    }
+
+    override fun onStart() {
+        acceptingFrameRate = true
+        applyRefreshRate()
+        super.onStart()
+        applyRefreshRate()
+        ensureSurfaceWatch()
+    }
+
+    override fun onStop() {
+        acceptingFrameRate = false
+        clearFrameRateVotes()
+        super.onStop()
     }
 
     override fun onResume() {
         super.onResume()
         applyRefreshRate()
+        ensureSurfaceWatch()
     }
 
     override fun onPostResume() {
@@ -79,11 +157,31 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            applyRefreshRate()
+            ensureSurfaceWatch()
+        }
         if (hasFocus && (videoFullscreen || readerImmersive)) hideVideoSystemBars()
     }
 
+    /**
+     * API 30+ 的 Activity.display 在窗口挂上显示器之前是空的。
+     * super.onCreate 之前要退回 defaultDisplay，否则第一次请求会直接跳过。
+     */
     @Suppress("DEPRECATION")
-    private fun currentDisplay(): Display? = if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay
+    private fun currentDisplay(): Display? {
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                display?.let { return it }
+            } catch (_: Throwable) {
+            }
+        }
+        return try {
+            windowManager.defaultDisplay
+        } catch (_: Throwable) {
+            null
+        }
+    }
 
     /** Modes with the current resolution (switching resolution would recreate surfaces). */
     private fun sameSizeModes(): List<Display.Mode> {
@@ -93,21 +191,276 @@ class MainActivity : FlutterFragmentActivity() {
         return d.supportedModes.filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
     }
 
-    private fun applyRefreshRate() {
-        if (Build.VERSION.SDK_INT < 23) return
-        val modes = sameSizeModes()
-        if (modes.isEmpty()) return
-        val target = if (refreshRate <= 0) modes.maxByOrNull { it.refreshRate }
-        else modes.minByOrNull { Math.abs(it.refreshRate - refreshRate) }
-        target ?: return
-        val attrs = window.attributes
-        if (attrs.preferredDisplayModeId == target.modeId && attrs.preferredRefreshRate == target.refreshRate) return
-        attrs.preferredDisplayModeId = target.modeId
-        attrs.preferredRefreshRate = target.refreshRate
-        window.attributes = attrs
+    private fun listedModes(): List<RefreshMode> {
+        val d = currentDisplay() ?: return emptyList()
+        if (Build.VERSION.SDK_INT < 23) return emptyList()
+        return d.supportedModes.map { RefreshMode(it.modeId, it.physicalWidth, it.physicalHeight, it.refreshRate) }
+    }
+
+    private fun applyRefreshRate(includeSurfaces: Boolean = true) {
+        if (Build.VERSION.SDK_INT < 23 || applyingRefresh) return
+        applyingRefresh = true
+        try {
+            val display = currentDisplay() ?: return
+            val modes = listedModes()
+            if (!loggedModes && modes.isNotEmpty()) {
+                loggedModes = true
+                Log.i(TAG, "modes " + modes.joinToString { "#${it.id} ${it.width}x${it.height}@${it.refreshRate}" })
+            }
+            val current = display.mode
+            val target = pickRefreshMode(modes, current.physicalWidth, current.physicalHeight, refreshRate) ?: return
+            val attrs = window.attributes
+            pinHiddenRefreshRange(attrs, target.refreshRate)
+            var boostChanged = false
+            if (Build.VERSION.SDK_INT >= 35) {
+                boostChanged = !attrs.frameRateBoostOnTouchEnabled || attrs.isFrameRatePowerSavingsBalanced
+                attrs.setFrameRateBoostOnTouchEnabled(true)
+                attrs.setFrameRatePowerSavingsBalanced(false)
+            }
+            val unchanged = !boostChanged &&
+                attrs.preferredDisplayModeId == target.id &&
+                sameRefreshHz(attrs.preferredRefreshRate, target.refreshRate) &&
+                appliedModeId == target.id
+            if (!unchanged) {
+                attrs.preferredDisplayModeId = target.id
+                attrs.preferredRefreshRate = target.refreshRate
+                window.attributes = attrs
+                appliedModeId = target.id
+                appliedRate = target.refreshRate
+                Log.i(
+                    TAG,
+                    "strategy=fixed-source window ${target.refreshRate}Hz mode=${target.id} " +
+                        "${target.width}x${target.height} displayNow=${display.refreshRate} requested=$refreshRate",
+                )
+                Handler(Looper.getMainLooper()).post {
+                    Log.i(TAG, "displayAfter=${currentDisplay()?.refreshRate} window=${appliedRate}")
+                }
+            } else if (appliedRate < 0f) {
+                appliedRate = target.refreshRate
+            }
+            alignFlutterVsync(target.refreshRate)
+            if (includeSurfaces) bindFlutterSurfaces()
+        } catch (error: Throwable) {
+            Log.w(TAG, "applyRefreshRate failed", error)
+        } finally {
+            applyingRefresh = false
+        }
+    }
+
+    /** 部分厂商仍读这两个未公开字段。公开 SDK 没有时记一次然后跳过。 */
+    private fun pinHiddenRefreshRange(attrs: WindowManager.LayoutParams, hz: Float) {
+        if (Build.VERSION.SDK_INT < 31) return
+        if (!refreshRangeLookupDone) {
+            refreshRangeLookupDone = true
+            refreshRangeFields = findRefreshRangeFields(attrs.javaClass)
+        }
+        val fields = refreshRangeFields ?: return
+        try {
+            fields.first.setFloat(attrs, hz)
+            fields.second.setFloat(attrs, hz)
+        } catch (error: Throwable) {
+            refreshRangeFields = null
+            Log.w(TAG, "refresh range not pinned", error)
+        }
+    }
+
+    private fun findRefreshRangeFields(start: Class<*>): Pair<java.lang.reflect.Field, java.lang.reflect.Field>? {
+        var type: Class<*>? = start
+        while (type != null && type != Any::class.java) {
+            try {
+                val min = type.getDeclaredField("preferredMinDisplayRefreshRate")
+                val max = type.getDeclaredField("preferredMaxDisplayRefreshRate")
+                min.isAccessible = true
+                max.isAccessible = true
+                return min to max
+            } catch (_: NoSuchFieldException) {
+                type = type.superclass
+            } catch (error: Throwable) {
+                Log.w(TAG, "refresh range unavailable", error)
+                return null
+            }
+        }
+        return null
+    }
+
+    /**
+     * Flutter 3.47 在 API 29+ 用 NDK Choreographer，帧预算仍看 g_refresh_rate_（默认 60）。
+     * Java 注释写 API 30+ 会忽略 setRefreshRateFPS，这条路径实际上还在用。
+     * 库加载前调用只改静态字段，所以等引擎起来再写。
+     */
+    private fun alignFlutterVsync(hz: Float) {
+        if (!engineReady || hz <= 1f || sameRefreshHz(flutterAlignedHz, hz)) return
+        try {
+            FlutterJNI().setRefreshRateFPS(hz)
+            flutterAlignedHz = hz
+            Log.i(TAG, "flutter vsync ${hz}Hz")
+        } catch (error: Throwable) {
+            Log.w(TAG, "flutter vsync not aligned", error)
+        }
+    }
+
+    private fun registerDisplayListener() {
+        if (displayListenerRegistered) return
+        val manager = getSystemService(DisplayManager::class.java) ?: return
+        manager.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
+        displayListenerRegistered = true
+    }
+
+    private fun ensureSurfaceWatch() {
+        val decor = window?.decorView ?: return
+        if (watchedDecor !== decor) {
+            watchedDecor?.viewTreeObserver?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(decorLayoutListener)
+            watchedDecor = decor
+            decor.viewTreeObserver.addOnGlobalLayoutListener(decorLayoutListener)
+        }
+        decor.post { bindFlutterSurfaces() }
+    }
+
+    private fun bindFlutterSurfaces() {
+        val decor = window?.decorView ?: return
+        val hz = appliedRate
+        if (hz > 1f) requestViewFrameRate(decor, hz)
+        walkForSurfaces(decor, hz)
+    }
+
+    private fun walkForSurfaces(view: View, hz: Float) {
+        if (hz > 1f && (view is SurfaceView || view.javaClass.name.contains("Flutter"))) {
+            requestViewFrameRate(view, hz)
+        }
+        if (view is SurfaceView && hookedSurfaces.add(view)) {
+            view.holder.addCallback(surfaceCallback)
+            pushSurfaceFrameRate(view.holder, hz)
+        } else if (view is SurfaceView) {
+            pushSurfaceFrameRate(view.holder, hz)
+        }
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) walkForSurfaces(view.getChildAt(index), hz)
+        }
+    }
+
+    private fun requestViewFrameRate(view: View, hz: Float) {
+        if (Build.VERSION.SDK_INT < 35 || hz <= 1f) return
+        try {
+            if (!sameRefreshHz(view.requestedFrameRate, hz)) view.setRequestedFrameRate(hz)
+        } catch (error: Throwable) {
+            Log.w(TAG, "setRequestedFrameRate failed", error)
+        }
+    }
+
+    /**
+     * 前台把 Surface 和 SurfaceControl 都投成固定源。
+     * AT_LEAST 只表示“至少这么高”，ColorOS 停手后仍会降到 60，下一滑再爬。
+     * FIXED_SOURCE 表示内容就按这个帧率出，不跟着省电策略漂。
+     * 设置里选手动 60Hz 时，这里钉的就是 60，不会强行拉回最高档。
+     */
+    private fun pushSurfaceFrameRate(holder: SurfaceHolder, hz: Float = appliedRate) {
+        if (!acceptingFrameRate || Build.VERSION.SDK_INT < 30 || hz <= 1f) return
+        val surface = holder.surface ?: return
+        if (!surface.isValid) return
+        val view = surfaceViewFor(holder)
+        try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                surface.setFrameRate(
+                    hz,
+                    Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                    Surface.CHANGE_FRAME_RATE_ALWAYS,
+                )
+            } else {
+                surface.setFrameRate(hz, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+            }
+            val controlVoted = view?.let { voteSurfaceControl(it, hz) } == true
+            if (!sameRefreshHz(loggedSurfaceHz, hz)) {
+                loggedSurfaceHz = hz
+                Log.i(TAG, "strategy=fixed-source surface ${hz}Hz control=$controlVoted")
+            }
+        } catch (error: Throwable) {
+            Log.w(TAG, "surface setFrameRate failed", error)
+        }
+    }
+
+    /** API 34+ 的 SurfaceView 才能拿到 SurfaceControl。票合并进这一帧后马上关掉事务。 */
+    private fun voteSurfaceControl(view: SurfaceView, hz: Float): Boolean {
+        if (Build.VERSION.SDK_INT < 34 || hz <= 1f) return false
+        val control = view.surfaceControl ?: return false
+        if (!control.isValid) return false
+        val transaction = SurfaceControl.Transaction()
+        return try {
+            transaction.setFrameRate(
+                control,
+                hz,
+                Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                Surface.CHANGE_FRAME_RATE_ALWAYS,
+            )
+            view.applyTransactionToFrame(transaction)
+            true
+        } catch (error: Throwable) {
+            Log.w(TAG, "surfaceControl setFrameRate failed", error)
+            false
+        } finally {
+            transaction.close()
+        }
+    }
+
+    private fun surfaceViewFor(holder: SurfaceHolder): SurfaceView? =
+        hookedSurfaces.firstOrNull { it.holder === holder }
+
+    /** 离开前台就撤票，让系统可以降刷新。回到前台再由 onStart 重新钉上。 */
+    private fun clearFrameRateVotes() {
+        val decor = try {
+            window?.decorView
+        } catch (_: Throwable) {
+            null
+        } ?: return
+        clearFrameRateTree(decor)
+        loggedSurfaceHz = -1f
+        Log.i(TAG, "strategy=clear")
+    }
+
+    private fun clearFrameRateTree(view: View) {
+        if (view is SurfaceView) clearSurfaceVote(view)
+        if (Build.VERSION.SDK_INT >= 35) {
+            runCatching { view.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE) }
+        }
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) clearFrameRateTree(view.getChildAt(index))
+        }
+    }
+
+    private fun clearSurfaceVote(view: SurfaceView) {
+        val surface = view.holder.surface
+        if (surface != null && surface.isValid && Build.VERSION.SDK_INT >= 30) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= 34) {
+                    surface.clearFrameRate()
+                } else if (Build.VERSION.SDK_INT >= 31) {
+                    surface.setFrameRate(
+                        0f,
+                        Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                        Surface.CHANGE_FRAME_RATE_ALWAYS,
+                    )
+                } else {
+                    surface.setFrameRate(0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+                }
+            }
+        }
+        if (Build.VERSION.SDK_INT < 34) return
+        val control = view.surfaceControl ?: return
+        if (!control.isValid) return
+        val transaction = SurfaceControl.Transaction()
+        try {
+            transaction.clearFrameRate(control)
+            view.applyTransactionToFrame(transaction)
+        } catch (error: Throwable) {
+            Log.w(TAG, "strategy=clear failed", error)
+        } finally {
+            transaction.close()
+        }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        engineReady = true
+        flutterAlignedHz = -1f
+        applyRefreshRate()
         super.configureFlutterEngine(flutterEngine)
         downloadsChannel = DownloadService.attach(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         mediaRemuxer?.shutdown()
@@ -318,6 +671,8 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        engineReady = false
+        flutterAlignedHz = -1f
         DownloadService.detach(downloadsChannel)
         downloadsChannel = null
         if (SubscriptionJob.foreground === channel) SubscriptionJob.foreground = null
@@ -371,6 +726,12 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onDestroy() {
+        if (displayListenerRegistered) {
+            getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(displayListener)
+            displayListenerRegistered = false
+        }
+        watchedDecor?.viewTreeObserver?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(decorLayoutListener)
+        watchedDecor = null
         val pending = pendingNotificationPermission.toList()
         pendingNotificationPermission.clear()
         pending.forEach { it.success(false) }
@@ -465,5 +826,6 @@ class MainActivity : FlutterFragmentActivity() {
     companion object {
         const val EXTRA_PAYLOAD = "park_payload"
         private const val REQUEST_NOTIFICATION_PERMISSION = 7001
+        private const val TAG = "LeeParkRefresh"
     }
 }

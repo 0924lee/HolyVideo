@@ -118,7 +118,7 @@ abstract final class PublicContract {
     "ar": "العربية",
   };
   static const officialBase =
-      "https://raw.githubusercontent.com/drdon1234/Lee-Park";
+      "https://raw.githubusercontent.com/drdon1234/Hentai-Park";
   static const officialChannels = <String>[
     "sources",
     "reverse-search",

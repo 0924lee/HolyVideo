@@ -164,6 +164,7 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  /// 「关于」不放进首页。宽屏分栏的默认选中仍是外观，不会落到关于。
   static List<(String, List<SettingsSection>)> get _groups => [
     (
       tr('使用'),
@@ -190,7 +191,6 @@ class _SettingsPageState extends State<SettingsPage> {
         SettingsSection.sites,
         SettingsSection.storage,
         SettingsSection.backup,
-        SettingsSection.about,
       ],
     ),
   ];

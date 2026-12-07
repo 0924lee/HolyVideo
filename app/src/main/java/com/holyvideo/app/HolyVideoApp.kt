@@ -1,6 +1,7 @@
 package com.holyvideo.app
 
 import android.app.Application
+import android.content.Context
 import com.shuyu.gsyvideoplayer.cache.CacheFactory
 import com.shuyu.gsyvideoplayer.player.PlayerFactory
 import com.shuyu.gsyvideoplayer.utils.Debuger
@@ -31,8 +32,19 @@ class HolyVideoApp : Application() {
     lateinit var preloader: NeighborPreloader
         private set
 
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        // ContentProvider 在 onCreate 之前启动。WebView 目录必须赶在那之前分开。
+        if (isLeeParkProcess(currentProcessName())) isolateLeeParkWebViewDirectory()
+    }
+
     override fun onCreate() {
         super.onCreate()
+        // :leepark 也会跑到这里。只留崩溃日志，主进程的库、预取、播放器和 WebView 都不能起来。
+        if (isLeeParkProcess(currentProcessName())) {
+            NativeCrashLog.install(this)
+            return
+        }
         NativeCrashLog.install(this)
         ParkWebWindow.install(this)
         PikPakStreamSource.appContext = this
