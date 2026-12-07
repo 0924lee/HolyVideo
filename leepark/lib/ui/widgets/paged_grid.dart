@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../core/localization.dart';
@@ -7,6 +9,7 @@ import '../../core/tag_blocklist.dart';
 import '../../core/voice.dart';
 import '../../engine/home_cache.dart';
 import '../../engine/source_manager.dart';
+import '../../images/image_tasks.dart';
 import '../../subscriptions/models.dart';
 import '../feed/feed_article.dart';
 import '../short_video/short_video_sequence.dart';
@@ -20,6 +23,96 @@ import 'source_network_hint.dart';
 import 'work_list_row.dart';
 import 'work_text_row.dart';
 
+/// 收集当前上下文相关的滚动位置。
+///
+/// 源首页已改为固定 AppBar + 单层 CustomScrollView；其它仍用 NestedScrollView
+/// 的页面继续一并收集 inner/outer，避免停稳判断漏读外层。
+List<ScrollPosition> collectScrollPositions(BuildContext context) {
+  final positions = <ScrollPosition>[];
+  final seen = <ScrollPosition>{};
+  void add(ScrollPosition? position) {
+    if (position == null || !seen.add(position)) return;
+    positions.add(position);
+  }
+
+  context.visitAncestorElements((element) {
+    if (element is! StatefulElement) return true;
+    final state = element.state;
+    if (state is ScrollableState) {
+      add(state.position);
+    } else if (state is NestedScrollViewState) {
+      if (state.innerController.hasClients) {
+        for (final position in state.innerController.positions) {
+          add(position);
+        }
+      }
+      if (state.outerController.hasClients) {
+        for (final position in state.outerController.positions) {
+          add(position);
+        }
+      }
+    }
+    return true;
+  });
+  return positions;
+}
+
+bool scrollPositionsBusy(Iterable<ScrollPosition> positions) =>
+    positions.any((position) => position.isScrollingNotifier.value);
+
+/// 任一相关 ScrollPosition 或封面滑动压力活跃时视为未停稳。
+bool scrollContentBusy(BuildContext context) =>
+    ImageScrollPressure.active ||
+    scrollPositionsBusy(collectScrollPositions(context));
+
+/// 等滚动停稳后执行；已停稳则同步执行。
+void whenScrollIdle(
+  BuildContext context,
+  VoidCallback action, {
+  bool Function()? isBusy,
+}) {
+  bool busy() => isBusy?.call() ?? scrollContentBusy(context);
+  if (!busy()) {
+    action();
+    return;
+  }
+  final positions = collectScrollPositions(context);
+  var pending = true;
+  void check() {
+    if (!pending) return;
+    if (busy()) return;
+    pending = false;
+    for (final position in positions) {
+      position.isScrollingNotifier.removeListener(check);
+    }
+    ImageScrollPressure.listenable.removeListener(check);
+    action();
+  }
+
+  for (final position in positions) {
+    position.isScrollingNotifier.addListener(check);
+  }
+  ImageScrollPressure.listenable.addListener(check);
+}
+
+/// 手指还在拖或惯性滑时不立刻翻页；停稳后先合并缓冲结果再 loadMore。
+void requestLoadMoreWhenIdle(PagedController controller, BuildContext context) {
+  if (controller.error != null) return;
+  controller.attachScrollGate(
+    isBusy: () => scrollContentBusy(context),
+    scheduleIdle: (action) => whenScrollIdle(context, action),
+  );
+  whenScrollIdle(context, () {
+    controller.tryApplyDeferred();
+    if (!controller.loading &&
+        !controller.hasDeferredContent &&
+        controller.hasNext &&
+        controller.error == null) {
+      controller.loadMore();
+    }
+  });
+}
+
 typedef PageLoader = Future<WorkPage> Function(int page, String? cursor);
 
 /// Infinite-scroll state for a cursor- or page-based listing.
@@ -31,6 +124,9 @@ class PagedController extends ChangeNotifier {
   }) : loading = initiallyLoading {
     _filters.addListener(_rulesChanged);
   }
+
+  /// 只驱动加载脚注/骨架，不重建条目网格。
+  final loadingListenable = ChangeNotifier();
 
   final _filters = TagBlocklist.changes;
 
@@ -139,13 +235,31 @@ class PagedController extends ChangeNotifier {
 
   String? _cursor;
   int _generation = 0;
-  int _revision = 0;
+  int contentRevision = 0;
   bool _disposed = false;
+
+  /// 为 true 时网络结果先缓冲，停稳后再写入 items / 行高。
+  bool Function()? deferContentApply;
+  void Function()? onContentDeferred;
+  void Function(VoidCallback action)? _scheduleIdle;
+  _PendingPage? _deferred;
+
+  bool get hasDeferredContent => _deferred != null;
+
+  void attachScrollGate({
+    required bool Function() isBusy,
+    required void Function(VoidCallback action) scheduleIdle,
+  }) {
+    deferContentApply = isBusy;
+    _scheduleIdle = scheduleIdle;
+    onContentDeferred = () => scheduleIdle(tryApplyDeferred);
+  }
 
   Future<void> refresh({bool retainItems = false}) async {
     if (_disposed) return;
     final retain = retainItems && (_loaded.isNotEmpty || _rawSections != null);
     _generation++;
+    _deferred = null;
     _seen.clear();
     _cursors.clear();
     if (!retain) {
@@ -167,12 +281,13 @@ class PagedController extends ChangeNotifier {
     _preview = retain;
     loading = false;
     _notify();
-    await loadMore();
+    await loadMore(forceApply: true);
   }
 
   Future<void> jumpToPage(int target) async {
     if (target < 1 || loading || _disposed) return;
     final generation = ++_generation;
+    _deferred = null;
     // 页码是原站分页，不按屏蔽后条目数量推算。游标源保留顺序请求契约。
     page = 0;
     _cursor = null;
@@ -194,7 +309,7 @@ class PagedController extends ChangeNotifier {
         hasNext &&
         page < target) {
       final previous = page;
-      await loadMore();
+      await loadMore(forceApply: true);
       if (_disposed || generation != _generation) return;
       if (page <= previous) break;
       if (page < target && hasNext) {
@@ -206,66 +321,44 @@ class PagedController extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> loadMore() async {
-    if (_disposed || loading || !hasNext) return;
+  Future<void> loadMore({bool forceApply = false}) async {
+    if (_disposed || loading || !hasNext || _deferred != null) return;
+    // 快速滑动中连站点 JS / 网络请求都不发；refresh / jumpToPage 走 forceApply。
+    if (!forceApply && (deferContentApply?.call() ?? false)) {
+      final schedule = _scheduleIdle;
+      if (schedule != null) {
+        schedule(() {
+          if (_disposed || loading || !hasNext || _deferred != null) return;
+          if (deferContentApply?.call() ?? false) {
+            schedule(() => loadMore());
+            return;
+          }
+          loadMore();
+        });
+        return;
+      }
+    }
     final gen = _generation;
     loading = true;
     error = null;
-    _notify();
+    _notifyLoading();
     try {
       final result = await loader(page + 1, _cursor);
       if (_disposed || gen != _generation) return;
-      if (_preview) {
-        _preview = false;
-        _loaded.clear();
-        items.clear();
-        _seen.clear();
-        hidden = 0;
-        sections = null;
-        _rawSections = null;
+      final defer = !forceApply && (deferContentApply?.call() ?? false);
+      if (defer) {
+        _deferred = _PendingPage(
+          generation: gen,
+          result: result,
+          hadPreview: _preview,
+        );
+        loading = false;
+        _notifyLoading();
+        onContentDeferred?.call();
+        _scheduleIdle?.call(tryApplyDeferred);
+        return;
       }
-      page = result.page > page ? result.page : page + 1;
-      _cursor = result.cursor;
-      totalPages = result.totalPages ?? totalPages;
-      total = result.total ?? total;
-      staleCache = staleCache || result.staleCache;
-      var shown = 0;
-      final blocklist = TagBlocklist.current();
-      if (result.sections != null) {
-        _rawSections = result.sections;
-        sections = [
-          for (final s in result.sections!)
-            WorkSection(
-              s.title,
-              s.items.where((e) => _visible(e, blocklist)).toList(),
-            ),
-        ];
-      }
-      for (final item in result.items) {
-        if (_seen.add(item.id)) {
-          _loaded.add(item);
-          if (!_visible(item, blocklist)) {
-            hidden++;
-            continue;
-          }
-          items.add(item);
-          shown++;
-        }
-      }
-      // 重叠页、筛选后的空页不代表源站已经结束。可见视图已有连续空页
-      // 的自动加载上限；保留下一页，避免收藏置顶或源站分页漂移截断内容。
-      hasNext = result.hasNext;
-      if (result.staleCache) {
-        // 过期游标可能属于已回收的源运行时；重试必须从首页重新建立会话。
-        hasNext = false;
-        throw SourceError('NETWORK', '刷新失败，请重试');
-      }
-      if (hasNext && _cursor != null && !_cursors.add(_cursor!)) {
-        hasNext = false;
-        throw SourceError('PARSE', '分页链接无效');
-      }
-      // 可见视图最多自动跳过三页；控制器不在隐藏期间自行发起后续请求。
-      _emptyPages = shown == 0 ? _emptyPages + 1 : 0;
+      _commitPage(result, clearPreview: _preview);
     } catch (e) {
       if (gen != _generation) return;
       if (_preview && HomeCache.invalidatesContent(e)) {
@@ -277,29 +370,168 @@ class PagedController extends ChangeNotifier {
       }
       error = e;
     } finally {
-      if (gen == _generation) {
+      if (gen == _generation && _deferred == null) {
         loading = false;
         _notify();
       }
     }
   }
 
-  void _notify() {
-    if (!_disposed) {
-      _revision++;
-      notifyListeners();
+  /// 滚动停稳后合并缓冲的翻页结果；仍在滑则继续等。
+  void tryApplyDeferred() {
+    final pending = _deferred;
+    if (pending == null || _disposed) return;
+    if (deferContentApply?.call() ?? false) {
+      _scheduleIdle?.call(tryApplyDeferred);
+      return;
     }
+    if (pending.generation != _generation) {
+      _deferred = null;
+      return;
+    }
+    _deferred = null;
+    try {
+      _commitPage(pending.result, clearPreview: pending.hadPreview);
+    } catch (e) {
+      error = e;
+    } finally {
+      loading = false;
+      _notify();
+    }
+  }
+
+  void _commitPage(WorkPage result, {required bool clearPreview}) {
+    if (clearPreview) {
+      _preview = false;
+      _loaded.clear();
+      items.clear();
+      _seen.clear();
+      hidden = 0;
+      sections = null;
+      _rawSections = null;
+    }
+    page = result.page > page ? result.page : page + 1;
+    _cursor = result.cursor;
+    totalPages = result.totalPages ?? totalPages;
+    total = result.total ?? total;
+    staleCache = staleCache || result.staleCache;
+    var shown = 0;
+    final blocklist = TagBlocklist.current();
+    if (result.sections != null) {
+      _rawSections = result.sections;
+      sections = [
+        for (final s in result.sections!)
+          WorkSection(
+            s.title,
+            s.items.where((e) => _visible(e, blocklist)).toList(),
+          ),
+      ];
+    }
+    for (final item in result.items) {
+      if (_seen.add(item.id)) {
+        _loaded.add(item);
+        if (!_visible(item, blocklist)) {
+          hidden++;
+          continue;
+        }
+        items.add(item);
+        shown++;
+      }
+    }
+    // 重叠页、筛选后的空页不代表源站已经结束。可见视图已有连续空页
+    // 的自动加载上限；保留下一页，避免收藏置顶或源站分页漂移截断内容。
+    hasNext = result.hasNext;
+    if (result.staleCache) {
+      // 过期游标可能属于已回收的源运行时；重试必须从首页重新建立会话。
+      hasNext = false;
+      throw SourceError('NETWORK', '刷新失败，请重试');
+    }
+    if (hasNext && _cursor != null && !_cursors.add(_cursor!)) {
+      hasNext = false;
+      throw SourceError('PARSE', '分页链接无效');
+    }
+    // 可见视图最多自动跳过三页；控制器不在隐藏期间自行发起后续请求。
+    _emptyPages = shown == 0 ? _emptyPages + 1 : 0;
+  }
+
+  void _notify() => _notifyContent();
+
+  void _notifyContent() {
+    if (_disposed) return;
+    contentRevision++;
+    notifyListeners();
+  }
+
+  void _notifyLoading() {
+    if (_disposed) return;
+    loadingListenable.notifyListeners();
   }
 
   @override
   void dispose() {
     _disposed = true;
+    _deferred = null;
+    deferContentApply = null;
+    onContentDeferred = null;
+    _scheduleIdle = null;
     _filters.removeListener(_rulesChanged);
+    loadingListenable.dispose();
     super.dispose();
   }
 }
 
-final _gridTextExtents = Expando<({Object key, double height})>();
+class _PendingPage {
+  const _PendingPage({
+    required this.generation,
+    required this.result,
+    required this.hadPreview,
+  });
+  final int generation;
+  final WorkPage result;
+  final bool hadPreview;
+}
+
+final _gridTextExtents = Expando<GridTextExtentCache>();
+
+class GridTextExtentCache {
+  const GridTextExtentCache({
+    required this.layoutKey,
+    required this.height,
+    required this.itemCount,
+    required this.prefixHash,
+  });
+  final Object layoutKey;
+  final double height;
+  final int itemCount;
+  final int prefixHash;
+}
+
+int gridItemsPrefixHash(List<WorkItem> items, int count) {
+  var hash = 0;
+  final n = math.min(count, items.length);
+  for (var i = 0; i < n; i++) {
+    hash = Object.hash(hash, items[i].id);
+  }
+  return hash;
+}
+
+/// 翻页追加时只量新行；前缀不变则保留已有行高缓存。
+double resolveAppendedGridTextExtent({
+  required GridTextExtentCache? cached,
+  required Object layoutKey,
+  required List<WorkItem> items,
+  required double Function(Iterable<WorkItem> items) measure,
+}) {
+  if (cached != null &&
+      cached.layoutKey == layoutKey &&
+      cached.itemCount <= items.length &&
+      gridItemsPrefixHash(items, cached.itemCount) == cached.prefixHash) {
+    if (cached.itemCount == items.length) return cached.height;
+    final appended = measure(items.sublist(cached.itemCount));
+    return math.max(cached.height, appended);
+  }
+  return measure(items);
+}
 
 /// Grid of works with skeletons, end-of-list states and auto-loading near the bottom.
 /// Renders as slivers so it can live inside larger scroll views.
@@ -318,8 +550,19 @@ class PagedSliverGrid extends StatelessWidget {
   final EdgeInsets padding;
   final bool? listMode;
 
+  Widget _loadingFooter(BuildContext context) {
+    return ListenableBuilder(
+      listenable: controller.loadingListenable,
+      builder: (context, _) => _footer(context),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    controller.attachScrollGate(
+      isBusy: () => scrollContentBusy(context),
+      scheduleIdle: (action) => whenScrollIdle(context, action),
+    );
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
@@ -328,72 +571,78 @@ class PagedSliverGrid extends StatelessWidget {
             listMode ??
             SourceManager.instance.manifest(c.source)?.prefersList ??
             (kind == MediaKind.novel);
+        if (c.sections == null && c.items.isEmpty) {
+          return ListenableBuilder(
+            listenable: c.loadingListenable,
+            builder: (context, _) {
+              final c = controller;
+              if (c.error != null) {
+                return SliverFillRemaining(
+                  // 错误页自带滚动；不向 LayoutBuilder 请求固有高度。
+                  child: SourceErrorView(
+                    error: c.error!,
+                    source: c.source,
+                    onRetry: c.refresh,
+                  ),
+                );
+              }
+              if (!c.loading && !c.hasNext) {
+                return SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: EmptyState(
+                    icon: Icons.search_off_rounded,
+                    title: tr('这里什么都没有'),
+                    message: tr('换个关键词或筛选条件试试'),
+                  ),
+                );
+              }
+              if (!c.loading && c.hasNext) {
+                return SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: OnVisible(
+                    key: ValueKey(c.page),
+                    onVisible: (visible) {
+                      if (visible &&
+                          !c.loading &&
+                          c.hasNext &&
+                          c.error == null &&
+                          c._emptyPages <= 3) {
+                        requestLoadMoreWhenIdle(c, context);
+                      }
+                    },
+                    child: EmptyState(
+                      icon: Icons.filter_alt_outlined,
+                      title: tr('这里什么都没有'),
+                      message: c.hidden > 0
+                          ? tr('（已隐藏 {value0} 部）', {'value0': c.hidden})
+                          : null,
+                      actions: [
+                        FilledButton.tonalIcon(
+                          onPressed: () {
+                            c._emptyPages = 0;
+                            c.loadMore();
+                          },
+                          icon: const Icon(Icons.expand_more_rounded),
+                          label: SelectionContainer.disabled(
+                            child: Text(tr('继续加载')),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }
+              return _skeletonGrid(context, useList);
+            },
+          );
+        }
         if (c.sections != null) {
           return SliverMainAxisGroup(
             slivers: [
               _SectionsSliver(controller: c, listMode: useList),
-              SliverToBoxAdapter(child: _footer(context)),
+              SliverToBoxAdapter(child: _loadingFooter(context)),
             ],
           );
-        }
-        if (c.items.isEmpty) {
-          if (c.error != null) {
-            return SliverFillRemaining(
-              // 错误页自带滚动；不向 LayoutBuilder 请求固有高度。
-              child: SourceErrorView(
-                error: c.error!,
-                source: c.source,
-                onRetry: c.refresh,
-              ),
-            );
-          }
-          if (!c.loading && !c.hasNext) {
-            return SliverFillRemaining(
-              hasScrollBody: false,
-              child: EmptyState(
-                icon: Icons.search_off_rounded,
-                title: tr('这里什么都没有'),
-                message: tr('换个关键词或筛选条件试试'),
-              ),
-            );
-          }
-          if (!c.loading && c.hasNext) {
-            return SliverFillRemaining(
-              hasScrollBody: false,
-              child: OnVisible(
-                key: ValueKey(c.page),
-                onVisible: (visible) {
-                  if (visible &&
-                      !c.loading &&
-                      c.hasNext &&
-                      c.error == null &&
-                      c._emptyPages <= 3) {
-                    c.loadMore();
-                  }
-                },
-                child: EmptyState(
-                  icon: Icons.filter_alt_outlined,
-                  title: tr('这里什么都没有'),
-                  message: c.hidden > 0
-                      ? tr('（已隐藏 {value0} 部）', {'value0': c.hidden})
-                      : null,
-                  actions: [
-                    FilledButton.tonalIcon(
-                      onPressed: () {
-                        c._emptyPages = 0;
-                        c.loadMore();
-                      },
-                      icon: const Icon(Icons.expand_more_rounded),
-                      label: SelectionContainer.disabled(
-                        child: Text(tr('继续加载')),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          }
-          return _skeletonGrid(context, useList);
         }
         if (useList ||
             kind == MediaKind.article ||
@@ -419,7 +668,7 @@ class PagedSliverGrid extends StatelessWidget {
                       : WorkTextRow(item: item, showSource: showSource);
                 },
               ),
-              SliverToBoxAdapter(child: _footer(context)),
+              SliverToBoxAdapter(child: _loadingFooter(context)),
             ],
           );
         }
@@ -435,8 +684,7 @@ class PagedSliverGrid extends StatelessWidget {
             final imageOnly =
                 SourceManager.instance.manifest(c.source)?.category ==
                 SourceCategory.live;
-            final extentKey = (
-              c._revision,
+            final layoutKey = (
               cardWidth,
               showSource,
               Theme.of(context).textTheme,
@@ -446,15 +694,25 @@ class PagedSliverGrid extends StatelessWidget {
             final cachedExtent = _gridTextExtents[c];
             final extraText = imageOnly
                 ? 0.0
-                : cachedExtent?.key == extentKey
-                ? cachedExtent!.height
-                : cardTextExtent(
-                    context,
+                : resolveAppendedGridTextExtent(
+                    cached: cachedExtent,
+                    layoutKey: layoutKey,
                     items: c.items,
-                    width: cardWidth,
-                    showSource: showSource,
+                    measure: (items) => cardTextExtent(
+                      context,
+                      items: items,
+                      width: cardWidth,
+                      showSource: showSource,
+                    ),
                   );
-            _gridTextExtents[c] = (key: extentKey, height: extraText);
+            if (!imageOnly) {
+              _gridTextExtents[c] = GridTextExtentCache(
+                layoutKey: layoutKey,
+                height: extraText,
+                itemCount: c.items.length,
+                prefixHash: gridItemsPrefixHash(c.items, c.items.length),
+              );
+            }
             return SliverMainAxisGroup(
               slivers: [
                 SliverPadding(
@@ -467,8 +725,10 @@ class PagedSliverGrid extends StatelessWidget {
                       mainAxisExtent: cardWidth / aspect + extraText,
                     ),
                     delegate: SliverChildBuilderDelegate((context, i) {
+                      final item = c.items[i];
                       return CoverTile(
-                        item: c.items[i],
+                        key: ValueKey(item.id),
+                        item: item,
                         aspect: aspect,
                         imageOnly: imageOnly,
                         showSource: showSource,
@@ -480,7 +740,7 @@ class PagedSliverGrid extends StatelessWidget {
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: EdgeInsets.only(bottom: padding.bottom),
-                    child: _footer(context),
+                    child: _loadingFooter(context),
                   ),
                 ),
               ],
@@ -550,7 +810,7 @@ class PagedSliverGrid extends StatelessWidget {
       key: ValueKey(c.page),
       onVisible: (visible) {
         if (visible && !c.loading && c.hasNext && c.error == null) {
-          c.loadMore();
+          requestLoadMoreWhenIdle(c, context);
         }
       },
       child: const SizedBox(height: 40),

@@ -38,6 +38,7 @@ enum SettingsDomain {
     'seedColor',
     'language',
     'refreshRate',
+    'refreshFrameStrategy',
     'gridColumns',
     'albumColumns',
     'albumCollapsed',
@@ -438,6 +439,11 @@ class AppSettings extends ChangeNotifier {
   /// Preferred display refresh rate in Hz; 0 = follow the display's highest rate.
   int get refreshRate => _get('refreshRate', 0);
   set refreshRate(int v) => _set('refreshRate', v);
+
+  /// Android Surface 帧率策略：`fixed`（默认钉死）或 `atLeast`（更宽松，便于真机对比）。
+  String get refreshFrameStrategy => _get('refreshFrameStrategy', 'fixed');
+  set refreshFrameStrategy(String v) =>
+      _set('refreshFrameStrategy', v == 'atLeast' ? 'atLeast' : 'fixed');
 
   int get desktopScale => _get('desktopScale', 100);
   set desktopScale(int v) => _set('desktopScale', v.clamp(75, 200));

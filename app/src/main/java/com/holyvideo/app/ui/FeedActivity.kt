@@ -571,9 +571,17 @@ class FeedActivity : AppCompatActivity() {
             binding.pager.setCurrentItem(index, false)
             binding.pager.post { playPosition(index) }
         } else if (listChanged) {
-            val index = keep.coerceIn(0, state.clips.lastIndex)
-            binding.pager.setCurrentItem(index, false)
-            binding.pager.post { playPosition(index) }
+            val index = feedPagerIndex(keep, state.clips.size)
+            if (index == null) {
+                // 资源卡删光后 lastIndex 为 -1，不能再 coerceIn(0, -1)。
+                appliedKey = ""
+                visibleHolders().forEach { runCatching { it.idle() } }
+                runCatching { GSYVideoManager.releaseAllVideos() }
+                if (xPlaybackLazy.isInitialized()) runCatching { xPlayback.release() }
+            } else {
+                binding.pager.setCurrentItem(index, false)
+                binding.pager.post { playPosition(index) }
+            }
         } else {
             visibleHolders().forEach { it.renderMute(state.muted) }
             if (tierChanged) {
@@ -1995,12 +2003,12 @@ class FeedActivity : AppCompatActivity() {
         pikpakJob?.cancel()
         pikpakJob = null
         if (preloaderLazy.isInitialized()) preloader.cancel()
-        visibleHolders().forEach { it.idle() }
+        visibleHolders().forEach { runCatching { it.idle() } }
         when {
-            xPlaybackLazy.isInitialized() -> xPlayback.release()
-            xEngineLazy.isInitialized() -> xEngine.release()
+            xPlaybackLazy.isInitialized() -> runCatching { xPlayback.release() }
+            xEngineLazy.isInitialized() -> runCatching { xEngine.release() }
         }
-        GSYVideoManager.releaseAllVideos()
+        runCatching { GSYVideoManager.releaseAllVideos() }
         if (telegramCurrentKey.isNotEmpty()) {
             runCatching { TelegramClient.get(this).setPlaybackWindow(null, null, null, null) }
             telegramCurrentKey = ""

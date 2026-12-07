@@ -1,10 +1,139 @@
 import 'dart:async';
+import 'dart:ui' show DartPerformanceMode;
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../engine/cancellation.dart';
 
 enum ImagePriority { visible, preload, background }
+
+/// 列表滑动时压低非可见封面的调度；不改变 imageConcurrency 上限。
+/// 同时也作为封面模糊降载信号，并在忙时请求 Dart latency 模式。
+class ImageScrollPressure {
+  static int _depth = 0;
+  static final listenable = ChangeNotifier();
+  static bool get active => _depth > 0;
+
+  static PerformanceModeRequestHandle? _performanceHandle;
+
+  /// 为 false 时不调用 SchedulerBinding（单元测试用），仍更新 [debugPerformanceMode]。
+  @visibleForTesting
+  static bool useSchedulerPerformanceMode = true;
+
+  @visibleForTesting
+  static void Function(DartPerformanceMode)? onPerformanceMode;
+
+  @visibleForTesting
+  static DartPerformanceMode? debugPerformanceMode;
+
+  static void _setBusy(bool busy) {
+    final mode =
+        busy ? DartPerformanceMode.latency : DartPerformanceMode.balanced;
+    debugPerformanceMode = mode;
+    onPerformanceMode?.call(mode);
+    if (!useSchedulerPerformanceMode) {
+      _performanceHandle?.dispose();
+      _performanceHandle = null;
+      return;
+    }
+    if (busy) {
+      _performanceHandle ??= SchedulerBinding.instance.requestPerformanceMode(
+        DartPerformanceMode.latency,
+      );
+    } else {
+      _performanceHandle?.dispose();
+      _performanceHandle = null;
+    }
+  }
+
+  static void enter() {
+    _depth++;
+    if (_depth == 1) {
+      _setBusy(true);
+      listenable.notifyListeners();
+    }
+  }
+
+  static void leave() {
+    if (_depth <= 0) return;
+    _depth--;
+    if (_depth == 0) {
+      _setBusy(false);
+      listenable.notifyListeners();
+      CoverRevealGate.onScrollIdle();
+    }
+  }
+
+  @visibleForTesting
+  static void debugReset() {
+    _depth = 0;
+    CoverRevealGate.debugReset();
+    useSchedulerPerformanceMode = true;
+    onPerformanceMode = null;
+    _setBusy(false);
+    listenable.notifyListeners();
+  }
+}
+
+/// 停稳后按帧放行封面解码，避免一帧内整页同时 decode / 上传。
+class CoverRevealGate {
+  static const int perFrame = 2;
+  static int _claimed = 0;
+  static bool _frameArmed = false;
+  static final List<VoidCallback> _waiters = <VoidCallback>[];
+
+  @visibleForTesting
+  static int get debugClaimedThisFrame => _claimed;
+
+  @visibleForTesting
+  static int get debugWaiting => _waiters.length;
+
+  @visibleForTesting
+  static void debugReset() {
+    _claimed = 0;
+    _frameArmed = false;
+    _waiters.clear();
+  }
+
+  static bool tryClaim() {
+    if (ImageScrollPressure.active) return false;
+    if (_claimed >= perFrame) {
+      _armNextFrame();
+      return false;
+    }
+    _claimed++;
+    if (_claimed >= perFrame) _armNextFrame();
+    return true;
+  }
+
+  static void schedule(VoidCallback waiter) {
+    _waiters.add(waiter);
+    if (!ImageScrollPressure.active) _armNextFrame();
+  }
+
+  static void onScrollIdle() {
+    if (_waiters.isEmpty) return;
+    _armNextFrame();
+  }
+
+  static void _armNextFrame() {
+    if (_frameArmed) return;
+    _frameArmed = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _frameArmed = false;
+      _claimed = 0;
+      if (ImageScrollPressure.active || _waiters.isEmpty) return;
+      final batch = List<VoidCallback>.of(_waiters);
+      _waiters.clear();
+      for (final waiter in batch) {
+        waiter();
+      }
+    });
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
+}
 
 /// 调用者各自取消；只有最后一个使用者离开才终止共享操作。
 class ImageTasks<T> {
@@ -97,7 +226,8 @@ class ImageScheduler {
             (e) =>
                 (_hosts[e.host] ?? 0) < hostLimit() &&
                 (e.session == null ||
-                    (_browser < 4 && (_sessions[e.session] ?? 0) < 2)),
+                    (_browser < 4 && (_sessions[e.session] ?? 0) < 2)) &&
+                !ImageScrollPressure.active,
           )
           .toList();
       if (eligible.isEmpty) return;

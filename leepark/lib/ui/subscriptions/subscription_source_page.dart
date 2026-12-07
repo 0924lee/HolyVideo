@@ -299,12 +299,6 @@ class _SubscriptionSourcePageState extends State<SubscriptionSourcePage> {
         builder: (context, _) => CustomScrollView(
           key: PageStorageKey((widget.source, widget.communitiesOnly)),
           slivers: [
-            if (widget.embedded)
-              SliverOverlapInjector(
-                handle: NestedScrollView.sliverOverlapAbsorberHandleFor(
-                  context,
-                ),
-              ),
             SliverPadding(
               padding: const EdgeInsets.all(Gap.page),
               sliver: SliverList.list(

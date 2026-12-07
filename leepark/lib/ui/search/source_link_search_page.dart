@@ -13,6 +13,7 @@ import '../video/author_playlist_page.dart';
 import '../voice/voice_work_filters.dart';
 import '../widgets/content_translation.dart';
 import '../widgets/paged_grid.dart';
+import '../widgets/image_scroll_binder.dart';
 
 /// 保留原站查询中的全部筛选语义，不把链接强行转换为应用的筛选表单。
 class SourceLinkSearchPage extends StatefulWidget {
@@ -228,7 +229,8 @@ class _SourceLinkSearchPageState extends State<SourceLinkSearchPage> {
     ),
     body: RefreshIndicator(
       onRefresh: () => controller.refresh(retainItems: true),
-      child: CustomScrollView(
+      child: ImageScrollBinder(
+        child: CustomScrollView(
         slivers: [
           if (_hasPlaylist) SliverToBoxAdapter(child: _playlistHeader()),
           if (widget.manager.manifest(widget.source)?.category ==
@@ -236,6 +238,7 @@ class _SourceLinkSearchPageState extends State<SourceLinkSearchPage> {
             SliverToBoxAdapter(child: VoiceWorkFilters(controller: controller)),
           PagedSliverGrid(controller: controller, kind: _kind),
         ],
+      ),
       ),
     ),
   );

@@ -250,14 +250,14 @@ class ImageStore {
             );
           }
 
-          Uint8List checked(Uint8List encrypted) {
-            final bytes =
-                decryption?.decode(
-                  encrypted,
-                  looksLikeImage: (data) =>
-                      data.length >= 64 && _looksLikeImage(data),
-                ) ??
-                encrypted;
+          Future<Uint8List> checked(Uint8List encrypted) async {
+            final bytes = decryption == null
+                ? encrypted
+                : await decryption.decodeAsync(
+                    encrypted,
+                    looksLikeImage: (data) =>
+                        data.length >= 64 && _looksLikeImage(data),
+                  );
             if (bytes.length < 64 || !_looksLikeImage(bytes)) {
               throw SourceError('PARSE', '服务器返回的不是图片', url: url);
             }
@@ -271,7 +271,7 @@ class ImageStore {
               maxBytes: 20 * 1024 * 1024,
               cancelToken: token,
             );
-            return checked(result.bytes);
+            return await checked(result.bytes);
           }
 
           Future<Uint8List> viaNative() async {
@@ -300,7 +300,7 @@ class ImageStore {
                 url: url,
               );
             }
-            return checked(res.bytes);
+            return await checked(res.bytes);
           }
 
           final Uint8List bytes;

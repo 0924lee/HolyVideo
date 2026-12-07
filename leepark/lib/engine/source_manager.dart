@@ -124,6 +124,7 @@ abstract class _SourceRegistry extends ChangeNotifier {
   /// Runtimes are started on first use and released when idle (see [_trimRuntimes]).
   final _activations = <String, Future<void>>{};
   final _lastUsed = <String, DateTime>{};
+  final _retainedRuntimes = <String, int>{};
   final _accountCheckedAt = <String, DateTime>{};
   final _accountRefreshes = <String, Future<void>>{};
   final _accountEpochs = <String, int>{};

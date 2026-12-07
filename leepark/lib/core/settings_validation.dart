@@ -90,6 +90,7 @@ void validateSettings(Map<String, dynamic> values) {
     'downloadDisplay': {'grid', 'list'},
     'translateEngine': {'google'},
     'language': {'', 'zh-Hans', 'zh-Hant', 'en', 'ja', 'ko', 'es', 'ru', 'ar'},
+    'refreshFrameStrategy': {'fixed', 'atLeast'},
   };
   const ranges = <String, (num, num)>{
     'desktopScale': (75, 200),
