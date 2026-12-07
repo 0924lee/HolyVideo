@@ -38,18 +38,18 @@ import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 
 /**
- * Site requests that ask for a browser. The WebView stays off the Compose
- * hierarchy: inserting it into the current screen cancels the load that is
- * still reading it. The document is polled, then returned through the bridge
- * in pieces so a large page is not cut off.
+ * Site requests that ask for a browser. Each origin has its own page, created
+ * from the current activity and kept on screen at LeePark's 1024×768. The page
+ * is behind the current screen until a check has to be finished by hand. A GET
+ * document is opened by navigation. The body is returned in pieces so a large
+ * page is not cut off.
  */
 @SuppressLint("SetJavaScriptEnabled")
 class ParkBrowser(
-    app: Context,
+    @Suppress("UNUSED_PARAMETER") app: Context,
     private val cookies: ParkCookies,
     private val gateFor: (String) -> ParkGate? = { null },
 ) {
-    private val application = app.applicationContext
     private val pages = ConcurrentHashMap<String, OriginPage>()
     private val pending = ConcurrentHashMap<String, Accumulator>()
     private val bridge = Bridge()
@@ -64,7 +64,9 @@ class ParkBrowser(
                 withContext(Dispatchers.Main) {
                     val web = ensure(page)
                     prepare(web)
-                    withTimeout(request.timeoutMs.coerceIn(8_000L, 35_000L)) {
+                    withTimeout(request.timeoutMs.coerceIn(8_000L, 90_000L).let { limit ->
+                        if (request.responseBase64) limit else maxOf(limit, 75_000L)
+                    }) {
                         val method = request.method.uppercase()
                         if (request.responseBase64 || (method != "GET" && method != "HEAD")) {
                             pageFetch(page, web, request)
@@ -77,19 +79,30 @@ class ParkBrowser(
                 withContext(NonCancellable + Dispatchers.Main) { page.view?.stopLoading() }
                 throw timeout(request.url)
             } finally {
-                if (!coroutineContext.isActive) {
-                    withContext(NonCancellable + Dispatchers.Main) { page.view?.stopLoading() }
+                withContext(NonCancellable + Dispatchers.Main) {
+                    page.view?.let { web ->
+                        if (!coroutineContext.isActive) web.stopLoading()
+                        ParkWebWindow.conceal(web)
+                    }
                 }
             }
         }
     }
 
     private fun ensure(page: OriginPage): WebView {
-        page.view?.let { return it }
-        val created = WebView(application)
+        page.view?.let { existing ->
+            val host = existing.context as? android.app.Activity
+            if (host != null && !host.isDestroyed) return existing
+            ParkWebWindow.detach(existing)
+            existing.destroy()
+            page.view = null
+        }
+        val created = ParkWebWindow.create() ?: throw ParkException("浏览器窗口没有挂上", "NETWORK")
         created.settings.javaScriptEnabled = true
         created.settings.domStorageEnabled = true
-        created.settings.userAgentString = ParkUserAgent.install(application).ifBlank {
+        created.settings.useWideViewPort = true
+        created.settings.loadWithOverviewMode = false
+        created.settings.userAgentString = ParkUserAgent.install(created.context).ifBlank {
             ParkUserAgent.remember(created.settings.userAgentString.orEmpty())
         }
         created.settings.mediaPlaybackRequiresUserGesture = true
@@ -132,11 +145,15 @@ class ParkBrowser(
 
     private fun prepare(web: WebView) {
         web.onResume()
+        web.alpha = 1f
+        web.visibility = View.VISIBLE
         ParkWebWindow.attach(web)
-        val width = View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY)
-        val height = View.MeasureSpec.makeMeasureSpec(1800, View.MeasureSpec.EXACTLY)
+        val window = web.context as? android.app.Activity
+        val (widthPx, heightPx) = if (window != null) ParkWebWindow.size(window) else ParkWebWindow.PAGE_WIDTH to ParkWebWindow.PAGE_HEIGHT
+        val width = View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY)
+        val height = View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY)
         web.measure(width, height)
-        web.layout(0, 0, 1080, 1800)
+        web.layout(0, 0, widthPx, heightPx)
     }
 
     private suspend fun readDocument(page: OriginPage, web: WebView, request: ParkRequest): ParkHttpResult {
@@ -147,7 +164,7 @@ class ParkBrowser(
         val startedNav = java.util.concurrent.atomic.AtomicBoolean(false)
         val landed = java.util.concurrent.atomic.AtomicReference("")
         val before = readLocation(web)
-        web.webViewClient = client(status, startedNav, landed)
+        web.webViewClient = client(request.origin.ifBlank { request.url }, status, startedNav, landed)
         web.loadUrl(request.url, extraHeaders(request.headers))
         val started = SystemClock.uptimeMillis()
         var contentSince = 0L
@@ -158,7 +175,10 @@ class ParkBrowser(
             delay(350)
             val probe = probe(web, gate) ?: continue
             val now = SystemClock.uptimeMillis()
-            if (waiting(web, request, probe, started, gates)) {
+            if (probe.firewall) throw firewall(request.url)
+            val hold = waiting(web, request, probe, started, gates) || ParkChallenge.pendingHard(status.get(), probe.sample, probe.title)
+            surface(web, hold, started, gates)
+            if (hold) {
                 contentSince = 0L
                 continue
             }
@@ -180,9 +200,12 @@ class ParkBrowser(
             if (!ParkDocument.settled(probe.ready, probe.length, now - contentSince, false)) continue
             if (requested && ParkDocument.sameHost(request.url, probe.href)) {
                 val html = dump(web, probe.href)
-                if (html.length >= 200 && !ParkDocument.challenge("", html)) {
+                if (ParkChallenge.firewall(html)) throw firewall(request.url)
+                if (ParkChallenge.deliver(status.get(), html, "")) {
+                    ParkWebWindow.conceal(web)
                     return result(request, status.get(), html, probe.href)
                 }
+                contentSince = 0L
             } else if (landedHere) {
                 return pageFetch(page, web, request)
             }
@@ -196,7 +219,7 @@ class ParkBrowser(
         if (origin.startsWith("http") && !ParkDocument.sameHost(origin, here)) {
             applyCookies(request)
             val status = AtomicInteger(200)
-            web.webViewClient = client(status, java.util.concurrent.atomic.AtomicBoolean(true), java.util.concurrent.atomic.AtomicReference(origin))
+            web.webViewClient = client(origin, status, java.util.concurrent.atomic.AtomicBoolean(true), java.util.concurrent.atomic.AtomicReference(origin))
             web.loadUrl("$origin/", extraHeaders(request.headers))
             val started = SystemClock.uptimeMillis()
             var contentSince = 0L
@@ -208,7 +231,10 @@ class ParkBrowser(
                 delay(350)
                 val probe = probe(web, gate) ?: continue
                 val now = SystemClock.uptimeMillis()
-                if (waiting(web, request, probe, started, gates)) {
+                if (probe.firewall) throw firewall(request.url)
+                val hold = waiting(web, request, probe, started, gates) || ParkChallenge.pendingHard(status.get(), probe.sample, probe.title)
+                surface(web, hold, started, gates)
+                if (hold) {
                     contentSince = 0L
                     continue
                 }
@@ -264,10 +290,27 @@ class ParkBrowser(
 
     private suspend fun awaitAttached(web: WebView): Boolean {
         repeat(8) {
-            if (ParkWebWindow.attach(web) && web.isAttachedToWindow) return true
+            if (ParkWebWindow.attach(web) && web.isAttachedToWindow && web.width > 0 && web.height > 0) return true
             delay(250)
         }
-        return web.isAttachedToWindow
+        return web.isAttachedToWindow && web.width > 0 && web.height > 0
+    }
+
+    private fun surface(web: WebView, hold: Boolean, started: Long, pace: GatePace) {
+        if (!hold) {
+            if (pace.revealed) {
+                ParkWebWindow.conceal(web)
+                pace.revealed = false
+            }
+            return
+        }
+        if (!pace.revealed && SystemClock.uptimeMillis() - started >= 18_000L) {
+            pace.revealed = ParkWebWindow.reveal(web)
+        }
+    }
+
+    private fun firewall(url: String): ParkException {
+        return ParkException("站点拒绝了当前网络的访问，请更换网络或代理后重试", "BLOCKED", url = url)
     }
 
     private suspend fun clickAge(web: WebView, gate: ParkGate): Boolean {
@@ -300,6 +343,7 @@ class ParkBrowser(
     }
 
     private fun client(
+        origin: String,
         status: AtomicInteger,
         startedNav: java.util.concurrent.atomic.AtomicBoolean,
         landed: java.util.concurrent.atomic.AtomicReference<String>,
@@ -311,9 +355,26 @@ class ParkBrowser(
             view?.evaluateJavascript(ParkChallenge.DOCUMENT_SCRIPT, null)
         }
 
-        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
-            if (request.isForMainFrame) status.set(errorResponse.statusCode)
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val url = request.url?.toString().orEmpty()
+            val documentAllowed = allowsMainDocument(url, origin)
+            return !ParkChallenge.allowNavigation(url, request.isForMainFrame, documentAllowed)
         }
+
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+            if (!request.isForMainFrame) return
+            val failed = request.url?.toString().orEmpty()
+            val current = landed.get()
+            if (failed.isBlank()) return
+            if (current.isNotBlank() && failed != current && !ParkDocument.sameDocument(current, failed)) return
+            status.set(errorResponse.statusCode)
+        }
+    }
+
+    private fun allowsMainDocument(url: String, origin: String): Boolean {
+        val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
+        if (uri.scheme != "https" || ParkDomains.httpsPort(uri) != 443 || !uri.userInfo.isNullOrEmpty()) return false
+        return ParkDocument.sameHost(origin, url)
     }
 
     private suspend fun dump(web: WebView, pageUrl: String): String {
@@ -422,7 +483,6 @@ class ParkBrowser(
                 (function(){
                   var html = document.documentElement ? document.documentElement.outerHTML : '';
                   var title = document.title || '';
-                  var head = title + '\n' + html.slice(0, 4000);
                   var gate = false;
                   var content = true;
                   var selector = ${ParkEngine.js(selector)};
@@ -432,8 +492,9 @@ class ParkBrowser(
                   return JSON.stringify({
                     ready: document.readyState || '',
                     href: location.href || '',
+                    title: title,
                     length: html.length,
-                    challenge: /challenges\.cloudflare\.com|cf-challenge|_cf_chl_opt|just a moment|attention required/i.test(head),
+                    sample: html.slice(0, 16000),
                     gate: gate,
                     content: content
                   });
@@ -442,11 +503,16 @@ class ParkBrowser(
             )
         } ?: return null
         val obj = runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
+        val sample = obj.str("sample")
+        val title = obj.str("title")
         return Probe(
             ready = obj.str("ready"),
             href = obj.str("href"),
+            title = title,
+            sample = sample,
             length = obj.str("length").toIntOrNull() ?: 0,
-            challenge = obj.str("challenge") == "true",
+            challenge = ParkChallenge.markers(sample, title),
+            firewall = ParkChallenge.firewall(sample),
             gate = obj.str("gate") == "true",
             content = obj.str("content") != "false",
         )
@@ -522,13 +588,17 @@ class ParkBrowser(
         var ageClicks = 0
         var lastAge = 0L
         var sawGate = false
+        var revealed = false
     }
 
     private class Probe(
         val ready: String,
         val href: String,
+        val title: String,
+        val sample: String,
         val length: Int,
         val challenge: Boolean,
+        val firewall: Boolean,
         val gate: Boolean,
         val content: Boolean,
     )

@@ -31,13 +31,13 @@ import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 
 /**
- * One hidden page for a playback. Segments are fetched from that page after
+ * One on-screen page for a playback. Segments are fetched from that page after
  * its challenge, if any, has been handled by a real touch rather than by
  * reading the HTML alone.
  */
 @SuppressLint("SetJavaScriptEnabled")
 internal class ParkBrowserMedia(
-    private val app: Context,
+    @Suppress("UNUSED_PARAMETER") app: Context,
     val policy: ParkMediaPolicy,
     supplied: Map<String, String>,
 ) : ParkMediaPipe {
@@ -60,11 +60,19 @@ internal class ParkBrowserMedia(
     }
 
     private fun ensure(): WebView {
-        web?.let { return it }
-        val created = WebView(app)
+        web?.let { existing ->
+            val host = existing.context as? android.app.Activity
+            if (host != null && !host.isDestroyed) return existing
+            ParkWebWindow.detach(existing)
+            existing.destroy()
+            web = null
+        }
+        val created = ParkWebWindow.create() ?: throw ParkException("浏览器窗口没有挂上", "NETWORK", url = policy.origin)
         created.settings.javaScriptEnabled = true
         created.settings.domStorageEnabled = true
-        created.settings.userAgentString = ParkUserAgent.install(app).ifBlank {
+        created.settings.useWideViewPort = true
+        created.settings.loadWithOverviewMode = false
+        created.settings.userAgentString = ParkUserAgent.install(created.context).ifBlank {
             ParkUserAgent.remember(created.settings.userAgentString.orEmpty())
         }
         ParkSessionCookies.apply(policy.site, "${policy.origin.trimEnd('/')}/")
@@ -81,11 +89,13 @@ internal class ParkBrowserMedia(
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                if (!request.isForMainFrame) return false
-                return !policy.allowsDocument(request.url?.toString().orEmpty())
+                val url = request.url?.toString().orEmpty()
+                return !ParkChallenge.allowNavigation(url, request.isForMainFrame, policy.allowsDocument(url))
             }
         }
         web = created
+        created.alpha = 1f
+        created.visibility = android.view.View.VISIBLE
         ParkWebWindow.attach(created)
         created.loadUrl("${policy.origin.trimEnd('/')}/robots.txt")
         return created

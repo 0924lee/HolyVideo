@@ -29,11 +29,7 @@ object ParkDocument {
         return parts.joinToString("")
     }
 
-    fun challenge(title: String, sample: String): Boolean {
-        val text = (title + "\n" + sample.take(12_000)).lowercase()
-        return "challenges.cloudflare.com" in text || "cf-challenge" in text || "_cf_chl_opt" in text ||
-            "just a moment" in text || "attention required" in text
-    }
+    fun challenge(title: String, sample: String): Boolean = ParkChallenge.markers(sample, title)
 
     /**
      * A finished document is usable. A page that keeps loading players can stay

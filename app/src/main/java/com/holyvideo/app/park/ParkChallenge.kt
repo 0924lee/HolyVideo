@@ -42,6 +42,55 @@ object ParkChallenge {
             ParkDomains.httpsPort(uri) == 443 && uri.userInfo.isNullOrEmpty()
     }
 
+    /** Main-frame loads stay on the declared origin. Subframes may open a blank page or the challenge host. */
+    fun allowNavigation(url: String, mainFrame: Boolean, documentAllowed: Boolean): Boolean {
+        if (!mainFrame) return frameAllowed(url, false)
+        return documentAllowed
+    }
+
+    fun hardStatus(status: Int): Boolean = status == 403 || status == 429 || status == 451 || status == 503
+
+    fun legalNotice(body: String, title: String = ""): Boolean {
+        val text = (title + "\n" + body.take(12_000)).lowercase()
+        return "unavailable for legal reasons" in text ||
+            "error 451" in text ||
+            "http 451" in text ||
+            "not available in your country" in text ||
+            "not available in your region" in text ||
+            "由于法律" in text ||
+            "法律原因" in text ||
+            "法律限制" in text ||
+            "所在的地区" in text ||
+            "地区限制" in text
+    }
+
+    fun blockPage(body: String, title: String = ""): Boolean {
+        if (firewall(body)) return false
+        val text = (title + "\n" + body.take(12_000)).lowercase()
+        return "checking your browser" in text ||
+            "cf-browser-verification" in text ||
+            "enable javascript and cookies" in text ||
+            "challenge-platform" in text ||
+            ("cloudflare" in text && ("access denied" in text || "attention required" in text))
+    }
+
+    /**
+     * A hard status is not a finished listing while the document is still a
+     * challenge, an interstitial, or a legal/region notice. A firewall block
+     * is reported on its own and is not held as a clickable challenge.
+     */
+    fun pendingHard(status: Int, body: String, title: String = ""): Boolean {
+        if (!hardStatus(status) || firewall(body)) return false
+        if (markers(body, title) || legalNotice(body, title) || blockPage(body, title)) return true
+        return body.contains("cloudflare", ignoreCase = true)
+    }
+
+    /** Whether this document may be returned to the script. */
+    fun deliver(status: Int, body: String, title: String = ""): Boolean {
+        if (body.length < 200 || firewall(body) || markers(body, title)) return false
+        return !pendingHard(status, body, title)
+    }
+
     /**
      * Installed before page nodes exist so a closed shadow root can still be found.
      * The click itself is a real touch, checked against this snapshot.

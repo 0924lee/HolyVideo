@@ -2,28 +2,40 @@ package com.holyvideo.app.park
 
 import android.app.Activity
 import android.app.Application
-import android.graphics.PixelFormat
 import android.os.Bundle
+import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
-import android.view.WindowManager
 import android.webkit.WebView
 import android.widget.FrameLayout
 import com.holyvideo.app.challenge.ChallengeActivity
 import java.lang.ref.WeakReference
 
 /**
- * A window that is not the Compose hierarchy. Browser and media pages attach
- * here so a challenge click has a real view, without cancelling the screen
- * that asked for the page.
+ * Browser pages sit in the activity window, on screen and fully opaque, behind
+ * the current page. A transparent or off-screen surface makes Cloudflare skip
+ * the solvable check and answer with a hard status. The view is not a Compose
+ * child, so leaving a screen does not cancel the load that is still reading it.
+ * When the check does not pass on its own, the same page is brought forward.
  */
 internal object ParkWebWindow : Application.ActivityLifecycleCallbacks {
+    const val PAGE_WIDTH = 1024
+    const val PAGE_HEIGHT = 768
+
     private var activity = WeakReference<Activity>(null)
-    private var host: FrameLayout? = null
     private val pending = mutableListOf<WeakReference<WebView>>()
+    private val revealed = HashSet<WebView>()
 
     fun install(app: Application) {
         app.unregisterActivityLifecycleCallbacks(this)
         app.registerActivityLifecycleCallbacks(this)
+    }
+
+    /** WebViews have to be created from the resumed activity, not the application. */
+    fun create(): WebView? {
+        val window = activity.get() ?: return null
+        if (window.isFinishing || window.isDestroyed) return null
+        return WebView(window)
     }
 
     fun attach(web: WebView): Boolean {
@@ -31,43 +43,80 @@ internal object ParkWebWindow : Application.ActivityLifecycleCallbacks {
         pending += WeakReference(web)
         val window = activity.get() ?: return false
         if (window.isFinishing || window.isDestroyed) return false
-        val container = ensure(window) ?: return false
-        if (web.parent !== container) {
+        val content = window.findViewById<ViewGroup>(android.R.id.content) ?: return false
+        if (web in revealed && web.parent === content) return web.isAttachedToWindow
+        show(web, forward = false)
+        if (web.parent !== content || content.indexOfChild(web) != 0) {
             (web.parent as? ViewGroup)?.removeView(web)
-            web.alpha = 0f
-            container.addView(web, FrameLayout.LayoutParams(1080, 1800))
+            content.addView(web, 0, layout(window, forward = false))
+        } else {
+            web.layoutParams = layout(window, forward = false)
         }
         return web.isAttachedToWindow
     }
 
-    fun detach(web: WebView) {
-        (web.parent as? FrameLayout)?.removeView(web)
+    /** The same page, in front, so a person can finish the check the site is showing. */
+    fun reveal(web: WebView): Boolean {
+        val window = activity.get() ?: return false
+        if (window.isFinishing || window.isDestroyed) return false
+        val content = window.findViewById<ViewGroup>(android.R.id.content) ?: return false
+        revealed += web
+        show(web, forward = true)
+        if (web.parent !== content) {
+            (web.parent as? ViewGroup)?.removeView(web)
+            content.addView(web, layout(window, forward = true))
+        } else {
+            web.layoutParams = layout(window, forward = true)
+            content.bringChildToFront(web)
+        }
+        web.requestLayout()
+        web.requestFocus()
+        return web.isAttachedToWindow
     }
 
-    private fun ensure(window: Activity): FrameLayout? {
-        host?.let { existing ->
-            if (existing.isAttachedToWindow) return existing
-            runCatching { window.windowManager.removeView(existing) }
-            host = null
+    fun conceal(web: WebView) {
+        revealed -= web
+        val window = activity.get() ?: return
+        val content = web.parent as? ViewGroup ?: return
+        if (content.id != android.R.id.content) return
+        show(web, forward = false)
+        content.removeView(web)
+        content.addView(web, 0, layout(window, forward = false))
+    }
+
+    fun detach(web: WebView) {
+        pending.removeAll { it.get() == null || it.get() === web }
+        revealed -= web
+        (web.parent as? ViewGroup)?.removeView(web)
+    }
+
+    fun size(window: Activity): Pair<Int, Int> {
+        val metrics = window.resources.displayMetrics
+        val density = metrics.density.coerceAtLeast(1f)
+        val screenW = metrics.widthPixels.coerceAtLeast(1)
+        val screenH = metrics.heightPixels.coerceAtLeast(1)
+        var width = (PAGE_WIDTH * density).toInt().coerceAtMost(screenW)
+        var height = (width * PAGE_HEIGHT / PAGE_WIDTH.toFloat()).toInt()
+        if (height > screenH) {
+            height = screenH
+            width = (height * PAGE_WIDTH / PAGE_HEIGHT.toFloat()).toInt().coerceAtMost(screenW)
         }
-        val token = window.window.decorView.windowToken ?: return null
-        val created = FrameLayout(window)
-        val params = WindowManager.LayoutParams(
-            1080,
-            1800,
-            WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            PixelFormat.TRANSLUCENT,
-        )
-        params.token = token
-        params.alpha = 0f
-        params.x = -4000
-        params.y = 0
-        return runCatching {
-            window.windowManager.addView(created, params)
-            host = created
-            created
-        }.getOrNull()
+        return width.coerceAtLeast(1) to height.coerceAtLeast(1)
+    }
+
+    private fun layout(window: Activity, forward: Boolean): FrameLayout.LayoutParams {
+        val (width, height) = size(window)
+        return FrameLayout.LayoutParams(width, height, if (forward) Gravity.CENTER else Gravity.START or Gravity.TOP)
+    }
+
+    private fun show(web: WebView, forward: Boolean) {
+        web.alpha = 1f
+        web.visibility = View.VISIBLE
+        web.setBackgroundColor(android.graphics.Color.WHITE)
+        web.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        web.elevation = if (forward) 48f else 0f
+        web.isFocusable = forward
+        web.isFocusableInTouchMode = forward
     }
 
     override fun onActivityResumed(resumed: Activity) {
@@ -77,11 +126,7 @@ internal object ParkWebWindow : Application.ActivityLifecycleCallbacks {
     }
 
     override fun onActivityDestroyed(destroyed: Activity) {
-        if (activity.get() === destroyed) {
-            host?.let { runCatching { destroyed.windowManager.removeView(it) } }
-            host = null
-            activity.clear()
-        }
+        if (activity.get() === destroyed) activity.clear()
     }
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
