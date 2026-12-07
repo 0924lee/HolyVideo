@@ -141,6 +141,11 @@ class FeedActivity : AppCompatActivity() {
     private var tabPaused = false
     /** 首页被盖住（例如进入 LeePark）后停掉的预取，回到前台再恢复。 */
     private var backgroundIoHeld = false
+    /**
+     * 播放器和解码器已经卸掉。回到资源页先不重建，等真正回到播放页再按进度拉起来。
+     * 人之前按过暂停就按暂停重建，避免切页被当成重新自动播放。
+     */
+    private var playersReleased = false
     /** 邻条预取被停掉后，回到播放页要再铺一次。 */
     private var neighborsNeedWarm = false
     /** 当前正在播的 Telegram 条目。暂停时只停邻条下载，回来再铺回去。 */
@@ -168,9 +173,12 @@ class FeedActivity : AppCompatActivity() {
     private var restoreIndex = -1
     private var shownPlayer = PlayerSettings()
     private var playerApplied = false
-    private val preloader by lazy { (application as HolyVideoApp).preloader }
-    private val xEngine by lazy { XFeedEngine(applicationContext) }
-    private val xPlayback by lazy { XPlaybackDirector(xEngine) }
+    private val preloaderLazy = lazy { (application as HolyVideoApp).preloader }
+    private val preloader by preloaderLazy
+    private val xEngineLazy = lazy { XFeedEngine(applicationContext) }
+    private val xEngine by xEngineLazy
+    private val xPlaybackLazy = lazy { XPlaybackDirector(xEngine) }
+    private val xPlayback by xPlaybackLazy
     private var warmCurrentHttp = false
     private val httpNeighbors by lazy {
         HttpNeighborPrefetch(
@@ -643,8 +651,10 @@ class FeedActivity : AppCompatActivity() {
             warmTelegram(position, clip, state.player.prefetch)
             current.renderMute(muted)
             current.updatePresentation()
+            playersReleased = false
             return
         }
+        playersReleased = false
         val seek = restoreSeekMs
         val paused = seek >= 0L && (userPaused || restorePaused)
         if (seek >= 0L) {
@@ -1087,6 +1097,12 @@ class FeedActivity : AppCompatActivity() {
     }
 
     private fun resumeFromTab() {
+        if (playersReleased) {
+            tabPaused = false
+            restartReleasedPlayback()
+            PlaybackDebug.note("tab", "action" to "resume", "players" to "recreate")
+            return
+        }
         if (!TabPlayback.shouldResume(userPaused, tabPaused)) {
             tabPaused = false
             restoreNeighborWarm()
@@ -1095,6 +1111,28 @@ class FeedActivity : AppCompatActivity() {
         resumeActivePlayback()
         restoreNeighborWarm()
         PlaybackDebug.note("tab", "action" to "resume")
+    }
+
+    /**
+     * 解码器已经放掉。回到播放页时按记下的进度重新准备。
+     * 人手动暂停过就停在暂停，只是把播放器重新建出来，方便再点一下继续。
+     */
+    private fun restartReleasedPlayback() {
+        if (!playersReleased || place.tab != MainTab.Play) return
+        if (!model.ui.value.playerReady) {
+            binding.pager.postDelayed({
+                if (!isFinishing && playersReleased && place.tab == MainTab.Play) restartReleasedPlayback()
+            }, 48)
+            return
+        }
+        val position = binding.pager.currentItem
+        val clip = model.ui.value.clips.getOrNull(position) ?: return
+        if (restoreSeekMs < 0L) {
+            restoreSeekMs = model.resumeMs(clip).coerceAtLeast(0L)
+            restorePaused = userPaused
+        }
+        backgroundIoHeld = false
+        playPosition(position)
     }
 
     private fun resumeActivePlayback() {
@@ -1859,6 +1897,12 @@ class FeedActivity : AppCompatActivity() {
             model.refresh()
             return
         }
+        if (playersReleased) {
+            backgroundIoHeld = false
+            if (tabPaused) resumeFromTab() else restartReleasedPlayback()
+            model.refresh()
+            return
+        }
         if (tabPaused) {
             backgroundIoHeld = false
             resumeFromTab()
@@ -1887,8 +1931,8 @@ class FeedActivity : AppCompatActivity() {
     }
 
     /**
-     * 进入 LeePark 时首页会先 onPause。邻条预取、Telegram 邻条下载和 PikPak 预热在这里停掉。
-     * 当前正在播的那一条先留着，返回时 [releaseBackgroundIo] 再把邻条铺回去。
+     * 进入 LeePark 时首页会先 onPause。这里只停新的邻条预取、Telegram 邻条下载和 PikPak 预热。
+     * 播放器和解码器要等 [releasePlayersForBackground] 才真正放掉。
      */
     private fun holdBackgroundIo() {
         if (backgroundIoHeld) return
@@ -1932,8 +1976,42 @@ class FeedActivity : AppCompatActivity() {
     override fun onStop() {
         PlaybackDebug.note("lifecycle", "state" to "stop")
         PlaybackDebug.log.flush()
-        httpNeighbors.onHostStop()
+        releasePlayersForBackground()
         super.onStop()
+    }
+
+    /**
+     * 首页进后台（打开「网站」或被别的页面盖住）时放掉主进程的播放器。
+     * GSY、Media3 解码器、邻条预取和正在下的当前条都停。不杀进程。
+     * 回到资源页不会自动开播；回到播放页由 [restartReleasedPlayback] 按进度重建。
+     */
+    internal fun releasePlayersForBackground() {
+        if (playersReleased || !::binding.isInitialized) return
+        rememberCurrentPosition()
+        val hadPikpakWarm = pikpakWarmKey.isNotEmpty()
+        holdBackgroundIo()
+        telegramJob?.cancel()
+        telegramJob = null
+        pikpakJob?.cancel()
+        pikpakJob = null
+        if (preloaderLazy.isInitialized()) preloader.cancel()
+        visibleHolders().forEach { it.idle() }
+        when {
+            xPlaybackLazy.isInitialized() -> xPlayback.release()
+            xEngineLazy.isInitialized() -> xEngine.release()
+        }
+        GSYVideoManager.releaseAllVideos()
+        if (telegramCurrentKey.isNotEmpty()) {
+            runCatching { TelegramClient.get(this).setPlaybackWindow(null, null, null, null) }
+            telegramCurrentKey = ""
+            warmKey = ""
+        }
+        if (hadPikpakWarm) {
+            pikpakWarmKey = ""
+            runCatching { com.holyvideo.app.pikpak.PikPakHub.get(this).cancelWarm() }
+        }
+        playersReleased = true
+        PlaybackDebug.note("players", "action" to "release", "reason" to "background")
     }
 
     private fun rememberCurrentPosition() {

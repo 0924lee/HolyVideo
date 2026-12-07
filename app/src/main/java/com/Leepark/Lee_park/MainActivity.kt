@@ -21,6 +21,7 @@ import android.util.Log
 import android.view.Display
 import android.view.KeyEvent
 import android.view.Surface
+import android.view.SurfaceControl
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
@@ -73,6 +74,8 @@ class MainActivity : FlutterFragmentActivity() {
     private var loggedSurfaceHz = -1f
     private var displayListenerRegistered = false
     private var applyingRefresh = false
+    /** onStart 到 onStop 之间才投票。后台清掉 Surface 票，避免停手后还钉着高刷。 */
+    private var acceptingFrameRate = false
     private var refreshRangeLookupDone = false
     private var refreshRangeFields: Pair<java.lang.reflect.Field, java.lang.reflect.Field>? = null
     private var watchedDecor: View? = null
@@ -80,7 +83,9 @@ class MainActivity : FlutterFragmentActivity() {
     private val surfaceCallback = object : SurfaceHolder.Callback {
         override fun surfaceCreated(holder: SurfaceHolder) = pushSurfaceFrameRate(holder)
         override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = pushSurfaceFrameRate(holder)
-        override fun surfaceDestroyed(holder: SurfaceHolder) {}
+        override fun surfaceDestroyed(holder: SurfaceHolder) {
+            surfaceViewFor(holder)?.let { clearSurfaceVote(it) }
+        }
     }
     private val decorLayoutListener = android.view.ViewTreeObserver.OnGlobalLayoutListener { bindFlutterSurfaces() }
     private val displayListener = object : DisplayManager.DisplayListener {
@@ -88,7 +93,13 @@ class MainActivity : FlutterFragmentActivity() {
         override fun onDisplayRemoved(displayId: Int) {}
         override fun onDisplayChanged(displayId: Int) {
             if (applyingRefresh) return
-            Log.i(TAG, "displayChanged id=$displayId refresh=${currentDisplay()?.refreshRate}")
+            val refresh = currentDisplay()?.refreshRate
+            if (!acceptingFrameRate) {
+                Log.i(TAG, "displayChanged id=$displayId refresh=$refresh ignored")
+                return
+            }
+            // 分辨率或模式被系统改掉时马上再钉一次，不等下一次滑动才爬回来。
+            Log.i(TAG, "displayChanged id=$displayId refresh=$refresh reapply")
             applyRefreshRate()
         }
     }
@@ -111,10 +122,17 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onStart() {
+        acceptingFrameRate = true
         applyRefreshRate()
         super.onStart()
         applyRefreshRate()
         ensureSurfaceWatch()
+    }
+
+    override fun onStop() {
+        acceptingFrameRate = false
+        clearFrameRateVotes()
+        super.onStop()
     }
 
     override fun onResume() {
@@ -211,8 +229,8 @@ class MainActivity : FlutterFragmentActivity() {
                 appliedRate = target.refreshRate
                 Log.i(
                     TAG,
-                    "window ${target.refreshRate}Hz mode=${target.id} ${target.width}x${target.height} " +
-                        "displayNow=${display.refreshRate} requested=$refreshRate",
+                    "strategy=fixed-source window ${target.refreshRate}Hz mode=${target.id} " +
+                        "${target.width}x${target.height} displayNow=${display.refreshRate} requested=$refreshRate",
                 )
                 Handler(Looper.getMainLooper()).post {
                     Log.i(TAG, "displayAfter=${currentDisplay()?.refreshRate} window=${appliedRate}")
@@ -329,32 +347,113 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    /**
+     * 前台把 Surface 和 SurfaceControl 都投成固定源。
+     * AT_LEAST 只表示“至少这么高”，ColorOS 停手后仍会降到 60，下一滑再爬。
+     * FIXED_SOURCE 表示内容就按这个帧率出，不跟着省电策略漂。
+     * 设置里选手动 60Hz 时，这里钉的就是 60，不会强行拉回最高档。
+     */
     private fun pushSurfaceFrameRate(holder: SurfaceHolder, hz: Float = appliedRate) {
-        if (Build.VERSION.SDK_INT < 30 || hz <= 1f) return
+        if (!acceptingFrameRate || Build.VERSION.SDK_INT < 30 || hz <= 1f) return
         val surface = holder.surface ?: return
         if (!surface.isValid) return
+        val view = surfaceViewFor(holder)
         try {
-            if (Build.VERSION.SDK_INT >= 34) {
+            if (Build.VERSION.SDK_INT >= 31) {
                 surface.setFrameRate(
                     hz,
-                    Surface.FRAME_RATE_COMPATIBILITY_AT_LEAST,
-                    Surface.CHANGE_FRAME_RATE_ALWAYS,
-                )
-            } else if (Build.VERSION.SDK_INT >= 31) {
-                surface.setFrameRate(
-                    hz,
-                    Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                    Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
                     Surface.CHANGE_FRAME_RATE_ALWAYS,
                 )
             } else {
-                surface.setFrameRate(hz, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+                surface.setFrameRate(hz, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
             }
+            val controlVoted = view?.let { voteSurfaceControl(it, hz) } == true
             if (!sameRefreshHz(loggedSurfaceHz, hz)) {
                 loggedSurfaceHz = hz
-                Log.i(TAG, "surface setFrameRate ${hz}Hz")
+                Log.i(TAG, "strategy=fixed-source surface ${hz}Hz control=$controlVoted")
             }
         } catch (error: Throwable) {
             Log.w(TAG, "surface setFrameRate failed", error)
+        }
+    }
+
+    /** API 34+ 的 SurfaceView 才能拿到 SurfaceControl。票合并进这一帧后马上关掉事务。 */
+    private fun voteSurfaceControl(view: SurfaceView, hz: Float): Boolean {
+        if (Build.VERSION.SDK_INT < 34 || hz <= 1f) return false
+        val control = view.surfaceControl ?: return false
+        if (!control.isValid) return false
+        val transaction = SurfaceControl.Transaction()
+        return try {
+            transaction.setFrameRate(
+                control,
+                hz,
+                Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                Surface.CHANGE_FRAME_RATE_ALWAYS,
+            )
+            view.applyTransactionToFrame(transaction)
+            true
+        } catch (error: Throwable) {
+            Log.w(TAG, "surfaceControl setFrameRate failed", error)
+            false
+        } finally {
+            transaction.close()
+        }
+    }
+
+    private fun surfaceViewFor(holder: SurfaceHolder): SurfaceView? =
+        hookedSurfaces.firstOrNull { it.holder === holder }
+
+    /** 离开前台就撤票，让系统可以降刷新。回到前台再由 onStart 重新钉上。 */
+    private fun clearFrameRateVotes() {
+        val decor = try {
+            window?.decorView
+        } catch (_: Throwable) {
+            null
+        } ?: return
+        clearFrameRateTree(decor)
+        loggedSurfaceHz = -1f
+        Log.i(TAG, "strategy=clear")
+    }
+
+    private fun clearFrameRateTree(view: View) {
+        if (view is SurfaceView) clearSurfaceVote(view)
+        if (Build.VERSION.SDK_INT >= 35) {
+            runCatching { view.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE) }
+        }
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) clearFrameRateTree(view.getChildAt(index))
+        }
+    }
+
+    private fun clearSurfaceVote(view: SurfaceView) {
+        val surface = view.holder.surface
+        if (surface != null && surface.isValid && Build.VERSION.SDK_INT >= 30) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= 34) {
+                    surface.clearFrameRate()
+                } else if (Build.VERSION.SDK_INT >= 31) {
+                    surface.setFrameRate(
+                        0f,
+                        Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                        Surface.CHANGE_FRAME_RATE_ALWAYS,
+                    )
+                } else {
+                    surface.setFrameRate(0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+                }
+            }
+        }
+        if (Build.VERSION.SDK_INT < 34) return
+        val control = view.surfaceControl ?: return
+        if (!control.isValid) return
+        val transaction = SurfaceControl.Transaction()
+        try {
+            transaction.clearFrameRate(control)
+            view.applyTransactionToFrame(transaction)
+        } catch (error: Throwable) {
+            Log.w(TAG, "strategy=clear failed", error)
+        } finally {
+            transaction.close()
         }
     }
 

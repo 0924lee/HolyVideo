@@ -3,6 +3,7 @@ package com.holyvideo.app
 import com.Leepark.Lee_park.RefreshMode
 import com.Leepark.Lee_park.pickRefreshMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -54,8 +55,16 @@ class LeeParkRefreshTest {
         assertTrue(afterSuper.contains("applyRefreshRate()"))
         val onStart = functionBody(activity, "onStart")
         assertTrue(onStart.indexOf("applyRefreshRate()") < onStart.indexOf("super.onStart()"))
-        assertTrue(activity.contains("Surface.FRAME_RATE_COMPATIBILITY_AT_LEAST"))
+        assertTrue(activity.contains("Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE"))
+        assertFalse(activity.contains("FRAME_RATE_COMPATIBILITY_AT_LEAST"))
         assertTrue(activity.contains("Surface.CHANGE_FRAME_RATE_ALWAYS"))
+        assertTrue(activity.contains("surfaceControl"))
+        assertTrue(activity.contains("applyTransactionToFrame"))
+        assertTrue(activity.contains("strategy=fixed-source"))
+        assertTrue(activity.contains("strategy=clear"))
+        assertTrue(activity.contains("reapply"))
+        val onStop = functionBody(activity, "onStop")
+        assertTrue(onStop.contains("clearFrameRateVotes()"))
         assertTrue(activity.contains("setRequestedFrameRate"))
         assertTrue(activity.contains("setFrameRatePowerSavingsBalanced(false)"))
         assertTrue(activity.contains("setFrameRateBoostOnTouchEnabled(true)"))

@@ -2,6 +2,7 @@ package com.holyvideo.app.ui.compose
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,6 +20,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** Opens the embedded LeePark UI. Website playback stays inside that activity. */
 internal fun openLeePark(context: Context) {
+    // Compose 的 Context 可能包了一层。两个进程不能共用播放器，先在主进程放掉解码器。
+    feedActivity(context)?.releasePlayersForBackground()
     val intent = Intent(context, com.Leepark.Lee_park.MainActivity::class.java)
     if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     context.startActivity(intent)
@@ -52,4 +55,11 @@ internal fun LeeParkImportEntry() {
             )
         }
     }
+}
+
+private tailrec fun feedActivity(context: Context?): com.holyvideo.app.ui.FeedActivity? = when (context) {
+    null -> null
+    is com.holyvideo.app.ui.FeedActivity -> context
+    is ContextWrapper -> feedActivity(context.baseContext)
+    else -> null
 }

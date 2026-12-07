@@ -79,11 +79,44 @@ class LeeParkProcessTest {
         val restore = functionBody(feed, "restoreNeighborWarm")
         assertTrue(restore.contains("warmTelegram"))
         assertTrue(restore.contains("warmPikPak"))
+        val unload = functionBody(feed, "releasePlayersForBackground")
+        assertTrue(unload.contains("GSYVideoManager.releaseAllVideos()"))
+        assertTrue(unload.contains("xPlayback.release()"))
+        assertTrue(unload.contains("preloader.cancel()"))
+        assertTrue(unload.contains("setPlaybackWindow(null, null, null, null)"))
+        assertTrue(unload.contains("cancelWarm()"))
+        assertTrue(feed.contains("fun restartReleasedPlayback()"))
+        val stop = feed.substring(feed.indexOf("override fun onStop"), feed.indexOf("internal fun releasePlayersForBackground"))
+        assertTrue(stop.contains("releasePlayersForBackground()"))
+        val entry = repoFile("app/src/main/java/com/holyvideo/app/ui/compose/LeeParkEntry.kt")
+        assertTrue(entry.contains("releasePlayersForBackground()"))
         assertTrue(feed.contains("if (place.tab == MainTab.Play && !backgroundIoHeld) httpNeighbors.onHostStart()"))
         val activity = repoFile("app/src/main/java/com/Leepark/Lee_park/MainActivity.kt")
         assertTrue(activity.contains("applyRefreshRate()"))
         assertTrue(activity.substring(activity.indexOf("override fun onCreate"), activity.indexOf("override fun onResume")).contains("applyRefreshRate()"))
         assertTrue(activity.substring(activity.indexOf("override fun onResume"), activity.indexOf("override fun onPostResume")).contains("applyRefreshRate()"))
+    }
+
+    @Test
+    fun officialAssetsUseHentaiParkAndAboutIsOffTheIndex() {
+        val contract = repoFile("leepark/lib/core/public_contract.dart")
+        assertTrue(contract.contains("https://raw.githubusercontent.com/drdon1234/Hentai-Park"))
+        assertFalse(contract.contains("drdon1234/Lee-Park"))
+        val json = repoFile("leepark/assets/public-contract.json")
+        assertTrue(json.contains("https://raw.githubusercontent.com/drdon1234/Hentai-Park"))
+        assertFalse(json.contains("Lee-Park"))
+        val repo = repoFile("leepark/lib/engine/official_repository.dart")
+        assertTrue(repo.contains("parts[1] == 'Hentai-Park'"))
+        assertFalse(repo.contains("Lee-Park"))
+        val updater = repoFile("leepark/lib/engine/app_updater.dart")
+        assertTrue(updater.contains("twobirdsfly/Lee-Park"))
+        val tags = repoFile("leepark/lib/core/tag_translations.dart")
+        assertTrue(tags.contains("officialRawBase"))
+        assertFalse(tags.contains("Lee-Park"))
+        val page = repoFile("leepark/lib/ui/settings/settings_page.dart")
+        val groups = page.substring(page.indexOf("static List"), page.indexOf("extension SettingsSectionSummary"))
+        assertFalse(groups.contains("SettingsSection.about"))
+        assertTrue(page.contains("SettingsSection _selected = SettingsSection.appearance"))
     }
 
     @Test
@@ -104,9 +137,15 @@ class LeeParkProcessTest {
     }
 
     private fun functionBody(source: String, name: String): String {
-        val start = source.indexOf("private fun $name(")
+        val start = listOf("private fun $name(", "internal fun $name(")
+            .map { source.indexOf(it) }
+            .filter { it >= 0 }
+            .minOrNull() ?: -1
         assertTrue(name, start >= 0)
-        val next = source.indexOf("\n    private fun ", start + 1)
+        val next = listOf("\n    private fun ", "\n    internal fun ")
+            .map { source.indexOf(it, start + 1) }
+            .filter { it >= 0 }
+            .minOrNull() ?: -1
         return source.substring(start, if (next < 0) source.length else next)
     }
 
