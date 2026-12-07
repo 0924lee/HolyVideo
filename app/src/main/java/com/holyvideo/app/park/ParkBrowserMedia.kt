@@ -12,7 +12,6 @@ import android.webkit.WebViewClient
 import androidx.annotation.Keep
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-import com.holyvideo.app.cms.CmsHeaderPolicy
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -65,7 +64,10 @@ internal class ParkBrowserMedia(
         val created = WebView(app)
         created.settings.javaScriptEnabled = true
         created.settings.domStorageEnabled = true
-        created.settings.userAgentString = CmsHeaderPolicy.USER_AGENT
+        created.settings.userAgentString = ParkUserAgent.install(app).ifBlank {
+            ParkUserAgent.remember(created.settings.userAgentString.orEmpty())
+        }
+        ParkSessionCookies.apply(policy.site, "${policy.origin.trimEnd('/')}/")
         created.settings.mediaPlaybackRequiresUserGesture = true
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(created, true)
@@ -93,6 +95,8 @@ internal class ParkBrowserMedia(
         if (ready) return
         val started = SystemClock.uptimeMillis()
         var challenged = false
+        var clicks = 0
+        var lastClick = 0L
         try {
             withTimeout(25_000) {
                 while (!ready) {
@@ -104,12 +108,25 @@ internal class ParkBrowserMedia(
                     }
                     if (probe.challenge) {
                         challenged = true
-                        if (SystemClock.uptimeMillis() - started > 5_000) ParkChallengeInput.click(view)
+                        val now = SystemClock.uptimeMillis()
+                        val gap = if (clicks == 0) 5_000L else 8_000L
+                        if (clicks < 3 && now - started >= gap && now - lastClick >= gap) {
+                            if (!view.isAttachedToWindow) {
+                                repeat(8) {
+                                    if (ParkWebWindow.attach(view) && view.isAttachedToWindow) return@repeat
+                                    delay(250)
+                                }
+                            }
+                            if (!view.isAttachedToWindow) throw ParkException("浏览器窗口没有挂上", "NETWORK", url = policy.origin)
+                            lastClick = now
+                            if (ParkChallengeInput.click(view) == true) clicks++
+                        }
                         continue
                     }
                     val bootstrap = probe.href.substringBefore('?').trimEnd('/') == "${policy.origin.trimEnd('/')}/robots.txt"
                     if (probe.ready && !probe.challenge && (policy.allowsDocument(probe.href) || (bootstrap && policy.allowsDocument(policy.origin + "/")))) {
                         ready = true
+                        ParkSessionCookies.capture(policy.site, probe.href.ifBlank { policy.origin + "/" })
                     }
                 }
             }
@@ -149,15 +166,16 @@ internal class ParkBrowserMedia(
     private suspend fun fetch(view: WebView, url: String, maxBytes: Int): ParkFetched {
         val id = System.nanoTime().toString(16)
         val headerJson = JSONObject(headers).toString()
-        val credentials = if (policy.sameOriginCredentials) "same-origin" else "omit"
         val script = """
             (function(){
               var jobs = globalThis.__parkMedia || (globalThis.__parkMedia = new Map());
               var controller = new AbortController();
               jobs.set('$id', controller);
               var timer = setTimeout(function(){ controller.abort(); }, 40000);
+              var same = false;
+              try { same = new URL(${JSONObject.quote(url)}).host === location.host; } catch (e) {}
               fetch(${JSONObject.quote(url)}, {
-                credentials: '$credentials',
+                credentials: same ? 'include' : 'omit',
                 mode: 'cors',
                 redirect: 'error',
                 referrerPolicy: 'strict-origin-when-cross-origin',

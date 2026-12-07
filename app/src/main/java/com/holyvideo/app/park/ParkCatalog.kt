@@ -12,6 +12,7 @@ class ParkException(
     val status: Int? = null,
     val url: String = "",
     val diagnostics: Map<String, String> = emptyMap(),
+    val params: Map<String, String> = emptyMap(),
 ) : Exception(message)
 
 /**

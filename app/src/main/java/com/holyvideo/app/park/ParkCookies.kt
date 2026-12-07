@@ -175,3 +175,46 @@ class ParkCookies(private val root: File) {
         }
     }
 }
+
+/**
+ * The browser cookie jar and the per-source jar stay in step. Playback and
+ * native requests read the same clearance the page just obtained.
+ */
+internal object ParkSessionCookies {
+    @Volatile
+    private var jar: ParkCookies? = null
+
+    fun bind(cookies: ParkCookies) {
+        jar = cookies
+    }
+
+    fun header(source: String, url: String): String = jar?.header(source, url).orEmpty()
+
+    fun capture(source: String, url: String) {
+        if (!url.startsWith("http")) return
+        val web = runCatching { android.webkit.CookieManager.getInstance().getCookie(url) }.getOrNull().orEmpty()
+        if (web.isNotBlank()) jar?.importHeader(source, url, web)
+    }
+
+    fun apply(source: String, url: String) {
+        val header = header(source, url)
+        if (header.isBlank() || !url.startsWith("http")) return
+        val manager = runCatching { android.webkit.CookieManager.getInstance() }.getOrNull() ?: return
+        header.split(";").map { it.trim() }.filter { it.contains("=") }.forEach { pair ->
+            manager.setCookie(url, "$pair; Path=/")
+        }
+        manager.flush()
+    }
+
+    fun combined(source: String, url: String): String {
+        val stored = header(source, url)
+        val web = runCatching { android.webkit.CookieManager.getInstance().getCookie(url) }.getOrNull().orEmpty()
+        if (stored.isBlank()) return web
+        if (web.isBlank()) return stored
+        val names = stored.split(";").map { it.substringBefore("=").trim() }.toSet()
+        val extra = web.split(";").map { it.trim() }.filter { piece ->
+            piece.contains("=") && piece.substringBefore("=").trim() !in names
+        }
+        return (listOf(stored) + extra).filter { it.isNotBlank() }.joinToString("; ")
+    }
+}

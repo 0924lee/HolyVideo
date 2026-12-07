@@ -12,6 +12,11 @@ object ParkLoads {
     fun failureMessage(error: Throwable, fallback: String): String? {
         if (error is TimeoutCancellationException) return "页面响应超时"
         if (error is CancellationException) return null
-        return error.message?.takeIf { it.isNotBlank() } ?: fallback
+        val text = if (error is ParkException) {
+            ParkMessages.format(error.message ?: fallback, error.params, error.status)
+        } else {
+            error.message
+        }
+        return text?.takeIf { it.isNotBlank() } ?: fallback
     }
 }

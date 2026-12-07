@@ -10,7 +10,6 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.annotation.Keep
-import com.holyvideo.app.cms.CmsHeaderPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -58,6 +57,8 @@ class ParkEngine(
     private val gate = Mutex()
 
     init {
+        ParkUserAgent.install(app)
+        ParkSessionCookies.bind(cookies)
         scope.launch {
             while (isActive) {
                 kotlinx.coroutines.delay(30_000)
@@ -68,7 +69,7 @@ class ParkEngine(
     private val runtimeJs: String by lazy {
         app.assets.open("park/runtime/park_runtime.js").bufferedReader().use { it.readText() }
     }
-    private val browser = ParkBrowser(app, cookies)
+    private val browser = ParkBrowser(app, cookies, ::gateFor)
 
     suspend fun fetchBytes(source: String, url: String, headers: Map<String, String>, origin: String): ByteArray? {
         return try {
@@ -99,6 +100,11 @@ class ParkEngine(
 
     fun document(key: String): JsonObject? = documents[key]
 
+    private fun gateFor(source: String): ParkGate? {
+        val network = documents[source]?.get("network") as? JsonObject ?: return null
+        return ParkGate.fromNetwork(network)
+    }
+
     suspend fun setup(key: String, script: String): ParkManifest = retain(key) {
         val runtime = runtime(key, script)
         val state = buildJsonObject {
@@ -110,8 +116,7 @@ class ParkEngine(
         )
         val element = Json.parseToJsonElement(raw)
         if (element is JsonObject && element.str("ok") == "false") {
-            val error = element["error"] as? JsonObject
-            throw ParkException(error?.str("message")?.ifBlank { "站点初始化失败" } ?: "站点初始化失败", error?.str("code") ?: "PARSE")
+            throw ParkMessages.failure(element["error"] as? JsonObject, "站点初始化失败")
         }
         if (element is JsonObject) documents[key] = element
         ParkModels.manifest(element)
@@ -123,10 +128,7 @@ class ParkEngine(
         val raw = runtime.eval("Park.invoke(${js(key)}, ${js(path)}, $args, ${js(invocation)})")
         val obj = Json.parseToJsonElement(raw) as? JsonObject ?: throw ParkException("站点没有返回结果", "PARSE")
         val ok = (obj["ok"] as? JsonPrimitive)?.contentOrNull == "true"
-        if (!ok) {
-            val error = obj["error"] as? JsonObject
-            throw ParkException(error?.str("message")?.ifBlank { "加载失败" } ?: "加载失败", error?.str("code") ?: "PARSE")
-        }
+        if (!ok) throw ParkMessages.failure(obj["error"] as? JsonObject, "加载失败")
         obj
     }
 
@@ -210,7 +212,9 @@ class ParkEngine(
             view.settings.javaScriptEnabled = true
             view.settings.domStorageEnabled = true
             view.settings.allowFileAccess = false
-            view.settings.userAgentString = CmsHeaderPolicy.USER_AGENT
+            view.settings.userAgentString = ParkUserAgent.install(app).ifBlank {
+                ParkUserAgent.remember(view.settings.userAgentString.orEmpty())
+            }
             val js = JsBridge(view)
             bridge = js
             view.addJavascriptInterface(js, "ParkBridge")
@@ -422,6 +426,14 @@ class ParkEngine(
                     },
                 )
             }
+            if (error.params.isNotEmpty()) {
+                put(
+                    "params",
+                    buildJsonObject {
+                        error.params.forEach { (key, value) -> put(key, value) }
+                    },
+                )
+            }
         }.toString()
 
         private class ParkReply(val json: String, val body: String? = null)
@@ -450,20 +462,40 @@ class ParkEngine(
                 }
                 if (ok) item.resolve(value); else item.reject(value);
               };
+              function parkError(error){
+                var params = {};
+                var raw = error && error.params;
+                if (raw && typeof raw === 'object') {
+                  Object.keys(raw).forEach(function(key){
+                    var value = raw[key];
+                    if (value == null || typeof value === 'object') return;
+                    params[key] = String(value);
+                  });
+                }
+                var status = error && typeof error.status === 'number' ? error.status : (params.status ? Number(params.status) : undefined);
+                return {ok:false, error:{
+                  code: (error && error.code) || 'PARSE',
+                  message: (error && error.message) || String(error),
+                  status: status,
+                  url: (error && error.url) || '',
+                  params: params,
+                  diagnostics: (error && error.diagnostics && typeof error.diagnostics === 'object') ? error.diagnostics : undefined
+                }};
+              }
               window.__parkHostCall = function(id, source){
                 var run;
                 try { run = (0, eval)(source); }
                 catch (e) {
-                  ParkBridge.hostDone(id, JSON.stringify({ok:false, error:{code:'PARSE', message:String(e && e.message || e)}}));
+                  ParkBridge.hostDone(id, JSON.stringify(parkError(e)));
                   return;
                 }
                 Promise.resolve(run).then(function(value){
                   var json;
                   try { json = JSON.stringify(value === undefined ? null : value); }
-                  catch (e) { json = JSON.stringify({ok:false, error:{code:'PARSE', message:String(e)}}); }
+                  catch (e) { json = JSON.stringify(parkError(e)); }
                   ParkBridge.hostDone(id, json);
                 }, function(error){
-                  ParkBridge.hostDone(id, JSON.stringify({ok:false, error:{code:(error && error.code) || 'PARSE', message:(error && error.message) || String(error)}}));
+                  ParkBridge.hostDone(id, JSON.stringify(parkError(error)));
                 });
               };
               window.Park = { __native: {

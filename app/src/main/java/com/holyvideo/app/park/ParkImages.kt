@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Rect
-import com.holyvideo.app.cms.CmsHeaderPolicy
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -92,7 +91,9 @@ object ParkImages {
 
     private fun fetch(url: String, headers: Map<String, String>): Grab? {
         if (!url.startsWith("https://") && !url.startsWith("http://")) return null
-        val builder = Request.Builder().url(url).header("User-Agent", CmsHeaderPolicy.USER_AGENT)
+        val builder = Request.Builder().url(url)
+        val agent = ParkUserAgent.current()
+        if (agent.isNotBlank()) builder.header("User-Agent", agent)
         headers.forEach { (key, value) ->
             if (!key.equals("user-agent", true) && value.isNotBlank()) builder.header(key, value)
         }

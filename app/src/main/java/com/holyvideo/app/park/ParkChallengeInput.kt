@@ -16,8 +16,8 @@ import kotlin.coroutines.resume
  * The coordinates come from that document's own snapshot, not from HTML parsing.
  */
 internal object ParkChallengeInput {
-    suspend fun click(web: WebView): Boolean {
-        if (!web.isAttachedToWindow) return false
+    suspend fun click(web: WebView): Boolean? {
+        if (!web.isAttachedToWindow) return null
         val page = web.url ?: return false
         if (!page.startsWith("https://")) return false
         val token = eval(web, "window.__parkChallengeInput?.snapshot()?.token ?? ''")

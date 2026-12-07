@@ -1,6 +1,5 @@
 package com.holyvideo.app.park
 
-import com.holyvideo.app.cms.CmsHeaderPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -12,8 +11,8 @@ import java.util.concurrent.TimeUnit
 internal class ParkFetched(val bytes: ByteArray, val url: String)
 
 /**
- * Native playback transport. It does not use the source cookie jar.
- * Redirects are checked one hop at a time against the media policy.
+ * Native playback transport. Session cookies and the WebView user agent
+ * travel with the request. Redirects are checked one hop at a time.
  */
 internal class ParkNativeMedia(
     val policy: ParkMediaPolicy,
@@ -42,9 +41,12 @@ internal class ParkNativeMedia(
             policy.validate(target)
             val builder = Request.Builder()
                 .url(target)
-                .header("User-Agent", CmsHeaderPolicy.USER_AGENT)
                 .header("Referer", "${policy.origin.trimEnd('/')}/")
                 .header("Accept-Encoding", "identity")
+            val agent = ParkUserAgent.current()
+            if (agent.isNotBlank()) builder.header("User-Agent", agent)
+            val cookie = ParkSessionCookies.combined(policy.site, target)
+            if (cookie.isNotBlank()) builder.header("Cookie", cookie)
             policy.headersFor(target, headers).forEach { (name, value) -> builder.header(name, value) }
             if (!range.isNullOrBlank()) builder.header("Range", range)
             val response = client.newCall(builder.build()).execute()

@@ -2,6 +2,8 @@ package com.holyvideo.app.park
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.webkit.CookieManager
@@ -13,8 +15,8 @@ import android.webkit.WebViewClient
 import androidx.annotation.Keep
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-import com.holyvideo.app.cms.CmsHeaderPolicy
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.ensureActive
@@ -45,45 +47,51 @@ import kotlin.coroutines.resume
 class ParkBrowser(
     app: Context,
     private val cookies: ParkCookies,
+    private val gateFor: (String) -> ParkGate? = { null },
 ) {
     private val application = app.applicationContext
-    private val mutex = Mutex()
+    private val pages = ConcurrentHashMap<String, OriginPage>()
     private val pending = ConcurrentHashMap<String, Accumulator>()
-    private var view: WebView? = null
-    private var generation = 0
+    private val bridge = Bridge()
 
     suspend fun fetch(request: ParkRequest): ParkHttpResult {
-        return mutex.withLock {
+        val origin = request.origin.ifBlank { ParkPlayback.origin(request.url) }
+        val page = pages.getOrPut(pageKey(request.source, origin)) { OriginPage() }
+        page.used = SystemClock.uptimeMillis()
+        return page.mutex.withLock {
+            trim(page)
             try {
                 withContext(Dispatchers.Main) {
-                    val web = ensure()
+                    val web = ensure(page)
                     prepare(web)
                     withTimeout(request.timeoutMs.coerceIn(8_000L, 35_000L)) {
                         val method = request.method.uppercase()
                         if (request.responseBase64 || (method != "GET" && method != "HEAD")) {
-                            pageFetch(web, request)
+                            pageFetch(page, web, request)
                         } else {
-                            readDocument(web, request)
+                            readDocument(page, web, request)
                         }
                     }
                 }
             } catch (error: TimeoutCancellationException) {
-                withContext(NonCancellable + Dispatchers.Main) { view?.stopLoading() }
+                withContext(NonCancellable + Dispatchers.Main) { page.view?.stopLoading() }
                 throw timeout(request.url)
             } finally {
                 if (!coroutineContext.isActive) {
-                    withContext(NonCancellable + Dispatchers.Main) { view?.stopLoading() }
+                    withContext(NonCancellable + Dispatchers.Main) { page.view?.stopLoading() }
                 }
             }
         }
     }
 
-    private fun ensure(): WebView {
-        view?.let { return it }
+    private fun ensure(page: OriginPage): WebView {
+        page.view?.let { return it }
         val created = WebView(application)
         created.settings.javaScriptEnabled = true
         created.settings.domStorageEnabled = true
-        created.settings.userAgentString = CmsHeaderPolicy.USER_AGENT
+        created.settings.userAgentString = ParkUserAgent.install(application).ifBlank {
+            ParkUserAgent.remember(created.settings.userAgentString.orEmpty())
+        }
         created.settings.mediaPlaybackRequiresUserGesture = true
         created.settings.javaScriptCanOpenWindowsAutomatically = false
         created.settings.setSupportMultipleWindows(false)
@@ -92,15 +100,35 @@ class ParkBrowser(
         created.settings.loadsImagesAutomatically = true
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(created, true)
-        created.addJavascriptInterface(Bridge(), "ParkBrowser")
+        created.addJavascriptInterface(bridge, "ParkBrowser")
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(created, ParkChallenge.DOCUMENT_SCRIPT, setOf("*"))
         }
         created.isFocusable = false
         created.isFocusableInTouchMode = false
-        view = created
+        page.view = created
         return created
     }
+
+    private fun trim(keep: OriginPage) {
+        val idle = pages.entries.filter { it.value !== keep && !it.value.mutex.isLocked }.sortedBy { it.value.used }
+        var extra = pages.size - 4
+        for (entry in idle) {
+            if (extra <= 0) return
+            if (!pages.remove(entry.key, entry.value)) continue
+            extra -= 1
+            val web = entry.value.view
+            entry.value.view = null
+            if (web != null) {
+                Handler(Looper.getMainLooper()).post {
+                    ParkWebWindow.detach(web)
+                    web.destroy()
+                }
+            }
+        }
+    }
+
+    private fun pageKey(source: String, origin: String): String = "$source\n$origin"
 
     private fun prepare(web: WebView) {
         web.onResume()
@@ -111,9 +139,10 @@ class ParkBrowser(
         web.layout(0, 0, 1080, 1800)
     }
 
-    private suspend fun readDocument(web: WebView, request: ParkRequest): ParkHttpResult {
+    private suspend fun readDocument(page: OriginPage, web: WebView, request: ParkRequest): ParkHttpResult {
+        val gate = gateFor(request.source)
         applyCookies(request)
-        val ticket = ++generation
+        val ticket = ++page.generation
         val status = AtomicInteger(200)
         val startedNav = java.util.concurrent.atomic.AtomicBoolean(false)
         val landed = java.util.concurrent.atomic.AtomicReference("")
@@ -122,20 +151,15 @@ class ParkBrowser(
         web.loadUrl(request.url, extraHeaders(request.headers))
         val started = SystemClock.uptimeMillis()
         var contentSince = 0L
-        var clicks = 0
-        var lastClick = 0L
+        val gates = GatePace(gate)
         while (true) {
             coroutineContext.ensureActive()
-            if (ticket != generation) throw ParkException("页面已切换", "CANCELLED", url = request.url)
-            kotlinx.coroutines.delay(350)
-            val probe = probe(web) ?: continue
+            if (ticket != page.generation) throw ParkException("页面已切换", "CANCELLED", url = request.url)
+            delay(350)
+            val probe = probe(web, gate) ?: continue
             val now = SystemClock.uptimeMillis()
-            if (probe.challenge) {
+            if (waiting(web, request, probe, started, gates)) {
                 contentSince = 0L
-                if (clicks < 3 && now - started > 5_000L && now - lastClick > 3_000L) {
-                    lastClick = now
-                    if (ParkChallengeInput.click(web)) clicks++
-                }
                 continue
             }
             val requested = ParkDocument.sameDocument(request.url, probe.href)
@@ -160,34 +184,32 @@ class ParkBrowser(
                     return result(request, status.get(), html, probe.href)
                 }
             } else if (landedHere) {
-                return pageFetch(web, request)
+                return pageFetch(page, web, request)
             }
         }
     }
 
-    private suspend fun pageFetch(web: WebView, request: ParkRequest): ParkHttpResult {
+    private suspend fun pageFetch(page: OriginPage, web: WebView, request: ParkRequest): ParkHttpResult {
+        val gate = gateFor(request.source)
         val origin = request.origin.ifBlank { ParkPlayback.origin(request.url) }.trimEnd('/')
         val here = readLocation(web)
         if (origin.startsWith("http") && !ParkDocument.sameHost(origin, here)) {
             applyCookies(request)
             val status = AtomicInteger(200)
             web.webViewClient = client(status, java.util.concurrent.atomic.AtomicBoolean(true), java.util.concurrent.atomic.AtomicReference(origin))
-            web.loadUrl(origin, extraHeaders(request.headers))
+            web.loadUrl("$origin/", extraHeaders(request.headers))
             val started = SystemClock.uptimeMillis()
             var contentSince = 0L
-            var clicks = 0
-            var lastClick = 0L
+            val gates = GatePace(gate)
+            val ticket = page.generation
             while (true) {
                 coroutineContext.ensureActive()
-                kotlinx.coroutines.delay(350)
-                val probe = probe(web) ?: continue
+                if (ticket != page.generation) throw ParkException("页面已切换", "CANCELLED", url = request.url)
+                delay(350)
+                val probe = probe(web, gate) ?: continue
                 val now = SystemClock.uptimeMillis()
-                if (probe.challenge) {
+                if (waiting(web, request, probe, started, gates)) {
                     contentSince = 0L
-                    if (clicks < 3 && now - started > 5_000L && now - lastClick > 3_000L) {
-                        lastClick = now
-                        if (ParkChallengeInput.click(web)) clicks++
-                    }
                     continue
                 }
                 if (!ParkDocument.sameHost(origin, probe.href) || probe.length < 200) {
@@ -199,6 +221,82 @@ class ParkBrowser(
             }
         }
         return scripted(web, request)
+    }
+
+    /**
+     * A click is not a pass. The same document is offered at most three times,
+     * and only after the WebView is actually attached. The caller keeps the
+     * page until the challenge and the age gate are gone.
+     */
+    private suspend fun waiting(web: WebView, request: ParkRequest, probe: Probe, started: Long, pace: GatePace): Boolean {
+        val now = SystemClock.uptimeMillis()
+        if (pace.href.isNotEmpty() && !ParkDocument.sameDocument(pace.href, probe.href)) {
+            pace.clicks = 0
+            pace.lastClick = 0L
+        }
+        if (probe.href.isNotBlank()) pace.href = probe.href
+        if (probe.challenge) {
+            val gap = if (pace.clicks == 0) 5_000L else 8_000L
+            if (pace.clicks < 3 && now - started >= gap && now - pace.lastClick >= gap) {
+                if (!awaitAttached(web)) throw ParkException("浏览器窗口没有挂上", "NETWORK", url = request.url)
+                pace.lastClick = now
+                when (ParkChallengeInput.click(web)) {
+                    null -> throw ParkException("浏览器窗口没有挂上", "NETWORK", url = request.url)
+                    true -> pace.clicks++
+                    false -> Unit
+                }
+            }
+            return true
+        }
+        val gate = pace.gate
+        if (gate != null && probe.gate) {
+            pace.sawGate = true
+            if (pace.ageClicks < 3 && now - pace.lastAge > 3_000L) {
+                pace.lastAge = now
+                if (clickAge(web, gate)) pace.ageClicks++
+            }
+            return true
+        }
+        if (gate != null && pace.sawGate && !probe.content) return true
+        if (gate != null && pace.sawGate && !cookiesReady(request, gate)) return true
+        return false
+    }
+
+    private suspend fun awaitAttached(web: WebView): Boolean {
+        repeat(8) {
+            if (ParkWebWindow.attach(web) && web.isAttachedToWindow) return true
+            delay(250)
+        }
+        return web.isAttachedToWindow
+    }
+
+    private suspend fun clickAge(web: WebView, gate: ParkGate): Boolean {
+        val source = """
+            (function(){
+              var gate;
+              try { gate = document.querySelector(${ParkEngine.js(gate.selector)}); } catch (e) { return false; }
+              if (!gate) return false;
+              var check = ${ParkEngine.js(gate.checkSelector)};
+              if (check) {
+                var box;
+                try { box = document.querySelector(check); } catch (e) { box = null; }
+                if (box && gate.contains(box) && box.type === 'checkbox' && !box.checked) box.click();
+              }
+              var button;
+              try { button = document.querySelector(${ParkEngine.js(gate.clickSelector)}); } catch (e) { return false; }
+              if (!button || !gate.contains(button)) return false;
+              button.click();
+              return true;
+            })()
+        """.trimIndent()
+        return eval(web, source) == "true"
+    }
+
+    private fun cookiesReady(request: ParkRequest, gate: ParkGate): Boolean {
+        val url = request.origin.ifBlank { request.url }
+        capture(request, url)
+        val have = cookies.get(request.source, url).keys
+        return gate.requiredCookies.all { it in have }
     }
 
     private fun client(
@@ -314,7 +412,9 @@ class ParkBrowser(
         }
     }
 
-    private suspend fun probe(web: WebView): Probe? {
+    private suspend fun probe(web: WebView, gate: ParkGate?): Probe? {
+        val selector = gate?.selector.orEmpty()
+        val readySelector = gate?.readySelector.orEmpty()
         val raw = withTimeoutOrNull(3_000) {
             eval(
                 web,
@@ -323,11 +423,19 @@ class ParkBrowser(
                   var html = document.documentElement ? document.documentElement.outerHTML : '';
                   var title = document.title || '';
                   var head = title + '\n' + html.slice(0, 4000);
+                  var gate = false;
+                  var content = true;
+                  var selector = ${ParkEngine.js(selector)};
+                  var readySelector = ${ParkEngine.js(readySelector)};
+                  if (selector) { try { gate = !!document.querySelector(selector); } catch (e) { gate = false; } }
+                  if (readySelector) { try { content = !!document.querySelector(readySelector); } catch (e) { content = false; } }
                   return JSON.stringify({
                     ready: document.readyState || '',
                     href: location.href || '',
                     length: html.length,
-                    challenge: /challenges\.cloudflare\.com|cf-challenge|just a moment/i.test(head)
+                    challenge: /challenges\.cloudflare\.com|cf-challenge|_cf_chl_opt|just a moment|attention required/i.test(head),
+                    gate: gate,
+                    content: content
                   });
                 })()
                 """.trimIndent(),
@@ -339,6 +447,8 @@ class ParkBrowser(
             href = obj.str("href"),
             length = obj.str("length").toIntOrNull() ?: 0,
             challenge = obj.str("challenge") == "true",
+            gate = obj.str("gate") == "true",
+            content = obj.str("content") != "false",
         )
     }
 
@@ -353,13 +463,21 @@ class ParkBrowser(
 
     private fun result(request: ParkRequest, status: Int, body: String, url: String): ParkHttpResult {
         val finalUrl = url.ifBlank { request.url }
-        cookies.importHeader(request.source, finalUrl, CookieManager.getInstance().getCookie(finalUrl).orEmpty())
+        capture(request, finalUrl)
         return ParkHttpResult(
             status = status,
             headers = mapOf("content-type" to if (request.responseBase64) "application/octet-stream" else "text/html"),
             body = body,
             url = finalUrl,
         )
+    }
+
+    private fun capture(request: ParkRequest, url: String) {
+        val manager = runCatching { CookieManager.getInstance() }.getOrNull() ?: return
+        manager.flush()
+        listOf(url, request.origin, request.url).filter { it.startsWith("http") }.distinct().forEach { target ->
+            cookies.importHeader(request.source, target, manager.getCookie(target).orEmpty())
+        }
     }
 
     private fun applyCookies(request: ParkRequest) {
@@ -390,7 +508,30 @@ class ParkBrowser(
 
     private fun nextId(): String = System.nanoTime().toString()
 
-    private class Probe(val ready: String, val href: String, val length: Int, val challenge: Boolean)
+    private class OriginPage {
+        val mutex = Mutex()
+        var view: WebView? = null
+        var generation = 0
+        var used = 0L
+    }
+
+    private class GatePace(val gate: ParkGate?) {
+        var href = ""
+        var clicks = 0
+        var lastClick = 0L
+        var ageClicks = 0
+        var lastAge = 0L
+        var sawGate = false
+    }
+
+    private class Probe(
+        val ready: String,
+        val href: String,
+        val length: Int,
+        val challenge: Boolean,
+        val gate: Boolean,
+        val content: Boolean,
+    )
 
     private class ScriptBody(val status: Int, val url: String, val body: String, val error: String)
 

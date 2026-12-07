@@ -1,6 +1,5 @@
 package com.holyvideo.app.park
 
-import com.holyvideo.app.cms.CmsHeaderPolicy
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
@@ -76,7 +75,10 @@ class ParkHttp(
             if (key.equals("content-type", true)) contentType = value
             builder.header(key, value)
         }
-        if (!hasUa) builder.header("User-Agent", CmsHeaderPolicy.USER_AGENT)
+        if (!hasUa) {
+            val agent = ParkUserAgent.current()
+            if (agent.isNotBlank()) builder.header("User-Agent", agent)
+        }
         val cookie = cookies.header(request.source, request.url)
         if (cookie.isNotBlank()) builder.header("Cookie", cookie)
         val bytes = when {

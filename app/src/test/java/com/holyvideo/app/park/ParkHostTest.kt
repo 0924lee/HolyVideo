@@ -161,6 +161,72 @@ class ParkHostTest {
     }
 
     @Test
+    fun browserSessionKeepsTheWebViewAgentAndShowsTheHttpStatus() {
+        val http = ParkMessages.format("HTTP {status}", mapOf("status" to "403"), null)
+        assertEquals("HTTP 403", http)
+        assertFalse(http.contains("{"))
+        val missav = ParkMessages.format("MissAV 返回 HTTP {value0}", mapOf("value0" to "403"), 403)
+        assertEquals("MissAV 返回 HTTP 403", missav)
+        assertFalse(missav.contains("{value0}"))
+        assertFalse(missav.contains("{status}"))
+        val parsed = Json.parseToJsonElement(
+            """{"code":"HTTP","message":"HTTP {status}","status":403,"params":{"status":"403"},"body":"denied","diagnostics":{"transport":"browser"}}""",
+        ).jsonObject
+        val error = ParkMessages.failure(parsed, "加载失败")
+        assertEquals("HTTP", error.code)
+        assertEquals(403, error.status)
+        assertEquals("403", error.params["status"])
+        assertEquals("browser", error.diagnostics["transport"])
+        assertEquals("denied", error.diagnostics["body"])
+        assertEquals("HTTP 403", error.message)
+        assertEquals("HTTP 403", ParkLoads.failureMessage(error, "加载失败"))
+        val shown = ParkMessages.format("MissAV 返回 HTTP {value0}", emptyMap(), 403)
+        assertTrue(shown.contains("403"))
+        assertFalse(shown.contains("{"))
+        val agent = ParkUserAgent.remember(
+            "Mozilla/5.0 (Linux; Android 15; CPH2653; wv) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+        )
+        assertFalse(agent.contains("wv"))
+        assertTrue(agent.contains("Android 15"))
+        assertEquals(agent, ParkUserAgent.current())
+        listOf(
+            "ParkBrowser.kt",
+            "ParkEngine.kt",
+            "ParkHttp.kt",
+            "ParkNativeMedia.kt",
+            "ParkBrowserMedia.kt",
+            "ParkImages.kt",
+        ).forEach { name ->
+            val text = File(repoRoot(), "app/src/main/java/com/holyvideo/app/park/$name").readText()
+            assertFalse(name, text.contains("CmsHeaderPolicy.USER_AGENT"))
+            assertTrue(name, text.contains("ParkUserAgent"))
+        }
+        val browser = File(repoRoot(), "app/src/main/java/com/holyvideo/app/park/ParkBrowser.kt").readText()
+        assertTrue(browser.contains("浏览器窗口没有挂上"))
+        assertTrue(browser.contains("clicks < 3"))
+        assertTrue(browser.contains("requiredCookies"))
+        val engine = File(repoRoot(), "app/src/main/java/com/holyvideo/app/park/ParkEngine.kt").readText()
+        assertTrue(engine.contains("parkError"))
+        assertTrue(engine.contains("params"))
+        val window = File(repoRoot(), "app/src/main/java/com/holyvideo/app/park/ParkWebWindow.kt").readText()
+        assertTrue(window.contains("fun attach(web: WebView): Boolean"))
+        val missavScript = File(repoRoot(), "app/src/main/assets/park/sources/missav.js").readText()
+        val jableScript = File(repoRoot(), "app/src/main/assets/park/sources/jable.js").readText()
+        assertEquals("browser", ParkMessages.networkMode(missavScript))
+        assertEquals("browser", ParkMessages.networkMode(jableScript))
+        val gate = ParkGate.fromNetwork(
+            Json.parseToJsonElement(
+                """{"confirmation":{"selector":"#age","readySelector":"#feed","requiredCookies":["cf_clearance"],"auto":{"clickSelector":"#enter"}}}""",
+            ).jsonObject,
+        )
+        assertEquals(listOf("cf_clearance"), gate?.requiredCookies)
+        assertEquals(null, ParkGate.fromNetwork(Json.parseToJsonElement("""{"mode":"browser"}""").jsonObject))
+        assertTrue(ParkDocument.settled("loading", 2_000, 800, false))
+        val screens = File(repoRoot(), "app/src/main/java/com/holyvideo/app/ui/compose/ParkScreens.kt").readText()
+        assertFalse(screens.contains("CmsPlayerActivity"))
+    }
+
+    @Test
     fun runtimeStaysWhileACallIsRunningAndLeavesAfterItIsIdle() {
         val now = 1_000_000L
         val warm = listOf(

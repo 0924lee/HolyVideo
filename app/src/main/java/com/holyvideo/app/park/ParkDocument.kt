@@ -31,7 +31,8 @@ object ParkDocument {
 
     fun challenge(title: String, sample: String): Boolean {
         val text = (title + "\n" + sample.take(12_000)).lowercase()
-        return "challenges.cloudflare.com" in text || "cf-challenge" in text || "just a moment" in text
+        return "challenges.cloudflare.com" in text || "cf-challenge" in text || "_cf_chl_opt" in text ||
+            "just a moment" in text || "attention required" in text
     }
 
     /**

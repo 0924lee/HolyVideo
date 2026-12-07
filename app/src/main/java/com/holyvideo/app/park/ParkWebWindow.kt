@@ -26,16 +26,18 @@ internal object ParkWebWindow : Application.ActivityLifecycleCallbacks {
         app.registerActivityLifecycleCallbacks(this)
     }
 
-    fun attach(web: WebView) {
+    fun attach(web: WebView): Boolean {
         pending.removeAll { it.get() == null || it.get() === web }
         pending += WeakReference(web)
-        val window = activity.get() ?: return
-        if (window.isFinishing || window.isDestroyed) return
-        val container = ensure(window) ?: return
-        if (web.parent === container) return
-        (web.parent as? ViewGroup)?.removeView(web)
-        web.alpha = 0f
-        container.addView(web, FrameLayout.LayoutParams(1080, 1800))
+        val window = activity.get() ?: return false
+        if (window.isFinishing || window.isDestroyed) return false
+        val container = ensure(window) ?: return false
+        if (web.parent !== container) {
+            (web.parent as? ViewGroup)?.removeView(web)
+            web.alpha = 0f
+            container.addView(web, FrameLayout.LayoutParams(1080, 1800))
+        }
+        return web.isAttachedToWindow
     }
 
     fun detach(web: WebView) {
