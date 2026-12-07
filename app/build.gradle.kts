@@ -22,10 +22,15 @@ android {
         applicationId = "com.holyvideo.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 163
-        versionName = "1.7.138"
+        versionCode = 172
+        versionName = "1.7.147"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
+        // Three Flutter engines make a universal APK about 575MB. This package
+        // keeps arm64-v8a, which is the ABI of the phones used to test LeePark.
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     signingConfigs {
@@ -60,6 +65,7 @@ android {
     }
 
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -81,6 +87,11 @@ android {
     }
 
     packaging {
+        // Store native libraries compressed. An uncompressed arm64 Flutter
+        // engine alone is 165MB and the artifact copy rejects files over 100MB.
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += setOf(
                 "META-INF/DEPENDENCIES",
@@ -132,6 +143,16 @@ dependencies {
     // Same 1.10.1 GSY 14.1.0 already brings in. Declared so CMS can construct
     // HlsMediaSource directly. The resolution rule below refuses a newer Media3.
     implementation(libs.media3.exoplayer.hls)
+    implementation(libs.media3.extractor)
+    implementation(libs.media3.muxer)
+    implementation(libs.androidx.webkit)
+    // LeePark's Flutter module. debug uses the debug engine; nodebug and release
+    // use the AOT release build. CmsPlayerActivity is not on this path.
+    debugImplementation("com.Leepark.Lee_park:flutter_debug:1.0")
+    add("nodebugImplementation", "com.Leepark.Lee_park:flutter_release:1.0")
+    releaseImplementation("com.Leepark.Lee_park:flutter_release:1.0")
+    implementation("com.google.android.gms:play-services-basement:18.4.0")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
     // MIT SDK. Do not replace this with the AGPL piko application.
     implementation(libs.pikpak)
     implementation(libs.ktor.okhttp)
@@ -161,12 +182,30 @@ val buildQuickJs = tasks.register<Exec>("buildQuickJs") {
     outputs.dir(layout.buildDirectory.dir("plugin-qjs/jniLibs"))
 }
 
+val buildLeeParkAar = tasks.register<Exec>("buildLeeParkAar") {
+    val script = rootProject.layout.projectDirectory.file("leepark/tools/build_aar.sh")
+    commandLine("bash", script.asFile.absolutePath)
+    workingDir(rootProject.layout.projectDirectory.dir("leepark"))
+    environment("ANDROID_HOME", System.getenv("ANDROID_HOME") ?: "/opt/android-sdk")
+    environment("ANDROID_SDK_ROOT", System.getenv("ANDROID_SDK_ROOT") ?: System.getenv("ANDROID_HOME") ?: "/opt/android-sdk")
+    if (System.getenv("FLUTTER_ROOT") != null) environment("FLUTTER_ROOT", System.getenv("FLUTTER_ROOT"))
+    inputs.file(script)
+    inputs.file(rootProject.layout.projectDirectory.file("leepark/tools/patch_webview_profile.py"))
+    inputs.file(rootProject.layout.projectDirectory.file("leepark/pubspec.yaml"))
+    inputs.file(rootProject.layout.projectDirectory.file("leepark/pubspec.lock"))
+    inputs.dir(rootProject.layout.projectDirectory.dir("leepark/lib"))
+    inputs.dir(rootProject.layout.projectDirectory.dir("leepark/assets"))
+    outputs.dir(rootProject.layout.projectDirectory.dir("leepark/build/host/outputs/repo"))
+}
+
 tasks.configureEach {
     if (name.startsWith("merge") && name.contains("JniLib")) {
         dependsOn(buildCmsTls)
         dependsOn(buildQuickJs)
     }
 }
+
+tasks.named("preBuild").configure { dependsOn(buildLeeParkAar) }
 
 configurations.configureEach {
     resolutionStrategy.eachDependency {

@@ -103,6 +103,7 @@ class LibraryRepository(
 
     val cms = CmsRepository(db)
     val plugins = PluginRepository(appContext, db, challenges = pluginChallenges)
+    val park by lazy { com.holyvideo.app.park.ParkRepository(appContext, db) }
     private val _subscriptionArrival = MutableSharedFlow<com.holyvideo.app.cms.SubscriptionDraft>(extraBufferCapacity = 1)
     val subscriptionArrival: SharedFlow<com.holyvideo.app.cms.SubscriptionDraft> = _subscriptionArrival.asSharedFlow()
     private val _pluginArrival = MutableSharedFlow<List<PluginDocument>>(extraBufferCapacity = 1)
@@ -327,6 +328,7 @@ class LibraryRepository(
             SourceKind.PikPak -> return@withContext RefreshItemResult(RefreshKind.Skipped, "这份目录来自网盘，不会用 X 更新。")
             SourceKind.MacCms -> return@withContext RefreshItemResult(RefreshKind.Skipped, "订阅源请在卡内刷新分类，或重新导入清单")
             SourceKind.Plugin -> return@withContext RefreshItemResult(RefreshKind.Skipped, "插件请在卡片上检查更新")
+            SourceKind.Park -> return@withContext RefreshItemResult(RefreshKind.Skipped, resolved.message)
             SourceKind.X -> Unit
         }
         val existing = db.clips().forCatalog(catalog.id)
@@ -597,6 +599,7 @@ class LibraryRepository(
             .map { catalog -> ListedCatalog(catalog, db.clips().forCatalog(catalog.id)) }
         if (listed.isEmpty()) {
             if (all.any { it.sourcePlatform == "maccms" }) error("订阅源不会放进片单压缩包。")
+            if (all.any { it.sourcePlatform == "park" }) error("网站源不会放进片单压缩包。")
             error("还没有可导出的目录。")
         }
         CatalogExport.zip(listed)
@@ -606,6 +609,7 @@ class LibraryRepository(
         val catalog = db.catalogs().get(id) ?: return@withContext
         if (catalog.sourceKind == "bundled") settings.dismissBundled(catalog.id)
         if (catalog.sourcePlatform == PluginRepository.PLATFORM) plugins.delete(id)
+        if (catalog.sourcePlatform == "park") park.forget(catalog.sourceAccounts)
         db.withTransaction {
             cms.delete(id)
             db.clips().deleteCatalog(id)
@@ -726,7 +730,7 @@ class LibraryRepository(
     }
 
     private fun sideShelf(platform: String): Boolean {
-        return platform == "maccms" || platform == PluginRepository.PLATFORM
+        return platform == "maccms" || platform == PluginRepository.PLATFORM || platform == "park"
     }
 
     private suspend fun allocate(desired: String, fileName: String): Pair<String, CatalogEntity?> {

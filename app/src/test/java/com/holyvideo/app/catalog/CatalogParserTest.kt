@@ -11,8 +11,8 @@ class CatalogParserTest {
     fun shippedAssetsContainNoCatalogJson() {
         val root = repoRoot()
         val assets = File(root, "app/src/main/assets")
-        val json = assets.walkTopDown().filter { it.isFile && it.extension.equals("json", true) }.toList()
-        assertTrue(json.toString(), json.isEmpty())
+        val json = assets.walkTopDown().filter { it.isFile && it.extension.equals("json", true) }.map { it.relativeTo(assets).invariantSeparatorsPath }.toList()
+        assertEquals(listOf("park/sources/index.json"), json)
         val source = File(root, "app/src/main/java/com/holyvideo/app/data/LibraryRepository.kt").readText()
         assertFalse(source.contains("assets.list(\"catalogs\")"))
         assertFalse(source.contains("assets.open(\"catalogs"))

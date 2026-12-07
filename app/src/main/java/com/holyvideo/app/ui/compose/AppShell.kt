@@ -27,6 +27,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -315,23 +316,36 @@ private fun CatalogPager(
     SideEffect {
         if (cmsSourceOpen) heldCms = place
     }
+    val libraryState by library.ui.collectAsStateWithLifecycle()
+    val parkLayer = cmsPlace.cmsCatalogId.startsWith("park-") &&
+        libraryState.catalogs.none { it.id == cmsPlace.cmsCatalogId && it.sourcePlatform != "park" }
     CatalogPageSlide(visible = cmsSourceOpen, animate = true) {
         val home = if (cmsPlace.page == ShellPage.CmsSource) cmsPlace else cmsHomePlace(cmsPlace)
-        CmsSourceScreen(
-            library = library,
-            place = home,
-            showPanels = cmsPlace.page == ShellPage.CmsSource,
-            onBack = { library.requestPlace(ShellNavigation.back(cmsPlace) ?: cmsPlace) },
-            onOpenDetail = { vodId, title, pic, stream ->
-                library.requestPlace(ShellNavigation.openCmsDetail(cmsPlace, vodId, title, pic, stream))
-            },
-            onOpenList = { kind, id, title ->
-                library.requestPlace(ShellNavigation.openCmsList(cmsPlace, kind, id, title))
-            },
-        )
+        if (parkLayer) {
+            val context = LocalContext.current
+            LaunchedEffect(cmsPlace.cmsCatalogId) {
+                openLeePark(context)
+                library.requestPlace(ShellNavigation.back(cmsPlace) ?: cmsPlace)
+            }
+        } else {
+            CmsSourceScreen(
+                library = library,
+                place = home,
+                showPanels = cmsPlace.page == ShellPage.CmsSource,
+                onBack = { library.requestPlace(ShellNavigation.back(cmsPlace) ?: cmsPlace) },
+                onOpenDetail = { vodId, title, pic, stream ->
+                    library.requestPlace(ShellNavigation.openCmsDetail(cmsPlace, vodId, title, pic, stream))
+                },
+                onOpenList = { kind, id, title ->
+                    library.requestPlace(ShellNavigation.openCmsList(cmsPlace, kind, id, title))
+                },
+            )
+        }
     }
-    CmsListSlides(place, library)
-    CmsDetailSlides(place, library)
+    if (!parkLayer) {
+        CmsListSlides(place, library)
+        CmsDetailSlides(place, library)
+    }
     val aboutOpen = place.tab == MainTab.Settings && place.page == ShellPage.About
     CatalogPageSlide(visible = aboutOpen, animate = true) {
         AboutScreen(onBack = onBackAbout, extraBottom = extraBottom)

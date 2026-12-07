@@ -162,7 +162,13 @@ class CmsExoPlayback(
     }
 
     private fun prepare(current: CmsRefererStep, positionMs: Long) {
-        val headers = CmsReferer.headers(current, apiOrigin, url, opening.attachOrigin)
+        val headers = LinkedHashMap(CmsReferer.headers(current, apiOrigin, url, opening.attachOrigin))
+        com.holyvideo.app.park.ParkPlayback.extraHeaders(url).forEach { (key, value) ->
+            if (key.equals("User-Agent", true) || key.equals("Range", true) || key.equals("Host", true)) return@forEach
+            if (value.isBlank()) return@forEach
+            if ((key.equals("Referer", true) || key.equals("Origin", true)) && CmsHeaderPolicy.forbidden(value)) return@forEach
+            headers[key] = value
+        }
         val kind = resolveKind(url, headers)
         if (kind == CmsMediaKind.Unknown) {
             failed = true

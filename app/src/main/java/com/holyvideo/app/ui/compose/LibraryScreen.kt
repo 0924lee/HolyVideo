@@ -560,6 +560,7 @@ internal fun CatalogCard(
     val remote = CatalogCover.httpUrl(item.coverUrl)
     val cms = item.sourcePlatform == "maccms"
     val plugin = item.sourcePlatform == "plugin"
+    val park = item.sourcePlatform == "park"
     val telegramKey = CatalogCover.telegramKey(item.coverUrl)
     val source = if (telegramKey.isEmpty()) null else stills ?: remember(context) { TelegramCatalogStills(context) }
     val watched = telegramStill(item.id, telegramKey, previews && telegramKey.isNotEmpty(), source)
@@ -577,6 +578,8 @@ internal fun CatalogCard(
         )
     } else if (plugin) {
         "插件 · ${item.fileName.ifBlank { "外部源" }}"
+    } else if (park) {
+        "网站 · ${item.fileName.ifBlank { "站点" }}"
     } else if (missing == 0) {
         "$kind · ${item.clipCount} 条可播放"
     } else {
@@ -590,6 +593,7 @@ internal fun CatalogCard(
     val footer = when {
         cms -> com.holyvideo.app.cms.CmsCardCopy.stats(cmsCategoryCount)
         plugin -> pluginSummary.ifBlank { "外部源插件" }
+        park -> "点按进入站点"
         else -> item.fileName
     }
     val glass = catalogPageSamplesGlass()
