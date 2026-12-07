@@ -139,6 +139,12 @@ class FeedActivity : AppCompatActivity() {
     }
     private val shellExtraBottom = mutableIntStateOf(0)
     private var tabPaused = false
+    /** 首页被盖住（例如进入 LeePark）后停掉的预取，回到前台再恢复。 */
+    private var backgroundIoHeld = false
+    /** 邻条预取被停掉后，回到播放页要再铺一次。 */
+    private var neighborsNeedWarm = false
+    /** 当前正在播的 Telegram 条目。暂停时只停邻条下载，回来再铺回去。 */
+    private var telegramCurrentKey = ""
     private var keyboardOpen = false
     private var barHeightPx = 0
     private var systemBottom = 0
@@ -768,13 +774,15 @@ class FeedActivity : AppCompatActivity() {
     private fun warmTelegram(position: Int, clip: ClipEntity, prefetch: Boolean) {
         val client = TelegramClient.get(this)
         if (clip.mediaType != "telegram") {
-            if (warmKey.isNotEmpty()) {
+            if (warmKey.isNotEmpty() || telegramCurrentKey.isNotEmpty()) {
                 warmKey = ""
+                telegramCurrentKey = ""
                 client.setPlaybackWindow(null, null, null, null)
                 telegramPreload?.cancel()
             }
             return
         }
+        telegramCurrentKey = clip.mediaKey
         val clips = model.ui.value.clips
         val next = if (prefetch) clips.getOrNull(position + 1)?.takeIf { it.mediaType == "telegram" }?.mediaKey else null
         val previous = if (prefetch) clips.getOrNull(position - 1)?.takeIf { it.mediaType == "telegram" }?.mediaKey else null
@@ -1081,9 +1089,11 @@ class FeedActivity : AppCompatActivity() {
     private fun resumeFromTab() {
         if (!TabPlayback.shouldResume(userPaused, tabPaused)) {
             tabPaused = false
+            restoreNeighborWarm()
             return
         }
         resumeActivePlayback()
+        restoreNeighborWarm()
         PlaybackDebug.note("tab", "action" to "resume")
     }
 
@@ -1837,21 +1847,25 @@ class FeedActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         PlaybackDebug.note("lifecycle", "state" to "start")
-        if (place.tab == MainTab.Play) httpNeighbors.onHostStart()
+        // 暂停期间先别恢复预取，等 onResume 确认首页又在前台。
+        if (place.tab == MainTab.Play && !backgroundIoHeld) httpNeighbors.onHostStart()
     }
 
     override fun onResume() {
         super.onResume()
         if (place.tab != MainTab.Play) {
+            backgroundIoHeld = false
             pauseForTab()
             model.refresh()
             return
         }
         if (tabPaused) {
+            backgroundIoHeld = false
             resumeFromTab()
             model.refresh()
             return
         }
+        releaseBackgroundIo()
         if (!userPaused) {
             GSYVideoManager.onResume()
             xPlayback.restoreVisible(play = true, volume = if (model.ui.value.muted) 0f else 1f)
@@ -1869,6 +1883,50 @@ class FeedActivity : AppCompatActivity() {
         super.onPause()
         xPlayback.quiesce()
         GSYVideoManager.onPause()
+        holdBackgroundIo()
+    }
+
+    /**
+     * 进入 LeePark 时首页会先 onPause。邻条预取、Telegram 邻条下载和 PikPak 预热在这里停掉。
+     * 当前正在播的那一条先留着，返回时 [releaseBackgroundIo] 再把邻条铺回去。
+     */
+    private fun holdBackgroundIo() {
+        if (backgroundIoHeld) return
+        backgroundIoHeld = true
+        neighborsNeedWarm = true
+        httpNeighbors.onHostStop()
+        telegramPreload?.cancel()
+        telegramPreload = null
+        if (telegramCurrentKey.isNotEmpty()) {
+            TelegramClient.get(this).setPlaybackWindow(telegramCurrentKey, null, null, null)
+            warmKey = ""
+        }
+        if (pikpakWarmKey.isNotEmpty()) {
+            pikpakWarmKey = ""
+            runCatching { com.holyvideo.app.pikpak.PikPakHub.get(this).cancelWarm() }
+        }
+    }
+
+    /** 回到播放页时恢复邻条预取。人不在播放页就保持停住，等切回播放再铺。 */
+    private fun releaseBackgroundIo() {
+        if (!backgroundIoHeld) return
+        backgroundIoHeld = false
+        if (place.tab != MainTab.Play || tabPaused) return
+        httpNeighbors.onHostStart()
+        restoreNeighborWarm()
+    }
+
+    private fun restoreNeighborWarm() {
+        if (!neighborsNeedWarm) return
+        if (place.tab != MainTab.Play || tabPaused) return
+        neighborsNeedWarm = false
+        val state = model.ui.value
+        val position = binding.pager.currentItem
+        val clip = state.clips.getOrNull(position) ?: return
+        warmKey = ""
+        pikpakWarmKey = ""
+        warmTelegram(position, clip, state.player.prefetch)
+        warmPikPak(position, clip, state.player.prefetch)
     }
 
     override fun onStop() {

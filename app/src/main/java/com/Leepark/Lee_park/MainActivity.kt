@@ -55,6 +55,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 嵌入后这个 Activity 在 :leepark 进程。刷新率仍按当前分辨率里最高的模式来设。
         applyRefreshRate()
     }
 
