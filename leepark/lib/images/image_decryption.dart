@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -48,5 +50,46 @@ class ImageDecryption {
       if (looksLikeImage(decoded)) return decoded;
     } catch (_) {}
     throw SourceError('PARSE', '图片解密失败');
+  }
+
+  /// 与 [decode] 相同，但 AES 放到 bounded isolate，避免堵 UI isolate。
+  Future<Uint8List> decodeAsync(
+    Uint8List bytes, {
+    required bool Function(Uint8List) looksLikeImage,
+  }) async {
+    if (looksLikeImage(bytes)) return bytes;
+    final key = _key;
+    final iv = _iv;
+    try {
+      final decoded = await _DecryptIsolatePool.run(
+        () => aesCbcDecrypt(bytes, key, iv),
+      );
+      if (looksLikeImage(decoded)) return decoded;
+    } catch (_) {}
+    throw SourceError('PARSE', '图片解密失败');
+  }
+}
+
+/// 最多同时跑 2 个解密 isolate，排队其余请求。
+class _DecryptIsolatePool {
+  static const _limit = 2;
+  static int _running = 0;
+  static final _waiters = <Completer<void>>[];
+
+  static Future<T> run<T>(FutureOr<T> Function() job) async {
+    while (_running >= _limit) {
+      final gate = Completer<void>();
+      _waiters.add(gate);
+      await gate.future;
+    }
+    _running++;
+    try {
+      return await Isolate.run(job);
+    } finally {
+      _running--;
+      if (_waiters.isNotEmpty) {
+        _waiters.removeAt(0).complete();
+      }
+    }
   }
 }

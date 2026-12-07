@@ -24,6 +24,7 @@ import 'engine/platform_bridge.dart';
 import 'engine/request_lifecycle.dart';
 import 'engine/source_manager.dart';
 import 'game/downloads.dart';
+import 'images/cover_decoded_cache.dart';
 import 'images/image_store.dart';
 import 'library/backup.dart';
 import 'library/downloads.dart';
@@ -54,6 +55,7 @@ void main() {
 
 Future<void> _start() async {
   WidgetsFlutterBinding.ensureInitialized();
+  CoverDecodedCache.ensureConfigured();
   late AppDatabase db;
   final startup = StartupSequence([
     () async {

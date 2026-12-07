@@ -119,6 +119,7 @@ class PlatformBridge {
   static bool _settingsBound = false;
   static bool? _secureScreen;
   static int? _refreshRate;
+  static String? _refreshFrameStrategy;
   static int? _subscriptionHours;
   static String? _proxy;
   static bool? _webViewProxySupported;
@@ -135,6 +136,7 @@ class PlatformBridge {
             'secureScreen',
             'appLock',
             'refreshRate',
+            'refreshFrameStrategy',
             'subscriptionUpdateHours',
             'proxy',
           })
@@ -143,19 +145,23 @@ class PlatformBridge {
     final settings = AppSettings.instance;
     final secure = settings.secureScreen || settings.appLock;
     final rate = settings.refreshRate;
+    final strategy = settings.refreshFrameStrategy;
     final hours = settings.subscriptionUpdateHours;
     final proxy = settings.proxy;
     final schedule = hours != _subscriptionHours;
     _subscriptionHours = hours;
     final updateSecure = secure != _secureScreen;
     final updateRate = rate != _refreshRate;
+    final updateStrategy = strategy != _refreshFrameStrategy;
     final updateProxy = proxy != _proxy;
     _secureScreen = secure;
     _refreshRate = rate;
+    _refreshFrameStrategy = strategy;
     _proxy = proxy;
     return _settingsUpdates = _settingsUpdates.then((_) async {
       if (updateSecure) await applySecureScreen(secure);
       if (updateRate) await applyRefreshRate(rate);
+      if (updateStrategy) await applyFrameRateStrategy(strategy);
       if (updateProxy) await applyWebViewProxy(proxy);
       if (schedule && (Platform.isAndroid || Platform.isIOS)) {
         try {
@@ -321,6 +327,13 @@ class PlatformBridge {
     if (defaultTargetPlatform != TargetPlatform.android) return;
     try {
       await _channel.invokeMethod('setRefreshRate', hz);
+    } catch (_) {}
+  }
+
+  static Future<void> applyFrameRateStrategy(String strategy) async {
+    if (defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      await _channel.invokeMethod('setFrameRateStrategy', strategy);
     } catch (_) {}
   }
 

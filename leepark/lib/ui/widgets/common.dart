@@ -9,6 +9,9 @@ import '../../core/models.dart';
 import '../../core/platform_capabilities.dart';
 import '../../core/settings.dart';
 import '../../engine/source_manager.dart';
+import '../../images/cover_decoded_cache.dart';
+import '../../images/cover_retention.dart';
+import '../../images/image_tasks.dart';
 import '../../images/park_image.dart';
 import '../kit/tokens.dart';
 import '../theme.dart';
@@ -92,7 +95,8 @@ class SourceAvatar extends StatelessWidget {
 }
 
 /// Network/local cover image with fade-in, placeholder, error state and optional privacy blur.
-class CoverImage extends StatelessWidget {
+/// 滑动中未解码封面只显占位；停稳后按 CoverRevealGate 分帧启动解码。
+class CoverImage extends StatefulWidget {
   const CoverImage({
     super.key,
     required this.source,
@@ -117,19 +121,195 @@ class CoverImage extends StatelessWidget {
   final MediaKind? mediaKind;
   final VoidCallback? onReady;
 
+  @override
+  State<CoverImage> createState() => _CoverImageState();
+}
+
+class _CoverImageState extends State<CoverImage> {
+  bool _loadAllowed = false;
+  bool _hasDisplayed = false;
+  bool _pressureListening = false;
+  bool _decideScheduled = false;
+  ImageProvider? _pendingProvider;
+  bool _unloadScheduled = false;
+  ImageProvider? _pinnedProvider;
+  ImageProvider? _layoutProvider;
+  Size? _layoutLogicalSize;
+
+  @override
+  void didUpdateWidget(covariant CoverImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.source != widget.source || oldWidget.url != widget.url) {
+      _unpinCurrent();
+      _loadAllowed = false;
+      _hasDisplayed = false;
+      _pendingProvider = null;
+      _layoutProvider = null;
+      _layoutLogicalSize = null;
+      _stopPressureListen();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!CoverRetention.retainOf(context)) {
+      _scheduleUnload();
+    }
+  }
+
+  void _scheduleUnload() {
+    if (!_loadAllowed || _unloadScheduled) return;
+    _unloadScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _unloadScheduled = false;
+      if (!mounted || CoverRetention.retainOf(context)) return;
+      _unloadCover();
+    });
+  }
+
+  void _unloadCover() {
+    // 远 tab 只卸 widget，不清 ImageCache，也不 unpin：
+    // 钉扎让回流分类仍命中解码图，避免占位↔图闪烁。
+    _stopPressureListen();
+    if (_loadAllowed) {
+      setState(() => _loadAllowed = false);
+    } else {
+      _loadAllowed = false;
+    }
+  }
+
+  void _unpinCurrent() {
+    final pinned = _pinnedProvider;
+    if (pinned == null) return;
+    CoverDecodedCache.unpin(pinned);
+    _pinnedProvider = null;
+  }
+
+  void _pinDisplayed(ImageProvider provider) {
+    if (identical(_pinnedProvider, provider)) return;
+    _unpinCurrent();
+    CoverDecodedCache.pin(provider, createLocalImageConfiguration(context));
+    _pinnedProvider = provider;
+  }
+
+  @override
+  void dispose() {
+    _stopPressureListen();
+    _unpinCurrent();
+    super.dispose();
+  }
+
   void _notifyReady() {
-    final callback = onReady;
+    final callback = widget.onReady;
     if (callback != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => callback());
     }
   }
 
+  void _stopPressureListen() {
+    if (!_pressureListening) return;
+    ImageScrollPressure.listenable.removeListener(_onPressureChanged);
+    _pressureListening = false;
+  }
+
+  void _ensurePressureListen() {
+    if (_pressureListening || _loadAllowed) return;
+    ImageScrollPressure.listenable.addListener(_onPressureChanged);
+    _pressureListening = true;
+  }
+
+  void _onPressureChanged() {
+    if (_loadAllowed || !mounted) {
+      _stopPressureListen();
+      return;
+    }
+    if (ImageScrollPressure.active) return;
+    final provider = _pendingProvider;
+    if (provider == null) return;
+    _queueDecide(provider);
+  }
+
+  void _queueDecide(ImageProvider provider) {
+    _pendingProvider = provider;
+    if (_loadAllowed || _decideScheduled) return;
+    _decideScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _decideScheduled = false;
+      if (!mounted || _loadAllowed) return;
+      unawaited(_decide(provider));
+    });
+  }
+
+  Future<void> _decide(ImageProvider provider) async {
+    if (!mounted || _loadAllowed) return;
+    try {
+      final status = await provider.obtainCacheStatus(
+        configuration: createLocalImageConfiguration(context),
+      );
+      if (!mounted || _loadAllowed) return;
+      if (status != null &&
+          (status.keepAlive || (status.live && !status.pending))) {
+        _stopPressureListen();
+        setState(() => _loadAllowed = true);
+        return;
+      }
+    } catch (_) {
+      // 缓存查询失败时按未命中处理。
+    }
+    if (!mounted || _loadAllowed) return;
+    if (ImageScrollPressure.active) {
+      _ensurePressureListen();
+      return;
+    }
+    if (CoverRevealGate.tryClaim()) {
+      _stopPressureListen();
+      setState(() => _loadAllowed = true);
+      return;
+    }
+    _ensurePressureListen();
+    CoverRevealGate.schedule(() {
+      if (!mounted || _loadAllowed) return;
+      unawaited(_decide(provider));
+    });
+  }
+
+  ImageProvider _providerFor(BoxConstraints constraints, BuildContext context) {
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    final width = constraints.hasBoundedWidth && constraints.maxWidth > 0
+        ? (constraints.maxWidth * ratio).ceil()
+        : null;
+    final height = constraints.hasBoundedHeight && constraints.maxHeight > 0
+        ? (constraints.maxHeight * ratio).ceil()
+        : null;
+    final provider = ParkImage.url(widget.source, widget.url);
+    if (width != null && height != null) {
+      return _CoverImageProvider(
+        provider,
+        Size(width.toDouble(), height.toDouble()),
+        widget.fit,
+      );
+    }
+    if (width == null && height == null) return provider;
+    return ResizeImage(
+      provider,
+      width: width,
+      height: height,
+      policy: ResizeImagePolicy.fit,
+    );
+  }
+
+  Widget _placeholder(ColorScheme c, IconData icon) => Center(
+    child: Icon(icon, color: c.onSurfaceVariant.withValues(alpha: 0.4)),
+  );
+
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
-    final kind = mediaKind ?? SourceManager.instance.manifest(source)?.kind;
+    final kind =
+        widget.mediaKind ?? SourceManager.instance.manifest(widget.source)?.kind;
     Widget child;
-    if (url.isEmpty) {
+    if (widget.url.isEmpty) {
       _notifyReady();
       child = _placeholder(colors, switch (kind) {
         MediaKind.novel || MediaKind.comic => Icons.menu_book_rounded,
@@ -140,81 +320,103 @@ class CoverImage extends StatelessWidget {
         _ => Icons.collections_bookmark_outlined,
       });
     } else {
-      child = LayoutBuilder(
-        builder: (context, constraints) {
-          final ratio = MediaQuery.devicePixelRatioOf(context);
-          final width = constraints.hasBoundedWidth && constraints.maxWidth > 0
-              ? (constraints.maxWidth * ratio).ceil()
-              : null;
-          final height =
-              constraints.hasBoundedHeight && constraints.maxHeight > 0
-              ? (constraints.maxHeight * ratio).ceil()
-              : null;
-          final provider = ParkImage.url(source, url);
-          return Image(
-            image: width != null && height != null
-                ? _CoverImageProvider(
-                    provider,
-                    Size(width.toDouble(), height.toDouble()),
-                    fit,
-                  )
-                : width == null && height == null
-                ? provider
-                : ResizeImage(
-                    provider,
-                    width: width,
-                    height: height,
-                    policy: ResizeImagePolicy.fit,
-                  ),
-            fit: fit,
-            gaplessPlayback: true,
-            frameBuilder: (context, child, frame, sync) {
-              if (sync || frame != null) _notifyReady();
-              if (sync) return child;
-              return AnimatedOpacity(
-                opacity: frame == null ? 0 : 1,
-                duration: Motion.of(context, Motion.medium),
-                curve: Motion.curve,
-                child: child,
-              );
-            },
-            errorBuilder: (_, _, _) {
-              _notifyReady();
-              return _placeholder(colors, Icons.broken_image_outlined);
-            },
-          );
-        },
-      );
-      final privacyBlur = blur ?? AppSettings.instance.blurCovers;
-      if (sourceBlurred || privacyBlur) {
-        final sigma = privacyBlur ? 14.0 : 6.0;
-        child = ImageFiltered(
-          imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-          child: child,
+      final retain = CoverRetention.retainOf(context);
+      if (!retain) {
+        if (_loadAllowed) _scheduleUnload();
+        child = _placeholder(colors, switch (kind) {
+          MediaKind.novel || MediaKind.comic => Icons.menu_book_rounded,
+          MediaKind.voice => Icons.headphones_rounded,
+          MediaKind.game => Icons.sports_esports_rounded,
+          MediaKind.video => Icons.movie_outlined,
+          MediaKind.article => Icons.article_outlined,
+          _ => Icons.collections_bookmark_outlined,
+        });
+      } else {
+        child = LayoutBuilder(
+          builder: (context, constraints) {
+            final logical = Size(
+              constraints.hasBoundedWidth ? constraints.maxWidth : 0,
+              constraints.hasBoundedHeight ? constraints.maxHeight : 0,
+            );
+            final ImageProvider provider;
+            if (_layoutProvider != null && _layoutLogicalSize == logical) {
+              provider = _layoutProvider!;
+            } else {
+              provider = _providerFor(constraints, context);
+              _layoutProvider = provider;
+              _layoutLogicalSize = logical;
+            }
+            if (!_loadAllowed) {
+              // 曾显示过的封面回流时直接允许加载（缓存未 evict），避免再走占位→RevealGate。
+              if (_hasDisplayed) {
+                _loadAllowed = true;
+                _stopPressureListen();
+              } else {
+                _queueDecide(provider);
+                return _placeholder(colors, switch (kind) {
+                  MediaKind.novel || MediaKind.comic => Icons.menu_book_rounded,
+                  MediaKind.voice => Icons.headphones_rounded,
+                  MediaKind.game => Icons.sports_esports_rounded,
+                  MediaKind.video => Icons.movie_outlined,
+                  MediaKind.article => Icons.article_outlined,
+                  _ => Icons.collections_bookmark_outlined,
+                });
+              }
+            }
+            return Image(
+              image: provider,
+              fit: widget.fit,
+              gaplessPlayback: true,
+              filterQuality: FilterQuality.low,
+              frameBuilder: (context, child, frame, sync) {
+                if (sync || frame != null) {
+                  _hasDisplayed = true;
+                  _pinDisplayed(provider);
+                  _notifyReady();
+                }
+                // 分帧上屏时跳过批量 AnimatedOpacity，避免停稳后一页同时淡入抢帧。
+                return child;
+              },
+              errorBuilder: (_, _, _) {
+                _notifyReady();
+                return _placeholder(colors, Icons.broken_image_outlined);
+              },
+            );
+          },
         );
+        final image = child;
+        // 隐私模糊保持常挂 ImageFiltered，不在滑动起停拆挂（避免整表树结构闪）。
+        // 无模糊时也不挂 ListenableBuilder。
+        final privacyBlur = widget.blur ?? AppSettings.instance.blurCovers;
+        if (widget.sourceBlurred || privacyBlur) {
+          final sigma = privacyBlur ? 14.0 : 6.0;
+          child = ImageFiltered(
+            imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+            child: image,
+          );
+        } else {
+          child = image;
+        }
       }
     }
-    final shape = BorderRadius.all(Radius.circular(radius));
-    // 极淡的内描边让浅色封面在浅色页面上也有清晰的轮廓。
-    return DecoratedBox(
-      position: DecorationPosition.foreground,
-      decoration: BoxDecoration(
-        borderRadius: shape,
-        border: Border.all(
-          color: colors.onSurface.withValues(alpha: .08),
-          width: .5,
+    final shape = BorderRadius.all(Radius.circular(widget.radius));
+    // 单层圆角：装饰色+细边框+裁剪合并到一个 Container，去掉 ClipRRect+前景 DecoratedBox。
+    // RepaintBoundary：已 paint 的封面在滑动中复用光栅层，减少每帧重绘。
+    return RepaintBoundary(
+      child: Container(
+        decoration: BoxDecoration(
+          color: colors.surfaceContainerHigh,
+          borderRadius: shape,
+          border: Border.all(
+            color: colors.onSurface.withValues(alpha: .08),
+            width: .5,
+          ),
         ),
-      ),
-      child: ClipRRect(
-        borderRadius: shape,
-        child: ColoredBox(color: colors.surfaceContainerHigh, child: child),
+        clipBehavior: Clip.antiAlias,
+        child: child,
       ),
     );
   }
-
-  Widget _placeholder(ColorScheme c, IconData icon) => Center(
-    child: Icon(icon, color: c.onSurfaceVariant.withValues(alpha: 0.4)),
-  );
 }
 
 /// Decode enough pixels for the actual fit without enlarging the original.

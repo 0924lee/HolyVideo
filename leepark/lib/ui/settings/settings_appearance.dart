@@ -157,6 +157,14 @@ List<Widget> appearanceSettings(BuildContext context, AppSettings s) {
             trailing: const Icon(Icons.chevron_right_rounded),
             onTap: () => _pickRefreshRate(context, s),
           ),
+          ListRow(
+            title: tr('刷新策略（试验）'),
+            subtitle: s.refreshFrameStrategy == 'atLeast'
+                ? tr('宽松（AT_LEAST，停滑可能掉到 60Hz）')
+                : tr('固定高刷（默认，FIXED_SOURCE）'),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => _pickRefreshFrameStrategy(context, s),
+          ),
         ],
       ),
   ];
@@ -228,6 +236,15 @@ Future<void> _pickRefreshRate(BuildContext context, AppSettings s) async {
   }, s.refreshRate);
   if (v != null) s.refreshRate = v;
 }
+
+Future<void> _pickRefreshFrameStrategy(BuildContext context, AppSettings s) async {
+  final v = await chooseSetting<String>(context, tr('刷新策略（试验）'), {
+    'fixed': tr('固定高刷（默认，FIXED_SOURCE）'),
+    'atLeast': tr('宽松（AT_LEAST，停滑可能掉到 60Hz）'),
+  }, s.refreshFrameStrategy);
+  if (v != null) s.refreshFrameStrategy = v;
+}
+
 
 class _AccentPreview extends StatelessWidget {
   const _AccentPreview({required this.label});

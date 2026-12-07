@@ -76,6 +76,8 @@ class MainActivity : FlutterFragmentActivity() {
     private var applyingRefresh = false
     /** onStart 到 onStop 之间才投票。后台清掉 Surface 票，避免停手后还钉着高刷。 */
     private var acceptingFrameRate = false
+    /** true = FIXED_SOURCE（默认）；false = AT_LEAST，方便真机对比。 */
+    private var fixedSourceFrameRate = true
     private var refreshRangeLookupDone = false
     private var refreshRangeFields: Pair<java.lang.reflect.Field, java.lang.reflect.Field>? = null
     private var watchedDecor: View? = null
@@ -229,7 +231,7 @@ class MainActivity : FlutterFragmentActivity() {
                 appliedRate = target.refreshRate
                 Log.i(
                     TAG,
-                    "strategy=fixed-source window ${target.refreshRate}Hz mode=${target.id} " +
+                    "strategy=${frameRateStrategyLabel()} window ${target.refreshRate}Hz mode=${target.id} " +
                         "${target.width}x${target.height} displayNow=${display.refreshRate} requested=$refreshRate",
                 )
                 Handler(Looper.getMainLooper()).post {
@@ -347,6 +349,14 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+
+    private fun frameRateCompatibility(): Int =
+        if (fixedSourceFrameRate) Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
+        else Surface.FRAME_RATE_COMPATIBILITY_AT_LEAST
+
+    private fun frameRateStrategyLabel(): String =
+        if (fixedSourceFrameRate) "fixed-source" else "at-least"
+
     /**
      * 前台把 Surface 和 SurfaceControl 都投成固定源。
      * AT_LEAST 只表示“至少这么高”，ColorOS 停手后仍会降到 60，下一滑再爬。
@@ -359,19 +369,20 @@ class MainActivity : FlutterFragmentActivity() {
         if (!surface.isValid) return
         val view = surfaceViewFor(holder)
         try {
+            val compatibility = frameRateCompatibility()
             if (Build.VERSION.SDK_INT >= 31) {
                 surface.setFrameRate(
                     hz,
-                    Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                    compatibility,
                     Surface.CHANGE_FRAME_RATE_ALWAYS,
                 )
             } else {
-                surface.setFrameRate(hz, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+                surface.setFrameRate(hz, compatibility)
             }
             val controlVoted = view?.let { voteSurfaceControl(it, hz) } == true
             if (!sameRefreshHz(loggedSurfaceHz, hz)) {
                 loggedSurfaceHz = hz
-                Log.i(TAG, "strategy=fixed-source surface ${hz}Hz control=$controlVoted")
+                Log.i(TAG, "strategy=${frameRateStrategyLabel()} surface ${hz}Hz control=$controlVoted")
             }
         } catch (error: Throwable) {
             Log.w(TAG, "surface setFrameRate failed", error)
@@ -388,7 +399,7 @@ class MainActivity : FlutterFragmentActivity() {
             transaction.setFrameRate(
                 control,
                 hz,
-                Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                frameRateCompatibility(),
                 Surface.CHANGE_FRAME_RATE_ALWAYS,
             )
             view.applyTransactionToFrame(transaction)
@@ -457,6 +468,10 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    /**
+     * 1.7.151 曾缓存 FlutterEngine 供二次进入复用，但退出后再进会在插件/channel
+     * 二次附着上崩溃。这里改回随 Activity 销毁引擎，再进秘密基地冷启动，避免崩。
+     */
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         engineReady = true
         flutterAlignedHz = -1f
@@ -656,6 +671,13 @@ class MainActivity : FlutterFragmentActivity() {
                     "currentRefreshRate" -> result.success(currentDisplay()?.refreshRate?.toDouble() ?: 60.0)
                     "setRefreshRate" -> {
                         refreshRate = (call.arguments as? Number)?.toDouble() ?: 0.0
+                        applyRefreshRate()
+                        result.success(null)
+                    }
+                    "setFrameRateStrategy" -> {
+                        val name = call.arguments as? String
+                        fixedSourceFrameRate = name != "atLeast"
+                        loggedSurfaceHz = -1f
                         applyRefreshRate()
                         result.success(null)
                     }

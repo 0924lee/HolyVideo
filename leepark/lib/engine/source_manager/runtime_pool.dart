@@ -1,7 +1,7 @@
 part of '../source_manager.dart';
 
-const _maxRuntimes = 6;
-const _runtimeIdle = Duration(minutes: 5);
+const _maxRuntimes = 4;
+const _runtimeIdle = Duration(minutes: 2);
 const _accountTtl = Duration(minutes: 10);
 
 /// Reads manifests, starts runtimes on first use, releases idle ones and routes every call.
@@ -157,11 +157,13 @@ mixin _RuntimePool on _SourceRegistry {
   }
 
   /// Releases runtimes that have been idle for a while, and the least recently used ones beyond
-  /// [_maxRuntimes]. A runtime with calls in flight is never released.
+  /// [_maxRuntimes]. A runtime with calls in flight, or one retained by a visible source page,
+  /// is never released.
   void _trimRuntimes({DateTime? now}) {
     now ??= DateTime.now();
     bool idle(String key) =>
         !_changingSources.contains(key) &&
+        !_retainedRuntimes.containsKey(key) &&
         (_activeBySource[key]?.isEmpty ?? true);
     final running = _activations.keys.where(idle).toList()
       ..sort(
@@ -185,6 +187,30 @@ mixin _RuntimePool on _SourceRegistry {
 
   /// Number of runtimes currently started (diagnostics and tests).
   int get runningRuntimes => _activations.length;
+
+  /// 源首页仍可见时保留引擎；切走后再允许空闲回收。
+  void retainRuntime(String key) {
+    if (key.isEmpty) return;
+    _retainedRuntimes[key] = (_retainedRuntimes[key] ?? 0) + 1;
+    _lastUsed[key] = DateTime.now();
+  }
+
+  void releaseRuntime(String key) {
+    final current = _retainedRuntimes[key];
+    if (current == null) return;
+    if (current <= 1) {
+      _retainedRuntimes.remove(key);
+      _scheduleTrim();
+    } else {
+      _retainedRuntimes[key] = current - 1;
+    }
+  }
+
+  @visibleForTesting
+  void debugTrimRuntimes({DateTime? now}) => _trimRuntimes(now: now);
+
+  @visibleForTesting
+  Set<String> get debugRetainedRuntimes => _retainedRuntimes.keys.toSet();
 
   @override
   Future<Object?> _call(

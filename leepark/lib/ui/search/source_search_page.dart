@@ -23,6 +23,7 @@ import '../widgets/content_translation.dart';
 import '../widgets/filter_controller.dart';
 import '../widgets/option_bar.dart';
 import '../widgets/paged_grid.dart';
+import '../widgets/image_scroll_binder.dart';
 import '../widgets/result_visibility.dart';
 import '../widgets/source_account_strip.dart';
 import 'multi_language.dart';
@@ -601,7 +602,8 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
                       : ParkRefresh(
                           onRefresh: () =>
                               _controller.refresh(retainItems: true),
-                          child: CustomScrollView(
+                          child: ImageScrollBinder(
+                            child: CustomScrollView(
                             physics: const AlwaysScrollableScrollPhysics(),
                             keyboardDismissBehavior:
                                 ScrollViewKeyboardDismissBehavior.onDrag,
@@ -640,6 +642,7 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
                                 ),
                               ),
                             ],
+                          ),
                           ),
                         ),
                 ),
