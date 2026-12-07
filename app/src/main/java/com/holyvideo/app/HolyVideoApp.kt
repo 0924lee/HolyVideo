@@ -11,6 +11,7 @@ import com.holyvideo.app.data.LibraryRepository
 import com.holyvideo.app.data.SettingsStore
 import com.holyvideo.app.pikpak.PikPakStreamSource
 import com.holyvideo.app.player.NeighborPreloader
+import com.Leepark.Lee_park.NativeCrashLog
 import com.holyvideo.app.park.ParkWebWindow
 import com.holyvideo.app.player.PlaybackDebug
 import com.holyvideo.app.player.TwimgHttpFactory
@@ -32,6 +33,7 @@ class HolyVideoApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        NativeCrashLog.install(this)
         ParkWebWindow.install(this)
         PikPakStreamSource.appContext = this
         PlaybackDebug.install(File(filesDir, "debug-log"))

@@ -54,6 +54,18 @@
     @android.webkit.JavascriptInterface <methods>;
 }
 
+# Flutter references Play Feature Delivery, which this app does not ship.
+-dontwarn com.google.android.play.core.**
+
+# LeePark's Flutter engine, plugins, and platform channels. R8 must not rename them.
+-keep class io.flutter.embedding.** { *; }
+-keep class io.flutter.plugin.** { *; }
+-keep class io.flutter.plugins.** { *; }
+-keep class io.flutter.util.** { *; }
+-keep class io.flutter.view.** { *; }
+-keep class com.Leepark.Lee_park.** { *; }
+-keep class com.pichillilorenzo.** { *; }
+
 # Park source and browser WebViews call these bridges by name.
 -keepclassmembers class com.holyvideo.app.park.ParkEngine$SourceRuntime$JsBridge {
     @android.webkit.JavascriptInterface <methods>;

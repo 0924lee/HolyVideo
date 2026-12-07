@@ -82,6 +82,7 @@ fun ImportScreen(
     onPlay: (String) -> Unit,
 ) {
     var method by remember { mutableStateOf(ImportMethod.initial) }
+    val context = LocalContext.current
     val libraryState by library.ui.collectAsStateWithLifecycle()
     val pikpakOwner = LocalContext.current as ViewModelStoreOwner
     val pikpak = remember(pikpakOwner) { ViewModelProvider(pikpakOwner)[PikPakCollectViewModel::class.java] }
@@ -95,6 +96,7 @@ fun ImportScreen(
         onMethod = { next ->
             if (next != method) ScreenLog.action("import", "method")
             method = next
+            if (next == ImportMethod.Website) openLeePark(context)
         },
         onBack = onBack,
         x = {
@@ -137,7 +139,7 @@ fun ImportScreen(
             )
         },
         subscription = { SubscriptionImportForm(library) },
-        website = { ParkSitesForm(library) },
+        website = { LeeParkImportEntry() },
     )
 }
 

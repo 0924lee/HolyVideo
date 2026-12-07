@@ -27,6 +27,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -321,14 +322,11 @@ private fun CatalogPager(
     CatalogPageSlide(visible = cmsSourceOpen, animate = true) {
         val home = if (cmsPlace.page == ShellPage.CmsSource) cmsPlace else cmsHomePlace(cmsPlace)
         if (parkLayer) {
-            ParkBrowseScreen(
-                library = library,
-                place = cmsPlace,
-                onBack = { library.requestPlace(ShellNavigation.back(cmsPlace) ?: cmsPlace) },
-                onOpenDetail = { vodId, title, pic ->
-                    library.requestPlace(ShellNavigation.openCmsDetail(cmsPlace, vodId, title, pic))
-                },
-            )
+            val context = LocalContext.current
+            LaunchedEffect(cmsPlace.cmsCatalogId) {
+                openLeePark(context)
+                library.requestPlace(ShellNavigation.back(cmsPlace) ?: cmsPlace)
+            }
         } else {
             CmsSourceScreen(
                 library = library,

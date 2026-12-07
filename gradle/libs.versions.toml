@@ -60,7 +60,7 @@ gsy-exo2 = { module = "io.github.carguo:gsyvideoplayer-exo2", version.ref = "gsy
 media3-exoplayer-hls = { module = "androidx.media3:media3-exoplayer-hls", version.ref = "media3" }
 media3-extractor = { module = "androidx.media3:media3-extractor", version.ref = "media3" }
 media3-muxer = { module = "androidx.media3:media3-muxer", version.ref = "media3" }
-androidx-webkit = { module = "androidx.webkit:webkit", version = "1.12.1" }
+androidx-webkit = { module = "androidx.webkit:webkit", version = "1.14.0" }
 pikpak = { module = "io.github.nihildigit:pikpak-kotlin", version.ref = "pikpak" }
 ktor-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
 junit = { module = "junit:junit", version.ref = "junit" }
