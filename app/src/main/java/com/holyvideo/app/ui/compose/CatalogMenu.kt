@@ -17,7 +17,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  */
 @Composable
 internal fun catalogMenuWidth(
-    labels: List<String> = listOf("资源更新", "资源导入", "资源导出"),
+    labels: List<String> = listOf("资源更新", "资源导入", "资源导出", "秘密基地"),
 ): Dp {
     if (labels.isEmpty()) return 0.dp
     val style = TextStyle(

@@ -59,7 +59,6 @@ enum class ImportMethod(val label: String, val menuLabel: String) {
     PikPak("从PikPak生成", "PikPak"),
     File("导入文件", "文件"),
     Subscription("导入订阅", "订阅"),
-    Website("网站", "网站"),
     ;
 
     companion object {
@@ -82,7 +81,6 @@ fun ImportScreen(
     onPlay: (String) -> Unit,
 ) {
     var method by remember { mutableStateOf(ImportMethod.initial) }
-    val context = LocalContext.current
     val libraryState by library.ui.collectAsStateWithLifecycle()
     val pikpakOwner = LocalContext.current as ViewModelStoreOwner
     val pikpak = remember(pikpakOwner) { ViewModelProvider(pikpakOwner)[PikPakCollectViewModel::class.java] }
@@ -96,7 +94,6 @@ fun ImportScreen(
         onMethod = { next ->
             if (next != method) ScreenLog.action("import", "method")
             method = next
-            if (next == ImportMethod.Website) openLeePark(context)
         },
         onBack = onBack,
         x = {
@@ -139,7 +136,6 @@ fun ImportScreen(
             )
         },
         subscription = { SubscriptionImportForm(library) },
-        website = { LeeParkImportEntry() },
     )
 }
 
@@ -154,7 +150,6 @@ internal fun ImportPage(
     pikpak: @Composable () -> Unit = {},
     file: @Composable () -> Unit,
     subscription: @Composable () -> Unit = {},
-    website: @Composable () -> Unit = {},
 ) {
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
@@ -244,7 +239,6 @@ internal fun ImportPage(
                     pikpak = pikpak,
                     file = file,
                     subscription = subscription,
-                    website = website,
                 )
             }
         }

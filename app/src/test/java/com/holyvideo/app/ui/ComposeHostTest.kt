@@ -155,6 +155,8 @@ class ComposeHostTest {
         val menu = library.substring(library.indexOf("GlassTransformPopup("), library.indexOf("CatalogReorderColumn("))
         assertTrue(menu.indexOf("资源更新") < menu.indexOf("资源导入"))
         assertTrue(menu.indexOf("资源导入") < menu.indexOf("资源导出"))
+        assertTrue(menu.indexOf("资源导出") < menu.indexOf("秘密基地"))
+        assertTrue(menu.contains("openLeePark(context)"))
         assertTrue(menu.contains("GlassPopupSizing"))
         assertTrue(menu.contains("catalogMenuWidth()"))
         assertTrue(menu.contains("onUpdateAll"))

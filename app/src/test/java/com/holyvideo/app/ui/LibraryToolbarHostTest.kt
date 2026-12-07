@@ -74,10 +74,13 @@ class LibraryToolbarHostTest {
             val update = batch(page, "资源更新")
             val imports = batch(page, "资源导入")
             val export = batch(page, "资源导出")
+            val base = batch(page, "秘密基地")
             assertTrue(
-                "order u=${update.top}/${update.bottom}/${update.left} i=${imports.top}/${imports.left} e=${export.top}/${export.left}",
-                update.top < imports.top && imports.top < export.top,
+                "order u=${update.top}/${update.bottom}/${update.left} i=${imports.top}/${imports.left} e=${export.top}/${export.left} b=${base.top}/${base.left}",
+                update.top < imports.top && imports.top < export.top && export.top < base.top,
             )
+            assertEquals(export.left, base.left, 6f)
+            assertFalse(texts(page).any { it == "网站" })
             assertEquals(update.left, imports.left, 6f)
             assertEquals(imports.left, export.left, 6f)
             assertEquals(width(update), width(imports), 6f)
