@@ -64,6 +64,8 @@ data class LibraryUi(
     val coverPreviews: Boolean? = null,
     val cmsCategoryCounts: Map<String, Int> = emptyMap(),
     val pluginSummaries: Map<String, String> = emptyMap(),
+    /** 资源页插件卡即时封面（ensureCover 成功后立刻喂给 UI，不等 Room 回流）。 */
+    val pluginCardCovers: Map<String, String> = emptyMap(),
     val draggingId: String? = null,
 )
 
@@ -641,15 +643,17 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 资源页插件卡片没有可用封面时，补一张（先缓存列表，再首页第一页）。 */
+    /** 资源页插件卡片没有可用封面时，补一张（先缓存列表，再首页；成功后立刻写入 pluginCardCovers）。 */
     fun ensurePluginCover(catalogId: String) {
         if (catalogId.isBlank()) return
         synchronized(coverAsked) {
             if (!coverAsked.add("plugin:$catalogId")) return
         }
         viewModelScope.launch {
-            val cover = runCatching { repository.plugins.ensureCover(catalogId) }.getOrDefault("")
-            if (!com.holyvideo.app.plugin.PluginCover.allowed(cover)) {
+            val cover = runCatching { repository.plugins.ensureCover(catalogId) }.getOrDefault("").trim()
+            if (com.holyvideo.app.plugin.PluginCover.allowed(cover)) {
+                _ui.update { it.copy(pluginCardCovers = it.pluginCardCovers + (catalogId to cover)) }
+            } else {
                 synchronized(coverAsked) { coverAsked.remove("plugin:$catalogId") }
             }
         }

@@ -816,7 +816,20 @@ class PluginRepository(
             "search" -> "这个插件不能搜索。"
             else -> "这个插件没有这个分类。"
         }
-        val cached = if (force) null else freshPage(catalogId, kind, query, page) { PluginPages.page(it, page) }
+        // 缓存命中也要 withCovers，并在首页第 1 页非搜索时写卡片封面。
+        // 不能只靠网络段的 finishPage：collector 若 .first() 取消，或 cancelInFlight 打断刷新，封面就不会落库。
+        val cached = if (force) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                val payload = freshRaw(catalogId, kind, query, page) ?: return@withContext null
+                val ready = PluginPages.withCovers(PluginPages.page(payload, page), coverOrigin(catalogId))
+                if (page == 1 && kind != "search") {
+                    rememberCardCover(catalogId, firstCardCover(ready.items))
+                }
+                ready
+            }
+        }
         CmsCacheFirst.updates(cached) {
             val payload = callRaw(catalogId, method, args(page), missing)
             storeRaw(catalogId, kind, query, page, payload)
@@ -849,7 +862,10 @@ class PluginRepository(
     /**
      * 资源页插件卡片的预览图。卡片只在 catalogs.coverUrl 是 http(s) 时才去拉图，
      * 而插件包一般不带 poster，所以要在浏览时或资源页主动补一张。
-     * 先用已缓存的列表（不跑脚本），没有再拉一次首页第一页。
+     *
+     * 不要走 browse().first()：CmsCacheFirst 有缓存时先 emit，collector 取消后网络段
+     * （含 finishPage 写封面）可能被掐掉；cancelInFlight 也有同样风险。
+     * 这里用 listingsForCover + withCovers；没有可用封面再 callRaw(home) 并 finishPage。
      */
     suspend fun ensureCover(catalogId: String): String = withContext(Dispatchers.IO) {
         coverGate.withPermit {
@@ -857,31 +873,75 @@ class PluginRepository(
             if (catalog.sourcePlatform != PLATFORM) return@withPermit ""
             if (PluginCover.allowed(catalog.coverUrl)) return@withPermit catalog.coverUrl.trim()
             val origin = coverOrigin(catalogId)
-            for (row in db.plugins().listingsForCover(catalogId)) {
-                val cached = runCatching { PluginPages.page(row.payload, row.page.coerceAtLeast(1)) }.getOrNull() ?: continue
-                val pic = firstCardCover(PluginPages.withCovers(cached, origin).items)
-                if (pic.isNotEmpty()) return@withPermit rememberCardCover(catalogId, pic)
+            val fromCache = cardCoverCandidates(catalogId, origin)
+            val cachedPick = preferWorkingCover(catalogId, fromCache)
+            if (cachedPick.isNotEmpty()) return@withPermit rememberCardCover(catalogId, cachedPick)
+            val payload = try {
+                callRaw(catalogId, "home", """{"page":1,"size":20}""", "这个插件没有首页。")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            } ?: return@withPermit db.catalogs().get(catalogId)?.coverUrl.orEmpty()
+            storeRaw(catalogId, "home", "", 1, payload)
+            // 先 withCovers + 探针再写入，避免 finishPage 用「第一张合法 URL」抢先落库后无法改成可解密的那张。
+            val ready = PluginPages.withCovers(PluginPages.page(payload, 1), coverOrigin(catalogId))
+            val pick = preferWorkingCover(catalogId, coverCandidates(ready.items))
+            if (pick.isNotEmpty()) rememberCardCover(catalogId, pick) else db.catalogs().get(catalogId)?.coverUrl.orEmpty()
+        }
+    }
+
+    private suspend fun cardCoverCandidates(catalogId: String, origin: String): List<String> {
+        val out = ArrayList<String>()
+        for (row in db.plugins().listingsForCover(catalogId)) {
+            val cached = runCatching { PluginPages.page(row.payload, row.page.coerceAtLeast(1)) }.getOrNull() ?: continue
+            out += coverCandidates(PluginPages.withCovers(cached, origin).items)
+        }
+        return out
+    }
+
+    /** 列表里第一张插件封面管线能拉的图（https 且非内网），连同备选图一起看。 */
+    private fun firstCardCover(items: List<com.holyvideo.app.cms.CmsItem>): String {
+        return coverCandidates(items).firstOrNull().orEmpty()
+    }
+
+    private fun coverCandidates(items: List<com.holyvideo.app.cms.CmsItem>): List<String> {
+        val out = ArrayList<String>()
+        val seen = LinkedHashSet<String>()
+        for (item in items) {
+            for (raw in listOf(item.pic) + item.pics) {
+                val pic = raw.trim()
+                if (!PluginCover.allowed(pic) || !seen.add(pic)) continue
+                out += pic
             }
-            val fresh = try {
-                browse(catalogId, null, 1, force = false)
+        }
+        return out
+    }
+
+    /**
+     * 优先挑能真正解出图的地址（黄果等 AES 封面是密文）。
+     * 网络/解密都失败时退回第一张合法 https，避免单测和无网时完全不写。
+     */
+    private suspend fun preferWorkingCover(catalogId: String, candidates: List<String>): String {
+        val allowed = candidates.map { it.trim() }.filter { PluginCover.allowed(it) }.distinct()
+        if (allowed.isEmpty()) return ""
+        // 只有一张时不联网探针，避免资源页补图被 CDN 超时拖住。
+        if (allowed.size == 1) return allowed.first()
+        val spec = coverSpec(catalogId)
+        for (url in allowed.take(3)) {
+            val opened = try {
+                val response = PluginCoverBridge.wire.exchange(
+                    PluginHttpRequest(url, "GET", emptyMap(), ByteArray(0), 800),
+                )
+                PluginCoverPull.image(response.ok, response.body, spec)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 null
             }
-            // browse 经过 finishPage 已经写过一次；这里再兜一次并返回库里的值。
-            val pic = fresh?.let { firstCardCover(it.items) }.orEmpty()
-            if (pic.isNotEmpty()) rememberCardCover(catalogId, pic) else db.catalogs().get(catalogId)?.coverUrl.orEmpty()
+            if (opened != null && opened.isNotEmpty()) return url
         }
-    }
-
-    /** 列表里第一张插件封面管线能拉的图（https 且非内网），连同备选图一起看。 */
-    private fun firstCardCover(items: List<com.holyvideo.app.cms.CmsItem>): String {
-        for (item in items) {
-            val pic = (listOf(item.pic) + item.pics).map { it.trim() }.firstOrNull { PluginCover.allowed(it) }
-            if (pic != null) return pic
-        }
-        return ""
+        return allowed.first()
     }
 
     /** 卡片封面为空、或不是插件封面管线能拉的地址时写入；已有可用封面不覆盖。 */

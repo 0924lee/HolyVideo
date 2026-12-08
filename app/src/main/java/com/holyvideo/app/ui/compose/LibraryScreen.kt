@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -135,6 +136,7 @@ fun LibraryScreen(
         previews = state.coverPreviews == true,
         cmsCategoryCounts = state.cmsCategoryCounts,
         pluginSummaries = state.pluginSummaries,
+        pluginCardCovers = state.pluginCardCovers,
         onCmsCover = model::ensureCmsCover,
         onPluginCover = model::ensurePluginCover,
         title = title,
@@ -241,6 +243,7 @@ internal fun LibraryBody(
     onCancelDrag: () -> Unit = {},
     cmsCategoryCounts: Map<String, Int> = emptyMap(),
     pluginSummaries: Map<String, String> = emptyMap(),
+    pluginCardCovers: Map<String, String> = emptyMap(),
     onCmsCover: (String) -> Unit = {},
     onPluginCover: (String) -> Unit = {},
 ) {
@@ -394,6 +397,7 @@ internal fun LibraryBody(
                 onDelete = { onDelete(item) },
                 cmsCategoryCount = cmsCategoryCounts[item.id] ?: 0,
                 pluginSummary = pluginSummaries[item.id].orEmpty(),
+                pluginCoverHint = pluginCardCovers[item.id].orEmpty(),
                 onCmsCover = { onCmsCover(item.id) },
                 onPluginCover = { onPluginCover(item.id) },
                 actionsEnabled = frame.actionsEnabled,
@@ -557,6 +561,7 @@ internal fun CatalogCard(
     preview: ImageBitmap? = null,
     cmsCategoryCount: Int = 0,
     pluginSummary: String = "",
+    pluginCoverHint: String = "",
     onCmsCover: (String) -> Unit = {},
     onPluginCover: (String) -> Unit = {},
     actionsEnabled: Boolean = true,
@@ -569,21 +574,33 @@ internal fun CatalogCard(
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
     val context = LocalContext.current
-    val remote = CatalogCover.httpUrl(item.coverUrl)
-    val cms = item.sourcePlatform == "maccms"
     val plugin = item.sourcePlatform == "plugin"
+    val coverForCard = when {
+        plugin && com.holyvideo.app.plugin.PluginCover.allowed(pluginCoverHint) -> pluginCoverHint.trim()
+        else -> item.coverUrl
+    }
+    val remote = CatalogCover.httpUrl(coverForCard)
+    val cms = item.sourcePlatform == "maccms"
     val park = item.sourcePlatform == "park"
     val telegramKey = CatalogCover.telegramKey(item.coverUrl)
     val source = if (telegramKey.isEmpty()) null else stills ?: remember(context) { TelegramCatalogStills(context) }
     val watched = telegramStill(item.id, telegramKey, previews && telegramKey.isNotEmpty(), source)
     val telegramFile = watched?.file
     var failed by remember(item.id, remote, telegramKey, watched?.generation) { mutableStateOf(false) }
+    var pluginReload by remember(item.id, remote) { mutableIntStateOf(0) }
     val showPhoto = previews && !failed && (preview != null || remote.isNotEmpty() || telegramFile != null)
     LaunchedEffect(item.id, remote, previews, cms) {
         if (cms && com.holyvideo.app.cms.CmsCardCopy.needsCover(item.coverUrl, previews)) onCmsCover(item.id)
     }
-    LaunchedEffect(item.id, item.coverUrl, previews, plugin) {
-        if (plugin && previews && !com.holyvideo.app.plugin.PluginCover.allowed(item.coverUrl)) onPluginCover(item.id)
+    LaunchedEffect(item.id, item.coverUrl, pluginCoverHint, previews, plugin) {
+        if (plugin && previews && !com.holyvideo.app.plugin.PluginCover.allowed(coverForCard)) onPluginCover(item.id)
+    }
+    // 插件卡一次拉图失败不要永久灰文件夹：remote 不变时 failed 会钉死；有限重试。
+    LaunchedEffect(item.id, remote, failed, plugin, pluginReload) {
+        if (!plugin || !failed || remote.isEmpty() || pluginReload >= 3) return@LaunchedEffect
+        delay(650)
+        failed = false
+        pluginReload += 1
     }
     val kind = "导入"
     val missing = (item.clipCount - item.playableCount).coerceAtLeast(0)
@@ -735,7 +752,7 @@ internal fun CatalogCard(
                                 }
                             }
                             remote.isNotEmpty() && plugin -> {
-                                { PluginCardCover(item.id, remote) { failed = true } }
+                                { PluginCardCover(item.id, remote, reload = pluginReload) { failed = true } }
                             }
                             remote.isNotEmpty() -> {
                                 { CoverImage(model = remote, cacheKey = remote) { failed = true } }
@@ -818,9 +835,9 @@ private fun telegramStill(catalogId: String, mediaKey: String, enabled: Boolean,
 }
 
 @Composable
-private fun PluginCardCover(catalogId: String, url: String, onFailed: () -> Unit) {
-    val bitmap = rememberPluginBitmap(catalogId, url, onFailed = onFailed)
-    if (bitmap != null) FadedCoverImage(bitmap, "$catalogId:$url")
+private fun PluginCardCover(catalogId: String, url: String, reload: Int = 0, onFailed: () -> Unit) {
+    val bitmap = rememberPluginBitmap(catalogId, url, reload = reload, onFailed = onFailed)
+    if (bitmap != null) FadedCoverImage(bitmap, "$catalogId:$url:$reload")
 }
 
 @Composable
