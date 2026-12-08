@@ -26,7 +26,7 @@
 | الرسوم | Danbooru · yande.re · Gelbooru |
 | دوجينشي / قصص مصورة | E-Lee · 禁漫天堂 · nLee · 绅士漫画 · 哔咔漫画 |
 | أنمي البالغين | Hanime1 · Hanime.tv · Rule34Video · Iwara · LeeHaven |
-| JAV | MissAV · JableTV · 123AV · SupJav |
+| JAV | MissAV · JableTV · 123AV · SupJav · Netflav |
 | فيديو البالغين | Pornhub · XVideos · xHamster · 91porn · SpankBang · Eporner · Thumbzilla · iXXX · TubeSafari · 肉视频 |
 | فيديو قصير | Tik.porn · Fyptt · SOOP 短视频 · Pornhub Shorties · SWAG 短视频 · PopkonTV 短视频 · RedGifs · Fansly |
 | دراما الذكاء الاصطناعي | 黄豆短剧 · 91短剧 · 黄果短剧 · 肉视频短剧 |
@@ -53,7 +53,7 @@
 | الفئة | المواقع / الخدمات |
 | --- | --- |
 | تصنيفات السوق | FANZA、MGStage、FC2、天然むすめ、パコパコママ、Caribbeancom、一本道、DLsite、Toranoana |
-| تصنيفات المواقع | E-Lee、JM、nLee、WNACG、Hanime1、MissAV、JableTV、SupJav、JavMenu |
+| تصنيفات المواقع | E-Lee、JM、nLee、WNACG、Hanime1、MissAV、JableTV、SupJav、Netflav、JavMenu |
 
 ## البحث العكسي بالصور
 

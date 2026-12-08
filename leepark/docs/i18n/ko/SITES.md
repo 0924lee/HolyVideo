@@ -24,7 +24,7 @@ E-Lee, nLee, JM, WNACG의 작품 상세에서 **태그 여러 개 선택**을 �
 | 일러스트 | Danbooru · yande.re · Gelbooru |
 | 동인지 / 만화 | E-Lee · 禁漫天堂 · nLee · 绅士漫画 · 哔咔漫画 |
 | 성인 애니메이션 | Hanime1 · Hanime.tv · Rule34Video · Iwara · LeeHaven |
-| JAV | MissAV · JableTV · 123AV · SupJav |
+| JAV | MissAV · JableTV · 123AV · SupJav · Netflav |
 | 성인 영상 | Pornhub · XVideos · xHamster · 91porn · SpankBang · Eporner · Thumbzilla · iXXX · TubeSafari · 肉视频 |
 | 짧은 영상 | Tik.porn · Fyptt · SOOP 短视频 · Pornhub Shorties · SWAG 短视频 · PopkonTV 短视频 · RedGifs · Fansly |
 | AI 단편 드라마 | 黄豆短剧 · 91短剧 · 黄果短剧 · 肉视频短剧 |
@@ -51,7 +51,7 @@ ASMRHoney는 동영상 모음, 중첩 모음과 이미지 첨부를 지원합니
 | 분류 | 사이트 / 서비스 |
 | --- | --- |
 | 판매 순위 | FANZA、MGStage、FC2、天然むすめ、パコパコママ、Caribbeancom、一本道、DLsite、Toranoana |
-| 사이트 순위 | E-Lee、JM、nLee、WNACG、Hanime1、MissAV、JableTV、SupJav、JavMenu |
+| 사이트 순위 | E-Lee、JM、nLee、WNACG、Hanime1、MissAV、JableTV、SupJav、Netflav、JavMenu |
 
 ## 이미지 역검색
 

@@ -353,6 +353,16 @@
       "minAppVersion": "0.9.2"
     },
     {
+      "key": "netflav",
+      "name": "Netflav",
+      "version": "0.0.1",
+      "type": "video",
+      "category": "jav",
+      "file": "netflav.js",
+      "description": "JAV 聚合站，支持热门、分类、搜索与原站网页播放",
+      "minAppVersion": "0.13.6"
+    },
+    {
       "key": "pornhub",
       "name": "Pornhub",
       "version": "0.0.14",

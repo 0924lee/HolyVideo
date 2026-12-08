@@ -24,7 +24,7 @@ E-Lee、nLee、JM、WNACG の作品詳細で「タグを複数選択」を押し
 | イラスト | Danbooru · yande.re · Gelbooru |
 | 同人誌 / 漫画 | E-Lee · 禁漫天堂 · nLee · 绅士漫画 · 哔咔漫画 |
 | 成人アニメ | Hanime1 · Hanime.tv · Rule34Video · Iwara · LeeHaven |
-| JAV | MissAV · JableTV · 123AV · SupJav |
+| JAV | MissAV · JableTV · 123AV · SupJav · Netflav |
 | 成人動画 | Pornhub · XVideos · xHamster · 91porn · SpankBang · Eporner · Thumbzilla · iXXX · TubeSafari · 肉视频 |
 | ショート動画 | Tik.porn · Fyptt · SOOP 短视频 · Pornhub Shorties · SWAG 短视频 · PopkonTV 短视频 · RedGifs · Fansly |
 | AI ショートドラマ | 黄豆短剧 · 91短剧 · 黄果短剧 · 肉视频短剧 |
@@ -51,7 +51,7 @@ ASMRHoney は動画コレクション、入れ子のコレクション、画像�
 | 分類 | サイト / サービス |
 | --- | --- |
 | 販売ランキング | FANZA、MGStage、FC2、天然むすめ、パコパコママ、Caribbeancom、一本道、DLsite、Toranoana |
-| サイトランキング | E-Lee、JM、nLee、WNACG、Hanime1、MissAV、JableTV、SupJav、JavMenu |
+| サイトランキング | E-Lee、JM、nLee、WNACG、Hanime1、MissAV、JableTV、SupJav、Netflav、JavMenu |
 
 ## 画像検索
 

@@ -24,7 +24,7 @@
 | 二次元美圖 | Danbooru · yande.re · Gelbooru |
 | 本子 / 漫畫 | E-Lee · 禁漫天堂 · nLee · 绅士漫画 · 哔咔漫画 |
 | 裏番 | Hanime1 · Hanime.tv · Rule34Video · Iwara · LeeHaven |
-| JAV | MissAV · JableTV · 123AV · SupJav |
+| JAV | MissAV · JableTV · 123AV · SupJav · Netflav |
 | 成人影片 | Pornhub · XVideos · xHamster · 91視頻 · SpankBang · Eporner · Thumbzilla · iXXX · TubeSafari · 肉视频 |
 | 短影片 | Tik.porn · Fyptt · SOOP 短视频 · Pornhub Shorties · SWAG 短视频 · PopkonTV 短视频 · RedGifs · Fansly |
 | AI 短劇 | 黄豆短剧 · 91短剧 · 黄果短剧 · 肉视频短剧 |
@@ -51,7 +51,7 @@ ASMRHoney 支援影片合集、巢狀合集及圖片附件。線上遊戲會重�
 | 分類 | 網站 / 服務 |
 | --- | --- |
 | 市場榜 | FANZA、MGStage、FC2、天然むすめ、パコパコママ、Caribbeancom、一本道、DLsite、Toranoana |
-| 網站榜 | E-Lee、JM、nLee、WNACG、Hanime1、MissAV、JableTV、SupJav、JavMenu |
+| 網站榜 | E-Lee、JM、nLee、WNACG、Hanime1、MissAV、JableTV、SupJav、Netflav、JavMenu |
 
 ## 以圖搜圖
 
