@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
@@ -40,15 +41,27 @@ class ImageStore {
 
   /// 原生请求失败、浏览器请求成功过的站点图片主机，后续先走浏览器。
   final _browserRoutes = <String>{};
-  final _diskQueue = SerialExecutor();
+  static const int _shardCount = 16;
+  final List<SerialExecutor> _diskShards = List<SerialExecutor>.generate(
+    _shardCount,
+    (_) => SerialExecutor(),
+  );
+  final _rw = _ImageStoreRwLock();
   final Map<String, ({int size, DateTime modified})> _files = {};
   String? _indexedPath;
   int _bytes = 0;
   int _generation = 0;
   int? _lastLimit;
 
-  Future<T> _disk<T>(Future<T> Function() operation) =>
-      _diskQueue.run(operation);
+  int _shardOf(String cacheKey) => cacheKey.hashCode & (_shardCount - 1);
+
+  Future<T> _withKeyRead<T>(
+    String cacheKey,
+    Future<T> Function() operation,
+  ) => _rw.read(() => _diskShards[_shardOf(cacheKey)].run(operation));
+
+  Future<T> _withWrite<T>(Future<T> Function() operation) =>
+      _rw.write(operation);
 
   Future<void> _index() async {
     if (_indexedPath == _dir.path) return;
@@ -76,6 +89,15 @@ class ImageStore {
     _bytes -= _files.remove(path)?.size ?? 0;
   }
 
+  void _rememberHit(String path, int size) {
+    final previous = _files[path];
+    if (previous != null) {
+      _bytes -= previous.size;
+    }
+    _files[path] = (size: size, modified: DateTime.now());
+    _bytes += size;
+  }
+
   static void _checkCancelled(CancelToken? token) {
     if (token?.cancelError case final error?) throw error;
   }
@@ -95,29 +117,101 @@ class ImageStore {
     return File(p.join(_dir.path, hash.substring(0, 2), hash));
   }
 
+  Future<File> _cacheFile(
+    String cacheKey, {
+    String partition = CookieStore.appPartition,
+  }) async {
+    final root = _dir.path;
+    final hash = await Isolate.run(() {
+      return sha256
+          .convert(utf8.encode(jsonEncode([partition, cacheKey])))
+          .toString();
+    });
+    return File(p.join(root, hash.substring(0, 2), hash));
+  }
+
+  Future<Uint8List?> _readImageFile(File file) async {
+    final path = file.path;
+    return Isolate.run(() {
+      final f = File(path);
+      if (!f.existsSync()) return null;
+      final bytes = f.readAsBytesSync();
+      if (bytes.length >= 64 && _looksLikeImageBytes(bytes)) {
+        return bytes;
+      }
+      try {
+        f.deleteSync();
+      } catch (_) {}
+      return null;
+    });
+  }
+
+  Future<bool> _writeImageFile(
+    File file,
+    Uint8List bytes, {
+    bool Function()? canCommit,
+  }) async {
+    final path = file.path;
+    final temporary = '$path.tmp-${DateTime.now().microsecondsSinceEpoch}';
+    try {
+      await Isolate.run(() {
+        final slash = path.lastIndexOf('/');
+        final parentPath = slash > 0 ? path.substring(0, slash) : path;
+        final parent = Directory(parentPath);
+        if (!parent.existsSync()) {
+          parent.createSync(recursive: true);
+        }
+        File(temporary).writeAsBytesSync(bytes, flush: true);
+      });
+      if (canCommit != null && !canCommit()) {
+        try {
+          await File(temporary).delete();
+        } catch (_) {}
+        return false;
+      }
+      await File(temporary).rename(path);
+      return true;
+    } catch (_) {
+      try {
+        await File(temporary).delete();
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
+  /// 只查磁盘是否存在，不读字节、不全量索引。
+  Future<bool> existsOnDisk(
+    String cacheKey, {
+    String partition = CookieStore.appPartition,
+  }) => _withKeyRead(cacheKey, () async {
+    final f = await _cacheFile(cacheKey, partition: partition);
+    return f.exists();
+  });
+
   Future<Uint8List?> cached(
     String cacheKey, {
     String partition = CookieStore.appPartition,
-  }) => _disk(() async {
-    await _index();
-    final f = fileFor(cacheKey, partition: partition);
-    if (await f.exists()) {
-      try {
-        final bytes = await f.readAsBytes();
-        if (bytes.length >= 64 && _looksLikeImage(bytes)) return bytes;
-        await f.delete();
+  }) => _withKeyRead(cacheKey, () async {
+    // 热路径：按文件直探，未建索引时不全目录 stat。
+    final f = await _cacheFile(cacheKey, partition: partition);
+    try {
+      final bytes = await _readImageFile(f);
+      if (bytes == null) {
         _forget(f.path);
-      } catch (_) {}
+        return null;
+      }
+      _rememberHit(f.path, bytes.length);
+      return bytes;
+    } catch (_) {
+      return null;
     }
-    return null;
   });
 
   Future<void> invalidate(
     String cacheKey, {
     String partition = CookieStore.appPartition,
-  }) => _disk(() async {
-    await _index();
-    final file = fileFor(cacheKey, partition: partition);
+  }) => _withKeyRead(cacheKey, () async {
+    final file = await _cacheFile(cacheKey, partition: partition);
     if (await file.exists()) await file.delete();
     _forget(file.path);
   });
@@ -164,15 +258,13 @@ class ImageStore {
         () => sourceGeneration == imageTransportGeneration(source),
       );
       _checkCancelled(cancelToken);
-      await _disk(() async {
+      await _withKeyRead(key, () async {
         if (generation != _generation ||
             sourceGeneration != imageTransportGeneration(source)) {
           return;
         }
-        await _index();
-        final f = fileFor(key, partition: partition);
-        await f.parent.create(recursive: true);
-        final committed = await writeFileAtomic(
+        final f = await _cacheFile(key, partition: partition);
+        final committed = await _writeImageFile(
           f,
           bytes,
           canCommit: () {
@@ -182,11 +274,12 @@ class ImageStore {
           },
         );
         if (!committed) return;
-        _forget(f.path);
-        _files[f.path] = (size: bytes.length, modified: DateTime.now());
-        _bytes += bytes.length;
-        await _trim();
+        _rememberHit(f.path, bytes.length);
       });
+      // trim / 全量索引走写锁，不堵其它 key 的读。
+      unawaited(
+        trim().catchError((Object e) => AppLog.error(e, event: 'image_cache')),
+      );
       return bytes;
     }
 
@@ -256,9 +349,9 @@ class ImageStore {
                 : await decryption.decodeAsync(
                     encrypted,
                     looksLikeImage: (data) =>
-                        data.length >= 64 && _looksLikeImage(data),
+                        data.length >= 64 && _looksLikeImageBytes(data),
                   );
-            if (bytes.length < 64 || !_looksLikeImage(bytes)) {
+            if (bytes.length < 64 || !_looksLikeImageBytes(bytes)) {
               throw SourceError('PARSE', '服务器返回的不是图片', url: url);
             }
             return bytes;
@@ -359,26 +452,7 @@ class ImageStore {
     throw lastError ?? SourceError('NETWORK', '图片加载失败');
   }
 
-  static bool _looksLikeImage(Uint8List b) {
-    if (b.length < 4) return false;
-    if (b[0] == 0xFF && b[1] == 0xD8) return true; // jpeg
-    if (b[0] == 0x89 && b[1] == 0x50) return true; // png
-    if (b[0] == 0x47 && b[1] == 0x49) return true; // gif
-    if (b[0] == 0x52 && b[1] == 0x49 && b.length > 12 && b[8] == 0x57) {
-      return true; // webp
-    }
-    if (b.length > 12 &&
-        b[4] == 0x66 &&
-        b[5] == 0x74 &&
-        b[6] == 0x79 &&
-        b[7] == 0x70) {
-      return true; // avif/heic
-    }
-    if (b[0] == 0x42 && b[1] == 0x4D) return true; // bmp
-    return false;
-  }
-
-  Future<int> cacheSize() => _disk(() async {
+  Future<int> cacheSize() => _withWrite(() async {
     await _index();
     await _trim();
     return _bytes + await SubscriptionCache.instance.size();
@@ -386,7 +460,7 @@ class ImageStore {
 
   Future<void> clear() {
     _generation++;
-    return _disk(() async {
+    return _withWrite(() async {
       if (await _dir.exists()) await _dir.delete(recursive: true);
       _files.clear();
       _bytes = 0;
@@ -397,7 +471,7 @@ class ImageStore {
   }
 
   /// Trims the cache to the configured size, oldest files first.
-  Future<void> trim() => _disk(() async {
+  Future<void> trim() => _withWrite(() async {
     await _index();
     await _trim();
   });
@@ -421,5 +495,77 @@ class ImageStore {
     await SubscriptionCache.instance.trim(
       (totalLimit - _bytes).clamp(0, totalLimit),
     );
+  }
+}
+
+bool _looksLikeImageBytes(Uint8List b) {
+  if (b.length < 4) return false;
+  if (b[0] == 0xFF && b[1] == 0xD8) return true; // jpeg
+  if (b[0] == 0x89 && b[1] == 0x50) return true; // png
+  if (b[0] == 0x47 && b[1] == 0x49) return true; // gif
+  if (b[0] == 0x52 && b[1] == 0x49 && b.length > 12 && b[8] == 0x57) {
+    return true; // webp
+  }
+  if (b.length > 12 &&
+      b[4] == 0x66 &&
+      b[5] == 0x74 &&
+      b[6] == 0x79 &&
+      b[7] == 0x70) {
+    return true; // avif/heic
+  }
+  if (b[0] == 0x42 && b[1] == 0x4D) return true; // bmp
+  return false;
+}
+
+/// 多读单写：不同 key 的读可并行；trim/clear 独占写。
+class _ImageStoreRwLock {
+  int _readers = 0;
+  bool _writing = false;
+  final List<Completer<void>> _queue = <Completer<void>>[];
+
+  Future<void> _waitTurn() async {
+    final gate = Completer<void>();
+    _queue.add(gate);
+    await gate.future;
+  }
+
+  void _pump() {
+    if (_writing || _queue.isEmpty) return;
+    // 写请求与读请求共用队列；写必须等 readers==0。
+    // 若队首是写且仍有读者，先不放行。
+    // 简化：每次状态变化尝试放行队首；读可连续放行直到遇到写。
+    while (_queue.isNotEmpty && !_writing) {
+      // 无法区分队首意图，由调用方在获得信号后重新检查条件。
+      final next = _queue.removeAt(0);
+      if (!next.isCompleted) next.complete();
+      // 只唤醒一个，让其重新竞争，避免惊群写坏计数。
+      break;
+    }
+  }
+
+  Future<T> read<T>(Future<T> Function() action) async {
+    while (_writing) {
+      await _waitTurn();
+    }
+    _readers++;
+    try {
+      return await action();
+    } finally {
+      _readers--;
+      _pump();
+    }
+  }
+
+  Future<T> write<T>(Future<T> Function() action) async {
+    while (_writing || _readers > 0) {
+      await _waitTurn();
+    }
+    _writing = true;
+    try {
+      return await action();
+    } finally {
+      _writing = false;
+      _pump();
+    }
   }
 }

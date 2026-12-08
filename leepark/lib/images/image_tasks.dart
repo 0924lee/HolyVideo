@@ -78,55 +78,82 @@ class ImageScrollPressure {
 }
 
 /// 停稳后按帧放行封面解码，避免一帧内整页同时 decode / 上传。
+/// 滑动中仅允许「磁盘命中」类 waiter 走 perFrame 配额，网络/解密仍等停手。
 class CoverRevealGate {
   static const int perFrame = 2;
   static int _claimed = 0;
   static bool _frameArmed = false;
   static final List<VoidCallback> _waiters = <VoidCallback>[];
+  static final List<VoidCallback> _scrollDiskWaiters = <VoidCallback>[];
 
   @visibleForTesting
   static int get debugClaimedThisFrame => _claimed;
 
   @visibleForTesting
-  static int get debugWaiting => _waiters.length;
+  static int get debugWaiting => _waiters.length + _scrollDiskWaiters.length;
 
   @visibleForTesting
   static void debugReset() {
     _claimed = 0;
     _frameArmed = false;
     _waiters.clear();
+    _scrollDiskWaiters.clear();
   }
 
-  static bool tryClaim() {
-    if (ImageScrollPressure.active) return false;
+  static bool tryClaim({bool allowWhileScrolling = false}) {
+    if (ImageScrollPressure.active && !allowWhileScrolling) return false;
     if (_claimed >= perFrame) {
-      _armNextFrame();
+      _armNextFrame(allowWhileScrolling: allowWhileScrolling);
       return false;
     }
     _claimed++;
-    if (_claimed >= perFrame) _armNextFrame();
+    if (_claimed >= perFrame) {
+      _armNextFrame(allowWhileScrolling: allowWhileScrolling);
+    }
     return true;
   }
 
-  static void schedule(VoidCallback waiter) {
-    _waiters.add(waiter);
-    if (!ImageScrollPressure.active) _armNextFrame();
+  static void schedule(
+    VoidCallback waiter, {
+    bool allowWhileScrolling = false,
+  }) {
+    if (allowWhileScrolling) {
+      _scrollDiskWaiters.add(waiter);
+    } else {
+      _waiters.add(waiter);
+    }
+    if (!ImageScrollPressure.active || allowWhileScrolling) {
+      _armNextFrame(allowWhileScrolling: allowWhileScrolling);
+    }
   }
 
   static void onScrollIdle() {
-    if (_waiters.isEmpty) return;
+    if (_waiters.isEmpty && _scrollDiskWaiters.isEmpty) return;
     _armNextFrame();
   }
 
-  static void _armNextFrame() {
+  static void _armNextFrame({bool allowWhileScrolling = false}) {
     if (_frameArmed) return;
     _frameArmed = true;
     SchedulerBinding.instance.addPostFrameCallback((_) {
       _frameArmed = false;
       _claimed = 0;
-      if (ImageScrollPressure.active || _waiters.isEmpty) return;
-      final batch = List<VoidCallback>.of(_waiters);
+      if (ImageScrollPressure.active) {
+        if (_scrollDiskWaiters.isEmpty) return;
+        final batch = List<VoidCallback>.of(_scrollDiskWaiters);
+        _scrollDiskWaiters.clear();
+        for (final waiter in batch) {
+          waiter();
+        }
+        return;
+      }
+      final batch = <VoidCallback>[
+        ..._scrollDiskWaiters,
+        ..._waiters,
+      ];
+      _scrollDiskWaiters.clear();
       _waiters.clear();
+      if (batch.isEmpty) return;
       for (final waiter in batch) {
         waiter();
       }

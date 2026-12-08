@@ -11,6 +11,7 @@ import '../../core/settings.dart';
 import '../../engine/source_manager.dart';
 import '../../images/cover_decoded_cache.dart';
 import '../../images/cover_retention.dart';
+import '../../images/image_store.dart';
 import '../../images/image_tasks.dart';
 import '../../images/park_image.dart';
 import '../kit/tokens.dart';
@@ -95,13 +96,13 @@ class SourceAvatar extends StatelessWidget {
 }
 
 /// Network/local cover image with fade-in, placeholder, error state and optional privacy blur.
-/// 滑动中未解码封面只显占位；停稳后按 CoverRevealGate 分帧启动解码。
+/// 内存命中同步直通；滑动中磁盘命中经 CoverRevealGate 限流；网络/解密/BrowserMedia 仍等停手。
 class CoverImage extends StatefulWidget {
   const CoverImage({
     super.key,
     required this.source,
     required this.url,
-    this.fit = BoxFit.contain,
+    this.fit = BoxFit.cover,
     this.radius = Radii.sm,
     this.blur,
     this.sourceBlurred = false,
@@ -241,6 +242,43 @@ class _CoverImageState extends State<CoverImage> {
     });
   }
 
+  /// 同步查 ImageCache：key 必须是 ImageCache 实际用的 obtainKey 结果。
+  bool _memoryHitSync(ImageProvider provider) {
+    Object? key;
+    var resolvedSync = false;
+    try {
+      final future = provider.obtainKey(createLocalImageConfiguration(context));
+      // SynchronousFuture 的 then 会同步赋值；异步 key 则本帧不直通。
+      future.then((resolved) {
+        key = resolved;
+        resolvedSync = true;
+      });
+    } catch (_) {
+      return false;
+    }
+    if (!resolvedSync || key == null) return false;
+    final status = PaintingBinding.instance.imageCache.statusForKey(key!);
+    return status.keepAlive || (status.live && !status.pending);
+  }
+
+  bool _coverNeedsHeavyFetch() {
+    final park = ParkImage.url(widget.source, widget.url);
+    if (park.decryption != null) return true;
+    final manifest = SourceManager.instance.manifest(widget.source);
+    return manifest?.json['imageNetwork'] != null;
+  }
+
+  Future<bool> _plainDiskHit() async {
+    if (widget.url.isEmpty) return false;
+    final park = ParkImage.url(widget.source, widget.url);
+    if (park.localPath != null) return true;
+    if (park.decryption != null) return false;
+    return ImageStore.instance.existsOnDisk(
+      park.identity,
+      partition: widget.source,
+    );
+  }
+
   Future<void> _decide(ImageProvider provider) async {
     if (!mounted || _loadAllowed) return;
     try {
@@ -258,10 +296,32 @@ class _CoverImageState extends State<CoverImage> {
       // 缓存查询失败时按未命中处理。
     }
     if (!mounted || _loadAllowed) return;
+
     if (ImageScrollPressure.active) {
+      if (_coverNeedsHeavyFetch()) {
+        _ensurePressureListen();
+        return;
+      }
+      final onDisk = await _plainDiskHit();
+      if (!mounted || _loadAllowed) return;
+      if (!onDisk) {
+        // 需网络拉取：滑动中继续延后到停稳。
+        _ensurePressureListen();
+        return;
+      }
+      if (CoverRevealGate.tryClaim(allowWhileScrolling: true)) {
+        _stopPressureListen();
+        setState(() => _loadAllowed = true);
+        return;
+      }
       _ensurePressureListen();
+      CoverRevealGate.schedule(() {
+        if (!mounted || _loadAllowed) return;
+        unawaited(_decide(provider));
+      }, allowWhileScrolling: true);
       return;
     }
+
     if (CoverRevealGate.tryClaim()) {
       _stopPressureListen();
       setState(() => _loadAllowed = true);
@@ -349,6 +409,10 @@ class _CoverImageState extends State<CoverImage> {
             if (!_loadAllowed) {
               // 曾显示过的封面回流时直接允许加载（缓存未 evict），避免再走占位→RevealGate。
               if (_hasDisplayed) {
+                _loadAllowed = true;
+                _stopPressureListen();
+              } else if (_memoryHitSync(provider)) {
+                // 内存已命中：同步直通，跳过占位与异步 decide 的 1～2 帧延迟。
                 _loadAllowed = true;
                 _stopPressureListen();
               } else {

@@ -384,20 +384,33 @@ class _ContentTranslationState extends State<ContentTranslation> {
     ModalRoute.isCurrentOf(context);
     final scope = _TranslationScope.of(context);
     if (scope == null) return widget.builder(widget.text);
+    final dictionary = _dictionary(scope);
+    final cached = scope.enabled && widget.machineTranslation
+        ? _cached(scope)
+        : null;
     final value = scope.original == true
         ? widget.text
-        : _dictionary(scope) ??
-              _translated ??
-              (scope.enabled && widget.machineTranslation
-                  ? _cached(scope)
-                  : null) ??
-              widget.text;
+        : dictionary ?? _translated ?? cached ?? widget.text;
+    // 翻译关/已有结果/无需机翻时不挂 OnVisible，避免滑动每帧几何探测。
+    // 词库引导路径仍需可见性触发，必须保留 OnVisible。
+    final needsRemoteMt =
+        scope.enabled &&
+        !scope.original &&
+        widget.machineTranslation &&
+        widget.text.trim().isNotEmpty &&
+        dictionary == null &&
+        _translated == null &&
+        cached == null;
+    final needsTagGuide = widget.tag && scope.active && !scope.original;
+    if (!needsRemoteMt && !needsTagGuide) {
+      return widget.builder(value);
+    }
     return OnVisible(
       onVisible: (visible) {
         _visible = visible;
         if (visible) {
           unawaited(_request());
-          if (widget.tag && scope.active && _routeCurrent && !scope.original) {
+          if (needsTagGuide && _routeCurrent) {
             unawaited(
               showTagDownloadGuide(context, widget.source, scope.locale),
             );
@@ -520,13 +533,14 @@ class TagTranslationPackGuide extends StatelessWidget {
     final locale =
         scope?.locale ??
         AppLocalizations.localeKey(AppLocalizations.of(context).locale);
+    // 无需词库引导时不挂 OnVisible。
+    if (scope?.active != true || scope?.original == true) {
+      return child;
+    }
     return OnVisible(
       key: ValueKey('$source/$locale/${scope?.active}/${scope?.original}'),
       onVisible: (visible) {
-        if (visible &&
-            scope?.active == true &&
-            scope?.original != true &&
-            ModalRoute.of(context)?.isCurrent != false) {
+        if (visible && ModalRoute.of(context)?.isCurrent != false) {
           unawaited(showTagDownloadGuide(context, source, locale));
         }
       },

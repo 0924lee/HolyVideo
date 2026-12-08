@@ -337,6 +337,7 @@ class _MetadataImagePageState extends State<_MetadataImagePage> {
           child: CoverImage(
             source: widget.source,
             url: widget.images[index],
+            fit: BoxFit.contain,
             title: tr('预览图'),
           ),
         ),

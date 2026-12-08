@@ -102,6 +102,7 @@ class SubscriptionPostsPage extends StatefulWidget {
 class _SubscriptionPostsPageState extends State<SubscriptionPostsPage> {
   SourceManager get _sources => widget.sourceManager ?? SourceManager.instance;
   final posts = <SubscriptionPost>[];
+  List<SubscriptionPost> _visiblePosts = const [];
   SubscriptionPost? _targetPost;
   bool _hidePreviews = false;
   bool _showBlocked = false;
@@ -115,14 +116,13 @@ class _SubscriptionPostsPageState extends State<SubscriptionPostsPage> {
   int _emptyPages = 0;
   late final _filters = TagBlocklist.changes;
   void _filtersChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(_rebuildVisiblePosts);
   }
 
-  bool _isVisible(SubscriptionPost post) =>
+  bool _isVisible(SubscriptionPost post, TagBlocklist blocklist) =>
       (_showBlocked ||
-          TagBlocklist.current().matchItem(
-                WorkItem(post.json, widget.entry.source),
-              ) ==
+          blocklist.matchItem(WorkItem(post.json, widget.entry.source)) ==
               null) &&
       switch (mediaType) {
         'image' => post.media.any((m) => m.type == 'image'),
@@ -133,9 +133,18 @@ class _SubscriptionPostsPageState extends State<SubscriptionPostsPage> {
       } &&
       (!_hidePreviews || !WorkItem(post.json, widget.entry.source).previewOnly);
 
+  void _rebuildVisiblePosts() {
+    final blocklist = TagBlocklist.current();
+    _visiblePosts = [
+      for (final post in posts)
+        if (_isVisible(post, blocklist)) post,
+    ];
+  }
+
   void _filter({String? type}) => setState(() {
     if (type != null) mediaType = type;
     _emptyPages = 0;
+    _rebuildVisiblePosts();
   });
   @override
   void initState() {
@@ -160,6 +169,7 @@ class _SubscriptionPostsPageState extends State<SubscriptionPostsPage> {
       cursor = null;
       hasNext = true;
       posts.clear();
+      _visiblePosts = const [];
       _cursors.clear();
       _emptyPages = 0;
     }
@@ -183,7 +193,10 @@ class _SubscriptionPostsPageState extends State<SubscriptionPostsPage> {
         final ids = posts.map((p) => p.id).toSet();
         final added = p.items.where((p) => ids.add(p.id)).toList();
         posts.addAll(added);
-        _emptyPages = added.any(_isVisible) ? 0 : _emptyPages + 1;
+        final blocklist = TagBlocklist.current();
+        _emptyPages =
+            added.any((post) => _isVisible(post, blocklist)) ? 0 : _emptyPages + 1;
+        _rebuildVisiblePosts();
         final next = p.cursor;
         final invalid =
             p.hasNext && (next == null || next.isEmpty || !_cursors.add(next));
@@ -245,12 +258,33 @@ class _SubscriptionPostsPageState extends State<SubscriptionPostsPage> {
       );
     }
     final manifest = _sources.manifest(widget.entry.source);
-    final visible = posts.where(_isVisible).toList();
+    final visible = _visiblePosts;
     final scope = PostVideoScope(
       source: widget.entry.source,
       title: widget.entry.label,
       target: widget.entry.target,
     );
+    final hint =
+        manifest?.copy.text(
+              (manifest.json['subscription']
+                          as Map?)?[widget.targetKind == 'community'
+                          ? 'communityHint'
+                          : 'hint']
+                      ?.toString() ??
+                  '无需登录即可保存订阅；媒体访问取决于原站权限。',
+            ) ??
+            tr('无需登录即可保存订阅；媒体访问取决于原站权限。');
+    // header(hint+gap+filters) + posts + optional footers
+    final showEmpty = visible.isEmpty && !loading && error == null;
+    final showLoading = loading;
+    final showMore = !loading && hasNext && error == null;
+    final showError = error != null;
+    final footerCount =
+        (showError ? 1 : 0) +
+        (showEmpty ? 1 : 0) +
+        (showLoading ? 1 : 0) +
+        (showMore ? 1 : 0);
+    const headerCount = 3;
     return PostVideoContext(
       scope: scope,
       child: Scaffold(
@@ -293,7 +327,7 @@ class _SubscriptionPostsPageState extends State<SubscriptionPostsPage> {
         body: ParkRefresh(
           showRefreshButton: false,
           onRefresh: () => _load(refresh: true),
-          child: ListView(
+          child: ListView.builder(
             padding: const EdgeInsets.fromLTRB(
               Gap.page,
               Gap.s,
@@ -301,96 +335,117 @@ class _SubscriptionPostsPageState extends State<SubscriptionPostsPage> {
               Gap.xl,
             ),
             physics: const AlwaysScrollableScrollPhysics(),
-            children: [
-              Text(
-                manifest?.copy.text(
-                      (manifest.json['subscription']
-                                  as Map?)?[widget.targetKind == 'community'
-                                  ? 'communityHint'
-                                  : 'hint']
-                              ?.toString() ??
-                          '无需登录即可保存订阅；媒体访问取决于原站权限。',
-                    ) ??
-                    tr('无需登录即可保存订阅；媒体访问取决于原站权限。'),
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  ResultVisibility(
-                    showBlocked: _showBlocked,
-                    onBlocked: (v) => setState(() {
-                      _showBlocked = v;
-                      _emptyPages = 0;
-                    }),
-                    supportsPreviews:
-                        _sources
-                            .manifest(widget.entry.source)
-                            ?.can('previewContent') ==
-                        true,
-                    hidePreviews: _hidePreviews,
-                    onPreviews: (v) => setState(() {
-                      _hidePreviews = v;
-                      _emptyPages = 0;
-                    }),
-                  ),
-                  for (final type in const [
-                    'all',
-                    'image',
-                    'video',
-                    'text',
-                    'media',
-                  ])
-                    SelectionChip(
-                      label: tr(switch (type) {
-                        'image' => '图片',
-                        'video' => '视频',
-                        'text' => '纯文本',
-                        'media' => '仅有媒体',
-                        _ => '全部',
+            itemCount: headerCount + visible.length + footerCount,
+            itemBuilder: (context, index) {
+              if (index == 0) return Text(hint);
+              if (index == 1) return const SizedBox(height: 12);
+              if (index == 2) {
+                return Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ResultVisibility(
+                      showBlocked: _showBlocked,
+                      onBlocked: (v) => setState(() {
+                        _showBlocked = v;
+                        _emptyPages = 0;
+                        _rebuildVisiblePosts();
                       }),
-                      selected: mediaType == type,
-                      onSelected: (_) => _filter(type: type),
+                      supportsPreviews:
+                          _sources
+                              .manifest(widget.entry.source)
+                              ?.can('previewContent') ==
+                          true,
+                      hidePreviews: _hidePreviews,
+                      onPreviews: (v) => setState(() {
+                        _hidePreviews = v;
+                        _emptyPages = 0;
+                        _rebuildVisiblePosts();
+                      }),
                     ),
-                ],
-              ),
-              for (final post in visible)
-                SubscriptionPostCard(
+                    for (final type in const [
+                      'all',
+                      'image',
+                      'video',
+                      'text',
+                      'media',
+                    ])
+                      SelectionChip(
+                        label: tr(switch (type) {
+                          'image' => '图片',
+                          'video' => '视频',
+                          'text' => '纯文本',
+                          'media' => '仅有媒体',
+                          _ => '全部',
+                        }),
+                        selected: mediaType == type,
+                        onSelected: (_) => _filter(type: type),
+                      ),
+                  ],
+                );
+              }
+              final postIndex = index - headerCount;
+              if (postIndex < visible.length) {
+                final post = visible[postIndex];
+                return SubscriptionPostCard(
                   source: widget.entry.source,
                   post: post,
                   mediaType: mediaType,
-                ),
-              if (error != null)
-                SourceErrorView(
-                  error: error!,
-                  source: widget.entry.source,
-                  onRetry: () => _load(refresh: !hasNext),
-                ),
-              if (visible.isEmpty && !loading && error == null)
-                Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Text(tr(hasNext ? '本页没有匹配的内容，可继续加载' : '当前筛选下没有帖子或媒体')),
-                ),
-              if (loading)
-                const Padding(
-                  padding: EdgeInsets.all(20),
-                  child: Center(child: CircularProgressIndicator()),
-                ),
-              if (!loading && hasNext && error == null)
-                OnVisible(
-                  onVisible: (visible) {
-                    if (visible && mounted && _emptyPages < 3) _load();
+                );
+              }
+              var footerIndex = index - headerCount - visible.length;
+              if (showError) {
+                if (footerIndex == 0) {
+                  return SourceErrorView(
+                    error: error!,
+                    source: widget.entry.source,
+                    onRetry: () => _load(refresh: !hasNext),
+                  );
+                }
+                footerIndex--;
+              }
+              if (showEmpty) {
+                if (footerIndex == 0) {
+                  return Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(
+                      tr(
+                        hasNext
+                            ? '本页没有匹配的内容，可继续加载'
+                            : '当前筛选下没有帖子或媒体',
+                      ),
+                    ),
+                  );
+                }
+                footerIndex--;
+              }
+              if (showLoading) {
+                if (footerIndex == 0) {
+                  return const Padding(
+                    padding: EdgeInsets.all(20),
+                    child: Center(child: CircularProgressIndicator()),
+                  );
+                }
+                footerIndex--;
+              }
+              if (showMore && footerIndex == 0) {
+                return OnVisible(
+                  onVisible: (isVisible) {
+                    if (isVisible && mounted && _emptyPages < 3) _load();
                   },
                   child: OutlinedButton(
                     onPressed: () {
                       _emptyPages = 0;
                       _load();
                     },
-                    child: SelectionContainer.disabled(child: Text(tr('加载更多'))),
+                    child: SelectionContainer.disabled(
+                      child: Text(tr('加载更多')),
+                    ),
                   ),
-                ),
-            ],
+                );
+              }
+              return const SizedBox.shrink();
+            },
           ),
         ),
       ),
@@ -470,15 +525,10 @@ class SubscriptionPostCard extends StatelessWidget {
                   ),
                 ),
               ),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (var i = 0; i < post.media.length; i++)
-                  if (!{'image', 'video'}.contains(mediaType) ||
-                      post.media[i].type == mediaType)
-                    SubscriptionMediaTile(source: source, post: post, index: i),
-              ],
+            _SubscriptionPostMediaStrip(
+              source: source,
+              post: post,
+              mediaType: mediaType,
             ),
             if (post.url.isNotEmpty)
               Align(
@@ -507,6 +557,69 @@ class SubscriptionPostCard extends StatelessWidget {
       ),
     ),
   );
+}
+
+class _SubscriptionPostMediaStrip extends StatefulWidget {
+  const _SubscriptionPostMediaStrip({
+    required this.source,
+    required this.post,
+    required this.mediaType,
+  });
+  final String source;
+  final SubscriptionPost post;
+  final String mediaType;
+
+  @override
+  State<_SubscriptionPostMediaStrip> createState() =>
+      _SubscriptionPostMediaStripState();
+}
+
+class _SubscriptionPostMediaStripState
+    extends State<_SubscriptionPostMediaStrip> {
+  static const _foldAt = 9;
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final indexes = <int>[
+      for (var i = 0; i < widget.post.media.length; i++)
+        if (!{'image', 'video'}.contains(widget.mediaType) ||
+            widget.post.media[i].type == widget.mediaType)
+          i,
+    ];
+    if (indexes.isEmpty) return const SizedBox.shrink();
+    final folded = !_expanded && indexes.length > _foldAt;
+    final shown = folded ? indexes.take(_foldAt).toList() : indexes;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final i in shown)
+              SubscriptionMediaTile(
+                source: widget.source,
+                post: widget.post,
+                index: i,
+              ),
+          ],
+        ),
+        if (folded || (_expanded && indexes.length > _foldAt))
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton(
+              onPressed: () => setState(() => _expanded = !_expanded),
+              child: Text(
+                folded
+                    ? tr('展开全部（{value0}）', {'value0': indexes.length})
+                    : tr('收起'),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
 }
 
 class SubscriptionMediaTile extends StatelessWidget {
@@ -540,16 +653,12 @@ class SubscriptionMediaTile extends StatelessWidget {
               fit: StackFit.expand,
               children: [
                 if (media.preview.isNotEmpty)
-                  ImageFiltered(
-                    imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                    enabled: media.json['blurred'] == true,
-                    child: Image(
-                      image: ParkImage.url(source, media.preview),
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, error, stack) => const Center(
-                        child: Icon(Icons.broken_image_outlined),
-                      ),
-                    ),
+                  CoverImage(
+                    source: source,
+                    url: media.preview,
+                    fit: BoxFit.cover,
+                    radius: 0,
+                    sourceBlurred: media.json['blurred'] == true,
                   )
                 else
                   ColoredBox(
@@ -639,6 +748,7 @@ class _SubscriptionGalleryPageState extends State<SubscriptionGalleryPage> {
               child: CoverImage(
                 source: widget.source,
                 url: widget.post.media[index].preview,
+                fit: BoxFit.contain,
                 title: widget.post.title,
               ),
             ),
