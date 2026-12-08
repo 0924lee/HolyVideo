@@ -607,7 +607,7 @@ class DownloadsPageState extends State<DownloadsPage> {
             ),
           ),
         if (tasks.isNotEmpty) _gridSliver(context, tasks),
-        const SliverToBoxAdapter(child: SizedBox(height: Gap.l)),
+        const SliverToBoxAdapter(child: DockAwareBottomSpacer(extra: Gap.l)),
       ];
       return CustomScrollView(slivers: slivers);
     }
@@ -616,7 +616,10 @@ class DownloadsPageState extends State<DownloadsPage> {
         Expanded(
           child: ReadableWidth(
             child: ListView.separated(
-              padding: const EdgeInsets.only(bottom: Gap.l),
+              padding: FloatingNavMetrics.contentPadding(
+                context,
+                const EdgeInsets.only(bottom: Gap.l),
+              ),
               itemCount:
                   recordings.length +
                   failures.length +

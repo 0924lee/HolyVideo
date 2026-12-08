@@ -127,7 +127,10 @@ class _SettingsPageState extends State<SettingsPage> {
         ]),
         builder: (context, _) => SettingsBody(
           child: ListView(
-            padding: const EdgeInsets.only(bottom: Gap.xxl),
+            padding: FloatingNavMetrics.contentPadding(
+              context,
+              const EdgeInsets.only(bottom: Gap.xxl),
+            ),
             children: [
               RowGroup(
                 children: [

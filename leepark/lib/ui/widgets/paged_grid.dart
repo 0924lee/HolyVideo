@@ -770,7 +770,10 @@ class PagedSliverGrid extends StatelessWidget {
                 ),
                 SliverToBoxAdapter(
                   child: Padding(
-                    padding: EdgeInsets.only(bottom: padding.bottom),
+                    padding: EdgeInsets.only(
+                      bottom: padding.bottom +
+                          MediaQuery.paddingOf(context).bottom,
+                    ),
                     child: _loadingFooter(context),
                   ),
                 ),

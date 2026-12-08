@@ -560,7 +560,7 @@ class _HomePageState extends State<HomePage> {
             listenable: Listenable.merge([sm, _domainOrder]),
             builder: (context, _) => _shelves(context, selected),
           ),
-          const SliverToBoxAdapter(child: SizedBox(height: Gap.xl)),
+          const SliverToBoxAdapter(child: DockAwareBottomSpacer()),
         ],
       ),
     );

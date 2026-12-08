@@ -1,4 +1,7 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/platform_capabilities.dart';
@@ -26,6 +29,21 @@ abstract final class FloatingNavMetrics {
 
   static double totalBottomInset(BuildContext context) =>
       reserve(context) + MediaQuery.viewPaddingOf(context).bottom;
+
+  /// 把当前 [MediaQuery.padding.bottom]（含悬浮底栏 inset）叠进已有 padding。
+  static EdgeInsets contentPadding(BuildContext context, EdgeInsets base) =>
+      base.copyWith(bottom: base.bottom + MediaQuery.paddingOf(context).bottom);
+}
+
+/// 列表末尾垫高：额外间距 + 当前 MediaQuery.padding.bottom（含悬浮底栏）。
+class DockAwareBottomSpacer extends StatelessWidget {
+  const DockAwareBottomSpacer({super.key, this.extra = Gap.xl});
+
+  final double extra;
+
+  @override
+  Widget build(BuildContext context) =>
+      SizedBox(height: extra + MediaQuery.paddingOf(context).bottom);
 }
 
 /// 导航先遵循设备平台，再根据窗口空间调整密度。
@@ -171,7 +189,7 @@ class PlatformNavigation extends StatelessWidget {
   }
 }
 
-class _FloatingNavDock extends StatelessWidget {
+class _FloatingNavDock extends StatefulWidget {
   const _FloatingNavDock({
     required this.destinations,
     required this.selectedIndex,
@@ -182,81 +200,129 @@ class _FloatingNavDock extends StatelessWidget {
   final int selectedIndex;
   final ValueChanged<int> onSelected;
 
+  @override
+  State<_FloatingNavDock> createState() => _FloatingNavDockState();
+}
+
+class _FloatingNavDockState extends State<_FloatingNavDock>
+    with SingleTickerProviderStateMixin {
   static const _shape = StadiumBorder();
   static const _pad = 4.0;
 
+  /// Unbounded so a spring can drive the lens across tab indices.
+  late final AnimationController _lens;
+
+  static const _spring = SpringDescription(
+    mass: 0.85,
+    stiffness: 170,
+    damping: 17,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _lens = AnimationController.unbounded(
+      vsync: this,
+      value: widget.selectedIndex.toDouble(),
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _FloatingNavDock oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selectedIndex == widget.selectedIndex) return;
+    final target = widget.selectedIndex.toDouble();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _lens.value = target;
+      return;
+    }
+    final velocity = _lens.isAnimating ? _lens.velocity : 0.0;
+    _lens.animateWith(
+      SpringSimulation(_spring, _lens.value, target, velocity),
+    );
+  }
+
+  @override
+  void dispose() {
+    _lens.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final safe = MediaQuery.viewPaddingOf(context).bottom;
     return ListenableBuilder(
       listenable: AppSettings.instance.watch(const {'liquidNavGlass'}),
       builder: (context, _) {
         final liquid = AppSettings.instance.liquidNavGlass;
         final dark = Theme.of(context).brightness == Brightness.dark;
-        final reduce = MediaQuery.disableAnimationsOf(context);
+        // SystemNavBoundary 已清零 viewPadding.bottom；此处只留胶囊底外边距。
         return Padding(
-          padding: EdgeInsets.fromLTRB(
+          padding: const EdgeInsets.fromLTRB(
             FloatingNavMetrics.marginH,
             0,
             FloatingNavMetrics.marginH,
-            FloatingNavMetrics.marginBottom + safe,
+            FloatingNavMetrics.marginBottom,
           ),
           child: Material(
             type: MaterialType.transparency,
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final n = destinations.length.clamp(1, 99);
-                final cell = constraints.maxWidth / n;
-                final bar = SizedBox(
-                  height: FloatingNavMetrics.barHeight,
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      // 上层独立选中透镜：切 tab 时横向滑动。
-                      AnimatedPositioned(
-                        duration: reduce
-                            ? Duration.zero
-                            : const Duration(milliseconds: 340),
-                        curve: Curves.easeOutCubic,
-                        left: selectedIndex * cell + _pad,
-                        top: _pad,
-                        width: cell - _pad * 2,
-                        height: FloatingNavMetrics.barHeight - _pad * 2,
-                        child: _SelectedNavLens(liquid: liquid),
-                      ),
-                      Row(
+            child: SizedBox(
+              height: FloatingNavMetrics.barHeight,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final n = widget.destinations.length.clamp(1, 99);
+                  final cell = constraints.maxWidth / n;
+                  // 三层并列：底栏玻璃 / 滑动透镜 / 图标。透镜不放进玻璃 ClipPath，
+                  // 避免上沿高光与阴影被裁、动画被重建吃掉。
+                  return AnimatedBuilder(
+                    animation: _lens,
+                    builder: (context, _) {
+                      final idx = _lens.value.clamp(0.0, (n - 1).toDouble());
+                      final chrome = liquid
+                          ? LiquidGlassSurface(
+                              shape: _shape,
+                              child: const SizedBox.expand(),
+                            )
+                          : GlassSurface(
+                              shape: _shape,
+                              opacity: dark ? 0.72 : 0.78,
+                              child: const SizedBox.expand(),
+                            );
+                      return Stack(
+                        clipBehavior: Clip.none,
                         children: [
-                          for (var i = 0; i < destinations.length; i++)
-                            Expanded(
-                              child: _DockItem(
-                                destination: destinations[i],
-                                selected: i == selectedIndex,
-                                onTap: () {
-                                  if (i != selectedIndex) {
-                                    HapticFeedback.selectionClick();
-                                  }
-                                  onSelected(i);
-                                },
-                              ),
-                            ),
+                          Positioned.fill(child: chrome),
+                          Positioned(
+                            left: idx * cell + _pad,
+                            top: _pad,
+                            width: cell - _pad * 2,
+                            height: FloatingNavMetrics.barHeight - _pad * 2,
+                            child: _SelectedNavLens(liquid: liquid),
+                          ),
+                          Row(
+                            children: [
+                              for (var i = 0;
+                                  i < widget.destinations.length;
+                                  i++)
+                                Expanded(
+                                  child: _DockItem(
+                                    destination: widget.destinations[i],
+                                    selected: widget.selectedIndex == i,
+                                    onTap: () {
+                                      if (i != widget.selectedIndex) {
+                                        HapticFeedback.selectionClick();
+                                      }
+                                      widget.onSelected(i);
+                                    },
+                                  ),
+                                ),
+                            ],
+                          ),
                         ],
-                      ),
-                    ],
-                  ),
-                );
-                // 底层悬浮胶囊；阴影在玻璃裁剪外。
-                final chrome = liquid
-                    ? LiquidGlassSurface(
-                        shape: _shape,
-                        child: bar,
-                      )
-                    : GlassSurface(
-                        shape: _shape,
-                        opacity: dark ? 0.78 : 0.84,
-                        child: bar,
                       );
-                return chrome;
-              },
+                    },
+                  );
+                },
+              ),
             ),
           ),
         );
@@ -265,7 +331,7 @@ class _FloatingNavDock extends StatelessWidget {
   }
 }
 
-/// 选中指示胶囊：液态开时半透明 primary 玻璃透镜；关时实心/毛玻璃 pill，仍滑动。
+/// 选中指示胶囊：半透明 primary 透镜 + 高光边；随 [_FloatingNavDockState] 弹簧滑动。
 class _SelectedNavLens extends StatelessWidget {
   const _SelectedNavLens({required this.liquid});
 
@@ -278,61 +344,61 @@ class _SelectedNavLens extends StatelessWidget {
     final scheme = context.colors;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final rim = BorderSide(
-      color: Colors.white.withValues(alpha: dark ? 0.34 : 0.55),
-      width: 0.8,
+      color: Colors.white.withValues(alpha: dark ? 0.42 : 0.62),
+      width: 0.9,
     );
-
-    if (liquid) {
-      // 叠在底栏玻璃上的独立透镜：轻折射 + primary 洗色 + 高光边，略抬起。
-      return DecoratedBox(
-        decoration: ShapeDecoration(
-          shape: _shape,
-          shadows: [
-            BoxShadow(
-              color: scheme.primary.withValues(alpha: dark ? 0.28 : 0.18),
-              blurRadius: 10,
-              offset: const Offset(0, 3),
-            ),
-            BoxShadow(
-              color: Colors.black.withValues(alpha: dark ? 0.22 : 0.08),
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: LiquidGlassSurface(
-          shape: _shape,
-          shadow: false,
-          sigma: 10,
-          fillOpacity: dark ? 0.22 : 0.26,
-          refract: dark ? 1.0 : 0.9,
-          rim: dark ? 0.55 : 0.48,
-          child: DecoratedBox(
-            decoration: ShapeDecoration(
-              color: scheme.primary.withValues(alpha: dark ? 0.22 : 0.16),
-              shape: _shape.copyWith(side: rim),
-            ),
-          ),
-        ),
-      );
-    }
+    final fill = liquid
+        ? scheme.primary.withValues(alpha: dark ? 0.28 : 0.20)
+        : scheme.secondaryContainer.withValues(alpha: dark ? 0.92 : 0.98);
+    final sheen = liquid
+        ? LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Colors.white.withValues(alpha: dark ? 0.28 : 0.45),
+              Colors.white.withValues(alpha: 0.0),
+            ],
+            stops: const [0.0, 0.55],
+          )
+        : null;
 
     return DecoratedBox(
       decoration: ShapeDecoration(
-        color: scheme.secondaryContainer.withValues(alpha: dark ? 0.92 : 0.98),
-        shape: _shape.copyWith(
-          side: BorderSide(
-            color: scheme.outlineVariant.withValues(alpha: dark ? 0.35 : 0.4),
-            width: 0.6,
-          ),
-        ),
+        shape: _shape.copyWith(side: rim),
         shadows: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? 0.2 : 0.08),
+            color: scheme.primary.withValues(alpha: dark ? 0.32 : 0.20),
+            blurRadius: 12,
+            offset: const Offset(0, 3),
+          ),
+          BoxShadow(
+            color: Colors.black.withValues(alpha: dark ? 0.22 : 0.10),
             blurRadius: 8,
             offset: const Offset(0, 2),
           ),
         ],
+      ),
+      child: ClipPath(
+        clipper: ShapeBorderClipper(shape: _shape),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (liquid)
+              BackdropFilter(
+                filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                child: const ColoredBox(color: Colors.transparent),
+              ),
+            ColoredBox(color: fill),
+            if (sheen != null)
+              DecoratedBox(
+                decoration: BoxDecoration(gradient: sheen),
+              ),
+            if (liquid)
+              ColoredBox(
+                color: scheme.primary.withValues(alpha: dark ? 0.18 : 0.12),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -454,44 +520,53 @@ class AdaptiveNavigationScaffold extends StatelessWidget {
             child: child,
             builder: (context, immersiveDepth, pages) {
               final hideDock = immersiveDepth > 0;
-              // SystemNavBoundary 已在外层吃掉系统底安全区并清零 MediaQuery.bottom；
-              // 这里只补胶囊本身（高+底边距+阴影）。必须用物理 Padding：发现页
-              // CustomScrollView、「我的」显式 padding 的 ListView 都不会自动吃
-              // MediaQuery.padding。Immersive 藏栏时 dockReserve=0，垫高收回。
+              // 真悬浮：页面铺满（不缩矮），把 dock 高度写进 MediaQuery.padding.bottom，
+              // 列表用 DockAwareBottomSpacer / contentPadding 自行垫高。
+              // 禁止再用物理 Padding 缩正文——那会在胶囊周围露出 Scaffold 实心底板。
               final dockReserve = phoneDock && !hideDock
                   ? FloatingNavMetrics.reserve(context)
                   : 0.0;
-              final paddedPages = dockReserve > 0
-                  ? Padding(
-                      padding: EdgeInsets.only(bottom: dockReserve),
+              final mq = MediaQuery.of(context);
+              final insetPages = dockReserve > 0
+                  ? MediaQuery(
+                      data: mq.copyWith(
+                        padding: mq.padding.copyWith(
+                          bottom: mq.padding.bottom + dockReserve,
+                        ),
+                      ),
                       child: pages!,
                     )
                   : pages!;
+              final scheme = Theme.of(context).colorScheme;
 
               return Scaffold(
+                backgroundColor: scheme.surface,
                 extendBody: phoneDock,
                 // 悬浮胶囊用 Stack 叠，不再占 Scaffold.bottomNavigationBar 实心条。
                 bottomNavigationBar: null,
                 body: Stack(
                   children: [
                     Positioned.fill(
-                      child: Padding(
-                        padding: inset,
-                        child: MediaQuery.removePadding(
-                          context: context,
-                          removeLeft: ios,
-                          removeRight: ios,
-                          child: Row(
-                            children: [
-                              if (sidebar) ...[
-                                SafeArea(right: false, child: navigation),
-                                const VerticalDivider(width: 1, thickness: .8),
+                      child: ColoredBox(
+                        color: scheme.surface,
+                        child: Padding(
+                          padding: inset,
+                          child: MediaQuery.removePadding(
+                            context: context,
+                            removeLeft: ios,
+                            removeRight: ios,
+                            child: Row(
+                              children: [
+                                if (sidebar) ...[
+                                  SafeArea(right: false, child: navigation),
+                                  const VerticalDivider(width: 1, thickness: .8),
+                                ],
+                                Expanded(
+                                  key: const ValueKey('pages'),
+                                  child: insetPages,
+                                ),
                               ],
-                              Expanded(
-                                key: const ValueKey('pages'),
-                                child: paddedPages,
-                              ),
-                            ],
+                            ),
                           ),
                         ),
                       ),

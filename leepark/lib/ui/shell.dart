@@ -291,33 +291,42 @@ class _ShellState extends State<Shell> {
   Widget _shell(BuildContext context) {
     // Tabs are built lazily on first visit and then kept alive. The body never changes its
     // parent, so toggling incognito keeps every tab's scroll position and state.
-    final body = Column(
-      children: [
-        const _IncognitoBanner(),
-        Expanded(
-          child: _IncognitoInset(
-            child: IndexedStack(
-              index: _index,
-              children: [
-                // Hidden tabs keep their state but not their animations.
-                for (var i = 0; i < _tabCount; i++)
-                  _visited.contains(i)
-                      ? TickerMode(
-                          enabled: i == _index,
-                          child: ExcludeFocus(
-                            excluding: i != _index,
-                            child: TranslationPage(
-                              active: i == _index,
-                              child: RepaintBoundary(child: _page(i)),
-                            ),
-                          ),
-                        )
-                      : const SizedBox.shrink(),
-              ],
+    // 实心 surface 垫底，避免 IndexedStack / BackdropFilter 切换时透出窗口黑底。
+    final surface = Theme.of(context).colorScheme.surface;
+    final body = ColoredBox(
+      color: surface,
+      child: Column(
+        children: [
+          const _IncognitoBanner(),
+          Expanded(
+            child: _IncognitoInset(
+              child: ColoredBox(
+                color: surface,
+                child: IndexedStack(
+                  index: _index,
+                  sizing: StackFit.expand,
+                  children: [
+                    // Hidden tabs keep their state but not their animations.
+                    for (var i = 0; i < _tabCount; i++)
+                      _visited.contains(i)
+                          ? TickerMode(
+                              enabled: i == _index,
+                              child: ExcludeFocus(
+                                excluding: i != _index,
+                                child: TranslationPage(
+                                  active: i == _index,
+                                  child: RepaintBoundary(child: _page(i)),
+                                ),
+                              ),
+                            )
+                          : ColoredBox(color: surface),
+                  ],
+                ),
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
     final scaffold = ValueListenableBuilder<int>(
       valueListenable: _unseenUpdates,

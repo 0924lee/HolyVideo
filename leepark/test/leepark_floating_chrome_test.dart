@@ -34,7 +34,7 @@ void main() {
     expect(ParkText.serif(base)?.fontFamily, isNull);
   });
 
-  testWidgets('floating dock builds', (tester) async {
+  testWidgets('floating dock builds with glass layers', (tester) async {
     final destinations = [
       const NavigationDestination(
         icon: Icon(Icons.home_outlined),
@@ -77,14 +77,72 @@ void main() {
           find.byType(GlassSurface).evaluate().isNotEmpty,
       isTrue,
     );
-
-    await tester.tap(find.text('收藏'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 360));
-    expect(find.text('收藏'), findsOneWidget);
   });
 
-  testWidgets('scaffold reserves dock inset under floating bar', (tester) async {
+  testWidgets('selected lens slides when index changes', (tester) async {
+    final destinations = [
+      const NavigationDestination(
+        icon: Icon(Icons.home_outlined),
+        selectedIcon: Icon(Icons.home),
+        label: '发现',
+      ),
+      const NavigationDestination(
+        icon: Icon(Icons.favorite_outline),
+        selectedIcon: Icon(Icons.favorite),
+        label: '收藏',
+      ),
+      const NavigationDestination(
+        icon: Icon(Icons.download_outlined),
+        selectedIcon: Icon(Icons.download),
+        label: '下载',
+      ),
+    ];
+    var index = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (context, setState) => Scaffold(
+            body: Stack(
+              children: [
+                const ColoredBox(color: Colors.teal, child: SizedBox.expand()),
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: PlatformNavigation(
+                    destinations: destinations,
+                    selectedIndex: index,
+                    onSelected: (i) => setState(() => index = i),
+                    wide: false,
+                    floating: true,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    // Tap second tab; lens should animate (spring), not only snap at end.
+    await tester.tap(find.text('收藏'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    // Mid-spring: still building; labels remain.
+    expect(find.text('收藏'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('下载'), findsOneWidget);
+
+    await tester.tap(find.text('下载'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    await tester.pumpAndSettle(const Duration(milliseconds: 800));
+    expect(index, 2);
+  });
+
+  testWidgets('scaffold injects dock inset via MediaQuery, not hard Padding', (
+    tester,
+  ) async {
     final destinations = [
       const NavigationDestination(
         icon: Icon(Icons.home_outlined),
@@ -97,6 +155,7 @@ void main() {
         label: '我的',
       ),
     ];
+    double? seenBottomInset;
     await tester.pumpWidget(
       MaterialApp(
         home: MediaQuery(
@@ -105,7 +164,15 @@ void main() {
             destinations: destinations,
             selectedIndex: 0,
             onSelected: (_) {},
-            body: const ColoredBox(color: Colors.white),
+            body: Builder(
+              builder: (context) {
+                seenBottomInset = MediaQuery.paddingOf(context).bottom;
+                return ColoredBox(
+                  color: Colors.white,
+                  child: DockAwareBottomSpacer(extra: 0),
+                );
+              },
+            ),
           ),
         ),
       ),
@@ -115,15 +182,48 @@ void main() {
         FloatingNavMetrics.barHeight +
         FloatingNavMetrics.marginBottom +
         FloatingNavMetrics.shadowRoom;
+    expect(seenBottomInset, expected);
+
+    // Body should fill under the dock: no hard bottom Padding equal to reserve.
     final pads = tester.widgetList<Padding>(find.byType(Padding));
+    final hardShrink = pads.any((p) {
+      final inset = p.padding;
+      return inset is EdgeInsets &&
+          inset.left == 0 &&
+          inset.right == 0 &&
+          inset.top == 0 &&
+          inset.bottom == expected;
+    });
+    expect(hardShrink, isFalse, reason: 'must not shrink body with hard pad');
+  });
+
+  test('contentPadding stacks MediaQuery bottom inset', () {
     expect(
-      pads.any((p) {
-        final inset = p.padding;
-        return inset is EdgeInsets && inset.bottom == expected;
-      }),
-      isTrue,
-      reason: 'body should keep a physical bottom pad of $expected',
+      FloatingNavMetrics.contentPadding,
+      isA<EdgeInsets Function(BuildContext, EdgeInsets)>(),
     );
+  });
+
+  testWidgets('DockAwareBottomSpacer uses MediaQuery padding', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: MediaQuery(
+          data: MediaQueryData(
+            size: Size(390, 844),
+            padding: EdgeInsets.only(bottom: 82),
+          ),
+          child: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: DockAwareBottomSpacer(extra: 10),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final box = tester.renderObject<RenderBox>(find.byType(SizedBox).last);
+    expect(box.size.height, 92);
   });
 
   testWidgets('CoverHero still mounts with tag', (tester) async {

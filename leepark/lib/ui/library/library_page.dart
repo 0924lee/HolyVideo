@@ -410,7 +410,7 @@ class _LibraryTab extends StatelessWidget {
               ),
               const SliverToBoxAdapter(child: SizedBox(height: Gap.s)),
               content,
-              const SliverToBoxAdapter(child: SizedBox(height: Gap.xl)),
+              const SliverToBoxAdapter(child: DockAwareBottomSpacer()),
             ],
           ),
         );

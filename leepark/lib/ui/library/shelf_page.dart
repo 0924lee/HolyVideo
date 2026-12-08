@@ -34,21 +34,25 @@ class _ShelfPageState extends State<ShelfPage> {
         segment: segment,
         unseenUpdates: widget.unseenUpdates.value,
         onSelect: (value) => widget.segment.value = value,
-        child: IndexedStack(
-          index: segment.index,
-          children: [
-            for (final s in ShelfSegment.values)
-              if (!_visited.contains(s))
-                const SizedBox.shrink()
-              else
-                TranslationPage(
-                  active: s == segment,
-                  child: switch (s) {
-                    ShelfSegment.favorites => const LibraryPage(),
-                    ShelfSegment.updates => const UpdatesPage(),
-                  },
-                ),
-          ],
+        child: ColoredBox(
+          color: Theme.of(context).colorScheme.surface,
+          child: IndexedStack(
+            index: segment.index,
+            sizing: StackFit.expand,
+            children: [
+              for (final s in ShelfSegment.values)
+                if (!_visited.contains(s))
+                  ColoredBox(color: Theme.of(context).colorScheme.surface)
+                else
+                  TranslationPage(
+                    active: s == segment,
+                    child: switch (s) {
+                      ShelfSegment.favorites => const LibraryPage(),
+                      ShelfSegment.updates => const UpdatesPage(),
+                    },
+                  ),
+            ],
+          ),
         ),
       );
     },
