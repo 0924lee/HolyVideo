@@ -15,6 +15,7 @@ import android.provider.Settings
 import android.view.Display
 import android.view.KeyEvent
 import android.view.WindowManager
+import java.io.File
 import androidx.core.app.ActivityCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -184,6 +185,11 @@ class MainActivity : FlutterFragmentActivity() {
                             webVideoProfiles.release(call.arguments as String)
                             result.success(null)
                         } catch (_: Exception) { result.error("WEB_VIDEO", "WEB_VIDEO", null) }
+                    }
+                    "getHostTheme" -> {
+                        val file = File(applicationContext.filesDir, "leepark_theme")
+                        val raw = runCatching { file.takeIf { it.isFile }?.readText()?.trim()?.lowercase() }.getOrNull()
+                        result.success(raw.takeIf { it in setOf("system", "light", "dark") })
                     }
                     "claimSourceEngine" -> SubscriptionJob.claim(result)
                     "scheduleSubscriptions" -> {

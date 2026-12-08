@@ -10,8 +10,10 @@ import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.challenge.ChallengeCenter
 import com.holyvideo.app.data.LibraryRepository
 import com.holyvideo.app.data.SettingsStore
+import com.holyvideo.app.shell.stored
 import com.holyvideo.app.pikpak.PikPakStreamSource
 import com.holyvideo.app.player.NeighborPreloader
+import com.Leepark.Lee_park.LeeParkThemeSnapshot
 import com.Leepark.Lee_park.NativeCrashLog
 import com.holyvideo.app.park.ParkWebWindow
 import com.holyvideo.app.player.PlaybackDebug
@@ -55,6 +57,13 @@ class HolyVideoApp : Application() {
         GSYVideoType.setShowType(GSYVideoType.SCREEN_TYPE_FULL)
         GSYVideoType.setRenderType(GSYVideoType.TEXTURE)
         settings = SettingsStore(this)
+        try {
+            runBlocking {
+                LeeParkThemeSnapshot.write(this@HolyVideoApp, settings.readAppearance().choice.stored)
+            }
+        } catch (_: Exception) {
+            // 主题快照写失败不挡启动；:leepark 读不到时仍用自身 settings。
+        }
         try {
             ExoSourceManager.setCacheMaxSize(savedCacheBytes())
         } catch (_: Exception) {

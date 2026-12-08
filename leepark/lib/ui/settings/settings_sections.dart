@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/host_theme.dart';
 import '../../core/localization.dart';
 import '../../core/settings.dart';
 import '../kit/kit.dart';
@@ -101,6 +102,7 @@ class SettingsSectionPage extends StatelessWidget {
       body: ListenableBuilder(
         listenable: Listenable.merge([
           for (final domain in section.domains) s.domain(domain),
+          if (section == SettingsSection.appearance) HostTheme.override,
         ]),
         builder: (context, _) => SettingsBody(
           child: ListView(

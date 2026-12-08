@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../../core/host_theme.dart';
 import '../../core/localization.dart';
 import '../../core/platform_capabilities.dart';
 import '../../core/settings.dart';
@@ -21,35 +22,37 @@ List<Widget> appearanceSettings(BuildContext context, AppSettings s) {
   return [
     RowGroup(
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: Gap.page,
-            vertical: Gap.m,
+        // 嵌进 HolyVideo 时主题跟宿主走，这里藏掉三项，强调色仍保留。
+        if (!HostTheme.hasHost)
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: Gap.page,
+              vertical: Gap.m,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(tr('主题'), style: context.text.bodyLarge),
+                const SizedBox(height: Gap.s),
+                Wrap(
+                  spacing: Gap.s,
+                  runSpacing: Gap.s,
+                  children: [
+                    for (final option in [
+                      (ThemeMode.system, tr('跟随')),
+                      (ThemeMode.light, tr('浅色')),
+                      (ThemeMode.dark, tr('深色')),
+                    ])
+                      SelectionChip(
+                        label: option.$2,
+                        selected: s.themeMode == option.$1,
+                        onSelected: (_) => s.themeMode = option.$1,
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(tr('主题'), style: context.text.bodyLarge),
-              const SizedBox(height: Gap.s),
-              Wrap(
-                spacing: Gap.s,
-                runSpacing: Gap.s,
-                children: [
-                  for (final option in [
-                    (ThemeMode.system, tr('跟随')),
-                    (ThemeMode.light, tr('浅色')),
-                    (ThemeMode.dark, tr('深色')),
-                  ])
-                    SelectionChip(
-                      label: option.$2,
-                      selected: s.themeMode == option.$1,
-                      onSelected: (_) => s.themeMode = option.$1,
-                    ),
-                ],
-              ),
-            ],
-          ),
-        ),
         Padding(
           padding: const EdgeInsets.fromLTRB(Gap.page, Gap.m, Gap.page, Gap.l),
           child: Column(

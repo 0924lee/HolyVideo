@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/app_lock.dart';
+import '../../core/host_theme.dart';
 import '../../core/localization.dart';
 import '../../core/platform_capabilities.dart';
 import '../../core/settings.dart';
@@ -122,6 +123,7 @@ class _SettingsPageState extends State<SettingsPage> {
           for (final domain in SettingsDomain.values)
             if (domain != SettingsDomain.search) s.domain(domain),
           SourceManager.instance,
+          HostTheme.override,
         ]),
         builder: (context, _) => SettingsBody(
           child: ListView(
@@ -202,11 +204,12 @@ extension SettingsSectionSummary on SettingsSection {
     final s = AppSettings.instance;
     return switch (this) {
       SettingsSection.appearance => [
-        switch (s.themeMode) {
-          ThemeMode.system => tr('跟随系统'),
-          ThemeMode.light => tr('浅色'),
-          ThemeMode.dark => tr('深色'),
-        },
+        if (!HostTheme.hasHost)
+          switch (s.themeMode) {
+            ThemeMode.system => tr('跟随系统'),
+            ThemeMode.light => tr('浅色'),
+            ThemeMode.dark => tr('深色'),
+          },
         AppLocalizations.languageNames[s.language] ?? tr('跟随系统'),
       ].join(' · '),
       SettingsSection.reading => s.readerMode.label,
