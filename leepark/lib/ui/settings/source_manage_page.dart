@@ -1,5 +1,7 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
 
 import '../../core/localization.dart';
 import '../../core/models.dart';
@@ -278,11 +280,17 @@ class _SourceManagePageState extends State<SourceManagePage> {
   }
 
   Future<void> _install(BuildContext context) async {
-    final url = await showDialog<String>(
+    final choice = await showDialog<_InstallChoice>(
       context: context,
       builder: (_) => const _InstallDialog(),
     );
-    if (url == null || url.isEmpty || !context.mounted) return;
+    if (choice == null || !context.mounted) return;
+    if (choice is _LocalFileChoice) {
+      await installSourceFromFile(context, choice.bytes, fileName: choice.name);
+      return;
+    }
+    final url = (choice as _UrlChoice).url;
+    if (url.isEmpty) return;
     try {
       if (Uri.tryParse(url)?.path.toLowerCase().endsWith('.json') == true) {
         final entries = await SourceManager.instance.fetchRepository(url);
@@ -384,6 +392,25 @@ class _RepoPageState extends State<_RepoPage> {
   }
 }
 
+/// What the user chose in the "添加站点" dialog: a URL, or a local .js file already read into memory.
+sealed class _InstallChoice {
+  const _InstallChoice();
+}
+
+class _UrlChoice extends _InstallChoice {
+  const _UrlChoice(this.url);
+  final String url;
+}
+
+class _LocalFileChoice extends _InstallChoice {
+  const _LocalFileChoice(this.bytes, this.name);
+  final Uint8List bytes;
+  final String name;
+}
+
+/// Scripts are small; refuse anything implausibly large before decoding it.
+const _maxLocalScriptBytes = 8 * 1024 * 1024;
+
 class _InstallDialog extends StatefulWidget {
   const _InstallDialog();
   @override
@@ -405,6 +432,37 @@ class _InstallDialogState extends State<_InstallDialog> {
       if (mounted && text != null) c.text = text.trim();
     } catch (_) {
       if (mounted) context.toast(tr('无法读取剪贴板，请重试'));
+    }
+  }
+
+  bool _picking = false;
+
+  Future<void> _pickLocalFile() async {
+    if (_picking) return;
+    setState(() => _picking = true);
+    try {
+      final file = await FilePicker.pickFile(
+        dialogTitle: tr('选择 .js 文件'),
+        type: FileType.custom,
+        allowedExtensions: const ['js'],
+      );
+      if (file == null || !mounted) return;
+      final name = p.basename(file.xFile.name);
+      // Some Android pickers ignore the extension filter; check it here.
+      if (!name.toLowerCase().endsWith('.js')) {
+        context.toast(tr('请选择 .js 文件'));
+        return;
+      }
+      if (await file.xFile.length() > _maxLocalScriptBytes) {
+        if (mounted) context.toast(tr('文件过大，请选择站点脚本（.js）文件'));
+        return;
+      }
+      final bytes = await file.xFile.readAsBytes();
+      if (mounted) Navigator.pop(context, _LocalFileChoice(bytes, name));
+    } catch (_) {
+      if (mounted) context.toast(tr('无法读取文件，请重试'));
+    } finally {
+      if (mounted) setState(() => _picking = false);
     }
   }
 
@@ -431,6 +489,15 @@ class _InstallDialogState extends State<_InstallDialog> {
               ),
             ),
           ),
+          const SizedBox(height: 12),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: OutlinedButton.icon(
+              onPressed: _picking ? null : _pickLocalFile,
+              icon: const Icon(Icons.folder_open_rounded),
+              label: SelectionContainer.disabled(child: Text(tr('选择 .js 文件'))),
+            ),
+          ),
           const SizedBox(height: 8),
           Text(
             tr('只安装你信任的站点：站点脚本可以访问网络，并读取它所属站点的登录信息。'),
@@ -446,7 +513,7 @@ class _InstallDialogState extends State<_InstallDialog> {
         child: SelectionContainer.disabled(child: Text(tr('取消'))),
       ),
       FilledButton(
-        onPressed: () => Navigator.pop(context, c.text.trim()),
+        onPressed: () => Navigator.pop(context, _UrlChoice(c.text.trim())),
         child: SelectionContainer.disabled(child: Text(tr('下一步'))),
       ),
     ],

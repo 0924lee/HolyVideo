@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../../core/localization.dart';
@@ -30,6 +32,47 @@ Future<String?> installSourceFromUrl(
     return null;
   }
   if (!context.mounted) return null;
+  return _confirmAndInstall(context, preview, expectedKey: expectedKey);
+}
+
+/// Installs a site script picked from a local .js file. It goes through the same sandboxed preview
+/// and trust confirmation as [installSourceFromUrl]; there is no repository SHA-256 to check, and the
+/// source is stored without an update address (so it won't be updated from an address later).
+Future<String?> installSourceFromFile(
+  BuildContext context,
+  Uint8List bytes, {
+  required String fileName,
+}) async {
+  final String code;
+  try {
+    code = decodeSourceScript(bytes);
+  } catch (_) {
+    if (context.mounted) context.toast(tr('无法读取文件，请重试'));
+    return null;
+  }
+  final InstallPreview preview;
+  try {
+    preview = await _withProgress(
+      context,
+      tr('正在检查站点脚本…'),
+      () => SourceManager.instance.previewScript(code, localFileName: fileName),
+    );
+  } catch (e) {
+    if (context.mounted) {
+      context.toast(tr('无法安装：{value0}', {'value0': e.asSourceError.message}));
+    }
+    return null;
+  }
+  if (!context.mounted) return null;
+  return _confirmAndInstall(context, preview);
+}
+
+/// Shows the trust dialog for [preview] and installs it only after the user confirms.
+Future<String?> _confirmAndInstall(
+  BuildContext context,
+  InstallPreview preview, {
+  String? expectedKey,
+}) async {
   if (expectedKey != null && preview.key != expectedKey) {
     context.toast(tr('站点脚本的标识或校验值无效'));
     return null;
@@ -43,7 +86,7 @@ Future<String?> installSourceFromUrl(
     final key = await _withProgress(
       context,
       tr('正在安装…'),
-      () => sm.install(preview),
+      () => SourceManager.instance.install(preview),
     );
     if (context.mounted) {
       context.toast(
@@ -112,7 +155,15 @@ class _TrustDialog extends StatelessWidget {
           children: [
             row(tr('标识'), preview.key),
             row(tr('版本'), 'v${m.version} · ${m.kind.label}'),
-            if (preview.url.isNotEmpty) row(tr('来源'), preview.url),
+            if (preview.localFileName != null)
+              row(
+                tr('来源'),
+                preview.localFileName!.isEmpty
+                    ? tr('本地文件')
+                    : tr('本地文件：{value0}', {'value0': preview.localFileName}),
+              )
+            else if (preview.url.isNotEmpty)
+              row(tr('来源'), preview.url),
             row('SHA-256', preview.sha256.substring(0, 16), mono: true),
             row(
               tr('所属站点'),

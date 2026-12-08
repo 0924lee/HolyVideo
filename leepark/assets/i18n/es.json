@@ -2057,5 +2057,11 @@
   "已找到 {count} 条视频": "Se encontraron {count} vídeos",
   "播放全部": "Reproducir todo",
   "更新列表": "Actualizar lista",
-  "保存失败": "No se pudo guardar"
+  "保存失败": "No se pudo guardar",
+  "选择 .js 文件": "Elegir archivo .js",
+  "请选择 .js 文件": "Elige un archivo .js",
+  "文件过大，请选择站点脚本（.js）文件": "El archivo es demasiado grande. Elige un script de sitio (.js).",
+  "正在检查站点脚本…": "Comprobando el script del sitio…",
+  "本地文件：{value0}": "Archivo local: {value0}",
+  "本地文件": "Archivo local"
 }
