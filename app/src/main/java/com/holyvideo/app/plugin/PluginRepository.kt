@@ -912,6 +912,7 @@ class PluginRepository(
     }
 
     private suspend fun <T> withSession(catalogId: String, block: suspend (Live) -> T): T {
+        PluginSessionCancel.begin(catalogId)
         return lanes.use(catalogId) { live ->
             try {
                 block(live)
@@ -926,7 +927,16 @@ class PluginRepository(
         val source = db.plugins().source(catalogId)
         val facts = facts(document, source?.activeOrigin.orEmpty())
         val storage = sharedStorage(catalogId)
-        val host = PluginHost(facts, storage, wire, challenges)
+        PluginSessionCancel.begin(catalogId)
+        val host = PluginHost(
+            facts,
+            storage,
+            wire,
+            challenges,
+            cookies = PluginCookieJars.of(catalogId),
+            cancelled = { PluginSessionCancel.isCancelled(catalogId) },
+            sourceKey = catalogId,
+        )
         val runtime = runtimeOf(host)
         try {
             runtime.install(document.code, INIT_TIMEOUT)
@@ -967,9 +977,20 @@ class PluginRepository(
         }
     }
 
+    /**
+     * Abort in-flight script/HTTP for this source. Next [withSession] starts a new epoch.
+     * Call when leaving the source page or switching catalogs so a slow source cannot keep the slot.
+     */
+    fun cancelInFlight(catalogId: String) {
+        PluginSessionCancel.cancel(catalogId)
+    }
+
     private suspend fun closeSession(catalogId: String) {
+        PluginSessionCancel.cancel(catalogId)
         lanes.close(catalogId)
         methods.forgetAll(catalogId)
+        PluginCookieJars.drop(catalogId)
+        PluginSessionCancel.drop(catalogId)
         val storage = memories.remove(catalogId) ?: return
         flushStorage(catalogId, storage)
     }

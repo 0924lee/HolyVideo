@@ -153,7 +153,12 @@ object CmsProbe {
                             val page = MacCmsJson.page(body, api)
                             val count = page.total.takeIf { it > 0 } ?: page.items.size
                             val elapsed = (System.nanoTime() - started) / 1_000_000L
-                            CmsProbeResult(api, true, detail(true, elapsed, count, ""), elapsed, count)
+                            // Empty default listing is not a usable line (avoids 「可用 · 0 条」).
+                            if (page.items.isEmpty() && page.total <= 0) {
+                                CmsProbeResult(api, false, detail(false, elapsed, 0, "空列表"), elapsed, 0)
+                            } else {
+                                CmsProbeResult(api, true, detail(true, elapsed, count, ""), elapsed, count)
+                            }
                         } catch (error: Exception) {
                             val text = (if (error is CmsError) error else CmsError.from(error)).message ?: "连不上"
                             val elapsed = (System.nanoTime() - started) / 1_000_000L

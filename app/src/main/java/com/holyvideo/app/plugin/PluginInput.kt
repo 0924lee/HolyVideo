@@ -1,3 +1,6 @@
 package com.holyvideo.app.plugin
 
-class PluginInputException(message: String) : IllegalArgumentException(message)
+class PluginInputException(
+    message: String,
+    val userFacing: String? = message,
+) : IllegalArgumentException(message)
