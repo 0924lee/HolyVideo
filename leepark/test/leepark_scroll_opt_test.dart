@@ -197,6 +197,16 @@ void main() {
     controller.dispose();
   });
 
+  
+  test('CoverRevealGate allows scroll-disk claims with budget', () {
+    ImageScrollPressure.enter();
+    expect(CoverRevealGate.tryClaim(), isFalse);
+    expect(CoverRevealGate.tryClaim(allowWhileScrolling: true), isTrue);
+    expect(CoverRevealGate.tryClaim(allowWhileScrolling: true), isTrue);
+    expect(CoverRevealGate.tryClaim(allowWhileScrolling: true), isFalse);
+    ImageScrollPressure.leave();
+  });
+
   test('CoverRevealGate blocks claims while scrolling', () {
     expect(CoverRevealGate.tryClaim(), isTrue);
     ImageScrollPressure.enter();
@@ -462,6 +472,87 @@ void main() {
     final imageCache = PaintingBinding.instance.imageCache;
     expect(imageCache.maximumSize, greaterThanOrEqualTo(2500));
     expect(imageCache.maximumSizeBytes, greaterThanOrEqualTo(384 * 1024 * 1024));
+  });
+
+  test('CoverImage sync memory hit and scroll disk gate', () {
+    final common = File('lib/ui/widgets/common.dart').readAsStringSync();
+    expect(common.contains('_memoryHitSync'), isTrue);
+    expect(common.contains('statusForKey'), isTrue);
+    expect(common.contains('existsOnDisk'), isTrue);
+    expect(common.contains('allowWhileScrolling: true'), isTrue);
+    expect(common.contains('imageNetwork'), isTrue);
+  });
+
+  test('ContentTranslation skips OnVisible when translation idle', () {
+    final source =
+        File('lib/ui/widgets/content_translation.dart').readAsStringSync();
+    expect(source.contains('needsRemoteMt'), isTrue);
+    expect(source.contains('needsTagGuide'), isTrue);
+    expect(source.contains('if (!needsRemoteMt && !needsTagGuide)'), isTrue);
+  });
+
+  test('ImageStore lazy index and sharded disk access', () {
+    final store = File('lib/images/image_store.dart').readAsStringSync();
+    expect(store.contains('existsOnDisk'), isTrue);
+    expect(store.contains('_shardCount = 16'), isTrue);
+    expect(store.contains('Isolate.run'), isTrue);
+    expect(store.contains('_ImageStoreRwLock'), isTrue);
+    expect(store.contains('await _index();'), isTrue);
+    final cachedBlock = store
+        .split('Future<Uint8List?> cached(')[1]
+        .split('Future<void> invalidate(')[0];
+    expect(cachedBlock.contains('await _index()'), isFalse);
+  });
+
+  test('SubscriptionPostsPage caches visible posts and lazy-builds', () {
+    final source =
+        File('lib/ui/subscriptions/subscription_posts_page.dart').readAsStringSync();
+    expect(source.contains('_visiblePosts'), isTrue);
+    expect(source.contains('_rebuildVisiblePosts'), isTrue);
+    expect(source.contains('ListView.builder'), isTrue);
+    expect(source.contains('posts.where(_isVisible).toList()'), isFalse);
+    expect(source.contains('_SubscriptionPostMediaStrip'), isTrue);
+    expect(source.contains("static const _foldAt = 9"), isTrue);
+    final tile = source.split('class SubscriptionMediaTile')[1].split(
+      'class SubscriptionGalleryPage',
+    )[0];
+    expect(tile.contains('CoverImage('), isTrue);
+    expect(tile.contains('ParkImage.url(source, media.preview)'), isFalse);
+    expect(tile.contains('fit: BoxFit.cover'), isTrue);
+  });
+
+  test('CoverImage defaults to cover; galleries keep contain', () {
+    final common = File('lib/ui/widgets/common.dart').readAsStringSync();
+    expect(common.contains('this.fit = BoxFit.cover,'), isTrue);
+    expect(common.contains('this.fit = BoxFit.contain,'), isFalse);
+    expect(common.contains('clipBehavior: Clip.antiAlias'), isTrue);
+    expect(common.contains('RepaintBoundary('), isTrue);
+    expect(common.contains('CoverDecodedCache.pin'), isTrue);
+    final sub =
+        File('lib/ui/subscriptions/subscription_posts_page.dart').readAsStringSync();
+    expect(sub.contains('fit: BoxFit.cover,'), isTrue);
+    expect(sub.contains('fit: BoxFit.contain,'), isTrue);
+    final meta =
+        File('lib/ui/metadata/metadata_sections.dart').readAsStringSync();
+    final gallery = meta.split('class _MetadataImagePageState')[1].split(
+      'class MetadataMagnets',
+    )[0];
+    expect(gallery.contains('fit: BoxFit.contain,'), isTrue);
+  });
+
+  test('PagedController locks aspect and tracks post presentation', () {
+    final source = File('lib/ui/widgets/paged_grid.dart').readAsStringSync();
+    expect(source.contains('hasPostPresentation'), isTrue);
+    expect(source.contains('aspectRatioFor'), isTrue);
+    expect(source.contains('_lockedGridAspect'), isTrue);
+    expect(
+      source.contains(
+        "c.items.any((item) => item.json['presentation'] == 'post')",
+      ),
+      isFalse,
+    );
+    expect(source.contains('final aspect = gridAspectFor(c.items, kind);'), isFalse);
+    expect(source.contains('c.aspectRatioFor(kind)'), isTrue);
   });
 
 }

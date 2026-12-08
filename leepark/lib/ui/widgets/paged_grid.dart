@@ -136,6 +136,10 @@ class PagedController extends ChangeNotifier {
   final Set<String> _seen = {};
   final Set<String> _cursors = {};
   final _loaded = <WorkItem>[];
+  /// 可见列表是否含 presentation=post；由提交/筛选增量维护，避免 build 全表 any。
+  bool hasPostPresentation = false;
+  /// 首屏锁定的网格宽高比；清空列表前保持不变，避免翻页全量 sort。
+  double? _lockedGridAspect;
   bool showBlocked = false;
   bool hidePreviews = false;
   DateTimeRange? dateRange;
@@ -174,6 +178,28 @@ class PagedController extends ChangeNotifier {
       (!hidePreviews || !item.previewOnly) &&
       (voiceLanguage == null || item.voiceLanguageStatus == voiceLanguage) &&
       (voiceForm == null || item.voiceMediaForm == voiceForm);
+
+  static bool _isPostPresentation(WorkItem item) =>
+      item.json['presentation'] == 'post';
+
+  void _recomputeHasPostPresentation() {
+    hasPostPresentation = items.any(_isPostPresentation);
+  }
+
+  void _clearLayoutCaches() {
+    hasPostPresentation = false;
+    _lockedGridAspect = null;
+  }
+
+  /// 首屏算好后锁定；列表清空后才会重算。
+  double aspectRatioFor(MediaKind kind) {
+    final locked = _lockedGridAspect;
+    if (locked != null) return locked;
+    final value = gridAspectFor(items, kind);
+    if (items.isNotEmpty) _lockedGridAspect = value;
+    return value;
+  }
+
   List<WorkSection>? _rawSections;
   void _rulesChanged() {
     if (_disposed) return;
@@ -182,6 +208,7 @@ class PagedController extends ChangeNotifier {
       ..clear()
       ..addAll(_loaded.where((i) => _visible(i, blocklist)));
     hidden = _loaded.length - items.length;
+    _recomputeHasPostPresentation();
     if (_rawSections != null) {
       sections = [
         for (final s in _rawSections!)
@@ -268,6 +295,7 @@ class PagedController extends ChangeNotifier {
       _rawSections = null;
       hidden = 0;
       sections = null;
+      _clearLayoutCaches();
     }
     _emptyPages = 0;
     error = null;
@@ -300,6 +328,7 @@ class PagedController extends ChangeNotifier {
     _rawSections = null;
     sections = null;
     hidden = 0;
+    _clearLayoutCaches();
     _preview = false;
     _emptyPages = 0;
     _notify();
@@ -316,6 +345,7 @@ class PagedController extends ChangeNotifier {
         _loaded.clear();
         items.clear();
         hidden = 0;
+        _clearLayoutCaches();
       }
     }
     _notify();
@@ -367,6 +397,7 @@ class PagedController extends ChangeNotifier {
         items.clear();
         sections = null;
         _rawSections = null;
+        _clearLayoutCaches();
       }
       error = e;
     } finally {
@@ -409,6 +440,7 @@ class PagedController extends ChangeNotifier {
       hidden = 0;
       sections = null;
       _rawSections = null;
+      _clearLayoutCaches();
     }
     page = result.page > page ? result.page : page + 1;
     _cursor = result.cursor;
@@ -435,6 +467,7 @@ class PagedController extends ChangeNotifier {
           continue;
         }
         items.add(item);
+        if (_isPostPresentation(item)) hasPostPresentation = true;
         shown++;
       }
     }
@@ -644,9 +677,7 @@ class PagedSliverGrid extends StatelessWidget {
             ],
           );
         }
-        if (useList ||
-            kind == MediaKind.article ||
-            c.items.any((item) => item.json['presentation'] == 'post')) {
+        if (useList || kind == MediaKind.article || c.hasPostPresentation) {
           return SliverMainAxisGroup(
             slivers: [
               SliverList.builder(
@@ -672,7 +703,7 @@ class PagedSliverGrid extends StatelessWidget {
             ],
           );
         }
-        final aspect = gridAspectFor(c.items, kind);
+        final aspect = c.aspectRatioFor(kind);
         return SliverLayoutBuilder(
           builder: (context, constraints) {
             final cols = gridColumnsFor(context, constraints.crossAxisExtent);
