@@ -28,7 +28,12 @@ static const char BOOT[] =
     "var host = (function(){\n"
     "  function call(op, payload){\n"
     "    var result = JSON.parse(__hvBridge(op, JSON.stringify(payload == null ? {} : payload)));\n"
-    "    if (result && result.ok === false && result.message) throw new Error(String(result.message));\n"
+    "    if (result && result.ok === false && (result.userFacing || result.message)) {\n"
+    "      var err = new Error(String(result.userFacing || result.message));\n"
+    "      err.code = result.code || 'APP_ERROR';\n"
+    "      err.userFacing = String(result.userFacing || result.message);\n"
+    "      throw err;\n"
+    "    }\n"
     "    return result;\n"
     "  }\n"
     "  function fields(op, names){\n"
@@ -86,6 +91,12 @@ static const char BOOT[] =
     "  var args = {};\n"
     "  if (argsJson) args = JSON.parse(argsJson);\n"
     "  var result = fn(args);\n"
+    "  if (result && typeof result.then === 'function') {\n"
+    "    return result.then(function(v){\n"
+    "      if (typeof v === 'undefined') v = null;\n"
+    "      return JSON.stringify(v);\n"
+    "    });\n"
+    "  }\n"
     "  if (typeof result === 'undefined') result = null;\n"
     "  return JSON.stringify(result);\n"
     "}\n";
@@ -192,6 +203,77 @@ static jstring return_status(JNIEnv *env, int failed, const char *text) {
     return out;
 }
 
+static int is_thenable(JSContext *ctx, JSValueConst value) {
+    JSValue then;
+    int ok;
+    if (!JS_IsObject(value)) return 0;
+    then = JS_GetPropertyStr(ctx, value, "then");
+    ok = JS_IsFunction(ctx, then);
+    JS_FreeValue(ctx, then);
+    return ok;
+}
+
+static jstring settle_result(JNIEnv *env, HvRuntime *hv, JSValue result) {
+    jstring out;
+    if (hv->timed_out || JS_IsException(result)) {
+        char *message = hv->timed_out ? strdup("脚本运行超时。") : exception_message(hv->ctx);
+        JS_FreeValue(hv->ctx, result);
+        out = return_status(env, 1, message != NULL ? message : "脚本运行失败。");
+        free(message);
+        return out;
+    }
+    if (is_thenable(hv->ctx, result)) {
+        /* Pump microtasks until the Promise settles or the deadline hits. */
+        while (1) {
+            JSPromiseStateEnum state = JS_PromiseState(hv->ctx, result);
+            if (state == JS_PROMISE_FULFILLED) {
+                JSValue value = JS_PromiseResult(hv->ctx, result);
+                JS_FreeValue(hv->ctx, result);
+                result = value;
+                break;
+            }
+            if (state == JS_PROMISE_REJECTED) {
+                JSValue reason = JS_PromiseResult(hv->ctx, result);
+                JS_FreeValue(hv->ctx, result);
+                JS_Throw(hv->ctx, reason);
+                {
+                    char *message = exception_message(hv->ctx);
+                    out = return_status(env, 1, message != NULL ? message : "脚本运行失败。");
+                    free(message);
+                    return out;
+                }
+            }
+            if (hv->deadline_ms > 0 && now_ms() > hv->deadline_ms) {
+                hv->timed_out = 1;
+                JS_FreeValue(hv->ctx, result);
+                return return_status(env, 1, "脚本运行超时。");
+            }
+            if (JS_IsJobPending(hv->rt)) {
+                JSContext *job_ctx = NULL;
+                int job = JS_ExecutePendingJob(hv->rt, &job_ctx);
+                if (job < 0) {
+                    char *message = exception_message(job_ctx != NULL ? job_ctx : hv->ctx);
+                    JS_FreeValue(hv->ctx, result);
+                    out = return_status(env, 1, message != NULL ? message : "脚本运行失败。");
+                    free(message);
+                    return out;
+                }
+                continue;
+            }
+            /* Pending with an empty job queue will never settle. */
+            JS_FreeValue(hv->ctx, result);
+            return return_status(env, 1, "脚本 Promise 没有完成。");
+        }
+    }
+    {
+        const char *text = JS_ToCString(hv->ctx, result);
+        out = return_status(env, 0, text != NULL ? text : "");
+        if (text != NULL) JS_FreeCString(hv->ctx, text);
+        JS_FreeValue(hv->ctx, result);
+        return out;
+    }
+}
+
 static jstring call_named(JNIEnv *env, HvRuntime *hv, const char *name, int argc, JSValueConst *argv, int timeout_ms) {
     JSValue global;
     JSValue fn;
@@ -213,22 +295,10 @@ static jstring call_named(JNIEnv *env, HvRuntime *hv, const char *name, int argc
     result = JS_Call(hv->ctx, fn, JS_UNDEFINED, argc, argv);
     JS_FreeValue(hv->ctx, fn);
     JS_FreeValue(hv->ctx, global);
+    out = settle_result(env, hv, result);
     hv->deadline_ms = 0;
     hv->env = NULL;
-    if (hv->timed_out || JS_IsException(result)) {
-        char *message = hv->timed_out ? strdup("脚本运行超时。") : exception_message(hv->ctx);
-        JS_FreeValue(hv->ctx, result);
-        out = return_status(env, 1, message != NULL ? message : "脚本运行失败。");
-        free(message);
-        return out;
-    }
-    {
-        const char *text = JS_ToCString(hv->ctx, result);
-        out = return_status(env, 0, text != NULL ? text : "");
-        if (text != NULL) JS_FreeCString(hv->ctx, text);
-        JS_FreeValue(hv->ctx, result);
-        return out;
-    }
+    return out;
 }
 
 JNIEXPORT jlong JNICALL Java_com_holyvideo_app_plugin_QuickJsNative_nativeCreate(JNIEnv *env, jclass cls) {

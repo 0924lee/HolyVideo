@@ -119,6 +119,9 @@ class PluginFacts(
     val extraOrigins = mutableListOf<String>()
 
     fun fetchOrigins(): List<String> = origins + publishOrigins + extraOrigins
+
+    /** Business origins that may send/store cookies (not publishOrigins). */
+    fun cookieOrigins(): List<String> = origins + extraOrigins
 }
 
 /**
@@ -129,6 +132,9 @@ class PluginHost(
     val storage: PluginStorage,
     val wire: PluginWire,
     val challenges: PluginChallengeGate = PluginChallengeGate.Off,
+    val cookies: PluginCookieJar = PluginCookieJar(),
+    val cancelled: () -> Boolean = { false },
+    val sourceKey: String = facts.id,
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     @Volatile private var challenge: PluginChallenge? = null
@@ -145,11 +151,14 @@ class PluginHost(
 
     fun dispatch(op: String, payload: String): String {
         return try {
+            if (cancelled()) throw PluginInputException("请求已取消")
             perform(op, payload)
         } catch (error: PluginInputException) {
-            failed(error.message ?: "失败")
+            failed(error.message ?: "失败", error.userFacing ?: error.message ?: "失败")
+        } catch (cancelled: CancellationException) {
+            failed("请求已取消", "请求已取消")
         } catch (_: Exception) {
-            failed("宿主调用失败。")
+            failed("宿主调用失败。", "宿主调用失败。")
         }
     }
 
@@ -189,6 +198,7 @@ class PluginHost(
     }
 
     private fun fetch(body: JsonObject): String {
+        if (cancelled()) throw PluginInputException("请求已取消")
         val url = text(body, "url")
         if (!url.startsWith("https://")) throw PluginInputException("只接受 HTTPS。")
         if (CmsUrls.blockedHost(CmsUrls.host(url))) throw PluginInputException("不能访问内网或本机地址。")
@@ -196,6 +206,14 @@ class PluginHost(
         val method = text(body, "method").ifBlank { "GET" }.uppercase()
         if (method !in setOf("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD")) {
             throw PluginInputException("不支持这个请求方法。")
+        }
+        val redirectMode = text(body, "redirect").ifBlank { "follow" }.lowercase()
+        if (redirectMode != "follow" && redirectMode != "manual") {
+            throw PluginInputException("redirect 只接受 follow 或 manual。")
+        }
+        val responseType = text(body, "responseType").ifBlank { "text" }.lowercase()
+        if (responseType != "text" && responseType != "base64") {
+            throw PluginInputException("responseType 只接受 text 或 base64。")
         }
         val headers = linkedMapOf<String, String>()
         val headerObject = body["headers"] as? JsonObject
@@ -205,6 +223,7 @@ class PluginHost(
             val text = (value as? JsonPrimitive)?.contentOrNull.orEmpty()
             if (clean.isNotBlank()) headers[clean] = text
         }
+        val explicitCookies = explicitCookies(body)
         val rawBody = text(body, "body")
         val bytes = rawBody.toByteArray(Charsets.UTF_8)
         if (bytes.size > BODY_LIMIT) throw PluginInputException("请求正文太大。")
@@ -214,14 +233,31 @@ class PluginHost(
         var payload = if (rawBody.isEmpty()) ByteArray(0) else bytes
         var response = PluginHttpResponse(false, 0, current, emptyMap(), ByteArray(0))
         val gated = challenges !== PluginChallengeGate.Off
+        val initialOrigin = PluginCookieJar.originOf(url)
+        var hopHeaders = LinkedHashMap(headers)
         repeat(MAX_REDIRECTS) {
+            if (cancelled()) throw PluginInputException("请求已取消")
             if (!current.startsWith("https://")) throw PluginInputException("只接受 HTTPS。")
             if (CmsUrls.blockedHost(CmsUrls.host(current))) throw PluginInputException("不能访问内网或本机地址。")
             if (!hostAllowed(current, facts.fetchOrigins())) throw PluginInputException("这个地址不在插件允许的来源里。")
-            // Later calls in the same script stop here instead of hitting the check again.
             if (gated && challenge != null) throw PluginInputException(CHALLENGE_MESSAGE)
-            val hop = PluginHttpRequest(current, verb, headers, payload, timeout)
-            response = PluginFetchOffThread.exchange(if (gated) challenges.wireFor(current) ?: wire else wire, hop)
+            val cookieAllowed = cookieAllowed(current)
+            val sameAsInitial = initialOrigin != null && PluginCookieJar.sameOrigin(url, current)
+            val jarCookies = if (cookieAllowed && sameAsInitial) {
+                cookies.mergeForRequest(PluginCookieJar.hostOf(current).orEmpty(), if (current == url) explicitCookies else emptyMap())
+            } else {
+                emptyMap()
+            }
+            val sendHeaders = LinkedHashMap(hopHeaders)
+            // Strip credentials when the hop leaves the initial origin.
+            if (!sameAsInitial) {
+                sendHeaders.keys.filter { it.equals("Authorization", true) || it.equals("Cookie", true) }.toList().forEach { sendHeaders.remove(it) }
+            }
+            if (jarCookies.isNotEmpty()) {
+                sendHeaders["Cookie"] = cookies.headerOf(jarCookies)
+            }
+            val hop = PluginHttpRequest(current, verb, sendHeaders, payload, timeout)
+            response = PluginFetchOffThread.exchange(if (gated) challenges.wireFor(current) ?: wire else wire, hop, sourceKey, cancelled)
             if (response.body.size > RESPONSE_LIMIT) throw PluginInputException("响应太大。")
             if (gated && PluginChallengeSniffer.challenged(response.status, response.headers, response.body)) {
                 challenge = PluginChallenge.of(current, verb)
@@ -229,32 +265,100 @@ class PluginHost(
             }
             val landed = response.url.ifBlank { current }
             if (gated && landed != current) {
-                // A same-stack wire follows redirects itself, so its final address is checked here.
                 if (!landed.startsWith("https://")) throw PluginInputException("只接受 HTTPS。")
                 if (CmsUrls.blockedHost(CmsUrls.host(landed))) throw PluginInputException("不能访问内网或本机地址。")
                 if (!hostAllowed(landed, facts.fetchOrigins())) throw PluginInputException("这个地址不在插件允许的来源里。")
             }
-            if (response.status !in 300..399) {
-                return buildJsonObject {
-                    put("ok", response.ok)
-                    put("status", response.status)
-                    put("url", response.url.ifBlank { current })
-                    put("text", response.body.toString(Charsets.UTF_8))
-                    put(
-                        "headers",
-                        buildJsonObject {
-                            response.headers.forEach { (key, value) -> put(key.lowercase(), value) }
-                        },
-                    )
-                }.toString()
+            val setCookies = setCookieLines(response.headers)
+            if (cookieAllowed && sameAsInitial) {
+                cookies.remember(current, setCookies, allowed = true)
             }
-            val location = response.headers.entries.firstOrNull { it.key.equals("location", true) }?.value.orEmpty()
-            if (location.isBlank()) throw PluginInputException("重定向没有目标地址。")
-            current = com.holyvideo.app.cms.SubscriptionFetcher.resolve(current, location)
-            verb = "GET"
-            payload = ByteArray(0)
+            if (response.status in 300..399) {
+                if (redirectMode == "manual") {
+                    return fetchResult(response, current, responseType, cookieAllowed && sameAsInitial)
+                }
+                val location = response.headers.entries.firstOrNull { it.key.equals("location", true) }?.value.orEmpty()
+                if (location.isBlank()) throw PluginInputException("重定向没有目标地址。")
+                val next = com.holyvideo.app.cms.SubscriptionFetcher.resolve(current, location)
+                // Cross-origin follow: strip Authorization for the next hop.
+                if (!PluginCookieJar.sameOrigin(current, next)) {
+                    hopHeaders = LinkedHashMap(hopHeaders).also { map ->
+                        map.keys.filter { it.equals("Authorization", true) || it.equals("Cookie", true) }.toList().forEach { map.remove(it) }
+                    }
+                }
+                current = next
+                verb = "GET"
+                payload = ByteArray(0)
+                return@repeat
+            }
+            return fetchResult(response, current, responseType, cookieAllowed && sameAsInitial)
         }
         throw PluginInputException("重定向次数太多。")
+    }
+
+    private fun fetchResult(
+        response: PluginHttpResponse,
+        current: String,
+        responseType: String,
+        cookieAllowed: Boolean,
+    ): String {
+        val finalUrl = response.url.ifBlank { current }
+        val (cookieMap, cookieHeader) = cookies.snapshot(finalUrl, cookieAllowed)
+        val publicHeaders = buildJsonObject {
+            response.headers.forEach { (key, value) ->
+                if (key.equals("set-cookie", true)) return@forEach
+                put(key.lowercase(), value)
+            }
+        }
+        val cookiesJson = buildJsonObject {
+            cookieMap.forEach { (name, value) -> put(name, value) }
+        }
+        return buildJsonObject {
+            put("ok", response.ok)
+            put("status", response.status)
+            put("url", finalUrl)
+            put("headers", publicHeaders)
+            put("cookies", cookiesJson)
+            put("cookieHeader", cookieHeader)
+            if (responseType == "base64") {
+                put("text", "")
+                put("bodyBase64", b64(response.body))
+            } else {
+                put("text", response.body.toString(Charsets.UTF_8))
+            }
+        }.toString()
+    }
+
+    private fun explicitCookies(body: JsonObject): Map<String, String?> {
+        val node = body["cookies"] ?: return emptyMap()
+        return when (node) {
+            is JsonObject -> {
+                val out = linkedMapOf<String, String?>()
+                node.forEach { (name, value) ->
+                    val clean = name.trim()
+                    if (clean.isEmpty()) return@forEach
+                    out[clean] = (value as? JsonPrimitive)?.contentOrNull
+                }
+                out
+            }
+            is JsonPrimitive -> PluginCookieJar.parseExplicit(node.contentOrNull.orEmpty())
+            else -> emptyMap()
+        }
+    }
+
+    private fun setCookieLines(headers: Map<String, String>): List<String> {
+        val out = mutableListOf<String>()
+        headers.forEach { (key, value) ->
+            if (!key.equals("set-cookie", true)) return@forEach
+            // Wire may join multiple Set-Cookie with newlines or commas; prefer newlines / "\\n".
+            value.split('\n', '\u0000').map { it.trim() }.filter { it.isNotEmpty() }.forEach { out += it }
+        }
+        return out
+    }
+
+    private fun cookieAllowed(url: String): Boolean {
+        // publishOrigins never store or send cookies.
+        return hostAllowed(url, facts.cookieOrigins())
     }
 
     private fun html(html: String, selector: String): String {
@@ -465,9 +569,11 @@ class PluginHost(
 
     private fun binary(bytes: ByteArray): String = buildJsonObject { put("b64", b64(bytes)) }.toString()
 
-    private fun failed(message: String): String = buildJsonObject {
+    private fun failed(message: String, userFacing: String = message): String = buildJsonObject {
         put("ok", false)
         put("message", message)
+        put("userFacing", userFacing)
+        put("code", "APP_ERROR")
     }.toString()
 
     private fun parse(payload: String): JsonObject {

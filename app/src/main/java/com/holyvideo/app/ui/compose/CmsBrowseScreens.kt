@@ -257,6 +257,14 @@ fun CmsSourceScreen(
     DisposableEffect(catalogId) {
         onDispose { CmsHomeMemory.keep(catalogId, latestDoors, latestRails) }
     }
+    // Leaving or switching this source aborts its in-flight plugin script/HTTP.
+    DisposableEffect(catalogId, plugin) {
+        onDispose {
+            if (plugin) {
+                runCatching { app.repository.plugins.cancelInFlight(catalogId) }
+            }
+        }
+    }
     LaunchedEffect(catalogId, refresh, plugin, listing, catalogReady) {
         if (listing || submitted.isNotEmpty()) return@LaunchedEffect
         if (!cmsSourceCanLoad(catalogId, catalogReady)) return@LaunchedEffect

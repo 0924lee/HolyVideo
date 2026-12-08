@@ -4,6 +4,8 @@
 
 ## 1.7
 
+- **1.7.169**：尚未对外发布，不是对外正式 OTA。独立实现两项 P0（未搬 HolyHub/HGhubX 源码）：① 插件宿主 `host.fetch` 按源隔离进程内同源 Cookie 会话、`redirect:"manual"`、`userFacing`/`APP_ERROR` 可读错误；QuickJS 方法支持 `async`/`Promise`（脚本总时限内泵微任务）；切源/离页取消该源在途脚本与 HTTP。② CmsProbe 默认列表空（items 空且 total≤0）判失败，不再「可用 · 0 条」。Cookie 仅业务 origins、跨 origin 剥凭据；脚本仍不可直接设 Cookie 头（走 `cookies` 字段/宿主 jar）。测试包 versionCode 194。
+
 - **1.7.168**：尚未对外发布，不是对外正式 OTA。以 1.7.166 为基线，**显式回退** 1.7.167 方向（无 FlutterEngineCache 保活、无 Fade/CoverHero 单图飞行、无跟手预取增量）。仅继续放大封面内存：钉扎 2400、ImageCache 约 3GB/10000 张；LMK 风险更高。保留 166 全部管线优化。测试包 versionCode 193。
 - **1.7.166**：尚未对外发布，不是对外正式 OTA。秘密基地 LeePark 同时落地低风险管线与吃内存换跟手：ImageStore 短哈希同步+异步盘 IO、解密长驻 isolate 池；根级 ImageScrollBinder；信息流分页停稳写入与媒体分批挂载；详情预览改懒构建 SliverGrid；历史/评论/下载改 builder；播放页进度与外壳解耦；WebView 进度局部刷新；OnVisible 滑动降频；启动 trim 延后。钉扎 1200、ImageCache 约 1.5GB/5000 张，停稳预解码与相邻分类解码，阅读器 precacheImage（默认窗口 8），画廊屏幕尺寸解码。未做常驻引擎/新转场。测试包 versionCode 191。
 
