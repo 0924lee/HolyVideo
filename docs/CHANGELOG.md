@@ -1,8 +1,10 @@
 # 更新记录
 
-当前开发版本 **1.7.150**（尚未发布，不是对外正式 OTA）。这次测试包的 versionCode 是 175。原 README 未单独记载的版本（如 1.7.9、1.7.42–1.7.47）这里也不补。
+当前开发版本 **1.7.180**（尚未发布，不是对外正式 OTA）。这次测试包的 versionCode 是 205。
 
 ## 1.7
+
+- **1.7.180**：尚未对外发布，不是对外正式 OTA。对齐源广场（hghubx-plaza）插件式导入：一键深链 `hghubx://import?url=` 与手动 HTTPS 源地址都会拉取并进入导入页插件预览；放宽 `https://*.域名` 通配来源（规范成该域名及其子域）与缺 `updateUrls`；识别合集 `bundleVersion/sources`，单个失败只跳过。导入订阅分栏在有插件预览或错误时自动选中。测试包 versionCode 205。
 
 - **1.7.172**：尚未对外发布，不是对外正式 OTA。修复资源页「插件」资源卡片右侧预览图不显示：插件卡片只读 `catalogs.coverUrl`，插件包一般不带 poster，原先只有用户进插件站浏览到第 1 页非搜索列表时 `finishPage` 才顺带写一次，且只看第一条；新增 `PluginRepository.ensureCover`，资源页插件卡片封面为空或不可用时主动补图（先读已缓存列表、不跑脚本，没有再拉首页第 1 页），`finishPage` 改为取列表里第一张可用 https 封面（含备选图），已有可用封面不覆盖。CMS / 导入 JSON / Telegram 预览路径不变。测试包 versionCode 197。
 

@@ -278,29 +278,16 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun previewSubscriptionText(text: String) {
-        when (val decision = ImportFormatRouter.route(text)) {
-            is ImportDecision.Failed -> {
-                _subscriptionError.value = decision.message
-                return
-            }
-            is ImportDecision.Plugin -> {
-                viewModelScope.launch { presentPlugins(listOf(decision.document)) }
-                return
-            }
-            is ImportDecision.MacCms -> {
-                viewModelScope.launch {
-                    presentSubscription(SubscriptionParser.parse(decision.json, _allowHttpSources.value), "")
-                }
-                return
-            }
-            else -> Unit
-        }
-        if (!SubscriptionParser.looksLike(text)) {
-            _subscriptionError.value = "这不是资源站订阅清单。"
-            return
-        }
         viewModelScope.launch {
-            presentSubscription(SubscriptionParser.parse(text, _allowHttpSources.value), "")
+            _subscriptionBusy.value = true
+            _subscriptionError.value = ""
+            try {
+                applyImportDecision(ImportFormatRouter.route(text), fallbackText = text)
+            } catch (error: Exception) {
+                showImportError(importFailureMessage(error, "解析失败"))
+            } finally {
+                _subscriptionBusy.value = false
+            }
         }
     }
 
@@ -311,28 +298,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val file = repository.readUri(uri)
                 val text = LibraryRepository.decode(file.bytes)
-                when (val decision = ImportFormatRouter.route(text)) {
-                    is ImportDecision.Failed -> {
-                        _subscriptionError.value = decision.message
-                        return@launch
-                    }
-                    is ImportDecision.Plugin -> {
-                        presentPlugins(listOf(decision.document))
-                        return@launch
-                    }
-                    is ImportDecision.MacCms -> {
-                        presentSubscription(SubscriptionParser.parse(decision.json, _allowHttpSources.value), "")
-                        return@launch
-                    }
-                    else -> Unit
-                }
-                if (!SubscriptionParser.looksLike(text)) {
-                    _subscriptionError.value = "这不是资源站订阅清单。"
-                    return@launch
-                }
-                presentSubscription(SubscriptionParser.parse(text, _allowHttpSources.value), "")
+                applyImportDecision(ImportFormatRouter.route(text), fallbackText = text)
             } catch (error: Exception) {
-                _subscriptionError.value = error.message ?: "读不到文件"
+                showImportError(error.message ?: "读不到文件")
             } finally {
                 _subscriptionBusy.value = false
             }
@@ -344,38 +312,53 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             _subscriptionBusy.value = true
             _subscriptionError.value = ""
             try {
-                when (val decision = ImportFormatRouter.route(raw.trim())) {
-                    is ImportDecision.Failed -> {
-                        _subscriptionError.value = decision.message
-                        return@launch
-                    }
-                    is ImportDecision.Plugin -> {
-                        presentPlugins(listOf(decision.document))
-                        return@launch
-                    }
-                    is ImportDecision.Fetch -> {
-                        presentPlugins(listOf(repository.plugins.fetchPackage(decision.url)))
-                        return@launch
-                    }
-                    is ImportDecision.MacCms -> {
-                        presentSubscription(SubscriptionParser.parse(decision.json, _allowHttpSources.value), "")
-                        return@launch
-                    }
-                    else -> Unit
-                }
-                val text = repository.cms.fetchList(raw)
-                if (!SubscriptionParser.looksLike(text)) {
-                    _subscriptionError.value = "这不是资源站订阅清单。"
-                    return@launch
-                }
-                presentSubscription(SubscriptionParser.parse(text, _allowHttpSources.value), "")
-            } catch (error: CmsError) {
-                _subscriptionError.value = error.message ?: "拉取失败"
+                applyImportDecision(ImportFormatRouter.route(raw.trim()), fallbackText = raw.trim())
             } catch (error: Exception) {
-                _subscriptionError.value = CmsError.from(error).message ?: "拉取失败"
+                showImportError(importFailureMessage(error, "拉取失败"))
             } finally {
                 _subscriptionBusy.value = false
             }
+        }
+    }
+
+    private suspend fun applyImportDecision(decision: ImportDecision, fallbackText: String) {
+        when (decision) {
+            is ImportDecision.Failed -> showImportError(decision.message)
+            is ImportDecision.Plugin -> presentPlugins(listOf(decision.document))
+            is ImportDecision.Plugins -> presentPlugins(decision.documents, skipped = decision.skipped)
+            is ImportDecision.Fetch -> {
+                val body = repository.plugins.fetchBody(decision.url)
+                when (val next = ImportFormatRouter.route(body)) {
+                    is ImportDecision.Fetch -> showImportError("地址返回的还是链接，请粘贴插件包或订阅清单。")
+                    is ImportDecision.Plain -> applyPlainImport(body)
+                    else -> applyImportDecision(next, fallbackText = body)
+                }
+            }
+            is ImportDecision.MacCms -> {
+                presentSubscription(SubscriptionParser.parse(decision.json, _allowHttpSources.value), "")
+            }
+            is ImportDecision.Playlist, is ImportDecision.Plain -> applyPlainImport(fallbackText)
+        }
+    }
+
+    private suspend fun applyPlainImport(text: String) {
+        if (!SubscriptionParser.looksLike(text)) {
+            showImportError("这不是资源站订阅清单。")
+            return
+        }
+        presentSubscription(SubscriptionParser.parse(text, _allowHttpSources.value), "")
+    }
+
+    private fun showImportError(message: String) {
+        _subscriptionError.value = message
+        requestPlace(ShellNavigation.openImport())
+    }
+
+    private fun importFailureMessage(error: Exception, fallback: String): String {
+        return when (error) {
+            is com.holyvideo.app.plugin.PluginInputException -> error.message ?: fallback
+            is CmsError -> error.message ?: fallback
+            else -> error.message ?: fallback
         }
     }
 
@@ -706,12 +689,16 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun presentPlugins(documents: List<PluginDocument>) {
+    private suspend fun presentPlugins(documents: List<PluginDocument>, skipped: List<String> = emptyList()) {
         pluginDocuments = documents
         val installed = repository.plugins.installedIds()
         _pluginPreview.value = PluginPreviewUi(PluginPreview.items(documents, installed))
         _pluginProbe.value = emptyMap()
-        _subscriptionError.value = ""
+        _subscriptionError.value = if (skipped.isEmpty()) {
+            ""
+        } else {
+            "已跳过 ${skipped.size} 个源：${skipped.joinToString("；")}"
+        }
         requestPlace(ShellNavigation.openImport())
     }
 

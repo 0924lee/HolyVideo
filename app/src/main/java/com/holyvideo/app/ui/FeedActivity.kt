@@ -544,7 +544,9 @@ class FeedActivity : AppCompatActivity() {
         if (incoming?.action != Intent.ACTION_VIEW) return
         val data = incoming.data ?: return
         if (!data.scheme.equals("hghubx", ignoreCase = true)) return
-        libraryModel.previewSubscriptionText(data.toString())
+        // Deep links carry hghubx://import?url=… which routes to Fetch; the URL
+        // preview path downloads then re-routes. Text preview used to drop Fetch.
+        libraryModel.previewSubscriptionUrl(data.toString())
         incoming.data = null
     }
 

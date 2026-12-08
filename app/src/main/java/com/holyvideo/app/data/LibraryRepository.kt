@@ -186,6 +186,12 @@ class LibraryRepository(
             }
             when (val decision = ImportFormatRouter.route(text)) {
                 is ImportDecision.Plugin -> pluginDocuments += decision.document
+                is ImportDecision.Plugins -> {
+                    pluginDocuments += decision.documents
+                    decision.skipped.forEach { reason ->
+                        earlyErrors += "${file.displayName}：已跳过 $reason"
+                    }
+                }
                 is ImportDecision.MacCms -> subscriptionTexts += decision.json
                 is ImportDecision.Failed -> earlyErrors += "${file.displayName}：${decision.message}"
                 is ImportDecision.Playlist, is ImportDecision.Plain, is ImportDecision.Fetch -> {

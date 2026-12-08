@@ -12,6 +12,7 @@ import java.net.URLDecoder
 
 sealed class ImportDecision {
     data class Plugin(val document: PluginDocument) : ImportDecision()
+    data class Plugins(val documents: List<PluginDocument>, val skipped: List<String> = emptyList()) : ImportDecision()
     data class Fetch(val url: String) : ImportDecision()
     data class MacCms(val json: String) : ImportDecision()
     data class Playlist(val text: String) : ImportDecision()
@@ -27,16 +28,19 @@ object ImportFormatRouter {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     fun route(raw: String): ImportDecision {
-        val text = raw.removePrefix("\uFEFF").trim()
+        val text = raw.removePrefix("﻿").trim()
         if (text.isEmpty()) return ImportDecision.Failed("请输入内容。")
         if (text.startsWith("hghubx://")) return deepLink(text)
         if (ShareCode.matches(text)) return share(text)
         if (PluginPackageParser.looksLikePackage(text)) return pluginOrFail(text)
+        if (PluginPackageParser.looksLikeBundle(text)) return bundleOrFail(text)
         val revealed = CmsPayload.reveal(text)
         if (revealed != text && PluginPackageParser.looksLikePackage(revealed)) return pluginOrFail(revealed)
+        if (revealed != text && PluginPackageParser.looksLikeBundle(revealed)) return bundleOrFail(revealed)
         if (ShareCode.matches(revealed)) return share(revealed)
         if (SubscriptionParser.looksLike(revealed)) return ImportDecision.MacCms(revealed)
         if (hasPosts(revealed)) return ImportDecision.Playlist(revealed)
+        if (plainHttpsUrl(text)) return httpsAddress(text)
         return ImportDecision.Plain(text)
     }
 
@@ -66,6 +70,16 @@ object ImportFormatRouter {
         }
     }
 
+    private fun plainHttpsUrl(text: String): Boolean {
+        if (!text.startsWith("https://", ignoreCase = true)) return false
+        if (text.any { it.isWhitespace() }) return false
+        if (text.startsWith("{") || text.startsWith("[")) return false
+        return when (CmsUrls.classifyApi(text)) {
+            is ApiClass.Https -> true
+            else -> false
+        }
+    }
+
     private fun share(text: String): ImportDecision {
         val json = try {
             ShareCode.decode(text)
@@ -80,6 +94,19 @@ object ImportFormatRouter {
             ImportDecision.Plugin(PluginPackageParser.parse(text))
         } catch (error: PluginInputException) {
             ImportDecision.Failed(error.message ?: "这不是可用的插件包。")
+        }
+    }
+
+    private fun bundleOrFail(text: String): ImportDecision {
+        return try {
+            val (documents, skipped) = PluginPackageParser.parseBundle(text)
+            if (documents.size == 1 && skipped.isEmpty()) {
+                ImportDecision.Plugin(documents.single())
+            } else {
+                ImportDecision.Plugins(documents, skipped)
+            }
+        } catch (error: PluginInputException) {
+            ImportDecision.Failed(error.message ?: "这不是可用的合集。")
         }
     }
 

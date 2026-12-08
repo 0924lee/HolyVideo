@@ -1122,6 +1122,8 @@ class PluginRepository(
 
     suspend fun fetchPackage(url: String): PluginDocument = PluginPackageParser.parse(fetchText(url))
 
+    suspend fun fetchBody(url: String): String = fetchText(url)
+
     private suspend fun fetchText(url: String): String {
         if (!url.startsWith("https://")) throw PluginInputException("更新地址只接受 HTTPS。")
         if (CmsUrls.blockedHost(CmsUrls.host(url))) throw PluginInputException("不能访问内网或本机地址。")
