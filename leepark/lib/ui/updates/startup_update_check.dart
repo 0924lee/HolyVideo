@@ -5,23 +5,20 @@ import 'package:flutter/widgets.dart';
 
 import '../../core/app_lock.dart';
 import '../../core/settings.dart';
-import '../../engine/app_updater.dart';
 import '../../engine/source_updater.dart';
 import 'update_prompt.dart';
 
-/// 启动检查先完成软件和插件检查，再按优先级等待用户逐项确认。
+/// 启动时检查官方插件更新，并在可交互时逐项提示用户确认。
 class StartupUpdateCheck extends StatefulWidget {
   const StartupUpdateCheck({
     super.key,
     required this.child,
-    this.appUpdater,
     this.sourceUpdater,
     this.visibilityChanges,
     this.canPrompt,
   });
 
   final Widget child;
-  final AppUpdater? appUpdater;
   final SourceUpdater? sourceUpdater;
   final Listenable? visibilityChanges;
   final bool Function()? canPrompt;
@@ -30,33 +27,21 @@ class StartupUpdateCheck extends StatefulWidget {
   State<StartupUpdateCheck> createState() => _StartupUpdateCheckState();
 }
 
-class _PendingPrompt {
-  const _PendingPrompt.app(this.app) : sources = null;
-  const _PendingPrompt.sources(this.sources) : app = null;
-
-  final AppUpdateResult? app;
-  final SourceUpdateResult? sources;
-}
-
 class _StartupUpdateCheckState extends State<StartupUpdateCheck>
     with WidgetsBindingObserver {
-  final _pending = Queue<_PendingPrompt>();
-  final _seenApps = <String>{};
+  final _pending = Queue<SourceUpdateResult>();
   final _seenSources = <String>{};
   final _seenRemoved = <String>{};
   late Listenable _visibilityChanges;
   late bool _foreground;
-  late bool _appEnabled;
   late bool _sourcesEnabled;
   ModalRoute<dynamic>? _route;
   bool _showing = false;
   bool _drainScheduled = false;
   bool _checkingSources = false;
   bool _initialChecksComplete = false;
-  int _appGeneration = 0;
   int _sourceGeneration = 0;
 
-  AppUpdater get _appUpdater => widget.appUpdater ?? AppUpdater.instance;
   SourceUpdater get _sourceUpdater =>
       widget.sourceUpdater ?? SourceUpdater.instance;
 
@@ -66,7 +51,6 @@ class _StartupUpdateCheckState extends State<StartupUpdateCheck>
     final binding = WidgetsBinding.instance;
     final state = binding.lifecycleState;
     _foreground = state == null || state == AppLifecycleState.resumed;
-    _appEnabled = AppSettings.instance.autoAppUpdates;
     _sourcesEnabled = AppSettings.instance.autoSourceUpdates;
     _visibilityChanges = widget.visibilityChanges ?? AppLock.instance;
     _visibilityChanges.addListener(_scheduleDrain);
@@ -79,8 +63,6 @@ class _StartupUpdateCheckState extends State<StartupUpdateCheck>
   }
 
   Future<void> _runInitialChecks() async {
-    // 软件版本是用户需要优先处理的更新，插件检查在它完成后开始。
-    await _checkApp();
     await _checkSources(force: true);
     if (!mounted) return;
     _initialChecksComplete = true;
@@ -108,34 +90,15 @@ class _StartupUpdateCheckState extends State<StartupUpdateCheck>
   }
 
   final _settings = AppSettings.instance.watch(const {
-    'autoAppUpdates',
     'autoSourceUpdates',
   });
 
   void _settingsChanged() {
     final settings = AppSettings.instance;
-    if (_appEnabled && !settings.autoAppUpdates) _appGeneration++;
     if (_sourcesEnabled && !settings.autoSourceUpdates) _sourceGeneration++;
-    _appEnabled = settings.autoAppUpdates;
     _sourcesEnabled = settings.autoSourceUpdates;
-    _pending.removeWhere(
-      (item) => item.app != null ? !_appEnabled : !_sourcesEnabled,
-    );
+    if (!_sourcesEnabled) _pending.clear();
     _scheduleDrain();
-  }
-
-  Future<void> _checkApp() async {
-    if (!_appEnabled) return;
-    final generation = _appGeneration;
-    try {
-      final result = await _appUpdater.checkOnLaunch();
-      if (!mounted || !_appEnabled || generation != _appGeneration) return;
-      if (result?.release == null || result?.failure != null) return;
-      _pending.add(_PendingPrompt.app(result!));
-      _scheduleDrain();
-    } catch (_) {
-      // 自动检查失败静默；用户可在设置中手动重试。
-    }
   }
 
   Future<void> _checkSources({bool force = false}) async {
@@ -154,7 +117,7 @@ class _StartupUpdateCheckState extends State<StartupUpdateCheck>
       // 间隔内未实际检查时不消费旧结果或手动检查的历史结果。
       if (result == null || identical(previousResult, result)) return;
       if (!result.hasChanges) return;
-      _pending.add(_PendingPrompt.sources(result));
+      _pending.add(result);
       _scheduleDrain();
     } catch (_) {
       // 自动检查失败静默；用户可在设置中手动重试。
@@ -195,71 +158,43 @@ class _StartupUpdateCheckState extends State<StartupUpdateCheck>
   Future<void> _drain() async {
     if (_showing || !_canShow) return;
     while (_pending.isNotEmpty && _canShow) {
-      final pending = _pending.removeFirst();
-      final app = pending.app;
-      final sources = pending.sources;
-      if (app != null) {
-        final latest = _appUpdater.lastResult;
-        if (latest != null && !identical(app, latest)) continue;
-        final version = app.release!.version;
-        if (!_appEnabled ||
-            AppSettings.instance.ignoredAppUpdate == version ||
-            !_seenApps.add(version)) {
-          continue;
-        }
-      } else {
-        if (!_sourcesEnabled ||
-            sources == null ||
-            !identical(sources, _sourceUpdater.lastResult)) {
-          continue;
-        }
-        bool shouldPrompt(SourceUpdateCandidate candidate) =>
-            candidate.source.version == candidate.version &&
-            candidate.source.origin == candidate.origin &&
-            AppSettings.instance.ignoredSourceUpdates[candidate.entry.key] !=
-                candidate.entry.version &&
-            !_seenSources.contains(_sourceVersion(candidate));
-        final available = sources.available.where(shouldPrompt).toList();
-        final requiresAppUpdate = sources.requiresAppUpdate
-            .where(shouldPrompt)
-            .toList();
-        final removed = sources.removed
-            .where((source) => _seenRemoved.add(source.key))
-            .toList();
-        if (available.isEmpty && requiresAppUpdate.isEmpty && removed.isEmpty) {
-          continue;
-        }
-        _seenSources.addAll(
-          [...available, ...requiresAppUpdate].map(_sourceVersion),
-        );
-        if (!mounted) return;
-        _showing = true;
-        try {
-          await showSourceUpdatePrompt(
-            context,
-            SourceUpdateResult(
-              available: available,
-              requiresAppUpdate: requiresAppUpdate,
-              checked: sources.checked,
-              removed: removed,
-              failures: sources.failures,
-            ),
-            _sourceUpdater,
-          );
-        } finally {
-          _showing = false;
-        }
+      final sources = _pending.removeFirst();
+      if (!_sourcesEnabled || !identical(sources, _sourceUpdater.lastResult)) {
         continue;
       }
+      bool shouldPrompt(SourceUpdateCandidate candidate) =>
+          candidate.source.version == candidate.version &&
+          candidate.source.origin == candidate.origin &&
+          AppSettings.instance.ignoredSourceUpdates[candidate.entry.key] !=
+              candidate.entry.version &&
+          !_seenSources.contains(_sourceVersion(candidate));
+      final available = sources.available.where(shouldPrompt).toList();
+      final requiresAppUpdate = sources.requiresAppUpdate
+          .where(shouldPrompt)
+          .toList();
+      final removed = sources.removed
+          .where((source) => _seenRemoved.add(source.key))
+          .toList();
+      if (available.isEmpty && requiresAppUpdate.isEmpty && removed.isEmpty) {
+        continue;
+      }
+      _seenSources.addAll(
+        [...available, ...requiresAppUpdate].map(_sourceVersion),
+      );
       if (!mounted) return;
       _showing = true;
       try {
-        final handled = await showAppUpdatePrompt(context, app);
-        if (!handled) {
-          _seenApps.remove(app.release!.version);
-          _pending.addFirst(pending);
-          return;
-        }
+        await showSourceUpdatePrompt(
+          context,
+          SourceUpdateResult(
+            available: available,
+            requiresAppUpdate: requiresAppUpdate,
+            checked: sources.checked,
+            removed: removed,
+            failures: sources.failures,
+          ),
+          _sourceUpdater,
+        );
       } finally {
         _showing = false;
       }

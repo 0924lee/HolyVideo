@@ -196,19 +196,6 @@ class MainActivity : FlutterFragmentActivity() {
                         try { result.success(SubscriptionNotifications.send(this, call.arguments as Map<*, *>)) }
                         catch (_: Exception) { result.success(false) }
                     }
-                    "appUpdateAbis" -> result.success(Build.SUPPORTED_ABIS.toList())
-                    "appUpdatePermission" -> {
-                        try {
-                            AppInstaller(this).openPermission()
-                            result.success(null)
-                        } catch (_: Exception) { result.error("UPDATE_PERMISSION", "UPDATE_PERMISSION", null) }
-                    }
-                    "appUpdateInstall" -> {
-                        try {
-                            val args = call.arguments as Map<*, *>
-                            result.success(AppInstaller(this).install(args["path"] as String, args["version"] as String))
-                        } catch (_: Exception) { result.error("UPDATE_INSTALL", "UPDATE_INSTALL", null) }
-                    }
                     "terminateSourceRenderer" -> {
                         val id = call.arguments as? String
                         val plugin = flutterEngine.plugins.get(InAppWebViewFlutterPlugin::class.java) as? InAppWebViewFlutterPlugin
