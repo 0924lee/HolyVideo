@@ -4,6 +4,9 @@
 
 ## 1.7
 
+- **1.7.168**：尚未对外发布，不是对外正式 OTA。以 1.7.166 为基线，**显式回退** 1.7.167 方向（无 FlutterEngineCache 保活、无 Fade/CoverHero 单图飞行、无跟手预取增量）。仅继续放大封面内存：钉扎 2400、ImageCache 约 3GB/10000 张；LMK 风险更高。保留 166 全部管线优化。测试包 versionCode 193。
+- **1.7.166**：尚未对外发布，不是对外正式 OTA。秘密基地 LeePark 同时落地低风险管线与吃内存换跟手：ImageStore 短哈希同步+异步盘 IO、解密长驻 isolate 池；根级 ImageScrollBinder；信息流分页停稳写入与媒体分批挂载；详情预览改懒构建 SliverGrid；历史/评论/下载改 builder；播放页进度与外壳解耦；WebView 进度局部刷新；OnVisible 滑动降频；启动 trim 延后。钉扎 1200、ImageCache 约 1.5GB/5000 张，停稳预解码与相邻分类解码，阅读器 precacheImage（默认窗口 8），画廊屏幕尺寸解码。未做常驻引擎/新转场。测试包 versionCode 191。
+
 - **1.7.150**：测试版本 versionCode 175。嵌入的 LeePark 仍在独立进程。前台用固定源帧率投票钉住当前分辨率的最高刷新（设置里选手动 60Hz 时仍锁 60），显示器变化时马上再申请，离开前台撤票。进入「秘密基地」或首页进后台时，主进程放掉 GSY、Media3 播放器与解码器，并停掉邻条预取和当前条下载；回到资源页不自动开播，回到播放页再按进度重建。资源页右上角菜单在「资源导出」下面是「秘密基地」，点它打开嵌入的 LeePark；导入方式里不再列「网站」。已经在资源页上的网站卡点进去仍打开 LeePark。站点管理和翻译包的官方仓库基地址改为 `drdon1234/Hentai-Park`。设置首页不再列出「关于」。应用发布更新地址不变。正式 OTA 仍是 1.7.132 / 157。
 - **1.7.149**：测试版本 versionCode 174。嵌入的 LeePark 仍在独立进程。这一页在 Flutter 引擎和 Surface 创建前就按当前分辨率请求最高刷新，并给 Flutter 的 Surface 设帧率，让列表滑动对齐 HolyVideo 资源页和设置页的高刷新。预测性返回保持关闭。正式 OTA 仍是 1.7.132 / 157。
 - **1.7.148**：测试版本 versionCode 173。嵌入的 LeePark 改到独立进程 `com.holyvideo.app:leepark`，和 HolyVideo 主进程分开主线程与内存。下载、语音、订阅任务和更新用的 FileProvider 跟 LeePark 的 MethodChannel 留在这个进程。LeePark 进程只装崩溃日志，不起资料库、邻条预取、播放器缓存、PikPak 和挑战页。它的 WebView 使用单独数据目录，避免和主进程里已有的网页一起崩。这一页关掉预测性返回，普通返回仍可用：内页回上一层，根页面先回首页，再按一次才回到 HolyVideo。首页被盖住时停掉邻条预取、Telegram 邻条下载和 PikPak 预热，回到播放页再恢复。X、Telegram、PikPak、文件、订阅和 QuickJS 仍在主进程。正式 OTA 仍是 1.7.132 / 157。

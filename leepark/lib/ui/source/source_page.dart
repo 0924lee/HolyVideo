@@ -9,6 +9,7 @@ import '../../core/models.dart';
 import '../../core/settings.dart';
 import '../../engine/source_manager.dart';
 import '../../images/cover_retention.dart';
+import '../../images/cover_prefetch.dart';
 import '../../images/image_store.dart';
 import '../../images/image_tasks.dart';
 import '../album/open_album.dart';
@@ -80,19 +81,41 @@ class _SourcePageState extends State<SourcePage> {
     }
   }
 
+  bool _tabPressure = false;
+
   void _onTabsChanged() {
     final controller = _tabs;
     if (controller == null || !mounted) return;
     final settled = !controller.indexIsChanging;
     final index = controller.index;
+    // 横向切分类期间压低图片调度（根 binder 也可能收到，这里双保险用 refcount）。
+    if (!settled && !_tabPressure) {
+      _tabPressure = true;
+      ImageScrollPressure.enter();
+    } else if (settled && _tabPressure) {
+      _tabPressure = false;
+      ImageScrollPressure.leave();
+    }
     final changed = index != _activeFeed || settled != _tabsSettled;
     if (!changed) return;
+    // 仅当分类索引或 settled 变化时重建；保留原语义。
     setState(() {
       _activeFeed = index;
       _tabsSettled = settled;
       if (settled) _settleGeneration++;
     });
-    if (settled) _scheduleAdjacentPrefetch();
+    if (settled) {
+      _scheduleAdjacentPrefetch();
+      final feeds = _feeds;
+      final index = _activeFeed;
+      CoverRecycleScheduler.schedule(
+        shouldAbort: () => !mounted,
+        recycle: () async {
+          if (!mounted || index < 0 || index >= feeds.length) return;
+          _feedKeys[feeds[index].key]?.currentState?.scheduleAheadCoverWarm();
+        },
+      );
+    }
   }
 
   void _scheduleAdjacentPrefetch() {
@@ -122,6 +145,10 @@ class _SourcePageState extends State<SourcePage> {
 
   @override
   void dispose() {
+    if (_tabPressure) {
+      _tabPressure = false;
+      ImageScrollPressure.leave();
+    }
     _tabs?.removeListener(_onTabsChanged);
     _tabs = null;
     _sources.releaseRuntime(widget.sourceKey);
@@ -691,6 +718,20 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
               )
               .then((_) {}, onError: (_) {}),
         );
+        // 相邻分类首屏：字节预热后再解码钉扎（有把握的屏幕尺寸估算）。
+        if (mounted) {
+          final size = MediaQuery.sizeOf(context);
+          final cols = 3;
+          final tile = Size(size.width / cols, size.width / cols / 0.7);
+          unawaited(
+            CoverPrefetch.warm(
+              context,
+              source: item.source,
+              url: url,
+              logicalSize: tile,
+            ),
+          );
+        }
       }
     } catch (_) {
       // 预取失败时切过去仍走正常 loadMore。
@@ -728,6 +769,26 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
     if (oldWidget.retainDecodedCovers && !widget.retainDecodedCovers) {
       _scheduleIdleCoverRecycle();
     }
+  }
+
+  void scheduleAheadCoverWarm() {
+    if (!mounted || !widget.allowCoverReveal) return;
+    final items = _controller.items;
+    if (items.isEmpty) return;
+    final size = MediaQuery.sizeOf(context);
+    final tile = Size(size.width / 3, size.width / 3 / 0.7);
+    final covers = [
+      for (final item in items)
+        if (item.cover.isNotEmpty) (source: item.source, url: item.cover),
+    ];
+    // 大约从当前可见偏后一点开始（无精确 firstVisible 时从中部起）。
+    final start = (covers.length / 4).floor().clamp(0, covers.length);
+    CoverPrefetch.warmRange(
+      context,
+      covers: covers,
+      start: start,
+      logicalSize: tile,
+    );
   }
 
   void _scheduleIdleCoverRecycle() {

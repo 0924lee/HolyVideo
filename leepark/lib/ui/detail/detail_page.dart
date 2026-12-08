@@ -730,11 +730,9 @@ class _DetailPageState extends State<DetailPage> with RouteAware {
       if (!isVideo &&
           !_isGame &&
           (d.thumbnails.isNotEmpty || _m?.can('thumbnails') == true))
-        SliverToBoxAdapter(
-          child: ThumbnailSection(
-            detail: d,
-            onOpen: (page) => _read(page: page),
-          ),
+        ...ThumbnailSection.slivers(
+          detail: d,
+          onOpen: (page) => _read(page: page),
         ),
       if (d.series.isNotEmpty)
         SliverToBoxAdapter(

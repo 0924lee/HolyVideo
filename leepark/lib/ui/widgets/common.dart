@@ -109,6 +109,7 @@ class CoverImage extends StatefulWidget {
     this.title = '',
     this.mediaKind,
     this.onReady,
+    this.decodeSize,
   });
   final String source;
   final String url;
@@ -121,6 +122,9 @@ class CoverImage extends StatefulWidget {
   final String title;
   final MediaKind? mediaKind;
   final VoidCallback? onReady;
+
+  /// 父级已知逻辑像素尺寸时传入，跳过 LayoutBuilder。
+  final Size? decodeSize;
 
   @override
   State<CoverImage> createState() => _CoverImageState();
@@ -197,7 +201,8 @@ class _CoverImageState extends State<CoverImage> {
   @override
   void dispose() {
     _stopPressureListen();
-    _unpinCurrent();
+    // 1.7.166：钉扎改全局 LRU，dispose 不再 unpin，滑回可直接命中已解码图。
+    _pinnedProvider = null;
     super.dispose();
   }
 
@@ -344,7 +349,7 @@ class _CoverImageState extends State<CoverImage> {
         : null;
     final provider = ParkImage.url(widget.source, widget.url);
     if (width != null && height != null) {
-      return _CoverImageProvider(
+      return CoverDecodeProvider(
         provider,
         Size(width.toDouble(), height.toDouble()),
         widget.fit,
@@ -392,8 +397,7 @@ class _CoverImageState extends State<CoverImage> {
           _ => Icons.collections_bookmark_outlined,
         });
       } else {
-        child = LayoutBuilder(
-          builder: (context, constraints) {
+        Widget buildCover(BoxConstraints constraints) {
             final logical = Size(
               constraints.hasBoundedWidth ? constraints.maxWidth : 0,
               constraints.hasBoundedHeight ? constraints.maxHeight : 0,
@@ -446,8 +450,15 @@ class _CoverImageState extends State<CoverImage> {
                 return _placeholder(colors, Icons.broken_image_outlined);
               },
             );
-          },
-        );
+        }
+        final fixed = widget.decodeSize;
+        if (fixed != null && fixed.width > 0 && fixed.height > 0) {
+          child = buildCover(BoxConstraints.tight(fixed));
+        } else {
+          child = LayoutBuilder(
+            builder: (context, constraints) => buildCover(constraints),
+          );
+        }
         final image = child;
         // 隐私模糊保持常挂 ImageFiltered，不在滑动起停拆挂（避免整表树结构闪）。
         // 无模糊时也不挂 ListenableBuilder。
@@ -485,19 +496,19 @@ class _CoverImageState extends State<CoverImage> {
 
 /// Decode enough pixels for the actual fit without enlarging the original.
 /// A wide image filling a tall cover needs its height, not just its width.
-class _CoverImageProvider extends ImageProvider<_CoverImageProvider> {
-  const _CoverImageProvider(this.image, this.size, this.fit);
+class CoverDecodeProvider extends ImageProvider<CoverDecodeProvider> {
+  const CoverDecodeProvider(this.image, this.size, this.fit);
   final ParkImage image;
   final Size size;
   final BoxFit fit;
 
   @override
-  Future<_CoverImageProvider> obtainKey(ImageConfiguration configuration) =>
+  Future<CoverDecodeProvider> obtainKey(ImageConfiguration configuration) =>
       SynchronousFuture(this);
 
   @override
   ImageStreamCompleter loadImage(
-    _CoverImageProvider key,
+    CoverDecodeProvider key,
     ImageDecoderCallback decode,
   ) {
     final completer = image.loadImage(
@@ -532,7 +543,7 @@ class _CoverImageProvider extends ImageProvider<_CoverImageProvider> {
 
   @override
   bool operator ==(Object other) =>
-      other is _CoverImageProvider &&
+      other is CoverDecodeProvider &&
       image == other.image &&
       size == other.size &&
       fit == other.fit;

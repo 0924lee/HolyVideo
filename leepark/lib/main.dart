@@ -41,6 +41,7 @@ import 'ui/kit/fold_viewport.dart';
 import 'ui/lock/lock_screen.dart';
 import 'ui/nav.dart';
 import 'ui/shell.dart';
+import 'ui/widgets/image_scroll_binder.dart';
 import 'ui/startup/startup_gate.dart';
 import 'ui/theme.dart';
 import 'ui/widgets/storage_save_notice.dart';
@@ -159,7 +160,14 @@ Future<void> _start() async {
                 return null;
               }),
         );
-        unawaited(ImageStore.instance.trim());
+        // trim 含目录索引+stat，延后到首屏之后，避免堵进场。
+        Future<void>.delayed(const Duration(seconds: 3), () {
+          unawaited(
+            ImageStore.instance.trim().catchError(
+              (Object e) => AppLog.error(e, event: 'image_cache'),
+            ),
+          );
+        });
       });
     },
   ]);
@@ -206,12 +214,15 @@ class ParkApp extends StatelessWidget {
           theme: ParkTheme.of(Brightness.light, accent),
           darkTheme: ParkTheme.of(Brightness.dark, accent),
           home: const Shell(),
-          builder: (context, child) => _LanguageRefresh(
-            child: _SystemNavInset(
-              child: FoldViewport(
-                child: LockGate(
-                  child: StorageSaveNotice(
-                    child: child ?? const SizedBox.shrink(),
+          builder: (context, child) => ImageScrollBinder(
+            allDepths: true,
+            child: _LanguageRefresh(
+              child: _SystemNavInset(
+                child: FoldViewport(
+                  child: LockGate(
+                    child: StorageSaveNotice(
+                      child: child ?? const SizedBox.shrink(),
+                    ),
                   ),
                 ),
               ),

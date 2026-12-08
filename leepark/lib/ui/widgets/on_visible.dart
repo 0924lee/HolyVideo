@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
+import '../../images/image_tasks.dart';
+
 /// Reports visibility after layout, clipped by every enclosing scroll viewport.
 /// A built item in a shrink-wrapped or cached list is not necessarily visible.
 class OnVisible extends StatefulWidget {
@@ -16,6 +18,7 @@ class _OnVisibleState extends State<OnVisible> {
   final Set<ScrollPosition> _positions = {};
   bool? _visible;
   bool _scheduled = false;
+  bool _waitingIdle = false;
   bool _routeCurrent = true;
   Animation<double>? _routeAnimation;
   Animation<double>? _coverAnimation;
@@ -63,8 +66,23 @@ class _OnVisibleState extends State<OnVisible> {
     _schedule();
   }
 
+  void _onScrollIdle() {
+    if (ImageScrollPressure.active) return;
+    ImageScrollPressure.listenable.removeListener(_onScrollIdle);
+    _waitingIdle = false;
+    if (mounted) _schedule();
+  }
+
   void _schedule() {
-    if (_scheduled || !mounted) return;
+    if (!mounted) return;
+    // 滑动中降频：昂贵几何探测延到停稳。
+    if (ImageScrollPressure.active) {
+      if (_waitingIdle) return;
+      _waitingIdle = true;
+      ImageScrollPressure.listenable.addListener(_onScrollIdle);
+      return;
+    }
+    if (_scheduled) return;
     _scheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scheduled = false;
@@ -123,6 +141,10 @@ class _OnVisibleState extends State<OnVisible> {
 
   @override
   void dispose() {
+    if (_waitingIdle) {
+      ImageScrollPressure.listenable.removeListener(_onScrollIdle);
+      _waitingIdle = false;
+    }
     _routeAnimation?.removeListener(_schedule);
     _coverAnimation?.removeListener(_schedule);
     for (final position in _positions) {

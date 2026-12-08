@@ -84,8 +84,16 @@ abstract class _ReaderBase extends State<ReaderPage> {
   Timer? _saveTimer;
   CancelToken? _request;
   late final _preloader = PagePreloader((index, token) async {
-    await _provider(index)
-        .loadBytes(cancelToken: token, priority: ImagePriority.preload);
+    final provider = _provider(index);
+    await provider.loadBytes(
+      cancelToken: token,
+      priority: ImagePriority.preload,
+    );
+    if (!mounted || token.isCancelled) return;
+    // 预载字节后再 precacheImage 解码，翻页少等一拍。
+    try {
+      await precacheImage(provider, context);
+    } catch (_) {}
   });
 
   String get _source => widget.work.source;

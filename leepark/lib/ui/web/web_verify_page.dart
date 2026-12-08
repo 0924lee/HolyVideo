@@ -56,7 +56,7 @@ class WebVerifyPage extends StatefulWidget {
 class _WebVerifyPageState extends State<WebVerifyPage> {
   InAppWebViewController? _c;
   InAppWebViewKeepAlive _keepAlive = InAppWebViewKeepAlive();
-  double _progress = 0;
+  final _progressNotifier = ValueNotifier<double>(0);
   bool _done = false;
   Timer? _poll;
   String _status = '';
@@ -231,7 +231,7 @@ class _WebVerifyPageState extends State<WebVerifyPage> {
       _browserFailed = false;
       _browserReady = false;
       _loading = true;
-      _progress = 0;
+      _progressNotifier.value = 0;
       _done = false;
       _navigationGeneration++;
       _browserGeneration++;
@@ -241,6 +241,7 @@ class _WebVerifyPageState extends State<WebVerifyPage> {
 
   @override
   void dispose() {
+    _progressNotifier.dispose();
     _logLogin('close', _done ? 'success' : 'cancelled');
     _poll?.cancel();
     _unregisterSession?.call();
@@ -269,7 +270,7 @@ class _WebVerifyPageState extends State<WebVerifyPage> {
           !_sourceAllowed(actual)) {
         return;
       }
-      if (_loading || _progress < 1 || _browserFailed) return;
+      if (_loading || _progressNotifier.value < 1 || _browserFailed) return;
       final title = await c.getTitle() ?? '';
       final html =
           '${await c.evaluateJavascript(source: "document.documentElement ? document.documentElement.outerHTML.slice(0, 4 * 1024 * 1024) : ''") ?? ''}';
@@ -449,9 +450,12 @@ class _WebVerifyPageState extends State<WebVerifyPage> {
         ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(3),
-          child: _progress < 1
-              ? LinearProgressIndicator(value: _progress, minHeight: 3)
-              : const SizedBox(height: 3),
+          child: ValueListenableBuilder<double>(
+            valueListenable: _progressNotifier,
+            builder: (context, progress, _) => progress < 1
+                ? LinearProgressIndicator(value: progress, minHeight: 3)
+                : const SizedBox(height: 3),
+          ),
         ),
       ),
       body: Column(
@@ -564,7 +568,7 @@ class _WebVerifyPageState extends State<WebVerifyPage> {
                         // 在 onLoadStart 到来前就让旧页面的登录检查失效。
                         _navigationGeneration++;
                         _loading = true;
-                        _progress = 0;
+                        _progressNotifier.value = 0;
                       }
                       _trackSourceUri(url!);
                       return NavigationActionPolicy.ALLOW;
@@ -572,7 +576,7 @@ class _WebVerifyPageState extends State<WebVerifyPage> {
                     onLoadStart: (controller, url) async {
                       _navigationGeneration++;
                       _loading = true;
-                      _progress = 0;
+                      _progressNotifier.value = 0;
                       if (!_allowed(url?.toString())) {
                         _logLogin('navigation', 'blocked');
                         await controller.stopLoading();
@@ -588,7 +592,7 @@ class _WebVerifyPageState extends State<WebVerifyPage> {
                     },
                     onProgressChanged: (_, p) {
                       if (mounted && !_sessionClosed) {
-                        setState(() => _progress = p / 100);
+                        _progressNotifier.value = p / 100;
                       }
                     },
                     onLoadStop: (_, url) {

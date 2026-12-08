@@ -513,7 +513,7 @@ class AppSettings extends ChangeNotifier {
       ).clamp(0, ReaderMode.values.length - 1)];
   set readerMode(ReaderMode m) => _set('readerMode', m.index);
 
-  int get preloadPages => _get('preloadPages', 4);
+  int get preloadPages => _get('preloadPages', 8);
   set preloadPages(int v) => _set('preloadPages', v);
 
   static const maxShortVideoPreloadCount = 20;

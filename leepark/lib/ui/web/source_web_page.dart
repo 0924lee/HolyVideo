@@ -29,7 +29,7 @@ class _SourceWebPageState extends State<SourceWebPage> {
   final _keepAlive = InAppWebViewKeepAlive();
   InAppWebViewController? _controller;
   void Function()? _unregister;
-  double _progress = 0;
+  final _progressNotifier = ValueNotifier<double>(0);
   String _title = '';
   bool _ready = false, _failed = false, _closed = false;
 
@@ -81,6 +81,7 @@ class _SourceWebPageState extends State<SourceWebPage> {
 
   @override
   void dispose() {
+    _progressNotifier.dispose();
     _closed = true;
     _unregister?.call();
     PendingDisposals.instance.add(
@@ -121,9 +122,12 @@ class _SourceWebPageState extends State<SourceWebPage> {
         ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(3),
-          child: _progress < 1 && !_failed
-              ? LinearProgressIndicator(value: _progress, minHeight: 3)
-              : const SizedBox(height: 3),
+          child: ValueListenableBuilder<double>(
+            valueListenable: _progressNotifier,
+            builder: (context, progress, _) => progress < 1 && !_failed
+                ? LinearProgressIndicator(value: progress, minHeight: 3)
+                : const SizedBox(height: 3),
+          ),
         ),
       ),
       body: _failed
@@ -153,7 +157,7 @@ class _SourceWebPageState extends State<SourceWebPage> {
                 if (mounted) setState(() => _title = title ?? '');
               },
               onProgressChanged: (_, p) {
-                if (mounted) setState(() => _progress = p / 100);
+                if (mounted) _progressNotifier.value = p / 100;
               },
               shouldOverrideUrlLoading: (_, action) async {
                 final uri = action.request.url?.uriValue;

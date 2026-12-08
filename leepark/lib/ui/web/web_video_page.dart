@@ -66,7 +66,7 @@ class _WebVideoPageState extends State<WebVideoPage>
   WebViewEnvironment? _environment;
   Directory? _profileDirectory;
   Object? _error;
-  double _progress = 0;
+  final _progressNotifier = ValueNotifier<double>(0);
   bool _ready = false;
   bool _fullscreen = false;
   ModalRoute<dynamic>? _route;
@@ -211,7 +211,7 @@ class _WebVideoPageState extends State<WebVideoPage>
         _policy = null;
         _error = null;
         _ready = false;
-        _progress = 0;
+        _progressNotifier.value = 0;
       });
       await _release(old, id, oldEnvironment, oldProfile);
       await _routeClosing;
@@ -527,6 +527,7 @@ class _WebVideoPageState extends State<WebVideoPage>
 
   @override
   void dispose() {
+    _progressNotifier.dispose();
     _loadRequest?.cancel('web video page closed');
     Nav.routeObserver.unsubscribe(this);
     _generation++;
@@ -582,12 +583,16 @@ class _WebVideoPageState extends State<WebVideoPage>
               ],
               bottom: PreferredSize(
                 preferredSize: const Size.fromHeight(3),
-                child: _error == null && _progress < 1
-                    ? LinearProgressIndicator(
-                        value: _progress == 0 ? null : _progress,
-                        minHeight: 3,
-                      )
-                    : const SizedBox(height: 3),
+                child: ValueListenableBuilder<double>(
+                  valueListenable: _progressNotifier,
+                  builder: (context, progress, _) =>
+                      _error == null && progress < 1
+                      ? LinearProgressIndicator(
+                          value: progress == 0 ? null : progress,
+                          minHeight: 3,
+                        )
+                      : const SizedBox(height: 3),
+                ),
               ),
             ),
       body: SafeArea(
@@ -681,7 +686,7 @@ class _WebVideoPageState extends State<WebVideoPage>
                   },
                   onProgressChanged: (c, progress) {
                     if (_active(c, session)) {
-                      setState(() => _progress = progress / 100);
+                      _progressNotifier.value = progress / 100;
                     }
                   },
                   onLoadStop: (c, url) {

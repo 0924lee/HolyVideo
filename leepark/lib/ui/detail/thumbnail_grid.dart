@@ -1,3 +1,4 @@
+
 import 'package:flutter/material.dart';
 
 import '../../core/localization.dart';
@@ -91,9 +92,8 @@ class ThumbnailPager extends ChangeNotifier {
   }
 }
 
-/// Page preview grid. Supports plain thumbnails (nLee) and sprite sheets (E-Lee packs
-/// up to 20 thumbnails into one image; each cell shows its own offset window).
-class ThumbnailSection extends StatefulWidget {
+/// 详情页预览：懒构建 [SliverGrid]，不再 shrinkWrap 一次建完全部格子。
+class ThumbnailSection extends StatelessWidget {
   const ThumbnailSection({
     super.key,
     required this.detail,
@@ -102,11 +102,30 @@ class ThumbnailSection extends StatefulWidget {
   final WorkDetail detail;
   final ValueChanged<int> onOpen;
 
+  static List<Widget> slivers({
+    required WorkDetail detail,
+    required ValueChanged<int> onOpen,
+  }) => [
+    _ThumbnailSliverSection(detail: detail, onOpen: onOpen),
+  ];
+
   @override
-  State<ThumbnailSection> createState() => _ThumbnailSectionState();
+  Widget build(BuildContext context) {
+    // 兼容旧嵌入：退回单一 sliver 宿主。
+    return _ThumbnailLegacyColumn(detail: detail, onOpen: onOpen);
+  }
 }
 
-class _ThumbnailSectionState extends State<ThumbnailSection> {
+class _ThumbnailSliverSection extends StatefulWidget {
+  const _ThumbnailSliverSection({required this.detail, required this.onOpen});
+  final WorkDetail detail;
+  final ValueChanged<int> onOpen;
+
+  @override
+  State<_ThumbnailSliverSection> createState() => _ThumbnailSliverSectionState();
+}
+
+class _ThumbnailSliverSectionState extends State<_ThumbnailSliverSection> {
   late ThumbnailPager _pager;
 
   @override
@@ -132,7 +151,7 @@ class _ThumbnailSectionState extends State<ThumbnailSection> {
   }
 
   @override
-  void didUpdateWidget(ThumbnailSection oldWidget) {
+  void didUpdateWidget(covariant _ThumbnailSliverSection oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.detail != widget.detail) {
       _pager.dispose();
@@ -161,105 +180,124 @@ class _ThumbnailSectionState extends State<ThumbnailSection> {
   @override
   Widget build(BuildContext context) {
     final thumbs = _pager.thumbs;
-    if (thumbs.isEmpty && !_pager.hasMore) return const SizedBox.shrink();
+    if (thumbs.isEmpty && !_pager.hasMore) {
+      return const SliverToBoxAdapter(child: SizedBox.shrink());
+    }
     final blur = AppSettings.instance.blurCovers;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SectionHeader(
-          tr('预览'),
-          leading: Icon(
-            Icons.grid_view_rounded,
-            color: context.colors.primary,
-            size: 20,
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverToBoxAdapter(
+          child: SectionHeader(
+            tr('预览'),
+            leading: Icon(
+              Icons.grid_view_rounded,
+              color: context.colors.primary,
+              size: 20,
+            ),
           ),
         ),
-        Padding(
+        SliverPadding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: GridView.builder(
-            shrinkWrap: true,
-            padding: EdgeInsets.zero,
-            physics: const NeverScrollableScrollPhysics(),
+          sliver: SliverGrid(
             gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
               maxCrossAxisExtent: 110,
-              childAspectRatio: 0.7,
+              childAspectRatio: 0.62,
               crossAxisSpacing: 8,
               mainAxisSpacing: 8,
             ),
-            itemCount: thumbs.length,
-            itemBuilder: (context, i) {
-              final t = thumbs[i];
-              final index = t.index ?? i;
-              return InkWell(
-                borderRadius: Radii.small,
-                onTap: () => widget.onOpen(index),
-                child: SelectionContainer.disabled(
-                  child: Column(
-                    children: [
-                      Expanded(
-                        child: ClipRRect(
-                          borderRadius: Radii.small,
-                          child: ColoredBox(
-                            color: context.colors.surfaceContainerHigh,
-                            child: t.isSprite
-                                ? _Sprite(
-                                    source: widget.detail.source,
-                                    thumb: t,
-                                  )
-                                : CoverImage(
-                                    source: widget.detail.source,
-                                    url: t.url,
-                                    radius: 0,
-                                    blur: blur,
-                                  ),
+            delegate: SliverChildBuilderDelegate(
+              (context, i) {
+                final t = thumbs[i];
+                final index = t.index ?? i;
+                return InkWell(
+                  borderRadius: Radii.small,
+                  onTap: () => widget.onOpen(index),
+                  child: SelectionContainer.disabled(
+                    child: Column(
+                      children: [
+                        Expanded(
+                          child: ClipRRect(
+                            borderRadius: Radii.small,
+                            child: ColoredBox(
+                              color: context.colors.surfaceContainerHigh,
+                              child: t.isSprite
+                                  ? _Sprite(
+                                      source: widget.detail.source,
+                                      thumb: t,
+                                    )
+                                  : CoverImage(
+                                      source: widget.detail.source,
+                                      url: t.url,
+                                      radius: 0,
+                                      blur: blur,
+                                    ),
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${index + 1}',
-                        style: context.text.labelSmall?.copyWith(
-                          color: context.colors.onSurfaceVariant,
+                        const SizedBox(height: 2),
+                        Text(
+                          '${index + 1}',
+                          style: context.text.labelSmall?.copyWith(
+                            color: context.colors.onSurfaceVariant,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+              childCount: thumbs.length,
+            ),
           ),
         ),
         if (_pager.hasMore)
-          OnVisible(
-            key: ValueKey(thumbs.length),
-            onVisible: (visible) {
-              if (visible) _more();
-            },
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: _pager.loading
-                    ? const Padding(
-                        padding: EdgeInsets.all(8),
-                        child: SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
+          SliverToBoxAdapter(
+            child: OnVisible(
+              key: ValueKey(thumbs.length),
+              onVisible: (visible) {
+                if (visible) _more();
+              },
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: _pager.loading
+                      ? const Padding(
+                          padding: EdgeInsets.all(8),
+                          child: SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        )
+                      : _pager.automatic && _pager.error == null
+                      ? const SizedBox(height: 36)
+                      : OutlinedButton.icon(
+                          onPressed: () => _more(fromUser: true),
+                          icon: const Icon(Icons.expand_more_rounded),
+                          label: SelectionContainer.disabled(
+                            child: Text(tr('加载更多预览')),
+                          ),
                         ),
-                      )
-                    : _pager.automatic && _pager.error == null
-                    ? const SizedBox(height: 36)
-                    : OutlinedButton.icon(
-                        onPressed: () => _more(fromUser: true),
-                        icon: const Icon(Icons.expand_more_rounded),
-                        label: SelectionContainer.disabled(
-                          child: Text(tr('加载更多预览')),
-                        ),
-                      ),
+                ),
               ),
             ),
           ),
       ],
+    );
+  }
+}
+
+class _ThumbnailLegacyColumn extends StatelessWidget {
+  const _ThumbnailLegacyColumn({required this.detail, required this.onOpen});
+  final WorkDetail detail;
+  final ValueChanged<int> onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomScrollView(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      slivers: ThumbnailSection.slivers(detail: detail, onOpen: onOpen),
     );
   }
 }

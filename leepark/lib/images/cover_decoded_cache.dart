@@ -8,7 +8,8 @@ class CoverDecodedCache {
   static bool _configured = false;
 
   /// 同时钉住的封面上限；超出按最久未触碰淘汰。
-  static const int maxPins = 160;
+  /// 1.7.168：在 166 基线上继续放大钉扎（独立进程 LMK 风险更高）。
+  static const int maxPins = 2400;
 
   static final Map<Object, _Pin> _pins = <Object, _Pin>{};
   static int _clock = 0;
@@ -34,9 +35,9 @@ class CoverDecodedCache {
     if (_configured) return;
     _configured = true;
     final cache = PaintingBinding.instance.imageCache;
-    // 默认 1000 / 100MB；源首页一屏可数十张，多分类 KeepAlive 后更大。
-    if (cache.maximumSize < 2500) cache.maximumSize = 2500;
-    const targetBytes = 384 * 1024 * 1024;
+    // 1.7.168：吃内存换跟手 — 约 3GB / 10000 张已解码图（相对 166 再翻倍）。
+    if (cache.maximumSize < 10000) cache.maximumSize = 10000;
+    const targetBytes = 3072 * 1024 * 1024; // 3 GiB
     if (cache.maximumSizeBytes < targetBytes) {
       cache.maximumSizeBytes = targetBytes;
     }
