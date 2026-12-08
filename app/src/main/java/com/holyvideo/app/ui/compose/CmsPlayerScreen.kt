@@ -124,11 +124,30 @@ import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-private class CmsSeekLive {
-    var positionMs: Long = 0L
-    var durationMs: Long = 0L
-    var playing: Boolean = false
-    var seekable: Boolean = false
+/**
+ * Latest playback clock shared with the seek bar and its gestures.
+ *
+ * The fields are snapshot state on purpose. [CmsSeekLive] is remembered once, so
+ * its reference never changes; with strong skipping the portrait/landscape
+ * chrome and [CmsBrassSeek] would skip recomposition when only the position
+ * moved (the bar froze until chrome was toggled). Reading a snapshot field
+ * during composition subscribes that scope, so a clock tick recomposes exactly
+ * the readers. Gesture code inside pointerInput reads the same fields outside
+ * composition and still sees the newest value.
+ */
+internal class CmsSeekLive {
+    var positionMs: Long by mutableLongStateOf(0L)
+    var durationMs: Long by mutableLongStateOf(0L)
+    var playing: Boolean by mutableStateOf(false)
+    var seekable: Boolean by mutableStateOf(false)
+
+    /** Copy the clock from the screen state. Unchanged values do not notify readers. */
+    fun sync(positionMs: Long, durationMs: Long, playing: Boolean, seekable: Boolean) {
+        this.positionMs = positionMs
+        this.durationMs = durationMs
+        this.playing = playing
+        this.seekable = seekable
+    }
 }
 
 @Composable
@@ -158,10 +177,7 @@ fun CmsPlayerScreen(
             scrub = CmsScrub()
         }
     }
-    live.positionMs = state.positionMs
-    live.durationMs = state.durationMs
-    live.playing = state.playing
-    live.seekable = state.seekable
+    live.sync(state.positionMs, state.durationMs, state.playing, state.seekable)
     var waitTick by remember { mutableLongStateOf(0L) }
     LaunchedEffect(state.wait, state.waitSinceMs) {
         if (state.wait != CmsWait.Buffering) return@LaunchedEffect
