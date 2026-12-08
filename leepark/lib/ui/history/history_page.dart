@@ -280,35 +280,45 @@ class _HistoryPageState extends State<HistoryPage> {
   }
 
   Widget _list(BuildContext context, List<HistoryEntry> list) {
-    final rows = <Widget>[];
+    // 扁平化日期头+条目，按需 builder，避免一次建完全部行。
+    final rows = <Object>[];
     String? day;
     for (final h in list) {
       final label = dayLabel(h.time);
       if (label != day) {
         day = label;
-        rows.add(
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              Gap.page,
-              Gap.l,
-              Gap.page,
-              Gap.xs,
-            ),
-            child: Semantics(
-              header: true,
-              child: Text(
-                label,
-                style: context.text.labelLarge?.copyWith(
-                  color: context.colors.onSurfaceVariant,
+        rows.add(label);
+      }
+      rows.add(h);
+    }
+    return SliverList(
+      delegate: SliverChildBuilderDelegate(
+        (context, i) {
+          final row = rows[i];
+          if (row is String) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Gap.page,
+                Gap.l,
+                Gap.page,
+                Gap.xs,
+              ),
+              child: Semantics(
+                header: true,
+                child: Text(
+                  row,
+                  style: context.text.labelLarge?.copyWith(
+                    color: context.colors.onSurfaceVariant,
+                  ),
                 ),
               ),
-            ),
-          ),
-        );
-      }
-      rows.add(_tile(context, h));
-    }
-    return SliverList.list(children: rows);
+            );
+          }
+          return _tile(context, row as HistoryEntry);
+        },
+        childCount: rows.length,
+      ),
+    );
   }
 
   Widget _grid(BuildContext context, List<HistoryEntry> list) {

@@ -460,7 +460,7 @@ void main() {
     final cache = File('lib/images/cover_decoded_cache.dart').readAsStringSync();
     expect(cache.contains('maximumSizeBytes'), isTrue);
     expect(cache.contains('keepAlive()'), isTrue);
-    expect(cache.contains('maxPins = 160'), isTrue);
+    expect(cache.contains('maxPins = 1200'), isTrue);
   });
 
   test('CoverDecodedCache.ensureConfigured raises ImageCache limits', () {
@@ -470,8 +470,8 @@ void main() {
     CoverDecodedCache.ensureConfigured();
     expect(CoverDecodedCache.debugConfigured, isTrue);
     final imageCache = PaintingBinding.instance.imageCache;
-    expect(imageCache.maximumSize, greaterThanOrEqualTo(2500));
-    expect(imageCache.maximumSizeBytes, greaterThanOrEqualTo(384 * 1024 * 1024));
+    expect(imageCache.maximumSize, greaterThanOrEqualTo(5000));
+    expect(imageCache.maximumSizeBytes, greaterThanOrEqualTo(1536 * 1024 * 1024));
   });
 
   test('CoverImage sync memory hit and scroll disk gate', () {
@@ -495,7 +495,10 @@ void main() {
     final store = File('lib/images/image_store.dart').readAsStringSync();
     expect(store.contains('existsOnDisk'), isTrue);
     expect(store.contains('_shardCount = 16'), isTrue);
-    expect(store.contains('Isolate.run'), isTrue);
+    expect(store.contains('fileFor(cacheKey, partition: partition)'), isTrue);
+    expect(store.contains('await Isolate.run'), isFalse);
+    expect(store.contains('return Isolate.run'), isFalse);
+    expect(store.contains('readAsBytes()'), isTrue);
     expect(store.contains('_ImageStoreRwLock'), isTrue);
     expect(store.contains('await _index();'), isTrue);
     final cachedBlock = store
@@ -555,4 +558,29 @@ void main() {
     expect(source.contains('c.aspectRatioFor(kind)'), isTrue);
   });
 
+  test('1.7.166 pipeline binder root and decrypt pool', () {
+    final main = File('lib/main.dart').readAsStringSync();
+    expect(main.contains('ImageScrollBinder('), isTrue);
+    expect(main.contains('allDepths: true'), isTrue);
+    expect(main.contains('Duration(seconds: 3)'), isTrue);
+    final decrypt = File('lib/images/image_decryption.dart').readAsStringSync();
+    expect(decrypt.contains('_DecryptIsolatePool'), isTrue);
+    expect(decrypt.contains('leepark-decrypt-'), isTrue);
+    expect(decrypt.contains('await Isolate.run'), isFalse);
+    expect(decrypt.contains('Isolate.spawn'), isTrue);
+    final binder = File('lib/ui/widgets/image_scroll_binder.dart').readAsStringSync();
+    expect(binder.contains('allDepths'), isTrue);
+    final common = File('lib/ui/widgets/common.dart').readAsStringSync();
+    expect(common.contains('不再 unpin'), isTrue);
+    expect(common.contains('decodeSize'), isTrue);
+    final video = File('lib/ui/video/video_stage.dart').readAsStringSync();
+    expect(video.contains('listenable: session'), isTrue);
+    expect(video.contains('animation: session.playerUpdates'), isTrue);
+    final thumbs = File('lib/ui/detail/thumbnail_grid.dart').readAsStringSync();
+    expect(thumbs.contains('SliverGrid'), isTrue);
+    expect(thumbs.contains('SliverChildBuilderDelegate'), isTrue);
+    expect(thumbs.contains('GridView.builder'), isFalse);
+  });
 }
+
+

@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
@@ -117,33 +116,26 @@ class ImageStore {
     return File(p.join(_dir.path, hash.substring(0, 2), hash));
   }
 
+  /// 短 key 哈希同步算（与 [fileFor] 一致）；不再每次 Isolate.run。
   Future<File> _cacheFile(
     String cacheKey, {
     String partition = CookieStore.appPartition,
-  }) async {
-    final root = _dir.path;
-    final hash = await Isolate.run(() {
-      return sha256
-          .convert(utf8.encode(jsonEncode([partition, cacheKey])))
-          .toString();
-    });
-    return File(p.join(root, hash.substring(0, 2), hash));
-  }
+  }) async => fileFor(cacheKey, partition: partition);
 
   Future<Uint8List?> _readImageFile(File file) async {
-    final path = file.path;
-    return Isolate.run(() {
-      final f = File(path);
-      if (!f.existsSync()) return null;
-      final bytes = f.readAsBytesSync();
+    try {
+      if (!await file.exists()) return null;
+      final bytes = await file.readAsBytes();
       if (bytes.length >= 64 && _looksLikeImageBytes(bytes)) {
         return bytes;
       }
       try {
-        f.deleteSync();
+        await file.delete();
       } catch (_) {}
       return null;
-    });
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<bool> _writeImageFile(
@@ -154,15 +146,8 @@ class ImageStore {
     final path = file.path;
     final temporary = '$path.tmp-${DateTime.now().microsecondsSinceEpoch}';
     try {
-      await Isolate.run(() {
-        final slash = path.lastIndexOf('/');
-        final parentPath = slash > 0 ? path.substring(0, slash) : path;
-        final parent = Directory(parentPath);
-        if (!parent.existsSync()) {
-          parent.createSync(recursive: true);
-        }
-        File(temporary).writeAsBytesSync(bytes, flush: true);
-      });
+      await file.parent.create(recursive: true);
+      await File(temporary).writeAsBytes(bytes, flush: true);
       if (canCommit != null && !canCommit()) {
         try {
           await File(temporary).delete();

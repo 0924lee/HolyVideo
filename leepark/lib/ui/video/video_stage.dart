@@ -92,11 +92,12 @@ class VideoStage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // session 通知（初始化/错误/换集）重建外壳；playerUpdates 只驱动进度/控件。
     final box = ColoredBox(
       key: surfaceKey,
       color: Colors.black,
-      child: AnimatedBuilder(
-        animation: session.playerUpdates,
+      child: ListenableBuilder(
+        listenable: session,
         builder: (context, _) => _inner(context),
       ),
     );
@@ -195,40 +196,47 @@ class VideoStage extends StatelessWidget {
         children: [
           ?subtitles,
           ?liveChat,
-          AnimatedOpacity(
-            opacity: showControls ? 1 : 0,
-            duration: Motion.of(context, Motion.short),
-            child: ExcludeSemantics(
-              excluding: !showControls,
-              child: ExcludeFocus(
-                excluding: !showControls,
-                child: IgnorePointer(
-                  ignoring: !showControls,
-                  child: controls(
-                    c.value,
-                    Listener(
-                      onPointerDown: (_) => onShowControls(),
-                      child: AdaptiveVideoProgress(
-                        position: c.value.position,
-                        duration: c.value.duration,
-                        buffered: c.value.buffered.isEmpty
-                            ? Duration.zero
-                            : c.value.buffered.last.end,
-                        onScrubbingChanged: (scrubbing) {
-                          if (scrubbing) {
-                            onGestureCancel();
-                            onInteract();
-                          } else {
-                            onIdle();
-                          }
-                        },
-                        onSeek: (position) => c.seekTo(position),
+          AnimatedBuilder(
+            animation: session.playerUpdates,
+            builder: (context, _) {
+              final value = c.value;
+              final show = controlsVisible || (!session.isLive && value.isCompleted);
+              return AnimatedOpacity(
+                opacity: show ? 1 : 0,
+                duration: Motion.of(context, Motion.short),
+                child: ExcludeSemantics(
+                  excluding: !show,
+                  child: ExcludeFocus(
+                    excluding: !show,
+                    child: IgnorePointer(
+                      ignoring: !show,
+                      child: controls(
+                        value,
+                        Listener(
+                          onPointerDown: (_) => onShowControls(),
+                          child: AdaptiveVideoProgress(
+                            position: value.position,
+                            duration: value.duration,
+                            buffered: value.buffered.isEmpty
+                                ? Duration.zero
+                                : value.buffered.last.end,
+                            onScrubbingChanged: (scrubbing) {
+                              if (scrubbing) {
+                                onGestureCancel();
+                                onInteract();
+                              } else {
+                                onIdle();
+                              }
+                            },
+                            onSeek: (position) => c.seekTo(position),
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
           if (hint case final hint?) VideoHint(hint),
         ],
@@ -255,8 +263,12 @@ class VideoStage extends StatelessWidget {
             IgnorePointer(
               child: ColoredBox(color: Colors.black.withValues(alpha: dim)),
             ),
-          if (c.value.isBuffering)
-            const Center(child: LoadingIndicator(color: Colors.white70)),
+          AnimatedBuilder(
+            animation: session.playerUpdates,
+            builder: (context, _) => c.value.isBuffering
+                ? const Center(child: LoadingIndicator(color: Colors.white70))
+                : const SizedBox.shrink(),
+          ),
         ],
       ),
     );

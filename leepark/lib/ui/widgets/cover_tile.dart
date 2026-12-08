@@ -171,39 +171,49 @@ class _CoverTileState extends State<CoverTile> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              AspectRatio(
-                aspectRatio:
-                    widget.aspect ??
-                    item.coverAspect ??
-                    (video ? 16 / 9 : 0.7),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    _frame(
-                      // 始终保留 CoverHero，避免滑动起停拆挂 Hero 造成单格闪烁。
-                      CoverHero(
-                        tag: _coverHeroTag,
-                        child:
-                            (item.json['cover'] ?? '').toString().isEmpty &&
-                                item.coverImages.isNotEmpty
-                            ? AdaptivePostCover(
-                                source: item.source,
-                                urls: item.coverImages,
-                                fallback: item.cover,
-                                sourceBlurred:
-                                    item.json['coverBlurred'] == true,
-                                title: item.title,
-                              )
-                            : CoverImage(
-                                source: item.source,
-                                url: item.cover,
-                                sourceBlurred:
-                                    item.json['coverBlurred'] == true,
-                                title: item.title,
-                                mediaKind: item.mediaKind,
-                              ),
-                      ),
-                    ),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final ratio = widget.aspect ??
+                      item.coverAspect ??
+                      (video ? 16 / 9 : 0.7);
+                  final decodeSize =
+                      constraints.maxWidth.isFinite && constraints.maxWidth > 0
+                      ? Size(
+                          constraints.maxWidth,
+                          constraints.maxWidth / ratio,
+                        )
+                      : null;
+                  return AspectRatio(
+                    aspectRatio: ratio,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        _frame(
+                          // 始终保留 CoverHero，避免滑动起停拆挂 Hero 造成单格闪烁。
+                          CoverHero(
+                            tag: _coverHeroTag,
+                            child:
+                                (item.json['cover'] ?? '').toString().isEmpty &&
+                                    item.coverImages.isNotEmpty
+                                ? AdaptivePostCover(
+                                    source: item.source,
+                                    urls: item.coverImages,
+                                    fallback: item.cover,
+                                    sourceBlurred:
+                                        item.json['coverBlurred'] == true,
+                                    title: item.title,
+                                  )
+                                : CoverImage(
+                                    source: item.source,
+                                    url: item.cover,
+                                    sourceBlurred:
+                                        item.json['coverBlurred'] == true,
+                                    title: item.title,
+                                    mediaKind: item.mediaKind,
+                                    decodeSize: decodeSize,
+                                  ),
+                          ),
+                        ),
                           if (!widget.imageOnly &&
                               badge != null &&
                               widget.coverFrame == null)
@@ -260,8 +270,10 @@ class _CoverTileState extends State<CoverTile> {
                                 ),
                               ),
                             ),
-                  ],
-                ),
+                      ],
+                    ),
+                  );
+                },
               ),
               if (!widget.imageOnly)
                 ActionInkWell(

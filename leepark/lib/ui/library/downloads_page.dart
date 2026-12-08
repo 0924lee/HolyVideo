@@ -593,13 +593,18 @@ class DownloadsPageState extends State<DownloadsPage> {
       ];
       final slivers = <Widget>[
         if (specialRows.isNotEmpty)
-          SliverList.list(
-            children: [
-              for (var i = 0; i < specialRows.length; i++) ...[
-                if (i > 0) const Divider(indent: Gap.page, endIndent: Gap.page),
-                specialRows[i],
-              ],
-            ],
+          SliverList(
+            delegate: SliverChildBuilderDelegate(
+              (context, i) {
+                if (i.isOdd) {
+                  return const Divider(indent: Gap.page, endIndent: Gap.page);
+                }
+                return specialRows[i ~/ 2];
+              },
+              childCount: specialRows.isEmpty
+                  ? 0
+                  : specialRows.length * 2 - 1,
+            ),
           ),
         if (tasks.isNotEmpty) _gridSliver(context, tasks),
         const SliverToBoxAdapter(child: SizedBox(height: Gap.l)),

@@ -31,6 +31,7 @@ import '../widgets/cover_tile.dart';
 import '../widgets/error_view.dart';
 import '../widgets/gallery_zoom.dart';
 import '../widgets/on_visible.dart';
+import '../widgets/paged_grid.dart';
 import '../widgets/result_visibility.dart';
 import '../widgets/text_translation.dart';
 
@@ -176,10 +177,19 @@ class _SubscriptionPostsPageState extends State<SubscriptionPostsPage> {
     final current = ++generation;
     final token = CancelToken();
     request = token;
-    setState(() {
-      loading = true;
-      error = null;
-    });
+    void markLoading() {
+      if (!mounted || current != generation) return;
+      setState(() {
+        loading = true;
+        error = null;
+      });
+    }
+    // 刷新立刻标 loading；分页写入延到停稳，避免滑动中整页 setState。
+    if (refresh) {
+      markLoading();
+    } else if (!loading) {
+      whenScrollIdle(context, markLoading);
+    }
     try {
       final p = await _sources.subscriptionPosts(
         widget.entry.source,
@@ -188,22 +198,30 @@ class _SubscriptionPostsPageState extends State<SubscriptionPostsPage> {
         cancelToken: token,
       );
       if (!mounted || current != generation) return;
-      setState(() {
-        if (widget.initialPostId != null) posts.clear();
-        final ids = posts.map((p) => p.id).toSet();
-        final added = p.items.where((p) => ids.add(p.id)).toList();
-        posts.addAll(added);
-        final blocklist = TagBlocklist.current();
-        _emptyPages =
-            added.any((post) => _isVisible(post, blocklist)) ? 0 : _emptyPages + 1;
-        _rebuildVisiblePosts();
-        final next = p.cursor;
-        final invalid =
-            p.hasNext && (next == null || next.isEmpty || !_cursors.add(next));
-        hasNext = p.hasNext && !invalid;
-        if (invalid) error = SourceError('PARSE', '分页链接无效');
-        cursor = p.cursor;
-      });
+      void apply() {
+        if (!mounted || current != generation) return;
+        setState(() {
+          if (widget.initialPostId != null) posts.clear();
+          final ids = posts.map((p) => p.id).toSet();
+          final added = p.items.where((p) => ids.add(p.id)).toList();
+          posts.addAll(added);
+          final blocklist = TagBlocklist.current();
+          _emptyPages =
+              added.any((post) => _isVisible(post, blocklist)) ? 0 : _emptyPages + 1;
+          _rebuildVisiblePosts();
+          final next = p.cursor;
+          final invalid =
+              p.hasNext && (next == null || next.isEmpty || !_cursors.add(next));
+          hasNext = p.hasNext && !invalid;
+          if (invalid) error = SourceError('PARSE', '分页链接无效');
+          cursor = p.cursor;
+        });
+      }
+      if (refresh || widget.initialPostId != null) {
+        apply();
+      } else {
+        whenScrollIdle(context, apply);
+      }
       if (widget.initialPostId case final id?) {
         final target = posts.where((post) => post.id == id).firstOrNull;
         if (target != null) {
@@ -577,7 +595,18 @@ class _SubscriptionPostMediaStrip extends StatefulWidget {
 class _SubscriptionPostMediaStripState
     extends State<_SubscriptionPostMediaStrip> {
   static const _foldAt = 9;
+  /// 首批立刻挂载张数；其余等一帧后再建，避免一卡 9 张同时解码。
+  static const _eagerCount = 3;
   bool _expanded = false;
+  bool _mountRest = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_mountRest) setState(() => _mountRest = true);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -590,6 +619,8 @@ class _SubscriptionPostMediaStripState
     if (indexes.isEmpty) return const SizedBox.shrink();
     final folded = !_expanded && indexes.length > _foldAt;
     final shown = folded ? indexes.take(_foldAt).toList() : indexes;
+    final eager = shown.take(_eagerCount).toList();
+    final rest = _mountRest || _expanded ? shown.skip(_eagerCount).toList() : const <int>[];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -597,7 +628,13 @@ class _SubscriptionPostMediaStripState
           spacing: 8,
           runSpacing: 8,
           children: [
-            for (final i in shown)
+            for (final i in eager)
+              SubscriptionMediaTile(
+                source: widget.source,
+                post: widget.post,
+                index: i,
+              ),
+            for (final i in rest)
               SubscriptionMediaTile(
                 source: widget.source,
                 post: widget.post,
@@ -722,7 +759,17 @@ class _SubscriptionGalleryPageState extends State<SubscriptionGalleryPage> {
           ? null
           : const NeverScrollableScrollPhysics(),
       itemCount: widget.post.media.length,
-      onPageChanged: (index) => setState(() => _index = index),
+      onPageChanged: (index) {
+        setState(() => _index = index);
+        // 预解码相邻预览。
+        for (final offset in [-1, 1]) {
+          final i = index + offset;
+          if (i < 0 || i >= widget.post.media.length) continue;
+          final url = widget.post.media[i].preview;
+          if (url.isEmpty) continue;
+          precacheImage(ParkImage.url(widget.source, url), context);
+        }
+      },
       itemBuilder: (_, index) => index == _index
           ? SubscriptionMediaPage(
               key: ValueKey(index),
@@ -903,9 +950,30 @@ class _SubscriptionMediaPageState extends State<SubscriptionMediaPage> {
           enabled: media.json['blurred'] == true,
           child: file != null
               ? Image.file(file!, errorBuilder: (_, e, s) => Text(tr('媒体数据无效')))
-              : Image(
-                  image: ParkImage.url(widget.source, media.url),
-                  errorBuilder: (_, e, s) => Text(tr('媒体数据无效')),
+              : LayoutBuilder(
+                  builder: (context, constraints) {
+                    final ratio = MediaQuery.devicePixelRatioOf(context);
+                    final w = constraints.maxWidth.isFinite
+                        ? (constraints.maxWidth * ratio).round()
+                        : null;
+                    final h = constraints.maxHeight.isFinite
+                        ? (constraints.maxHeight * ratio).round()
+                        : null;
+                    ImageProvider provider = ParkImage.url(widget.source, media.url);
+                    // 滑动浏览用屏幕像素解码；GalleryZoom 放大时仍可看清（屏幕 DPR）。
+                    if (w != null && h != null && w > 0 && h > 0) {
+                      provider = ResizeImage(
+                        provider,
+                        width: w,
+                        height: h,
+                        policy: ResizeImagePolicy.fit,
+                      );
+                    }
+                    return Image(
+                      image: provider,
+                      errorBuilder: (_, e, s) => Text(tr('媒体数据无效')),
+                    );
+                  },
                 ),
         ),
       );

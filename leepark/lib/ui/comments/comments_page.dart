@@ -145,49 +145,65 @@ class _CommentsPageState extends State<CommentsPage> {
               onRetry: c.hasNext ? c.load : c.refresh,
             );
           }
+          final headerCount =
+              (c.sorts.isNotEmpty && widget.parentId == null ? 1 : 0) +
+              (c.total != null ? 1 : 0);
+          final footerCount = 1; // empty / loading / error / more
           return RefreshIndicator(
             onRefresh: c.refresh,
-            child: ListView(
+            child: ListView.builder(
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.only(bottom: Gap.page),
-              children: [
-                if (c.sorts.isNotEmpty && widget.parentId == null)
-                  Padding(
-                    padding: const EdgeInsets.all(Gap.page),
-                    child: Wrap(
-                      spacing: Gap.s,
-                      runSpacing: Gap.s,
-                      children: [
-                        for (final order in c.sorts)
-                          ChoiceChip(
-                            label: Text(
-                              manager
-                                      .manifest(widget.source)
-                                      ?.copy
-                                      .text(order.label) ??
-                                  tr(order.label),
+              itemCount: headerCount + c.threads.length + footerCount,
+              itemBuilder: (context, index) {
+                var i = index;
+                if (c.sorts.isNotEmpty && widget.parentId == null) {
+                  if (i == 0) {
+                    return Padding(
+                      padding: const EdgeInsets.all(Gap.page),
+                      child: Wrap(
+                        spacing: Gap.s,
+                        runSpacing: Gap.s,
+                        children: [
+                          for (final order in c.sorts)
+                            ChoiceChip(
+                              label: Text(
+                                manager
+                                        .manifest(widget.source)
+                                        ?.copy
+                                        .text(order.label) ??
+                                    tr(order.label),
+                              ),
+                              selected:
+                                  c.sort == order.value ||
+                                  c.sort == 'default' &&
+                                      order == c.sorts.first,
+                              onSelected: (_) => c.refresh(order: order.value),
                             ),
-                            selected:
-                                c.sort == order.value ||
-                                c.sort == 'default' && order == c.sorts.first,
-                            onSelected: (_) => c.refresh(order: order.value),
-                          ),
-                      ],
-                    ),
-                  ),
-                if (c.total != null)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: Gap.page,
-                      vertical: Gap.s,
-                    ),
-                    child: Text(
-                      tr('评论 · {count}', {'count': c.total!}),
-                      style: context.text.labelLarge,
-                    ),
-                  ),
-                for (final comment in c.threads)
-                  CommentTile(
+                        ],
+                      ),
+                    );
+                  }
+                  i--;
+                }
+                if (c.total != null) {
+                  if (i == 0) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: Gap.page,
+                        vertical: Gap.s,
+                      ),
+                      child: Text(
+                        tr('评论 · {count}', {'count': c.total!}),
+                        style: context.text.labelLarge,
+                      ),
+                    );
+                  }
+                  i--;
+                }
+                if (i < c.threads.length) {
+                  final comment = c.threads[i];
+                  return CommentTile(
                     key: ValueKey(comment.id),
                     comment: comment,
                     source: widget.source,
@@ -209,32 +225,38 @@ class _CommentsPageState extends State<CommentsPage> {
                         initial: reply.replies,
                       ),
                     ),
-                  ),
-                if (c.items.isEmpty && !c.loading && c.error == null)
-                  Padding(
+                  );
+                }
+                if (c.items.isEmpty && !c.loading && c.error == null) {
+                  return Padding(
                     padding: const EdgeInsets.all(Gap.page),
                     child: Text(tr('暂无评论'), textAlign: TextAlign.center),
-                  ),
-                if (c.loading)
-                  const Padding(
+                  );
+                }
+                if (c.loading) {
+                  return const Padding(
                     padding: EdgeInsets.all(Gap.page),
                     child: Center(child: CircularProgressIndicator()),
-                  ),
-                if (c.error != null)
-                  SourceErrorView(
+                  );
+                }
+                if (c.error != null) {
+                  return SourceErrorView(
                     error: c.error!,
                     source: widget.source,
                     onRetry: c.hasNext ? c.load : c.refresh,
                     compact: true,
-                  )
-                else if (!c.loading && c.hasNext)
-                  Center(
+                  );
+                }
+                if (!c.loading && c.hasNext) {
+                  return Center(
                     child: TextButton(
                       onPressed: c.load,
                       child: Text(tr('加载更多')),
                     ),
-                  ),
-              ],
+                  );
+                }
+                return const SizedBox.shrink();
+              },
             ),
           );
         },
