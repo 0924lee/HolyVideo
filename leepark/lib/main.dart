@@ -44,6 +44,7 @@ import 'ui/shell.dart';
 import 'ui/widgets/image_scroll_binder.dart';
 import 'ui/startup/startup_gate.dart';
 import 'ui/theme.dart';
+import 'ui/kit/theme_fade.dart';
 import 'ui/widgets/storage_save_notice.dart';
 
 @pragma('vm:entry-point')
@@ -214,20 +215,28 @@ class ParkApp extends StatelessWidget {
           theme: ParkTheme.of(Brightness.light, accent),
           darkTheme: ParkTheme.of(Brightness.dark, accent),
           home: const Shell(),
-          builder: (context, child) => ImageScrollBinder(
-            allDepths: true,
-            child: _LanguageRefresh(
-              child: _SystemNavInset(
-                child: FoldViewport(
-                  child: LockGate(
-                    child: StorageSaveNotice(
-                      child: child ?? const SizedBox.shrink(),
+          builder: (context, child) {
+            final brightness = Theme.of(context).brightness;
+            final surface = Theme.of(context).colorScheme.surface;
+            return ThemeSwitchFade(
+              brightness: brightness,
+              surface: surface,
+              child: ImageScrollBinder(
+                allDepths: true,
+                child: _LanguageRefresh(
+                  child: _SystemNavInset(
+                    child: FoldViewport(
+                      child: LockGate(
+                        child: StorageSaveNotice(
+                          child: child ?? const SizedBox.shrink(),
+                        ),
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ),
+            );
+          },
         );
       },
     );

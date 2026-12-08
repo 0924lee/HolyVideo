@@ -25,6 +25,19 @@ abstract final class Radii {
   static const medium = BorderRadius.all(Radius.circular(md));
   static const large = BorderRadius.all(Radius.circular(lg));
   static const pill = StadiumBorder();
+
+  /// 卡片 / 弹层 / 封面等连续曲率圆角（超椭圆）。
+  static RoundedSuperellipseBorder superellipse([BorderRadiusGeometry radius = medium]) =>
+      RoundedSuperellipseBorder(borderRadius: radius);
+
+  static RoundedSuperellipseBorder get superellipseTiny =>
+      const RoundedSuperellipseBorder(borderRadius: tiny);
+  static RoundedSuperellipseBorder get superellipseSmall =>
+      const RoundedSuperellipseBorder(borderRadius: small);
+  static RoundedSuperellipseBorder get superellipseMedium =>
+      const RoundedSuperellipseBorder(borderRadius: medium);
+  static RoundedSuperellipseBorder get superellipseLarge =>
+      const RoundedSuperellipseBorder(borderRadius: large);
 }
 
 /// Short, meaningful motion; [of] honours the system "remove animations" setting.
@@ -36,6 +49,21 @@ abstract final class Motion {
 
   /// Entrances and state changes that should settle with a soft landing.
   static const emphasized = Cubic(.2, 0, 0, 1);
+
+  /// 推页 / 分段指示器：偏跟手的弹簧，落点不拖沓。
+  static const springIn = Cubic(.2, .9, .2, 1);
+  static const springOut = Cubic(.4, 0, .6, 1);
+  static const SpringDescription pageSpring = SpringDescription(
+    mass: 1,
+    stiffness: 380,
+    damping: 36,
+  );
+  static const SpringDescription indicatorSpring = SpringDescription(
+    mass: 1,
+    stiffness: 420,
+    damping: 34,
+  );
+
   static AnimationStyle menu(BuildContext context) => AnimationStyle(
     duration: of(context, medium),
     reverseDuration: of(context, short),

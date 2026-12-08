@@ -239,11 +239,12 @@ class DetailBodySkeleton extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const LoadingIndicator(padding: EdgeInsets.only(bottom: Gap.l)),
         SourceNetworkHint(source: source),
-        const Skeleton(height: 14, radius: 4),
+        const Skeleton(height: 18, radius: Radii.sm),
         const SizedBox(height: Gap.s),
-        const Skeleton(height: 14, width: 220, radius: 4),
+        const Skeleton(height: 14, width: 220, radius: Radii.sm),
+        const SizedBox(height: Gap.s),
+        const Skeleton(height: 14, width: 160, radius: Radii.sm),
         const SizedBox(height: Gap.xl),
         const Wrap(
           spacing: Gap.s,

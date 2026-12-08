@@ -7,6 +7,7 @@ import '../../core/localization.dart';
 import '../../core/platform_capabilities.dart';
 import '../theme.dart';
 import 'adaptive_sheet.dart';
+import 'glass.dart';
 import 'tokens.dart';
 
 /// 页面横向视口的固定留白；内边距放在滚动视口外，滑动时内容也不会侵入。
@@ -49,6 +50,13 @@ class PageHeader extends StatelessWidget implements PreferredSizeWidget {
     centerTitle: false,
     toolbarHeight: PlatformCapabilities.desktop ? 48 : toolbarHeight,
     titleSpacing: Gap.page,
+    backgroundColor: Colors.transparent,
+    flexibleSpace: PlatformCapabilities.desktop
+        ? null
+        : const GlassSurface(
+            edge: GlassEdge.bottom,
+            child: SizedBox.expand(),
+          ),
     title:
         titleWidget ??
         Text(
@@ -430,11 +438,9 @@ class RowGroup extends StatelessWidget {
           if (children.isNotEmpty)
             Material(
               color: Theme.of(context).cardColor,
-              shape: RoundedRectangleBorder(
-                borderRadius: PlatformCapabilities.desktop
-                    ? Radii.small
-                    : Radii.medium,
-              ),
+              shape: PlatformCapabilities.desktop
+                  ? Radii.superellipseSmall
+                  : Radii.superellipseMedium,
               clipBehavior: Clip.antiAlias,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,

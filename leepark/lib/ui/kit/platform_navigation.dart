@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/platform_capabilities.dart';
 import '../../engine/platform_bridge.dart';
 import '../theme.dart';
+import 'glass.dart';
 import 'tokens.dart';
 
 /// 导航先遵循设备平台，再根据窗口空间调整密度。
@@ -120,11 +121,21 @@ class PlatformNavigation extends StatelessWidget {
         ],
       );
     }
-    return NavigationBar(
-      selectedIndex: selectedIndex,
-      onDestinationSelected: onSelected,
-      labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-      destinations: destinations,
+    return Theme(
+      data: Theme.of(context).copyWith(
+        navigationBarTheme: Theme.of(context).navigationBarTheme.copyWith(
+          backgroundColor: Colors.transparent,
+        ),
+      ),
+      child: GlassSurface(
+        edge: GlassEdge.top,
+        child: NavigationBar(
+          selectedIndex: selectedIndex,
+          onDestinationSelected: onSelected,
+          labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+          destinations: destinations,
+        ),
+      ),
     );
   }
 }
@@ -184,6 +195,7 @@ class AdaptiveNavigationScaffold extends StatelessWidget {
                 : 0,
           );
           return Scaffold(
+            extendBody: region == null && !sidebar,
             bottomNavigationBar: region == null && !sidebar ? navigation : null,
             body: Stack(
               children: [
@@ -212,27 +224,34 @@ class AdaptiveNavigationScaffold extends StatelessWidget {
                     child: Align(
                       alignment: Alignment.bottomCenter,
                       child: Material(
-                        color: context.colors.surfaceContainerHigh,
+                        color: Colors.transparent,
                         shape: const StadiumBorder(),
                         clipBehavior: Clip.antiAlias,
-                        child: SingleChildScrollView(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              for (var i = 0; i < destinations.length; i++)
-                                Semantics(
-                                  selected: selectedIndex == i,
-                                  child: IconButton(
-                                    tooltip:
-                                        destinations[i].tooltip ??
-                                        destinations[i].label,
-                                    onPressed: () => onSelected(i),
-                                    isSelected: selectedIndex == i,
-                                    selectedIcon: destinations[i].selectedIcon,
-                                    icon: destinations[i].icon,
+                        child: GlassSurface(
+                          opacity: Theme.of(context).brightness ==
+                                  Brightness.dark
+                              ? 0.78
+                              : 0.84,
+                          child: SingleChildScrollView(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                for (var i = 0; i < destinations.length; i++)
+                                  Semantics(
+                                    selected: selectedIndex == i,
+                                    child: IconButton(
+                                      tooltip:
+                                          destinations[i].tooltip ??
+                                          destinations[i].label,
+                                      onPressed: () => onSelected(i),
+                                      isSelected: selectedIndex == i,
+                                      selectedIcon:
+                                          destinations[i].selectedIcon,
+                                      icon: destinations[i].icon,
+                                    ),
                                   ),
-                                ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ),

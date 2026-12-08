@@ -19,6 +19,7 @@ import '../subscriptions/subscriptions_page.dart';
 import '../tavern/tavern_domain_notice.dart';
 import '../theme.dart';
 import '../widgets/content_translation.dart';
+import '../widgets/cover_tile.dart';
 import 'dimension_filter.dart';
 import 'feed_sessions.dart';
 import 'feed_shelf.dart';
@@ -589,10 +590,19 @@ class _HomePageState extends State<HomePage> {
       );
     }
     if (!sm.loaded) {
-      return const SliverToBoxAdapter(
-        child: Padding(
-          padding: EdgeInsets.all(Gap.xl),
-          child: Center(child: CircularProgressIndicator()),
+      return SliverPadding(
+        padding: const EdgeInsets.fromLTRB(Gap.page, Gap.l, Gap.page, Gap.l),
+        sliver: SliverGrid(
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3,
+            mainAxisSpacing: Gap.m,
+            crossAxisSpacing: Gap.m,
+            childAspectRatio: 0.62,
+          ),
+          delegate: SliverChildBuilderDelegate(
+            (context, index) => const CoverTileSkeleton(),
+            childCount: 6,
+          ),
         ),
       );
     }

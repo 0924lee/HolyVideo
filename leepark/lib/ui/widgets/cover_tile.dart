@@ -433,7 +433,7 @@ class _AdaptivePostCoverState extends State<AdaptivePostCover> {
         title: widget.title,
       );
     }
-    return ClipRRect(
+    return ClipRSuperellipse(
       borderRadius: const BorderRadius.all(Radius.circular(Radii.sm)),
       child: Row(
         children: [

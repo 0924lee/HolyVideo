@@ -474,17 +474,19 @@ class _CoverImageState extends State<CoverImage> {
         }
       }
     }
-    final shape = BorderRadius.all(Radius.circular(widget.radius));
-    // 单层圆角：装饰色+细边框+裁剪合并到一个 Container，去掉 ClipRRect+前景 DecoratedBox。
+    final radius = BorderRadius.all(Radius.circular(widget.radius));
+    // 单层超椭圆圆角：装饰色+细边框+裁剪合并，去掉额外 ClipRRect。
     // RepaintBoundary：已 paint 的封面在滑动中复用光栅层，减少每帧重绘。
     return RepaintBoundary(
       child: Container(
-        decoration: BoxDecoration(
+        decoration: ShapeDecoration(
           color: colors.surfaceContainerHigh,
-          borderRadius: shape,
-          border: Border.all(
-            color: colors.onSurface.withValues(alpha: .08),
-            width: .5,
+          shape: RoundedSuperellipseBorder(
+            borderRadius: radius,
+            side: BorderSide(
+              color: colors.onSurface.withValues(alpha: .08),
+              width: .5,
+            ),
           ),
         ),
         clipBehavior: Clip.antiAlias,
@@ -621,14 +623,15 @@ class _SkeletonState extends State<Skeleton>
     final base = context.colors.surfaceContainerHigh;
     final hi = context.colors.surfaceContainerHighest;
     // 桌面首屏可同时展示数百个占位块，不为每块启动独立 ticker 和逐帧 rebuild。
+    final radius = BorderRadius.all(Radius.circular(widget.radius));
     if (PlatformCapabilities.desktop ||
         MediaQuery.disableAnimationsOf(context)) {
       return Container(
         width: widget.width,
         height: widget.height,
-        decoration: BoxDecoration(
+        decoration: ShapeDecoration(
           color: base,
-          borderRadius: BorderRadius.all(Radius.circular(widget.radius)),
+          shape: RoundedSuperellipseBorder(borderRadius: radius),
         ),
       );
     }
@@ -637,8 +640,8 @@ class _SkeletonState extends State<Skeleton>
       builder: (_, _) => Container(
         width: widget.width,
         height: widget.height,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.all(Radius.circular(widget.radius)),
+        decoration: ShapeDecoration(
+          shape: RoundedSuperellipseBorder(borderRadius: radius),
           gradient: LinearGradient(
             begin: Alignment(-1 - 2 * (1 - _c.value) + 2, 0),
             end: Alignment(1 - 2 * (1 - _c.value) + 2, 0),

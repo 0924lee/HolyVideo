@@ -31,21 +31,20 @@ List<Widget> appearanceSettings(BuildContext context, AppSettings s) {
             children: [
               Text(tr('主题'), style: context.text.bodyLarge),
               const SizedBox(height: Gap.s),
-              Wrap(
-                spacing: Gap.s,
-                runSpacing: Gap.s,
-                children: [
-                  for (final option in [
-                    (ThemeMode.system, tr('跟随')),
-                    (ThemeMode.light, tr('浅色')),
-                    (ThemeMode.dark, tr('深色')),
-                  ])
-                    SelectionChip(
-                      label: option.$2,
-                      selected: s.themeMode == option.$1,
-                      onSelected: (_) => s.themeMode = option.$1,
-                    ),
+              StickySegmented<ThemeMode>(
+                expanded: true,
+                values: const [
+                  ThemeMode.system,
+                  ThemeMode.light,
+                  ThemeMode.dark,
                 ],
+                value: s.themeMode,
+                labelOf: (mode) => switch (mode) {
+                  ThemeMode.system => tr('跟随'),
+                  ThemeMode.light => tr('浅色'),
+                  ThemeMode.dark => tr('深色'),
+                },
+                onChanged: (mode) => s.themeMode = mode,
               ),
             ],
           ),

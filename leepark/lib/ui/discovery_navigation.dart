@@ -4,6 +4,7 @@ import '../core/localization.dart';
 import '../core/models.dart';
 import '../core/settings.dart';
 import 'kit/components.dart';
+import 'kit/sticky_segmented.dart';
 import 'kit/tokens.dart';
 import 'theme.dart';
 
@@ -131,24 +132,11 @@ class DiscoveryDomainBar extends StatelessWidget {
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.only(bottom: Gap.s),
-        child: Row(
-          children: [
-            for (final destination in discoveryDestinations) ...[
-              if (destination.subscription)
-                const SizedBox(
-                  height: Gap.xl,
-                  child: VerticalDivider(width: Gap.l),
-                ),
-              Padding(
-                padding: const EdgeInsetsDirectional.only(end: Gap.s),
-                child: _DomainChip(
-                  destination: destination,
-                  selected: selected == destination,
-                  onSelected: onSelected,
-                ),
-              ),
-            ],
-          ],
+        child: StickySegmented<DiscoveryDestination>(
+          values: discoveryDestinations,
+          value: selected,
+          labelOf: (destination) => destination.label,
+          onChanged: onSelected,
         ),
       ),
     ),

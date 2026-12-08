@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../core/localization.dart';
 import '../core/platform_capabilities.dart';
+import 'kit/spring_page_transitions.dart';
 import 'kit/tokens.dart';
 
 /// 桌面只对进入的页面做短淡入，避免移动整张工作区。
@@ -236,7 +237,7 @@ class ParkTheme {
       focusColor: scheme.onSurface.withValues(alpha: .08),
       appBarTheme: AppBarTheme(
         toolbarHeight: desktop ? 48 : null,
-        backgroundColor: scheme.surface,
+        backgroundColor: desktop ? scheme.surface : Colors.transparent,
         foregroundColor: scheme.onSurface,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
@@ -248,7 +249,7 @@ class ParkTheme {
         systemOverlayStyle: overlayStyle(brightness),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: navigationColor(scheme),
+        backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         indicatorColor: selectedTint,
@@ -291,7 +292,7 @@ class ParkTheme {
         color: card,
         elevation: 0,
         margin: EdgeInsets.zero,
-        shape: const RoundedRectangleBorder(borderRadius: Radii.medium),
+        shape: const RoundedSuperellipseBorder(borderRadius: Radii.medium),
         clipBehavior: Clip.antiAlias,
       ),
       dividerTheme: DividerThemeData(
@@ -421,7 +422,7 @@ class ParkTheme {
         hoverElevation: 3,
         backgroundColor: scheme.primary,
         foregroundColor: scheme.onPrimary,
-        shape: const RoundedRectangleBorder(borderRadius: Radii.medium),
+        shape: Radii.superellipseMedium,
         extendedTextStyle: label,
       ),
       bottomSheetTheme: BottomSheetThemeData(
@@ -435,7 +436,7 @@ class ParkTheme {
         dragHandleColor: scheme.outline,
         dragHandleSize: const Size(36, 4),
         clipBehavior: Clip.antiAlias,
-        shape: const RoundedRectangleBorder(
+        shape: const RoundedSuperellipseBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(Radii.lg)),
         ),
       ),
@@ -444,9 +445,7 @@ class ParkTheme {
         surfaceTintColor: Colors.transparent,
         barrierColor: Scrims.medium,
         elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: desktop ? Radii.small : Radii.large,
-        ),
+        shape: desktop ? Radii.superellipseSmall : Radii.superellipseLarge,
         titleTextStyle: text.titleLarge?.copyWith(color: scheme.onSurface),
         contentTextStyle: text.bodyMedium?.copyWith(
           color: scheme.onSurfaceVariant,
@@ -457,7 +456,7 @@ class ParkTheme {
         surfaceTintColor: Colors.transparent,
         elevation: 6,
         shadowColor: menuShadow,
-        shape: RoundedRectangleBorder(
+        shape: RoundedSuperellipseBorder(
           borderRadius: Radii.medium,
           side: dark ? hairline : BorderSide.none,
         ),
@@ -473,7 +472,7 @@ class ParkTheme {
             EdgeInsets.symmetric(vertical: Gap.xs + 2),
           ),
           shape: WidgetStatePropertyAll(
-            RoundedRectangleBorder(
+            RoundedSuperellipseBorder(
               borderRadius: Radii.medium,
               side: dark ? hairline : BorderSide.none,
             ),
@@ -580,10 +579,18 @@ class ParkTheme {
         textStyle: text.bodySmall?.copyWith(color: scheme.onInverseSurface),
         waitDuration: const Duration(milliseconds: 400),
       ),
-      // Android 用普通缩放转场，不跟手做预测性返回。内页返回和根页面「再按一次退出」仍走 PopScope。
-      pageTransitionsTheme: const PageTransitionsTheme(
+      // Android 用弹簧推页；底层在被盖住时轻微缩小压暗。内页返回与「再按一次退出」仍走 PopScope。
+      pageTransitionsTheme: PageTransitionsTheme(
         builders: {
-          TargetPlatform.android: ZoomPageTransitionsBuilder(),
+          TargetPlatform.android: desktop
+              ? const DesktopPageTransitionsBuilder()
+              : const SpringPageTransitionsBuilder(),
+          TargetPlatform.iOS: desktop
+              ? const DesktopPageTransitionsBuilder()
+              : const SpringPageTransitionsBuilder(),
+          TargetPlatform.macOS: const DesktopPageTransitionsBuilder(),
+          TargetPlatform.windows: const DesktopPageTransitionsBuilder(),
+          TargetPlatform.linux: const DesktopPageTransitionsBuilder(),
         },
       ),
     );
