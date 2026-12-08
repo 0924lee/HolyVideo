@@ -30,8 +30,15 @@ class SystemNavBoundary extends StatefulWidget {
     super.key,
     required this.child,
     this.sideSafeArea = true,
+    /// 悬浮壳层：正文铺到物理底边，不涂实心手势条、不抬高整树。
+    /// 推入页 / 阅读器等保持默认 false，仍用实心垫底。
+    this.extendBodyBehindSystemNav = false,
   });
   final bool sideSafeArea;
+
+  /// When true (floating shell dock), content paints to the physical bottom.
+  /// The dock clears the gesture bar itself via viewPadding; no solid strip.
+  final bool extendBodyBehindSystemNav;
   final Widget child;
 
   @override
@@ -62,8 +69,30 @@ class _SystemNavBoundaryState extends State<SystemNavBoundary> {
       child: scoped,
       builder: (context, depth, child) {
         final immersive = depth > 0;
-        final inset = immersive ? 0.0 : bottom;
-        final showBarColor = !immersive && bottom > 0;
+        final edgeToEdge =
+            widget.extendBodyBehindSystemNav || immersive;
+        final inset = edgeToEdge ? 0.0 : bottom;
+        final showBarColor = !edgeToEdge && bottom > 0;
+
+        Widget body = child!;
+        if (edgeToEdge) {
+          // 铺满物理底边：保留 viewPadding 供悬浮胶囊避开手势条；
+          // padding.bottom 置 0，避免列表既吃系统 inset 又吃 dock reserve。
+          body = MediaQuery(
+            data: mq.copyWith(
+              padding: mq.padding.copyWith(bottom: 0),
+            ),
+            child: SafeArea(
+              top: false,
+              bottom: false,
+              left: ios && widget.sideSafeArea && !immersive,
+              right: ios && widget.sideSafeArea && !immersive,
+              child: body,
+            ),
+          );
+          return body;
+        }
+
         return ColoredBox(
           color: showBarColor
               ? ParkTheme.navigationColor(theme.colorScheme)
@@ -71,7 +100,7 @@ class _SystemNavBoundaryState extends State<SystemNavBoundary> {
           child: Padding(
             padding: EdgeInsets.only(bottom: inset),
             child: MediaQuery(
-              data: immersive || bottom <= 0
+              data: bottom <= 0
                   ? mq
                   : mq.copyWith(
                       padding: mq.padding.copyWith(bottom: 0),
@@ -88,7 +117,7 @@ class _SystemNavBoundaryState extends State<SystemNavBoundary> {
                 bottom: false,
                 left: ios && widget.sideSafeArea && !immersive,
                 right: ios && widget.sideSafeArea && !immersive,
-                child: child!,
+                child: child,
               ),
             ),
           ),

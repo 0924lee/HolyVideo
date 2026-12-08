@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -19,16 +20,20 @@ abstract final class FloatingNavMetrics {
   static const double marginBottom = 10;
   static const double shadowRoom = 10;
 
+  /// 胶囊底外边距：max(设计边距, 系统手势条 inset)。
+  static double bottomMargin(BuildContext context) => math.max(
+        marginBottom,
+        MediaQuery.viewPaddingOf(context).bottom,
+      );
+
   /// 正文需预留的底 inset：胶囊高 + 底外边距 + 阴影余量。
-  /// 系统手势条由外层 [SystemNavBoundary] 处理；此处不含 viewPadding.bottom
-  ///（边界内已被清零，dock 自身也不再加 safe）。
+  /// 壳层 edge-to-edge 时 viewPadding 仍在，底外边距已含系统 inset。
   static double reserve(BuildContext context) {
     if (PlatformNavigation.usesSidebar(context)) return 0;
-    return barHeight + marginBottom + shadowRoom;
+    return barHeight + bottomMargin(context) + shadowRoom;
   }
 
-  static double totalBottomInset(BuildContext context) =>
-      reserve(context) + MediaQuery.viewPaddingOf(context).bottom;
+  static double totalBottomInset(BuildContext context) => reserve(context);
 
   /// 把当前 [MediaQuery.padding.bottom]（含悬浮底栏 inset）叠进已有 padding。
   static EdgeInsets contentPadding(BuildContext context, EdgeInsets base) =>
@@ -255,13 +260,13 @@ class _FloatingNavDockState extends State<_FloatingNavDock>
       builder: (context, _) {
         final liquid = AppSettings.instance.liquidNavGlass;
         final dark = Theme.of(context).brightness == Brightness.dark;
-        // SystemNavBoundary 已清零 viewPadding.bottom；此处只留胶囊底外边距。
+        final bottomMargin = FloatingNavMetrics.bottomMargin(context);
         return Padding(
-          padding: const EdgeInsets.fromLTRB(
+          padding: EdgeInsets.fromLTRB(
             FloatingNavMetrics.marginH,
             0,
             FloatingNavMetrics.marginH,
-            FloatingNavMetrics.marginBottom,
+            bottomMargin,
           ),
           child: Material(
             type: MaterialType.transparency,

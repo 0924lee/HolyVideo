@@ -355,7 +355,11 @@ class _ShellState extends State<Shell> {
               _onBack();
             }
           },
-          child: SystemNavBoundary(sideSafeArea: false, child: scaffold),
+          child: SystemNavBoundary(
+            sideSafeArea: false,
+            extendBodyBehindSystemNav: true,
+            child: scaffold,
+          ),
         ),
       ),
     );

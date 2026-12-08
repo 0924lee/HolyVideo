@@ -579,10 +579,14 @@ class ParkTheme {
         textStyle: text.bodySmall?.copyWith(color: scheme.onInverseSurface),
         waitDuration: const Duration(milliseconds: 400),
       ),
-      // Android 用普通缩放转场，不跟手做预测性返回。内页返回和根页面「再按一次退出」仍走 PopScope。
+      // Android 缩放转场；关掉路由快照，避免圆角/BackdropFilter 外侧露出黑月牙。
+      // backgroundColor 默认走 colorScheme.surface（浅色浅、深色深）。
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: {
-          TargetPlatform.android: ZoomPageTransitionsBuilder(),
+          TargetPlatform.android: ZoomPageTransitionsBuilder(
+            allowSnapshotting: false,
+            allowEnterRouteSnapshotting: false,
+          ),
         },
       ),
     );

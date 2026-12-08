@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:Lee_park/core/settings.dart';
 import 'package:Lee_park/ui/kit/glass.dart';
+import 'package:Lee_park/ui/kit/immersive.dart';
 import 'package:Lee_park/ui/kit/platform_navigation.dart';
 import 'package:Lee_park/ui/kit/tokens.dart';
 import 'package:Lee_park/ui/theme.dart';
@@ -26,6 +27,29 @@ void main() {
           FloatingNavMetrics.shadowRoom,
       82,
     );
+  });
+
+  testWidgets('bottomMargin uses max(design, viewPadding)', (tester) async {
+    late double margin;
+    late double reserve;
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(
+          size: Size(390, 844),
+          viewPadding: EdgeInsets.only(bottom: 24),
+          padding: EdgeInsets.zero,
+        ),
+        child: Builder(
+          builder: (context) {
+            margin = FloatingNavMetrics.bottomMargin(context);
+            reserve = FloatingNavMetrics.reserve(context);
+            return const SizedBox();
+          },
+        ),
+      ),
+    );
+    expect(margin, 24);
+    expect(reserve, 62 + 24 + 10);
   });
 
   test('ParkText.serif follows system style', () {
@@ -224,6 +248,35 @@ void main() {
     await tester.pump();
     final box = tester.renderObject<RenderBox>(find.byType(SizedBox).last);
     expect(box.size.height, 92);
+  });
+
+
+  testWidgets('SystemNavBoundary edge-to-edge keeps viewPadding', (tester) async {
+    late MediaQueryData inner;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(390, 844),
+            viewPadding: EdgeInsets.only(bottom: 20),
+            padding: EdgeInsets.only(bottom: 20),
+          ),
+          child: SystemNavBoundary(
+            sideSafeArea: false,
+            extendBodyBehindSystemNav: true,
+            child: Builder(
+              builder: (context) {
+                inner = MediaQuery.of(context);
+                return const SizedBox();
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(inner.viewPadding.bottom, 20);
+    expect(inner.padding.bottom, 0);
   });
 
   testWidgets('CoverHero still mounts with tag', (tester) async {
