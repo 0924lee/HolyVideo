@@ -46,6 +46,7 @@ import com.holyvideo.app.telegram.TelegramQualities
 import com.holyvideo.app.telegram.TelegramSurface
 import com.holyvideo.app.telegram.TelegramTapTrace
 import com.holyvideo.app.telegram.TelegramQualityOption
+import com.holyvideo.app.player.PlaybackAdvance
 import com.holyvideo.app.player.SeekMath
 import com.shuyu.gsyvideoplayer.listener.GSYStateUiListener
 import com.shuyu.gsyvideoplayer.video.base.GSYVideoView
@@ -71,6 +72,7 @@ class FeedAdapter(
     var qualityTier: QualityTier = QualityTier.HIGHEST
     var playbackSpeed: Float = 1f
     var loopPlayback: Boolean = true
+    var autoNextPlayback: Boolean = true
     var longPressBoost: Boolean = true
     var scaleMode: ScaleMode = ScaleMode.AUTO
     var releaseOnAudioFocusLoss: Boolean = true
@@ -87,6 +89,7 @@ class FeedAdapter(
     var onHttpPlaying: ((String) -> Unit)? = null
     var onHttpFailed: ((String) -> Unit)? = null
     var onHttpStalled: ((String) -> Unit)? = null
+    var onClipEnded: ((ClipEntity) -> Unit)? = null
     internal var xFeed: XFeedEngine? = null
     var onXReleased: ((Int) -> Unit)? = null
     var onXFallback: ((Int, String) -> Unit)? = null
@@ -143,6 +146,11 @@ class FeedAdapter(
         private var xBound: XBoundPlayback? = null
         private var sawXPlay = false
         private var sawXFrame = false
+        private val adoptBufferDelay = Runnable {
+            if (xBound == null || sawXFrame || sawXPlay) return@Runnable
+            if (binding.cover.visibility == View.VISIBLE) return@Runnable
+            binding.buffering.visibility = View.VISIBLE
+        }
         private var infoAlignPosted = false
         private var presentedLandscape: Boolean? = null
         private var railAlignedBottom = 0
@@ -385,7 +393,15 @@ class FeedAdapter(
             xBound = bound
             if (seekMs > 0L) lastPositionMs = seekMs
             binding.xSurface.visibility = View.VISIBLE
-            binding.buffering.visibility = View.VISIBLE
+            // Cover or an already-ready slot should not flash a spinner on promote.
+            binding.root.removeCallbacks(adoptBufferDelay)
+            binding.buffering.visibility = View.GONE
+            if (binding.cover.visibility != View.VISIBLE &&
+                !bound.hasRenderedFrame() &&
+                !bound.isPlaying()
+            ) {
+                binding.root.postDelayed(adoptBufferDelay, 300L)
+            }
             binding.seek.isEnabled = true
             binding.pauseIcon.visibility = if (stayPaused) View.VISIBLE else View.GONE
             bound.setLoop(loopPlayback)
@@ -461,11 +477,7 @@ class FeedAdapter(
 
                 override fun onEnded() {
                     if (token != session || xBound !== bound) return
-                    binding.buffering.visibility = View.GONE
-                    binding.cover.visibility = View.VISIBLE
-                    binding.pauseIcon.visibility = View.VISIBLE
-                    wantsPause = true
-                    onUserPaused(true)
+                    handleClipEnded()
                 }
 
                 override fun onFocusLoss() {
@@ -1005,6 +1017,7 @@ class FeedAdapter(
                     }
 
                     GSYVideoView.CURRENT_STATE_PLAYING -> {
+                        flushPendingSeekIfNeeded()
                         val hideCover = TelegramSurface.hideCover(stream, keepCover, sawFrame)
                         if (hideCover) {
                             if (!stream) sawFrame = true
@@ -1034,16 +1047,13 @@ class FeedAdapter(
                     }
 
                     GSYVideoView.CURRENT_STATE_PAUSE -> {
+                        flushPendingSeekIfNeeded()
                         binding.buffering.visibility = View.GONE
                         binding.pauseIcon.visibility = View.VISIBLE
                     }
 
                     GSYVideoView.CURRENT_STATE_AUTO_COMPLETE -> {
-                        binding.buffering.visibility = View.GONE
-                        binding.cover.visibility = View.VISIBLE
-                        binding.pauseIcon.visibility = View.VISIBLE
-                        wantsPause = true
-                        onUserPaused(true)
+                        handleClipEnded()
                     }
 
                     GSYVideoView.CURRENT_STATE_ERROR -> {
@@ -1248,6 +1258,23 @@ class FeedAdapter(
                 }
                 return
             }
+            // Preparing / not ready yet: keep pendingSeekMs and apply after READY. Do not replay.
+            if (startedUrl != null &&
+                (state == GSYVideoView.CURRENT_STATE_PREPAREING ||
+                    state == GSYVideoView.CURRENT_STATE_PLAYING_BUFFERING_START)
+            ) {
+                return
+            }
+            if (startedUrl != null && state == GSYVideoView.CURRENT_STATE_NORMAL) {
+                // Between clips or after stop — start again with seekOnStart.
+                replay(attempt, seekMs = target, stayPaused = !resume, forcedUrl = startedUrl)
+                return
+            }
+            if (startedUrl == null) {
+                replay(attempt, seekMs = target, stayPaused = !resume, forcedUrl = null)
+                return
+            }
+            // Other not-ready states (error/auto-complete): restart once with the target.
             replay(attempt, seekMs = target, stayPaused = !resume, forcedUrl = startedUrl)
         }
 
@@ -1284,6 +1311,47 @@ class FeedAdapter(
             if (screenLandscape) binding.positionText.text = label
         }
 
+
+        private fun handleClipEnded() {
+            binding.root.removeCallbacks(adoptBufferDelay)
+            binding.buffering.visibility = View.GONE
+            val item = clip
+            val index = bindingAdapterPosition
+            val hasNext = index >= 0 && index + 1 < itemCount
+            when (
+                PlaybackAdvance.afterEnded(
+                    loop = loopPlayback,
+                    autoNext = autoNextPlayback,
+                    hasNext = hasNext,
+                )
+            ) {
+                PlaybackAdvance.Action.Next -> {
+                    if (item != null) onClipEnded?.invoke(item)
+                }
+                PlaybackAdvance.Action.ReplayCurrent -> {
+                    // Looping is already applied on the player; ignore a spurious end.
+                }
+                PlaybackAdvance.Action.Stop -> {
+                    binding.cover.visibility = View.VISIBLE
+                    binding.pauseIcon.visibility = View.VISIBLE
+                    wantsPause = true
+                    onUserPaused(true)
+                }
+            }
+        }
+
+        private fun flushPendingSeekIfNeeded() {
+            val target = pendingSeekMs
+            if (target < 0L || startedUrl == null || xBound != null) return
+            val state = binding.player.currentState
+            val ready = state == GSYVideoView.CURRENT_STATE_PLAYING ||
+                state == GSYVideoView.CURRENT_STATE_PAUSE ||
+                state == GSYVideoView.CURRENT_STATE_PLAYING_BUFFERING_START
+            if (!ready) return
+            if (abs(lastPositionMs - target) < 800L) return
+            binding.player.seekTo(target)
+        }
+
         private fun xLive(): XBoundPlayback? = xBound?.takeIf { it.matches(startedUrl) }
 
         private fun applyXBuffer() {
@@ -1294,6 +1362,9 @@ class FeedAdapter(
                 buffering = bound.isBuffering(),
                 playedOnce = sawXPlay,
             )
+            if (show || sawXFrame || sawXPlay || bound.hasRenderedFrame()) {
+                binding.root.removeCallbacks(adoptBufferDelay)
+            }
             binding.buffering.visibility = if (show) View.VISIBLE else View.GONE
             if (!show && (bound.isPlaying() || bound.hasRenderedFrame() || sawXFrame)) {
                 binding.cover.visibility = View.GONE
@@ -1305,8 +1376,10 @@ class FeedAdapter(
             xBound = null
             sawXPlay = false
             binding.root.removeCallbacks(xPoll)
+            binding.root.removeCallbacks(adoptBufferDelay)
             binding.xSurface.surfaceTextureListener = null
-            binding.xSurface.visibility = View.GONE
+            // INVISIBLE keeps the TextureView Surface alive across page leave.
+            binding.xSurface.visibility = View.INVISIBLE
             bound.detach()
             if (reason == null) onXReleased?.invoke(bound.slot) else onXFallback?.invoke(bound.slot, reason)
         }

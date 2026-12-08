@@ -115,6 +115,10 @@ class CmsStageTest {
         assertEquals(5_000L, moved.previewMs)
         assertEquals(5_000L, CmsScrubber.shownMs(moved, 1_200L))
         assertEquals(1_200L, CmsScrubber.shownMs(CmsScrub(), 1_200L))
+        assertTrue(CmsScrubber.shouldClear(moved, 0L, seekable = true))
+        assertTrue(CmsScrubber.shouldClear(moved, 10_000L, seekable = false))
+        assertFalse(CmsScrubber.shouldClear(CmsScrub(), 10_000L, seekable = true))
+        assertFalse(CmsScrubber.shouldClear(moved, 10_000L, seekable = true))
         val cancelled = CmsScrubber.finish(moved, commit = false)
         assertNull(cancelled.seekTo)
         assertTrue(cancelled.playing)
@@ -312,6 +316,10 @@ class CmsStageTest {
         assertTrue(player.contains("RESIZE_MODE_FIT"))
         assertTrue(player.contains("ContentScale.Fit"))
         assertTrue(player.contains("PlayerChrome.PORTRAIT_TIME_GAP_DP"))
+        assertTrue(player.contains("Alignment.BottomCenter"))
+        assertTrue("portrait clock must overlay video",
+            player.indexOf("CmsScrubClock(") < player.indexOf("CmsBrassSeek(") ||
+                player.contains("Overlay clock on the video"))
         assertTrue(player.contains("PlayerChrome.SEEK_BAR_DP"))
         assertTrue(player.contains("PlayerChrome.elapsedShown"))
         assertTrue(player.contains("CmsHeadline.split"))

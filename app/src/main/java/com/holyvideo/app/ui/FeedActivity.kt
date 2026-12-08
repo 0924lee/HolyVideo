@@ -343,6 +343,14 @@ class FeedActivity : AppCompatActivity() {
         }
         adapter.telegramQualities = { key -> TelegramClient.get(this).qualities(key) }
         adapter.pikpakQualities = { key -> pikpakOptions(key) }
+        adapter.onClipEnded = { clip ->
+            val clips = model.ui.value.clips
+            val index = clips.indexOfFirst { it.itemKey == clip.itemKey && it.catalogId == clip.catalogId }
+            val next = index + 1
+            if (index >= 0 && next < clips.size) {
+                binding.pager.setCurrentItem(next, true)
+            }
+        }
         xEngine.onPrepared = { slot, generation -> xPlayback.onPrepared(slot, generation) }
         xEngine.onFailed = { slot, generation -> xPlayback.onFailed(slot, generation) }
         adapter.xFeed = xEngine
@@ -1720,6 +1728,7 @@ class FeedActivity : AppCompatActivity() {
         val warmWas = shownPlayer.xWarm
         adapter.playbackSpeed = player.speed
         adapter.loopPlayback = player.loop
+        adapter.autoNextPlayback = player.autoNext
         adapter.longPressBoost = player.longPressSpeed
         adapter.scaleMode = player.scale
         adapter.releaseOnAudioFocusLoss = player.releaseOnAudioFocusLoss

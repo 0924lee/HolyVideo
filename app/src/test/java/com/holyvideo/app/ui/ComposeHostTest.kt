@@ -51,6 +51,7 @@ class ComposeHostTest {
         listOf(
             "倍速",
             "循环当前",
+            "自动下一集",
             "长按二倍速",
             "滑到就播",
             "记住每条的进度",
@@ -79,6 +80,7 @@ class ComposeHostTest {
         listOf(
             "title = \"倍速\"",
             "ToggleRow(\"循环当前\"",
+            "ToggleRow(\"自动下一集\"",
             "ToggleRow(\"长按二倍速\"",
             "ToggleRow(\"滑到就播\"",
             "ToggleRow(\"记住每条的进度\"",
@@ -200,11 +202,11 @@ class ComposeHostTest {
         val catalog = repoFile("gradle/libs.versions.toml")
         assertTrue(gradle.contains("minSdk = 26"))
         assertTrue(gradle.contains("applicationId = \"com.holyvideo.app\""))
-        assertTrue(gradle.contains("versionName = \"1.7.164\""))
-        assertTrue(gradle.contains("versionCode = 189"))
+        assertTrue(gradle.contains("versionName = \"1.7.165\""))
+        assertTrue(gradle.contains("versionCode = 190"))
         assertFalse(gradle.contains("versionNameSuffix"))
         assertFalse(gradle.contains("-nodebug"))
-        assertTrue(source("TelegramClient.kt").contains("\"1.7.164\""))
+        assertTrue(source("TelegramClient.kt").contains("\"1.7.165\""))
         assertTrue(gradle.contains("libs.miuix.preference"))
         assertTrue(gradle.contains("libs.miuix.icons"))
         assertTrue(catalog.contains("miuix-preference-android"))

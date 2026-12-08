@@ -124,8 +124,12 @@ fun SettingsScreen(
                 onFinished = { ScreenLog.action("settings", "speed") },
             )
             Hairline()
-            ToggleRow("循环当前", "播完再播，关掉则停", current.loop, icon = HolyIcons.Loop) {
+            ToggleRow("循环当前", "优先本集；开着时不进下一集", current.loop, icon = HolyIcons.Loop) {
                 push(current.copy(loop = it), "loop")
+            }
+            Hairline()
+            ToggleRow("自动下一集", "关循环时播完进下一集/下一条", current.autoNext, icon = HolyIcons.SwipePlay) {
+                push(current.copy(autoNext = it), "auto-next")
             }
             Hairline()
             ToggleRow("长按二倍速", "按住临时 2 倍，松手恢复", current.longPressSpeed, icon = HolyIcons.Fast) {

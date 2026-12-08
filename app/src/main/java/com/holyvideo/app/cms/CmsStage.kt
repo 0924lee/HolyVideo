@@ -291,6 +291,11 @@ object CmsScrubber {
         return if (scrub.active) scrub.previewMs else positionMs
     }
 
+    /** Drop a held scrub when the window is no longer a VOD bar, so the thumb can track again. */
+    fun shouldClear(scrub: CmsScrub, durationMs: Long, seekable: Boolean): Boolean {
+        return scrub.active && !canDrag(durationMs, seekable)
+    }
+
     fun fraction(shownMs: Long, durationMs: Long): Float {
         if (durationMs <= 0L) return 0f
         return shownMs.coerceIn(0L, durationMs).toFloat() / durationMs.toFloat()

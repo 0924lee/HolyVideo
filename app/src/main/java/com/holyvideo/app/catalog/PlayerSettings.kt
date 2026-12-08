@@ -7,6 +7,8 @@ package com.holyvideo.app.catalog
 data class PlayerSettings(
     val speed: Float = 1f,
     val loop: Boolean = true,
+    /** When loop is off, advance to the next clip/episode after ending. */
+    val autoNext: Boolean = true,
     val longPressSpeed: Boolean = false,
     val autoplay: Boolean = true,
     val resumePosition: Boolean = false,
@@ -77,6 +79,7 @@ data class PlayerSettings(
             return loaded.copy(
                 speed = pick(base.speed, edited.speed, loaded.speed),
                 loop = pick(base.loop, edited.loop, loaded.loop),
+                autoNext = pick(base.autoNext, edited.autoNext, loaded.autoNext),
                 longPressSpeed = pick(base.longPressSpeed, edited.longPressSpeed, loaded.longPressSpeed),
                 autoplay = pick(base.autoplay, edited.autoplay, loaded.autoplay),
                 resumePosition = pick(base.resumePosition, edited.resumePosition, loaded.resumePosition),
