@@ -23,7 +23,7 @@ gradle.taskGraph.whenReady {
 
 android {
     namespace = "com.Leepark.Lee_park"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37 // notifications 23 / androidx.core 1.19; Flutter 3.50 default still 36
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
