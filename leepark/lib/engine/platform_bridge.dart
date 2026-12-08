@@ -19,6 +19,20 @@ class PlatformBridge {
   static Future<bool> Function()? refreshSubscriptions;
   static final barRegion = ValueNotifier<SystemBarRegion?>(null);
 
+  /// 读取宿主写入的主题快照（system/light/dark）；独立运行或缺失时返回 null。
+  static Future<String?> getHostTheme() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final value = await _channel.invokeMethod<String>('getHostTheme');
+      if (value == 'system' || value == 'light' || value == 'dark') return value;
+      return null;
+    } on MissingPluginException {
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<void> watchBarRegion() async {
     if (!Platform.isIOS) return;
     _listen();

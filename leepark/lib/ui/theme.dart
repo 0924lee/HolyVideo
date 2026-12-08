@@ -207,8 +207,9 @@ class ParkTheme {
           ? MaterialTapTargetSize.shrinkWrap
           : MaterialTapTargetSize.padded,
       visualDensity: desktop ? VisualDensity.compact : VisualDensity.standard,
-      fontFamily: ParkText.sansFamily,
-      fontFamilyFallback: ParkText.sansFallback,
+      // 全局 UI 跟系统无衬线；不钉死雅黑 / PingFang / serif。
+      fontFamily: null,
+      fontFamilyFallback: null,
     );
     final text = _text(base.textTheme, scheme);
     final card = dark ? scheme.surfaceContainer : scheme.surfaceContainerLowest;
@@ -595,8 +596,7 @@ class ParkTheme {
             : BorderSide.none,
       );
 
-  /// Material 3 type scale with weights capped at 600. Titles stay sans; [ParkText.serif]
-  /// is applied where the design calls for a reading voice.
+  /// Material 3 type scale with weights capped at 600. 壳层标题与正文一律系统字。
   static TextTheme _text(TextTheme base, ColorScheme scheme) {
     TextStyle? cap(TextStyle? style, FontWeight weight) =>
         style?.copyWith(fontWeight: weight);
@@ -629,7 +629,7 @@ class ParkTheme {
   }
 }
 
-/// The reading voice: page titles, work titles and novel text.
+/// 壳层用系统字；[novel] 仍按阅读器私有字体设置排正文。
 abstract final class ParkText {
   static String? chineseScript(Locale locale) {
     if (locale.languageCode != 'zh') return null;
@@ -640,8 +640,6 @@ abstract final class ParkText {
 
   static bool get _ios =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
-  static String? get _iosChinese =>
-      _ios ? chineseScript(AppLocalizations.instance.locale) : null;
 
   static String get _script => switch (AppLocalizations.instance.locale) {
     Locale(languageCode: 'ja') => 'JP',
@@ -650,28 +648,11 @@ abstract final class ParkText {
     _ => 'SC',
   };
 
-  /// 直接选择具有 CJK 字形的字体，避免拉丁字体逐字回退造成笔画混杂。
-  /// 手机保留平台原有选择。
-  static String? get sansFamily => !PlatformCapabilities.desktop
-      ? null
-      : switch (_script) {
-          'JP' => 'Yu Gothic UI',
-          'KR' => 'Malgun Gothic',
-          'TC' => 'Microsoft JhengHei',
-          _ => 'Microsoft YaHei',
-        };
+  /// 壳层系统无衬线；手机与桌面都不再强制雅黑 / PingFang 等。
+  /// 小说阅读器选 system 时也走这里（null = 平台默认）。
+  static String? get sansFamily => null;
 
-  static List<String>? get sansFallback => _iosChinese != null
-      ? ['PingFang $_iosChinese']
-      : !PlatformCapabilities.desktop
-      ? null
-      : [
-          'Noto Sans CJK $_script',
-          'Noto Sans $_script',
-          'Microsoft YaHei',
-          'Noto Sans CJK SC',
-          'sans-serif',
-        ];
+  static List<String>? get sansFallback => null;
 
   static String get serifFamily => !PlatformCapabilities.desktop
       ? 'serif'
@@ -705,10 +686,9 @@ abstract final class ParkText {
     'serif',
   ];
 
-  static TextStyle? serif(TextStyle? style) => style?.copyWith(
-    fontFamily: _iosChinese != null ? 'PingFang $_iosChinese' : serifFamily,
-    fontFamilyFallback: _iosChinese != null ? sansFallback : serifFallback,
-  );
+  /// 历史 API：壳层标题曾用衬线，现改为直接跟主题/系统字，不再强制 serif。
+  /// 小说正文请用 [novel]。
+  static TextStyle? serif(TextStyle? style) => style;
 
   /// Logs, cookies and checksums.
   static TextStyle? mono(TextStyle? style) => style?.copyWith(

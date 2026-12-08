@@ -16,7 +16,9 @@ abstract final class FloatingNavMetrics {
   static const double marginBottom = 10;
   static const double shadowRoom = 10;
 
-  /// 底栏 + 底外边距（不含系统安全区）。
+  /// 正文需预留的底 inset：胶囊高 + 底外边距 + 阴影余量。
+  /// 系统手势条由外层 [SystemNavBoundary] 处理；此处不含 viewPadding.bottom
+  ///（边界内已被清零，dock 自身也不再加 safe）。
   static double reserve(BuildContext context) {
     if (PlatformNavigation.usesSidebar(context)) return 0;
     return barHeight + marginBottom + shadowRoom;
@@ -181,6 +183,7 @@ class _FloatingNavDock extends StatelessWidget {
   final ValueChanged<int> onSelected;
 
   static const _shape = StadiumBorder();
+  static const _pad = 4.0;
 
   @override
   Widget build(BuildContext context) {
@@ -189,41 +192,8 @@ class _FloatingNavDock extends StatelessWidget {
       listenable: AppSettings.instance.watch(const {'liquidNavGlass'}),
       builder: (context, _) {
         final liquid = AppSettings.instance.liquidNavGlass;
-        final bar = Row(
-          children: [
-            for (var i = 0; i < destinations.length; i++)
-              Expanded(
-                child: _DockItem(
-                  destination: destinations[i],
-                  selected: i == selectedIndex,
-                  onTap: () {
-                    if (i != selectedIndex) {
-                      HapticFeedback.selectionClick();
-                    }
-                    onSelected(i);
-                  },
-                ),
-              ),
-          ],
-        );
-        final glass = liquid
-            ? LiquidGlassSurface(
-                shape: _shape,
-                child: SizedBox(
-                  height: FloatingNavMetrics.barHeight,
-                  child: bar,
-                ),
-              )
-            : GlassSurface(
-                shape: _shape,
-                opacity: Theme.of(context).brightness == Brightness.dark
-                    ? 0.78
-                    : 0.84,
-                child: SizedBox(
-                  height: FloatingNavMetrics.barHeight,
-                  child: bar,
-                ),
-              );
+        final dark = Theme.of(context).brightness == Brightness.dark;
+        final reduce = MediaQuery.disableAnimationsOf(context);
         return Padding(
           padding: EdgeInsets.fromLTRB(
             FloatingNavMetrics.marginH,
@@ -233,10 +203,137 @@ class _FloatingNavDock extends StatelessWidget {
           ),
           child: Material(
             type: MaterialType.transparency,
-            child: glass,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final n = destinations.length.clamp(1, 99);
+                final cell = constraints.maxWidth / n;
+                final bar = SizedBox(
+                  height: FloatingNavMetrics.barHeight,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      // 上层独立选中透镜：切 tab 时横向滑动。
+                      AnimatedPositioned(
+                        duration: reduce
+                            ? Duration.zero
+                            : const Duration(milliseconds: 340),
+                        curve: Curves.easeOutCubic,
+                        left: selectedIndex * cell + _pad,
+                        top: _pad,
+                        width: cell - _pad * 2,
+                        height: FloatingNavMetrics.barHeight - _pad * 2,
+                        child: _SelectedNavLens(liquid: liquid),
+                      ),
+                      Row(
+                        children: [
+                          for (var i = 0; i < destinations.length; i++)
+                            Expanded(
+                              child: _DockItem(
+                                destination: destinations[i],
+                                selected: i == selectedIndex,
+                                onTap: () {
+                                  if (i != selectedIndex) {
+                                    HapticFeedback.selectionClick();
+                                  }
+                                  onSelected(i);
+                                },
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+                // 底层悬浮胶囊；阴影在玻璃裁剪外。
+                final chrome = liquid
+                    ? LiquidGlassSurface(
+                        shape: _shape,
+                        child: bar,
+                      )
+                    : GlassSurface(
+                        shape: _shape,
+                        opacity: dark ? 0.78 : 0.84,
+                        child: bar,
+                      );
+                return chrome;
+              },
+            ),
           ),
         );
       },
+    );
+  }
+}
+
+/// 选中指示胶囊：液态开时半透明 primary 玻璃透镜；关时实心/毛玻璃 pill，仍滑动。
+class _SelectedNavLens extends StatelessWidget {
+  const _SelectedNavLens({required this.liquid});
+
+  final bool liquid;
+
+  static const _shape = StadiumBorder();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colors;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final rim = BorderSide(
+      color: Colors.white.withValues(alpha: dark ? 0.34 : 0.55),
+      width: 0.8,
+    );
+
+    if (liquid) {
+      // 叠在底栏玻璃上的独立透镜：轻折射 + primary 洗色 + 高光边，略抬起。
+      return DecoratedBox(
+        decoration: ShapeDecoration(
+          shape: _shape,
+          shadows: [
+            BoxShadow(
+              color: scheme.primary.withValues(alpha: dark ? 0.28 : 0.18),
+              blurRadius: 10,
+              offset: const Offset(0, 3),
+            ),
+            BoxShadow(
+              color: Colors.black.withValues(alpha: dark ? 0.22 : 0.08),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: LiquidGlassSurface(
+          shape: _shape,
+          shadow: false,
+          sigma: 10,
+          fillOpacity: dark ? 0.22 : 0.26,
+          refract: dark ? 1.0 : 0.9,
+          rim: dark ? 0.55 : 0.48,
+          child: DecoratedBox(
+            decoration: ShapeDecoration(
+              color: scheme.primary.withValues(alpha: dark ? 0.22 : 0.16),
+              shape: _shape.copyWith(side: rim),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: scheme.secondaryContainer.withValues(alpha: dark ? 0.92 : 0.98),
+        shape: _shape.copyWith(
+          side: BorderSide(
+            color: scheme.outlineVariant.withValues(alpha: dark ? 0.35 : 0.4),
+            width: 0.6,
+          ),
+        ),
+        shadows: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: dark ? 0.2 : 0.08),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -357,20 +454,16 @@ class AdaptiveNavigationScaffold extends StatelessWidget {
             child: child,
             builder: (context, immersiveDepth, pages) {
               final hideDock = immersiveDepth > 0;
+              // SystemNavBoundary 已在外层吃掉系统底安全区并清零 MediaQuery.bottom；
+              // 这里只补胶囊本身（高+底边距+阴影）。必须用物理 Padding：发现页
+              // CustomScrollView、「我的」显式 padding 的 ListView 都不会自动吃
+              // MediaQuery.padding。Immersive 藏栏时 dockReserve=0，垫高收回。
               final dockReserve = phoneDock && !hideDock
                   ? FloatingNavMetrics.reserve(context)
                   : 0.0;
-              final mq = MediaQuery.of(context);
               final paddedPages = dockReserve > 0
-                  ? MediaQuery(
-                      data: mq.copyWith(
-                        padding: mq.padding.copyWith(
-                          bottom: mq.padding.bottom + dockReserve,
-                        ),
-                        viewPadding: mq.viewPadding.copyWith(
-                          bottom: mq.viewPadding.bottom + dockReserve,
-                        ),
-                      ),
+                  ? Padding(
+                      padding: EdgeInsets.only(bottom: dockReserve),
                       child: pages!,
                     )
                   : pages!;

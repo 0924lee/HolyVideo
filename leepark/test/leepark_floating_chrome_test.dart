@@ -4,6 +4,7 @@ import 'package:Lee_park/core/settings.dart';
 import 'package:Lee_park/ui/kit/glass.dart';
 import 'package:Lee_park/ui/kit/platform_navigation.dart';
 import 'package:Lee_park/ui/kit/tokens.dart';
+import 'package:Lee_park/ui/theme.dart';
 import 'package:Lee_park/ui/widgets/cover_hero.dart';
 
 void main() {
@@ -16,6 +17,21 @@ void main() {
 
   test('liquidNavGlass defaults on', () {
     expect(AppSettings.instance.liquidNavGlass, isTrue);
+  });
+
+  test('FloatingNavMetrics.reserve covers dock chrome', () {
+    expect(
+      FloatingNavMetrics.barHeight +
+          FloatingNavMetrics.marginBottom +
+          FloatingNavMetrics.shadowRoom,
+      82,
+    );
+  });
+
+  test('ParkText.serif follows system style', () {
+    const base = TextStyle(fontSize: 18, fontWeight: FontWeight.w500);
+    expect(identical(ParkText.serif(base), base) || ParkText.serif(base) == base, isTrue);
+    expect(ParkText.serif(base)?.fontFamily, isNull);
   });
 
   testWidgets('floating dock builds', (tester) async {
@@ -56,11 +72,57 @@ void main() {
     await tester.pump();
     expect(find.text('发现'), findsOneWidget);
     expect(find.text('收藏'), findsOneWidget);
-    // 默认开液态；着色器未就绪时 LiquidGlassSurface 会回落 GlassSurface。
     expect(
       find.byType(LiquidGlassSurface).evaluate().isNotEmpty ||
           find.byType(GlassSurface).evaluate().isNotEmpty,
       isTrue,
+    );
+
+    await tester.tap(find.text('收藏'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 360));
+    expect(find.text('收藏'), findsOneWidget);
+  });
+
+  testWidgets('scaffold reserves dock inset under floating bar', (tester) async {
+    final destinations = [
+      const NavigationDestination(
+        icon: Icon(Icons.home_outlined),
+        selectedIcon: Icon(Icons.home),
+        label: '发现',
+      ),
+      const NavigationDestination(
+        icon: Icon(Icons.person_outline),
+        selectedIcon: Icon(Icons.person),
+        label: '我的',
+      ),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(size: Size(390, 844)),
+          child: AdaptiveNavigationScaffold(
+            destinations: destinations,
+            selectedIndex: 0,
+            onSelected: (_) {},
+            body: const ColoredBox(color: Colors.white),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final expected =
+        FloatingNavMetrics.barHeight +
+        FloatingNavMetrics.marginBottom +
+        FloatingNavMetrics.shadowRoom;
+    final pads = tester.widgetList<Padding>(find.byType(Padding));
+    expect(
+      pads.any((p) {
+        final inset = p.padding;
+        return inset is EdgeInsets && inset.bottom == expected;
+      }),
+      isTrue,
+      reason: 'body should keep a physical bottom pad of $expected',
     );
   });
 

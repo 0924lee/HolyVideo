@@ -14,6 +14,7 @@ class GlassSurface extends StatelessWidget {
     this.sigma = 22,
     this.opacity,
     this.shape,
+    this.shadow = true,
   });
 
   final Widget child;
@@ -25,6 +26,9 @@ class GlassSurface extends StatelessWidget {
 
   /// 非空时按形状裁剪（悬浮胶囊用）。
   final ShapeBorder? shape;
+
+  /// 阴影画在裁剪外；嵌套透镜时应关掉，避免双影或被上层挡住。
+  final bool shadow;
 
   @override
   Widget build(BuildContext context) {
@@ -51,9 +55,13 @@ class GlassSurface extends StatelessWidget {
           );
 
     if (blur <= 0) {
-      return shape == null
+      final clipped = shape == null
           ? painted
-          : ClipPath(clipper: ShapeBorderClipper(shape: shape!), child: painted);
+          : ClipPath(
+              clipper: ShapeBorderClipper(shape: shape!),
+              child: painted,
+            );
+      return _maybeElevate(context, clipped);
     }
 
     if (shape == null) {
@@ -66,6 +74,22 @@ class GlassSurface extends StatelessWidget {
     }
 
     // 阴影放在裁剪外，避免胶囊投影被 ClipPath 吃掉。
+    final clipped = ClipPath(
+      clipper: ShapeBorderClipper(shape: shape!),
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+        child: DecoratedBox(
+          decoration: ShapeDecoration(color: fill, shape: shape!),
+          child: child,
+        ),
+      ),
+    );
+    return _maybeElevate(context, clipped);
+  }
+
+  Widget _maybeElevate(BuildContext context, Widget child) {
+    if (!shadow || shape == null) return child;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return DecoratedBox(
       decoration: ShapeDecoration(
         shape: shape!,
@@ -77,16 +101,7 @@ class GlassSurface extends StatelessWidget {
           ),
         ],
       ),
-      child: ClipPath(
-        clipper: ShapeBorderClipper(shape: shape!),
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-          child: DecoratedBox(
-            decoration: ShapeDecoration(color: fill, shape: shape!),
-            child: child,
-          ),
-        ),
-      ),
+      child: child,
     );
   }
 }
@@ -102,6 +117,10 @@ class LiquidGlassSurface extends StatefulWidget {
     this.enabled = true,
     this.sigma = 16,
     this.fillOpacity,
+    this.refract,
+    this.rim,
+    this.shadow = true,
+    this.highlight = true,
   });
 
   final Widget child;
@@ -109,6 +128,18 @@ class LiquidGlassSurface extends StatefulWidget {
   final bool enabled;
   final double sigma;
   final double? fillOpacity;
+
+  /// 覆盖默认折射强度（0..1）。
+  final double? refract;
+
+  /// 覆盖默认边缘高光（0..1）。
+  final double? rim;
+
+  /// 阴影画在裁剪外。
+  final bool shadow;
+
+  /// 细白描边，增强分层可读性。
+  final bool highlight;
 
   @override
   State<LiquidGlassSurface> createState() => _LiquidGlassSurfaceState();
@@ -167,18 +198,19 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
         shape: widget.shape,
         sigma: widget.sigma,
         opacity: widget.fillOpacity,
+        shadow: widget.shadow,
         child: widget.child,
       );
     }
 
     final scheme = context.colors;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final alpha = widget.fillOpacity ?? (dark ? 0.38 : 0.42);
+    final alpha = widget.fillOpacity ?? (dark ? 0.34 : 0.38);
     final tint = scheme.surface;
     final shader = _shader!;
     // u_size (0,1) 由引擎写入；其后是自写 uniform。
-    shader.setFloat(2, dark ? 0.85 : 0.7); // u_refract
-    shader.setFloat(3, dark ? 0.35 : 0.28); // u_rim
+    shader.setFloat(2, widget.refract ?? (dark ? 0.95 : 0.82)); // u_refract
+    shader.setFloat(3, widget.rim ?? (dark ? 0.48 : 0.4)); // u_rim
     shader.setFloat(4, tint.r);
     shader.setFloat(5, tint.g);
     shader.setFloat(6, tint.b);
@@ -190,49 +222,59 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
       inner: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
     );
 
-    return ClipPath(
+    final rimSide = widget.highlight && widget.shape is OutlinedBorder
+        ? BorderSide(
+            color: Colors.white.withValues(alpha: dark ? 0.28 : 0.5),
+            width: 0.85,
+          )
+        : BorderSide.none;
+
+    final clipped = ClipPath(
       clipper: ShapeBorderClipper(shape: widget.shape),
       child: BackdropFilter(
         filter: filter,
         child: DecoratedBox(
           decoration: ShapeDecoration(
-            color: tint.withValues(alpha: alpha * 0.55),
+            color: tint.withValues(alpha: alpha * 0.45),
             shape: widget.shape,
-            shadows: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: dark ? 0.32 : 0.14),
-                blurRadius: 22,
-                offset: const Offset(0, 8),
-              ),
-            ],
           ),
           child: Stack(
             fit: StackFit.passthrough,
             children: [
-              // 细高光描边（不依赖着色器也能读出玻璃边）。
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: ShapeDecoration(
-                      shape: widget.shape is OutlinedBorder
-                          ? (widget.shape as OutlinedBorder).copyWith(
-                              side: BorderSide(
-                                color: Colors.white.withValues(
-                                  alpha: dark ? 0.22 : 0.45,
-                                ),
-                                width: 0.7,
-                              ),
-                            )
-                          : widget.shape,
+              if (widget.highlight)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: ShapeDecoration(
+                        shape: widget.shape is OutlinedBorder
+                            ? (widget.shape as OutlinedBorder).copyWith(
+                                side: rimSide,
+                              )
+                            : widget.shape,
+                      ),
                     ),
                   ),
                 ),
-              ),
               widget.child,
             ],
           ),
         ),
       ),
+    );
+
+    if (!widget.shadow) return clipped;
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        shape: widget.shape,
+        shadows: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: dark ? 0.34 : 0.16),
+            blurRadius: 22,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: clipped,
     );
   }
 }
