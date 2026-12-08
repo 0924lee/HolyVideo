@@ -2057,5 +2057,11 @@
   "已找到 {count} 条视频": "Found {count} videos",
   "播放全部": "Play all",
   "更新列表": "Update playlist",
-  "保存失败": "Could not save"
+  "保存失败": "Could not save",
+  "选择 .js 文件": "Choose .js file",
+  "请选择 .js 文件": "Please choose a .js file",
+  "文件过大，请选择站点脚本（.js）文件": "The file is too large. Choose a site script (.js) file.",
+  "正在检查站点脚本…": "Checking the site script…",
+  "本地文件：{value0}": "Local file: {value0}",
+  "本地文件": "Local file"
 }

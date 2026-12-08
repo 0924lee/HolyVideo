@@ -46,6 +46,7 @@ mixin _SourceInstaller on _SourceRegistry {
     String code, {
     String url = '',
     String? expectedSha256,
+    String? localFileName,
   }) async {
     final hash = sha256Hex(code);
     if (expectedSha256 != null &&
@@ -107,6 +108,7 @@ mixin _SourceInstaller on _SourceRegistry {
       domains: domains,
       warnings: warnings,
       existing: existing,
+      localFileName: localFileName,
     );
   }
 

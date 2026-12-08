@@ -104,9 +104,14 @@ class InstallPreview {
     required this.domains,
     required this.warnings,
     this.existing,
+    this.localFileName,
   });
   final String code;
   final String url;
+
+  /// Display name of the local .js file this script was picked from; null when it came from a URL.
+  /// Only shown in the trust dialog; never stored as the installed source's update address.
+  final String? localFileName;
   final String key;
   final SourceManifest manifest;
   final String sha256;
