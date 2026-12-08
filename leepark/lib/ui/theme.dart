@@ -580,10 +580,11 @@ class ParkTheme {
         textStyle: text.bodySmall?.copyWith(color: scheme.onInverseSurface),
         waitDuration: const Duration(milliseconds: 400),
       ),
-      // Android 用普通缩放转场，不跟手做预测性返回。内页返回和根页面「再按一次退出」仍走 PopScope。
+      // Android 用 FadeUpwards，比 Zoom 的 Snapshot 双绘轻；不跟手做预测性返回。
+      // 内页返回和根页面「再按一次退出」仍走 PopScope。
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: {
-          TargetPlatform.android: ZoomPageTransitionsBuilder(),
+          TargetPlatform.android: FadeUpwardsPageTransitionsBuilder(),
         },
       ),
     );

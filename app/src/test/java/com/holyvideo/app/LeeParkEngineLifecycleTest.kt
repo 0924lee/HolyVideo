@@ -7,19 +7,29 @@ import java.io.File
 
 class LeeParkEngineLifecycleTest {
     @Test
-    fun leeParkActivityDoesNotCacheFlutterEngineAcrossHosts() {
+    fun leeParkActivityCachesFlutterEngineInsideLeeParkProcess() {
         val activity = repoFile("app/src/main/java/com/Leepark/Lee_park/MainActivity.kt")
-        assertFalse(activity.contains("FlutterEngineCache"))
-        assertFalse(activity.contains("provideFlutterEngine"))
-        assertFalse(activity.contains("shouldDestroyEngineWithHost(): Boolean = false"))
-        assertFalse(activity.contains("ENGINE_ID"))
+        assertTrue(activity.contains("FlutterEngineCache"))
+        assertTrue(activity.contains("provideFlutterEngine"))
+        assertTrue(activity.contains("shouldDestroyEngineWithHost(): Boolean = false"))
+        assertTrue(activity.contains("ENGINE_ID"))
+        assertTrue(activity.contains("leepark_cached_engine"))
         assertTrue(activity.contains("override fun cleanUpFlutterEngine"))
         assertTrue(activity.contains("override fun configureFlutterEngine"))
-        // cleanUp still detaches channels; default host destroys the engine with the activity.
-        val clean = activity.substring(activity.indexOf("override fun cleanUpFlutterEngine"), activity.indexOf("override fun onNewIntent"))
+        // 热引擎跳过 super 注册，避免 NSF-155 二次附着。
+        assertTrue(activity.contains("pluginsReady"))
+        assertTrue(activity.contains("isExecutingDart"))
+        val clean = activity.substring(
+            activity.indexOf("override fun cleanUpFlutterEngine"),
+            activity.indexOf("override fun onNewIntent"),
+        )
+        assertTrue(clean.contains("setMethodCallHandler(null)"))
         assertTrue(clean.contains("DownloadService.detach"))
         assertTrue(clean.contains("mediaRemuxer?.shutdown()"))
         assertTrue(clean.contains("super.cleanUpFlutterEngine"))
+        // 不在 cleanUp 里 destroy / removeAll 插件。
+        assertFalse(clean.contains("FlutterEngineCache.getInstance().remove"))
+        assertFalse(clean.contains(".destroy()"))
     }
 
     private fun repoFile(path: String): String {

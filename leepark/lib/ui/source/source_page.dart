@@ -771,6 +771,9 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
     }
   }
 
+  DateTime? _lastScrollPrefetch;
+  double _lastScrollPixels = 0;
+
   void scheduleAheadCoverWarm() {
     if (!mounted || !widget.allowCoverReveal) return;
     final items = _controller.items;
@@ -781,14 +784,83 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
       for (final item in items)
         if (item.cover.isNotEmpty) (source: item.source, url: item.cover),
     ];
-    // 大约从当前可见偏后一点开始（无精确 firstVisible 时从中部起）。
-    final start = (covers.length / 4).floor().clamp(0, covers.length);
-    CoverPrefetch.warmRange(
+    final scroll = _scrollContext == null
+        ? null
+        : PrimaryScrollController.maybeOf(_scrollContext!);
+    var first = 0;
+    var visible = CoverPrefetch.perScreen;
+    if (scroll != null && scroll.hasClients) {
+      final metrics = scroll.position;
+      final cols = 3;
+      final rowExtent = tile.height + 48; // 封面+标题粗估
+      if (rowExtent > 0 && metrics.viewportDimension > 0) {
+        first = ((metrics.pixels / rowExtent) * cols)
+            .floor()
+            .clamp(0, covers.length);
+        visible = ((metrics.viewportDimension / rowExtent) * cols)
+            .ceil()
+            .clamp(1, CoverPrefetch.perScreen * 2);
+      }
+    } else {
+      first = (covers.length / 4).floor().clamp(0, covers.length);
+    }
+    CoverPrefetch.warmFromScroll(
       context,
       covers: covers,
-      start: start,
+      firstVisible: first,
+      visibleCount: visible,
+      forward: true,
       logicalSize: tile,
+      scrolling: false,
     );
+  }
+
+  bool _onFeedScroll(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    if (!widget.allowCoverReveal || !mounted) return false;
+    final items = _controller.items;
+    if (items.isEmpty) return false;
+    if (notification is ScrollUpdateNotification) {
+      final metrics = notification.metrics;
+      if (metrics.axis != Axis.vertical || metrics.viewportDimension <= 0) {
+        return false;
+      }
+      final now = DateTime.now();
+      if (_lastScrollPrefetch != null &&
+          now.difference(_lastScrollPrefetch!) <
+              const Duration(milliseconds: 48)) {
+        return false;
+      }
+      _lastScrollPrefetch = now;
+      final size = MediaQuery.sizeOf(context);
+      final tile = Size(size.width / 3, size.width / 3 / 0.7);
+      final covers = [
+        for (final item in items)
+          if (item.cover.isNotEmpty) (source: item.source, url: item.cover),
+      ];
+      final cols = 3;
+      final rowExtent = tile.height + 48;
+      final first = ((metrics.pixels / rowExtent) * cols)
+          .floor()
+          .clamp(0, covers.length);
+      final visible = ((metrics.viewportDimension / rowExtent) * cols)
+          .ceil()
+          .clamp(1, CoverPrefetch.perScreen * 2);
+      final forward = metrics.pixels >= _lastScrollPixels;
+      _lastScrollPixels = metrics.pixels;
+      CoverPrefetch.warmFromScroll(
+        context,
+        covers: covers,
+        firstVisible: first,
+        visibleCount: visible,
+        forward: forward,
+        logicalSize: tile,
+        scrolling: true,
+      );
+    } else if (notification is ScrollEndNotification) {
+      scheduleAheadCoverWarm();
+    }
+    return false;
   }
 
   void _scheduleIdleCoverRecycle() {
@@ -869,7 +941,9 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
             return ParkRefresh(
               onRefresh: () => _refresh(retainItems: true),
               child: ImageScrollBinder(
-                child: CustomScrollView(
+                child: NotificationListener<ScrollNotification>(
+                  onNotification: _onFeedScroll,
+                  child: CustomScrollView(
                   physics: const AlwaysScrollableScrollPhysics(),
                   key: PageStorageKey(
                     'scroll-${widget.source.key}-${widget.feed.key}',
@@ -1002,6 +1076,7 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
                         listMode: widget.listMode,
                       ),
                   ],
+                ),
                 ),
               ),
             );

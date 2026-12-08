@@ -145,12 +145,15 @@ class _SourceWebPageState extends State<SourceWebPage> {
             )
           : !_ready
           ? const Center(child: CircularProgressIndicator())
-          : InAppWebView(
+          : RepaintBoundary(
+              child: InAppWebView(
               keepAlive: _keepAlive,
               initialUrlRequest: URLRequest(url: WebUri.uri(widget.url)),
               initialSettings: InAppWebViewSettings(
                 userAgent: HttpService.instance.userAgent,
                 useShouldOverrideUrlLoading: true,
+                // Texture 层与 Flutter 合成隔离，减轻平台视图抢主线程。
+                useHybridComposition: false,
               ),
               onWebViewCreated: (c) => _controller = c,
               onTitleChanged: (_, title) {
@@ -188,6 +191,7 @@ class _SourceWebPageState extends State<SourceWebPage> {
                   partition: widget.source,
                 );
               },
+            ),
             ),
     );
   }

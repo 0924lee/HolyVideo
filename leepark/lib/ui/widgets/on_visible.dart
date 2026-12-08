@@ -188,7 +188,10 @@ class _ObservedBox extends RenderProxyBox {
   @override
   void paint(PaintingContext context, Offset offset) {
     // 下拉菜单淡入只重绘、不重新布局；首次真正绘制时重新判断可见性。
-    onLayout();
+    // 滑动中跳过 paint 触发的几何探测，停稳由 ImageScrollPressure 再唤醒。
+    if (!ImageScrollPressure.active) {
+      onLayout();
+    }
     super.paint(context, offset);
   }
 }

@@ -4,6 +4,7 @@
 
 ## 1.7
 
+- **1.7.167**：尚未对外发布，不是对外正式 OTA。秘密基地继续优化：跟手预取（滑动前方约 1 屏、停稳约 3 屏，与 ImageScrollPressure 降并发）；`:leepark` 进程内 FlutterEngineCache 保活（修复 NSF-155 式二次注册：热引擎跳过 super 插件注册、cleanUp 只卸 channel）；Android 转场改 FadeUpwards；CoverHero 飞行期单封面；OnVisible 滑动中跳过 paint 探测；源站 WebView RepaintBoundary + 非 Hybrid Composition。叠 1.7.166 管线/内存改动。测试包 versionCode 192。
 - **1.7.166**：尚未对外发布，不是对外正式 OTA。秘密基地 LeePark 同时落地低风险管线与吃内存换跟手：ImageStore 短哈希同步+异步盘 IO、解密长驻 isolate 池；根级 ImageScrollBinder；信息流分页停稳写入与媒体分批挂载；详情预览改懒构建 SliverGrid；历史/评论/下载改 builder；播放页进度与外壳解耦；WebView 进度局部刷新；OnVisible 滑动降频；启动 trim 延后。钉扎 1200、ImageCache 约 1.5GB/5000 张，停稳预解码与相邻分类解码，阅读器 precacheImage（默认窗口 8），画廊屏幕尺寸解码。未做常驻引擎/新转场。测试包 versionCode 191。
 
 - **1.7.150**：测试版本 versionCode 175。嵌入的 LeePark 仍在独立进程。前台用固定源帧率投票钉住当前分辨率的最高刷新（设置里选手动 60Hz 时仍锁 60），显示器变化时马上再申请，离开前台撤票。进入「秘密基地」或首页进后台时，主进程放掉 GSY、Media3 播放器与解码器，并停掉邻条预取和当前条下载；回到资源页不自动开播，回到播放页再按进度重建。资源页右上角菜单在「资源导出」下面是「秘密基地」，点它打开嵌入的 LeePark；导入方式里不再列「网站」。已经在资源页上的网站卡点进去仍打开 LeePark。站点管理和翻译包的官方仓库基地址改为 `drdon1234/Hentai-Park`。设置首页不再列出「关于」。应用发布更新地址不变。正式 OTA 仍是 1.7.132 / 157。

@@ -581,6 +581,34 @@ void main() {
     expect(thumbs.contains('SliverChildBuilderDelegate'), isTrue);
     expect(thumbs.contains('GridView.builder'), isFalse);
   });
+  test('cover prefetch exposes scroll-follow warmFromScroll', () {
+    final prefetch = File('lib/images/cover_prefetch.dart').readAsStringSync();
+    expect(prefetch.contains('warmFromScroll'), isTrue);
+    expect(prefetch.contains('screensAheadIdle = 3'), isTrue);
+    expect(prefetch.contains('screensAheadScrolling = 1'), isTrue);
+    expect(prefetch.contains('allowWhileScrolling'), isTrue);
+    expect(prefetch.contains('maxInflightScrolling'), isTrue);
+  });
+
+  test('source page wires scroll-follow cover prefetch', () {
+    final source = File('lib/ui/source/source_page.dart').readAsStringSync();
+    expect(source.contains('_onFeedScroll'), isTrue);
+    expect(source.contains('CoverPrefetch.warmFromScroll'), isTrue);
+    expect(source.contains('NotificationListener<ScrollNotification>'), isTrue);
+  });
+
+  test('cover hero flight uses single endpoint image', () {
+    final hero = File('lib/ui/widgets/cover_hero.dart').readAsStringSync();
+    expect(hero.contains('flightShuttleBuilder: _flight'), isTrue);
+    expect(hero.contains('Stack('), isFalse);
+    expect(hero.contains('FadeTransition('), isFalse);
+    expect(hero.contains('from.child'), isTrue);
+  });
+
+  test('android page transition is FadeUpwards not Zoom', () {
+    final theme = File('lib/ui/theme.dart').readAsStringSync();
+    expect(theme.contains('FadeUpwardsPageTransitionsBuilder()'), isTrue);
+    expect(theme.contains('ZoomPageTransitionsBuilder()'), isFalse);
+    expect(theme.contains('PredictiveBackPageTransitionsBuilder'), isFalse);
+  });
 }
-
-

@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../kit/tokens.dart';
 
-/// 封面只与发起导航的入口配对；飞行时保持两端解码尺寸并渐变换图。
+/// 封面只与发起导航的入口配对。
+///
+/// 飞行期只用起点封面，避免 Stack 叠两端造成转场双解码/合成掉帧。
 class CoverHero extends StatelessWidget {
   const CoverHero({super.key, required this.tag, required this.child});
 
@@ -22,27 +24,15 @@ class CoverHero extends StatelessWidget {
     BuildContext toContext,
   ) {
     final from = fromContext.widget as Hero;
-    final to = toContext.widget as Hero;
-    Widget endpoint(BuildContext context, Widget child) => FittedBox(
-      child: SizedBox.fromSize(
-        size: (context.findRenderObject()! as RenderBox).size,
-        child: child,
-      ),
-    );
+    final box = fromContext.findRenderObject();
+    final size = box is RenderBox && box.hasSize ? box.size : Size.zero;
     return ClipRRect(
       borderRadius: Radii.small,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          endpoint(fromContext, from.child),
-          FadeTransition(
-            opacity: direction == HeroFlightDirection.push
-                ? animation
-                : ReverseAnimation(animation),
-            child: endpoint(toContext, to.child),
-          ),
-        ],
-      ),
+      child: size == Size.zero
+          ? from.child
+          : FittedBox(
+              child: SizedBox.fromSize(size: size, child: from.child),
+            ),
     );
   }
 }

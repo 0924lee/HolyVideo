@@ -93,9 +93,9 @@ class LeeParkProcessTest {
         assertTrue(feed.contains("if (place.tab == MainTab.Play && !backgroundIoHeld) httpNeighbors.onHostStart()"))
         val activity = repoFile("app/src/main/java/com/Leepark/Lee_park/MainActivity.kt")
         assertTrue(activity.contains("applyRefreshRate()"))
-        assertFalse(activity.contains("FlutterEngineCache"))
-        assertFalse(activity.contains("shouldDestroyEngineWithHost(): Boolean = false"))
-        assertFalse(activity.contains("provideFlutterEngine"))
+        assertTrue(activity.contains("FlutterEngineCache"))
+        assertTrue(activity.contains("shouldDestroyEngineWithHost(): Boolean = false"))
+        assertTrue(activity.contains("provideFlutterEngine"))
         assertTrue(activity.substring(activity.indexOf("override fun onCreate"), activity.indexOf("override fun onResume")).contains("applyRefreshRate()"))
         assertTrue(activity.substring(activity.indexOf("override fun onResume"), activity.indexOf("override fun onPostResume")).contains("applyRefreshRate()"))
     }
@@ -134,7 +134,8 @@ class LeeParkProcessTest {
     @Test
     fun androidPageTransitionsAreNotPredictive() {
         val theme = repoFile("leepark/lib/ui/theme.dart")
-        assertTrue(theme.contains("TargetPlatform.android: ZoomPageTransitionsBuilder()"))
+        assertTrue(theme.contains("TargetPlatform.android: FadeUpwardsPageTransitionsBuilder()"))
+        assertFalse(theme.contains("ZoomPageTransitionsBuilder()"))
         assertFalse(theme.contains("PredictiveBackPageTransitionsBuilder"))
         assertTrue(theme.contains("再按一次"))
     }

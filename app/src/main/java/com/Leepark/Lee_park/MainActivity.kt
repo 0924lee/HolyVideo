@@ -37,6 +37,7 @@ import androidx.webkit.WebViewFeature
 import com.pichillilorenzo.flutter_inappwebview_android.InAppWebViewFlutterPlugin
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.embedding.engine.FlutterJNI
 import io.flutter.plugin.common.MethodChannel
 
@@ -469,14 +470,46 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     /**
-     * 1.7.151 曾缓存 FlutterEngine 供二次进入复用，但退出后再进会在插件/channel
-     * 二次附着上崩溃。这里改回随 Activity 销毁引擎，再进秘密基地冷启动，避免崩。
+     * :leepark 进程内保活 FlutterEngine（1.7.167）。
+     *
+     * 1.7.151 曾缓存引擎但再进时重复走插件注册/channel 绑定导致崩溃（NSF-155）。
+     * 本轮仍用 FlutterEngineCache + shouldDestroyEngineWithHost=false，但：
+     * 1) 仅在引擎尚未挂插件时调用 super.configureFlutterEngine（自动注册）；
+     * 2) cleanUp 显式卸掉 MethodChannel handler，不销毁引擎、不 removeAll 插件；
+     * 3) 缓存里若引擎已死（未在跑 Dart）则剔除并冷建。
+     * 进程被 LMK 杀掉后缓存随进程消失，自然回退冷启。
      */
+    override fun provideFlutterEngine(context: Context): FlutterEngine {
+        val cache = FlutterEngineCache.getInstance()
+        cache.get(ENGINE_ID)?.let { existing ->
+            if (existing.dartExecutor.isExecutingDart) {
+                Log.i(TAG, "flutter engine reuse id=$ENGINE_ID")
+                return existing
+            }
+            Log.w(TAG, "flutter engine stale id=$ENGINE_ID; drop")
+            cache.remove(ENGINE_ID)
+            runCatching { existing.destroy() }
+        }
+        // 构造时自动注册插件；后续再进跳过 super 注册，只重绑 Activity/channel。
+        val engine = FlutterEngine(context.applicationContext)
+        cache.put(ENGINE_ID, engine)
+        Log.i(TAG, "flutter engine cached id=$ENGINE_ID")
+        return engine
+    }
+
+    override fun shouldDestroyEngineWithHost(): Boolean = false
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         engineReady = true
         flutterAlignedHz = -1f
         applyRefreshRate()
-        super.configureFlutterEngine(flutterEngine)
+        // 热引擎已带插件：再调 super 会走 GeneratedPluginRegister；虽现网多为 warn，
+        // 仍跳过以免个别插件二次 onAttachedToEngine / JNI 绑定（NSF-155）。
+        val pluginsReady = flutterEngine.plugins.has(InAppWebViewFlutterPlugin::class.java)
+            || flutterEngine.dartExecutor.isExecutingDart
+        if (!pluginsReady) {
+            super.configureFlutterEngine(flutterEngine)
+        }
         downloadsChannel = DownloadService.attach(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         mediaRemuxer?.shutdown()
         mediaRemuxer = MediaRemuxer(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
@@ -695,9 +728,12 @@ class MainActivity : FlutterFragmentActivity() {
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         engineReady = false
         flutterAlignedHz = -1f
+        // 卸 handler，避免 Activity 销毁后热引擎仍持有旧宿主闭包；插件留在引擎上供再进复用。
+        if (SubscriptionJob.foreground === channel) SubscriptionJob.foreground = null
+        channel?.setMethodCallHandler(null)
+        channel = null
         DownloadService.detach(downloadsChannel)
         downloadsChannel = null
-        if (SubscriptionJob.foreground === channel) SubscriptionJob.foreground = null
         mediaRemuxer?.shutdown()
         mediaRemuxer = null
         super.cleanUpFlutterEngine(flutterEngine)
@@ -847,6 +883,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     companion object {
         const val EXTRA_PAYLOAD = "park_payload"
+        const val ENGINE_ID = "leepark_cached_engine"
         private const val REQUEST_NOTIFICATION_PERMISSION = 7001
         private const val TAG = "LeeParkRefresh"
     }
