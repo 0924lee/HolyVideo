@@ -460,7 +460,7 @@ void main() {
     final cache = File('lib/images/cover_decoded_cache.dart').readAsStringSync();
     expect(cache.contains('maximumSizeBytes'), isTrue);
     expect(cache.contains('keepAlive()'), isTrue);
-    expect(cache.contains('maxPins = 1200'), isTrue);
+    expect(cache.contains('maxPins = 2400'), isTrue);
   });
 
   test('CoverDecodedCache.ensureConfigured raises ImageCache limits', () {
@@ -470,8 +470,8 @@ void main() {
     CoverDecodedCache.ensureConfigured();
     expect(CoverDecodedCache.debugConfigured, isTrue);
     final imageCache = PaintingBinding.instance.imageCache;
-    expect(imageCache.maximumSize, greaterThanOrEqualTo(5000));
-    expect(imageCache.maximumSizeBytes, greaterThanOrEqualTo(1536 * 1024 * 1024));
+    expect(imageCache.maximumSize, greaterThanOrEqualTo(10000));
+    expect(imageCache.maximumSizeBytes, greaterThanOrEqualTo(3072 * 1024 * 1024));
   });
 
   test('CoverImage sync memory hit and scroll disk gate', () {
