@@ -34,7 +34,6 @@ void validateSettings(Map<String, dynamic> values) {
     'novelAnimate',
     'downloadWifiOnly',
     'autoSourceUpdates',
-    'autoAppUpdates',
     'autoDownloadNew',
     'deleteAfterRead',
     'autoTranslateContent',
@@ -166,9 +165,6 @@ void validateSettings(Map<String, dynamic> values) {
   for (final e in values.entries) {
     final key = e.key, value = e.value;
     var valid = true;
-    if (key == 'ignoredAppUpdate') {
-      valid = value == '' || isReleaseVersion(value);
-    }
     if (key == 'ignoredSourceUpdates') {
       valid =
           value is Map &&
