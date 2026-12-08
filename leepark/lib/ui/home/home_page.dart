@@ -19,6 +19,7 @@ import '../subscriptions/subscriptions_page.dart';
 import '../tavern/tavern_domain_notice.dart';
 import '../theme.dart';
 import '../widgets/content_translation.dart';
+import '../widgets/cover_tile.dart';
 import 'dimension_filter.dart';
 import 'feed_sessions.dart';
 import 'feed_shelf.dart';
@@ -41,6 +42,8 @@ class _HomePageState extends State<HomePage> {
   final _localDestination = ValueNotifier(const DiscoveryDestination.all());
   final _destinations = <String, DiscoveryDestination>{};
   final _scrolls = <String, ScrollController>{};
+  /// 0 = 顶栏较实，1 = 顶栏更透（随发现列表下滚）。
+  final _headerFade = ValueNotifier<double>(0);
   late final Listenable _domainOrder = AppSettings.instance.watch(const {
     'domainOrder',
     'homeCategories',
@@ -79,6 +82,7 @@ class _HomePageState extends State<HomePage> {
     setState(() {
       _destinations[_destination.value.key] = _destination.value;
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncHeaderFade());
   }
 
   void _revealDestination() {
@@ -114,6 +118,24 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  ScrollController _scrollOf(String key) => _scrolls.putIfAbsent(key, () {
+    final c = ScrollController();
+    c.addListener(_syncHeaderFade);
+    return c;
+  });
+
+  void _syncHeaderFade() {
+    final c = _scrolls[_destination.value.key];
+    if (c == null || !c.hasClients) {
+      if (_headerFade.value != 0) _headerFade.value = 0;
+      return;
+    }
+    final next = (c.offset / 96).clamp(0.0, 1.0);
+    if ((next - _headerFade.value).abs() > 0.01) {
+      _headerFade.value = next;
+    }
+  }
+
   @override
   void dispose() {
     _feeds.dispose();
@@ -123,6 +145,7 @@ class _HomePageState extends State<HomePage> {
     for (final scroll in _scrolls.values) {
       scroll.dispose();
     }
+    _headerFade.dispose();
     super.dispose();
   }
 
@@ -327,27 +350,73 @@ class _HomePageState extends State<HomePage> {
         actions: [tools],
       );
     }
-    return AppBar(
-      automaticallyImplyLeading: false,
-      centerTitle: false,
-      titleSpacing: 0,
-      toolbarHeight: stacked ? logoHeight + actionHeight : logoHeight,
-      title: Padding(
-        // 图标本身距边缘仍为 Gap.page；48 dp 点击区域使用外侧空白。
-        padding: const EdgeInsetsDirectional.only(start: Gap.page, end: Gap.xs),
-        child: stacked
-            ? Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
+    final toolbarH = stacked ? logoHeight + actionHeight : logoHeight;
+    return PreferredSize(
+      preferredSize: Size.fromHeight(toolbarH),
+      child: ValueListenableBuilder<double>(
+        valueListenable: _headerFade,
+        builder: (context, fade, _) {
+          final scheme = context.colors;
+          // 顶：较实；下滚：收到半透明，并带很短渐隐带。
+          final barAlpha = (0.92 - 0.62 * fade).clamp(0.28, 0.92);
+          return AppBar(
+            automaticallyImplyLeading: false,
+            centerTitle: false,
+            titleSpacing: 0,
+            toolbarHeight: toolbarH,
+            backgroundColor: Colors.transparent,
+            surfaceTintColor: Colors.transparent,
+            elevation: 0,
+            scrolledUnderElevation: 0,
+            flexibleSpace: IgnorePointer(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  SizedBox(height: logoHeight, child: logo),
-                  Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: tools,
+                  Expanded(
+                    child: ColoredBox(
+                      color: scheme.surface.withValues(alpha: barAlpha),
+                    ),
+                  ),
+                  SizedBox(
+                    height: 12,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            scheme.surface.withValues(alpha: barAlpha * 0.9),
+                            scheme.surface.withValues(alpha: 0),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
                 ],
-              )
-            : Row(children: [logo, const Spacer(), tools]),
+              ),
+            ),
+            title: Padding(
+              // 图标本身距边缘仍为 Gap.page；48 dp 点击区域使用外侧空白。
+              padding: const EdgeInsetsDirectional.only(
+                start: Gap.page,
+                end: Gap.xs,
+              ),
+              child: stacked
+                  ? Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(height: logoHeight, child: logo),
+                        Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: tools,
+                        ),
+                      ],
+                    )
+                  : Row(children: [logo, const Spacer(), tools]),
+            ),
+          );
+        },
       ),
     );
   }
@@ -371,7 +440,7 @@ class _HomePageState extends State<HomePage> {
       },
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
-        controller: _scrolls.putIfAbsent(selected.key, ScrollController.new),
+        controller: _scrollOf(selected.key),
         slivers: [
           if (selected.category == SourceCategory.tavern)
             const SliverToBoxAdapter(child: TavernDomainNotice()),
@@ -589,10 +658,19 @@ class _HomePageState extends State<HomePage> {
       );
     }
     if (!sm.loaded) {
-      return const SliverToBoxAdapter(
-        child: Padding(
-          padding: EdgeInsets.all(Gap.xl),
-          child: Center(child: CircularProgressIndicator()),
+      return SliverPadding(
+        padding: const EdgeInsets.fromLTRB(Gap.page, Gap.l, Gap.page, Gap.l),
+        sliver: SliverGrid(
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3,
+            mainAxisSpacing: Gap.m,
+            crossAxisSpacing: Gap.m,
+            childAspectRatio: 0.62,
+          ),
+          delegate: SliverChildBuilderDelegate(
+            (context, index) => const CoverTileSkeleton(),
+            childCount: 6,
+          ),
         ),
       );
     }

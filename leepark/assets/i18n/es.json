@@ -2063,5 +2063,7 @@
   "文件过大，请选择站点脚本（.js）文件": "El archivo es demasiado grande. Elige un script de sitio (.js).",
   "正在检查站点脚本…": "Comprobando el script del sitio…",
   "本地文件：{value0}": "Archivo local: {value0}",
-  "本地文件": "Archivo local"
+  "本地文件": "Archivo local",
+  "液态玻璃底栏": "Dock de cristal líquido",
+  "开启为二档液态折射，关闭回落毛玻璃": "Activado: refracción líquida. Desactivado: vidrio esmerilado."
 }

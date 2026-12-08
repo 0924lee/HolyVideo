@@ -85,6 +85,14 @@ List<Widget> appearanceSettings(BuildContext context, AppSettings s) {
             ],
           ),
         ),
+        SwitchListTile.adaptive(
+          title: SelectionContainer.disabled(child: Text(tr('液态玻璃底栏'))),
+          subtitle: SelectionContainer.disabled(
+            child: Text(tr('开启为二档液态折射，关闭回落毛玻璃')),
+          ),
+          value: s.liquidNavGlass,
+          onChanged: (v) => s.liquidNavGlass = v,
+        ),
         ListRow(
           title: tr('界面语言'),
           subtitle: AppLocalizations.languageNames[s.language] ?? tr('跟随系统'),

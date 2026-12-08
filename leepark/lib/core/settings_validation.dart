@@ -10,6 +10,7 @@ void validateSettings(Map<String, dynamic> values) {
     'subscriptionNotificationPreview',
     'albumCollapsed',
     'blurCovers',
+    'liquidNavGlass',
     'secureScreen',
     'keepScreenOn',
     'voiceBackgroundPlayback',
