@@ -111,8 +111,17 @@ class LeeParkProcessTest {
         val repo = repoFile("leepark/lib/engine/official_repository.dart")
         assertTrue(repo.contains("parts[1] == 'Hentai-Park'"))
         assertFalse(repo.contains("Lee-Park"))
-        val updater = repoFile("leepark/lib/engine/app_updater.dart")
-        assertTrue(updater.contains("twobirdsfly/Lee-Park"))
+        assertFalse(repoExists("leepark/lib/engine/app_updater.dart"))
+        assertFalse(repoExists("leepark/lib/engine/app_installer.dart"))
+        assertFalse(repoExists("leepark/android/app/src/main/kotlin/com/Leepark/Lee_park/AppInstaller.kt"))
+        val updateSettings = repoFile("leepark/lib/ui/settings/update_settings.dart")
+        assertFalse(updateSettings.contains("autoAppUpdates"))
+        assertFalse(updateSettings.contains("检查软件更新"))
+        assertTrue(updateSettings.contains("autoSourceUpdates"))
+        val startup = repoFile("leepark/lib/ui/updates/startup_update_check.dart")
+        assertFalse(startup.contains("AppUpdater"))
+        assertFalse(startup.contains("autoAppUpdates"))
+        assertTrue(startup.contains("SourceUpdater"))
         val tags = repoFile("leepark/lib/core/tag_translations.dart")
         assertTrue(tags.contains("officialRawBase"))
         assertFalse(tags.contains("Lee-Park"))
@@ -150,6 +159,17 @@ class LeeParkProcessTest {
             .filter { it >= 0 }
             .minOrNull() ?: -1
         return source.substring(start, if (next < 0) source.length else next)
+    }
+
+
+    private fun repoExists(path: String): Boolean {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        repeat(6) {
+            val current = dir ?: return@repeat
+            if (File(current, path).exists()) return true
+            dir = current.parentFile
+        }
+        return false
     }
 
     private fun repoFile(path: String): String {
