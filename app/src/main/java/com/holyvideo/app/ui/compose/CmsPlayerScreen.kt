@@ -150,6 +150,14 @@ fun CmsPlayerScreen(
     val turn = remember { Animatable(1f) }
     var spun by remember { mutableStateOf(false) }
     val live = remember { CmsSeekLive() }
+    LaunchedEffect(state.episodeIndex, state.lineIndex) {
+        scrub = CmsScrub()
+    }
+    LaunchedEffect(state.durationMs, state.seekable, scrub.active) {
+        if (CmsScrubber.shouldClear(scrub, state.durationMs, state.seekable)) {
+            scrub = CmsScrub()
+        }
+    }
     live.positionMs = state.positionMs
     live.durationMs = state.durationMs
     live.playing = state.playing
@@ -383,18 +391,30 @@ private fun CmsPortrait(
                 }
             }
         }
-        CmsVideo(
-            model = model,
-            poster = poster,
-            showPoster = showPoster,
-            gestures = gestures,
-            landscape = false,
-            scrubbing = scrub.active,
-            onToggleChrome = onToggleChrome,
-            showWait = showWait,
-            rateLabel = rateLabel,
-            modifier = Modifier.fillMaxWidth().weight(1f),
-        )
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            CmsVideo(
+                model = model,
+                poster = poster,
+                showPoster = showPoster,
+                gestures = gestures,
+                landscape = false,
+                scrubbing = scrub.active,
+                onToggleChrome = onToggleChrome,
+                showWait = showWait,
+                rateLabel = rateLabel,
+                modifier = Modifier.fillMaxSize(),
+            )
+            // Overlay clock on the video so the stage does not resize while scrubbing.
+            CmsScrubClock(
+                CmsScrubber.label(scrub.previewMs, live.durationMs),
+                scrubClock,
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = PlayerChrome.PORTRAIT_TIME_GAP_DP.dp),
+            )
+        }
         Column(
             Modifier
                 .fillMaxWidth()
@@ -410,7 +430,6 @@ private fun CmsPortrait(
                     maxLines = 1,
                 )
             }
-            CmsScrubClock(CmsScrubber.label(scrub.previewMs, live.durationMs), scrubClock)
             if (showSeek && live.seekable) {
                 CmsBrassSeek(
                     live,
@@ -499,7 +518,11 @@ private fun CmsLandscape(
                 .padding(horizontal = 16.dp)
                 .padding(bottom = PlayerChrome.SEEK_COLUMN_PADDING_BOTTOM_DP.dp),
         ) {
-            CmsScrubClock(CmsScrubber.label(scrub.previewMs, live.durationMs), scrubClock)
+            CmsScrubClock(
+                CmsScrubber.label(scrub.previewMs, live.durationMs),
+                scrubClock,
+                Modifier.padding(bottom = PlayerChrome.PORTRAIT_TIME_GAP_DP.dp),
+            )
             if (showSeek && live.seekable) {
                 CmsBrassSeek(
                     live,
@@ -849,12 +872,12 @@ private fun CmsTitleLine(title: String, episode: String, modifier: Modifier = Mo
 }
 
 @Composable
-private fun CmsScrubClock(label: String, visible: Boolean) {
+private fun CmsScrubClock(label: String, visible: Boolean, modifier: Modifier = Modifier) {
     if (!visible) return
     val shadow = Shadow(color = Color.Black.copy(alpha = 0.8f), blurRadius = 8f)
     Text(
         label,
-        modifier = Modifier.fillMaxWidth().padding(bottom = PlayerChrome.PORTRAIT_TIME_GAP_DP.dp),
+        modifier = modifier.fillMaxWidth(),
         color = Color.White,
         textAlign = TextAlign.Center,
         maxLines = 1,
@@ -978,16 +1001,15 @@ private fun CmsBrassSeek(
 ) {
     val shown = CmsScrubber.shownMs(scrub, live.positionMs)
     val fraction = CmsScrubber.fraction(shown, live.durationMs)
-    val enabled = CmsScrubber.canDrag(live.durationMs, live.seekable)
     val density = LocalDensity.current
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
             .height(PlayerChrome.SEEK_BAR_DP.dp)
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
+            .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    if (!CmsScrubber.canDrag(live.durationMs, live.seekable)) return@awaitEachGesture
                     down.consume()
                     val width = size.width.coerceAtLeast(1)
                     val inset = CmsScrubber.TRACK_INSET_DP.dp.toPx()

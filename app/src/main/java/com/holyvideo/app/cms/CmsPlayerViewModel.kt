@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.Player
 import com.holyvideo.app.HolyVideoApp
 import com.holyvideo.app.catalog.PlayerSettings
+import com.holyvideo.app.player.PlaybackAdvance
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,6 +57,8 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     val coverCatalog: String get() = session?.takeIf { it.lazyPlayback }?.catalogId.orEmpty()
     private var settings = PlayerSettings()
     private var started = false
+    private var pendingSeekMs = -1L
+    private var pendingSeekResume = true
     private val resolvedPlayback = ConcurrentHashMap<String, String>()
     private val resolvingPlayback = ConcurrentHashMap<String, CompletableDeferred<String?>>()
     private var seenHeights: List<Int>? = null
@@ -63,6 +66,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     init {
         playback.player.addListener(cmsPlayerListener(
             onReady = {
+                flushPendingSeek()
                 markWait(if (playback.player.playWhenReady) CmsWaitEvent.Playing else CmsWaitEvent.PausedReady)
                 _ui.update {
                     it.copy(
@@ -91,6 +95,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
                     markWait(CmsWaitEvent.Open)
                 }
             },
+            onEnded = { onPlaybackEnded() },
         ))
     }
 
@@ -129,12 +134,19 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun seekTo(positionMs: Long, resume: Boolean) {
         val duration = playback.player.duration
-        if (duration <= 0L) return
+        val target = if (duration > 0L) positionMs.coerceIn(0L, duration) else positionMs.coerceAtLeast(0L)
+        // Keep the scrub thumb on the chosen point even before Media3 reports the new clock.
+        _ui.update { it.copy(positionMs = target, playing = resume) }
+        if (duration <= 0L) {
+            pendingSeekMs = target
+            pendingSeekResume = resume
+            return
+        }
+        pendingSeekMs = -1L
         CmsTransfer.reset()
         markWait(CmsWaitEvent.Seek)
-        playback.seekTo(positionMs.coerceIn(0L, duration))
+        playback.seekTo(target)
         if (resume) playback.play() else playback.pause()
-        _ui.update { it.copy(playing = resume) }
         refreshClock()
     }
 
@@ -309,6 +321,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
         rememberWatch(loaded, saved)
         CmsTransfer.reset()
+        pendingSeekMs = -1L
         markWait(CmsWaitEvent.Open)
         _ui.update {
             it.copy(
@@ -316,6 +329,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
                 showPoster = settings.coverPreviews,
                 cleartext = episode.cleartext,
                 rateLabel = null,
+                positionMs = saved.coerceAtLeast(0L),
                 durationMs = 0L,
                 seekable = false,
             )
@@ -376,6 +390,36 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
             created.completeExceptionally(error)
             resolvingPlayback.remove(key)
             if (index == loaded.episodeIndex) throw error else null
+        }
+    }
+
+
+    private fun flushPendingSeek() {
+        val target = pendingSeekMs
+        if (target < 0L) return
+        val duration = playback.player.duration
+        if (duration <= 0L) return
+        val clamped = target.coerceIn(0L, duration)
+        pendingSeekMs = -1L
+        CmsTransfer.reset()
+        markWait(CmsWaitEvent.Seek)
+        playback.seekTo(clamped)
+        if (pendingSeekResume) playback.play() else playback.pause()
+        _ui.update { it.copy(positionMs = clamped, playing = pendingSeekResume) }
+    }
+
+    private fun onPlaybackEnded() {
+        val hasNext = _ui.value.episodeIndex + 1 < _ui.value.episodeTitles.size
+        when (PlaybackAdvance.afterEnded(settings.loop, settings.autoNext, hasNext)) {
+            PlaybackAdvance.Action.ReplayCurrent -> {
+                playback.seekTo(0L)
+                playback.play()
+                _ui.update { it.copy(positionMs = 0L, playing = true) }
+            }
+            PlaybackAdvance.Action.Next -> nextEpisode()
+            PlaybackAdvance.Action.Stop -> {
+                _ui.update { it.copy(playing = false) }
+            }
         }
     }
 

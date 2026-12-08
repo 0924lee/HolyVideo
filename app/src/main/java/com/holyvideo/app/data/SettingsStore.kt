@@ -76,6 +76,7 @@ class SettingsStore internal constructor(
         return PlayerSettings(
             speed = PlayerSettings.coerceSpeed((prefs[KEY_SPEED_MILLI] ?: 1000) / 1000f),
             loop = prefs[KEY_LOOP] ?: true,
+            autoNext = prefs[KEY_AUTO_NEXT] ?: true,
             longPressSpeed = prefs[KEY_LONG_PRESS] ?: false,
             autoplay = prefs[KEY_AUTOPLAY] ?: true,
             resumePosition = prefs[KEY_RESUME] ?: false,
@@ -107,6 +108,7 @@ class SettingsStore internal constructor(
         store.edit { prefs ->
             prefs[KEY_SPEED_MILLI] = (value.speed * 1000f).toInt()
             prefs[KEY_LOOP] = value.loop
+            prefs[KEY_AUTO_NEXT] = value.autoNext
             prefs[KEY_LONG_PRESS] = value.longPressSpeed
             prefs[KEY_AUTOPLAY] = value.autoplay
             prefs[KEY_RESUME] = value.resumePosition
@@ -201,6 +203,7 @@ class SettingsStore internal constructor(
         private val KEY_DISMISSED = stringSetPreferencesKey("dismissed_bundled")
         private val KEY_SPEED_MILLI = intPreferencesKey("player_speed_milli")
         private val KEY_LOOP = booleanPreferencesKey("player_loop")
+        private val KEY_AUTO_NEXT = booleanPreferencesKey("player_auto_next")
         private val KEY_LONG_PRESS = booleanPreferencesKey("player_long_press_speed")
         private val KEY_AUTOPLAY = booleanPreferencesKey("player_autoplay")
         private val KEY_RESUME = booleanPreferencesKey("player_resume_position")

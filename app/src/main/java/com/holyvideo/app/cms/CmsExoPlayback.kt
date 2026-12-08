@@ -250,6 +250,7 @@ fun cmsPlayerListener(
     onPlaying: (Boolean) -> Unit,
     onError: (PlaybackException) -> Unit,
     onTimeline: () -> Unit = {},
+    onEnded: () -> Unit = {},
 ): Player.Listener = object : Player.Listener {
     override fun onPlaybackStateChanged(playbackState: Int) {
         when (playbackState) {
@@ -258,6 +259,7 @@ fun cmsPlayerListener(
                 onTimeline()
                 onReady()
             }
+            Player.STATE_ENDED -> onEnded()
         }
     }
 

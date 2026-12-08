@@ -12,6 +12,7 @@ class PlayerSettingsTest {
         val settings = PlayerSettings()
         assertEquals(1f, settings.speed)
         assertTrue(settings.loop)
+        assertTrue(settings.autoNext)
         assertFalse(settings.longPressSpeed)
         assertTrue(settings.autoplay)
         assertFalse(settings.resumePosition)

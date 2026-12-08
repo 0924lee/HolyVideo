@@ -40,6 +40,7 @@ class SettingsPersistTest {
         val player = PlayerSettings(
             speed = 1.5f,
             loop = false,
+            autoNext = false,
             longPressSpeed = true,
             autoplay = false,
             resumePosition = true,
