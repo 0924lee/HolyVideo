@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-
 import 'package:flutter/rendering.dart';
 
 import '../../core/localization.dart';
@@ -9,6 +8,8 @@ import '../../core/models.dart';
 import '../../core/settings.dart';
 import '../../core/tag_blocklist.dart';
 import '../../engine/shared_feed.dart';
+import '../../images/cover_prefetch.dart';
+import '../../images/image_tasks.dart';
 import '../album/open_album.dart';
 import '../subscriptions/subscription_source_page.dart';
 import '../theme.dart';
@@ -17,6 +18,7 @@ import '../widgets/cover_tile.dart';
 import '../widgets/error_view.dart';
 import '../widgets/on_visible.dart';
 import '../widgets/source_network_hint.dart';
+import 'discover_shelf_gate.dart';
 import 'feed_sessions.dart';
 
 /// 主页和域页订阅同一推荐会话，滚动到右侧继续分页。
@@ -31,6 +33,8 @@ class FeedShelf extends StatefulWidget {
     this.onToggleVisibility,
     this.moreChevron = true,
     this.showBlocked = false,
+    this.shelfOrdinal = 1 << 20,
+    this.eager = false,
   });
   final FeedSessions sessions;
   final String sourceKey;
@@ -41,6 +45,12 @@ class FeedShelf extends StatefulWidget {
   final bool moreChevron;
   final bool showBlocked;
 
+  /// 发现页货架序号（不含「继续看」）；越小越优先占并发坑。
+  final int shelfOrdinal;
+
+  /// 首屏预热：允许在尚未 OnVisible 时就申请激活并拉 feed。
+  final bool eager;
+
   @override
   State<FeedShelf> createState() => _FeedShelfState();
 }
@@ -50,9 +60,13 @@ class _FeedShelfState extends State<FeedShelf>
   @override
   bool get wantKeepAlive => true;
   final _scroll = ScrollController();
+  final Object _gateKey = Object();
   SharedFeedSession? _session;
   bool _visible = false;
+  bool _activated = false;
+  bool _holdingGate = false;
   bool _scheduled = false;
+  bool _warmScheduled = false;
   int _revision = -1;
   int _fillRequests = 0;
   late final Listenable _filters = TagBlocklist.changes;
@@ -68,8 +82,10 @@ class _FeedShelfState extends State<FeedShelf>
     _scroll.addListener(() {
       _fillRequests = 0;
       _scheduleFill();
+      _scheduleWarm();
     });
     _bind();
+    if (widget.eager) _requestActivation();
   }
 
   void _homeVisibilityChanged() {
@@ -105,6 +121,7 @@ class _FeedShelfState extends State<FeedShelf>
     }
     setState(() {});
     _scheduleFill();
+    _scheduleWarm();
   }
 
   void _filtersChanged() {
@@ -113,16 +130,55 @@ class _FeedShelfState extends State<FeedShelf>
   }
 
   void _onVisible(bool visible) {
+    final was = _visible;
     _visible = visible;
-    if (visible) _scheduleFill();
+    if (visible) {
+      _requestActivation();
+      _scheduleFill();
+      _scheduleWarm();
+    } else if (was && _holdingGate) {
+      // 滑出视口后让出并发坑给邻接货架；已加载数据与 KeepAlive 仍保留。
+      _releaseGate();
+      _activated = false;
+    }
   }
+
+  void _requestActivation() {
+    if (!mounted || _activated) return;
+    DiscoverShelfGate.request(
+      _gateKey,
+      () {
+        if (!mounted) {
+          DiscoverShelfGate.release(_gateKey);
+          return;
+        }
+        _holdingGate = true;
+        _activated = true;
+        _scheduleFill();
+        _scheduleWarm();
+        if (mounted) setState(() {});
+      },
+      priority: widget.shelfOrdinal,
+    );
+  }
+
+  void _releaseGate() {
+    if (!_holdingGate) return;
+    _holdingGate = false;
+    DiscoverShelfGate.release(_gateKey);
+  }
+
+  /// eager 首屏可在 OnVisible 前拉流；其余必须可见且已占到并发坑。
+  bool get _mayLoad => _activated && (_visible || widget.eager);
 
   void _scheduleFill() {
     if (_scheduled || !mounted) return;
     _scheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scheduled = false;
-      if (!mounted || !_visible) return;
+      if (!mounted || !_mayLoad) return;
+      // 滑动中不发起新的 feed，避免与解码抢调度。
+      if (ImageScrollPressure.active) return;
       final session = _session;
       if (session == null ||
           session.loading ||
@@ -142,6 +198,50 @@ class _FeedShelfState extends State<FeedShelf>
         unawaited(session.loadMore());
       }
     });
+  }
+
+  void _scheduleWarm() {
+    if (_warmScheduled || !mounted) return;
+    _warmScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _warmScheduled = false;
+      if (!mounted || !_mayLoad) return;
+      _warmCovers();
+    });
+  }
+
+  void _warmCovers() {
+    if (!mounted || !_mayLoad || ImageScrollPressure.active) return;
+    final session = _session;
+    if (session == null) return;
+    final blocklist = TagBlocklist.current();
+    final items = [
+      for (final item in session.items)
+        if (widget.showBlocked || blocklist.matchItem(item) == null) item,
+    ];
+    if (items.isEmpty) return;
+    final manifest = widget.sessions.sources.manifest(widget.sourceKey);
+    final aspect = gridAspectFor(items, manifest?.kind ?? MediaKind.comic);
+    final width = aspect > 1 ? 200.0 : 112.0;
+    final logical = Size(width, width / aspect);
+    final covers = [
+      for (final item in items)
+        if (item.cover.isNotEmpty) (source: item.source, url: item.cover),
+    ];
+    if (covers.isEmpty) return;
+    var start = 0;
+    if (_scroll.hasClients && _scroll.position.hasContentDimensions) {
+      final stride = width + Gap.m;
+      if (stride > 0) {
+        start = (_scroll.offset / stride).floor().clamp(0, covers.length);
+      }
+    }
+    CoverPrefetch.warmRange(
+      context,
+      covers: covers,
+      start: start,
+      logicalSize: logical,
+    );
   }
 
   void _loadMore() {
@@ -164,6 +264,8 @@ class _FeedShelfState extends State<FeedShelf>
             if (notification.direction != ScrollDirection.idle) {
               _fillRequests = 0;
               _scheduleFill();
+            } else {
+              _scheduleWarm();
             }
             return false;
           },
@@ -358,6 +460,7 @@ class _FeedShelfState extends State<FeedShelf>
 
   @override
   void dispose() {
+    DiscoverShelfGate.cancel(_gateKey);
     _filters.removeListener(_filtersChanged);
     _homeVisibility.removeListener(_homeVisibilityChanged);
     _session?.removeListener(_changed);

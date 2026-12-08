@@ -20,6 +20,7 @@ import '../tavern/tavern_domain_notice.dart';
 import '../theme.dart';
 import '../widgets/content_translation.dart';
 import 'dimension_filter.dart';
+import 'discover_shelf_gate.dart';
 import 'feed_sessions.dart';
 import 'feed_shelf.dart';
 import 'home_scroll.dart';
@@ -658,10 +659,21 @@ class _HomePageState extends State<HomePage> {
       );
     }
     final sections = <Widget>[];
+    var shelfOrdinal = 0;
+    Widget homeSource(InstalledSource source) {
+      final visible = AppSettings.instance.homeSourceVisible(source.key);
+      final isShelf = !dataSaver && visible;
+      final child = _homeSource(
+        context,
+        source,
+        shelfOrdinal: shelfOrdinal,
+      );
+      if (isShelf) shelfOrdinal++;
+      return child;
+    }
+
     if (category != null) {
-      sections.addAll([
-        for (final source in sources) _homeSource(context, source),
-      ]);
+      sections.addAll([for (final source in sources) homeSource(source)]);
     } else {
       for (final domain in AppSettings.instance.domainOrder) {
         final candidates = sources
@@ -694,7 +706,7 @@ class _HomePageState extends State<HomePage> {
             domain,
             expanded: expanded,
           ))
-            _homeSource(context, source),
+            homeSource(source),
         ]);
         sections.add(const Divider(indent: Gap.page, endIndent: Gap.page));
       }
@@ -774,7 +786,12 @@ class _HomePageState extends State<HomePage> {
     return [first, ...sources.where((source) => source.key != first.key)];
   }
 
-  Widget _homeSource(BuildContext context, InstalledSource source) {
+  /// 「继续看」不计入货架序号；前 [DiscoverShelfGate.maxActive] 个 eager 首屏预热。
+  Widget _homeSource(
+    BuildContext context,
+    InstalledSource source, {
+    required int shelfOrdinal,
+  }) {
     final visible = AppSettings.instance.homeSourceVisible(source.key);
     if (AppSettings.instance.dataSaver || !visible) return _siteEntry(source);
     return FeedShelf(
@@ -785,6 +802,8 @@ class _HomePageState extends State<HomePage> {
       title: source.name,
       moreLabel: tr('进入'),
       moreChevron: false,
+      shelfOrdinal: shelfOrdinal,
+      eager: shelfOrdinal < DiscoverShelfGate.maxActive,
       onToggleVisibility: () =>
           AppSettings.instance.setHomeSourceVisible(source.key, false),
       onMore: () => Nav.openSource(context, source.key),
