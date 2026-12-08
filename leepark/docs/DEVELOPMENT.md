@@ -15,7 +15,7 @@ Android 的 `android/build.gradle.kts` 在构建副本中让带游戏标记的 W
 
 
 
-- 工具链：Flutter 3.47.7（Dart 3.13.5）、JDK 17、Node.js 22。CI 固定这个 Flutter 版本。
+- 工具链：Flutter 3.50.2（Dart 3.14.2）、JDK 17、Node.js 22。CI 固定这个 Flutter 版本。
 - WebView 使用 beta 依赖，用于现有的浏览器桥能力；升级前必须验证 Cookie 分区、验证页和媒体传输。`flutter_tts` 仍使用外部 Kotlin 插件，升级 Flutter 前要核对插件的内置 Kotlin 支持。
 
 ### Android SDK

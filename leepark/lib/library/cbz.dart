@@ -271,7 +271,7 @@ class Cbz {
     List<int> bytes, {
     required Directory root,
   }) async {
-    final archive = ZipDecoder().decodeBytes(bytes);
+    final archive = ZipDecoder().decodeBytes(bytes, throwOnError: true);
     final images =
         archive.files
             .where(
