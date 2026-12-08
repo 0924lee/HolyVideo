@@ -36,6 +36,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
@@ -59,6 +61,7 @@ class PluginRepository(
     private val storageGate = Mutex()
     private val detailFlights = ConcurrentHashMap<String, CompletableDeferred<CmsDetail>>()
     private val warm = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val coverGate = Semaphore(2)
     private val lanes by lazy {
         PluginScriptLanes<Live>(dispatchers = scriptDispatchers) { catalogId -> openSession(catalogId) }
     }
@@ -838,15 +841,56 @@ class PluginRepository(
     private suspend fun finishPage(catalogId: String, kind: String, page: Int, parsed: CmsPage): CmsPage {
         val ready = PluginPages.withCovers(parsed, coverOrigin(catalogId))
         if (page == 1 && kind != "search") {
-            val pic = ready.items.firstOrNull()?.pic.orEmpty()
-            if (PluginCover.allowed(pic)) {
-                val catalog = db.catalogs().get(catalogId)
-                if (catalog != null && catalog.coverUrl.isBlank()) {
-                    db.catalogs().upsert(catalog.copy(coverUrl = pic))
-                }
-            }
+            rememberCardCover(catalogId, firstCardCover(ready.items))
         }
         return ready
+    }
+
+    /**
+     * 资源页插件卡片的预览图。卡片只在 catalogs.coverUrl 是 http(s) 时才去拉图，
+     * 而插件包一般不带 poster，所以要在浏览时或资源页主动补一张。
+     * 先用已缓存的列表（不跑脚本），没有再拉一次首页第一页。
+     */
+    suspend fun ensureCover(catalogId: String): String = withContext(Dispatchers.IO) {
+        coverGate.withPermit {
+            val catalog = db.catalogs().get(catalogId) ?: return@withPermit ""
+            if (catalog.sourcePlatform != PLATFORM) return@withPermit ""
+            if (PluginCover.allowed(catalog.coverUrl)) return@withPermit catalog.coverUrl.trim()
+            val origin = coverOrigin(catalogId)
+            for (row in db.plugins().listingsForCover(catalogId)) {
+                val cached = runCatching { PluginPages.page(row.payload, row.page.coerceAtLeast(1)) }.getOrNull() ?: continue
+                val pic = firstCardCover(PluginPages.withCovers(cached, origin).items)
+                if (pic.isNotEmpty()) return@withPermit rememberCardCover(catalogId, pic)
+            }
+            val fresh = try {
+                browse(catalogId, null, 1, force = false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            // browse 经过 finishPage 已经写过一次；这里再兜一次并返回库里的值。
+            val pic = fresh?.let { firstCardCover(it.items) }.orEmpty()
+            if (pic.isNotEmpty()) rememberCardCover(catalogId, pic) else db.catalogs().get(catalogId)?.coverUrl.orEmpty()
+        }
+    }
+
+    /** 列表里第一张插件封面管线能拉的图（https 且非内网），连同备选图一起看。 */
+    private fun firstCardCover(items: List<com.holyvideo.app.cms.CmsItem>): String {
+        for (item in items) {
+            val pic = (listOf(item.pic) + item.pics).map { it.trim() }.firstOrNull { PluginCover.allowed(it) }
+            if (pic != null) return pic
+        }
+        return ""
+    }
+
+    /** 卡片封面为空、或不是插件封面管线能拉的地址时写入；已有可用封面不覆盖。 */
+    private suspend fun rememberCardCover(catalogId: String, pic: String): String {
+        val catalog = db.catalogs().get(catalogId) ?: return ""
+        if (PluginCover.allowed(catalog.coverUrl)) return catalog.coverUrl.trim()
+        if (!PluginCover.allowed(pic)) return catalog.coverUrl
+        db.catalogs().upsert(catalog.copy(coverUrl = pic))
+        return pic
     }
 
     private suspend fun postPlayback(catalogId: String, vodId: String, postPayload: String, parsed: CmsDetail): CmsDetail {

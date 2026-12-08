@@ -158,6 +158,10 @@ interface PluginDao {
     @Query("SELECT * FROM plugin_listing_cache WHERE catalogId = :catalogId AND kind = :kind AND query = :query AND page = :page")
     suspend fun listing(catalogId: String, kind: String, query: String, page: Int): PluginListingCacheEntity?
 
+    /** 资源页插件卡片补封面：读这个插件已缓存的列表（首页优先），不跑脚本、不联网。 */
+    @Query("SELECT * FROM plugin_listing_cache WHERE catalogId = :catalogId ORDER BY CASE WHEN kind = 'home' THEN 0 ELSE 1 END, fetchedAt DESC LIMIT 12")
+    suspend fun listingsForCover(catalogId: String): List<PluginListingCacheEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertListing(row: PluginListingCacheEntity)
 

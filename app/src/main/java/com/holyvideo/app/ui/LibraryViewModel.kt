@@ -641,6 +641,20 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 资源页插件卡片没有可用封面时，补一张（先缓存列表，再首页第一页）。 */
+    fun ensurePluginCover(catalogId: String) {
+        if (catalogId.isBlank()) return
+        synchronized(coverAsked) {
+            if (!coverAsked.add("plugin:$catalogId")) return
+        }
+        viewModelScope.launch {
+            val cover = runCatching { repository.plugins.ensureCover(catalogId) }.getOrDefault("")
+            if (!com.holyvideo.app.plugin.PluginCover.allowed(cover)) {
+                synchronized(coverAsked) { coverAsked.remove("plugin:$catalogId") }
+            }
+        }
+    }
+
     fun dismissSubscription() {
         probeJob?.cancel()
         _subscription.value = null

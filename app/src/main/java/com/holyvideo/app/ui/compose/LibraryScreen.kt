@@ -136,6 +136,7 @@ fun LibraryScreen(
         cmsCategoryCounts = state.cmsCategoryCounts,
         pluginSummaries = state.pluginSummaries,
         onCmsCover = model::ensureCmsCover,
+        onPluginCover = model::ensurePluginCover,
         title = title,
         extraBottom = extraBottom,
         onBack = onBack,
@@ -241,6 +242,7 @@ internal fun LibraryBody(
     cmsCategoryCounts: Map<String, Int> = emptyMap(),
     pluginSummaries: Map<String, String> = emptyMap(),
     onCmsCover: (String) -> Unit = {},
+    onPluginCover: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val colors = MiuixTheme.colorScheme
@@ -393,6 +395,7 @@ internal fun LibraryBody(
                 cmsCategoryCount = cmsCategoryCounts[item.id] ?: 0,
                 pluginSummary = pluginSummaries[item.id].orEmpty(),
                 onCmsCover = { onCmsCover(item.id) },
+                onPluginCover = { onPluginCover(item.id) },
                 actionsEnabled = frame.actionsEnabled,
                 plate = frame.plate,
                 lift = frame.lift,
@@ -555,6 +558,7 @@ internal fun CatalogCard(
     cmsCategoryCount: Int = 0,
     pluginSummary: String = "",
     onCmsCover: (String) -> Unit = {},
+    onPluginCover: (String) -> Unit = {},
     actionsEnabled: Boolean = true,
     plate: Color? = null,
     lift: Float = 1f,
@@ -577,6 +581,9 @@ internal fun CatalogCard(
     val showPhoto = previews && !failed && (preview != null || remote.isNotEmpty() || telegramFile != null)
     LaunchedEffect(item.id, remote, previews, cms) {
         if (cms && com.holyvideo.app.cms.CmsCardCopy.needsCover(item.coverUrl, previews)) onCmsCover(item.id)
+    }
+    LaunchedEffect(item.id, item.coverUrl, previews, plugin) {
+        if (plugin && previews && !com.holyvideo.app.plugin.PluginCover.allowed(item.coverUrl)) onPluginCover(item.id)
     }
     val kind = "导入"
     val missing = (item.clipCount - item.playableCount).coerceAtLeast(0)

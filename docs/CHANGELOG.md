@@ -4,6 +4,8 @@
 
 ## 1.7
 
+- **1.7.172**：尚未对外发布，不是对外正式 OTA。修复资源页「插件」资源卡片右侧预览图不显示：插件卡片只读 `catalogs.coverUrl`，插件包一般不带 poster，原先只有用户进插件站浏览到第 1 页非搜索列表时 `finishPage` 才顺带写一次，且只看第一条；新增 `PluginRepository.ensureCover`，资源页插件卡片封面为空或不可用时主动补图（先读已缓存列表、不跑脚本，没有再拉首页第 1 页），`finishPage` 改为取列表里第一张可用 https 封面（含备选图），已有可用封面不覆盖。CMS / 导入 JSON / Telegram 预览路径不变。测试包 versionCode 197。
+
 - **1.7.170**：尚未对外发布，不是对外正式 OTA。秘密基地 LeePark「站点管理 → 添加站点」对话框在 URL 输入框下新增「选择 .js 文件」，用系统文件选择器选本机 `.js`（扩展名过滤并复查后缀，超过 8MB 拒绝），读取后用现有 `decodeSourceScript` 解码，调用 `previewScript(code)` 做沙箱预检，再走与 URL 安装相同的信任确认对话框与安装流程；信任对话框「来源」显示「本地文件：文件名」。本地安装不要求仓库 SHA-256，登记的更新地址为空，因此不会出现「从原地址更新」。URL / 仓库 index.json 路径不变；不改宿主 MacCMS / QuickJS 外部源导入。测试包 versionCode 195。
 
 - **1.7.169**：尚未对外发布，不是对外正式 OTA。独立实现两项 P0（未搬 HolyHub/HGhubX 源码）：① 插件宿主 `host.fetch` 按源隔离进程内同源 Cookie 会话、`redirect:"manual"`、`userFacing`/`APP_ERROR` 可读错误；QuickJS 方法支持 `async`/`Promise`（脚本总时限内泵微任务）；切源/离页取消该源在途脚本与 HTTP。② CmsProbe 默认列表空（items 空且 total≤0）判失败，不再「可用 · 0 条」。Cookie 仅业务 origins、跨 origin 剥凭据；脚本仍不可直接设 Cookie 头（走 `cookies` 字段/宿主 jar）。测试包 versionCode 194。
