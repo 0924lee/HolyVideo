@@ -166,6 +166,7 @@ class CmsExoPlayback(
         if (released) return
         released = true
         CmsCencSessions.clear()
+        CmsMediaHeadCache.clear()
         player.release()
     }
 

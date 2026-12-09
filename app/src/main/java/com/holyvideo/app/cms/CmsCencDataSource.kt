@@ -99,7 +99,7 @@ internal class CmsCencDataSource(
 
 internal object CmsCencSessions {
     private const val PROBE = 512 * 1024
-    private const val WHOLE_FILE_LIMIT = 32L * 1024L * 1024L
+    private val WHOLE_FILE_LIMIT = CmsCencOpenPlan.WHOLE_FILE_LIMIT
     /** Cap for a single DataSource.open when ExoPlayer does not name a length. */
     const val OPEN_CHUNK = 2L * 1024L * 1024L
     private val cache = ConcurrentHashMap<String, Session>()
@@ -114,14 +114,41 @@ internal object CmsCencSessions {
         cache[url]?.let { return it }
         val built = Session.open(url, headers, browser, connector, keySet)
         cache[url] = built
-        while (cache.size > 6) {
+        while (cache.size > 8) {
             val victim = cache.keys.firstOrNull { it != url } ?: break
             cache.remove(victim)
         }
         return built
     }
 
+    fun cached(url: String): Session? = cache[url]
+
     fun clear() = cache.clear()
+
+    /**
+     * Resolve the CENC index (and optionally decrypt the opening window) so a later
+     * swipe can open without waiting on probe + moov parse. Safe to call off the
+     * playback thread; failures are ignored by the caller.
+     */
+    fun warm(
+        url: String,
+        headers: Map<String, String>,
+        browser: BrowserMedia?,
+        connector: CmsConnector,
+        keySet: CmsMp4Cenc.KeySet,
+        headBytes: Long = CmsCencOpenPlan.WARM_HEAD_BYTES,
+    ): Session {
+        val session = ensure(url, headers, browser, connector, keySet)
+        if (headBytes > 0L && session.totalLength > 0L) {
+            val end = minOf(headBytes, session.totalLength) - 1L
+            if (end >= 0L) {
+                // Touch the opening window so the first ExoPlayer open is a cache hit
+                // for index work and, for wholeClear sessions, already-decrypted bytes.
+                runCatching { session.readClear(0L, end) }
+            }
+        }
+        return session
+    }
 
     class Session(
         val url: String,
@@ -132,6 +159,11 @@ internal object CmsCencSessions {
         private val browser: BrowserMedia?,
         private val connector: CmsConnector,
     ) {
+        val hasIndex: Boolean get() = index != null || wholeClear != null
+        /** Decrypted head kept after [warm] so the first ExoPlayer open avoids a second fetch. */
+        @Volatile private var headClear: ByteArray? = null
+        @Volatile private var headEndExclusive: Long = 0L
+
         fun readClear(start: Long, endInclusive: Long): ByteArray {
             val safeEnd = minOf(endInclusive, totalLength - 1)
             if (safeEnd < start) return ByteArray(0)
@@ -139,6 +171,12 @@ internal object CmsCencSessions {
                 val s = start.toInt().coerceAtLeast(0)
                 val e = (safeEnd + 1).toInt().coerceAtMost(clear.size)
                 return clear.copyOfRange(s, e)
+            }
+            val cached = headClear
+            if (cached != null && start >= 0L && safeEnd < headEndExclusive) {
+                val s = start.toInt()
+                val e = (safeEnd + 1).toInt()
+                return cached.copyOfRange(s, e)
             }
             val live = index ?: error("缺少解密索引")
             val (fetchStart, fetchEnd) = if (live.hasCbc()) {
@@ -149,6 +187,11 @@ internal object CmsCencSessions {
             }
             val raw = CmsCencHttp.fetchRange(url, headers, browser, connector, fetchStart, fetchEnd).bytes
             live.decryptWindow(fetchStart, raw)
+            // Keep the opening window when a warm/open starts at byte 0.
+            if (fetchStart == 0L && raw.isNotEmpty()) {
+                headClear = raw
+                headEndExclusive = raw.size.toLong()
+            }
             val sliceFrom = (start - fetchStart).toInt().coerceAtLeast(0)
             val sliceTo = (sliceFrom + (safeEnd - start + 1).toInt()).coerceAtMost(raw.size)
             return if (sliceFrom == 0 && sliceTo == raw.size) raw else raw.copyOfRange(sliceFrom, sliceTo)
@@ -166,50 +209,46 @@ internal object CmsCencSessions {
                 val head = CmsCencHttp.fetchRange(url, headers, browser, connector, 0L, probeEnd)
                 val length = CmsCencHttp.resolveTotalLength(head)
                     ?: error("无法确定加密片子长度。")
-                return when (val layout = CmsMp4Cenc.inspect(head.bytes, length)) {
-                    is CmsMp4Cenc.Layout.MoovComplete -> {
-                        val need = layout.end
-                        val prefix = if (need <= head.bytes.size) {
+                val layout = CmsMp4Cenc.inspect(head.bytes, length)
+                return when (val material = CmsCencOpenPlan.material(layout, head.bytes.size, length)) {
+                    is CmsCencOpenPlan.Material.PrefixIndex -> {
+                        val need = material.endExclusive
+                        val prefix = if (need <= head.bytes.size.toLong()) {
                             head.bytes
                         } else {
                             CmsCencHttp.fetchRange(url, headers, browser, connector, 0L, need - 1).bytes
                         }
-                        val forIndex = if (prefix.size.toLong() >= length && length <= WHOLE_FILE_LIMIT) {
-                            prefix
-                        } else if (length <= WHOLE_FILE_LIMIT) {
-                            CmsCencHttp.fetchRange(url, headers, browser, connector, 0L, length - 1).bytes
-                        } else {
-                            prefix
-                        }
-                        return try {
-                            val idx = CmsMp4Cenc.indexOf(forIndex, keySet)
-                            if (forIndex.size.toLong() == length && length <= WHOLE_FILE_LIMIT) {
-                                val clear = forIndex.copyOf()
-                                CmsMp4Cenc.decryptInPlace(clear, keySet)
-                                Session(url, length, index = null, wholeClear = clear, headers, browser, connector)
-                            } else {
-                                Session(url, length, index = idx, wholeClear = null, headers, browser, connector)
-                            }
-                        } catch (error: Exception) {
-                            if (length > WHOLE_FILE_LIMIT) throw error
-                            val all = if (forIndex.size.toLong() == length) forIndex else {
-                                CmsCencHttp.fetchRange(url, headers, browser, connector, 0L, length - 1).bytes
-                            }
-                            val clear = all.copyOf()
+                        // Probe already equalled the whole object (tiny file / 200 fallback).
+                        if (prefix.size.toLong() >= length && length <= WHOLE_FILE_LIMIT) {
+                            val clear = prefix.copyOf()
                             CmsMp4Cenc.decryptInPlace(clear, keySet)
-                            Session(url, length, index = null, wholeClear = clear, headers, browser, connector)
+                            return Session(url, length, index = null, wholeClear = clear, headers, browser, connector)
                         }
+                        val idx = CmsMp4Cenc.indexOf(prefix, keySet)
+                        Session(url, length, index = idx, wholeClear = null, headers, browser, connector)
                     }
-                    is CmsMp4Cenc.Layout.NeedMoovRange, is CmsMp4Cenc.Layout.Fragmented -> {
-                        if (length > WHOLE_FILE_LIMIT) {
-                            error("加密片子超过本地解密上限。")
+                    is CmsCencOpenPlan.Material.MoovSliceIndex -> {
+                        val slice = CmsCencHttp.fetchRange(
+                            url,
+                            headers,
+                            browser,
+                            connector,
+                            material.start,
+                            material.endExclusive - 1,
+                        ).bytes
+                        val idx = CmsMp4Cenc.buildIndex(slice, material.start, keySet)
+                        Session(url, length, index = idx, wholeClear = null, headers, browser, connector)
+                    }
+                    is CmsCencOpenPlan.Material.WholeFile -> {
+                        val all = if (head.bytes.size.toLong() >= length) {
+                            head.bytes
+                        } else {
+                            CmsCencHttp.fetchRange(url, headers, browser, connector, 0L, length - 1).bytes
                         }
-                        val all = CmsCencHttp.fetchRange(url, headers, browser, connector, 0L, length - 1).bytes
                         val clear = all.copyOf()
                         CmsMp4Cenc.decryptInPlace(clear, keySet)
                         Session(url, length, index = null, wholeClear = clear, headers, browser, connector)
                     }
-                    is CmsMp4Cenc.Layout.NotMp4 -> error("不是可解密的 MP4。")
                 }
             }
         }

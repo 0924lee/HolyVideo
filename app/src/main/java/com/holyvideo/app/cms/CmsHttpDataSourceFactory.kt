@@ -78,6 +78,27 @@ internal class CmsRustlsDataSource(
         memory = null
         memoryOffset = 0
         var current = dataSpec.uri.toString()
+        // Neighbor warm may already hold the opening window for clear progressive media.
+        val warmed = CmsMediaHeadCache.takePrefix(current, dataSpec.position, dataSpec.length)
+        if (warmed != null) {
+            memory = warmed.bytes
+            memoryOffset = 0
+            handle = 0L
+            currentUri = Uri.parse(current)
+            response.clear()
+            response["Content-Type"] = listOf(warmed.contentType)
+            response["Accept-Ranges"] = listOf("bytes")
+            response["Content-Length"] = listOf(warmed.bytes.size.toString())
+            val total = warmed.totalLength
+            if (total != null && total > 0L && (dataSpec.position > 0L || warmed.bytes.size.toLong() < total)) {
+                val end = dataSpec.position + warmed.bytes.size - 1
+                response["Content-Range"] = listOf("bytes " + dataSpec.position + "-" + end + "/" + total)
+            }
+            remaining = warmed.bytes.size.toLong()
+            transferStarted(dataSpec)
+            opened = true
+            return remaining
+        }
         var live: CmsRustls.Opened? = null
         for (hop in 0 until SubscriptionFetcher.MAX_HOPS) {
             if (MediaBrowserFallback.select(browser, current, null) == MediaBrowserFallback.Transport.Browser) {

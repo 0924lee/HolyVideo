@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 
@@ -66,6 +67,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     private var seenHeights: List<Int>? = null
     private var openGeneration = 0
     private var openJob: Job? = null
+    private var prefetchJob: Job? = null
 
     init {
         playback.player.addListener(cmsPlayerListener(
@@ -79,8 +81,16 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
                         playing = playback.player.isPlaying,
                     )
                 }
+                // First frame is up: warm ±2 play URLs and CENC head windows without
+                // competing with the just-finished open of the current episode.
+                session?.let { prefetchAround(it, warmMedia = true) }
             },
-            onBuffering = { markWait(CmsWaitEvent.Buffer) },
+            onBuffering = {
+                markWait(CmsWaitEvent.Buffer)
+                // Drop the cover once media is moving so the wait looks like hghubx
+                // (black + spinner) instead of a long poster overlay.
+                _ui.update { state -> if (state.showPoster) state.copy(showPoster = false) else state }
+            },
             onPlaying = { playing ->
                 if (playing) markWait(CmsWaitEvent.Playing)
                 _ui.update { it.copy(playing = playing) }
@@ -202,6 +212,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun beginOpen(): Int {
         openJob?.cancel()
+        prefetchJob?.cancel()
         openGeneration += 1
         return openGeneration
     }
@@ -385,15 +396,89 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         prefetchAround(loaded)
     }
 
-    private fun prefetchAround(loaded: CmsPlaybackSession) {
-        if (!loaded.lazyPlayback) return
+    /**
+     * Resolve neighbor play addresses (plugin) and/or warm opening media windows.
+     * Applies to every CMS player session — MacCMS direct links, plaza plugins
+     * (红果 and others), not a single source hard-code. mp4-cenc pre-decrypt only
+     * runs when the resolved play info carries a key.
+     */
+    private fun prefetchAround(loaded: CmsPlaybackSession, warmMedia: Boolean = false) {
         val episodes = loaded.lines.getOrNull(loaded.lineIndex)?.episodes ?: return
-        viewModelScope.launch {
-            listOf(loaded.episodeIndex - 1, loaded.episodeIndex + 1).forEach { index ->
-                val episode = episodes.getOrNull(index) ?: return@forEach
-                if (episode.url.isNotBlank()) return@forEach
-                runCatching { resolveLazy(loaded, episode, index) }
+        val targets = CmsCencOpenPlan.warmIndices(loaded.episodeIndex, episodes.size, radius = 2)
+        if (targets.isEmpty()) return
+        prefetchJob?.cancel()
+        val generation = openGeneration
+        prefetchJob = viewModelScope.launch(Dispatchers.IO) {
+            for (index in targets) {
+                if (generation != openGeneration) return@launch
+                val episode = episodes.getOrNull(index) ?: continue
+                val play = if (loaded.lazyPlayback) {
+                    runCatching { resolveLazy(loaded, episode, index) }.getOrNull()
+                } else {
+                    // Ordinary CMS / park lines already carry the playable URL.
+                    episode.url.trim().takeIf { it.isNotEmpty() }?.let {
+                        com.holyvideo.app.plugin.PluginPlayResult(url = it)
+                    }
+                } ?: continue
+                if (!warmMedia) continue
+                if (generation != openGeneration) return@launch
+                warmPlayMedia(loaded, play)
             }
+        }
+    }
+
+    /**
+     * Warm the next swipe:
+     * - mp4-cenc → probe/index + decrypted head via [CmsCencSessions]
+     * - clear progressive HTTP(S) → head bytes via [CmsMediaHeadCache]
+     * - HLS playlists are skipped (segment warm is a separate path)
+     */
+    private fun warmPlayMedia(loaded: CmsPlaybackSession, play: com.holyvideo.app.plugin.PluginPlayResult) {
+        if (play.url.isBlank()) return
+        val headers = LinkedHashMap<String, String>()
+        CmsPlayHeaders.extra(play.url).forEach { (key, value) ->
+            if (key.equals("Range", true) || key.equals("Host", true)) return@forEach
+            if (value.isBlank()) return@forEach
+            headers[key] = value
+        }
+        play.headers.forEach { (key, value) ->
+            if (key.equals("Range", true) || key.equals("Host", true)) return@forEach
+            if (value.isBlank()) return@forEach
+            headers[key] = value
+        }
+        val browser = if (
+            loaded.attachSite &&
+            loaded.apiOrigin.startsWith("https://") &&
+            !CmsHeaderPolicy.forbidden(loaded.apiOrigin)
+        ) {
+            WebViewMediaFetch.forOrigin(getApplication(), loaded.apiOrigin)
+        } else {
+            null
+        }
+        val decrypt = play.decrypt?.takeIf { it.isMp4Cenc && it.key.size == 16 }
+        if (decrypt != null) {
+            runCatching {
+                CmsCencSessions.warm(
+                    url = play.url,
+                    headers = headers,
+                    browser = browser,
+                    connector = CmsConnector(),
+                    keySet = CmsMp4Cenc.KeySet(decrypt.key, decrypt.kid),
+                    headBytes = CmsCencOpenPlan.WARM_HEAD_BYTES,
+                )
+            }
+            return
+        }
+        if (CmsContentSniffer.classify(play.url) == CmsMediaKind.Hls) return
+        if (!(play.url.startsWith("http://") || play.url.startsWith("https://"))) return
+        runCatching {
+            CmsMediaHeadCache.warm(
+                url = play.url,
+                headers = headers,
+                browser = browser,
+                connector = CmsConnector(),
+                headBytes = CmsCencOpenPlan.WARM_HEAD_BYTES,
+            )
         }
     }
 
