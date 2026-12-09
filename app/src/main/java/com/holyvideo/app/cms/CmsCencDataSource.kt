@@ -1,0 +1,319 @@
+package com.holyvideo.app.cms
+
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.BaseDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Fetches an encrypted progressive MP4 over HTTP, decrypts CENC windows in place,
+ * and hands clear bytes to ExoPlayer. Same role as HGhubX's local /seg proxy for
+ * `mp4-cenc`, written independently for Media3.
+ */
+@OptIn(UnstableApi::class)
+class CmsCencDataSourceFactory internal constructor(
+    private val headers: Map<String, String>,
+    private val browser: BrowserMedia?,
+    private val decrypt: CmsPlayDecrypt,
+) : DataSource.Factory {
+    override fun createDataSource(): DataSource = CmsCencDataSource(headers, browser, decrypt)
+}
+
+@OptIn(UnstableApi::class)
+internal class CmsCencDataSource(
+    private val headers: Map<String, String>,
+    private val browser: BrowserMedia?,
+    private val decrypt: CmsPlayDecrypt,
+    private val connector: CmsConnector = CmsConnector(),
+) : BaseDataSource(true) {
+    private var opened = false
+    private var memory: ByteArray? = null
+    private var memoryOffset = 0
+    private var currentUri: Uri? = null
+    private var remaining = C.LENGTH_UNSET.toLong()
+    private val response = linkedMapOf<String, List<String>>()
+
+    override fun open(dataSpec: DataSpec): Long {
+        transferInitializing(dataSpec)
+        memory = null
+        memoryOffset = 0
+        val url = dataSpec.uri.toString()
+        val keySet = CmsMp4Cenc.KeySet(decrypt.key, decrypt.kid)
+        val session = CmsCencSessions.ensure(url, headers, browser, connector, keySet)
+        val requestStart = dataSpec.position.coerceAtLeast(0L)
+        val maxLen = (session.totalLength - requestStart).coerceAtLeast(0L)
+        val requestLength = if (dataSpec.length > 0L) minOf(dataSpec.length, maxLen) else maxLen
+        val requestEnd = (requestStart + requestLength - 1).coerceAtLeast(requestStart)
+        val clear = session.readClear(requestStart, requestEnd)
+        memory = clear
+        memoryOffset = 0
+        currentUri = Uri.parse(url)
+        response.clear()
+        response["Content-Type"] = listOf("video/mp4")
+        response["Accept-Ranges"] = listOf("bytes")
+        response["Content-Length"] = listOf(clear.size.toString())
+        if (session.totalLength > 0L && (requestStart > 0L || clear.size.toLong() < session.totalLength)) {
+            val end = requestStart + clear.size - 1
+            response["Content-Range"] = listOf("bytes $requestStart-$end/${session.totalLength}")
+        }
+        remaining = clear.size.toLong()
+        transferStarted(dataSpec)
+        opened = true
+        // 206 semantics: return length of this slice
+        return remaining
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        if (remaining == 0L) return C.RESULT_END_OF_INPUT
+        val cached = memory ?: return C.RESULT_END_OF_INPUT
+        if (memoryOffset >= cached.size) return C.RESULT_END_OF_INPUT
+        val count = length.coerceAtMost(cached.size - memoryOffset).coerceAtMost(remaining.toInt())
+        if (count <= 0) return C.RESULT_END_OF_INPUT
+        System.arraycopy(cached, memoryOffset, buffer, offset, count)
+        memoryOffset += count
+        remaining -= count
+        bytesTransferred(count)
+        return count
+    }
+
+    override fun getUri(): Uri? = currentUri
+    override fun getResponseHeaders(): Map<String, List<String>> = response
+
+    override fun close() {
+        memory = null
+        memoryOffset = 0
+        if (opened) {
+            opened = false
+            transferEnded()
+        }
+        currentUri = null
+    }
+}
+
+internal object CmsCencSessions {
+    private const val PROBE = 512 * 1024
+    private const val WHOLE_FILE_LIMIT = 32L * 1024L * 1024L
+    private val cache = ConcurrentHashMap<String, Session>()
+
+    fun ensure(
+        url: String,
+        headers: Map<String, String>,
+        browser: BrowserMedia?,
+        connector: CmsConnector,
+        keySet: CmsMp4Cenc.KeySet,
+    ): Session {
+        cache[url]?.let { return it }
+        val built = Session.open(url, headers, browser, connector, keySet)
+        cache[url] = built
+        while (cache.size > 6) {
+            val victim = cache.keys.firstOrNull { it != url } ?: break
+            cache.remove(victim)
+        }
+        return built
+    }
+
+    fun clear() = cache.clear()
+
+    class Session(
+        val url: String,
+        val totalLength: Long,
+        private val index: CmsMp4Cenc.Index?,
+        private val wholeClear: ByteArray?,
+        private val headers: Map<String, String>,
+        private val browser: BrowserMedia?,
+        private val connector: CmsConnector,
+    ) {
+        fun readClear(start: Long, endInclusive: Long): ByteArray {
+            val safeEnd = minOf(endInclusive, totalLength - 1)
+            if (safeEnd < start) return ByteArray(0)
+            wholeClear?.let { clear ->
+                val s = start.toInt().coerceAtLeast(0)
+                val e = (safeEnd + 1).toInt().coerceAtMost(clear.size)
+                return clear.copyOfRange(s, e)
+            }
+            val live = index ?: error("缺少解密索引")
+            val (fetchStart, fetchEnd) = if (live.hasCbc()) {
+                val exp = live.expandCbcWindow(start, safeEnd)
+                exp[0] to minOf(exp[1], totalLength - 1)
+            } else {
+                start to safeEnd
+            }
+            val raw = CmsCencHttp.fetchRange(url, headers, browser, connector, fetchStart, fetchEnd)
+            live.decryptWindow(fetchStart, raw)
+            val sliceFrom = (start - fetchStart).toInt().coerceAtLeast(0)
+            val sliceTo = (sliceFrom + (safeEnd - start + 1).toInt()).coerceAtMost(raw.size)
+            return if (sliceFrom == 0 && sliceTo == raw.size) raw else raw.copyOfRange(sliceFrom, sliceTo)
+        }
+
+        companion object {
+            fun open(
+                url: String,
+                headers: Map<String, String>,
+                browser: BrowserMedia?,
+                connector: CmsConnector,
+                keySet: CmsMp4Cenc.KeySet,
+            ): Session {
+                val probeEnd = (PROBE - 1).toLong()
+                val head = CmsCencHttp.fetchRange(url, headers, browser, connector, 0L, probeEnd)
+                var length = CmsCencHttp.lastTotalLength
+                if (length == null || length <= 0L) {
+                    // Try a one-byte probe at a high offset to learn Content-Range total, else download all.
+                    length = head.size.toLong()
+                }
+                // If server ignored Range and returned the whole body, use that.
+                if (head.size.toLong() > PROBE && CmsCencHttp.lastTotalLength == null) {
+                    length = head.size.toLong()
+                }
+                if (CmsCencHttp.lastTotalLength != null) length = CmsCencHttp.lastTotalLength!!
+
+                return when (val layout = CmsMp4Cenc.inspect(head, length)) {
+                    is CmsMp4Cenc.Layout.MoovComplete -> {
+                        val need = layout.end
+                        val prefix = if (need <= head.size) head else CmsCencHttp.fetchRange(url, headers, browser, connector, 0L, need - 1)
+                        // Parsing only needs moov bytes present at the right offsets in the array.
+                        val forIndex = if (prefix.size.toLong() >= length && length <= WHOLE_FILE_LIMIT) {
+                            prefix
+                        } else if (length <= WHOLE_FILE_LIMIT) {
+                            CmsCencHttp.fetchRange(url, headers, browser, connector, 0L, length - 1)
+                        } else {
+                            prefix
+                        }
+                        return try {
+                            val idx = CmsMp4Cenc.indexOf(forIndex, keySet)
+                            if (forIndex.size.toLong() == length && length <= WHOLE_FILE_LIMIT) {
+                                // Decrypt a private copy once so seeks stay cheap for short dramas.
+                                val clear = forIndex.copyOf()
+                                CmsMp4Cenc.decryptInPlace(clear, keySet)
+                                Session(url, length, index = null, wholeClear = clear, headers, browser, connector)
+                            } else {
+                                Session(url, length, index = idx, wholeClear = null, headers, browser, connector)
+                            }
+                        } catch (error: Exception) {
+                            if (length > WHOLE_FILE_LIMIT) throw error
+                            val all = if (forIndex.size.toLong() == length) forIndex else {
+                                CmsCencHttp.fetchRange(url, headers, browser, connector, 0L, length - 1)
+                            }
+                            val clear = all.copyOf()
+                            CmsMp4Cenc.decryptInPlace(clear, keySet)
+                            Session(url, length, index = null, wholeClear = clear, headers, browser, connector)
+                        }
+                    }
+                    is CmsMp4Cenc.Layout.NeedMoovRange, is CmsMp4Cenc.Layout.Fragmented -> {
+                        if (length > WHOLE_FILE_LIMIT) {
+                            error("加密片子超过本地解密上限。")
+                        }
+                        val all = CmsCencHttp.fetchRange(url, headers, browser, connector, 0L, length - 1)
+                        val clear = all.copyOf()
+                        CmsMp4Cenc.decryptInPlace(clear, keySet)
+                        Session(url, length, index = null, wholeClear = clear, headers, browser, connector)
+                    }
+                    is CmsMp4Cenc.Layout.NotMp4 -> error("不是可解密的 MP4。")
+                }
+            }
+        }
+    }
+}
+
+internal object CmsCencHttp {
+    @Volatile
+    var lastTotalLength: Long? = null
+
+    fun fetchRange(
+        url: String,
+        headers: Map<String, String>,
+        browser: BrowserMedia?,
+        connector: CmsConnector,
+        start: Long,
+        endInclusive: Long,
+    ): ByteArray {
+        var current = url
+        var live: CmsRustls.Opened? = null
+        for (hop in 0 until SubscriptionFetcher.MAX_HOPS) {
+            if (MediaBrowserFallback.select(browser, current, null) == MediaBrowserFallback.Transport.Browser) {
+                val fetched = browser!!.get(current, withUa(headers), CmsRustlsDataSource.READ_TIMEOUT_MS)
+                if (fetched.status !in 200..299 && fetched.status != 206) throw CmsError.Http(fetched.status)
+                browser.remember(current)
+                lastTotalLength = fetched.bytes.size.toLong()
+                val s = start.toInt().coerceAtLeast(0)
+                val e = (endInclusive + 1).toInt().coerceAtMost(fetched.bytes.size)
+                return fetched.bytes.copyOfRange(s, e)
+            }
+            val requestHeaders = withUa(headers)
+            requestHeaders["Range"] = "bytes=$start-$endInclusive"
+            val proxy = runCatching { CmsProxy.choose(URI(current)) }.getOrDefault(CmsProxyChoice("none"))
+            val openedCall = connector.withRoute(current, proxy) { addresses ->
+                CmsRustls.open(
+                    CmsCall(
+                        current,
+                        requestHeaders,
+                        addresses,
+                        CmsRustlsDataSource.CONNECT_TIMEOUT_MS,
+                        CmsRustlsDataSource.READ_TIMEOUT_MS,
+                        proxy,
+                        1,
+                    ),
+                )
+            }
+            if (openedCall.code in 300..399) {
+                CmsRustls.close(openedCall.handle)
+                val location = openedCall.header("location")
+                if (location.isBlank()) throw CmsError.Rejected("重定向没有目标地址。")
+                current = nextHop(current, location)
+                continue
+            }
+            live = openedCall
+            break
+        }
+        val ready = live ?: throw CmsError.Rejected("重定向次数太多。")
+        if (ready.code !in 200..299 && ready.code != 206) {
+            CmsRustls.close(ready.handle)
+            throw CmsError.Http(ready.code)
+        }
+        contentRangeTotal(ready.header("content-range"))?.let { lastTotalLength = it }
+        val contentLength = ready.header("content-length").toLongOrNull()
+        if (ready.code == 200 && contentLength != null) lastTotalLength = contentLength
+        try {
+            val expect = (endInclusive - start + 1).toInt().coerceAtLeast(1)
+            val body = CmsRustls.readAll(ready.handle, expect + 64)
+            if (ready.code == 200 && start > 0L) {
+                val from = start.toInt().coerceAtMost(body.size)
+                val to = (endInclusive + 1).toInt().coerceAtMost(body.size)
+                return body.copyOfRange(from, to)
+            }
+            return body
+        } finally {
+            CmsRustls.close(ready.handle)
+        }
+    }
+
+    private fun withUa(headers: Map<String, String>): LinkedHashMap<String, String> {
+        val ua = headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value
+            ?.takeIf { it.isNotBlank() }
+            ?: CmsHeaderPolicy.USER_AGENT
+        val out = linkedMapOf("User-Agent" to ua)
+        out.putAll(CmsHeaderPolicy.sanitize(headers))
+        // sanitize drops UA; keep plugin UA when present
+        out["User-Agent"] = ua
+        return out
+    }
+
+    private fun contentRangeTotal(header: String): Long? {
+        if (header.isBlank()) return null
+        return header.substringAfter('/', "").toLongOrNull()
+    }
+
+    private fun nextHop(current: String, location: String): String {
+        val next = SubscriptionFetcher.resolve(current, location)
+        if (!next.startsWith("https://") && !next.startsWith("http://")) {
+            throw CmsError.Rejected("重定向到了无法识别的地址。")
+        }
+        if (CmsUrls.blockedHost(CmsUrls.host(next))) throw CmsError.Rejected("重定向到了内网或本机地址。")
+        return next
+    }
+}

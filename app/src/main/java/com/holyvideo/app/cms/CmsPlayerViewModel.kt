@@ -294,7 +294,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun openCurrent(loaded: CmsPlaybackSession, positionOverride: Long? = null) {
         val line = loaded.lines.getOrNull(loaded.lineIndex) ?: return
         val listed = line.episodes.getOrNull(loaded.episodeIndex) ?: return
-        val play = if (loaded.lazyPlayback && listed.url.isBlank()) {
+        val play = if (loaded.lazyPlayback) {
             val resolved = try {
                 resolveLazy(loaded, listed, loaded.episodeIndex)
             } catch (error: Exception) {
@@ -372,7 +372,6 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         episode: CmsEpisode,
         index: Int,
     ): com.holyvideo.app.plugin.PluginPlayResult? {
-        if (episode.url.isNotBlank()) return com.holyvideo.app.plugin.PluginPlayResult(episode.url)
         val key = "${loaded.catalogId}\u0000${loaded.vodId}\u0000${loaded.lineIndex}\u0000$index\u0000${episode.token}"
         resolvedPlayback[key]?.let { return it }
         val created = CompletableDeferred<com.holyvideo.app.plugin.PluginPlayResult?>()

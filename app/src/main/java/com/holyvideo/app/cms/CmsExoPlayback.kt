@@ -12,7 +12,6 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -38,7 +37,6 @@ class CmsExoPlayback(
     private var startMs = 0L
     private var failed = false
     private var decrypt: CmsPlayDecrypt? = null
-    private var drmManager: DefaultDrmSessionManager? = null
 
     fun apply(settings: PlayerSettings) {
         if (released) return
@@ -167,23 +165,21 @@ class CmsExoPlayback(
     fun release() {
         if (released) return
         released = true
-        releaseDrm()
+        CmsCencSessions.clear()
         player.release()
     }
 
-    private fun releaseDrm() {
-        val current = drmManager ?: return
-        drmManager = null
-        runCatching { current.release() }
-    }
-
     private fun prepare(current: CmsRefererStep, positionMs: Long) {
-        releaseDrm()
         val headers = LinkedHashMap(CmsReferer.headers(current, apiOrigin, url, opening.attachOrigin))
         fun mergeExtra(extra: Map<String, String>) {
             extra.forEach { (key, value) ->
-                if (key.equals("User-Agent", true) || key.equals("Range", true) || key.equals("Host", true)) return@forEach
+                if (key.equals("Range", true) || key.equals("Host", true)) return@forEach
                 if (value.isBlank()) return@forEach
+                if (key.equals("User-Agent", true)) {
+                    if (value.length > 256 || value.any { ch -> ch < ' ' || ch > '~' }) return@forEach
+                    headers[key] = value
+                    return@forEach
+                }
                 if ((key.equals("Referer", true) || key.equals("Origin", true)) && CmsHeaderPolicy.forbidden(value)) return@forEach
                 headers[key] = value
             }
@@ -195,9 +191,6 @@ class CmsExoPlayback(
             failed = true
             throw CmsError.NoPlayable("认不出这个地址。可以换线路。")
         }
-        // One factory, so the playlist, every segment and the key all reuse these headers.
-        // Plugin playback can read through the site's browser stack when this client is rejected.
-        // The page stays blank, so a site script that navigates away never runs here.
         val browser = if (
             opening.attachOrigin &&
             opening.origin.startsWith("https://") &&
@@ -207,24 +200,19 @@ class CmsExoPlayback(
         } else {
             null
         }
-        val factory = CmsHttpDataSourceFactory(headers, browser)
-        val item = cmsMediaItem(url, decrypt)
-        val drm = decrypt?.let { runCatching { CmsClearKey.sessionManager(it) }.getOrNull() }
-        if (drm != null) {
-            drm.prepare()
-            drmManager = drm
+        val cenc = decrypt?.takeIf { it.isMp4Cenc && it.key.size == 16 }
+        val factory = if (cenc != null) {
+            CmsCencDataSourceFactory(headers, browser, cenc)
+        } else {
+            CmsHttpDataSourceFactory(headers, browser)
         }
+        val item = cmsMediaItem(url, decrypt = null)
         val source: MediaSource = when (kind) {
             CmsMediaKind.Hls -> {
-                val hls = HlsMediaSource.Factory(factory)
-                if (drm != null) hls.setDrmSessionManagerProvider { drm }
-                hls.createMediaSource(item)
+                if (cenc != null) throw CmsError.NoPlayable("这条加密流需要本地代理，暂不支持 HLS。")
+                HlsMediaSource.Factory(factory).createMediaSource(item)
             }
-            CmsMediaKind.Progressive -> {
-                val progressive = ProgressiveMediaSource.Factory(factory)
-                if (drm != null) progressive.setDrmSessionManagerProvider { drm }
-                progressive.createMediaSource(item)
-            }
+            CmsMediaKind.Progressive -> ProgressiveMediaSource.Factory(factory).createMediaSource(item)
             CmsMediaKind.Unknown -> throw CmsError.NoPlayable("认不出这个地址。可以换线路。")
         }
         player.setMediaSource(source)

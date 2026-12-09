@@ -83,8 +83,10 @@ internal class CmsRustlsDataSource(
             if (MediaBrowserFallback.select(browser, current, null) == MediaBrowserFallback.Transport.Browser) {
                 return openBrowser(current, dataSpec)
             }
-            val requestHeaders = linkedMapOf("User-Agent" to CmsHeaderPolicy.USER_AGENT)
+            val pluginUa = headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value?.takeIf { it.isNotBlank() }
+            val requestHeaders = linkedMapOf("User-Agent" to (pluginUa ?: CmsHeaderPolicy.USER_AGENT))
             requestHeaders.putAll(CmsHeaderPolicy.sanitize(headers))
+            if (pluginUa != null) requestHeaders["User-Agent"] = pluginUa
             rangeHeader(dataSpec)?.let { requestHeaders["Range"] = it }
             val proxy = runCatching { CmsProxy.choose(URI(current)) }.getOrDefault(CmsProxyChoice("none"))
             val openedCall = try {
@@ -257,11 +259,6 @@ private fun nextHop(current: String, location: String): String {
 
 @OptIn(UnstableApi::class)
 fun cmsMediaItem(url: String, decrypt: CmsPlayDecrypt? = null): MediaItem {
-    val builder = MediaItem.Builder().setUri(Uri.parse(url))
-    if (decrypt?.isMp4Cenc == true) {
-        builder.setDrmConfiguration(
-            MediaItem.DrmConfiguration.Builder(androidx.media3.common.C.CLEARKEY_UUID).build(),
-        )
-    }
-    return builder.build()
+    // mp4-cenc is handled by CmsCencDataSourceFactory (local in-place decrypt), not Media3 DRM.
+    return MediaItem.Builder().setUri(Uri.parse(url)).build()
 }

@@ -23,7 +23,7 @@ import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * Stream-scoped decrypt declared by a plaza plugin's PlayInfo.
- * Only [KIND_MP4_CENC] is wired into the CMS ExoPlayer path today.
+ * [KIND_MP4_CENC] is consumed by CmsCencDataSource (local in-place decrypt). ClearKey helpers remain for key encoding tests.
  */
 data class CmsPlayDecrypt(
     val kind: String,

@@ -5,6 +5,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlinx.serialization.json.Json
@@ -95,10 +96,10 @@ class PluginPlayDecryptTest {
     }
 
     @Test
-    fun exoPlaybackWiresClearKeyProvider() {
+    fun exoPlaybackWiresLocalCencProxy() {
         val source = java.io.File("src/main/java/com/holyvideo/app/cms/CmsExoPlayback.kt").readText()
-        assertTrue(source.contains("CmsClearKey.sessionManager"))
-        assertTrue(source.contains("setDrmSessionManagerProvider"))
-        assertTrue(source.contains("cmsMediaItem(url, decrypt)"))
+        assertTrue(source.contains("CmsCencDataSourceFactory"))
+        assertFalse(source.contains("CmsClearKey.sessionManager"))
+        assertFalse(source.contains("setDrmSessionManagerProvider"))
     }
 }
