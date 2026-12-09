@@ -137,7 +137,7 @@ class _LibraryPageState extends State<LibraryPage> {
       builder: (context, _) {
         final lib = Library.instance;
         _selected.removeWhere((uid) => !lib.isFavorite(uid));
-        return Scaffold(
+        return ParkPageScaffold(
           appBar: _selected.isNotEmpty ? _selectionBar() : _appBar(context),
           body: _LibraryTab(
             category: _activeCategory,
@@ -394,6 +394,9 @@ class _LibraryTab extends StatelessWidget {
           child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
+              SliverToBoxAdapter(
+                child: SizedBox(height: PageHeader.bodyTopInset(context)),
+              ),
               SliverToBoxAdapter(
                 child: ContentScopeSelector(
                   scope: scope,

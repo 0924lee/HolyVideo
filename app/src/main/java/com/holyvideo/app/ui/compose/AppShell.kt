@@ -1,12 +1,9 @@
 package com.holyvideo.app.ui.compose
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -362,19 +359,44 @@ internal fun CatalogPageSlide(
     androidx.compose.runtime.SideEffect(onReady)
     val motion = animate && rememberAnimatorScale() > 0f
     val ease = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-    AnimatedVisibility(
-        visible = visible,
-        modifier = Modifier.fillMaxSize(),
-        enter = if (motion) {
-            slideInHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(320), easing = ease)) { it }
+    // Keep one graphicsLayer for the whole enter/exit so clip and child
+    // rounded corners do not snap when a tween finishes and AnimatedVisibility
+    // would have torn its transition modifiers off.
+    val progress = remember { Animatable(if (visible) 1f else 0f) }
+    var held by remember { mutableStateOf(visible) }
+    LaunchedEffect(visible, motion) {
+        if (!motion) {
+            progress.snapTo(if (visible) 1f else 0f)
+            held = visible
+            return@LaunchedEffect
+        }
+        if (visible) {
+            held = true
+            if (progress.value < 1f) {
+                progress.animateTo(
+                    1f,
+                    tween(durationMillis = MotionPace.pageTweenMs(320), easing = ease),
+                )
+            }
+        } else if (progress.value > 0f) {
+            progress.animateTo(
+                0f,
+                tween(durationMillis = MotionPace.pageTweenMs(260), easing = ease),
+            )
+            held = false
         } else {
-            EnterTransition.None
-        },
-        exit = if (motion) {
-            slideOutHorizontally(animationSpec = tween(durationMillis = MotionPace.pageTweenMs(260), easing = ease)) { it }
-        } else {
-            ExitTransition.None
-        },
+            held = false
+        }
+    }
+    if (!held && progress.value <= 0.001f) return
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val width = size.width
+                translationX = if (width > 0f) width * (1f - progress.value) else 0f
+                clip = true
+            },
     ) {
         content()
     }

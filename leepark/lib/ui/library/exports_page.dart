@@ -145,7 +145,7 @@ class _ExportsPageState extends State<ExportsPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return ParkPageScaffold(
       appBar: PageHeader(title: tr('导出文件')),
       body: FutureBuilder<List<File>>(
         future: _files,
@@ -164,7 +164,7 @@ class _ExportsPageState extends State<ExportsPage> {
             );
           }
           return ListView(
-            padding: const EdgeInsets.only(bottom: Gap.xl),
+            padding: EdgeInsets.only(top: PageHeader.bodyTopInset(context), bottom: Gap.xl),
             children: [
               if (jobs.isNotEmpty)
                 RowGroup(

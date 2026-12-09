@@ -78,6 +78,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
@@ -1017,7 +1018,7 @@ private fun CmsRailBlock(
                 style = MiuixTheme.textStyles.button,
             )
         }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
+        BoxWithConstraints(Modifier.fillMaxWidth().clipToBounds()) {
             val card = CmsShelf.cardWidthDp(maxWidth.value, CmsSourceGrid.SPACING_DP.toFloat()).dp
             LazyRow(
                 contentPadding = PaddingValues(horizontal = HolyPageGutterDp.dp),

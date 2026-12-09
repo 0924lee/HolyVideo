@@ -1,5 +1,6 @@
 export 'action_tag.dart';
 export 'components.dart';
+export 'page_scaffold.dart';
 export 'immersive.dart';
 export 'menu_chip.dart';
 export 'platform_navigation.dart';

@@ -115,7 +115,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _index(BuildContext context) {
     final s = AppSettings.instance;
-    return Scaffold(
+    return ParkPageScaffold(
       appBar: PageHeader(title: tr('我的')),
       body: ListenableBuilder(
         // Everything the index summarises; search history writes do not rebuild it.
@@ -129,7 +129,10 @@ class _SettingsPageState extends State<SettingsPage> {
           child: ListView(
             padding: FloatingNavMetrics.contentPadding(
               context,
-              const EdgeInsets.only(bottom: Gap.xxl),
+              EdgeInsets.only(
+                top: PageHeader.bodyTopInset(context),
+                bottom: Gap.xxl,
+              ),
             ),
             children: [
               RowGroup(

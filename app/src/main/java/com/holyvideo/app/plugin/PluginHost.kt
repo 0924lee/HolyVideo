@@ -20,6 +20,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyAgreement
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
@@ -193,6 +194,20 @@ class PluginHost(
             "crypto.ecdhP256Derive" -> ecdhDerive(body)
             "crypto.aes256GcmEncrypt" -> aes256(body, encrypt = true)
             "crypto.aes256GcmDecrypt" -> aes256(body, encrypt = false)
+            "crypto.aesCbcDecrypt" -> aesCbcDecrypt(body)
+            "crypto.hash" -> hashDigest(body)
+            "crypto.utf8ToBytes" -> byteArrayJson(text(body, "text").toByteArray(Charsets.UTF_8))
+            "crypto.bytesToUtf8" -> buildJsonObject {
+                put("text", String(bytesList(body, "bytes"), Charsets.UTF_8))
+            }.toString()
+            "crypto.hexDecodeBytes" -> byteArrayJson(hexDecode(text(body, "hex").ifBlank { text(body, "text") }))
+            "crypto.hexEncodeBytes" -> buildJsonObject {
+                put("hex", hexEncode(run { val listed = bytesList(body, "bytes"); if (listed.isNotEmpty()) listed else bytesOf(body) }))
+            }.toString()
+            "crypto.base64DecodeBytes" -> byteArrayJson(b64d(text(body, "b64").ifBlank { text(body, "text") }))
+            "crypto.base64EncodeBytes" -> buildJsonObject {
+                put("b64", b64(run { val listed = bytesList(body, "bytes"); if (listed.isNotEmpty()) listed else bytesOf(body) }))
+            }.toString()
             else -> failed("没有这个宿主方法。")
         }
     }
@@ -567,7 +582,111 @@ class PluginHost(
         return b64d(encoded)
     }
 
-    private fun binary(bytes: ByteArray): String = buildJsonObject { put("b64", b64(bytes)) }.toString()
+    private fun binary(bytes: ByteArray): String = buildJsonObject {
+        put("b64", b64(bytes))
+        put("hex", hexEncode(bytes))
+    }.toString()
+
+    private fun aesCbcDecrypt(body: JsonObject): String {
+        val padding = text(body, "padding").ifBlank { "pkcs7" }.lowercase()
+        val noPadding = padding == "none" || padding == "nopadding" || padding == "no-padding"
+        val key = when {
+            text(body, "keyHex").isNotEmpty() -> hexDecode(text(body, "keyHex"))
+            text(body, "keyUtf8").isNotEmpty() -> text(body, "keyUtf8").toByteArray(Charsets.UTF_8)
+            text(body, "keyB64").isNotEmpty() -> b64d(text(body, "keyB64"))
+            else -> bytesOf(body, "key")
+        }
+        val iv = when {
+            text(body, "ivHex").isNotEmpty() -> hexDecode(text(body, "ivHex"))
+            text(body, "ivUtf8").isNotEmpty() -> text(body, "ivUtf8").toByteArray(Charsets.UTF_8)
+            text(body, "ivB64").isNotEmpty() -> b64d(text(body, "ivB64"))
+            else -> bytesOf(body, "iv")
+        }
+        val cipherBytes = when {
+            text(body, "ciphertextHex").isNotEmpty() -> hexDecode(text(body, "ciphertextHex"))
+            text(body, "ciphertextB64").isNotEmpty() -> b64d(text(body, "ciphertextB64"))
+            text(body, "ciphertextB64Url").isNotEmpty() -> b64d(text(body, "ciphertextB64Url"))
+            else -> bytesOf(body, "ciphertext")
+        }
+        if (key.isEmpty()) throw PluginInputException("缺少 AES 密钥。")
+        if (iv.size != 16) throw PluginInputException("AES CBC 初始向量需要 16 字节。")
+        if (cipherBytes.isEmpty()) throw PluginInputException("缺少密文。")
+        val bits = intOf(body, "bits")
+        if (bits == 128 && key.size != 16) throw PluginInputException("AES-128 密钥需要 16 字节。")
+        if (bits == 256 && key.size != 32) throw PluginInputException("AES-256 密钥需要 32 字节。")
+        if (bits == 0 && key.size !in setOf(16, 24, 32)) throw PluginInputException("AES 密钥长度无效。")
+        val transform = if (noPadding) "AES/CBC/NoPadding" else "AES/CBC/PKCS5Padding"
+        val plain = try {
+            val cipher = Cipher.getInstance(transform)
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
+            cipher.doFinal(cipherBytes)
+        } catch (_: Exception) {
+            throw PluginInputException("AES CBC 解密失败。")
+        }
+        return buildJsonObject {
+            put("plaintextHex", hexEncode(plain))
+            put("plaintextUtf8", runCatching { String(plain, Charsets.UTF_8) }.getOrDefault(""))
+            put("plaintextB64", b64(plain))
+        }.toString()
+    }
+
+    private fun hashDigest(body: JsonObject): String {
+        val alg = text(body, "alg").ifBlank { text(body, "algorithm") }.lowercase()
+        val data = when {
+            text(body, "dataHex").isNotEmpty() -> hexDecode(text(body, "dataHex"))
+            text(body, "dataB64").isNotEmpty() -> b64d(text(body, "dataB64"))
+            text(body, "text").isNotEmpty() -> text(body, "text").toByteArray(Charsets.UTF_8)
+            else -> bytesOf(body, "data").let { if (it.isEmpty()) bytesList(body, "bytes") else it }
+        }
+        val digest = when (alg) {
+            "md5" -> MessageDigest.getInstance("MD5")
+            "sha1" -> MessageDigest.getInstance("SHA-1")
+            "sha256" -> MessageDigest.getInstance("SHA-256")
+            "sha512" -> MessageDigest.getInstance("SHA-512")
+            else -> throw PluginInputException("不支持的摘要算法。")
+        }
+        return buildJsonObject { put("hex", hexEncode(digest.digest(data))) }.toString()
+    }
+
+    private fun byteArrayJson(bytes: ByteArray): String = buildJsonArray {
+        bytes.forEach { add(JsonPrimitive(it.toInt() and 0xff)) }
+    }.toString()
+
+    private fun bytesList(body: JsonObject, key: String): ByteArray {
+        val node = body[key] as? JsonArray ?: return ByteArray(0)
+        if (node.size > 4 * 1024 * 1024) throw PluginInputException("字节数组太大。")
+        val out = ByteArray(node.size)
+        node.forEachIndexed { index, element ->
+            val value = (element as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+                ?: throw PluginInputException("字节数组无效。")
+            out[index] = value.toByte()
+        }
+        return out
+    }
+
+    private fun hexEncode(bytes: ByteArray): String {
+        val out = StringBuilder(bytes.size * 2)
+        for (b in bytes) {
+            out.append(Character.forDigit((b.toInt() ushr 4) and 0xf, 16))
+            out.append(Character.forDigit(b.toInt() and 0xf, 16))
+        }
+        return out.toString()
+    }
+
+    private fun hexDecode(text: String): ByteArray {
+        val clean = text.trim().removePrefix("0x").removePrefix("0X")
+        if (clean.isEmpty()) return ByteArray(0)
+        if (clean.length % 2 != 0 || clean.any { it !in "0123456789abcdefABCDEF" }) {
+            throw PluginInputException("十六进制无效。")
+        }
+        val out = ByteArray(clean.length / 2)
+        var index = 0
+        while (index < clean.length) {
+            out[index / 2] = clean.substring(index, index + 2).toInt(16).toByte()
+            index += 2
+        }
+        return out
+    }
 
     private fun failed(message: String, userFacing: String = message): String = buildJsonObject {
         put("ok", false)

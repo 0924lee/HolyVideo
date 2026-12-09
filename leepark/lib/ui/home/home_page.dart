@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 
 import '../../core/content_scope.dart';
@@ -155,9 +157,11 @@ class _HomePageState extends State<HomePage> {
     return ListenableBuilder(
       listenable: _domainOrder,
       builder: (context, _) => Scaffold(
+        extendBodyBehindAppBar: true,
         appBar: _header(context, selected),
         body: Column(
           children: [
+            SizedBox(height: PageHeader.bodyTopInset(context, toolbarHeight: 56)),
             DimensionFilter(
               dimension: AppSettings.instance.homeDimension,
               media: AppSettings.instance.homeMedia,
@@ -369,30 +373,47 @@ class _HomePageState extends State<HomePage> {
             elevation: 0,
             scrolledUnderElevation: 0,
             flexibleSpace: IgnorePointer(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    child: ColoredBox(
-                      color: scheme.surface.withValues(alpha: barAlpha),
-                    ),
+              child: ClipRect(
+                child: BackdropFilter(
+                  filter: ui.ImageFilter.blur(
+                    sigmaX: MediaQuery.disableAnimationsOf(context) ? 0 : 16,
+                    sigmaY: MediaQuery.disableAnimationsOf(context) ? 0 : 16,
                   ),
-                  SizedBox(
-                    height: 12,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            scheme.surface.withValues(alpha: barAlpha * 0.9),
-                            scheme.surface.withValues(alpha: 0),
-                          ],
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                scheme.surface.withValues(alpha: barAlpha),
+                                scheme.surface.withValues(alpha: barAlpha * 0.55),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
-                    ),
+                      SizedBox(
+                        height: 18,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                scheme.surface.withValues(alpha: barAlpha * 0.55),
+                                scheme.surface.withValues(alpha: 0),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
             title: Padding(
