@@ -89,6 +89,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -112,6 +113,7 @@ import com.holyvideo.app.HolyVideoApp
 import com.holyvideo.app.plugin.PluginCover
 import com.holyvideo.app.plugin.PluginCoverImages
 import com.holyvideo.app.cms.CmsCategory
+import com.holyvideo.app.cms.CmsDetailPrefetch
 import com.holyvideo.app.cms.CmsDoor
 import com.holyvideo.app.cms.CmsDoorKind
 import com.holyvideo.app.cms.CmsEpisodeWindows
@@ -139,6 +141,8 @@ import com.holyvideo.app.cms.CmsChipReveal
 import com.holyvideo.app.cms.CmsDetail
 import com.holyvideo.app.cms.CmsItem
 import com.holyvideo.app.cms.CmsMotionClock
+import com.holyvideo.app.cms.CmsPlayPreheat
+import com.holyvideo.app.cms.CmsPlaybackSession
 import com.holyvideo.app.cms.CmsPlayerActivity
 import com.holyvideo.app.cms.CmsPlayerGestures
 import com.holyvideo.app.cms.CmsEpisodeGrid
@@ -161,6 +165,7 @@ import com.holyvideo.app.ui.PluginSheet
 import com.holyvideo.app.ui.PluginPreviewUi
 import com.holyvideo.app.ui.SubscriptionPreviewUi
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -169,6 +174,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
@@ -1514,6 +1521,7 @@ fun CmsDetailScreen(
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as HolyVideoApp
+    val playScope = rememberCoroutineScope()
     val libraryState by library.ui.collectAsStateWithLifecycle()
     val previews = libraryState.coverPreviews != false
     val motion = CmsMotionClock.contentMs(rememberAnimatorScale())
@@ -1607,6 +1615,36 @@ fun CmsDetailScreen(
             windowIndex = CmsEpisodeWindows.indexFor(next.episodeIndex, counts.getOrNull(next.lineIndex) ?: 0)
         }
     }
+    // Warm the continue-play (or first) episode address + head bytes before the user taps.
+    // Must stay off Main: warmMedia does sync HTTP; running it here freezes CatalogPageSlide
+    // and stalls Coil cover resumes (blank hero until the jump). Keep the warm, move the thread.
+    LaunchedEffect(shown, continued, line, plugin, catalog) {
+        val current = shown ?: return@LaunchedEffect
+        val lines = current.lines
+        if (lines.isEmpty()) return@LaunchedEffect
+        val lineIndex = if (continued.continued) continued.lineIndex else line
+        val episodeIndex = if (continued.continued) continued.episodeIndex else 0
+        val origin = CmsUrls.origin(catalog?.sourceAccounts.orEmpty())
+        val session = CmsPlaybackSession(
+            id = "preheat",
+            catalogId = place.cmsCatalogId,
+            vodId = place.cmsVodId,
+            title = current.item.name,
+            poster = current.item.pic,
+            apiOrigin = origin,
+            lines = lines,
+            lineIndex = lineIndex.coerceIn(0, lines.lastIndex),
+            episodeIndex = episodeIndex.coerceAtLeast(0),
+            kind = current.item.typeName,
+            lazyPlayback = plugin,
+            stream = if (plugin) place.cmsStream else "",
+        )
+        withContext(Dispatchers.IO) {
+            runCatching {
+                CmsPlayPreheat.preheatEpisode(app, app.repository.plugins, session)
+            }
+        }
+    }
     val tabFade = remember(place.cmsVodId) { Animatable(1f) }
     var tabPlaced by remember(place.cmsVodId) { mutableStateOf(false) }
     LaunchedEffect(tab) {
@@ -1661,9 +1699,33 @@ fun CmsDetailScreen(
                             .padding(top = cardTop),
                     ) {
                         if (loading && shown == null) {
-                            InfiniteProgressIndicator(
-                                Modifier.padding(top = 24.dp).padding(horizontal = HolyPageGutterDp.dp).align(Alignment.CenterHorizontally),
-                            )
+                            val pendingTitle = place.cmsTitle.trim()
+                            if (pendingTitle.isNotBlank()) {
+                                CatalogGlassCard(modifier = Modifier.padding(horizontal = HolyPageGutterDp.dp)) {
+                                    Column(
+                                        Modifier.fillMaxWidth().padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        Text(
+                                            pendingTitle,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            color = MiuixTheme.colorScheme.onSurface,
+                                            style = MiuixTheme.textStyles.title2,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        InfiniteProgressIndicator(
+                                            color = MiuixTheme.colorScheme.primary,
+                                            size = 28.dp,
+                                        )
+                                    }
+                                }
+                            } else {
+                                InfiniteProgressIndicator(
+                                    Modifier.padding(top = 24.dp).padding(horizontal = HolyPageGutterDp.dp).align(Alignment.CenterHorizontally),
+                                )
+                            }
                         }
                         if (error.isNotBlank()) {
                             Text(
@@ -1707,6 +1769,9 @@ fun CmsDetailScreen(
                                         lazyPlayback = plugin,
                                         stream = if (plugin) place.cmsStream else "",
                                     )
+                                    playScope.launch(Dispatchers.IO) {
+                                        runCatching { CmsPlayPreheat.preheatEpisode(app, app.repository.plugins, session) }
+                                    }
                                     CmsPlayerActivity.launch(context, session.id)
                                 },
                             )
@@ -1811,6 +1876,9 @@ fun CmsDetailScreen(
                                                 lazyPlayback = plugin,
                                                 stream = if (plugin) place.cmsStream else "",
                                             )
+                                            playScope.launch(Dispatchers.IO) {
+                                                runCatching { CmsPlayPreheat.preheatEpisode(app, app.repository.plugins, session) }
+                                            }
                                             CmsPlayerActivity.launch(context, session.id)
                                         }
                                     } else {
@@ -2039,8 +2107,18 @@ private fun CmsHeroCover(
         rememberCmsBitmap(covers, onFailed = { missed = true }, size = box)
     }
     val live = CmsHeroTone.usesLiveBlur(isRenderEffectSupported())
-    val softened = remember(bitmap) {
-        if (bitmap == null || live) null else cmsSoftBitmap(bitmap.asAndroidBitmap()).asImageBitmap()
+    // Soft blur used to run inside remember() on the composition thread; when the cover
+    // landed mid-slide that hitch stacked with any other Main work. Compute off Main.
+    var softened by remember(bitmap) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(bitmap, live) {
+        if (bitmap == null || live) {
+            softened = null
+            return@LaunchedEffect
+        }
+        val source = bitmap.asAndroidBitmap()
+        softened = withContext(Dispatchers.Default) {
+            cmsSoftBitmap(source).asImageBitmap()
+        }
     }
     // Drop the cover's alpha over the existing HolyPage plate. The fixed wash
     // (or custom photo) remains continuous while the cover scrolls away.
@@ -2685,6 +2763,23 @@ private fun CmsCoverCell(
             bitmap == null -> fade.snapTo(0f)
             pluginCatalog.isBlank() || fromMemory -> fade.snapTo(1f)
             else -> fade.animateTo(1f, tween(180))
+        }
+    }
+    LaunchedEffect(warmCatalog, pluginCatalog, item.vodId, item.stream) {
+        val catalog = warmCatalog.ifBlank { pluginCatalog }
+        val vodId = item.vodId
+        if (catalog.isBlank() || vodId.isBlank()) return@LaunchedEffect
+        try {
+            CmsDetailPrefetch.runVisible {
+                if (pluginCatalog.isNotBlank()) {
+                    app.repository.plugins.warmDetail(catalog, vodId, item.stream)
+                } else {
+                    app.repository.cms.warmDetail(catalog, vodId)
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
         }
     }
     Column(

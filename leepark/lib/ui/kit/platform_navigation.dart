@@ -261,77 +261,121 @@ class _FloatingNavDockState extends State<_FloatingNavDock>
         final liquid = AppSettings.instance.liquidNavGlass;
         final dark = Theme.of(context).brightness == Brightness.dark;
         final bottomMargin = FloatingNavMetrics.bottomMargin(context);
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            FloatingNavMetrics.marginH,
-            0,
-            FloatingNavMetrics.marginH,
-            bottomMargin,
-          ),
-          child: Material(
-            type: MaterialType.transparency,
-            child: SizedBox(
-              height: FloatingNavMetrics.barHeight,
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final n = widget.destinations.length.clamp(1, 99);
-                  final cell = constraints.maxWidth / n;
-                  // 三层并列：底栏玻璃 / 滑动透镜 / 图标。透镜不放进玻璃 ClipPath，
-                  // 避免上沿高光与阴影被裁、动画被重建吃掉。
-                  return AnimatedBuilder(
-                    animation: _lens,
-                    builder: (context, _) {
-                      final idx = _lens.value.clamp(0.0, (n - 1).toDouble());
-                      final chrome = liquid
-                          ? LiquidGlassSurface(
-                              shape: _shape,
-                              child: const SizedBox.expand(),
-                            )
-                          : GlassSurface(
-                              shape: _shape,
-                              opacity: dark ? 0.72 : 0.78,
-                              child: const SizedBox.expand(),
-                            );
-                      return Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          Positioned.fill(child: chrome),
-                          Positioned(
-                            left: idx * cell + _pad,
-                            top: _pad,
-                            width: cell - _pad * 2,
-                            height: FloatingNavMetrics.barHeight - _pad * 2,
-                            child: _SelectedNavLens(liquid: liquid),
-                          ),
-                          Row(
+        // 胶囊悬空；其下到物理底边铺半透明毛玻璃，不再露出实心 surface 垫脚。
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                FloatingNavMetrics.marginH,
+                0,
+                FloatingNavMetrics.marginH,
+                0,
+              ),
+              child: Material(
+                type: MaterialType.transparency,
+                child: SizedBox(
+                  height: FloatingNavMetrics.barHeight,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final n = widget.destinations.length.clamp(1, 99);
+                      final cell = constraints.maxWidth / n;
+                      // 三层并列：底栏玻璃 / 滑动透镜 / 图标。透镜不放进玻璃 ClipPath，
+                      // 避免上沿高光与阴影被裁、动画被重建吃掉。
+                      return AnimatedBuilder(
+                        animation: _lens,
+                        builder: (context, _) {
+                          final idx = _lens.value.clamp(0.0, (n - 1).toDouble());
+                          final chrome = liquid
+                              ? LiquidGlassSurface(
+                                  shape: _shape,
+                                  child: const SizedBox.expand(),
+                                )
+                              : GlassSurface(
+                                  shape: _shape,
+                                  opacity: dark ? 0.72 : 0.78,
+                                  child: const SizedBox.expand(),
+                                );
+                          return Stack(
+                            clipBehavior: Clip.none,
                             children: [
-                              for (var i = 0;
-                                  i < widget.destinations.length;
-                                  i++)
-                                Expanded(
-                                  child: _DockItem(
-                                    destination: widget.destinations[i],
-                                    selected: widget.selectedIndex == i,
-                                    onTap: () {
-                                      if (i != widget.selectedIndex) {
-                                        HapticFeedback.selectionClick();
-                                      }
-                                      widget.onSelected(i);
-                                    },
-                                  ),
-                                ),
+                              Positioned.fill(child: chrome),
+                              Positioned(
+                                left: idx * cell + _pad,
+                                top: _pad,
+                                width: cell - _pad * 2,
+                                height: FloatingNavMetrics.barHeight - _pad * 2,
+                                child: _SelectedNavLens(liquid: liquid),
+                              ),
+                              Row(
+                                children: [
+                                  for (var i = 0;
+                                      i < widget.destinations.length;
+                                      i++)
+                                    Expanded(
+                                      child: _DockItem(
+                                        destination: widget.destinations[i],
+                                        selected: widget.selectedIndex == i,
+                                        onTap: () {
+                                          if (i != widget.selectedIndex) {
+                                            HapticFeedback.selectionClick();
+                                          }
+                                          widget.onSelected(i);
+                                        },
+                                      ),
+                                    ),
+                                ],
+                              ),
                             ],
-                          ),
-                        ],
+                          );
+                        },
                       );
                     },
-                  );
-                },
+                  ),
+                ),
               ),
             ),
-          ),
+            _DockBottomVeil(height: bottomMargin),
+          ],
         );
       },
+    );
+  }
+}
+
+/// 胶囊下方到物理底边：与胶囊同一套毛玻璃，更低不透明度，透出背后列表。
+/// 不再自绘 surface@0.46 叠在壳层实心 surface 上（那样观感仍是实色垫脚）。
+class _DockBottomVeil extends StatelessWidget {
+  const _DockBottomVeil({required this.height});
+
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    if (height <= 0) return const SizedBox.shrink();
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final liquid = AppSettings.instance.liquidNavGlass;
+    final child = SizedBox(height: height, width: double.infinity);
+    final opacity = dark ? 0.22 : 0.28;
+    if (liquid) {
+      return Semantics(
+        label: 'leepark-dock-veil-202',
+        child: LiquidGlassSurface(
+          shape: const RoundedRectangleBorder(),
+          fillOpacity: opacity,
+          shadow: false,
+          highlight: false,
+          child: child,
+        ),
+      );
+    }
+    return Semantics(
+      label: 'leepark-dock-veil-202',
+      child: GlassSurface(
+        opacity: opacity,
+        shadow: false,
+        child: child,
+      ),
     );
   }
 }
@@ -544,37 +588,41 @@ class AdaptiveNavigationScaffold extends StatelessWidget {
                   : pages!;
               final scheme = Theme.of(context).colorScheme;
 
+              final pagesLayer = Padding(
+                padding: inset,
+                child: MediaQuery.removePadding(
+                  context: context,
+                  removeLeft: ios,
+                  removeRight: ios,
+                  child: Row(
+                    children: [
+                      if (sidebar) ...[
+                        SafeArea(right: false, child: navigation),
+                        const VerticalDivider(width: 1, thickness: .8),
+                      ],
+                      Expanded(
+                        key: const ValueKey('pages'),
+                        child: insetPages,
+                      ),
+                    ],
+                  ),
+                ),
+              );
               return Scaffold(
-                backgroundColor: scheme.surface,
+                // 悬浮底栏：Scaffold 不涂实心底，避免胶囊下露出一块不透的垫脚。
+                backgroundColor: phoneDock ? Colors.transparent : scheme.surface,
                 extendBody: phoneDock,
                 // 悬浮胶囊用 Stack 叠，不再占 Scaffold.bottomNavigationBar 实心条。
                 bottomNavigationBar: null,
                 body: Stack(
                   children: [
                     Positioned.fill(
-                      child: ColoredBox(
-                        color: scheme.surface,
-                        child: Padding(
-                          padding: inset,
-                          child: MediaQuery.removePadding(
-                            context: context,
-                            removeLeft: ios,
-                            removeRight: ios,
-                            child: Row(
-                              children: [
-                                if (sidebar) ...[
-                                  SafeArea(right: false, child: navigation),
-                                  const VerticalDivider(width: 1, thickness: .8),
-                                ],
-                                Expanded(
-                                  key: const ValueKey('pages'),
-                                  child: insetPages,
-                                ),
-                              ],
+                      child: phoneDock
+                          ? pagesLayer
+                          : ColoredBox(
+                              color: scheme.surface,
+                              child: pagesLayer,
                             ),
-                          ),
-                        ),
-                      ),
                     ),
                     if (phoneDock && !hideDock)
                       Positioned(

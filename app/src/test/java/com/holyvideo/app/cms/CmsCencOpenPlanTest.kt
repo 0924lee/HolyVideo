@@ -1,6 +1,7 @@
 package com.holyvideo.app.cms
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -52,6 +53,57 @@ class CmsCencOpenPlanTest {
     }
 
     @Test
+    fun openSpanLengthIgnoresFetchChunk() {
+        // ExoPlayer left length unset: report the whole remainder, not OPEN_CHUNK.
+        assertEquals(
+            10_000_000L,
+            CmsCencOpenPlan.openSpanLength(0L, -1L, 10_000_000L),
+        )
+        assertEquals(
+            8_000_000L,
+            CmsCencOpenPlan.openSpanLength(2_000_000L, -1L, 10_000_000L),
+        )
+        assertEquals(
+            1_000_000L,
+            CmsCencOpenPlan.openSpanLength(0L, 1_000_000L, 10_000_000L),
+        )
+        assertTrue(CmsCencOpenPlan.openSpanLength(0L, -1L, 10_000_000L) > CmsCencSessions.OPEN_CHUNK)
+    }
+
+    @Test
+    fun cencDataSourceRefillsInsteadOfEofAtChunk() {
+        val source = java.io.File("src/main/java/com/holyvideo/app/cms/CmsCencDataSource.kt").readText()
+        assertTrue(source.contains("fillMemory"))
+        assertTrue(source.contains("openSpanLength"))
+        // Must not return the fetch chunk as the open() length.
+        assertTrue(!source.contains("remaining = clear.size.toLong()"))
+        assertTrue(source.contains("remaining = span"))
+    }
+
+    @Test
+    fun networkPlaylistIsRegisteredForLookahead() {
+        val http = java.io.File("src/main/java/com/holyvideo/app/cms/CmsHttpDataSourceFactory.kt").readText()
+        assertTrue(http.contains("maybeBufferPlaylist"))
+        assertTrue(http.contains("rememberPlaylist"))
+        assertTrue(http.contains("CmsHlsPreheat.onAssetAccess"))
+        val model = java.io.File("src/main/java/com/holyvideo/app/cms/CmsPlayerViewModel.kt").readText()
+        assertTrue(model.contains("showPoster: Boolean = false"))
+        assertTrue(model.contains("showPoster = showPoster"))
+        assertFalse(model.substring(model.indexOf("private fun publish"), model.indexOf("private fun publish")+500).contains("settings.coverPreviews"))
+    }
+
+    @Test
+    fun httpWarmContinuesPastCachedPrefix() {
+        val http = java.io.File("src/main/java/com/holyvideo/app/cms/CmsHttpDataSourceFactory.kt").readText()
+        assertTrue(http.contains("openNetworkContinue"))
+        assertTrue(http.contains("warmUrl"))
+        assertTrue(http.contains("LENGTH_UNSET"))
+        val range = java.io.File("src/main/java/com/holyvideo/app/cms/CmsRangeCache.kt").readText()
+        assertTrue(range.contains("MAX_BYTES = 8"))
+        assertTrue(range.contains("MAX_ITEMS = 32"))
+    }
+
+    @Test
     fun sessionSourceUsesOpenPlanAndHeadCache() {
         val source = java.io.File("src/main/java/com/holyvideo/app/cms/CmsCencDataSource.kt").readText()
         assertTrue(source.contains("CmsCencOpenPlan.material"))
@@ -70,7 +122,13 @@ class CmsCencOpenPlanTest {
         assertTrue(model.contains("radius = 2"))
         assertTrue(model.contains("CmsCencSessions.warm"))
         assertTrue(model.contains("CmsMediaHeadCache.warm"))
-        assertTrue(model.contains("Drop the cover once media"))
+        assertTrue(model.contains("resolveNeighbors"))
+        assertTrue(model.contains("warmNeighbors"))
+        assertTrue(model.contains("CmsHlsPreheat"))
+        assertTrue(model.contains("scheduleStandby"))
+        assertTrue(model.contains("standbyStillWanted"))
+        assertTrue(model.contains("keepWarmEpisode"))
+        assertTrue(!model.contains("prefetchJob"))
     }
 
     @Test

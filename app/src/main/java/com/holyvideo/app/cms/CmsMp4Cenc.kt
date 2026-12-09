@@ -97,9 +97,16 @@ object CmsMp4Cenc {
         private val hasCbc: Boolean,
         private val tracks: List<TrackMeta>,
         private val patches: List<Patch>,
-        private val samples: List<Sample>,
+        unsortedSamples: List<Sample>,
         private val subsamples: List<Subsample>,
     ) {
+        // Tracks are appended one trak at a time, so audio samples usually sit after
+        // every video sample even when their file offsets are interleaved.
+        // decryptWindow / expandCbcWindow stop at the first sample past the window,
+        // which is only correct when this list is ordered by file offset (HGhubX sorts).
+        private val samples: List<Sample> =
+            if (unsortedSamples.size < 2) unsortedSamples else unsortedSamples.sortedBy { it.offset }
+
         fun isPassthrough(): Boolean = passthrough
         fun hasCbc(): Boolean = hasCbc
 
@@ -291,10 +298,21 @@ object CmsMp4Cenc {
             return Layout.NeedMoovRange(moov.start.toLong(), null)
         }
         if (sawMoof) return Layout.Fragmented
-        // EOF moov: look for size hint via last box incomplete, or scan for 'moov' near end using totalLength
+        // EOF moov: prefer the byte right after mdat (box-aligned), matching HGhubX.
+        // Falling back to "last 16 MiB" can start inside mdat, so the slice is not a box
+        // boundary and the moov parser misses the index — playback then fails.
         if (totalLength != null && totalLength > prefix.size) {
-            // Classic fast-start miss: moov after mdat. Ask for the last up-to MAX_MOOV bytes.
-            val start = maxOf(0L, totalLength - MAX_MOOV)
+            val afterMdat = mdatEndIfKnown(prefix)
+            val start = if (
+                afterMdat != null &&
+                afterMdat > 0L &&
+                afterMdat < totalLength &&
+                totalLength - afterMdat <= MAX_MOOV
+            ) {
+                afterMdat
+            } else {
+                maxOf(0L, totalLength - MAX_MOOV)
+            }
             return Layout.NeedMoovRange(start, totalLength)
         }
         // Try to find a box that claims to be moov but truncated
@@ -303,9 +321,24 @@ object CmsMp4Cenc {
     }
 
     fun buildIndex(file: ByteArray, moovStart: Long, keySet: KeySet): Index {
-        if (moovStart < 0 || moovStart >= file.size) error("moov out of range")
-        val local = if (moovStart == 0L) file else file.copyOfRange(moovStart.toInt(), file.size)
-        // When moovStart points into `file` which is the whole file, parse from that offset.
+        if (moovStart < 0L || file.size < 8) error("moov out of range")
+        // `file` may be a moov-only slice whose first byte is `moovStart` in the MP4.
+        // That absolute offset can be larger than the slice, so do not reject it here.
+        val atStart = readBox(file, 0, file.size)
+        if (atStart != null && kindEq(atStart.kind, "moov")) {
+            return when (val parsed = parseMoov(file, atStart, moovStart, keySet)) {
+                is ParsedMoov.Indexed -> parsed.index
+                is ParsedMoov.Fragmented -> error("分片 MP4 请整文件解密")
+            }
+        }
+        val scanned = findMoovBox(file)
+        if (scanned != null) {
+            return when (val parsed = parseMoov(file, scanned, moovStart, keySet)) {
+                is ParsedMoov.Indexed -> parsed.index
+                is ParsedMoov.Fragmented -> error("分片 MP4 请整文件解密")
+            }
+        }
+        if (moovStart >= file.size) error("moov out of range")
         val moovBytes: ByteArray
         val moovFileOffset: Long
         if (moovStart == 0L && kindAt(file, 0) != "moov") {
@@ -1076,6 +1109,50 @@ object CmsMp4Cenc {
         val payloadOffset = boxFileOffset + (hdr.payload - hdr.start)
         val endOffset = boxFileOffset + (hdr.end - hdr.start)
         if (endOffset > payloadOffset) patches += Patch.Zero(payloadOffset, endOffset)
+    }
+
+    /** Find a top-level `moov` even if [bytes] begins in the middle of a previous box. */
+    private fun findMoovBox(bytes: ByteArray): Box? {
+        val aligned = iterBoxes(bytes, 0, bytes.size).firstOrNull { kindEq(it.kind, "moov") }
+        if (aligned != null && aligned.end <= bytes.size && aligned.end > aligned.start) return aligned
+        var i = 4
+        while (i + 4 <= bytes.size) {
+            if (bytes[i] == 'm'.code.toByte() && bytes[i + 1] == 'o'.code.toByte() &&
+                bytes[i + 2] == 'o'.code.toByte() && bytes[i + 3] == 'v'.code.toByte()
+            ) {
+                val start = i - 4
+                val box = readBox(bytes, start, bytes.size)
+                if (box != null && kindEq(box.kind, "moov") && box.end <= bytes.size && box.payload < box.end &&
+                    iterBoxes(bytes, box.payload, box.end).any { kindEq(it.kind, "mvhd") || kindEq(it.kind, "trak") }
+                ) {
+                    return box
+                }
+            }
+            i++
+        }
+        return null
+    }
+
+    /** Claimed end of the first top-level mdat, even when the prefix cuts the payload. */
+    private fun mdatEndIfKnown(prefix: ByteArray): Long? {
+        var off = 0
+        while (off + 8 <= prefix.size) {
+            var size = u32(prefix, off).toLong() and 0xffffffffL
+            val kind = prefix.copyOfRange(off + 4, off + 8)
+            var header = 8
+            if (size == 1L) {
+                if (off + 16 > prefix.size) return null
+                size = u64(prefix, off + 8)
+                header = 16
+            } else if (size == 0L) {
+                return null
+            }
+            if (size < header) return null
+            if (kindEq(kind, "mdat")) return off.toLong() + size
+            if (off.toLong() + size > prefix.size) return null
+            off += size.toInt()
+        }
+        return null
     }
 
     private fun iterBoxes(bytes: ByteArray, start: Int, end: Int): List<Box> {

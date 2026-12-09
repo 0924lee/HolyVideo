@@ -35,4 +35,34 @@ class CmsMediaHeadCacheTest {
         )
         assertNull(CmsMediaHeadCache.get("https://cdn.example/index.m3u8"))
     }
+
+    /**
+     * Regression for 1.7.185 silence / short play: a warm prefix must never become the
+     * open() length. ProgressiveMediaPeriod treats that return value as EOF.
+     */
+    @Test
+    fun warmOpenSpanReportsTotalNotWindow() {
+        val window = 2L * 1024L * 1024L
+        val total = 5_000_000L
+        assertEquals(total, CmsCencOpenPlan.warmOpenSpan(0L, -1L, total))
+        assertEquals(total - 100L, CmsCencOpenPlan.warmOpenSpan(100L, -1L, total))
+        assertEquals(512L, CmsCencOpenPlan.warmOpenSpan(0L, 512L, total))
+        // Unknown total → unset, so the player keeps reading after the cached prefix.
+        assertEquals(-1L, CmsCencOpenPlan.warmOpenSpan(0L, -1L, null, unset = -1L))
+        assertTrue(CmsCencOpenPlan.warmOpenSpan(0L, -1L, total) > window)
+    }
+
+    @Test
+    fun takePrefixPastWindowMissesSoNetworkCanContinue() {
+        CmsMediaHeadCache.clear()
+        val url = "https://cdn.example/ep2.mp4"
+        CmsMediaHeadCache.put(
+            url,
+            CmsMediaHeadCache.Entry(ByteArray(1024), totalLength = 9_000_000L),
+        )
+        // After the warm window, takePrefix must miss so DataSource opens the network.
+        assertNull(CmsMediaHeadCache.takePrefix(url, position = 1024L, length = -1L))
+        assertNull(CmsMediaHeadCache.takePrefix(url, position = 2_000_000L, length = 100L))
+        CmsMediaHeadCache.clear()
+    }
 }

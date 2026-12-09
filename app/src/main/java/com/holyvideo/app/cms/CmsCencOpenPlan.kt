@@ -12,6 +12,31 @@ internal object CmsCencOpenPlan {
     /** Bytes of clear media to warm ahead of a swipe (head window). */
     const val WARM_HEAD_BYTES = 2L * 1024L * 1024L
 
+    /**
+     * How many bytes [CmsCencDataSource.open] / warm HTTP open must report to ExoPlayer.
+     * Always the full remaining span — never the in-memory [CmsCencSessions.OPEN_CHUNK].
+     */
+    fun openSpanLength(position: Long, dataSpecLength: Long, totalLength: Long): Long {
+        val maxLen = (totalLength - position).coerceAtLeast(0L)
+        return if (dataSpecLength > 0L) minOf(dataSpecLength, maxLen) else maxLen
+    }
+
+    /**
+     * Clear progressive warm open: report full remaining when [totalLength] is known;
+     * otherwise [unset] so ExoPlayer keeps reading after the cached prefix.
+     * Never report the warm window size as the whole resource.
+     */
+    fun warmOpenSpan(
+        position: Long,
+        dataSpecLength: Long,
+        totalLength: Long?,
+        unset: Long = -1L,
+    ): Long {
+        if (dataSpecLength > 0L) return dataSpecLength
+        if (totalLength != null && totalLength > position) return totalLength - position
+        return unset
+    }
+
     sealed class Material {
         /** Fetch `[0, endExclusive)` then build a sample index (no whole-file decrypt). */
         data class PrefixIndex(val endExclusive: Long) : Material()

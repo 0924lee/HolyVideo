@@ -16,13 +16,17 @@ internal object CmsMediaHeadCache {
 
     private val cache = ConcurrentHashMap<String, Entry>()
 
-    fun clear() = cache.clear()
+    fun clear() {
+        cache.clear()
+        CmsRangeCache.clear()
+    }
 
     fun get(url: String): Entry? = cache[url]
 
     fun put(url: String, entry: Entry) {
         if (url.isBlank() || entry.bytes.isEmpty()) return
         cache[url] = entry
+        CmsRangeCache.put(url, 0L, entry.bytes, entry.totalLength)
         while (cache.size > 8) {
             val victim = cache.keys.firstOrNull { it != url } ?: break
             cache.remove(victim)
@@ -35,20 +39,28 @@ internal object CmsMediaHeadCache {
      */
     fun takePrefix(url: String, position: Long, length: Long): Entry? {
         if (position < 0L) return null
-        val hit = cache[url] ?: return null
-        if (position >= hit.bytes.size) return null
-        val available = hit.bytes.size - position.toInt()
-        val want = when {
-            length > 0L -> length.toInt().coerceAtMost(available)
-            else -> available.coerceAtMost(CmsCencOpenPlan.WARM_HEAD_BYTES.toInt())
+        val hit = cache[url]
+        if (hit != null && position < hit.bytes.size) {
+            val available = hit.bytes.size - position.toInt()
+            val want = when {
+                length > 0L -> length.toInt().coerceAtMost(available)
+                else -> available.coerceAtMost(CmsCencOpenPlan.WARM_HEAD_BYTES.toInt())
+            }
+            if (want > 0) {
+                val slice = if (position == 0L && want == hit.bytes.size) {
+                    hit.bytes
+                } else {
+                    hit.bytes.copyOfRange(position.toInt(), position.toInt() + want)
+                }
+                return Entry(slice, hit.totalLength, hit.contentType)
+            }
         }
-        if (want <= 0) return null
-        val slice = if (position == 0L && want == hit.bytes.size) {
-            hit.bytes
-        } else {
-            hit.bytes.copyOfRange(position.toInt(), position.toInt() + want)
+        val limit = when {
+            length > 0L -> length.toInt().coerceAtMost(CmsRangeCache.MAX_BYTES)
+            else -> CmsCencOpenPlan.WARM_HEAD_BYTES.toInt()
         }
-        return Entry(slice, hit.totalLength, hit.contentType)
+        val ranged = CmsRangeCache.prefix(url, position, limit) ?: return null
+        return Entry(ranged.bytes, ranged.totalLength ?: CmsRangeCache.rememberedTotal(url), ranged.contentType)
     }
 
     fun warm(
@@ -57,14 +69,16 @@ internal object CmsMediaHeadCache {
         browser: BrowserMedia?,
         connector: CmsConnector,
         headBytes: Long = CmsCencOpenPlan.WARM_HEAD_BYTES,
+        cancelIf: () -> Boolean = { false },
     ) {
         if (url.isBlank() || headBytes <= 0L) return
+        if (cancelIf()) return
         if (CmsContentSniffer.classify(url) == CmsMediaKind.Hls) return
         cache[url]?.let { existing ->
             if (existing.bytes.size.toLong() >= headBytes) return
         }
         val end = headBytes - 1L
-        val fetched = CmsCencHttp.fetchRange(url, headers, browser, connector, 0L, end)
+        val fetched = CmsCencHttp.fetchRange(url, headers, browser, connector, 0L, end, cancelIf)
         if (fetched.bytes.isEmpty()) return
         // Skip HTML / playlist mistakes so we never pin a bad warm entry.
         if (CmsContentSniffer.classify(url, fetched.bytes) == CmsMediaKind.Hls) return

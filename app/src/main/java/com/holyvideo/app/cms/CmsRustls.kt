@@ -52,16 +52,22 @@ internal object CmsRustls {
         return size
     }
 
-    fun readAll(handle: Long, max: Int): ByteArray {
+    fun readAll(handle: Long, max: Int, cancelIf: () -> Boolean = { false }): ByteArray =
+        readBody(handle, max, cancelIf).bytes
+
+    /** [reachedEof] is true only when the stream ended; a [cancelIf] break leaves it false. */
+    class BodyRead(val bytes: ByteArray, val reachedEof: Boolean)
+
+    fun readBody(handle: Long, max: Int, cancelIf: () -> Boolean = { false }): BodyRead {
         val out = ByteArrayOutputStream()
         val buffer = ByteArray(8192)
         while (true) {
+            if (cancelIf()) return BodyRead(out.toByteArray(), reachedEof = false)
             val size = read(handle, buffer, 0, buffer.size)
-            if (size < 0) break
+            if (size < 0) return BodyRead(out.toByteArray(), reachedEof = true)
             if (out.size() + size > max) throw CmsError.Rejected("响应太大。")
             out.write(buffer, 0, size)
         }
-        return out.toByteArray()
     }
 
     fun close(handle: Long) {

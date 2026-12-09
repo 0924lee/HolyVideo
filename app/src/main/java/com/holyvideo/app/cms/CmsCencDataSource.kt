@@ -14,6 +14,10 @@ import java.util.concurrent.ConcurrentHashMap
  * Fetches an encrypted progressive MP4 over HTTP, decrypts CENC windows in place,
  * and hands clear bytes to ExoPlayer. Same role as HGhubX's local /seg proxy for
  * `mp4-cenc`, written independently for Media3.
+ *
+ * [open] reports the full remaining span ExoPlayer may read. [OPEN_CHUNK] only
+ * caps how many clear bytes sit in RAM at once; [read] refills from the session
+ * when the window is exhausted so a warm/head window is never treated as EOF.
  */
 @OptIn(UnstableApi::class)
 class CmsCencDataSourceFactory internal constructor(
@@ -36,6 +40,9 @@ internal class CmsCencDataSource(
     private var memoryOffset = 0
     private var currentUri: Uri? = null
     private var remaining = C.LENGTH_UNSET.toLong()
+    private var readPosition = 0L
+    private var endExclusive = 0L
+    private var session: CmsCencSessions.Session? = null
     private val response = linkedMapOf<String, List<String>>()
 
     override fun open(dataSpec: DataSpec): Long {
@@ -43,27 +50,24 @@ internal class CmsCencDataSource(
         memory = null
         memoryOffset = 0
         val url = dataSpec.uri.toString()
+        CmsPlayPreheat.playerTaking(url)
         val keySet = CmsMp4Cenc.KeySet(decrypt.key, decrypt.kid)
-        val session = CmsCencSessions.ensure(url, headers, browser, connector, keySet)
-        val requestStart = dataSpec.position.coerceAtLeast(0L)
-        val maxLen = (session.totalLength - requestStart).coerceAtLeast(0L)
-        // Never pull the whole remainder into RAM when ExoPlayer leaves length unset.
-        val uncapped = if (dataSpec.length > 0L) minOf(dataSpec.length, maxLen) else maxLen
-        val requestLength = minOf(uncapped, CmsCencSessions.OPEN_CHUNK)
-        val requestEnd = (requestStart + requestLength - 1).coerceAtLeast(requestStart)
-        val clear = session.readClear(requestStart, requestEnd)
-        memory = clear
-        memoryOffset = 0
+        val live = CmsCencSessions.ensure(url, headers, browser, connector, keySet)
+        session = live
+        readPosition = dataSpec.position.coerceAtLeast(0L)
+        val span = CmsCencOpenPlan.openSpanLength(readPosition, dataSpec.length, live.totalLength)
+        endExclusive = readPosition + span
+        remaining = span
+        fillMemory()
         currentUri = Uri.parse(url)
         response.clear()
         response["Content-Type"] = listOf("video/mp4")
         response["Accept-Ranges"] = listOf("bytes")
-        response["Content-Length"] = listOf(clear.size.toString())
-        if (session.totalLength > 0L && (requestStart > 0L || clear.size.toLong() < session.totalLength)) {
-            val end = requestStart + clear.size - 1
-            response["Content-Range"] = listOf("bytes $requestStart-$end/${session.totalLength}")
+        response["Content-Length"] = listOf(span.toString())
+        if (live.totalLength > 0L && (readPosition > 0L || span < live.totalLength)) {
+            val end = (endExclusive - 1).coerceAtLeast(readPosition)
+            response["Content-Range"] = listOf("bytes $readPosition-$end/${live.totalLength}")
         }
-        remaining = clear.size.toLong()
         transferStarted(dataSpec)
         opened = true
         return remaining
@@ -72,13 +76,21 @@ internal class CmsCencDataSource(
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
         if (remaining == 0L) return C.RESULT_END_OF_INPUT
+        if (memory == null || memoryOffset >= (memory?.size ?: 0)) {
+            if (readPosition >= endExclusive) return C.RESULT_END_OF_INPUT
+            fillMemory()
+            val fresh = memory
+            if (fresh == null || fresh.isEmpty()) return C.RESULT_END_OF_INPUT
+        }
         val cached = memory ?: return C.RESULT_END_OF_INPUT
-        if (memoryOffset >= cached.size) return C.RESULT_END_OF_INPUT
-        val count = length.coerceAtMost(cached.size - memoryOffset).coerceAtMost(remaining.toInt())
+        val count = length
+            .coerceAtMost(cached.size - memoryOffset)
+            .coerceAtMost(remaining.toInt().coerceAtLeast(0))
         if (count <= 0) return C.RESULT_END_OF_INPUT
         System.arraycopy(cached, memoryOffset, buffer, offset, count)
         memoryOffset += count
-        remaining -= count
+        readPosition += count.toLong()
+        remaining -= count.toLong()
         bytesTransferred(count)
         return count
     }
@@ -89,19 +101,43 @@ internal class CmsCencDataSource(
     override fun close() {
         memory = null
         memoryOffset = 0
+        session = null
+        readPosition = 0L
+        endExclusive = 0L
         if (opened) {
             opened = false
             transferEnded()
         }
         currentUri = null
     }
+
+    /** Load the next OPEN_CHUNK (or whatever is left of this open span) into [memory]. */
+    private fun fillMemory() {
+        val live = session ?: run {
+            memory = null
+            return
+        }
+        if (readPosition >= endExclusive) {
+            memory = null
+            memoryOffset = 0
+            return
+        }
+        // First window matches HGhubX's 512 KiB open-ended range so ExoPlayer can
+        // parse the start without waiting for a 2 MiB decrypt. Later windows stay 2 MiB.
+        val chunkBytes = if (readPosition == 0L) CmsCencSessions.INITIAL_OPEN_CHUNK else CmsCencSessions.OPEN_CHUNK
+        val chunkEnd = minOf(readPosition + chunkBytes - 1L, endExclusive - 1L)
+        memory = live.readClear(readPosition, chunkEnd)
+        memoryOffset = 0
+    }
 }
 
 internal object CmsCencSessions {
     private const val PROBE = 512 * 1024
     private val WHOLE_FILE_LIMIT = CmsCencOpenPlan.WHOLE_FILE_LIMIT
-    /** Cap for a single DataSource.open when ExoPlayer does not name a length. */
+    /** In-memory clear window size; [CmsCencDataSource.read] refills until openSpanLength is done. */
     const val OPEN_CHUNK = 2L * 1024L * 1024L
+    /** First clear window handed to ExoPlayer. HGhubX initial open-ended range is 512 KiB. */
+    const val INITIAL_OPEN_CHUNK = 512L * 1024L
     private val cache = ConcurrentHashMap<String, Session>()
 
     fun ensure(
@@ -137,8 +173,10 @@ internal object CmsCencSessions {
         connector: CmsConnector,
         keySet: CmsMp4Cenc.KeySet,
         headBytes: Long = CmsCencOpenPlan.WARM_HEAD_BYTES,
+        cancelIf: () -> Boolean = { false },
     ): Session {
         val session = ensure(url, headers, browser, connector, keySet)
+        if (cancelIf()) return session
         if (headBytes > 0L && session.totalLength > 0L) {
             val end = minOf(headBytes, session.totalLength) - 1L
             if (end >= 0L) {
@@ -172,6 +210,8 @@ internal object CmsCencSessions {
                 val e = (safeEnd + 1).toInt().coerceAtMost(clear.size)
                 return clear.copyOfRange(s, e)
             }
+            val ranged = CmsRangeCache.get(CmsRangeCache.clearKey(url), start, safeEnd)
+            if (ranged != null) return ranged
             val cached = headClear
             if (cached != null && start >= 0L && safeEnd < headEndExclusive) {
                 val s = start.toInt()
@@ -185,12 +225,17 @@ internal object CmsCencSessions {
             } else {
                 start to safeEnd
             }
-            val raw = CmsCencHttp.fetchRange(url, headers, browser, connector, fetchStart, fetchEnd).bytes
+            // Range cache may hand back the stored array itself. Decrypt a copy so a
+            // later cache hit is not decrypted a second time (CTR twice restores ciphertext).
+            val raw = CmsCencHttp.fetchRange(url, headers, browser, connector, fetchStart, fetchEnd).bytes.copyOf()
             live.decryptWindow(fetchStart, raw)
             // Keep the opening window when a warm/open starts at byte 0.
             if (fetchStart == 0L && raw.isNotEmpty()) {
                 headClear = raw
                 headEndExclusive = raw.size.toLong()
+            }
+            if (raw.isNotEmpty()) {
+                CmsRangeCache.put(CmsRangeCache.clearKey(url), fetchStart, raw, totalLength)
             }
             val sliceFrom = (start - fetchStart).toInt().coerceAtLeast(0)
             val sliceTo = (sliceFrom + (safeEnd - start + 1).toInt()).coerceAtMost(raw.size)
@@ -291,7 +336,16 @@ internal object CmsCencHttp {
         connector: CmsConnector,
         start: Long,
         endInclusive: Long,
+        cancelIf: () -> Boolean = { false },
     ): CmsCencFetched {
+        val cached = CmsRangeCache.get(url, start, endInclusive)
+        if (cached != null) {
+            return CmsCencFetched(
+                cached,
+                CmsRangeCache.rememberedTotal(url),
+                code = 206,
+            )
+        }
         var current = url
         var live: CmsRustls.Opened? = null
         for (hop in 0 until SubscriptionFetcher.MAX_HOPS) {
@@ -302,7 +356,9 @@ internal object CmsCencHttp {
                 val total = fetched.bytes.size.toLong()
                 val s = start.toInt().coerceAtLeast(0)
                 val e = (endInclusive + 1).toInt().coerceAtMost(fetched.bytes.size)
-                return CmsCencFetched(fetched.bytes.copyOfRange(s, e), total, fetched.status)
+                val slice = fetched.bytes.copyOfRange(s, e)
+                CmsRangeCache.put(url, start, slice, total)
+                return CmsCencFetched(slice, total, fetched.status)
             }
             val requestHeaders = withUa(headers)
             requestHeaders["Range"] = "bytes=$start-$endInclusive"
@@ -347,9 +403,25 @@ internal object CmsCencHttp {
             throw CmsError.Rejected("上游不支持分段且片子过大。")
         }
         try {
+            if (cancelIf()) {
+                CmsRustls.close(ready.handle)
+                return CmsCencFetched(ByteArray(0), totalLength, ready.code)
+            }
             val expect = (endInclusive - start + 1).toInt().coerceAtLeast(1)
             val budget = readBudget(ready.code, expect, contentLength)
-            val body = CmsRustls.readAll(ready.handle, budget)
+            val read = CmsRustls.readBody(ready.handle, budget, cancelIf)
+            val body = read.bytes
+            // cancelIf broke mid-body: the prefix is not the requested window. Do not pin it
+            // in CmsRangeCache (or hand it back), or the player can take a cut-off head /
+            // playlist / segment as complete. Complete = stream EOF, or the response's
+            // Content-Length fully read.
+            val responseLength = contentLength
+                ?: contentRangeSpan(ready.header("content-range"))
+            val complete = read.reachedEof ||
+                (responseLength != null && body.size.toLong() >= responseLength)
+            if (!complete) {
+                return CmsCencFetched(ByteArray(0), totalLength, ready.code)
+            }
             if (ready.code == 200 && contentLength == null && body.size > MAX_FULL_FALLBACK_BYTES) {
                 throw CmsError.Rejected("上游不支持分段且片子过大。")
             }
@@ -358,12 +430,18 @@ internal object CmsCencHttp {
             if (ready.code == 200 && start > 0L) {
                 val from = start.toInt().coerceAtMost(body.size)
                 val to = (endInclusive + 1).toInt().coerceAtMost(body.size)
-                return CmsCencFetched(body.copyOfRange(from, to), resolvedTotal, ready.code)
+                val sliced = body.copyOfRange(from, to)
+                CmsRangeCache.put(url, start, sliced, resolvedTotal)
+                return CmsCencFetched(sliced, resolvedTotal, ready.code)
             }
             // 200 with Range ignored: return only the requested window when body is larger.
             if (ready.code == 200 && body.size > expect && start == 0L) {
-                return CmsCencFetched(body.copyOfRange(0, expect), resolvedTotal ?: body.size.toLong(), ready.code)
+                val window = body.copyOfRange(0, expect)
+                val total = resolvedTotal ?: body.size.toLong()
+                CmsRangeCache.put(url, 0L, window, total)
+                return CmsCencFetched(window, total, ready.code)
             }
+            CmsRangeCache.put(url, start, body, resolvedTotal)
             return CmsCencFetched(body, resolvedTotal, ready.code)
         } finally {
             CmsRustls.close(ready.handle)
@@ -378,6 +456,16 @@ internal object CmsCencHttp {
         out.putAll(CmsHeaderPolicy.sanitize(headers))
         out["User-Agent"] = ua
         return out
+    }
+
+    /** Length of this response's body from `Content-Range: bytes a-b/total`. */
+    private fun contentRangeSpan(header: String): Long? {
+        if (header.isBlank()) return null
+        val range = header.substringAfter("bytes", "").substringBefore('/').trim()
+        val from = range.substringBefore('-', "").trim().toLongOrNull() ?: return null
+        val to = range.substringAfter('-', "").trim().toLongOrNull() ?: return null
+        if (to < from) return null
+        return to - from + 1
     }
 
     private fun contentRangeTotal(header: String): Long? {

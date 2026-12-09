@@ -158,7 +158,7 @@ class PluginHost(
             failed(error.message ?: "失败", error.userFacing ?: error.message ?: "失败")
         } catch (cancelled: CancellationException) {
             failed("请求已取消", "请求已取消")
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             failed("宿主调用失败。", "宿主调用失败。")
         }
     }
@@ -585,6 +585,7 @@ class PluginHost(
     private fun binary(bytes: ByteArray): String = buildJsonObject {
         put("b64", b64(bytes))
         put("hex", hexEncode(bytes))
+        put("b64url", b64url(bytes))
     }.toString()
 
     private fun aesCbcDecrypt(body: JsonObject): String {

@@ -214,10 +214,15 @@ class PluginRepository(
 
     fun prefetchDetail(catalogId: String, vodId: String, stream: String = "") {
         warm.launch {
-            runCatching {
-                if (freshDetail(catalogId, vodId, stream) != null) return@runCatching
-                loadDetail(catalogId, vodId, stream)
-            }
+            runCatching { warmDetail(catalogId, vodId, stream) }
+        }
+    }
+
+    /** 可见预取与按下预热共用：已有未过期缓存则跳过，否则走 detailFlights 合并。 */
+    suspend fun warmDetail(catalogId: String, vodId: String, stream: String = "") {
+        withContext(Dispatchers.IO) {
+            if (freshDetail(catalogId, vodId, stream) != null) return@withContext
+            loadDetail(catalogId, vodId, stream)
         }
     }
 

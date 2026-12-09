@@ -157,6 +157,8 @@ class _HomePageState extends State<HomePage> {
     return ListenableBuilder(
       listenable: _domainOrder,
       builder: (context, _) => Scaffold(
+        // 透明：让发现页封面能画进悬浮底栏采样区，不再被 Scaffold 实心 surface 盖死。
+        backgroundColor: Colors.transparent,
         extendBodyBehindAppBar: true,
         appBar: _header(context, selected),
         body: Column(

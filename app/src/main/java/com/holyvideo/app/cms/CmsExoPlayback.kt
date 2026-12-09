@@ -11,6 +11,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
@@ -27,7 +28,20 @@ class CmsExoPlayback(
     private val heads: CmsHeadReader = RustlsHeadReader(),
 ) {
     private val appContext = context.applicationContext
-    val player: ExoPlayer = ExoPlayer.Builder(appContext).build()
+    val player: ExoPlayer = ExoPlayer.Builder(appContext)
+        .setLoadControl(
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
+                    DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
+                    // Start after a short buffered window instead of the 1s default,
+                    // closer to HGhubX's small initial range.
+                    300,
+                    500,
+                )
+                .build(),
+        )
+        .build()
     var released: Boolean = false
         private set
     private var step = CmsRefererStep.None
@@ -167,6 +181,7 @@ class CmsExoPlayback(
         released = true
         CmsCencSessions.clear()
         CmsMediaHeadCache.clear()
+        CmsRangeCache.clear()
         player.release()
     }
 
@@ -219,12 +234,20 @@ class CmsExoPlayback(
         player.setMediaSource(source)
         player.prepare()
         if (positionMs > 0L) player.seekTo(positionMs)
-        player.playWhenReady = true
+        player.playWhenReady = autoPlay
     }
+
+    /** Standby players prepare the next episode without starting audio. */
+    var autoPlay: Boolean = true
 
     private fun resolveKind(target: String, headers: Map<String, String>): CmsMediaKind {
         val direct = CmsContentSniffer.classify(target)
         if (direct != CmsMediaKind.Unknown) return direct
+        val cached = CmsRangeCache.prefix(target, 0L, 512)
+        if (cached != null && cached.bytes.isNotEmpty()) {
+            val sniffed = CmsContentSniffer.classify(target, cached.bytes)
+            if (sniffed != CmsMediaKind.Unknown) return sniffed
+        }
         val head = try {
             heads.read(target, headers)
         } catch (error: Exception) {

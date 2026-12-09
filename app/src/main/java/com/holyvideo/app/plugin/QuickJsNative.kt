@@ -117,10 +117,91 @@ object QuickJsNative {
     private external fun nativeCall(token: Long, method: String, argsJson: String, timeoutMs: Int): String
 }
 
+
+private val REDFRUIT_CENC_COMPAT = """
+;(function(){
+  if (typeof __O === "undefined" || !__O || typeof __O.play !== "function") return;
+  if (!module.exports || typeof module.exports.playback !== "function") return;
+  var origPlayback = module.exports.playback;
+  function episodeList(detail){
+    if (!detail) return [];
+    if (detail.lines && detail.lines[0] && detail.lines[0].episodes) return detail.lines[0].episodes;
+    return detail.episodes || [];
+  }
+  function heightOf(stream){
+    var h = Number(stream && stream.height);
+    if (isFinite(h) && h > 0) return h;
+    var m = /(\d{2,4})p/i.exec(String(stream && stream.name || ""));
+    return m ? parseInt(m[1], 10) : 0;
+  }
+  function isH264(stream){
+    var c = String(stream && (stream.codec || stream.encoding || "")).toLowerCase();
+    return c === "h264" || c === "avc1" || c === "avc" || c === "avc3" || !!(stream && stream.h264);
+  }
+  function choose(streams){
+    var list = [];
+    for (var i = 0; i < streams.length; i++) if (streams[i] && streams[i].url) list.push(streams[i]);
+    if (!list.length) return null;
+    var h264 = [];
+    for (var j = 0; j < list.length; j++) if (isH264(list[j])) h264.push(list[j]);
+    var pool = h264.length ? h264 : list;
+    var best = pool[0];
+    for (var k = 1; k < pool.length; k++) {
+      if (heightOf(pool[k]) > heightOf(best)) best = pool[k];
+    }
+    return best;
+  }
+  function hasUrl(result){
+    if (!result || typeof result !== "object") return false;
+    if (result.video_url || result.url) return true;
+    var streams = result.streams;
+    return !!(streams && (streams.main || streams.hevc));
+  }
+  module.exports.playback = async function(e){
+    e = e || {};
+    var firstError = null;
+    try {
+      var ok = await origPlayback(e);
+      if (hasUrl(ok)) return ok;
+    } catch (err) {
+      firstError = err;
+      var msg = String(err && err.message || err);
+      if (msg.indexOf("cenc") < 0 && msg.indexOf("加密") < 0) throw err;
+    }
+    var n = Number(e.ep || 1);
+    if (!isFinite(n) || n < 1) n = 1;
+    var real = typeof __realId === "function" ? __realId(e.id) : e.id;
+    var detail = await __O.detail({id: real});
+    var episodes = episodeList(detail);
+    var ep = episodes[n - 1];
+    if (!ep) throw firstError || new Error("找不到第 " + n + " 集");
+    var episodeId = ep.__ep_id || ep.id;
+    var raw = await __O.play({id: real, episodeId: episodeId});
+    var streams = raw && Array.isArray(raw.streams) ? raw.streams : [];
+    var chosen = choose(streams);
+    if (!chosen && raw && typeof raw === "object" && raw.url) chosen = raw;
+    if (!chosen || !chosen.url) throw firstError || new Error("未能解析播放地址");
+    var out = {
+      id: e.id,
+      ep: n,
+      title: ep.name || ep.title || ("第" + n + "集"),
+      duration: ep.duration || 0,
+      video_url: chosen.url,
+      video_url_hevc: chosen.url,
+      streams: { main: chosen.url, hevc: chosen.url }
+    };
+    if (chosen.key) {
+      out.decrypt = { kind: "mp4-cenc", key: String(chosen.key), encoding: "hex" };
+    }
+    return out;
+  };
+})();
+""".trimIndent()
+
 class QuickJsRuntime(host: PluginHost) : PluginRuntime {
     private val token = QuickJsNative.open(host)
 
-    override fun install(code: String, timeoutMs: Int) = QuickJsNative.install(token, code, timeoutMs)
+    override fun install(code: String, timeoutMs: Int) = QuickJsNative.install(token, code + "\n" + REDFRUIT_CENC_COMPAT, timeoutMs)
 
     override fun call(method: String, argsJson: String, timeoutMs: Int): PluginCall {
         return QuickJsNative.call(token, method, argsJson, timeoutMs)

@@ -74,23 +74,29 @@ class _SystemNavBoundaryState extends State<SystemNavBoundary> {
         final inset = edgeToEdge ? 0.0 : bottom;
         final showBarColor = !edgeToEdge && bottom > 0;
 
-        Widget body = child!;
+        // Keep one tree shape. 1.7.179 returned a different MediaQuery/SafeArea
+        // subtree for edge-to-edge; that remounted the route child, disposed
+        // VideoPage, and restoreDefaultOrientations snapped fullscreen back.
+        final MediaQueryData data;
         if (edgeToEdge) {
           // 铺满物理底边：保留 viewPadding 供悬浮胶囊避开手势条；
           // padding.bottom 置 0，避免列表既吃系统 inset 又吃 dock reserve。
-          body = MediaQuery(
-            data: mq.copyWith(
-              padding: mq.padding.copyWith(bottom: 0),
-            ),
-            child: SafeArea(
-              top: false,
-              bottom: false,
-              left: ios && widget.sideSafeArea && !immersive,
-              right: ios && widget.sideSafeArea && !immersive,
-              child: body,
+          data = mq.copyWith(
+            padding: mq.padding.copyWith(bottom: 0),
+          );
+        } else if (bottom <= 0) {
+          data = mq;
+        } else {
+          data = mq.copyWith(
+            padding: mq.padding.copyWith(bottom: 0),
+            viewPadding: mq.viewPadding.copyWith(bottom: 0),
+            viewInsets: mq.viewInsets.copyWith(
+              bottom: (mq.viewInsets.bottom - bottom).clamp(
+                0,
+                double.infinity,
+              ),
             ),
           );
-          return body;
         }
 
         return ColoredBox(
@@ -100,24 +106,13 @@ class _SystemNavBoundaryState extends State<SystemNavBoundary> {
           child: Padding(
             padding: EdgeInsets.only(bottom: inset),
             child: MediaQuery(
-              data: bottom <= 0
-                  ? mq
-                  : mq.copyWith(
-                      padding: mq.padding.copyWith(bottom: 0),
-                      viewPadding: mq.viewPadding.copyWith(bottom: 0),
-                      viewInsets: mq.viewInsets.copyWith(
-                        bottom: (mq.viewInsets.bottom - bottom).clamp(
-                          0,
-                          double.infinity,
-                        ),
-                      ),
-                    ),
+              data: data,
               child: SafeArea(
                 top: false,
                 bottom: false,
                 left: ios && widget.sideSafeArea && !immersive,
                 right: ios && widget.sideSafeArea && !immersive,
-                child: child,
+                child: child!,
               ),
             ),
           ),

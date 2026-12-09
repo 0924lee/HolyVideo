@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:Lee_park/core/settings.dart';
@@ -56,6 +57,58 @@ void main() {
     const base = TextStyle(fontSize: 18, fontWeight: FontWeight.w500);
     expect(identical(ParkText.serif(base), base) || ParkText.serif(base) == base, isTrue);
     expect(ParkText.serif(base)?.fontFamily, isNull);
+  });
+
+  testWidgets('bottom veil frosts the system inset strip', (tester) async {
+    final destinations = [
+      const NavigationDestination(
+        icon: Icon(Icons.home_outlined),
+        selectedIcon: Icon(Icons.home),
+        label: '发现',
+      ),
+      const NavigationDestination(
+        icon: Icon(Icons.favorite_outline),
+        selectedIcon: Icon(Icons.favorite),
+        label: '收藏',
+      ),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(390, 844),
+            viewPadding: EdgeInsets.only(bottom: 34),
+          ),
+          child: Scaffold(
+            backgroundColor: Colors.transparent,
+            body: Stack(
+              children: [
+                const ColoredBox(color: Colors.blue, child: SizedBox.expand()),
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: PlatformNavigation(
+                    destinations: destinations,
+                    selectedIndex: 0,
+                    onSelected: (_) {},
+                    wide: false,
+                    floating: true,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    // Capsule + bottom veil share GlassSurface / LiquidGlassSurface (BackdropFilter inside).
+    expect(
+      find.byType(LiquidGlassSurface).evaluate().isNotEmpty ||
+          find.byType(GlassSurface).evaluate().isNotEmpty,
+      isTrue,
+    );
+    expect(find.byType(BackdropFilter), findsWidgets);
+    expect(find.text('发现'), findsOneWidget);
   });
 
   testWidgets('floating dock builds with glass layers', (tester) async {
@@ -251,6 +304,33 @@ void main() {
   });
 
 
+  testWidgets('SystemNavBoundary immersive toggle keeps child State', (tester) async {
+    final probeKey = GlobalKey<_FullscreenProbeState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(390, 844),
+            viewPadding: EdgeInsets.only(bottom: 20),
+            padding: EdgeInsets.only(bottom: 20),
+          ),
+          child: SystemNavBoundary(
+            sideSafeArea: false,
+            child: _FullscreenProbe(key: probeKey),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final state = probeKey.currentState!;
+    expect(state.mounts, 1);
+    state.enterFullscreen();
+    await tester.pump();
+    await tester.pump();
+    expect(state.mounts, 1);
+    expect(probeKey.currentState, same(state));
+  });
+
   testWidgets('SystemNavBoundary edge-to-edge keeps viewPadding', (tester) async {
     late MediaQueryData inner;
     await tester.pumpWidget(
@@ -296,4 +376,43 @@ void main() {
     );
     expect(find.byType(Hero), findsOneWidget);
   });
+
+  test('shell paints full-screen surface behind transparent pages', () {
+    final shell = File('lib/ui/shell.dart').readAsStringSync();
+    expect(shell.contains('leepark-dock-surface-202'), isTrue);
+    expect(shell.contains('dockCut'), isFalse);
+    expect(shell.contains('ColoredBox(color: surface, child: pages)'), isTrue);
+    final home = File('lib/ui/home/home_page.dart').readAsStringSync();
+    expect(home.contains('backgroundColor: Colors.transparent'), isTrue);
+    final veil = File('lib/ui/kit/platform_navigation.dart').readAsStringSync();
+    expect(veil.contains('leepark-dock-veil-202'), isTrue);
+    expect(veil.contains('fillOpacity: opacity') || veil.contains('GlassSurface'), isTrue);
+  });
+}
+
+class _FullscreenProbe extends StatefulWidget {
+  const _FullscreenProbe({super.key});
+  @override
+  State<_FullscreenProbe> createState() => _FullscreenProbeState();
+}
+
+class _FullscreenProbeState extends State<_FullscreenProbe> {
+  int mounts = 0;
+  bool fullscreen = false;
+  @override
+  void initState() {
+    super.initState();
+    mounts += 1;
+  }
+
+  void enterFullscreen() => setState(() => fullscreen = true);
+
+  @override
+  Widget build(BuildContext context) => ImmersiveRegion(
+        enabled: fullscreen,
+        child: const SizedBox.shrink(),
+      );
+
+
+
 }

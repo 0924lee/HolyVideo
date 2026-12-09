@@ -30,7 +30,8 @@ class ParkPageScaffold extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
         extendBodyBehindAppBar: true,
         appBar: appBar,
-        backgroundColor: backgroundColor,
+        // 默认透明，避免收藏/下载/设置在悬浮底栏下再铺一层实心 surface。
+        backgroundColor: backgroundColor ?? Colors.transparent,
         resizeToAvoidBottomInset: resizeToAvoidBottomInset,
         floatingActionButton: floatingActionButton,
         bottomNavigationBar: bottomNavigationBar,
