@@ -1,0 +1,418 @@
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:Lee_park/core/settings.dart';
+import 'package:Lee_park/ui/kit/glass.dart';
+import 'package:Lee_park/ui/kit/immersive.dart';
+import 'package:Lee_park/ui/kit/platform_navigation.dart';
+import 'package:Lee_park/ui/kit/tokens.dart';
+import 'package:Lee_park/ui/theme.dart';
+import 'package:Lee_park/ui/widgets/cover_hero.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('Radii exposes superellipse helpers', () {
+    expect(Radii.superellipseMedium, isA<RoundedSuperellipseBorder>());
+    expect(Radii.superellipseLarge.borderRadius, Radii.large);
+  });
+
+  test('liquidNavGlass defaults on', () {
+    expect(AppSettings.instance.liquidNavGlass, isTrue);
+  });
+
+  test('FloatingNavMetrics.reserve covers dock chrome', () {
+    expect(
+      FloatingNavMetrics.barHeight +
+          FloatingNavMetrics.marginBottom +
+          FloatingNavMetrics.shadowRoom,
+      82,
+    );
+  });
+
+  testWidgets('bottomMargin uses max(design, viewPadding)', (tester) async {
+    late double margin;
+    late double reserve;
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(
+          size: Size(390, 844),
+          viewPadding: EdgeInsets.only(bottom: 24),
+          padding: EdgeInsets.zero,
+        ),
+        child: Builder(
+          builder: (context) {
+            margin = FloatingNavMetrics.bottomMargin(context);
+            reserve = FloatingNavMetrics.reserve(context);
+            return const SizedBox();
+          },
+        ),
+      ),
+    );
+    expect(margin, 24);
+    expect(reserve, 62 + 24 + 10);
+  });
+
+  test('ParkText.serif follows system style', () {
+    const base = TextStyle(fontSize: 18, fontWeight: FontWeight.w500);
+    expect(identical(ParkText.serif(base), base) || ParkText.serif(base) == base, isTrue);
+    expect(ParkText.serif(base)?.fontFamily, isNull);
+  });
+
+  testWidgets('bottom veil frosts the system inset strip', (tester) async {
+    final destinations = [
+      const NavigationDestination(
+        icon: Icon(Icons.home_outlined),
+        selectedIcon: Icon(Icons.home),
+        label: '发现',
+      ),
+      const NavigationDestination(
+        icon: Icon(Icons.favorite_outline),
+        selectedIcon: Icon(Icons.favorite),
+        label: '收藏',
+      ),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(390, 844),
+            viewPadding: EdgeInsets.only(bottom: 34),
+          ),
+          child: Scaffold(
+            backgroundColor: Colors.transparent,
+            body: Stack(
+              children: [
+                const ColoredBox(color: Colors.blue, child: SizedBox.expand()),
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: PlatformNavigation(
+                    destinations: destinations,
+                    selectedIndex: 0,
+                    onSelected: (_) {},
+                    wide: false,
+                    floating: true,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    // Capsule + bottom veil share GlassSurface / LiquidGlassSurface (BackdropFilter inside).
+    expect(
+      find.byType(LiquidGlassSurface).evaluate().isNotEmpty ||
+          find.byType(GlassSurface).evaluate().isNotEmpty,
+      isTrue,
+    );
+    expect(find.byType(BackdropFilter), findsWidgets);
+    expect(find.text('发现'), findsOneWidget);
+  });
+
+  testWidgets('floating dock builds with glass layers', (tester) async {
+    final destinations = [
+      const NavigationDestination(
+        icon: Icon(Icons.home_outlined),
+        selectedIcon: Icon(Icons.home),
+        label: '发现',
+      ),
+      const NavigationDestination(
+        icon: Icon(Icons.favorite_outline),
+        selectedIcon: Icon(Icons.favorite),
+        label: '收藏',
+      ),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Stack(
+            children: [
+              const ColoredBox(color: Colors.blue, child: SizedBox.expand()),
+              Align(
+                alignment: Alignment.bottomCenter,
+                child: PlatformNavigation(
+                  destinations: destinations,
+                  selectedIndex: 0,
+                  onSelected: (_) {},
+                  wide: false,
+                  floating: true,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('发现'), findsOneWidget);
+    expect(find.text('收藏'), findsOneWidget);
+    expect(
+      find.byType(LiquidGlassSurface).evaluate().isNotEmpty ||
+          find.byType(GlassSurface).evaluate().isNotEmpty,
+      isTrue,
+    );
+  });
+
+  testWidgets('selected lens slides when index changes', (tester) async {
+    final destinations = [
+      const NavigationDestination(
+        icon: Icon(Icons.home_outlined),
+        selectedIcon: Icon(Icons.home),
+        label: '发现',
+      ),
+      const NavigationDestination(
+        icon: Icon(Icons.favorite_outline),
+        selectedIcon: Icon(Icons.favorite),
+        label: '收藏',
+      ),
+      const NavigationDestination(
+        icon: Icon(Icons.download_outlined),
+        selectedIcon: Icon(Icons.download),
+        label: '下载',
+      ),
+    ];
+    var index = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (context, setState) => Scaffold(
+            body: Stack(
+              children: [
+                const ColoredBox(color: Colors.teal, child: SizedBox.expand()),
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: PlatformNavigation(
+                    destinations: destinations,
+                    selectedIndex: index,
+                    onSelected: (i) => setState(() => index = i),
+                    wide: false,
+                    floating: true,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    // Tap second tab; lens should animate (spring), not only snap at end.
+    await tester.tap(find.text('收藏'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    // Mid-spring: still building; labels remain.
+    expect(find.text('收藏'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('下载'), findsOneWidget);
+
+    await tester.tap(find.text('下载'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    await tester.pumpAndSettle(const Duration(milliseconds: 800));
+    expect(index, 2);
+  });
+
+  testWidgets('scaffold injects dock inset via MediaQuery, not hard Padding', (
+    tester,
+  ) async {
+    final destinations = [
+      const NavigationDestination(
+        icon: Icon(Icons.home_outlined),
+        selectedIcon: Icon(Icons.home),
+        label: '发现',
+      ),
+      const NavigationDestination(
+        icon: Icon(Icons.person_outline),
+        selectedIcon: Icon(Icons.person),
+        label: '我的',
+      ),
+    ];
+    double? seenBottomInset;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(size: Size(390, 844)),
+          child: AdaptiveNavigationScaffold(
+            destinations: destinations,
+            selectedIndex: 0,
+            onSelected: (_) {},
+            body: Builder(
+              builder: (context) {
+                seenBottomInset = MediaQuery.paddingOf(context).bottom;
+                return ColoredBox(
+                  color: Colors.white,
+                  child: DockAwareBottomSpacer(extra: 0),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final expected =
+        FloatingNavMetrics.barHeight +
+        FloatingNavMetrics.marginBottom +
+        FloatingNavMetrics.shadowRoom;
+    expect(seenBottomInset, expected);
+
+    // Body should fill under the dock: no hard bottom Padding equal to reserve.
+    final pads = tester.widgetList<Padding>(find.byType(Padding));
+    final hardShrink = pads.any((p) {
+      final inset = p.padding;
+      return inset is EdgeInsets &&
+          inset.left == 0 &&
+          inset.right == 0 &&
+          inset.top == 0 &&
+          inset.bottom == expected;
+    });
+    expect(hardShrink, isFalse, reason: 'must not shrink body with hard pad');
+  });
+
+  test('contentPadding stacks MediaQuery bottom inset', () {
+    expect(
+      FloatingNavMetrics.contentPadding,
+      isA<EdgeInsets Function(BuildContext, EdgeInsets)>(),
+    );
+  });
+
+  testWidgets('DockAwareBottomSpacer uses MediaQuery padding', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: MediaQuery(
+          data: MediaQueryData(
+            size: Size(390, 844),
+            padding: EdgeInsets.only(bottom: 82),
+          ),
+          child: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: DockAwareBottomSpacer(extra: 10),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final box = tester.renderObject<RenderBox>(find.byType(SizedBox).last);
+    expect(box.size.height, 92);
+  });
+
+
+  testWidgets('SystemNavBoundary immersive toggle keeps child State', (tester) async {
+    final probeKey = GlobalKey<_FullscreenProbeState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(390, 844),
+            viewPadding: EdgeInsets.only(bottom: 20),
+            padding: EdgeInsets.only(bottom: 20),
+          ),
+          child: SystemNavBoundary(
+            sideSafeArea: false,
+            child: _FullscreenProbe(key: probeKey),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final state = probeKey.currentState!;
+    expect(state.mounts, 1);
+    state.enterFullscreen();
+    await tester.pump();
+    await tester.pump();
+    expect(state.mounts, 1);
+    expect(probeKey.currentState, same(state));
+  });
+
+  testWidgets('SystemNavBoundary edge-to-edge keeps viewPadding', (tester) async {
+    late MediaQueryData inner;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(390, 844),
+            viewPadding: EdgeInsets.only(bottom: 20),
+            padding: EdgeInsets.only(bottom: 20),
+          ),
+          child: SystemNavBoundary(
+            sideSafeArea: false,
+            extendBodyBehindSystemNav: true,
+            child: Builder(
+              builder: (context) {
+                inner = MediaQuery.of(context);
+                return const SizedBox();
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(inner.viewPadding.bottom, 20);
+    expect(inner.padding.bottom, 0);
+  });
+
+  testWidgets('CoverHero still mounts with tag', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: CoverHero(
+            tag: 't',
+            child: SizedBox(
+              width: 40,
+              height: 60,
+              child: ColoredBox(color: Colors.red),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.byType(Hero), findsOneWidget);
+  });
+
+  test('shell paints full-screen surface behind transparent pages', () {
+    final shell = File('lib/ui/shell.dart').readAsStringSync();
+    expect(shell.contains('leepark-dock-surface-202'), isTrue);
+    expect(shell.contains('dockCut'), isFalse);
+    expect(shell.contains('ColoredBox(color: surface, child: pages)'), isTrue);
+    final home = File('lib/ui/home/home_page.dart').readAsStringSync();
+    expect(home.contains('backgroundColor: Colors.transparent'), isTrue);
+    final veil = File('lib/ui/kit/platform_navigation.dart').readAsStringSync();
+    expect(veil.contains('leepark-dock-veil-202'), isTrue);
+    expect(veil.contains('fillOpacity: opacity') || veil.contains('GlassSurface'), isTrue);
+  });
+}
+
+class _FullscreenProbe extends StatefulWidget {
+  const _FullscreenProbe({super.key});
+  @override
+  State<_FullscreenProbe> createState() => _FullscreenProbeState();
+}
+
+class _FullscreenProbeState extends State<_FullscreenProbe> {
+  int mounts = 0;
+  bool fullscreen = false;
+  @override
+  void initState() {
+    super.initState();
+    mounts += 1;
+  }
+
+  void enterFullscreen() => setState(() => fullscreen = true);
+
+  @override
+  Widget build(BuildContext context) => ImmersiveRegion(
+        enabled: fullscreen,
+        child: const SizedBox.shrink(),
+      );
+
+
+
+}

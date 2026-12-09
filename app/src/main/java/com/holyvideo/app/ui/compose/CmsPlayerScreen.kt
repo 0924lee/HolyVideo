@@ -90,6 +90,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.common.Player
 import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
@@ -124,11 +125,30 @@ import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-private class CmsSeekLive {
-    var positionMs: Long = 0L
-    var durationMs: Long = 0L
-    var playing: Boolean = false
-    var seekable: Boolean = false
+/**
+ * Latest playback clock shared with the seek bar and its gestures.
+ *
+ * The fields are snapshot state on purpose. [CmsSeekLive] is remembered once, so
+ * its reference never changes; with strong skipping the portrait/landscape
+ * chrome and [CmsBrassSeek] would skip recomposition when only the position
+ * moved (the bar froze until chrome was toggled). Reading a snapshot field
+ * during composition subscribes that scope, so a clock tick recomposes exactly
+ * the readers. Gesture code inside pointerInput reads the same fields outside
+ * composition and still sees the newest value.
+ */
+internal class CmsSeekLive {
+    var positionMs: Long by mutableLongStateOf(0L)
+    var durationMs: Long by mutableLongStateOf(0L)
+    var playing: Boolean by mutableStateOf(false)
+    var seekable: Boolean by mutableStateOf(false)
+
+    /** Copy the clock from the screen state. Unchanged values do not notify readers. */
+    fun sync(positionMs: Long, durationMs: Long, playing: Boolean, seekable: Boolean) {
+        this.positionMs = positionMs
+        this.durationMs = durationMs
+        this.playing = playing
+        this.seekable = seekable
+    }
 }
 
 @Composable
@@ -158,10 +178,7 @@ fun CmsPlayerScreen(
             scrub = CmsScrub()
         }
     }
-    live.positionMs = state.positionMs
-    live.durationMs = state.durationMs
-    live.playing = state.playing
-    live.seekable = state.seekable
+    live.sync(state.positionMs, state.durationMs, state.playing, state.seekable)
     var waitTick by remember { mutableLongStateOf(0L) }
     LaunchedEffect(state.wait, state.waitSinceMs) {
         if (state.wait != CmsWait.Buffering) return@LaunchedEffect
@@ -574,6 +591,8 @@ private fun CmsVideo(
             count = playerState.episodeTitles.size,
             index = playerState.episodeIndex,
             lineIndex = playerState.lineIndex,
+            frontSlot = playerState.frontSlot,
+            standbyEpisode = playerState.standbyEpisode,
             paging = paging,
             poster = poster,
             showPoster = showPoster,
@@ -612,6 +631,8 @@ private fun CmsEpisodePager(
     count: Int,
     index: Int,
     lineIndex: Int,
+    frontSlot: Int,
+    standbyEpisode: Int,
     paging: Boolean,
     poster: String,
     showPoster: Boolean,
@@ -625,26 +646,32 @@ private fun CmsEpisodePager(
     val gate = remember(model) { CmsPagerGate(model) }
     gate.gestures = gestures
     gate.onToggle = onToggleChrome
-    val playerView = remember(context) {
-        PlayerView(context).apply {
-            useController = false
-            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-            )
+    val playerView = remember(context) { cmsPlayerView(context) }
+    val standbyView = remember(context) { cmsPlayerView(context) }
+    DisposableEffect(playerView, standbyView, model) {
+        playerView.player = model.playerForSlot(0)
+        standbyView.player = model.playerForSlot(1)
+        fun bindSize(view: PlayerView) = object : Player.Listener {
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                applyPortraitFill(view, videoSize)
+            }
         }
-    }
-    DisposableEffect(playerView, model) {
-        playerView.player = model.playback.player
+        val frontSize = bindSize(playerView)
+        val backSize = bindSize(standbyView)
+        playerView.player?.addListener(frontSize)
+        standbyView.player?.addListener(backSize)
         onDispose {
+            playerView.player?.removeListener(frontSize)
+            standbyView.player?.removeListener(backSize)
             playerView.player = null
+            standbyView.player = null
             (playerView.parent as? ViewGroup)?.removeView(playerView)
+            (standbyView.parent as? ViewGroup)?.removeView(standbyView)
         }
     }
     AndroidView(
         factory = { viewContext ->
-            val pages = CmsEpisodePageAdapter(playerView, gate)
+            val pages = CmsEpisodePageAdapter(playerView, standbyView, gate)
             ViewPager2(viewContext).apply {
                 orientation = ViewPager2.ORIENTATION_VERTICAL
                 offscreenPageLimit = 1
@@ -652,19 +679,35 @@ private fun CmsEpisodePager(
                 val start = index.coerceAtLeast(0)
                 pages.settled = start
                 if (count > 0) setCurrentItem(start, false)
+                (getChildAt(0) as? RecyclerView)?.itemAnimator = null
                 registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
                     override fun onPageScrollStateChanged(state: Int) {
                         val current = adapter as? CmsEpisodePageAdapter ?: return
+                        if (state == ViewPager2.SCROLL_STATE_DRAGGING ||
+                            state == ViewPager2.SCROLL_STATE_SETTLING
+                        ) {
+                            // Keep both prepared surfaces on their pages until the slide ends.
+                            // Rebinding here detaches the outgoing surface and leaves a black page.
+                            current.freezeAttachments = true
+                            if (state == ViewPager2.SCROLL_STATE_SETTLING && current.armed) {
+                                model.selectEpisode(currentItem)
+                            }
+                            return
+                        }
                         if (state != ViewPager2.SCROLL_STATE_IDLE) {
-                            current.scrolling = true
                             return
                         }
                         post {
                             val pages = adapter as? CmsEpisodePageAdapter ?: return@post
+                            pages.freezeAttachments = false
                             pages.scrolling = false
                             pages.settled = currentItem
+                            val stage = model.ui.value
+                            pages.frontSlot = stage.frontSlot
+                            pages.standbyEpisode = stage.standbyEpisode
                             pages.notifyDataSetChanged()
                             if (pages.armed) model.selectEpisode(currentItem)
+                            model.onEpisodePagerIdle()
                         }
                     }
                 })
@@ -680,6 +723,14 @@ private fun CmsEpisodePager(
                 pages.coverPending = true
             }
             pages.armed = true
+            val stageFront = frontSlot
+            val stageStandby = standbyEpisode
+            val moving = pager.scrollState != ViewPager2.SCROLL_STATE_IDLE || pages.freezeAttachments
+            if (!moving && (pages.frontSlot != stageFront || pages.standbyEpisode != stageStandby)) {
+                pages.frontSlot = stageFront
+                pages.standbyEpisode = stageStandby
+                pages.notifyDataSetChanged()
+            }
             pager.isUserInputEnabled = paging
             val safe = if (count <= 0 || index !in 0 until count) -1 else index
             val idle = pager.scrollState == ViewPager2.SCROLL_STATE_IDLE
@@ -712,15 +763,19 @@ private class CmsPagerGate(val model: CmsPlayerViewModel) {
 
 private class CmsEpisodePageAdapter(
     private val playerView: PlayerView,
+    private val standbyView: PlayerView,
     private val gate: CmsPagerGate,
 ) : RecyclerView.Adapter<CmsEpisodePageAdapter.Holder>() {
     var count: Int = 0
     var settled: Int = 0
     var scrolling: Boolean = false
+    var freezeAttachments: Boolean = false
+    var frontSlot: Int = 0
+    var standbyEpisode: Int = -1
     var armed: Boolean = false
     var line: Int = -1
     var poster: android.graphics.Bitmap? = null
-    var showPoster: Boolean = true
+    var showPoster: Boolean = false
     var coverPending: Boolean = false
 
     companion object {
@@ -785,16 +840,41 @@ private class CmsEpisodePageAdapter(
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
         showCover(holder, position)
-        val attach = position == settled && !scrolling
-        if (attach) {
-            if (playerView.parent != holder.root) {
-                (playerView.parent as? android.view.ViewGroup)?.removeView(playerView)
-                holder.root.addView(playerView)
-            }
-            holdTouch(playerView, holder.touch)
-        } else if (playerView.parent == holder.root) {
-            holder.root.removeView(playerView)
+        if (freezeAttachments) return
+        val front = if (frontSlot == 1) standbyView else playerView
+        val back = if (frontSlot == 1) playerView else standbyView
+        val attachFront = position == settled
+        val attachBack = position == standbyEpisode && standbyEpisode >= 0 && position != settled
+        if (attachFront) {
+            detachIfHere(back, holder.root)
+            attachTo(front, holder)
+        } else if (attachBack) {
+            detachIfHere(front, holder.root)
+            attachTo(back, holder)
+        } else {
+            detachIfHere(front, holder.root)
+            detachIfHere(back, holder.root)
         }
+    }
+
+    private fun attachTo(view: PlayerView, holder: Holder) {
+        // Re-assert MATCH_PARENT after reparenting. A WRAP_CONTENT AspectRatio
+        // height lands as a top strip with black below (FrameLayout gravity top).
+        view.layoutParams = android.widget.FrameLayout.LayoutParams(
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+        )
+        if (view.parent != holder.root) {
+            (view.parent as? android.view.ViewGroup)?.removeView(view)
+            holder.root.addView(view)
+        } else {
+            view.requestLayout()
+        }
+        holdTouch(view, holder.touch)
+    }
+
+    private fun detachIfHere(view: PlayerView, root: android.view.ViewGroup) {
+        if (view.parent == root) root.removeView(view)
     }
 
     private fun showCover(holder: Holder, position: Int) {
@@ -1393,4 +1473,32 @@ internal fun CmsStill(urls: List<String>, modifier: Modifier, scale: ContentScal
 @Composable
 internal fun CmsStill(url: String, modifier: Modifier, scale: ContentScale = ContentScale.Fit) {
     CmsStill(listOf(url), modifier, scale)
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private fun cmsPlayerView(context: android.content.Context): PlayerView {
+    return PlayerView(context).apply {
+        useController = false
+        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+        // false: episode switches go black instead of leaving the previous picture
+        // under a new title while Opening spins.
+        setKeepContentOnPlayerReset(false)
+        layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        )
+    }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private fun applyPortraitFill(view: PlayerView, videoSize: androidx.media3.common.VideoSize) {
+    val rotated = videoSize.unappliedRotationDegrees == 90 || videoSize.unappliedRotationDegrees == 270
+    val width = if (rotated) videoSize.height else videoSize.width
+    val height = if (rotated) videoSize.width else videoSize.height
+    if (width <= 0 || height <= 0) return
+    view.resizeMode = if (height > width) {
+        AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+    } else {
+        AspectRatioFrameLayout.RESIZE_MODE_FIT
+    }
 }

@@ -159,7 +159,7 @@ class DownloadsPageState extends State<DownloadsPage> {
   Widget build(BuildContext context) {
     final dm = DownloadManager.instance;
     final games = GameDownloadManager.instance;
-    return Scaffold(
+    return ParkPageScaffold(
       appBar: _selectedDownloads.isEmpty ? _appBar(context) : _selectionBar(),
       body: FileDropRegion(
         enabled: !_importing,
@@ -592,6 +592,9 @@ class DownloadsPageState extends State<DownloadsPage> {
         ...gameTasks.map((task) => GameDownloadTile(task: task)),
       ];
       final slivers = <Widget>[
+        SliverToBoxAdapter(
+          child: SizedBox(height: PageHeader.bodyTopInset(context)),
+        ),
         if (specialRows.isNotEmpty)
           SliverList(
             delegate: SliverChildBuilderDelegate(
@@ -607,7 +610,7 @@ class DownloadsPageState extends State<DownloadsPage> {
             ),
           ),
         if (tasks.isNotEmpty) _gridSliver(context, tasks),
-        const SliverToBoxAdapter(child: SizedBox(height: Gap.l)),
+        const SliverToBoxAdapter(child: DockAwareBottomSpacer(extra: Gap.l)),
       ];
       return CustomScrollView(slivers: slivers);
     }
@@ -616,7 +619,13 @@ class DownloadsPageState extends State<DownloadsPage> {
         Expanded(
           child: ReadableWidth(
             child: ListView.separated(
-              padding: const EdgeInsets.only(bottom: Gap.l),
+              padding: FloatingNavMetrics.contentPadding(
+                context,
+                EdgeInsets.only(
+                  top: PageHeader.bodyTopInset(context),
+                  bottom: Gap.l,
+                ),
+              ),
               itemCount:
                   recordings.length +
                   failures.length +

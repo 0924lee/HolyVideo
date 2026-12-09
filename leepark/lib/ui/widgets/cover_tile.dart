@@ -433,7 +433,7 @@ class _AdaptivePostCoverState extends State<AdaptivePostCover> {
         title: widget.title,
       );
     }
-    return ClipRRect(
+    return ClipRSuperellipse(
       borderRadius: const BorderRadius.all(Radius.circular(Radii.sm)),
       child: Row(
         children: [
@@ -705,9 +705,9 @@ class CoverTileSkeleton extends StatelessWidget {
       AspectRatio(aspectRatio: aspect, child: const Skeleton()),
       if (!imageOnly) ...[
         const SizedBox(height: Gap.s),
-        const Skeleton(height: 10, radius: 4),
+        const Skeleton(height: 10, radius: Radii.sm),
         const SizedBox(height: Gap.xs + 1),
-        const Skeleton(height: 10, width: 60, radius: 4),
+        const Skeleton(height: 10, width: 60, radius: Radii.sm),
       ],
     ],
   );

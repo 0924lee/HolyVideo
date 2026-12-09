@@ -145,7 +145,7 @@ object PluginPackageParser {
         }
         val code = primitive(root["code"])
         if (code.isBlank()) throw PluginInputException("插件没有脚本。")
-        val updateUrls = stringList(root["updateUrls"] as? JsonArray ?: throw PluginInputException("插件缺少更新地址。"))
+        val updateUrls = stringList(root["updateUrls"] as? JsonArray)
         updateUrls.forEach { url ->
             if (url.isNotBlank()) requireHttps(url, "更新地址")
         }
@@ -163,10 +163,9 @@ object PluginPackageParser {
         val name = primitive(manifest["name"]).ifBlank { id }
         val version = primitive(manifest["version"]).ifBlank { "0" }
         val network = manifest["network"] as? JsonObject
-        val origins = stringList(network?.get("origins") as? JsonArray)
-        val media = stringList(network?.get("mediaOrigins") as? JsonArray)
-        val publish = stringList(network?.get("publishOrigins") as? JsonArray)
-        (origins + media + publish).forEach { requireHttps(it, "来源") }
+        val origins = stringList(network?.get("origins") as? JsonArray).map { normalizeOrigin(it, "来源") }
+        val media = stringList(network?.get("mediaOrigins") as? JsonArray).map { normalizeOrigin(it, "来源") }
+        val publish = stringList(network?.get("publishOrigins") as? JsonArray).map { normalizeOrigin(it, "来源") }
         val capabilities = capabilities(manifest["capabilities"] as? JsonObject)
         val catalog = manifest["catalog"] as? JsonObject
         val shortcuts = chips(catalog?.get("shortcuts") as? JsonArray)
@@ -209,11 +208,54 @@ object PluginPackageParser {
         return true
     }
 
+    fun looksLikeBundle(text: String): Boolean {
+        val root = parseObject(text) ?: return false
+        return root.containsKey("bundleVersion") && root["sources"] is JsonArray
+    }
+
+    /**
+     * Expands a plaza-style bundle. Sources that fail to parse are skipped;
+     * at least one valid plugin is required.
+     */
+    fun parseBundle(text: String): Pair<List<PluginDocument>, List<String>> {
+        val body = text.removePrefix("﻿").trim()
+        val root = parseObject(body) ?: throw PluginInputException("合集不是 JSON。")
+        if (!looksLikeBundle(body)) throw PluginInputException("这不是插件合集。")
+        if (!schemaOne(root["bundleVersion"])) throw PluginInputException("只接受合集版本 1。")
+        val sources = root["sources"] as? JsonArray ?: throw PluginInputException("合集里没有源。")
+        if (sources.isEmpty()) throw PluginInputException("合集里没有源。")
+        val documents = mutableListOf<PluginDocument>()
+        val skipped = mutableListOf<String>()
+        sources.forEachIndexed { index, element ->
+            val obj = element as? JsonObject
+            if (obj == null) {
+                skipped += "第 ${index + 1} 个源不是对象"
+                return@forEachIndexed
+            }
+            val label = bundleSourceLabel(obj, index)
+            try {
+                documents += parse(obj.toString())
+            } catch (error: PluginInputException) {
+                skipped += "$label：${error.message ?: "无法解析"}"
+            }
+        }
+        if (documents.isEmpty()) {
+            val detail = if (skipped.isEmpty()) "" else " ${skipped.joinToString("；")}"
+            throw PluginInputException("合集里没有可用的源。$detail".trim())
+        }
+        return documents to skipped
+    }
+
+    private fun bundleSourceLabel(obj: JsonObject, index: Int): String {
+        val manifest = obj["manifest"] as? JsonObject
+        val name = primitive(manifest?.get("name")).ifBlank { primitive(manifest?.get("id")) }
+        return name.ifBlank { "第 ${index + 1} 个源" }
+    }
+
     private fun hasPackageKeys(root: JsonObject): Boolean {
         return root.containsKey("schemaVersion") &&
             root.containsKey("manifest") &&
-            root.containsKey("code") &&
-            root.containsKey("updateUrls")
+            root.containsKey("code")
     }
 
     private fun schemaOne(value: JsonElement?): Boolean {
@@ -334,6 +376,33 @@ object PluginPackageParser {
     private fun requireHttps(raw: String, label: String) {
         when (val classified = CmsUrls.classifyApi(raw)) {
             is ApiClass.Https -> Unit
+            is ApiClass.Http -> throw PluginInputException("$label 只接受 HTTPS。")
+            is ApiClass.Rejected -> throw PluginInputException("$label${classified.reason}。")
+        }
+    }
+
+    /**
+     * Leading host wildcards like https colon-slash-slash star-dot host
+     * become https colon-slash-slash host so PluginHost suffix matching applies
+     * to the bare domain and its subdomains. Stars elsewhere are rejected.
+     */
+    private fun normalizeOrigin(raw: String, label: String): String {
+        val text = raw.trim()
+        if (text.isEmpty()) throw PluginInputException("$label 是空的。")
+        val wildcardPrefix = Regex("""^(https)://(\*\.)([^/?#]+)$""", RegexOption.IGNORE_CASE)
+        val match = wildcardPrefix.matchEntire(text)
+        val candidate = if (match != null) {
+            val host = match.groupValues[3].trim().lowercase()
+            if (host.isEmpty() || '*' in host || host.startsWith('.')) {
+                throw PluginInputException("$label 主机名无效。")
+            }
+            "https://$host"
+        } else {
+            if ('*' in text) throw PluginInputException("$label 只接受主机名开头的 *. 通配。")
+            text
+        }
+        return when (val classified = CmsUrls.classifyApi(candidate)) {
+            is ApiClass.Https -> classified.canonical
             is ApiClass.Http -> throw PluginInputException("$label 只接受 HTTPS。")
             is ApiClass.Rejected -> throw PluginInputException("$label${classified.reason}。")
         }

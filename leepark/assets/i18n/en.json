@@ -2063,5 +2063,7 @@
   "文件过大，请选择站点脚本（.js）文件": "The file is too large. Choose a site script (.js) file.",
   "正在检查站点脚本…": "Checking the site script…",
   "本地文件：{value0}": "Local file: {value0}",
-  "本地文件": "Local file"
+  "本地文件": "Local file",
+  "液态玻璃底栏": "Liquid glass dock",
+  "开启为二档液态折射，关闭回落毛玻璃": "On: tier-2 liquid refraction. Off: frosted glass."
 }

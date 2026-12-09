@@ -30,8 +30,15 @@ class SystemNavBoundary extends StatefulWidget {
     super.key,
     required this.child,
     this.sideSafeArea = true,
+    /// 悬浮壳层：正文铺到物理底边，不涂实心手势条、不抬高整树。
+    /// 推入页 / 阅读器等保持默认 false，仍用实心垫底。
+    this.extendBodyBehindSystemNav = false,
   });
   final bool sideSafeArea;
+
+  /// When true (floating shell dock), content paints to the physical bottom.
+  /// The dock clears the gesture bar itself via viewPadding; no solid strip.
+  final bool extendBodyBehindSystemNav;
   final Widget child;
 
   @override
@@ -62,8 +69,36 @@ class _SystemNavBoundaryState extends State<SystemNavBoundary> {
       child: scoped,
       builder: (context, depth, child) {
         final immersive = depth > 0;
-        final inset = immersive ? 0.0 : bottom;
-        final showBarColor = !immersive && bottom > 0;
+        final edgeToEdge =
+            widget.extendBodyBehindSystemNav || immersive;
+        final inset = edgeToEdge ? 0.0 : bottom;
+        final showBarColor = !edgeToEdge && bottom > 0;
+
+        // Keep one tree shape. 1.7.179 returned a different MediaQuery/SafeArea
+        // subtree for edge-to-edge; that remounted the route child, disposed
+        // VideoPage, and restoreDefaultOrientations snapped fullscreen back.
+        final MediaQueryData data;
+        if (edgeToEdge) {
+          // 铺满物理底边：保留 viewPadding 供悬浮胶囊避开手势条；
+          // padding.bottom 置 0，避免列表既吃系统 inset 又吃 dock reserve。
+          data = mq.copyWith(
+            padding: mq.padding.copyWith(bottom: 0),
+          );
+        } else if (bottom <= 0) {
+          data = mq;
+        } else {
+          data = mq.copyWith(
+            padding: mq.padding.copyWith(bottom: 0),
+            viewPadding: mq.viewPadding.copyWith(bottom: 0),
+            viewInsets: mq.viewInsets.copyWith(
+              bottom: (mq.viewInsets.bottom - bottom).clamp(
+                0,
+                double.infinity,
+              ),
+            ),
+          );
+        }
+
         return ColoredBox(
           color: showBarColor
               ? ParkTheme.navigationColor(theme.colorScheme)
@@ -71,18 +106,7 @@ class _SystemNavBoundaryState extends State<SystemNavBoundary> {
           child: Padding(
             padding: EdgeInsets.only(bottom: inset),
             child: MediaQuery(
-              data: immersive || bottom <= 0
-                  ? mq
-                  : mq.copyWith(
-                      padding: mq.padding.copyWith(bottom: 0),
-                      viewPadding: mq.viewPadding.copyWith(bottom: 0),
-                      viewInsets: mq.viewInsets.copyWith(
-                        bottom: (mq.viewInsets.bottom - bottom).clamp(
-                          0,
-                          double.infinity,
-                        ),
-                      ),
-                    ),
+              data: data,
               child: SafeArea(
                 top: false,
                 bottom: false,

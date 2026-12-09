@@ -5,16 +5,25 @@ import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import com.holyvideo.app.HolyVideoApp
 import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.player.PlaybackAdvance
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 
 data class CmsPlayerUi(
@@ -23,7 +32,7 @@ data class CmsPlayerUi(
     val title: String = "",
     val episodeTitle: String = "",
     val poster: String = "",
-    val showPoster: Boolean = true,
+    val showPoster: Boolean = false,
     val playing: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
@@ -44,13 +53,39 @@ data class CmsPlayerUi(
     val qualityHeight: Int = 0,
     val qualityMode: QualityMode = QualityMode.Auto,
     val wait: CmsWait = CmsWait.Off,
+    /** 0 or 1: which prepared player is the audible foreground player. */
+    val frontSlot: Int = 0,
+    /** Episode already prepared on the other player, or -1. */
+    val standbyEpisode: Int = -1,
     val waitSinceMs: Long = 0L,
     val rateLabel: String? = null,
 )
 
 class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val graph = app as HolyVideoApp
-    val playback = CmsExoPlayback(app)
+    private val playbackA = CmsExoPlayback(app)
+    private val playbackB = CmsExoPlayback(app)
+    var playback: CmsExoPlayback = playbackA
+        private set
+    private var standbyPlayback: CmsExoPlayback = playbackB
+    private var standbyEpisode: Int = -1
+    private var standbyDeferred: Boolean = false
+    private var standbyJob: Job? = null
+    private var retryJob: Job? = null
+    private var retryPending = false
+    private var retryAttempts = 0
+    private var retryStartedAt = 0L
+    private var lastFailureMessage = "播不了这一集。可以换线路或重试。"
+    private var lastFailureFromResolve = false
+    private var sameAddressFailures = 0
+    private var retryDropResolved = true
+    private var retryPositionMs = -1L
+    private var openWatchdogJob: Job? = null
+    /** Episode the standby player is preparing; only published when READY. */
+    private var standbyPreparing: Int = -1
+    private var standbyRetryUsed = false
+    /** User swiped onto the episode standby is preparing; promote when BUFFERING/READY. */
+    private var standbyAdoptPending = false
     private val _ui = MutableStateFlow(CmsPlayerUi())
     val ui: StateFlow<CmsPlayerUi> = _ui.asStateFlow()
     private var session: CmsPlaybackSession? = null
@@ -59,14 +94,40 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     private var started = false
     private var pendingSeekMs = -1L
     private var pendingSeekResume = true
-    private val resolvedPlayback = ConcurrentHashMap<String, String>()
-    private val resolvingPlayback = ConcurrentHashMap<String, CompletableDeferred<String?>>()
+    private val resolvedPlayback = ConcurrentHashMap<String, com.holyvideo.app.plugin.PluginPlayResult>()
+    private val resolvingPlayback = ConcurrentHashMap<String, CompletableDeferred<com.holyvideo.app.plugin.PluginPlayResult?>>()
     private var seenHeights: List<Int>? = null
+    private var openGeneration = 0
+    private var openJob: Job? = null
+    /** Neighbor URL resolve only — must not cancel in-flight media warm. */
+    private var resolveJob: Job? = null
+    /**
+     * Per-episode media warm jobs. Switching to episode N keeps N's job running
+     * so an in-flight download can still land in [CmsRangeCache]; other indices cancel.
+     */
+    private val warmJobs = java.util.concurrent.ConcurrentHashMap<Int, Job>()
 
     init {
-        playback.player.addListener(cmsPlayerListener(
+        // Claims made by this session's Exo data sources are released in [onCleared].
+        CmsPlayPreheat.playerSessionStarted(this)
+        attachPlaybackListener(playbackA)
+        attachPlaybackListener(playbackB)
+    }
+
+    private fun attachPlaybackListener(owner: CmsExoPlayback) {
+        owner.player.addListener(cmsPlayerListener(
             onReady = {
+                if (owner !== playback) {
+                    owner.player.playWhenReady = false
+                    owner.player.volume = 0f
+                    publishStandbyIfPrepared()
+                    return@cmsPlayerListener
+                }
+                cancelOpenWatchdog()
                 flushPendingSeek()
+                resetRetryBudget(cancelJob = true)
+                sameAddressFailures = 0
+                retryPositionMs = -1L
                 markWait(if (playback.player.playWhenReady) CmsWaitEvent.Playing else CmsWaitEvent.PausedReady)
                 _ui.update {
                     it.copy(
@@ -75,27 +136,65 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
                         playing = playback.player.isPlaying,
                     )
                 }
+                // First frame is up: warm ±2 play URLs and CENC head windows without
+                // competing with the just-finished open of the current episode.
+                session?.let {
+                    prefetchAround(it, warmMedia = true)
+                    scheduleStandby(it)
+                }
             },
-            onBuffering = { markWait(CmsWaitEvent.Buffer) },
+            onBuffering = {
+                if (owner !== playback) {
+                    // BUFFERING means open() landed media — allow promote during a swipe
+                    // instead of waiting for READY (1.7.194 READY-only caused cold opens).
+                    publishStandbyIfPrepared()
+                    return@cmsPlayerListener
+                }
+                // Do not cover an already-playing picture with the center spinner.
+                if (playback.player.isPlaying) {
+                    _ui.update { state -> if (state.showPoster) state.copy(showPoster = false) else state }
+                    return@cmsPlayerListener
+                }
+                markWait(CmsWaitEvent.Buffer)
+                _ui.update { state -> if (state.showPoster) state.copy(showPoster = false) else state }
+            },
             onPlaying = { playing ->
-                if (playing) markWait(CmsWaitEvent.Playing)
+                if (owner !== playback) return@cmsPlayerListener
+                if (playing) {
+                    cancelOpenWatchdog()
+                    markWait(CmsWaitEvent.Playing)
+                }
                 _ui.update { it.copy(playing = playing) }
             },
-            onTimeline = { publishWindow() },
+            onTimeline = {
+                if (owner !== playback) return@cmsPlayerListener
+                publishWindow()
+            },
             onError = {
+                if (owner !== playback) {
+                    handleStandbyError()
+                    return@cmsPlayerListener
+                }
+                cancelOpenWatchdog()
                 val message = try {
                     playback.onPlaybackError()
                 } catch (error: Exception) {
                     error.message ?: "播不了这一集。可以换线路或重试。"
                 }
                 if (!message.isNullOrBlank()) {
-                    markWait(CmsWaitEvent.Failed)
-                    _ui.update { state -> state.copy(error = message, showPoster = false) }
+                    retryPositionMs = playback.position().coerceAtLeast(0L)
+                    lastFailureFromResolve = false
+                    scheduleSilentRetry(message)
                 } else {
+                    // Referer ladder stepped; wait again for READY.
                     markWait(CmsWaitEvent.Open)
+                    armOpenWatchdog(openGeneration)
                 }
             },
-            onEnded = { onPlaybackEnded() },
+            onEnded = {
+                if (owner !== playback) return@cmsPlayerListener
+                onPlaybackEnded()
+            },
         ))
     }
 
@@ -114,17 +213,19 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
             playback.apply(settings.copy(speed = opening))
             publish(loaded, opening)
             if (settings.confirmMobileData && CmsExoPlayback.onCellular(getApplication())) {
-                _ui.update { it.copy(confirmMobile = true, showPoster = settings.coverPreviews) }
+                _ui.update { it.copy(confirmMobile = true, showPoster = false) }
                 return@launch
             }
-            openCurrent(loaded)
+            val generation = beginOpen()
+            openJob = viewModelScope.launch { openCurrentOrRetry(loaded, generation = generation) }
         }
     }
 
     fun confirmMobile() {
         val loaded = session ?: return
         _ui.update { it.copy(confirmMobile = false) }
-        viewModelScope.launch { openCurrent(loaded) }
+        val generation = beginOpen()
+        openJob = viewModelScope.launch { openCurrentOrRetry(loaded, generation = generation) }
     }
 
     fun toggle() {
@@ -185,22 +286,133 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         if (index !in loaded.lines.indices || index == loaded.lineIndex) return
         val position = playback.position()
         remember()
+        resetRetryBudget(cancelJob = true)
+        cancelOpenWatchdog()
         val next = loaded.copy(lineIndex = index)
         session = next
         CmsSessions.rememberLine(next.catalogId, next.vodId, index)
         publish(next, CmsOpeningSpeed.withinSession(_ui.value.speed))
-        viewModelScope.launch { openCurrent(next, position) }
+        playback.player.stop()
+        keepSpinner()
+        val generation = beginOpen()
+        openJob = viewModelScope.launch { openCurrentOrRetry(next, position, generation) }
     }
+
+
+    private fun beginOpen(keepWarmEpisode: Int? = null): Int {
+        openJob?.cancel()
+        resolveJob?.cancel()
+        retryJob?.cancel()
+        retryJob = null
+        cancelOpenWatchdog()
+        // Cancel warm work that cannot help the episode we are about to open.
+        // Keep [keepWarmEpisode]'s job so a half-finished download still fills the cache.
+        val keep = keepWarmEpisode
+        val victims = warmJobs.entries.filter { (index, _) -> keep == null || index != keep }
+        for ((index, job) in victims) {
+            job.cancel()
+            warmJobs.remove(index, job)
+        }
+        openGeneration += 1
+        return openGeneration
+    }
+
 
     fun selectEpisode(index: Int) {
         val loaded = session ?: return
         val episodes = loaded.lines.getOrNull(loaded.lineIndex)?.episodes ?: return
         if (index !in episodes.indices || index == loaded.episodeIndex) return
         remember()
+        resetRetryBudget(cancelJob = true)
+        cancelOpenWatchdog()
         val next = loaded.copy(episodeIndex = index)
         session = next
         publish(next, CmsOpeningSpeed.withinSession(_ui.value.speed))
-        viewModelScope.launch { openCurrent(next) }
+        _ui.update { it.copy(error = "") }
+        // Bump the open generation before a standby promote. An in-flight cold
+        // open of the previous episode otherwise finishes later and calls
+        // playback.open() on whichever player is now in front, which resets
+        // that episode to black and leaves the spinner up.
+        val generation = beginOpen(keepWarmEpisode = index)
+        if (promoteStandby(index)) {
+            standbyAdoptPending = false
+            armPromotedWatchdog(generation)
+            return
+        }
+        // Standby already resolving/opening this episode: keep that work, attach
+        // it when BUFFERING/READY. open() may have returned (job inactive) while the
+        // player is still IDLE→BUFFERING — still adopt; do not stop() and cold-open.
+        if (standbyPreparing == index) {
+            standbyAdoptPending = true
+            // Freeze the previous frame without clearing the surface.
+            playback.pause()
+            keepSpinner()
+            publishStandbyIfPrepared()
+            if (promoteStandby(index)) {
+                standbyAdoptPending = false
+                armPromotedWatchdog(generation)
+            } else {
+                armStandbyAdoptTimeout(next, index, generation)
+            }
+            return
+        }
+        // Different target — drop obsolete standby prep, then cold-open.
+        standbyJob?.cancel()
+        standbyPreparing = -1
+        standbyEpisode = -1
+        standbyAdoptPending = false
+        publishStandby()
+        // Drop previous episode pixels so the title does not sit on the wrong picture.
+        playback.player.stop()
+        keepSpinner()
+        openJob = viewModelScope.launch { openCurrentOrRetry(next, generation = generation) }
+    }
+
+    /** Swap to the already-prepared neighbor player so the swipe does not reset the picture. */
+    private fun promoteStandby(index: Int): Boolean {
+        if (standbyEpisode != index) return false
+        val incoming = standbyPlayback
+        if (incoming.released) return false
+        val state = incoming.player.playbackState
+        if (state != Player.STATE_READY && state != Player.STATE_BUFFERING) return false
+        val outgoing = playback
+        outgoing.pause()
+        outgoing.player.volume = 0f
+        playback = incoming
+        standbyPlayback = outgoing
+        standbyEpisode = -1
+        standbyPreparing = -1
+        incoming.autoPlay = true
+        // Seeking an already-prepared neighbor back to 0 flushes the decoder and
+        // blanks the surface for a frame while the page is still sliding in.
+        if (incoming.player.currentPosition > 250L) {
+            incoming.player.seekTo(0L)
+        }
+        incoming.player.playWhenReady = true
+        incoming.setMuted(_ui.value.muted)
+        publishStandby()
+        if (incoming.player.isPlaying) {
+            markWait(CmsWaitEvent.Playing)
+        } else {
+            markWait(CmsWaitEvent.Open)
+        }
+        _ui.update { it.copy(error = "", showPoster = false, playing = incoming.player.isPlaying) }
+        session?.let { resolveNeighbors(it) }
+        // The outgoing player becomes the next standby. Opening it while the
+        // previous page is still on screen clears that surface to black.
+        standbyDeferred = true
+        return true
+    }
+
+    /** Called when the episode pager is idle, after the slide animation. */
+    fun onEpisodePagerIdle() {
+        standbyDeferred = false
+        val loaded = session ?: return
+        // Prepare the next episode even while the current open is still spinning.
+        // Waiting for READY left a stalled current episode without a standby, so
+        // the next swipe cold-opened. Neighbor URL warm stays on onReady so the
+        // script lanes are not filled while this open/standby resolve runs.
+        scheduleStandby(loaded)
     }
 
     fun nextEpisode() = selectEpisode(_ui.value.episodeIndex + 1)
@@ -208,14 +420,13 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun previousEpisode() = selectEpisode(_ui.value.episodeIndex - 1)
 
     fun retry() {
-        _ui.update { it.copy(error = "") }
         val loaded = session ?: return
-        viewModelScope.launch {
-            runCatching { playback.retry() }.onFailure { error ->
-                _ui.update { it.copy(error = error.message ?: "播不了这一集。可以换线路或重试。") }
-            }
-            if (loaded.lines.getOrNull(loaded.lineIndex) == null) return@launch
-        }
+        resetRetryBudget(cancelJob = true)
+        forgetResolved(loaded)
+        _ui.update { it.copy(error = "") }
+        markWait(CmsWaitEvent.Open)
+        val generation = beginOpen(keepWarmEpisode = loaded.episodeIndex)
+        openJob = viewModelScope.launch { openCurrentOrRetry(loaded, generation = generation) }
     }
 
     fun refreshClock() {
@@ -286,30 +497,54 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        // Leaving the player: let the detail page warm this session's URLs again.
+        CmsPlayPreheat.playerSessionEnded(this)
         remember()
         session?.let { CmsSessions.remove(it.id) }
-        playback.release()
+        playbackA.release()
+        playbackB.release()
     }
 
-    private suspend fun openCurrent(loaded: CmsPlaybackSession, positionOverride: Long? = null) {
-        val line = loaded.lines.getOrNull(loaded.lineIndex) ?: return
-        val listed = line.episodes.getOrNull(loaded.episodeIndex) ?: return
-        val episode = if (loaded.lazyPlayback && listed.url.isBlank()) {
-            val url = try {
+    private enum class CmsOpenAttempt { Started, Failed, Stale }
+
+    private suspend fun openCurrent(
+        loaded: CmsPlaybackSession,
+        positionOverride: Long? = null,
+        generation: Int = openGeneration,
+    ): CmsOpenAttempt {
+        val line = loaded.lines.getOrNull(loaded.lineIndex) ?: return CmsOpenAttempt.Failed
+        val listed = line.episodes.getOrNull(loaded.episodeIndex) ?: return CmsOpenAttempt.Failed
+        // Spinner during resolve too — first cold open used to stay black with no
+        // wait cue until after plugin resolve returned.
+        markWait(CmsWaitEvent.Open)
+        _ui.update { it.copy(error = "", showPoster = false) }
+        val play = if (loaded.lazyPlayback) {
+            val resolved = try {
                 resolveLazy(loaded, listed, loaded.episodeIndex)
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
-                _ui.update { it.copy(error = error.message ?: "没有拿到播放地址。", ready = true) }
+                if (generation != openGeneration) return CmsOpenAttempt.Stale
+                lastFailureMessage = error.message ?: "没有拿到播放地址。"
+                lastFailureFromResolve = true
                 prefetchAround(loaded)
-                return
+                return CmsOpenAttempt.Failed
             }
-            if (url.isNullOrBlank()) {
-                _ui.update { it.copy(error = "没有拿到播放地址。", ready = true) }
+            if (generation != openGeneration) return CmsOpenAttempt.Stale
+            if (resolved == null || resolved.url.isBlank()) {
+                lastFailureMessage = "没有拿到播放地址。"
+                lastFailureFromResolve = true
                 prefetchAround(loaded)
-                return
+                return CmsOpenAttempt.Failed
             }
-            listed.copy(url = url)
+            resolved
         } else {
-            listed
+            com.holyvideo.app.plugin.PluginPlayResult(listed.url)
+        }
+        if (generation != openGeneration) return CmsOpenAttempt.Stale
+        val episode = listed.copy(url = play.url)
+        if (play.headers.isNotEmpty()) {
+            CmsPlayHeaders.remember(play.url, play.headers)
         }
         val key = CmsProgress.key(loaded.catalogId, loaded.vodId, line.name, loaded.episodeIndex)
         val saved = if (positionOverride != null) {
@@ -326,7 +561,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update {
             it.copy(
                 error = "",
-                showPoster = settings.coverPreviews,
+                showPoster = false,
                 cleartext = episode.cleartext,
                 rateLabel = null,
                 positionMs = saved.coerceAtLeast(0L),
@@ -341,58 +576,526 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
             siteOrigin = if (loaded.lazyPlayback) graph.repository.plugins.siteOrigin(loaded.catalogId) else "",
             attachSite = loaded.attachSite,
         )
-        try {
-            playback.open(episode.url, opening, saved)
-            playback.setMuted(_ui.value.muted)
-        } catch (error: Exception) {
-            markWait(CmsWaitEvent.Failed)
-            _ui.update { it.copy(error = error.message ?: "播不了这一集。可以换线路或重试。", showPoster = false) }
-        }
-        prefetchAround(loaded)
-    }
-
-    private fun prefetchAround(loaded: CmsPlaybackSession) {
-        if (!loaded.lazyPlayback) return
-        val episodes = loaded.lines.getOrNull(loaded.lineIndex)?.episodes ?: return
-        viewModelScope.launch {
-            listOf(loaded.episodeIndex - 1, loaded.episodeIndex + 1).forEach { index ->
-                val episode = episodes.getOrNull(index) ?: return@forEach
-                if (episode.url.isNotBlank()) return@forEach
-                runCatching { resolveLazy(loaded, episode, index) }
-            }
-        }
-    }
-
-    private suspend fun resolveLazy(loaded: CmsPlaybackSession, episode: CmsEpisode, index: Int): String? {
-        if (episode.url.isNotBlank()) return episode.url
-        val key = "${loaded.catalogId}\u0000${loaded.vodId}\u0000${loaded.lineIndex}\u0000$index\u0000${episode.token}"
-        resolvedPlayback[key]?.let { return it }
-        val created = CompletableDeferred<String?>()
-        val prior = resolvingPlayback.putIfAbsent(key, created)
-        if (prior != null) return prior.await()
-        return try {
-            val url = graph.repository.plugins.resolvePlayback(
-                loaded.catalogId,
-                loaded.vodId,
-                episode.token.ifBlank { (index + 1).toString() },
-                loaded.stream,
+        if (generation != openGeneration) return CmsOpenAttempt.Stale
+        // Finish (or briefly wait for) the detail/onPlay head warm before Exo claims
+        // the URL. playerTaking cancels an in-flight Range and drops incomplete bytes;
+        // the first open then restarts with no spinner speed until the user leaves.
+        withContext(Dispatchers.IO) {
+            CmsPlayPreheat.kickWarmMedia(
+                appContext = getApplication(),
+                apiOrigin = loaded.apiOrigin,
+                attachSite = loaded.attachSite,
+                play = play,
             )
-            if (url.isBlank()) {
-                created.complete(null)
-                resolvingPlayback.remove(key)
-                null
-            } else {
-                resolvedPlayback[key] = url
-                created.complete(url)
-                url
-            }
+            CmsPlayPreheat.awaitWarmHead(play.url, CmsPlaybackRetry.OPEN_WARM_HEAD_WAIT_MS)
+        }
+        if (generation != openGeneration) return CmsOpenAttempt.Stale
+        try {
+            playback.open(episode.url, opening, saved, play.decrypt)
+            if (generation != openGeneration) return CmsOpenAttempt.Stale
+            playback.setMuted(_ui.value.muted)
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Exception) {
-            created.completeExceptionally(error)
-            resolvingPlayback.remove(key)
+            if (generation != openGeneration) return CmsOpenAttempt.Stale
+            lastFailureMessage = error.message ?: "播不了这一集。可以换线路或重试。"
+            lastFailureFromResolve = false
+            return CmsOpenAttempt.Failed
+        }
+        if (generation != openGeneration) return CmsOpenAttempt.Stale
+        // Neighbor URL resolve + media warm wait for onReady so script lanes
+        // stay free for the current open and an early standby prepare.
+        armOpenWatchdog(generation)
+        return CmsOpenAttempt.Started
+    }
+
+    private fun prefetchAround(loaded: CmsPlaybackSession, warmMedia: Boolean = false) {
+        if (warmMedia) {
+            warmNeighbors(loaded)
+        } else {
+            resolveNeighbors(loaded)
+        }
+    }
+
+    /** Resolve ±2 play URLs without touching media warm jobs. */
+    private fun resolveNeighbors(loaded: CmsPlaybackSession) {
+        val episodes = loaded.lines.getOrNull(loaded.lineIndex)?.episodes ?: return
+        val targets = CmsCencOpenPlan.warmIndices(loaded.episodeIndex, episodes.size, radius = 2)
+        if (targets.isEmpty()) return
+        resolveJob?.cancel()
+        val generation = openGeneration
+        resolveJob = viewModelScope.launch(Dispatchers.IO) {
+            for (index in targets) {
+                if (generation != openGeneration) return@launch
+                val episode = episodes.getOrNull(index) ?: continue
+                if (loaded.lazyPlayback) {
+                    runCatching { resolveLazy(loaded, episode, index) }
+                }
+            }
+        }
+    }
+
+    /**
+     * Warm ±2 neighbor media after the current episode is ready (first frame / buffered).
+     * Does not cancel an in-flight warm for the next episode — starts missing indices only.
+     * Media bytes wait until ready so they do not fight the current open.
+     */
+    private fun warmNeighbors(loaded: CmsPlaybackSession) {
+        val episodes = loaded.lines.getOrNull(loaded.lineIndex)?.episodes ?: return
+        val targets = CmsCencOpenPlan.warmIndices(loaded.episodeIndex, episodes.size, radius = 2)
+        if (targets.isEmpty()) return
+        val generation = openGeneration
+        for (index in targets) {
+            ensureWarmEpisode(loaded, index, generation)
+        }
+    }
+
+    private fun ensureWarmEpisode(
+        loaded: CmsPlaybackSession,
+        index: Int,
+        generation: Int,
+    ) {
+        val existing = warmJobs[index]
+        if (existing?.isActive == true) return
+        val episodes = loaded.lines.getOrNull(loaded.lineIndex)?.episodes ?: return
+        val episode = episodes.getOrNull(index) ?: return
+        val job = viewModelScope.launch(Dispatchers.IO) {
+            if (generation != openGeneration && index != loaded.episodeIndex) {
+                // Generation moved; still finish if this index is the open target kept alive.
+                val current = session?.episodeIndex
+                if (current != index) return@launch
+            }
+            val play = if (loaded.lazyPlayback) {
+                runCatching { resolveLazy(loaded, episode, index) }.getOrNull()
+            } else {
+                episode.url.trim().takeIf { it.isNotEmpty() }?.let {
+                    com.holyvideo.app.plugin.PluginPlayResult(url = it)
+                }
+            } ?: return@launch
+            runCatching { warmPlayMedia(loaded, play) }
+        }
+        warmJobs[index] = job
+        job.invokeOnCompletion { warmJobs.remove(index, job) }
+    }
+
+    private fun warmPlayMedia(loaded: CmsPlaybackSession, play: com.holyvideo.app.plugin.PluginPlayResult) {
+        CmsPlayPreheat.warmMedia(
+            appContext = getApplication(),
+            apiOrigin = loaded.apiOrigin,
+            attachSite = loaded.attachSite,
+            play = play,
+        )
+    }
+
+    private fun scheduleStandby(loaded: CmsPlaybackSession) {
+        val episodes = loaded.lines.getOrNull(loaded.lineIndex)?.episodes ?: return
+        val next = loaded.episodeIndex + 1
+        if (next !in episodes.indices) {
+            standbyEpisode = -1
+            standbyPreparing = -1
+            publishStandby()
+            return
+        }
+        val standbyState = standbyPlayback.player.playbackState
+        if (standbyEpisode == next && (standbyState == Player.STATE_READY || standbyState == Player.STATE_BUFFERING)) return
+        // Job may have finished after open() while still waiting for BUFFERING.
+        // Do not cancel and re-open — that would drop the in-flight buffer.
+        if (standbyPreparing == next) return
+        standbyJob?.cancel()
+        standbyRetryUsed = false
+        val generation = openGeneration
+        standbyJob = viewModelScope.launch {
+            prepareStandby(loaded, next, generation, reResolve = false)
+        }
+    }
+
+    /**
+     * Open the neighbor player but do not publish [standbyEpisode] until READY.
+     * One re-resolve+reopen is allowed when open fails or the player errors.
+     */
+    private suspend fun prepareStandby(
+        loaded: CmsPlaybackSession,
+        index: Int,
+        generation: Int,
+        reResolve: Boolean,
+    ) {
+        val episodes = loaded.lines.getOrNull(loaded.lineIndex)?.episodes ?: return
+        val episode = episodes.getOrNull(index) ?: return
+        // Mark the target before resolve so a swipe onto this episode can adopt it.
+        standbyPreparing = index
+        if (reResolve) forgetResolvedAt(loaded, index)
+        val play = if (loaded.lazyPlayback) {
+            runCatching { resolveLazy(loaded, episode, index) }.getOrNull()
+        } else {
+            episode.url.trim().takeIf { it.isNotEmpty() }?.let {
+                com.holyvideo.app.plugin.PluginPlayResult(url = it)
+            }
+        }
+        if (play == null) {
+            if (!standbyRetryUsed && loaded.lazyPlayback) {
+                standbyRetryUsed = true
+                prepareStandby(loaded, index, generation, reResolve = true)
+            } else if (standbyPreparing == index) {
+                standbyPreparing = -1
+            }
+            return
+        }
+        // Foreground openGeneration may have moved (user swiped). Keep preparing
+        // when the target is still the on-screen episode or the next one.
+        val current = session?.episodeIndex
+        if (current == null || !CmsPlaybackRetry.standbyStillWanted(current, index)) {
+            if (standbyPreparing == index) standbyPreparing = -1
+            return
+        }
+        val opening = CmsPlaybackOpening.plan(
+            sessionOrigin = loaded.apiOrigin,
+            plugin = loaded.lazyPlayback,
+            siteOrigin = if (loaded.lazyPlayback) graph.repository.plugins.siteOrigin(loaded.catalogId) else "",
+            attachSite = loaded.attachSite,
+        )
+        if (standbyEpisode == index) {
+            standbyEpisode = -1
+            publishStandby()
+        }
+        standbyPlayback.autoPlay = false
+        standbyPlayback.player.volume = 0f
+        try {
+            standbyPlayback.open(play.url, opening, 0L, play.decrypt)
+            // READY/BUFFERING listener publishes standbyEpisode; may auto-promote.
+            publishStandbyIfPrepared()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            standbyPreparing = -1
+            if (standbyEpisode == index) {
+                standbyEpisode = -1
+                publishStandby()
+            }
+            if (!standbyRetryUsed) {
+                standbyRetryUsed = true
+                prepareStandby(loaded, index, generation, reResolve = true)
+            }
+        }
+    }
+
+    private fun publishStandbyIfPrepared() {
+        val target = standbyPreparing
+        if (target < 0) return
+        val current = session?.episodeIndex
+        if (current == null || !CmsPlaybackRetry.standbyStillWanted(current, target)) {
+            standbyPreparing = -1
+            if (standbyEpisode == target) {
+                standbyEpisode = -1
+                publishStandby()
+            }
+            standbyAdoptPending = false
+            return
+        }
+        val state = standbyPlayback.player.playbackState
+        if (state != Player.STATE_READY && state != Player.STATE_BUFFERING) return
+        if (standbyEpisode != target) {
+            standbyEpisode = target
+            publishStandby()
+        }
+        if (standbyAdoptPending && current == target) {
+            standbyAdoptPending = false
+            if (promoteStandby(target)) {
+                armPromotedWatchdog(openGeneration)
+            }
+        }
+    }
+
+    private fun handleStandbyError() {
+        val target = standbyPreparing
+        standbyEpisode = -1
+        publishStandby()
+        if (target < 0) return
+        val loaded = session
+        if (loaded == null || standbyRetryUsed) {
+            standbyPreparing = -1
+            return
+        }
+        standbyRetryUsed = true
+        val generation = openGeneration
+        standbyJob?.cancel()
+        standbyJob = viewModelScope.launch {
+            prepareStandby(loaded, target, generation, reResolve = true)
+        }
+    }
+
+        private fun resetRetryBudget(cancelJob: Boolean) {
+        if (cancelJob) {
+            retryJob?.cancel()
+            retryJob = null
+        }
+        retryPending = false
+        retryAttempts = 0
+        retryStartedAt = 0L
+        sameAddressFailures = 0
+        retryPositionMs = -1L
+        retryDropResolved = true
+        lastFailureFromResolve = false
+    }
+
+    private fun forgetResolved(loaded: CmsPlaybackSession) {
+        forgetResolvedAt(loaded, loaded.episodeIndex)
+    }
+
+    private fun forgetResolvedAt(loaded: CmsPlaybackSession, index: Int) {
+        val line = loaded.lines.getOrNull(loaded.lineIndex) ?: return
+        val episode = line.episodes.getOrNull(index) ?: return
+        val key = CmsPlayPreheat.key(loaded.catalogId, loaded.vodId, loaded.lineIndex, index, episode.token)
+        resolvedPlayback.remove(key)
+        CmsPlayPreheat.forget(key)
+    }
+
+    /**
+     * A failure stays behind the spinner. Re-resolve and reopen until both
+     * 5 failed attempts and 15s have passed, then show the last error.
+     */
+    private fun noteFailure(message: String) {
+        lastFailureMessage = message.ifBlank { "播不了这一集。可以换线路或重试。" }
+        if (retryStartedAt == 0L) retryStartedAt = SystemClock.elapsedRealtime()
+        retryAttempts += 1
+    }
+
+    private fun budgetExhausted(): Boolean {
+        val elapsed = if (retryStartedAt == 0L) 0L else SystemClock.elapsedRealtime() - retryStartedAt
+        return !CmsPlaybackRetry.keepGoing(retryAttempts, elapsed)
+    }
+
+    private fun showFinalError() {
+        retryJob?.cancel()
+        retryJob = null
+        cancelOpenWatchdog()
+        markWait(CmsWaitEvent.Failed)
+        _ui.update { it.copy(error = lastFailureMessage, showPoster = false, ready = true) }
+    }
+
+    private fun keepSpinner() {
+        markWait(CmsWaitEvent.Open)
+        _ui.update { it.copy(error = "", showPoster = false) }
+    }
+
+    private fun cancelOpenWatchdog() {
+        openWatchdogJob?.cancel()
+        openWatchdogJob = null
+    }
+
+    private fun armStandbyAdoptTimeout(
+        loaded: CmsPlaybackSession,
+        index: Int,
+        generation: Int,
+    ) {
+        viewModelScope.launch {
+            delay(CmsPlaybackRetry.STANDBY_ADOPT_TIMEOUT_MS)
+            if (generation != openGeneration) return@launch
+            if (!standbyAdoptPending) return@launch
+            if (session?.episodeIndex != index) return@launch
+            if (promoteStandby(index)) {
+                standbyAdoptPending = false
+                armPromotedWatchdog(generation)
+                return@launch
+            }
+            // Still IDLE / not BUFFERING — cold-open without dropping head caches.
+            standbyAdoptPending = false
+            standbyJob?.cancel()
+            standbyPreparing = -1
+            standbyEpisode = -1
+            publishStandby()
+            playback.player.stop()
+            keepSpinner()
+            openJob = viewModelScope.launch { openCurrentOrRetry(loaded, generation = generation) }
+        }
+    }
+
+    private fun armOpenWatchdog(generation: Int) {
+        cancelOpenWatchdog()
+        openWatchdogJob = viewModelScope.launch {
+            var armedPosition = playback.position().coerceAtLeast(0L)
+            var armedBuffered = playback.player.bufferedPosition.coerceAtLeast(0L)
+            val startedAt = SystemClock.elapsedRealtime()
+            var sliceMs = CmsPlaybackRetry.OPEN_WATCHDOG_STALL_MS
+            while (true) {
+                delay(sliceMs)
+                if (generation != openGeneration) return@launch
+                val state = playback.player.playbackState
+                val position = playback.position().coerceAtLeast(0L)
+                val buffered = playback.player.bufferedPosition.coerceAtLeast(0L)
+                val now = SystemClock.elapsedRealtime()
+                val flowing = CmsTransfer.throughput.perSecond(now) != null
+                if (playback.player.isPlaying) return@launch
+                if (state == Player.STATE_ENDED) return@launch
+                if (state == Player.STATE_READY && !playback.player.playWhenReady) return@launch
+                val progressing = CmsPlaybackRetry.watchdogHasProgress(
+                    positionMs = position,
+                    armedPositionMs = armedPosition,
+                    bufferedPositionMs = buffered,
+                    armedBufferedPositionMs = armedBuffered,
+                    bytesRecentlyFlowing = flowing,
+                )
+                if (progressing && now - startedAt < CmsPlaybackRetry.OPEN_WATCHDOG_PROGRESS_CAP_MS) {
+                    // Data is still arriving / buffer tip moving — do not reopen
+                    // and clear the surface; wait another slice from a new baseline.
+                    armedPosition = position
+                    armedBuffered = buffered
+                    sliceMs = CmsPlaybackRetry.OPEN_WATCHDOG_MS
+                    continue
+                }
+                if (!CmsPlaybackRetry.watchdogShouldRetry(
+                        playbackState = state,
+                        isPlaying = playback.player.isPlaying,
+                        playWhenReady = playback.player.playWhenReady,
+                        positionMs = position,
+                        armedPositionMs = armedPosition,
+                        bufferedPositionMs = buffered,
+                        armedBufferedPositionMs = armedBuffered,
+                        bytesRecentlyFlowing = flowing,
+                    )
+                ) {
+                    return@launch
+                }
+                retryPositionMs = position
+                lastFailureFromResolve = false
+                scheduleSilentRetry("播不了这一集。可以换线路或重试。")
+                return@launch
+            }
+        }
+    }
+
+    /** Promoted standby can be BUFFERING without a frame. Watch it like a cold open. */
+    private fun armPromotedWatchdog(generation: Int) {
+        if (playback.player.isPlaying) return
+        armOpenWatchdog(generation)
+    }
+
+    /**
+     * A failure stays behind the spinner. Re-resolve and reopen until both
+     * 5 failed attempts and 15s have passed, then show the last error.
+     * The loop owns further attempts so a failure inside [openCurrent] cannot
+     * be dropped just because this job is still active.
+     */
+    private suspend fun openCurrentOrRetry(
+        loaded: CmsPlaybackSession,
+        positionOverride: Long? = null,
+        generation: Int = openGeneration,
+    ) {
+        when (openCurrent(loaded, positionOverride, generation)) {
+            CmsOpenAttempt.Failed -> scheduleSilentRetry(lastFailureMessage)
+            CmsOpenAttempt.Started, CmsOpenAttempt.Stale -> Unit
+        }
+    }
+
+    private fun scheduleSilentRetry(message: String) {
+        noteFailure(message)
+        val counted = if (lastFailureFromResolve) 0 else sameAddressFailures + 1
+        if (!lastFailureFromResolve) {
+            sameAddressFailures = counted
+        } else {
+            sameAddressFailures = 0
+        }
+        retryDropResolved = CmsPlaybackRetry.shouldReResolve(
+            fromResolve = lastFailureFromResolve,
+            sameAddressFailures = counted,
+            message = message,
+        )
+        if (budgetExhausted()) {
+            retryPending = false
+            showFinalError()
+            return
+        }
+        keepSpinner()
+        retryPending = true
+        ensureRetryLoop()
+    }
+
+    private fun ensureRetryLoop() {
+        if (retryJob?.isActive == true) return
+        val generation = openGeneration
+        retryJob = viewModelScope.launch {
+            try {
+                while (retryPending) {
+                    retryPending = false
+                    delay(CmsPlaybackRetry.delayMs(retryAttempts))
+                    if (generation != openGeneration) return@launch
+                    val loaded = session ?: return@launch
+                    if (retryDropResolved) {
+                        forgetResolved(loaded)
+                        sameAddressFailures = 0
+                    }
+                    val position = retryPositionMs.takeIf { it >= 0L }
+                    when (openCurrent(loaded, positionOverride = position, generation = generation)) {
+                        CmsOpenAttempt.Stale -> return@launch
+                        CmsOpenAttempt.Started -> {
+                            // Watchdog armed inside openCurrent. Player errors arrive later.
+                        }
+                        CmsOpenAttempt.Failed -> {
+                            val counted = if (lastFailureFromResolve) 0 else sameAddressFailures + 1
+                            if (!lastFailureFromResolve) {
+                                sameAddressFailures = counted
+                            } else {
+                                sameAddressFailures = 0
+                            }
+                            retryDropResolved = CmsPlaybackRetry.shouldReResolve(
+                                fromResolve = lastFailureFromResolve,
+                                sameAddressFailures = counted,
+                                message = lastFailureMessage,
+                            )
+                            noteFailure(lastFailureMessage)
+                            if (budgetExhausted()) {
+                                retryPending = false
+                                showFinalError()
+                                return@launch
+                            }
+                            keepSpinner()
+                            retryPending = true
+                        }
+                    }
+                }
+            } finally {
+                if (retryJob === coroutineContext[Job]) retryJob = null
+                if (retryPending && generation == openGeneration && !budgetExhausted()) {
+                    ensureRetryLoop()
+                }
+            }
+        }
+    }
+
+private suspend fun resolveLazy(
+        loaded: CmsPlaybackSession,
+        episode: CmsEpisode,
+        index: Int,
+    ): com.holyvideo.app.plugin.PluginPlayResult? {
+        val key = CmsPlayPreheat.key(
+            loaded.catalogId,
+            loaded.vodId,
+            loaded.lineIndex,
+            index,
+            episode.token,
+        )
+        CmsPlayPreheat.peek(key)?.let {
+            resolvedPlayback[key] = it
+            return it
+        }
+        resolvedPlayback[key]?.let { return it }
+        return try {
+            val play = CmsPlayPreheat.resolveOrRun(key) {
+                val result = graph.repository.plugins.resolvePlay(
+                    loaded.catalogId,
+                    loaded.vodId,
+                    episode.token.ifBlank { (index + 1).toString() },
+                    loaded.stream,
+                )
+                result.takeIf { it.url.isNotBlank() }
+            }
+            if (play != null) {
+                resolvedPlayback[key] = play
+            }
+            play
+        } catch (error: Exception) {
             if (index == loaded.episodeIndex) throw error else null
         }
     }
-
 
     private fun flushPendingSeek() {
         val target = pendingSeekMs
@@ -423,6 +1126,13 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun publishStandby() {
+        val slot = if (playback === playbackA) 0 else 1
+        _ui.update { it.copy(frontSlot = slot, standbyEpisode = standbyEpisode) }
+    }
+
+    fun playerForSlot(slot: Int): ExoPlayer = if (slot == 1) playbackB.player else playbackA.player
+
     private fun publishWindow() {
         if (_ui.value.wait == CmsWait.Opening) return
         val window = playback.window()
@@ -437,7 +1147,8 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun publish(loaded: CmsPlaybackSession, speed: Float) {
+    /** Player chrome update. Default [showPoster] false so switches wait black, not cover. */
+    private fun publish(loaded: CmsPlaybackSession, speed: Float, showPoster: Boolean = false) {
         val line = loaded.lines.getOrNull(loaded.lineIndex)
         val episode = line?.episodes?.getOrNull(loaded.episodeIndex)
         _ui.update {
@@ -447,7 +1158,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
                 title = loaded.title,
                 episodeTitle = episode?.title.orEmpty(),
                 poster = loaded.poster,
-                showPoster = settings.coverPreviews,
+                showPoster = showPoster,
                 speed = speed,
                 lineNames = loaded.lines.map { lineItem -> lineItem.name },
                 lineIndex = loaded.lineIndex,

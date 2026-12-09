@@ -22,8 +22,8 @@ android {
         applicationId = "com.holyvideo.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 198
-        versionName = "1.7.173"
+        versionCode = 230
+        versionName = "1.7.205"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         // Three Flutter engines make a universal APK about 575MB. This package
@@ -35,6 +35,11 @@ android {
 
     signingConfigs {
         getByName("debug") {
+            // Official HolyVideo debug cert (not the machine default ~/.android/debug.keystore).
+            storeFile = file("/workspace/keystore-backup-2026-11-29/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
             enableV1Signing = false
             enableV2Signing = true
             enableV3Signing = false

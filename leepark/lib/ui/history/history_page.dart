@@ -129,7 +129,7 @@ class _HistoryPageState extends State<HistoryPage> {
             onPopInvokedWithResult: (didPop, _) {
               if (!didPop && _selecting) _cancelSelection();
             },
-            child: Scaffold(
+            child: ParkPageScaffold(
               appBar: PageHeader(
                 title: _selecting
                     ? tr('已选择 {value0} 项', {'value0': _selected.length})
@@ -220,6 +220,9 @@ class _HistoryPageState extends State<HistoryPage> {
               body: ReadableWidth(
                 child: CustomScrollView(
                   slivers: [
+                    SliverToBoxAdapter(
+                      child: SizedBox(height: PageHeader.bodyTopInset(context)),
+                    ),
                     SliverToBoxAdapter(
                       child: HistoryScopeSelector(
                         scope: _scope,

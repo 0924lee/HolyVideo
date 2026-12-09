@@ -291,13 +291,17 @@ class _ShellState extends State<Shell> {
   Widget _shell(BuildContext context) {
     // Tabs are built lazily on first visit and then kept alive. The body never changes its
     // parent, so toggling incognito keeps every tab's scroll position and state.
-    final body = Column(
+    // 壳层 surface 铺满整屏、放在页面内容后面：底栏空隙露出页面米色，不再因裁切露 Flutter 清屏黑。
+    // 页面/列表本身继续透明并画进悬浮底栏后面，毛玻璃才能采到列表像素。
+    final surface = Theme.of(context).colorScheme.surface;
+    final pages = Column(
       children: [
         const _IncognitoBanner(),
         Expanded(
           child: _IncognitoInset(
             child: IndexedStack(
               index: _index,
+              sizing: StackFit.expand,
               children: [
                 // Hidden tabs keep their state but not their animations.
                 for (var i = 0; i < _tabCount; i++)
@@ -312,12 +316,17 @@ class _ShellState extends State<Shell> {
                             ),
                           ),
                         )
-                      : const SizedBox.shrink(),
+                      : ColoredBox(color: surface),
               ],
             ),
           ),
         ),
       ],
+    );
+    // Runtime marker (must not be comment-only — dart2js/AOT drops comments).
+    final Widget body = Semantics(
+      label: 'leepark-dock-surface-202',
+      child: ColoredBox(color: surface, child: pages),
     );
     final scaffold = ValueListenableBuilder<int>(
       valueListenable: _unseenUpdates,
@@ -346,7 +355,11 @@ class _ShellState extends State<Shell> {
               _onBack();
             }
           },
-          child: SystemNavBoundary(sideSafeArea: false, child: scaffold),
+          child: SystemNavBoundary(
+            sideSafeArea: false,
+            extendBodyBehindSystemNav: true,
+            child: scaffold,
+          ),
         ),
       ),
     );

@@ -37,6 +37,7 @@ enum SettingsDomain {
     'themeMode',
     'seedColor',
     'language',
+    'liquidNavGlass',
     'refreshRate',
     'refreshFrameStrategy',
     'gridColumns',
@@ -341,6 +342,7 @@ class AppSettings extends ChangeNotifier {
     'themeMode',
     'seedColor',
     'language',
+    'liquidNavGlass',
     'desktopScale',
   };
 
@@ -430,6 +432,10 @@ class AppSettings extends ChangeNotifier {
 
   bool get blurCovers => _get('blurCovers', false);
   set blurCovers(bool v) => _set('blurCovers', v);
+
+  /// 悬浮底栏使用二档液态玻璃；关闭时回落一档毛玻璃。
+  bool get liquidNavGlass => _get('liquidNavGlass', true);
+  set liquidNavGlass(bool v) => _set('liquidNavGlass', v);
 
   bool get secureScreen => _get('secureScreen', false);
   set secureScreen(bool v) => _set('secureScreen', v);

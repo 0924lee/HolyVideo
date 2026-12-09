@@ -493,16 +493,35 @@ class CmsThroughput {
     }
 }
 
-/** Process-wide counter for the subscription channel. Callers pass the clock. */
+/**
+ * Process-wide counter for the live player channel.
+ * Head-range / HLS preheat also uses CmsRustls; those reads must not inflate the
+ * spinner speed or the open watchdog's "bytes still flowing" check, or a detail
+ * warm that outlives [CmsPlayerActivity] launch looks like progress while Exo
+ * is still IDLE / starved.
+ */
 object CmsTransfer {
     val throughput = CmsThroughput()
+    private val suppressDepth = ThreadLocal.withInitial { 0 }
 
     fun note(bytes: Int, nowMs: Long) {
+        if ((suppressDepth.get() ?: 0) > 0) return
         throughput.add(bytes, nowMs)
     }
 
     fun reset() {
         throughput.clear()
+    }
+
+    /** Nestable. Warm / preheat callers wrap blocking fetches with this. */
+    fun <T> suppressing(block: () -> T): T {
+        suppressDepth.set((suppressDepth.get() ?: 0) + 1)
+        return try {
+            block()
+        } finally {
+            val next = (suppressDepth.get() ?: 1) - 1
+            if (next <= 0) suppressDepth.remove() else suppressDepth.set(next)
+        }
     }
 }
 
@@ -586,12 +605,11 @@ object CmsLandscapeBarMetrics {
 
 /**
  * A fitted frame leaves the page poster visible around the picture.
- * Hide it on the settled page once playback is ready, and show it again
- * while a new episode is still opening.
+ * When showPoster is false, swipe neighbors stay black — no episode poster flash.
  */
 object CmsPageCover {
     fun shown(showPoster: Boolean, position: Int, settled: Int): Boolean {
-        if (showPoster) return true
-        return position != settled
+        // Adjacent pager pages follow showPoster; do not flash cover while swiping.
+        return showPoster
     }
 }

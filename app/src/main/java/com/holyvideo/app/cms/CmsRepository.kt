@@ -183,10 +183,15 @@ class CmsRepository(
 
     fun prefetchDetail(catalogId: String, vodId: String) {
         warm.launch {
-            runCatching {
-                if (freshDetail(catalogId, vodId) != null) return@runCatching
-                loadDetail(catalogId, vodId)
-            }
+            runCatching { warmDetail(catalogId, vodId) }
+        }
+    }
+
+    /** 可见预取与按下预热共用：已有未过期缓存则跳过，否则走 detailFlights 合并。 */
+    suspend fun warmDetail(catalogId: String, vodId: String) {
+        withContext(Dispatchers.IO) {
+            if (freshDetail(catalogId, vodId) != null) return@withContext
+            loadDetail(catalogId, vodId)
         }
     }
 

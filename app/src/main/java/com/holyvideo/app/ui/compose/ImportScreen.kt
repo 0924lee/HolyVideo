@@ -85,9 +85,12 @@ fun ImportScreen(
     val pikpakOwner = LocalContext.current as ViewModelStoreOwner
     val pikpak = remember(pikpakOwner) { ViewModelProvider(pikpakOwner)[PikPakCollectViewModel::class.java] }
     val preview by library.subscription.collectAsStateWithLifecycle()
+    val plugins by library.pluginPreview.collectAsStateWithLifecycle()
+    val subscriptionError by library.subscriptionError.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { ScreenLog.open("import") }
-    LaunchedEffect(preview) {
-        if (preview != null && method != ImportMethod.Subscription) method = ImportMethod.Subscription
+    LaunchedEffect(preview, plugins, subscriptionError) {
+        val needsSubscription = preview != null || plugins != null || subscriptionError.isNotBlank()
+        if (needsSubscription && method != ImportMethod.Subscription) method = ImportMethod.Subscription
     }
     ImportPage(
         method = method,

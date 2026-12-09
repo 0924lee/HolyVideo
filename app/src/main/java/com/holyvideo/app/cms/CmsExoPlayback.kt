@@ -11,6 +11,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
@@ -27,7 +28,20 @@ class CmsExoPlayback(
     private val heads: CmsHeadReader = RustlsHeadReader(),
 ) {
     private val appContext = context.applicationContext
-    val player: ExoPlayer = ExoPlayer.Builder(appContext).build()
+    val player: ExoPlayer = ExoPlayer.Builder(appContext)
+        .setLoadControl(
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
+                    DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
+                    // Start after a short buffered window instead of the 1s default,
+                    // closer to HGhubX's small initial range.
+                    300,
+                    500,
+                )
+                .build(),
+        )
+        .build()
     var released: Boolean = false
         private set
     private var step = CmsRefererStep.None
@@ -36,6 +50,7 @@ class CmsExoPlayback(
     private var apiOrigin = ""
     private var startMs = 0L
     private var failed = false
+    private var decrypt: CmsPlayDecrypt? = null
 
     fun apply(settings: PlayerSettings) {
         if (released) return
@@ -50,12 +65,17 @@ class CmsExoPlayback(
         player.setPlaybackSpeed(settings.speed)
     }
 
-    fun open(target: String, origin: String, positionMs: Long) {
-        open(target, CmsPlaybackOpening(CmsRefererStep.None, origin, attachOrigin = false), positionMs)
+    fun open(target: String, origin: String, positionMs: Long, decrypt: CmsPlayDecrypt? = null) {
+        open(target, CmsPlaybackOpening(CmsRefererStep.None, origin, attachOrigin = false), positionMs, decrypt)
     }
 
     /** [opening] decides the first request. A later failure still walks the Referer ladder from there. */
-    fun open(target: String, opening: CmsPlaybackOpening, positionMs: Long) {
+    fun open(
+        target: String,
+        opening: CmsPlaybackOpening,
+        positionMs: Long,
+        decrypt: CmsPlayDecrypt? = null,
+    ) {
         if (released) return
         url = target
         this.opening = opening
@@ -63,6 +83,7 @@ class CmsExoPlayback(
         startMs = positionMs
         step = opening.step
         failed = false
+        this.decrypt = decrypt?.takeIf { it.isMp4Cenc && it.key.size == 16 }
         prepare(step, positionMs)
     }
 
@@ -158,25 +179,34 @@ class CmsExoPlayback(
     fun release() {
         if (released) return
         released = true
+        CmsCencSessions.clear()
+        CmsMediaHeadCache.clear()
+        CmsRangeCache.clear()
         player.release()
     }
 
     private fun prepare(current: CmsRefererStep, positionMs: Long) {
         val headers = LinkedHashMap(CmsReferer.headers(current, apiOrigin, url, opening.attachOrigin))
-        com.holyvideo.app.park.ParkPlayback.extraHeaders(url).forEach { (key, value) ->
-            if (key.equals("User-Agent", true) || key.equals("Range", true) || key.equals("Host", true)) return@forEach
-            if (value.isBlank()) return@forEach
-            if ((key.equals("Referer", true) || key.equals("Origin", true)) && CmsHeaderPolicy.forbidden(value)) return@forEach
-            headers[key] = value
+        fun mergeExtra(extra: Map<String, String>) {
+            extra.forEach { (key, value) ->
+                if (key.equals("Range", true) || key.equals("Host", true)) return@forEach
+                if (value.isBlank()) return@forEach
+                if (key.equals("User-Agent", true)) {
+                    if (value.length > 256 || value.any { ch -> ch < ' ' || ch > '~' }) return@forEach
+                    headers[key] = value
+                    return@forEach
+                }
+                if ((key.equals("Referer", true) || key.equals("Origin", true)) && CmsHeaderPolicy.forbidden(value)) return@forEach
+                headers[key] = value
+            }
         }
+        mergeExtra(CmsPlayHeaders.extra(url))
+        mergeExtra(com.holyvideo.app.park.ParkPlayback.extraHeaders(url))
         val kind = resolveKind(url, headers)
         if (kind == CmsMediaKind.Unknown) {
             failed = true
             throw CmsError.NoPlayable("认不出这个地址。可以换线路。")
         }
-        // One factory, so the playlist, every segment and the key all reuse these headers.
-        // Plugin playback can read through the site's browser stack when this client is rejected.
-        // The page stays blank, so a site script that navigates away never runs here.
         val browser = if (
             opening.attachOrigin &&
             opening.origin.startsWith("https://") &&
@@ -186,22 +216,38 @@ class CmsExoPlayback(
         } else {
             null
         }
-        val factory = CmsHttpDataSourceFactory(headers, browser)
-        val item = cmsMediaItem(url)
+        val cenc = decrypt?.takeIf { it.isMp4Cenc && it.key.size == 16 }
+        val factory = if (cenc != null) {
+            CmsCencDataSourceFactory(headers, browser, cenc)
+        } else {
+            CmsHttpDataSourceFactory(headers, browser)
+        }
+        val item = cmsMediaItem(url, decrypt = null)
         val source: MediaSource = when (kind) {
-            CmsMediaKind.Hls -> HlsMediaSource.Factory(factory).createMediaSource(item)
+            CmsMediaKind.Hls -> {
+                if (cenc != null) throw CmsError.NoPlayable("这条加密流需要本地代理，暂不支持 HLS。")
+                HlsMediaSource.Factory(factory).createMediaSource(item)
+            }
             CmsMediaKind.Progressive -> ProgressiveMediaSource.Factory(factory).createMediaSource(item)
             CmsMediaKind.Unknown -> throw CmsError.NoPlayable("认不出这个地址。可以换线路。")
         }
         player.setMediaSource(source)
         player.prepare()
         if (positionMs > 0L) player.seekTo(positionMs)
-        player.playWhenReady = true
+        player.playWhenReady = autoPlay
     }
+
+    /** Standby players prepare the next episode without starting audio. */
+    var autoPlay: Boolean = true
 
     private fun resolveKind(target: String, headers: Map<String, String>): CmsMediaKind {
         val direct = CmsContentSniffer.classify(target)
         if (direct != CmsMediaKind.Unknown) return direct
+        val cached = CmsRangeCache.prefix(target, 0L, 512)
+        if (cached != null && cached.bytes.isNotEmpty()) {
+            val sniffed = CmsContentSniffer.classify(target, cached.bytes)
+            if (sniffed != CmsMediaKind.Unknown) return sniffed
+        }
         val head = try {
             heads.read(target, headers)
         } catch (error: Exception) {

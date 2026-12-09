@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../../core/host_theme.dart';
 import '../../core/localization.dart';
 import '../../core/platform_capabilities.dart';
 import '../../core/settings.dart';
@@ -21,35 +22,37 @@ List<Widget> appearanceSettings(BuildContext context, AppSettings s) {
   return [
     RowGroup(
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: Gap.page,
-            vertical: Gap.m,
+        // 嵌进 HolyVideo 时主题跟宿主走，这里藏掉三项，强调色仍保留。
+        if (!HostTheme.hasHost)
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: Gap.page,
+              vertical: Gap.m,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(tr('主题'), style: context.text.bodyLarge),
+                const SizedBox(height: Gap.s),
+                Wrap(
+                  spacing: Gap.s,
+                  runSpacing: Gap.s,
+                  children: [
+                    for (final option in [
+                      (ThemeMode.system, tr('跟随')),
+                      (ThemeMode.light, tr('浅色')),
+                      (ThemeMode.dark, tr('深色')),
+                    ])
+                      SelectionChip(
+                        label: option.$2,
+                        selected: s.themeMode == option.$1,
+                        onSelected: (_) => s.themeMode = option.$1,
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(tr('主题'), style: context.text.bodyLarge),
-              const SizedBox(height: Gap.s),
-              Wrap(
-                spacing: Gap.s,
-                runSpacing: Gap.s,
-                children: [
-                  for (final option in [
-                    (ThemeMode.system, tr('跟随')),
-                    (ThemeMode.light, tr('浅色')),
-                    (ThemeMode.dark, tr('深色')),
-                  ])
-                    SelectionChip(
-                      label: option.$2,
-                      selected: s.themeMode == option.$1,
-                      onSelected: (_) => s.themeMode = option.$1,
-                    ),
-                ],
-              ),
-            ],
-          ),
-        ),
         Padding(
           padding: const EdgeInsets.fromLTRB(Gap.page, Gap.m, Gap.page, Gap.l),
           child: Column(
@@ -83,6 +86,48 @@ List<Widget> appearanceSettings(BuildContext context, AppSettings s) {
                 ],
               ),
             ],
+          ),
+        ),
+        // 与 ListRow 同级字号：SwitchListTile 默认 title 偏小，自写一行对齐 bodyLarge。
+        Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: () => s.liquidNavGlass = !s.liquidNavGlass,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: Gap.page,
+                vertical: Gap.m,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SelectionContainer.disabled(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            tr('液态玻璃底栏'),
+                            style: context.text.bodyLarge,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            tr('开启为二档液态折射，关闭回落毛玻璃'),
+                            style: context.text.bodyMedium?.copyWith(
+                              color: context.colors.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: Gap.m),
+                  Switch.adaptive(
+                    value: s.liquidNavGlass,
+                    onChanged: (v) => s.liquidNavGlass = v,
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
         ListRow(

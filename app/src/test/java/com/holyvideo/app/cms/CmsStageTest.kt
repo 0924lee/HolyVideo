@@ -307,6 +307,9 @@ class CmsStageTest {
         assertTrue(deck.contains("MotionPace.pageTweenMs(260)"))
         val channel = text("app/src/main/java/com/holyvideo/app/cms/CmsRustls.kt")
         assertTrue(channel.contains("CmsTransfer.note"))
+        val transfer = text("app/src/main/java/com/holyvideo/app/cms/CmsStage.kt")
+        assertTrue(transfer.contains("suppressing"))
+        assertTrue(transfer.contains("suppressDepth"))
         val player = text("app/src/main/java/com/holyvideo/app/ui/compose/CmsPlayerScreen.kt")
         assertFalse(player.contains("搜视频"))
         assertTrue(player.contains("CmsScrubber"))
@@ -356,7 +359,7 @@ class CmsStageTest {
         assertEquals(10, CmsLandscapeBarMetrics.GAP_DP)
         assertTrue(CmsPageCover.shown(showPoster = true, position = 0, settled = 0))
         assertFalse(CmsPageCover.shown(showPoster = false, position = 2, settled = 2))
-        assertTrue(CmsPageCover.shown(showPoster = false, position = 1, settled = 2))
+        assertFalse(CmsPageCover.shown(showPoster = false, position = 1, settled = 2))
         assertEquals(CmsTap.Chrome, CmsPlayerGestures.tap(1))
         assertEquals(CmsTap.Playback, CmsPlayerGestures.tap(2))
         assertTrue(CmsVideoTouch.claimsStream())
@@ -385,4 +388,20 @@ class CmsStageTest {
         }
         error("$relative not found")
     }
+
+    @Test
+    fun openingStaysVisibleImmediately() {
+        assertTrue(CmsWaitCue.visible(CmsWait.Opening, elapsedMs = 0L))
+        assertEquals(CmsWait.Opening, CmsWaitCue.next(CmsWait.Off, CmsWaitEvent.Open))
+        assertEquals(CmsWait.Off, CmsWaitCue.next(CmsWait.Opening, CmsWaitEvent.Playing))
+    }
+
+    @Test
+    fun bufferingKeepsOpeningUntilPlaying() {
+        assertEquals(CmsWait.Opening, CmsWaitCue.next(CmsWait.Opening, CmsWaitEvent.Buffer))
+        assertEquals(CmsWait.Buffering, CmsWaitCue.next(CmsWait.Off, CmsWaitEvent.Buffer))
+        assertFalse(CmsWaitCue.visible(CmsWait.Buffering, elapsedMs = 0L))
+        assertTrue(CmsWaitCue.visible(CmsWait.Buffering, elapsedMs = CmsWaitCue.REBUFFER_GRACE_MS))
+    }
+
 }

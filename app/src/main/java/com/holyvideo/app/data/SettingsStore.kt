@@ -8,6 +8,7 @@ import com.holyvideo.app.catalog.ScaleMode
 import com.holyvideo.app.cms.CmsWatch
 import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.shell.stored
+import com.Leepark.Lee_park.LeeParkThemeSnapshot
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
@@ -29,8 +30,12 @@ data class PlaybackSelection(
 
 class SettingsStore internal constructor(
     private val store: DataStore<Preferences>,
+    private val appContext: Context? = null,
 ) {
-    constructor(context: Context) : this(context.applicationContext.settingsDataStore)
+    constructor(context: Context) : this(
+        context.applicationContext.settingsDataStore,
+        context.applicationContext,
+    )
 
     val qualityTier: Flow<String> = store.data.map { prefs ->
         prefs[KEY_QUALITY].orEmpty().ifBlank { QualityTier.MAX }
@@ -183,6 +188,7 @@ class SettingsStore internal constructor(
             prefs[KEY_THEME_BACKGROUND] = stored.customBackground
             prefs[KEY_THEME_BACKGROUND_OPACITY] = stored.backgroundOpacity
         }
+        appContext?.let { LeeParkThemeSnapshot.write(it, stored.choice.stored) }
     }
 
     suspend fun seedSignature(): String = store.data.first()[KEY_SEED].orEmpty()

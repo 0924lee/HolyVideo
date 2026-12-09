@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'core/app_lock.dart';
 import 'core/app_log.dart';
 import 'core/crash_log.dart';
+import 'core/host_theme.dart';
 import 'core/localization.dart';
 import 'core/models.dart';
 import 'core/settings.dart';
@@ -92,6 +93,7 @@ Future<void> _start() async {
       }
     },
     AppSettings.instance.load,
+    HostTheme.refresh,
     TagTranslations.instance.init,
     WorldbookTerms.instance.init,
     CookieStore.instance.init,
@@ -185,15 +187,43 @@ void _autoDownload(UpdateResult result) {
   }
 }
 
-class ParkApp extends StatelessWidget {
+class ParkApp extends StatefulWidget {
   const ParkApp({super.key});
+
+  @override
+  State<ParkApp> createState() => _ParkAppState();
+}
+
+class _ParkAppState extends State<ParkApp> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(HostTheme.refresh());
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final settings = AppSettings.instance;
     return ListenableBuilder(
       // Only theme and language rebuild the app; other settings have their own listeners.
-      listenable: settings.watch(AppSettings.appearanceKeys),
+      // HostTheme.override lets HolyVideo 主题在不改 settings.json 时驱动 MaterialApp。
+      listenable: Listenable.merge([
+        settings.watch(AppSettings.appearanceKeys),
+        HostTheme.override,
+      ]),
       builder: (context, _) {
         final accent = Color(settings.seedColor);
         return MaterialApp(
@@ -210,7 +240,7 @@ class ParkApp extends StatelessWidget {
             return resolved;
           },
           debugShowCheckedModeBanner: false,
-          themeMode: settings.themeMode,
+          themeMode: HostTheme.override.value ?? settings.themeMode,
           theme: ParkTheme.of(Brightness.light, accent),
           darkTheme: ParkTheme.of(Brightness.dark, accent),
           home: const Shell(),

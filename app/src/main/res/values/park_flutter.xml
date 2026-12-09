@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="park_bg">#FF101014</color>
+    <!-- LeePark light surface (ParkTheme scheme.surface) — Zoom 转场/空隙不要露黑 -->
+    <color name="park_surface">#FFF5F3EF</color>
     <style name="LaunchTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="android:windowBackground">@drawable/launch_background</item>
     </style>
     <style name="NormalTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
-        <item name="android:windowBackground">?android:colorBackground</item>
+        <item name="android:windowBackground">@color/park_surface</item>
+        <item name="android:colorBackground">@color/park_surface</item>
     </style>
 </resources>

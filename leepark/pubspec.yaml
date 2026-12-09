@@ -65,6 +65,9 @@ flutter:
     enable-swift-package-manager: false
   uses-material-design: true
 
+  shaders:
+    - shaders/nav_liquid_glass.frag
+
   assets:
     - assets/search/
     - assets/runtime/

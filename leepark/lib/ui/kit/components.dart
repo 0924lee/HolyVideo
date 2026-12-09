@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +8,7 @@ import '../../core/localization.dart';
 import '../../core/platform_capabilities.dart';
 import '../theme.dart';
 import 'adaptive_sheet.dart';
+import 'glass.dart';
 import 'tokens.dart';
 
 /// 页面横向视口的固定留白；内边距放在滚动视口外，滑动时内容也不会侵入。
@@ -44,11 +46,25 @@ class PageHeader extends StatelessWidget implements PreferredSizeWidget {
         (bottom?.preferredSize.height ?? 0),
   );
 
+  /// Top inset so a scroll body can start below this bar when the scaffold
+  /// uses [extendBodyBehindAppBar].
+  static double bodyTopInset(BuildContext context, {double toolbarHeight = 64}) {
+    final bar = PlatformCapabilities.desktop ? 48.0 : toolbarHeight;
+    return MediaQuery.paddingOf(context).top + bar;
+  }
+
   @override
   Widget build(BuildContext context) => AppBar(
     centerTitle: false,
     toolbarHeight: PlatformCapabilities.desktop ? 48 : toolbarHeight,
     titleSpacing: Gap.page,
+    backgroundColor: Colors.transparent,
+    surfaceTintColor: Colors.transparent,
+    elevation: 0,
+    scrolledUnderElevation: 0,
+    flexibleSpace: PlatformCapabilities.desktop
+        ? null
+        : const _ProgressiveHeaderWash(),
     title:
         titleWidget ??
         Text(
@@ -62,6 +78,40 @@ class PageHeader extends StatelessWidget implements PreferredSizeWidget {
     actions: actions,
     bottom: bottom,
   );
+}
+
+/// Frosted wash that is denser under the status bar and fades out toward the
+/// content, so scrolled cards show through the title area.
+class _ProgressiveHeaderWash extends StatelessWidget {
+  const _ProgressiveHeaderWash();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colors;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final blur = MediaQuery.disableAnimationsOf(context) ? 0.0 : 16.0;
+    final top = scheme.surface.withValues(alpha: dark ? 0.82 : 0.88);
+    final mid = scheme.surface.withValues(alpha: dark ? 0.42 : 0.48);
+    final edge = scheme.surface.withValues(alpha: 0);
+    final wash = DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [top, mid, edge],
+          stops: const [0.0, 0.62, 1.0],
+        ),
+      ),
+      child: const SizedBox.expand(),
+    );
+    if (blur <= 0) return wash;
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+        child: wash,
+      ),
+    );
+  }
 }
 
 /// One header tab: a label with an optional unread count.
@@ -430,11 +480,9 @@ class RowGroup extends StatelessWidget {
           if (children.isNotEmpty)
             Material(
               color: Theme.of(context).cardColor,
-              shape: RoundedRectangleBorder(
-                borderRadius: PlatformCapabilities.desktop
-                    ? Radii.small
-                    : Radii.medium,
-              ),
+              shape: PlatformCapabilities.desktop
+                  ? Radii.superellipseSmall
+                  : Radii.superellipseMedium,
               clipBehavior: Clip.antiAlias,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
