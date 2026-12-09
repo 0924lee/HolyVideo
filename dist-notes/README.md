@@ -2,8 +2,11 @@
 
 - 文件：HolyVideo-1.7.182-nodebug.apk（被 *.apk gitignore，仅本机交付）
 - versionName 1.7.182 / versionCode 207
+- 大小：35706974 bytes
 - 签名：官方 debug（/workspace/keystore-backup-2026-11-29/debug.keystore），仅 v2
 - 证书 SHA-256：574ffa2ede985d7505703e238a0aafbee35c652a953107190b65dd93be7f23c8
+- APK sha256：5d51e9cc69b59a3ba57d946a2988a599143bee71bbb804dfc90223113b5e949e
+- 不可调试（manifest 无 debuggable）
 
 分支：feat/plaza-import-1.7.180
 
