@@ -442,6 +442,10 @@ class PluginRepository(
     }
 
     suspend fun resolvePlayback(catalogId: String, vodId: String, episode: String, stream: String = ""): String {
+        return resolvePlay(catalogId, vodId, episode, stream).url
+    }
+
+    suspend fun resolvePlay(catalogId: String, vodId: String, episode: String, stream: String = ""): PluginPlayResult {
         if (stream == PluginRoutes.POST) {
             val origin = coverOrigin(catalogId)
             val playback = when (val call = invoke(catalogId, "postPlayback", PluginPages.idArgs(vodId, ::jsonQuote))) {
@@ -451,7 +455,8 @@ class PluginRepository(
             val picked = PluginPages.segments(playback).let { segments ->
                 segments.firstOrNull { it.token == episode.trim() } ?: segments.singleOrNull()
             }
-            val fromPlayback = picked?.url?.takeIf { it.isNotBlank() } ?: PluginPages.playbackUrl(playback)
+            val parsed = if (playback.isNotBlank()) PluginPlayInfo.parse(playback) else PluginPlayResult("")
+            val fromPlayback = picked?.url?.takeIf { it.isNotBlank() } ?: parsed.url
             val resolved = PluginCover.absolute(fromPlayback, origin).ifBlank {
                 val post = when (val call = invoke(catalogId, "post", PluginPages.idArgs(vodId, ::jsonQuote))) {
                     is PluginCall.Missing -> ""
@@ -459,13 +464,22 @@ class PluginRepository(
                 }
                 PluginCover.absolute(PluginPages.playbackUrl(post), origin)
             }
-            return acceptedPlaybackUrl(resolved)
+            return PluginPlayResult(
+                url = acceptedPlaybackUrl(resolved),
+                headers = parsed.headers,
+                decrypt = parsed.decrypt,
+            )
         }
         val quotedId = jsonQuote(vodId)
         val quotedEpisode = jsonQuote(episode)
         val args = """{"id":$quotedId,"ep":$quotedEpisode}"""
         val payload = callRaw(catalogId, "playback", args, "这个插件不能取播放地址。")
-        return acceptedPlaybackUrl(PluginPages.playbackUrl(payload))
+        val parsed = PluginPlayInfo.parse(payload)
+        return PluginPlayResult(
+            url = acceptedPlaybackUrl(parsed.url),
+            headers = parsed.headers,
+            decrypt = parsed.decrypt,
+        )
     }
 
     suspend fun originTargets(catalogId: String): List<String> = withContext(Dispatchers.IO) {

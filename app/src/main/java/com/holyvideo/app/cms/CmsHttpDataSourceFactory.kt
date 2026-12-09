@@ -256,4 +256,12 @@ private fun nextHop(current: String, location: String): String {
 }
 
 @OptIn(UnstableApi::class)
-fun cmsMediaItem(url: String): MediaItem = MediaItem.fromUri(Uri.parse(url))
+fun cmsMediaItem(url: String, decrypt: CmsPlayDecrypt? = null): MediaItem {
+    val builder = MediaItem.Builder().setUri(Uri.parse(url))
+    if (decrypt?.isMp4Cenc == true) {
+        builder.setDrmConfiguration(
+            MediaItem.DrmConfiguration.Builder(androidx.media3.common.C.CLEARKEY_UUID).build(),
+        )
+    }
+    return builder.build()
+}

@@ -59,8 +59,8 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     private var started = false
     private var pendingSeekMs = -1L
     private var pendingSeekResume = true
-    private val resolvedPlayback = ConcurrentHashMap<String, String>()
-    private val resolvingPlayback = ConcurrentHashMap<String, CompletableDeferred<String?>>()
+    private val resolvedPlayback = ConcurrentHashMap<String, com.holyvideo.app.plugin.PluginPlayResult>()
+    private val resolvingPlayback = ConcurrentHashMap<String, CompletableDeferred<com.holyvideo.app.plugin.PluginPlayResult?>>()
     private var seenHeights: List<Int>? = null
 
     init {
@@ -294,22 +294,26 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun openCurrent(loaded: CmsPlaybackSession, positionOverride: Long? = null) {
         val line = loaded.lines.getOrNull(loaded.lineIndex) ?: return
         val listed = line.episodes.getOrNull(loaded.episodeIndex) ?: return
-        val episode = if (loaded.lazyPlayback && listed.url.isBlank()) {
-            val url = try {
+        val play = if (loaded.lazyPlayback && listed.url.isBlank()) {
+            val resolved = try {
                 resolveLazy(loaded, listed, loaded.episodeIndex)
             } catch (error: Exception) {
                 _ui.update { it.copy(error = error.message ?: "没有拿到播放地址。", ready = true) }
                 prefetchAround(loaded)
                 return
             }
-            if (url.isNullOrBlank()) {
+            if (resolved == null || resolved.url.isBlank()) {
                 _ui.update { it.copy(error = "没有拿到播放地址。", ready = true) }
                 prefetchAround(loaded)
                 return
             }
-            listed.copy(url = url)
+            resolved
         } else {
-            listed
+            com.holyvideo.app.plugin.PluginPlayResult(listed.url)
+        }
+        val episode = listed.copy(url = play.url)
+        if (play.headers.isNotEmpty()) {
+            CmsPlayHeaders.remember(play.url, play.headers)
         }
         val key = CmsProgress.key(loaded.catalogId, loaded.vodId, line.name, loaded.episodeIndex)
         val saved = if (positionOverride != null) {
@@ -342,7 +346,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
             attachSite = loaded.attachSite,
         )
         try {
-            playback.open(episode.url, opening, saved)
+            playback.open(episode.url, opening, saved, play.decrypt)
             playback.setMuted(_ui.value.muted)
         } catch (error: Exception) {
             markWait(CmsWaitEvent.Failed)
@@ -363,28 +367,33 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun resolveLazy(loaded: CmsPlaybackSession, episode: CmsEpisode, index: Int): String? {
-        if (episode.url.isNotBlank()) return episode.url
+    private suspend fun resolveLazy(
+        loaded: CmsPlaybackSession,
+        episode: CmsEpisode,
+        index: Int,
+    ): com.holyvideo.app.plugin.PluginPlayResult? {
+        if (episode.url.isNotBlank()) return com.holyvideo.app.plugin.PluginPlayResult(episode.url)
         val key = "${loaded.catalogId}\u0000${loaded.vodId}\u0000${loaded.lineIndex}\u0000$index\u0000${episode.token}"
         resolvedPlayback[key]?.let { return it }
-        val created = CompletableDeferred<String?>()
+        val created = CompletableDeferred<com.holyvideo.app.plugin.PluginPlayResult?>()
         val prior = resolvingPlayback.putIfAbsent(key, created)
         if (prior != null) return prior.await()
         return try {
-            val url = graph.repository.plugins.resolvePlayback(
+            val play = graph.repository.plugins.resolvePlay(
                 loaded.catalogId,
                 loaded.vodId,
                 episode.token.ifBlank { (index + 1).toString() },
                 loaded.stream,
             )
-            if (url.isBlank()) {
+            if (play.url.isBlank()) {
                 created.complete(null)
                 resolvingPlayback.remove(key)
                 null
             } else {
-                resolvedPlayback[key] = url
-                created.complete(url)
-                url
+                if (play.headers.isNotEmpty()) CmsPlayHeaders.remember(play.url, play.headers)
+                resolvedPlayback[key] = play
+                created.complete(play)
+                play
             }
         } catch (error: Exception) {
             created.completeExceptionally(error)
@@ -392,7 +401,6 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
             if (index == loaded.episodeIndex) throw error else null
         }
     }
-
 
     private fun flushPendingSeek() {
         val target = pendingSeekMs
