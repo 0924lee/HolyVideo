@@ -10,8 +10,8 @@ import javax.crypto.spec.SecretKeySpec
  * Independently implemented for HolyVideo: in-place sample decrypt plus header rewrite
  * so ExoPlayer sees clear `avc1`/`hvc1`/`mp4a` tracks instead of `encv`/`enca`.
  * Supports `cenc`/`cens`/`cbc1`/`cbcs`, fast-start and EOF `moov`, and single-key
- * (optional kid filter). Fragmented-only files without sample tables are refused here;
- * those need a segment path later.
+ * (optional kid filter). Whole-file fragmented MP4 (moof/traf/trun) is decrypted
+ * in place; HLS split init+media segments are still out of scope.
  */
 object CmsMp4Cenc {
     private const val MAX_MOOV = 16 * 1024 * 1024
@@ -72,6 +72,17 @@ object CmsMp4Cenc {
         val cryptBlocks: Int,
         val skipBlocks: Int,
     )
+    data class FragTrack(
+        val trackId: Int,
+        val defaultSampleSize: Int,
+        val ivSize: Int,
+        val constantIv: ByteArray,
+        val meta: TrackMeta,
+    )
+    sealed class ParsedMoov {
+        data class Indexed(val index: Index) : ParsedMoov()
+        data class Fragmented(val patches: List<Patch>, val tracks: List<FragTrack>) : ParsedMoov()
+    }
     data class Sample(
         val offset: Long,
         val length: Int,
@@ -303,56 +314,93 @@ object CmsMp4Cenc {
             val moov = boxes.firstOrNull { kindEq(it.kind, "moov") } ?: error("moov missing")
             moovBytes = file
             moovFileOffset = 0
-            return parseMoov(moovBytes, moov, moovFileOffset, keySet)
+            return when (val parsed = parseMoov(moovBytes, moov, moovFileOffset, keySet)) {
+                is ParsedMoov.Indexed -> parsed.index
+                is ParsedMoov.Fragmented -> error("分片 MP4 请整文件解密")
+            }
         }
         val hdr = readBox(file, moovStart.toInt(), file.size) ?: error("bad moov header")
         if (!kindEq(hdr.kind, "moov")) {
             // file may be a moov-only slice starting at 0 relative
             val rel = readBox(file, 0, file.size) ?: error("bad moov slice")
             if (!kindEq(rel.kind, "moov")) error("expected moov")
-            return parseMoov(file, rel, moovStart, keySet)
+            return when (val parsed = parseMoov(file, rel, moovStart, keySet)) {
+                is ParsedMoov.Indexed -> parsed.index
+                is ParsedMoov.Fragmented -> error("分片 MP4 请整文件解密")
+            }
         }
         moovBytes = file
         moovFileOffset = 0
-        return parseMoov(moovBytes, hdr, moovFileOffset, keySet)
+        return when (val parsed = parseMoov(moovBytes, hdr, moovFileOffset, keySet)) {
+            is ParsedMoov.Indexed -> parsed.index
+            is ParsedMoov.Fragmented -> error("分片 MP4 请整文件解密")
+        }
     }
 
     /** Build an index from a complete progressive MP4 byte array. */
     fun indexOf(file: ByteArray, keySet: KeySet): Index {
         val boxes = iterBoxes(file, 0, file.size)
         val moov = boxes.firstOrNull { kindEq(it.kind, "moov") } ?: error("MP4 moov missing")
-        return parseMoov(file, moov, 0L, keySet)
+        return when (val parsed = parseMoov(file, moov, 0L, keySet)) {
+            is ParsedMoov.Indexed -> parsed.index
+            is ParsedMoov.Fragmented -> error("分片 MP4 请整文件解密")
+        }
     }
 
-    /** Decrypt an entire progressive MP4 buffer in place. Returns whether anything changed. */
+    /** Decrypt an entire progressive or single-file fragmented MP4 buffer in place. */
     fun decryptInPlace(file: ByteArray, keySet: KeySet): Boolean {
-        val index = indexOf(file, keySet)
-        if (index.isPassthrough()) return false
-        index.decryptWindow(0L, file)
-        return true
+        val boxes = iterBoxes(file, 0, file.size)
+        val moov = boxes.firstOrNull { kindEq(it.kind, "moov") } ?: error("MP4 moov missing")
+        return when (val parsed = parseMoov(file, moov, 0L, keySet)) {
+            is ParsedMoov.Indexed -> {
+                if (parsed.index.isPassthrough()) return false
+                parsed.index.decryptWindow(0L, file)
+                true
+            }
+            is ParsedMoov.Fragmented -> {
+                val hasMoof = boxes.any { kindEq(it.kind, "moof") }
+                if (!hasMoof) {
+                    if (parsed.patches.isEmpty()) return false
+                    Index(false, false, emptyList(), parsed.patches, emptyList(), emptyList()).decryptWindow(0L, file)
+                    return true
+                }
+                decryptFragmentedInPlace(file, parsed.patches, parsed.tracks)
+            }
+        }
     }
 
-    private fun parseMoov(bytes: ByteArray, moov: Box, moovFileOffset: Long, keySet: KeySet): Index {
+    private fun parseMoov(bytes: ByteArray, moov: Box, moovFileOffset: Long, keySet: KeySet): ParsedMoov {
         val patches = ArrayList<Patch>()
         val tracks = ArrayList<TrackMeta>()
         val samples = ArrayList<Sample>()
         val subsamples = ArrayList<Subsample>()
+        val fragTracks = ArrayList<FragTrack>()
+        val trexDefaults = ArrayList<IntArray>() // [trackId, defaultSampleSize]
         var hasMvex = false
         var anyEncrypted = false
         var hasCbc = false
 
         for (child in iterBoxes(bytes, moov.payload, moov.end)) {
-            if (kindEq(child.kind, "mvex")) hasMvex = true
+            if (kindEq(child.kind, "mvex")) {
+                hasMvex = true
+                for (mc in iterBoxes(bytes, child.payload, child.end)) {
+                    if (kindEq(mc.kind, "trex") && mc.end - mc.payload >= 20) {
+                        trexDefaults += intArrayOf(u32(bytes, mc.payload + 4), u32(bytes, mc.payload + 16))
+                    }
+                }
+            }
             if (kindEq(child.kind, "pssh")) pushFree(patches, moovFileOffset + child.start, child)
         }
 
         for (trak in iterBoxes(bytes, moov.payload, moov.end)) {
             if (!kindEq(trak.kind, "trak")) continue
+            var trackId = 0
             var mdia: Box? = null
             var trakSenc: Box? = null
             var trakPiff: Box? = null
             for (tc in iterBoxes(bytes, trak.payload, trak.end)) {
                 when {
+                    kindEq(tc.kind, "tkhd") -> trackId = parseTkhdTrackId(bytes, tc)
                     kindEq(tc.kind, "mdia") -> mdia = tc
                     kindEq(tc.kind, "senc") -> trakSenc = tc
                     kindEq(tc.kind, "uuid") && tc.end - tc.payload >= 16 &&
@@ -426,7 +474,16 @@ object CmsMp4Cenc {
                 else -> emptyList()
             }
             if (sampleSizes.isEmpty()) {
-                if (hasMvex) continue // fragmented track; progressive path skips
+                if (hasMvex) {
+                    val defaultSampleSize = trexDefaults.firstOrNull { it[0] == trackId }?.get(1) ?: 0
+                    fragTracks += FragTrack(
+                        trackId = trackId,
+                        defaultSampleSize = defaultSampleSize,
+                        ivSize = ivSize,
+                        constantIv = constantIv.copyOf(),
+                        meta = TrackMeta(key, scheme, cryptBlocks, skipBlocks),
+                    )
+                }
                 continue
             }
             if (tracks.size >= 255) error("MP4 CENC track count exceeds limit")
@@ -478,10 +535,225 @@ object CmsMp4Cenc {
             }
         }
 
-        if (!anyEncrypted) {
-            return Index(passthrough = true, hasCbc = false, emptyList(), emptyList(), emptyList(), emptyList())
+        if (fragTracks.isNotEmpty() && samples.isEmpty()) {
+            return ParsedMoov.Fragmented(patches, fragTracks)
         }
-        return Index(false, hasCbc, tracks, patches, samples, subsamples)
+        if (!anyEncrypted) {
+            return ParsedMoov.Indexed(Index(passthrough = true, hasCbc = false, emptyList(), emptyList(), emptyList(), emptyList()))
+        }
+        return ParsedMoov.Indexed(Index(false, hasCbc, tracks, patches, samples, subsamples))
+    }
+
+
+    private fun parseTkhdTrackId(bytes: ByteArray, tkhd: Box): Int {
+        val p = tkhd.payload
+        if (tkhd.end - p < 4) return 0
+        val version = bytes[p].toInt() and 0xff
+        return if (version == 1) {
+            if (tkhd.end - p < 28) 0 else u32(bytes, p + 20)
+        } else {
+            if (tkhd.end - p < 16) 0 else u32(bytes, p + 12)
+        }
+    }
+
+    private fun u24(bytes: ByteArray, o: Int): Int =
+        ((bytes[o].toInt() and 0xff) shl 16) or ((bytes[o + 1].toInt() and 0xff) shl 8) or (bytes[o + 2].toInt() and 0xff)
+
+    private fun u16be(bytes: ByteArray, o: Int): Int =
+        ((bytes[o].toInt() and 0xff) shl 8) or (bytes[o + 1].toInt() and 0xff)
+
+    /** Whole-file fMP4: walk moof/traf/trun + senc, then reuse progressive decryptWindow. */
+    private fun decryptFragmentedInPlace(
+        bytes: ByteArray,
+        moovPatches: List<Patch>,
+        fragTracks: List<FragTrack>,
+    ): Boolean {
+        val allPatches = ArrayList(moovPatches)
+        val tracks = fragTracks.map { it.meta }
+        var hasCbc = fragTracks.any { it.meta.scheme.isCbc }
+        val samples = ArrayList<Sample>()
+        val subsamples = ArrayList<Subsample>()
+        var sawMoof = false
+
+        for (top in iterBoxes(bytes, 0, bytes.size)) {
+            if (!kindEq(top.kind, "moof")) continue
+            sawMoof = true
+            val moofOffset = top.start.toLong()
+            for (traf in iterBoxes(bytes, top.payload, top.end)) {
+                if (!kindEq(traf.kind, "traf")) continue
+                var tfhd: Box? = null
+                val truns = ArrayList<Box>()
+                var senc: Box? = null
+                var piff: Box? = null
+                var saiz: Box? = null
+                var saio: Box? = null
+                for (tc in iterBoxes(bytes, traf.payload, traf.end)) {
+                    when {
+                        kindEq(tc.kind, "tfhd") -> tfhd = tc
+                        kindEq(tc.kind, "trun") -> truns += tc
+                        kindEq(tc.kind, "senc") -> senc = tc
+                        kindEq(tc.kind, "uuid") && tc.end - tc.payload >= 16 &&
+                            bytes.copyOfRange(tc.payload, tc.payload + 16).contentEquals(PIFF_SENC) -> piff = tc
+                        kindEq(tc.kind, "saiz") -> saiz = tc
+                        kindEq(tc.kind, "saio") -> saio = tc
+                    }
+                }
+                val hd = tfhd ?: continue
+                if (hd.end - hd.payload < 8) continue
+                val tfFlags = u24(bytes, hd.payload + 1)
+                val trackId = u32(bytes, hd.payload + 4)
+                val trackIdx = fragTracks.indexOfFirst { it.trackId == trackId }
+                if (trackIdx < 0) continue
+                val tinfo = fragTracks[trackIdx]
+                var tfoff = hd.payload + 8
+                val baseDataOffset = if ((tfFlags and 0x000001) != 0) {
+                    if (hd.end - tfoff < 8) continue
+                    val v = u64(bytes, tfoff)
+                    tfoff += 8
+                    v
+                } else {
+                    moofOffset
+                }
+                if ((tfFlags and 0x000002) != 0) tfoff += 4
+                if ((tfFlags and 0x000008) != 0) tfoff += 4
+                val defaultSampleSize = if ((tfFlags and 0x000010) != 0) {
+                    if (hd.end - tfoff < 4) tinfo.defaultSampleSize else u32(bytes, tfoff)
+                } else {
+                    tinfo.defaultSampleSize
+                }
+
+                val sencEntries: List<Triple<ByteArray, Int, Int>>? = when {
+                    senc != null -> {
+                        pushFree(allPatches, senc.start.toLong(), senc)
+                        parseSencLoose(bytes, senc, tinfo.ivSize, tinfo.constantIv, subsamples)
+                    }
+                    piff != null -> {
+                        pushFree(allPatches, piff.start.toLong(), piff)
+                        parseSencLoose(bytes, piff, tinfo.ivSize, tinfo.constantIv, subsamples)
+                    }
+                    else -> null
+                }
+                saiz?.let { pushFree(allPatches, it.start.toLong(), it) }
+                saio?.let { pushFree(allPatches, it.start.toLong(), it) }
+                val allowConstantIv = sencEntries == null && tinfo.ivSize == 0 && tinfo.meta.scheme == Scheme.Cbcs
+                if (sencEntries == null && !allowConstantIv) continue
+
+                var sencIdx = 0
+                var runningOffset = baseDataOffset
+                for (trun in truns) {
+                    if (trun.end - trun.payload < 8) continue
+                    val trFlags = u24(bytes, trun.payload + 1)
+                    val sampleCount = u32(bytes, trun.payload + 4)
+                    var toff = trun.payload + 8
+                    if ((trFlags and 0x000001) != 0) {
+                        if (trun.end - toff < 4) continue
+                        val rel = u32(bytes, toff).toInt() // signed via toInt for 32-bit
+                        toff += 4
+                        runningOffset = baseDataOffset + rel
+                    }
+                    if ((trFlags and 0x000004) != 0) toff += 4
+                    val hasDur = (trFlags and 0x000100) != 0
+                    val hasSz = (trFlags and 0x000200) != 0
+                    val hasFlg = (trFlags and 0x000400) != 0
+                    val hasCto = (trFlags and 0x000800) != 0
+                    repeat(sampleCount) {
+                        if (hasDur) toff += 4
+                        val sz = if (hasSz) {
+                            val v = u32(bytes, toff)
+                            toff += 4
+                            v
+                        } else {
+                            defaultSampleSize
+                        }
+                        if (hasFlg) toff += 4
+                        if (hasCto) toff += 4
+                        if (sencEntries != null) {
+                            if (sencIdx < sencEntries.size) {
+                                val e = sencEntries[sencIdx]
+                                samples += Sample(
+                                    offset = runningOffset,
+                                    length = sz,
+                                    iv = e.first,
+                                    subStart = e.second,
+                                    subCount = e.third,
+                                    trackIdx = trackIdx,
+                                )
+                            }
+                        } else if (allowConstantIv) {
+                            samples += Sample(
+                                offset = runningOffset,
+                                length = sz,
+                                iv = tinfo.constantIv.copyOf(),
+                                subStart = 0,
+                                subCount = 0,
+                                trackIdx = trackIdx,
+                            )
+                        }
+                        sencIdx++
+                        runningOffset += sz.toLong()
+                    }
+                }
+            }
+        }
+
+        if (!sawMoof && allPatches.isEmpty()) return false
+        samples.sortBy { it.offset }
+        val index = Index(false, hasCbc, tracks, allPatches, samples, subsamples)
+        index.decryptWindow(0L, bytes)
+        return true
+    }
+
+    /** senc/PIFF without requiring a known progressive sample count. */
+    private fun parseSencLoose(
+        bytes: ByteArray,
+        senc: Box,
+        ivSize: Int,
+        constantIv: ByteArray,
+        subsamplesOut: MutableList<Subsample>,
+    ): List<Triple<ByteArray, Int, Int>>? {
+        var p = senc.payload
+        if (senc.end - p < 8) return null
+        if (kindEq(senc.kind, "uuid")) {
+            if (senc.end - p < 16) return null
+            p += 16
+            if (senc.end - p < 8) return null
+        }
+        val flags = u24(bytes, p + 1)
+        val useSubsamples = (flags and 0x000002) != 0
+        p += 4
+        val count = u32(bytes, p)
+        p += 4
+        if (count > MAX_SAMPLES) return null
+        val out = ArrayList<Triple<ByteArray, Int, Int>>(count)
+        val effectiveIv = if (ivSize == 0) 0 else ivSize
+        for (i in 0 until count) {
+            val iv = ByteArray(16)
+            if (effectiveIv == 0) {
+                System.arraycopy(constantIv, 0, iv, 0, 16)
+            } else {
+                if (senc.end - p < effectiveIv) return null
+                System.arraycopy(bytes, p, iv, 0, effectiveIv)
+                p += effectiveIv
+            }
+            var subStart = 0
+            var subCount = 0
+            if (useSubsamples) {
+                if (senc.end - p < 2) return null
+                subCount = u16be(bytes, p)
+                p += 2
+                subStart = subsamplesOut.size
+                if (subsamplesOut.size + subCount > MAX_SUBSAMPLES) return null
+                if (senc.end - p < subCount * 6) return null
+                repeat(subCount) {
+                    val clear = u16be(bytes, p)
+                    val enc = u32(bytes, p + 2)
+                    p += 6
+                    subsamplesOut += Subsample(clear, enc)
+                }
+            }
+            out += Triple(iv, subStart, subCount)
+        }
+        return out
     }
 
     private data class SinfParsed(

@@ -9,7 +9,9 @@ import com.holyvideo.app.HolyVideoApp
 import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.player.PlaybackAdvance
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,6 +64,8 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val resolvedPlayback = ConcurrentHashMap<String, com.holyvideo.app.plugin.PluginPlayResult>()
     private val resolvingPlayback = ConcurrentHashMap<String, CompletableDeferred<com.holyvideo.app.plugin.PluginPlayResult?>>()
     private var seenHeights: List<Int>? = null
+    private var openGeneration = 0
+    private var openJob: Job? = null
 
     init {
         playback.player.addListener(cmsPlayerListener(
@@ -117,14 +121,16 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
                 _ui.update { it.copy(confirmMobile = true, showPoster = settings.coverPreviews) }
                 return@launch
             }
-            openCurrent(loaded)
+            val generation = beginOpen()
+            openJob = viewModelScope.launch { openCurrent(loaded, generation = generation) }
         }
     }
 
     fun confirmMobile() {
         val loaded = session ?: return
         _ui.update { it.copy(confirmMobile = false) }
-        viewModelScope.launch { openCurrent(loaded) }
+        val generation = beginOpen()
+        openJob = viewModelScope.launch { openCurrent(loaded, generation = generation) }
     }
 
     fun toggle() {
@@ -189,7 +195,15 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         session = next
         CmsSessions.rememberLine(next.catalogId, next.vodId, index)
         publish(next, CmsOpeningSpeed.withinSession(_ui.value.speed))
-        viewModelScope.launch { openCurrent(next, position) }
+        val generation = beginOpen()
+        openJob = viewModelScope.launch { openCurrent(next, position, generation) }
+    }
+
+
+    private fun beginOpen(): Int {
+        openJob?.cancel()
+        openGeneration += 1
+        return openGeneration
     }
 
     fun selectEpisode(index: Int) {
@@ -200,7 +214,8 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         val next = loaded.copy(episodeIndex = index)
         session = next
         publish(next, CmsOpeningSpeed.withinSession(_ui.value.speed))
-        viewModelScope.launch { openCurrent(next) }
+        val generation = beginOpen()
+        openJob = viewModelScope.launch { openCurrent(next, generation = generation) }
     }
 
     fun nextEpisode() = selectEpisode(_ui.value.episodeIndex + 1)
@@ -291,17 +306,25 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         playback.release()
     }
 
-    private suspend fun openCurrent(loaded: CmsPlaybackSession, positionOverride: Long? = null) {
+    private suspend fun openCurrent(
+        loaded: CmsPlaybackSession,
+        positionOverride: Long? = null,
+        generation: Int = openGeneration,
+    ) {
         val line = loaded.lines.getOrNull(loaded.lineIndex) ?: return
         val listed = line.episodes.getOrNull(loaded.episodeIndex) ?: return
         val play = if (loaded.lazyPlayback) {
             val resolved = try {
                 resolveLazy(loaded, listed, loaded.episodeIndex)
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
+                if (generation != openGeneration) return
                 _ui.update { it.copy(error = error.message ?: "没有拿到播放地址。", ready = true) }
                 prefetchAround(loaded)
                 return
             }
+            if (generation != openGeneration) return
             if (resolved == null || resolved.url.isBlank()) {
                 _ui.update { it.copy(error = "没有拿到播放地址。", ready = true) }
                 prefetchAround(loaded)
@@ -311,6 +334,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             com.holyvideo.app.plugin.PluginPlayResult(listed.url)
         }
+        if (generation != openGeneration) return
         val episode = listed.copy(url = play.url)
         if (play.headers.isNotEmpty()) {
             CmsPlayHeaders.remember(play.url, play.headers)
@@ -345,13 +369,19 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
             siteOrigin = if (loaded.lazyPlayback) graph.repository.plugins.siteOrigin(loaded.catalogId) else "",
             attachSite = loaded.attachSite,
         )
+        if (generation != openGeneration) return
         try {
             playback.open(episode.url, opening, saved, play.decrypt)
+            if (generation != openGeneration) return
             playback.setMuted(_ui.value.muted)
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Exception) {
+            if (generation != openGeneration) return
             markWait(CmsWaitEvent.Failed)
             _ui.update { it.copy(error = error.message ?: "播不了这一集。可以换线路或重试。", showPoster = false) }
         }
+        if (generation != openGeneration) return
         prefetchAround(loaded)
     }
 
