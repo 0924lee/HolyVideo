@@ -1,5 +1,6 @@
 package com.holyvideo.app.plugin
 
+import com.holyvideo.app.cms.CmsHeaderPolicy
 import com.holyvideo.app.cms.CmsUrls
 import java.net.URI
 import java.security.MessageDigest
@@ -222,12 +223,37 @@ internal object PluginCoverPull {
         return PluginCover.reveal(body, spec)
     }
 
-    suspend fun bytes(url: String, spec: CoverCipherSpec?): ByteArray? {
+    /**
+     * First request keeps empty headers so sources that already work stay unchanged.
+     * Only after that miss does the plugin's own site origin become Referer for one retry.
+     */
+    suspend fun bytes(url: String, spec: CoverCipherSpec?, siteOrigin: String = ""): ByteArray? {
         if (!PluginCover.allowed(url)) return null
-        val response = PluginCoverBridge.wire.exchangeCover(
+        val first = PluginCoverBridge.wire.exchangeCover(
             PluginHttpRequest(url, "GET", emptyMap(), ByteArray(0), PluginHost.DEFAULT_TIMEOUT),
         )
-        return image(response.ok, response.body, spec)
+        val opened = image(first.ok, first.body, spec)
+        if (opened != null) return opened
+        val referer = siteReferer(siteOrigin)
+        if (referer.isEmpty()) return null
+        val second = PluginCoverBridge.wire.exchangeCover(
+            PluginHttpRequest(
+                url,
+                "GET",
+                mapOf("Referer" to referer),
+                ByteArray(0),
+                PluginHost.DEFAULT_TIMEOUT,
+            ),
+        )
+        return image(second.ok, second.body, spec)
+    }
+
+    /** Site origin such as https://57cg9.com becomes https://57cg9.com/ for Referer. */
+    fun siteReferer(siteOrigin: String): String {
+        val origin = CmsUrls.origin(siteOrigin.trim()).trimEnd('/')
+        if (origin.isBlank() || !origin.startsWith("https://")) return ""
+        if (CmsHeaderPolicy.forbidden(origin)) return ""
+        return "$origin/"
     }
 }
 
@@ -282,9 +308,19 @@ object PluginProbeText {
 internal object PluginCoverBridge {
     @Volatile var wire: PluginWire = RustlsPluginWire()
     @Volatile var spec: suspend (String) -> CoverCipherSpec? = { null }
+    @Volatile var origin: suspend (String) -> String = { "" }
 
     fun bind(nextWire: PluginWire, nextSpec: suspend (String) -> CoverCipherSpec?) {
+        bind(nextWire, nextSpec, nextOrigin = { "" })
+    }
+
+    fun bind(
+        nextWire: PluginWire,
+        nextSpec: suspend (String) -> CoverCipherSpec?,
+        nextOrigin: suspend (String) -> String,
+    ) {
         wire = nextWire
         spec = nextSpec
+        origin = nextOrigin
     }
 }
