@@ -42,7 +42,8 @@ private class PluginCoverFetcher(
         // A memory or disk hit never reaches this fetcher, so cancelling a miss cannot drop a cached image.
         val bytes = PluginCoverFlight.share(key) {
             val spec = PluginCoverBridge.spec(model.catalogId)
-            PluginCoverPull.bytes(model.url, spec)
+            val site = PluginCoverBridge.origin(model.catalogId)
+            PluginCoverPull.bytes(model.url, spec, site)
         } ?: return null
         return SourceFetchResult(
             source = ImageSource(Buffer().write(bytes), options.fileSystem),

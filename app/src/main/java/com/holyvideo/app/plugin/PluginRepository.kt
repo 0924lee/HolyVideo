@@ -40,6 +40,10 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 internal fun acceptedPlaybackUrl(url: String): String {
     if (url.isBlank()) throw PluginInputException("没有可播地址。")
@@ -57,6 +61,7 @@ class PluginRepository(
 ) {
     private val root = File(context.applicationContext.filesDir, "plugin-packages")
     private val methods = PluginMethodMemory()
+    private val authJson = Json { ignoreUnknownKeys = true; isLenient = true }
     private val memories = ConcurrentHashMap<String, MemoryPluginStorage>()
     private val storageGate = Mutex()
     private val detailFlights = ConcurrentHashMap<String, CompletableDeferred<CmsDetail>>()
@@ -592,9 +597,10 @@ class PluginRepository(
     suspend fun coverBytes(catalogId: String, url: String): ByteArray? = withContext(Dispatchers.IO) {
         if (!PluginCover.allowed(url)) return@withContext null
         val spec = coverSpec(catalogId)
+        val site = coverOrigin(catalogId)
         val key = PluginCover.cacheKey(catalogId, url, PluginCover.generation(spec))
         PluginCoverFlight.share(key) {
-            PluginCoverPull.bytes(url, spec)
+            PluginCoverPull.bytes(url, spec, site)
         }
     }
 
@@ -1026,7 +1032,35 @@ class PluginRepository(
         } catch (error: PluginInputException) {
             return live.host.takeChallenge()?.let { Attempt.Blocked(it) } ?: throw error
         }
-        return live.host.takeChallenge()?.let { Attempt.Blocked(it) } ?: Attempt.Done(call)
+        val blocked = live.host.takeChallenge()
+        if (blocked != null) return Attempt.Blocked(blocked)
+        rememberAuth(live, method, call)
+        return Attempt.Done(call)
+    }
+
+    private fun rememberAuth(live: Live, method: String, call: PluginCall) {
+        when (method) {
+            "login", "register" -> {
+                val json = (call as? PluginCall.Value)?.json ?: return
+                val token = readAuthToken(json)
+                live.host.authToken = token
+                if (token.isBlank()) live.storage.set(AUTH_TOKEN_KEY, null)
+                else live.storage.set(AUTH_TOKEN_KEY, token)
+            }
+            "logout" -> {
+                live.host.authToken = ""
+                live.storage.set(AUTH_TOKEN_KEY, null)
+            }
+        }
+    }
+
+    private fun readAuthToken(raw: String): String {
+        return try {
+            val root = authJson.parseToJsonElement(raw) as? JsonObject ?: return ""
+            (root["token"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }.orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
     }
 
     private sealed class Attempt {
@@ -1059,7 +1093,7 @@ class PluginRepository(
             cookies = PluginCookieJars.of(catalogId),
             cancelled = { PluginSessionCancel.isCancelled(catalogId) },
             sourceKey = catalogId,
-        )
+        ).also { it.authToken = storage.get(AUTH_TOKEN_KEY).orEmpty() }
         val runtime = runtimeOf(host)
         try {
             runtime.install(document.code, INIT_TIMEOUT)
@@ -1179,6 +1213,7 @@ class PluginRepository(
     }
 
     companion object {
+        private const val AUTH_TOKEN_KEY = "__hv.session.token"
         private const val SCRIPT_THREADS = 4
         private val scriptDispatchers: List<CoroutineDispatcher> = List(SCRIPT_THREADS) { index ->
             Executors.newSingleThreadExecutor { runnable ->

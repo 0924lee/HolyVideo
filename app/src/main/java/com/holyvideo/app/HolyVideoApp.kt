@@ -73,7 +73,7 @@ class HolyVideoApp : Application() {
         ExoSourceManager.setHttpReadTimeout(20_000)
         ExoSourceManager.setExoMediaSourceInterceptListener(TwimgHttpFactory)
         repository = LibraryRepository(this, settings, pluginChallenges = ChallengeCenter.install(this))
-        PluginCoverBridge.bind(RustlsPluginWire(), repository.plugins::coverSpec)
+        PluginCoverBridge.bind(RustlsPluginWire(), repository.plugins::coverSpec, nextOrigin = repository.plugins::siteOrigin)
         preloader = NeighborPreloader(this)
         repository.start()
     }

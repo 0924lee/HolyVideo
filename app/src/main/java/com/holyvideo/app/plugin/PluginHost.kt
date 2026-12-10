@@ -139,6 +139,8 @@ class PluginHost(
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     @Volatile private var challenge: PluginChallenge? = null
+    /** Per-source session token from plugin login/register; exposed as host.auth.token. */
+    @Volatile var authToken: String = ""
 
     /** The check seen during the last script call, cleared on read. */
     fun takeChallenge(): PluginChallenge? {
@@ -179,7 +181,8 @@ class PluginHost(
             }
             "htmlQuery" -> html(text(body, "html"), text(body, "selector"))
             "info" -> info()
-            "auth" -> """{"token":""}"""
+            "auth" -> buildJsonObject { put("token", authToken) }.toString()
+            "browserFetch" -> browserFetch(body)
             "crypto.sha256" -> binary(sha256(bytesOf(body)))
             "crypto.hmacSha256" -> binary(hmac(bytesOf(body, "key"), bytesOf(body, "data")))
             "crypto.randomBytes" -> binary(random(intOf(body, "n")))
@@ -210,6 +213,29 @@ class PluginHost(
             }.toString()
             else -> failed("没有这个宿主方法。")
         }
+    }
+
+    /**
+     * Plugin entry aligned with hghubx host.browserFetch shape.
+     * Independent implementation: GET-only over the same HTTPS wire and cookie
+     * rules as host.fetch. Does not drive an isolated WebView, so render /
+     * waitForSelector / waitMs / interactive challenge UI are accepted as
+     * no-ops (still returns the HTTP body). Not a claim of hghubx parity.
+     */
+    private fun browserFetch(body: JsonObject): String {
+        val method = text(body, "method").ifBlank { "GET" }.uppercase()
+        if (method != "GET") throw PluginInputException("browserFetch 只支持 GET。")
+        val patched = buildJsonObject {
+            body.forEach { (key, value) ->
+                if (key == "method" || key == "responseType" || key == "redirect" || key == "body") return@forEach
+                put(key, value)
+            }
+            put("method", "GET")
+            put("responseType", "text")
+            put("redirect", "follow")
+            // waitForSelector / waitMs / render / interactive are intentionally ignored.
+        }
+        return fetch(patched)
     }
 
     private fun fetch(body: JsonObject): String {

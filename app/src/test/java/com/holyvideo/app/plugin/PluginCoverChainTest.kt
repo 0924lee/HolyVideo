@@ -83,6 +83,63 @@ class PluginCoverChainTest {
     }
 
     @Test
+    fun siteRefererKeepsHttpsOriginSlash() {
+        assertEquals("https://57cg9.com/", PluginCoverPull.siteReferer("https://57cg9.com"))
+        assertEquals("https://57cg9.com/", PluginCoverPull.siteReferer("https://57cg9.com/"))
+        assertEquals("https://www.redtube.com/", PluginCoverPull.siteReferer("https://www.redtube.com/dm/path"))
+        assertEquals("", PluginCoverPull.siteReferer(""))
+        assertEquals("", PluginCoverPull.siteReferer("http://insecure.example"))
+        assertEquals("", PluginCoverPull.siteReferer("https://x.com/"))
+    }
+
+    @Test
+    fun failedCoverRetriesOnceWithSiteReferer() = runBlocking {
+        val seen = mutableListOf<Map<String, String>>()
+        val previousWire = PluginCoverBridge.wire
+        val previousSpec = PluginCoverBridge.spec
+        PluginCoverBridge.bind(
+            PluginWire { request ->
+                seen += request.headers
+                if (request.headers["Referer"].isNullOrBlank()) {
+                    PluginHttpResponse(false, 403, request.url, emptyMap(), "blocked".toByteArray())
+                } else {
+                    PluginHttpResponse(true, 200, request.url, emptyMap(), jpeg)
+                }
+            },
+        ) { null }
+        try {
+            val got = PluginCoverPull.bytes(primary, null, "https://57cg9.com")
+            assertTrue(PluginCover.looksLikeImage(got!!))
+            assertEquals(2, seen.size)
+            assertTrue(seen[0]["Referer"].isNullOrBlank())
+            assertEquals("https://57cg9.com/", seen[1]["Referer"])
+        } finally {
+            PluginCoverBridge.bind(previousWire, previousSpec)
+        }
+    }
+
+    @Test
+    fun successfulCoverKeepsEmptyHeaders() = runBlocking {
+        val seen = mutableListOf<Map<String, String>>()
+        val previousWire = PluginCoverBridge.wire
+        val previousSpec = PluginCoverBridge.spec
+        PluginCoverBridge.bind(
+            PluginWire { request ->
+                seen += request.headers
+                PluginHttpResponse(true, 200, request.url, emptyMap(), jpeg)
+            },
+        ) { null }
+        try {
+            val got = PluginCoverPull.bytes(primary, null, "https://57cg9.com")
+            assertTrue(PluginCover.looksLikeImage(got!!))
+            assertEquals(1, seen.size)
+            assertTrue(seen[0].isEmpty() || seen[0]["Referer"].isNullOrBlank())
+        } finally {
+            PluginCoverBridge.bind(previousWire, previousSpec)
+        }
+    }
+
+    @Test
     fun anInFlightCoverReadObservesCancellation() = runBlocking {
         val wire = FlagWire()
         val previousWire = PluginCoverBridge.wire

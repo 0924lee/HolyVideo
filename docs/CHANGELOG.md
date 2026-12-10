@@ -1,9 +1,11 @@
 # 更新记录
 
-当前开发版本 **1.7.180**（尚未发布，不是对外正式 OTA）。这次测试包的 versionCode 是 205。
+当前开发版本 **1.7.207**（尚未发布，不是对外正式 OTA）。这次测试包的 versionCode 是 232。
 
 ## 1.7
 
+- **1.7.207**：测试版本 versionCode 232。插件封面仍先无 Referer 下载；只有失败时才用该插件站点 origin 作为 Referer 重试一次，已能显示的源不受影响。QuickJS JNI 字符串改为标准 UTF-8 ↔ UTF-16，页面里的补充平面字符（emoji）不再把 htmlQuery 弄成「选择器是空的」。正式 OTA 仍是 1.7.132 / 157。
+- **1.7.206**：插件宿主对齐 hghubx 公开约定（独立实现）：`__hvInvoke` 改为 `fn.call(exports, args, host)`；补 `host.fetchAsync` / `host.browserFetch`（后者走同源 HTTPS 线，不做隔离 WebView 渲染）；`host.auth.token` 按源保存 login/register 返回的 token；列表封面读取 `cover_fallbacks`。测试包 versionCode 231。
 - **1.7.205**：测试包，尚未对外发布，不是对外正式 OTA。1.7.204 在同一场景点击播放闪退：`CmsRangeCache` 是 accessOrder=true 的 LinkedHashMap，`prefix` 在遍历 entry 时执行 `order[key] = slice` 把该窗口挪到最近使用，缓存里超过一条时抛 ConcurrentModificationException。1.7.204 的 `awaitWarmHead` 在 `playback.open` 前调用 `prefix`，详情预热若已写入播放列表和分片，点击播放就崩。改为先快照 entries，遍历结束后再调整 LRU。`get` 同样改为快照后再触碰。测试包 versionCode 230。
 - **1.7.204**：测试包，尚未对外发布，不是对外正式 OTA。MissAV 等插件第一次点播放黑屏转圈、退出再进就能播：冷开时详情/点播放的 HLS 预热还在拉片头，Exo 数据源 open 立刻 playerTaking，cancelIf 丢掉未写完的 Range，播放器只能自己重拉且转圈下没有 KB/s；第二次进程级 resolved 已命中且没有长预热在抢。改为 openCurrent 在 playback.open 前 kickWarmMedia（先登记 warming 再异步预热）并 awaitWarmHead 最多约 2.5s，等 playlist/片头进 CmsRangeCache/CmsMediaHeadCache 后再打开，takePrefix 可直接命中而不必抢取消。进入播放页立刻 keepSpinner/markWait，解析阶段也有转圈。打开看门狗首次无字节/无缓冲推进时改为约 4s 检查（OPEN_WATCHDOG_STALL_MS），有进度仍按 8s 切片最长约 30s。测试包 versionCode 229。
 - **1.7.203**：测试包，尚未对外发布，不是对外正式 OTA。jable 插件播放器黑屏转圈：① 详情页两处点「播放」原先先 `CmsPlayPreheat.playerTaking` 再启动 preheatEpisode，这次点击启动的预热会被自己跳过，正在进行的详情自动预热也会被 cancelIf 停掉；去掉点击处的 playerTaking，只在真正的 Exo 数据源 open（CmsHttpDataSourceFactory.openNetworkInternal、CmsCencDataSource.open）里声明播放器接管，同一地址的在途预热仍按 URL 合并。② playerOwned 只增不减，离开播放页后同一地址的详情预热一直被跳过；改为按播放会话记录占用，CmsPlayerViewModel 创建时登记、onCleared 时释放本会话占用的地址，若另一个仍存活的播放器也占用同一地址则保留。③ 预热被 cancelIf 中途打断时，CmsCencHttp.fetchRange 不再把残缺 body 写入 CmsRangeCache，也不返回给调用方（只有读到流结束或读满响应 Content-Length 才算完整）。CmsTransfer.suppressing 是 ThreadLocal，预热的 rustls 读取在同一线程同步进行，抑制有效。测试包 versionCode 228。

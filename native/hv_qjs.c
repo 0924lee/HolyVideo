@@ -61,6 +61,15 @@ static const char BOOT[] =
     "      });\n"
     "      return pending;\n"
     "    },\n"
+    "    fetchAsync: function(req){\n"
+    "      return new Promise(function(resolve, reject){\n"
+    "        try { resolve(call('fetch', req || {})); }\n"
+    "        catch (error) { reject(error); }\n"
+    "      });\n"
+    "    },\n"
+    "    browserFetch: function(req){\n"
+    "      return call('browserFetch', req || {});\n"
+    "    },\n"
     "    storage: {\n"
     "      get: function(key){ return call('storage.get', {key: String(key)}).value; },\n"
     "      set: function(key, val){ return call('storage.set', {key: String(key), val: val == null ? '' : String(val)}); }\n"
@@ -120,7 +129,7 @@ static const char BOOT[] =
     "  if (typeof fn !== 'function') return JSON.stringify({__hv:'missing'});\n"
     "  var args = {};\n"
     "  if (argsJson) args = JSON.parse(argsJson);\n"
-    "  var result = fn(args);\n"
+    "  var result = fn.call(__hvExports, args, host);\n"
     "  if (result && typeof result.then === 'function') {\n"
     "    return result.then(function(v){\n"
     "      if (typeof v === 'undefined') v = null;\n"
@@ -155,6 +164,107 @@ static int interrupt_handler(JSRuntime *rt, void *opaque) {
     return 0;
 }
 
+
+/* Standard UTF-8 <-> jstring. NewStringUTF / GetStringUTFChars use modified UTF-8
+ * and break supplementary-plane code points (emoji) that QuickJS emits as 4-byte UTF-8. */
+static jstring utf8_to_jstring(JNIEnv *env, const char *utf8) {
+    const unsigned char *p;
+    const unsigned char *end;
+    jchar *chars;
+    size_t cap;
+    size_t n;
+    jstring out;
+    if (utf8 == NULL) utf8 = "";
+    p = (const unsigned char *)utf8;
+    /* Worst case: every byte becomes one UTF-16 unit. */
+    cap = strlen(utf8);
+    chars = (jchar *)malloc((cap + 1) * sizeof(jchar));
+    if (chars == NULL) return NULL;
+    n = 0;
+    end = p + cap;
+    while (p < end) {
+        unsigned int cp;
+        unsigned char b = *p++;
+        if (b < 0x80) {
+            cp = b;
+        } else if ((b & 0xE0) == 0xC0 && p < end) {
+            cp = ((b & 0x1F) << 6) | (*p++ & 0x3F);
+        } else if ((b & 0xF0) == 0xE0 && p + 1 < end) {
+            cp = ((b & 0x0F) << 12) | ((p[0] & 0x3F) << 6) | (p[1] & 0x3F);
+            p += 2;
+        } else if ((b & 0xF8) == 0xF0 && p + 2 < end) {
+            cp = ((b & 0x07) << 18) | ((p[0] & 0x3F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F);
+            p += 3;
+        } else {
+            cp = 0xFFFD;
+        }
+        if (cp > 0x10FFFF) cp = 0xFFFD;
+        if (cp <= 0xFFFF) {
+            chars[n++] = (jchar)cp;
+        } else {
+            cp -= 0x10000;
+            chars[n++] = (jchar)(0xD800 + (cp >> 10));
+            chars[n++] = (jchar)(0xDC00 + (cp & 0x3FF));
+        }
+    }
+    out = (*env)->NewString(env, chars, (jsize)n);
+    free(chars);
+    return out;
+}
+
+static char *jstring_to_utf8(JNIEnv *env, jstring str) {
+    const jchar *chars;
+    jsize len;
+    size_t cap;
+    size_t n;
+    char *out;
+    jsize i;
+    if (str == NULL) {
+        out = (char *)malloc(1);
+        if (out != NULL) out[0] = 0;
+        return out;
+    }
+    chars = (*env)->GetStringChars(env, str, NULL);
+    if (chars == NULL) return NULL;
+    len = (*env)->GetStringLength(env, str);
+    /* Worst case: every code unit is a 3-byte BMP char, or surrogates make 4. */
+    cap = (size_t)len * 3 + 1;
+    out = (char *)malloc(cap);
+    if (out == NULL) {
+        (*env)->ReleaseStringChars(env, str, chars);
+        return NULL;
+    }
+    n = 0;
+    for (i = 0; i < len; i++) {
+        unsigned int cp = chars[i];
+        if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < len) {
+            unsigned int low = chars[i + 1];
+            if (low >= 0xDC00 && low <= 0xDFFF) {
+                cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
+                i++;
+            }
+        }
+        if (cp < 0x80) {
+            out[n++] = (char)cp;
+        } else if (cp < 0x800) {
+            out[n++] = (char)(0xC0 | (cp >> 6));
+            out[n++] = (char)(0x80 | (cp & 0x3F));
+        } else if (cp < 0x10000) {
+            out[n++] = (char)(0xE0 | (cp >> 12));
+            out[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+            out[n++] = (char)(0x80 | (cp & 0x3F));
+        } else {
+            out[n++] = (char)(0xF0 | (cp >> 18));
+            out[n++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+            out[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+            out[n++] = (char)(0x80 | (cp & 0x3F));
+        }
+    }
+    out[n] = 0;
+    (*env)->ReleaseStringChars(env, str, chars);
+    return out;
+}
+
 static JSValue js_bridge(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     HvRuntime *hv = (HvRuntime *)JS_GetContextOpaque(ctx);
     const char *op = NULL;
@@ -170,8 +280,8 @@ static JSValue js_bridge(JSContext *ctx, JSValueConst this_val, int argc, JSValu
     }
     if (argc > 0) op = JS_ToCString(ctx, argv[0]);
     if (argc > 1) payload = JS_ToCString(ctx, argv[1]);
-    jop = (*hv->env)->NewStringUTF(hv->env, op != NULL ? op : "");
-    jpayload = (*hv->env)->NewStringUTF(hv->env, payload != NULL ? payload : "{}");
+    jop = utf8_to_jstring(hv->env, op != NULL ? op : "");
+    jpayload = utf8_to_jstring(hv->env, payload != NULL ? payload : "{}");
     if (op != NULL) JS_FreeCString(ctx, op);
     if (payload != NULL) JS_FreeCString(ctx, payload);
     if (jop == NULL || jpayload == NULL) {
@@ -202,9 +312,9 @@ static JSValue js_bridge(JSContext *ctx, JSValueConst this_val, int argc, JSValu
     if (jresult == NULL) {
         return JS_ThrowInternalError(ctx, "host call failed");
     }
-    result_chars = (*hv->env)->GetStringUTFChars(hv->env, jresult, NULL);
+    result_chars = jstring_to_utf8(hv->env, jresult);
     out = JS_NewString(ctx, result_chars != NULL ? result_chars : "");
-    if (result_chars != NULL) (*hv->env)->ReleaseStringUTFChars(hv->env, jresult, result_chars);
+    free((void *)result_chars);
     return out;
 }
 
@@ -223,12 +333,12 @@ static jstring return_status(JNIEnv *env, int failed, const char *text) {
     size_t len = strlen(text != NULL ? text : "");
     buffer = (char *)malloc(len + 3);
     if (buffer == NULL) {
-        return (*env)->NewStringUTF(env, "1\n脚本运行失败。");
+        return utf8_to_jstring(env, "1\n脚本运行失败。");
     }
     buffer[0] = failed ? '1' : '0';
     buffer[1] = '\n';
     memcpy(buffer + 2, text != NULL ? text : "", len + 1);
-    out = (*env)->NewStringUTF(env, buffer);
+    out = utf8_to_jstring(env, buffer);
     free(buffer);
     return out;
 }
@@ -398,10 +508,10 @@ JNIEXPORT jstring JNICALL Java_com_holyvideo_app_plugin_QuickJsNative_nativeInst
     jstring out;
     (void)cls;
     if (hv == NULL || code == NULL) return return_status(env, 1, "脚本运行失败。");
-    chars = (*env)->GetStringUTFChars(env, code, NULL);
+    chars = jstring_to_utf8(env, code);
     if (chars == NULL) return return_status(env, 1, "脚本运行失败。");
     arg = JS_NewString(hv->ctx, chars);
-    (*env)->ReleaseStringUTFChars(env, code, chars);
+    free((void *)chars);
     out = call_named(env, hv, "__hvInstall", 1, &arg, timeout_ms);
     JS_FreeValue(hv->ctx, arg);
     return out;
@@ -421,13 +531,16 @@ JNIEXPORT jstring JNICALL Java_com_holyvideo_app_plugin_QuickJsNative_nativeCall
     jstring out;
     (void)cls;
     if (hv == NULL || method == NULL) return return_status(env, 1, "脚本运行失败。");
-    method_chars = (*env)->GetStringUTFChars(env, method, NULL);
-    args_chars = args != NULL ? (*env)->GetStringUTFChars(env, args, NULL) : NULL;
-    if (method_chars == NULL) return return_status(env, 1, "脚本运行失败。");
+    method_chars = jstring_to_utf8(env, method);
+    args_chars = args != NULL ? jstring_to_utf8(env, args) : NULL;
+    if (method_chars == NULL) {
+        free((void *)args_chars);
+        return return_status(env, 1, "脚本运行失败。");
+    }
     argv[0] = JS_NewString(hv->ctx, method_chars);
     argv[1] = JS_NewString(hv->ctx, args_chars != NULL ? args_chars : "{}");
-    (*env)->ReleaseStringUTFChars(env, method, method_chars);
-    if (args != NULL && args_chars != NULL) (*env)->ReleaseStringUTFChars(env, args, args_chars);
+    free((void *)method_chars);
+    free((void *)args_chars);
     out = call_named(env, hv, "__hvInvoke", 2, argv, timeout_ms);
     JS_FreeValue(hv->ctx, argv[0]);
     JS_FreeValue(hv->ctx, argv[1]);

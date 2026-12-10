@@ -538,7 +538,7 @@ object PluginPages {
             add(scalar(media?.get(key)))
             add(scalar(images?.get(key)))
         }
-        listOf("pics", "covers", "posters", "thumbs", "thumbnails", "screenshots", "pic_list").forEach { key ->
+        listOf("pics", "covers", "cover_fallbacks", "posters", "thumbs", "thumbnails", "screenshots", "pic_list").forEach { key ->
             addElement(obj[key])
         }
         addElement(media?.get("images"))
