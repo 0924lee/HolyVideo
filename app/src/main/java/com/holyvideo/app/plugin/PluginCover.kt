@@ -217,6 +217,16 @@ internal object CoverRead {
     }
 }
 
+internal sealed class CoverFetch {
+    class Ready(val bytes: ByteArray) : CoverFetch()
+    data object TooLarge : CoverFetch()
+    /** 响应到了，正文不是图片。换下一张候选。 */
+    data object NotImage : CoverFetch()
+    /** 没拿到正文（例如 404 或空包）。保留原地址。 */
+    data object Unavailable : CoverFetch()
+    class Failed(val error: Exception) : CoverFetch()
+}
+
 internal object PluginCoverPull {
     fun image(ok: Boolean, body: ByteArray, spec: CoverCipherSpec?): ByteArray? {
         if (!ok || body.isEmpty()) return null
@@ -228,24 +238,59 @@ internal object PluginCoverPull {
      * Only after that miss does the plugin's own site origin become Referer for one retry.
      */
     suspend fun bytes(url: String, spec: CoverCipherSpec?, siteOrigin: String = ""): ByteArray? {
-        if (!PluginCover.allowed(url)) return null
-        val first = PluginCoverBridge.wire.exchangeCover(
-            PluginHttpRequest(url, "GET", emptyMap(), ByteArray(0), PluginHost.DEFAULT_TIMEOUT),
-        )
-        val opened = image(first.ok, first.body, spec)
-        if (opened != null) return opened
+        return when (val result = fetch(url, spec, siteOrigin)) {
+            is CoverFetch.Ready -> result.bytes
+            is CoverFetch.Failed -> throw result.error
+            CoverFetch.TooLarge, CoverFetch.NotImage, CoverFetch.Unavailable -> null
+        }
+    }
+
+    /**
+     * 先无 Referer。只有响应到了但不是图时才用站点 Referer 重试一次。
+     * 体积超限不会因为加上 Referer 变小。连接失败继续抛出，取消仍然中断。
+     */
+    suspend fun fetch(url: String, spec: CoverCipherSpec?, siteOrigin: String = ""): CoverFetch {
+        if (!PluginCover.allowed(url)) return CoverFetch.NotImage
+        val first = read(PluginHttpRequest(url, "GET", emptyMap(), ByteArray(0), PluginHost.DEFAULT_TIMEOUT))
+        val opened = first.ok?.let { image(it.ok, it.body, spec) }
+        if (opened != null) return CoverFetch.Ready(opened)
+        if (first.kind != CoverFetch.NotImage && first.kind != CoverFetch.Unavailable) return first.kind
         val referer = siteReferer(siteOrigin)
-        if (referer.isEmpty()) return null
-        val second = PluginCoverBridge.wire.exchangeCover(
-            PluginHttpRequest(
-                url,
-                "GET",
-                mapOf("Referer" to referer),
-                ByteArray(0),
-                PluginHost.DEFAULT_TIMEOUT,
-            ),
+        if (referer.isEmpty()) return first.kind
+        val second = read(
+            PluginHttpRequest(url, "GET", mapOf("Referer" to referer), ByteArray(0), PluginHost.DEFAULT_TIMEOUT),
         )
-        return image(second.ok, second.body, spec)
+        val retried = second.ok?.let { image(it.ok, it.body, spec) }
+        if (retried != null) return CoverFetch.Ready(retried)
+        if (second.kind == CoverFetch.TooLarge || second.kind is CoverFetch.Failed) return second.kind
+        if (first.kind == CoverFetch.NotImage || second.kind == CoverFetch.NotImage) return CoverFetch.NotImage
+        return second.kind
+    }
+
+    private suspend fun read(request: PluginHttpRequest): Read {
+        val response = try {
+            PluginCoverBridge.wire.exchangeCover(request)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (tooLarge(error)) return Read(CoverFetch.TooLarge, null)
+            return Read(CoverFetch.Failed(error), null)
+        }
+        val kind = if (response.ok && response.body.isNotEmpty()) CoverFetch.NotImage else CoverFetch.Unavailable
+        return Read(kind, response)
+    }
+
+    private class Read(val kind: CoverFetch, val response: PluginHttpResponse?) {
+        val ok: PluginHttpResponse? get() = response
+    }
+
+    fun tooLarge(error: Throwable): Boolean {
+        var current: Throwable? = error
+        while (current != null) {
+            if (current.message?.contains("响应太大") == true) return true
+            current = current.cause
+        }
+        return false
     }
 
     /** Site origin such as https://57cg9.com becomes https://57cg9.com/ for Referer. */

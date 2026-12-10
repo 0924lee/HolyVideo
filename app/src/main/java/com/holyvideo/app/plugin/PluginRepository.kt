@@ -885,6 +885,53 @@ class PluginRepository(
     }
 
     /**
+     * 资源卡片这张图已经失败。[failedUrl] 若是超限或解不出图，换成下一张候选。
+     * 网络错误保留原地址，避免把慢但有效的封面换掉。
+     */
+    suspend fun repairCover(catalogId: String, failedUrl: String): String = withContext(Dispatchers.IO) {
+        coverGate.withPermit {
+            val catalog = db.catalogs().get(catalogId) ?: return@withPermit ""
+            if (catalog.sourcePlatform != PLATFORM) return@withPermit ""
+            val failed = failedUrl.trim()
+            if (!PluginCover.allowed(failed)) return@withPermit ""
+            if (coverReveals(catalogId, failed)) return@withPermit failed
+            val origin = coverOrigin(catalogId)
+            val cached = cardCoverCandidates(catalogId, origin).filter { it != failed }
+            var pick = preferWorkingCover(catalogId, cached)
+            if (pick.isEmpty() || pick == failed) {
+                val payload = try {
+                    callRaw(catalogId, "home", """{"page":1,"size":20}""", "这个插件没有首页。")
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                if (payload != null) {
+                    storeRaw(catalogId, "home", "", 1, payload)
+                    val ready = PluginPages.withCovers(PluginPages.page(payload, 1), origin)
+                    pick = preferWorkingCover(catalogId, coverCandidates(ready.items).filter { it != failed })
+                }
+            }
+            if (!PluginCover.allowed(pick) || pick == failed) return@withPermit failed
+            val latest = db.catalogs().get(catalogId) ?: return@withPermit failed
+            db.catalogs().upsert(latest.copy(coverUrl = pick))
+            pick
+        }
+    }
+
+    /** 能解出图，或失败原因不是体积超限时，视为这张地址仍可用。 */
+    private suspend fun coverReveals(catalogId: String, url: String): Boolean {
+        if (!PluginCover.allowed(url)) return false
+        return when (
+            val result = PluginCoverPull.fetch(url, coverSpec(catalogId), coverOrigin(catalogId))
+        ) {
+            is CoverFetch.Ready -> true
+            CoverFetch.TooLarge, CoverFetch.NotImage -> false
+            CoverFetch.Unavailable, is CoverFetch.Failed -> true
+        }
+    }
+
+    /**
      * 资源页插件卡片的预览图。卡片只在 catalogs.coverUrl 是 http(s) 时才去拉图，
      * 而插件包一般不带 poster，所以要在浏览时或资源页主动补一张。
      *
@@ -945,7 +992,8 @@ class PluginRepository(
 
     /**
      * 优先挑能真正解出图的地址（黄果等 AES 封面是密文）。
-     * 网络/解密都失败时退回第一张合法 https，避免单测和无网时完全不写。
+     * 网络失败时退回第一张合法 https，避免单测和无网时完全不写。
+     * 已经确认超过封面体积上限的地址不再退回，否则卡片会一直钉在一张拉不下来的图上。
      */
     private suspend fun preferWorkingCover(catalogId: String, candidates: List<String>): String {
         val allowed = candidates.map { it.trim() }.filter { PluginCover.allowed(it) }.distinct()
@@ -953,6 +1001,7 @@ class PluginRepository(
         // 只有一张时不联网探针，避免资源页补图被 CDN 超时拖住。
         if (allowed.size == 1) return allowed.first()
         val spec = coverSpec(catalogId)
+        val oversized = LinkedHashSet<String>()
         for (url in allowed.take(3)) {
             val opened = try {
                 val response = PluginCoverBridge.wire.exchange(
@@ -961,12 +1010,14 @@ class PluginRepository(
                 PluginCoverPull.image(response.ok, response.body, spec)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                if (PluginCoverPull.tooLarge(error)) oversized += url
                 null
             }
             if (opened != null && opened.isNotEmpty()) return url
         }
-        return allowed.first()
+        // A body over the cover limit will fail again on the card. Keep a later address.
+        return allowed.firstOrNull { it !in oversized }.orEmpty()
     }
 
     /** 卡片封面为空、或不是插件封面管线能拉的地址时写入；已有可用封面不覆盖。 */

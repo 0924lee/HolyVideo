@@ -139,6 +139,7 @@ fun LibraryScreen(
         pluginCardCovers = state.pluginCardCovers,
         onCmsCover = model::ensureCmsCover,
         onPluginCover = model::ensurePluginCover,
+        onPluginCoverRepair = model::repairPluginCover,
         title = title,
         extraBottom = extraBottom,
         onBack = onBack,
@@ -246,6 +247,7 @@ internal fun LibraryBody(
     pluginCardCovers: Map<String, String> = emptyMap(),
     onCmsCover: (String) -> Unit = {},
     onPluginCover: (String) -> Unit = {},
+    onPluginCoverRepair: (String, String) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val colors = MiuixTheme.colorScheme
@@ -400,6 +402,7 @@ internal fun LibraryBody(
                 pluginCoverHint = pluginCardCovers[item.id].orEmpty(),
                 onCmsCover = { onCmsCover(item.id) },
                 onPluginCover = { onPluginCover(item.id) },
+                onPluginCoverRepair = { url -> onPluginCoverRepair(item.id, url) },
                 actionsEnabled = frame.actionsEnabled,
                 plate = frame.plate,
                 lift = frame.lift,
@@ -564,6 +567,7 @@ internal fun CatalogCard(
     pluginCoverHint: String = "",
     onCmsCover: (String) -> Unit = {},
     onPluginCover: (String) -> Unit = {},
+    onPluginCoverRepair: (String) -> Unit = {},
     actionsEnabled: Boolean = true,
     plate: Color? = null,
     lift: Float = 1f,
@@ -601,6 +605,10 @@ internal fun CatalogCard(
         delay(650)
         failed = false
         pluginReload += 1
+    }
+    LaunchedEffect(item.id, remote, failed, plugin) {
+        if (!plugin || !failed || remote.isEmpty()) return@LaunchedEffect
+        onPluginCoverRepair(remote)
     }
     val kind = "导入"
     val missing = (item.clipCount - item.playableCount).coerceAtLeast(0)
