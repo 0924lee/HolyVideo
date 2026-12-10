@@ -642,6 +642,21 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 这张预览图失败后换下一张。同一地址只试一次，网络抖动不会改掉还能显示的封面。 */
+    fun repairPluginCover(catalogId: String, failedUrl: String) {
+        if (catalogId.isBlank() || failedUrl.isBlank()) return
+        val key = "repair:$catalogId\u0000${failedUrl.trim()}"
+        synchronized(coverAsked) {
+            if (!coverAsked.add(key)) return
+        }
+        viewModelScope.launch {
+            val cover = runCatching { repository.plugins.repairCover(catalogId, failedUrl) }.getOrDefault("").trim()
+            if (com.holyvideo.app.plugin.PluginCover.allowed(cover) && cover != failedUrl.trim()) {
+                _ui.update { it.copy(pluginCardCovers = it.pluginCardCovers + (catalogId to cover)) }
+            }
+        }
+    }
+
     fun dismissSubscription() {
         probeJob?.cancel()
         _subscription.value = null

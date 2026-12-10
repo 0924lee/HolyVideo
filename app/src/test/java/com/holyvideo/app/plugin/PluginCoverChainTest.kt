@@ -119,6 +119,41 @@ class PluginCoverChainTest {
     }
 
     @Test
+    fun oversizedBodyIsAMissAndDoesNotRetry() = runBlocking {
+        var calls = 0
+        val previousWire = PluginCoverBridge.wire
+        val previousSpec = PluginCoverBridge.spec
+        PluginCoverBridge.bind(
+            PluginWire {
+                calls += 1
+                throw PluginInputException("响应太大。")
+            },
+        ) { null }
+        try {
+            assertNull(PluginCoverPull.bytes(primary, null, "https://57cg9.com"))
+            assertEquals(CoverFetch.TooLarge, PluginCoverPull.fetch(primary, null, "https://57cg9.com"))
+            assertEquals(2, calls)
+        } finally {
+            PluginCoverBridge.bind(previousWire, previousSpec)
+        }
+    }
+
+    @Test
+    fun connectionFailureStillPropagates() = runBlocking {
+        val previousWire = PluginCoverBridge.wire
+        val previousSpec = PluginCoverBridge.spec
+        PluginCoverBridge.bind(PluginWire { throw java.io.IOException("reset") }) { null }
+        try {
+            val error = runCatching { PluginCoverPull.bytes(primary, null, "https://57cg9.com") }.exceptionOrNull()
+            assertTrue(error is java.io.IOException)
+            val fetched = PluginCoverPull.fetch(primary, null, "https://57cg9.com")
+            assertTrue(fetched is CoverFetch.Failed)
+        } finally {
+            PluginCoverBridge.bind(previousWire, previousSpec)
+        }
+    }
+
+    @Test
     fun successfulCoverKeepsEmptyHeaders() = runBlocking {
         val seen = mutableListOf<Map<String, String>>()
         val previousWire = PluginCoverBridge.wire

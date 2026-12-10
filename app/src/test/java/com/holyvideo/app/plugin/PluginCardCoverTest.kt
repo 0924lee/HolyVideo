@@ -253,6 +253,174 @@ class PluginCardCoverTest {
     }
 
     @Test
+    fun oversizedFirstCandidateIsNotPinned() = runBlocking {
+        val previousWire = PluginCoverBridge.wire
+        val previousSpec = PluginCoverBridge.spec
+        val huge = "https://cdn.example/huge.jpg"
+        val small = "https://cdn.example/small.jpg"
+        PluginCoverBridge.bind(
+            PluginWire { request ->
+                if (request.url == huge) throw PluginInputException("响应太大。")
+                PluginHttpResponse(true, 200, request.url, emptyMap(), jpeg)
+            },
+        ) { null }
+        try {
+            val context = RuntimeEnvironment.getApplication()
+            val db = Room.inMemoryDatabaseBuilder(context, HolyVideoDatabase::class.java).build()
+            try {
+                val plugins = PluginRepository(context, db, PluginWire { error("首页由脚本桩返回") }) {
+                    FakeRuntime { method ->
+                        if (method == "home") {
+                            PluginCall.Value(
+                                """{"items":[{"id":"1","title":"过大","pic":"$huge"},{"id":"2","title":"可显示","pic":"$small"}]}""",
+                            )
+                        } else {
+                            PluginCall.Missing
+                        }
+                    }
+                }
+                val document = PluginPackageParser.parse(packageJson("com.example.oversize"))
+                plugins.install(listOf(document), "")
+                val id = document.catalogId
+                assertEquals(small, plugins.ensureCover(id))
+                assertEquals(small, db.catalogs().get(id)?.coverUrl)
+            } finally {
+                db.close()
+            }
+        } finally {
+            PluginCoverBridge.bind(previousWire, previousSpec)
+        }
+    }
+
+    @Test
+    fun storedOversizedCoverIsReplaced() = runBlocking {
+        val previousWire = PluginCoverBridge.wire
+        val previousSpec = PluginCoverBridge.spec
+        val huge = "https://cdn.example/pinned.jpg"
+        val small = "https://cdn.example/next.jpg"
+        PluginCoverBridge.bind(
+            PluginWire { request ->
+                if (request.url == huge) throw PluginInputException("响应太大。")
+                PluginHttpResponse(true, 200, request.url, emptyMap(), jpeg)
+            },
+        ) { null }
+        try {
+            val context = RuntimeEnvironment.getApplication()
+            val db = Room.inMemoryDatabaseBuilder(context, HolyVideoDatabase::class.java).build()
+            try {
+                val plugins = PluginRepository(context, db, PluginWire { error("首页由脚本桩返回") }) {
+                    FakeRuntime { PluginCall.Missing }
+                }
+                val document = PluginPackageParser.parse(packageJson("com.example.pinned"))
+                plugins.install(listOf(document), "")
+                val id = document.catalogId
+                val catalog = db.catalogs().get(id)!!
+                db.catalogs().upsert(catalog.copy(coverUrl = huge))
+                db.plugins().upsertListing(
+                    PluginListingCacheEntity(
+                        catalogId = id,
+                        kind = "home",
+                        query = "",
+                        page = 1,
+                        payload = """{"items":[{"id":"1","pic":"$huge"},{"id":"2","pic":"$small"}]}""",
+                        fetchedAt = System.currentTimeMillis(),
+                    ),
+                )
+                assertEquals(small, plugins.repairCover(id, huge))
+                assertEquals(small, db.catalogs().get(id)?.coverUrl)
+            } finally {
+                db.close()
+            }
+        } finally {
+            PluginCoverBridge.bind(previousWire, previousSpec)
+        }
+    }
+
+    @Test
+    fun networkFailureDoesNotReplaceAStoredCover() = runBlocking {
+        val previousWire = PluginCoverBridge.wire
+        val previousSpec = PluginCoverBridge.spec
+        val current = "https://cdn.example/current.jpg"
+        val other = "https://cdn.example/other.jpg"
+        PluginCoverBridge.bind(PluginWire { throw java.io.IOException("reset") }) { null }
+        try {
+            val context = RuntimeEnvironment.getApplication()
+            val db = Room.inMemoryDatabaseBuilder(context, HolyVideoDatabase::class.java).build()
+            try {
+                val plugins = PluginRepository(context, db, PluginWire { error("首页由脚本桩返回") }) {
+                    FakeRuntime { PluginCall.Missing }
+                }
+                val document = PluginPackageParser.parse(packageJson("com.example.keep"))
+                plugins.install(listOf(document), "")
+                val id = document.catalogId
+                val catalog = db.catalogs().get(id)!!
+                db.catalogs().upsert(catalog.copy(coverUrl = current))
+                db.plugins().upsertListing(
+                    PluginListingCacheEntity(
+                        catalogId = id,
+                        kind = "home",
+                        query = "",
+                        page = 1,
+                        payload = """{"items":[{"id":"1","pic":"$current"},{"id":"2","pic":"$other"}]}""",
+                        fetchedAt = System.currentTimeMillis(),
+                    ),
+                )
+                assertEquals(current, plugins.repairCover(id, current))
+                assertEquals(current, db.catalogs().get(id)?.coverUrl)
+            } finally {
+                db.close()
+            }
+        } finally {
+            PluginCoverBridge.bind(previousWire, previousSpec)
+        }
+    }
+
+    @Test
+    fun undecodablePrimaryYieldsToFallback() = runBlocking {
+        val previousWire = PluginCoverBridge.wire
+        val previousSpec = PluginCoverBridge.spec
+        val primary = "https://cdn.example/cipher.webp"
+        val fallback = "https://cdn.example/plain.jpg"
+        PluginCoverBridge.bind(
+            PluginWire { request ->
+                val body = if (request.url == fallback) jpeg else "ciphertext".toByteArray()
+                PluginHttpResponse(true, 200, request.url, emptyMap(), body)
+            },
+        ) { null }
+        try {
+            val context = RuntimeEnvironment.getApplication()
+            val db = Room.inMemoryDatabaseBuilder(context, HolyVideoDatabase::class.java).build()
+            try {
+                val plugins = PluginRepository(context, db, PluginWire { error("首页由脚本桩返回") }) {
+                    FakeRuntime { PluginCall.Missing }
+                }
+                val document = PluginPackageParser.parse(packageJson("com.example.fallback"))
+                plugins.install(listOf(document), "")
+                val id = document.catalogId
+                // 包里带了 imageDecrypt，但这段正文解不出图；下一张明文图应该顶上。
+                val catalog = db.catalogs().get(id)!!
+                db.catalogs().upsert(catalog.copy(coverUrl = primary))
+                db.plugins().upsertListing(
+                    PluginListingCacheEntity(
+                        catalogId = id,
+                        kind = "home",
+                        query = "",
+                        page = 1,
+                        payload = """{"items":[{"id":"1","pic":"$primary","cover_fallbacks":["$fallback"]}]}""",
+                        fetchedAt = System.currentTimeMillis(),
+                    ),
+                )
+                assertEquals(fallback, plugins.repairCover(id, primary))
+                assertEquals(fallback, db.catalogs().get(id)?.coverUrl)
+            } finally {
+                db.close()
+            }
+        } finally {
+            PluginCoverBridge.bind(previousWire, previousSpec)
+        }
+    }
+
+    @Test
     fun ensureCoverIgnoresNonPluginCatalogs() = runBlocking {
         withCoverBridge {
             val context = RuntimeEnvironment.getApplication()
@@ -276,7 +444,9 @@ class PluginCardCoverTest {
         assertTrue(screen.contains("pluginCoverHint"))
         assertTrue(screen.contains("pluginReload"))
         assertTrue(screen.contains("pluginReload >= 3"))
+        assertTrue(screen.contains("onPluginCoverRepair"))
         val vm = File(root, "app/src/main/java/com/holyvideo/app/ui/LibraryViewModel.kt").readText()
         assertTrue(vm.contains("pluginCardCovers"))
+        assertTrue(vm.contains("repairPluginCover"))
     }
 }
