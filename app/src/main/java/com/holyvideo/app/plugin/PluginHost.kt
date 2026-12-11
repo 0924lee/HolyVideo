@@ -1,5 +1,8 @@
 package com.holyvideo.app.plugin
 
+import com.holyvideo.app.cms.CmsError
+import com.holyvideo.app.cms.CmsMessages
+import com.holyvideo.app.cms.CmsTlsSignal
 import com.holyvideo.app.cms.CmsUrls
 import org.jsoup.Jsoup
 import java.math.BigInteger
@@ -161,8 +164,25 @@ class PluginHost(
         } catch (cancelled: CancellationException) {
             failed("请求已取消", "请求已取消")
         } catch (error: Exception) {
-            failed("宿主调用失败。", "宿主调用失败。")
+            val message = hostCallMessage(error)
+            failed(message, message)
         }
+    }
+
+    /** Prefer the concrete network/CMS reason over a generic host failure label. */
+    private fun hostCallMessage(error: Exception): String {
+        generateSequence(error as Throwable) { it.cause }.forEach { item ->
+            when (item) {
+                is PluginInputException -> return item.userFacing ?: item.message ?: "失败"
+                is CmsError -> {
+                    val text = item.message?.trim().orEmpty()
+                    if (text.isNotEmpty()) return text
+                }
+                is CmsTlsSignal -> return CmsMessages.headline(item)
+            }
+        }
+        val raw = error.message?.trim().orEmpty()
+        return raw.ifBlank { "宿主调用失败。" }
     }
 
     private fun perform(op: String, payload: String): String {
@@ -184,6 +204,7 @@ class PluginHost(
             "auth" -> buildJsonObject { put("token", authToken) }.toString()
             "browserFetch" -> browserFetch(body)
             "crypto.sha256" -> binary(sha256(bytesOf(body)))
+            "crypto.sha256Hex" -> buildJsonObject { put("hex", hexEncode(sha256(bytesOf(body)))) }.toString()
             "crypto.hmacSha256" -> binary(hmac(bytesOf(body, "key"), bytesOf(body, "data")))
             "crypto.randomBytes" -> binary(random(intOf(body, "n")))
             "crypto.base64Encode" -> binary(bytesOf(body))

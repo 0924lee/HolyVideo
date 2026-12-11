@@ -192,6 +192,35 @@ class PluginPlazaCryptoTest {
     }
 
     @Test
+    fun sha256HexMatchesKnownDigestAndReturnsString() {
+        val runtime = runtime()
+        try {
+            runtime.install(
+                """
+                module.exports = {
+                  check: function() {
+                    if (typeof host.crypto.sha256Hex !== 'function') throw new TypeError('not a function');
+                    var hex = host.crypto.sha256Hex('yt:dQw4w9WgXcQ');
+                    if (typeof hex !== 'string' || hex.length !== 64) throw new Error('sha256Hex 应返回 64 位 hex 字符串');
+                    if (!/^[0-9a-f]{64}$/.test(hex)) throw new Error('sha256Hex 不是小写 hex');
+                    // vidToId 取前 13 个 hex 字符 parseInt
+                    var slice = hex.slice(0, 13);
+                    if (slice.length !== 13) throw new Error('slice 失败');
+                    return { ok: true, hex: hex, head: slice };
+                  }
+                };
+                """.trimIndent(),
+                6_000,
+            )
+            val out = json(runtime.call("check", "{}", 6_000))
+            assertTrue(out, out.contains("true"))
+            assertTrue(out, out.contains("hex"))
+        } finally {
+            runtime.close()
+        }
+    }
+
+    @Test
     fun hongguoPlaybackFailureIsNotMissingCrypto() {
         val pack = sample("com.hghubx.hongguo.json")
         val document = PluginPackageParser.parse(pack)

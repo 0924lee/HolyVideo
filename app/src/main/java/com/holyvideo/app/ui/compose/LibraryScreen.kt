@@ -446,8 +446,9 @@ internal fun catalogCoverSide(cardWidth: Dp): Dp {
 }
 
 /**
- * 四颗键的单行宽度加间距能否放进按钮行。
+ * 四颗键（更新/改名/移除/播放）的单行宽度加间距能否放进按钮行。
  * 放不下时调用方只收起最后一颗「播放」，前三颗始终留下。
+ * 插件卡另有 Cookie 键时调用方直接不显示「播放」，不再走此宽度探测。
  */
 internal fun catalogPlayFits(availablePx: Int, buttonWidthsPx: List<Int>, gapPx: Int): Boolean {
     if (buttonWidthsPx.size < 4) return true
@@ -703,7 +704,8 @@ internal fun CatalogCard(
                         Spacer(Modifier.width(with(LocalDensity.current) { (textWidthPx + pad).toDp() }).height(1.dp))
                     }.first().measure(Constraints(maxWidth = 4096)).width
                 }
-                val showPlay = catalogPlayFits(actionBudget, buttonWidths, gap)
+                // 有 Cookie 键时不再显示「播放」，避免五颗键把「播放」挤到下一行。
+                val showPlay = onPluginCookie == null && catalogPlayFits(actionBudget, buttonWidths, gap)
                 val textPlaceable = subcompose("copy") {
                     Column(Modifier.fillMaxWidth()) {
                         Column(
