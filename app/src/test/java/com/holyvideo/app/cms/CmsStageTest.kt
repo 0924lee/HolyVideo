@@ -404,4 +404,18 @@ class CmsStageTest {
         assertTrue(CmsWaitCue.visible(CmsWait.Buffering, elapsedMs = CmsWaitCue.REBUFFER_GRACE_MS))
     }
 
+
+    @Test
+    fun episodeAttachAffectedCoversSettledAndStandbyOnly() {
+        assertEquals(
+            listOf(2, 3, 1),
+            CmsEpisodeAttach.affected(prevSettled = 2, settled = 3, prevStandby = 3, standby = 1),
+        )
+        assertEquals(
+            listOf(5),
+            CmsEpisodeAttach.affected(prevSettled = 5, settled = 5, prevStandby = -1, standby = -1),
+        )
+        assertTrue(CmsEpisodeAttach.affected(-1, -1, -1, -1).isEmpty())
+    }
+
 }

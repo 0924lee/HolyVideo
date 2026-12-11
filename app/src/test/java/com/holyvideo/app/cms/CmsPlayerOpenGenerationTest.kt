@@ -20,6 +20,9 @@ class CmsPlayerOpenGenerationTest {
         assertTrue(select.contains("openCurrentOrRetry(next, generation = generation)"))
         assertTrue(select.contains("standbyAdoptPending"))
         assertTrue(select.contains("standbyPreparing == index"))
+        // Cold episode open must pause (keep last frame), not stop() which clears the surface.
+        assertTrue(select.contains("playback.pause()"))
+        assertFalse(select.contains("playback.player.stop()"))
         // Must adopt even after prepareStandby's job finished (open returned, not yet BUFFERING).
         assertFalse(select.contains("standbyJob?.isActive == true"))
         val idle = model.substringAfter("fun onEpisodePagerIdle").substringBefore("fun nextEpisode")

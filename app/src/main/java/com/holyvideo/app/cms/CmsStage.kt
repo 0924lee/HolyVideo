@@ -607,6 +607,24 @@ object CmsLandscapeBarMetrics {
  * A fitted frame leaves the page poster visible around the picture.
  * When showPoster is false, swipe neighbors stay black — no episode poster flash.
  */
+
+/** Pager pages whose surface attachment may change after settled/standby updates. */
+object CmsEpisodeAttach {
+    fun affected(
+        prevSettled: Int,
+        settled: Int,
+        prevStandby: Int,
+        standby: Int,
+    ): List<Int> {
+        val out = LinkedHashSet<Int>(4)
+        if (prevSettled >= 0) out.add(prevSettled)
+        if (settled >= 0) out.add(settled)
+        if (prevStandby >= 0) out.add(prevStandby)
+        if (standby >= 0) out.add(standby)
+        return out.toList()
+    }
+}
+
 object CmsPageCover {
     fun shown(showPoster: Boolean, position: Int, settled: Int): Boolean {
         // Adjacent pager pages follow showPoster; do not flash cover while swiping.
