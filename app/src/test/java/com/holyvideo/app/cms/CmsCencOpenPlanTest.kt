@@ -61,6 +61,55 @@ class CmsCencOpenPlanTest {
         assertEquals(CmsCencOpenPlan.WARM_AHEAD, 6)
         assertEquals(CmsCencOpenPlan.WARM_BEHIND, 2)
         assertEquals(8L * 1024L * 1024L, CmsCencOpenPlan.WARM_HEAD_BYTES)
+        assertEquals(1, CmsCencOpenPlan.WARM_CONCURRENCY)
+    }
+
+    @Test
+    fun warmMediaTargetsSkipNextAndKeepPriorityOrder() {
+        // Next (3) is skipped for standby; remaining ahead then behind.
+        assertEquals(
+            listOf(4, 5, 6, 7, 8, 1, 0),
+            CmsCencOpenPlan.warmMediaTargets(current = 2, episodeCount = 10),
+        )
+        assertEquals(
+            listOf(3, 4, 5, 6, 7, 8, 1, 0),
+            CmsCencOpenPlan.warmMediaTargets(current = 2, episodeCount = 10, skipNext = false),
+        )
+        // On the last episode there is no next to skip.
+        assertEquals(
+            listOf(8, 7),
+            CmsCencOpenPlan.warmMediaTargets(current = 9, episodeCount = 10),
+        )
+        // Priority after skipping next: farther ahead, then behind.
+        assertEquals(
+            listOf(3, 0),
+            CmsCencOpenPlan.warmMediaTargets(current = 1, episodeCount = 5, ahead = 2, behind = 1),
+        )
+        assertEquals(
+            listOf(2, 3, 0),
+            CmsCencOpenPlan.warmMediaTargets(
+                current = 1,
+                episodeCount = 5,
+                ahead = 2,
+                behind = 1,
+                skipNext = false,
+            ),
+        )
+    }
+
+    @Test
+    fun warmOutOfWindowDropsRolledAwayIndices() {
+        assertEquals(
+            listOf(1, 9),
+            CmsCencOpenPlan.warmOutOfWindow(
+                active = listOf(3, 4, 1, 9),
+                window = listOf(3, 4, 5, 2),
+            ),
+        )
+        assertEquals(
+            emptyList<Int>(),
+            CmsCencOpenPlan.warmOutOfWindow(active = listOf(3, 4), window = listOf(3, 4, 5)),
+        )
     }
 
     @Test
@@ -131,7 +180,11 @@ class CmsCencOpenPlanTest {
         val model = java.io.File("src/main/java/com/holyvideo/app/cms/CmsPlayerViewModel.kt").readText()
         assertTrue(model.contains("warmMedia = true"))
         assertTrue(model.contains("CmsCencOpenPlan.warmIndices"))
-        assertTrue(model.contains("CmsCencOpenPlan.warmIndices(loaded.episodeIndex, episodes.size)"))
+        assertTrue(model.contains("CmsCencOpenPlan.warmMediaTargets"))
+        assertTrue(model.contains("CmsCencOpenPlan.warmOutOfWindow"))
+        assertTrue(model.contains("warmGate"))
+        assertTrue(model.contains("warmCancelFlags"))
+        assertTrue(model.contains("WARM_CONCURRENCY"))
         assertTrue(!model.contains("radius = 2"))
         // Neighbor media warm goes through CmsPlayPreheat (CENC / HLS / progressive).
         assertTrue(model.contains("CmsPlayPreheat.warmMedia"))
@@ -141,7 +194,11 @@ class CmsCencOpenPlanTest {
         assertTrue(model.contains("scheduleStandby"))
         assertTrue(model.contains("standbyStillWanted"))
         assertTrue(model.contains("keepWarmEpisode"))
+        assertTrue(model.contains("healthyPlaySlices"))
         assertTrue(!model.contains("prefetchJob"))
+        val preheatSrc = java.io.File("src/main/java/com/holyvideo/app/cms/CmsPlayPreheat.kt").readText()
+        assertTrue(preheatSrc.contains("cancelIf: () -> Boolean = { false }"))
+        assertTrue(preheatSrc.contains("playerOwns(play.url) || cancelIf()"))
         val preheat = java.io.File("src/main/java/com/holyvideo/app/cms/CmsPlayPreheat.kt").readText()
         assertTrue(preheat.contains("CmsCencSessions.warm"))
         assertTrue(preheat.contains("CmsMediaHeadCache.warm"))

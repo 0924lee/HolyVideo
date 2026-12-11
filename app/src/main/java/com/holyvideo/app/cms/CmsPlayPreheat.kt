@@ -282,9 +282,10 @@ internal object CmsPlayPreheat {
         apiOrigin: String,
         attachSite: Boolean,
         play: PluginPlayResult,
+        cancelIf: () -> Boolean = { false },
     ) {
         if (play.url.isBlank()) return
-        if (playerOwns(play.url)) return
+        if (playerOwns(play.url) || cancelIf()) return
         val created = CompletableFuture<Unit>()
         val prior = warming.putIfAbsent(play.url, created)
         if (prior != null) {
@@ -294,12 +295,12 @@ internal object CmsPlayPreheat {
             return
         }
         try {
-            if (playerOwns(play.url)) return
+            if (playerOwns(play.url) || cancelIf()) return
             // Preheat shares CmsRustls with the live player. Hide those bytes from
             // the spinner speed + open watchdog so a lingering detail warm cannot
             // look like Exo progress after [CmsPlayerActivity] has started.
             CmsTransfer.suppressing {
-                warmMediaUnlocked(appContext, apiOrigin, attachSite, play)
+                warmMediaUnlocked(appContext, apiOrigin, attachSite, play, cancelIf)
             }
         } finally {
             warming.remove(play.url, created)
@@ -312,8 +313,9 @@ internal object CmsPlayPreheat {
         apiOrigin: String,
         attachSite: Boolean,
         play: PluginPlayResult,
+        cancelIf: () -> Boolean = { false },
     ) {
-        if (playerOwns(play.url)) return
+        if (playerOwns(play.url) || cancelIf()) return
         val headers = LinkedHashMap<String, String>()
         CmsPlayHeaders.extra(play.url).forEach { (key, value) ->
             if (key.equals("Range", true) || key.equals("Host", true)) return@forEach
@@ -344,7 +346,7 @@ internal object CmsPlayPreheat {
                     connector = CmsConnector(),
                     keySet = CmsMp4Cenc.KeySet(decrypt.key, decrypt.kid),
                     headBytes = CmsCencOpenPlan.WARM_HEAD_BYTES,
-                    cancelIf = { CmsPlayPreheat.playerOwns(play.url) },
+                    cancelIf = { CmsPlayPreheat.playerOwns(play.url) || cancelIf() },
                 )
             }
             return
@@ -358,7 +360,7 @@ internal object CmsPlayPreheat {
                         headers = headers,
                         browser = browser,
                         connector = CmsConnector(),
-                        cancelIf = { CmsPlayPreheat.playerOwns(play.url) },
+                        cancelIf = { CmsPlayPreheat.playerOwns(play.url) || cancelIf() },
                     )
                 }
                 if (kind == CmsMediaKind.Hls) return
@@ -373,7 +375,7 @@ internal object CmsPlayPreheat {
                 browser = browser,
                 connector = CmsConnector(),
                 headBytes = CmsCencOpenPlan.WARM_HEAD_BYTES,
-                cancelIf = { CmsPlayPreheat.playerOwns(play.url) },
+                cancelIf = { CmsPlayPreheat.playerOwns(play.url) || cancelIf() },
             )
         }
     }
