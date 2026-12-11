@@ -94,6 +94,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     private var started = false
     private var pendingSeekMs = -1L
     private var pendingSeekResume = true
+    private var seekWait: CmsSeekWait.Tracker? = null
     private val resolvedPlayback = ConcurrentHashMap<String, com.holyvideo.app.plugin.PluginPlayResult>()
     private val resolvingPlayback = ConcurrentHashMap<String, CompletableDeferred<com.holyvideo.app.plugin.PluginPlayResult?>>()
     private var seenHeights: List<Int>? = null
@@ -245,6 +246,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
         pendingSeekMs = -1L
         CmsTransfer.reset()
+        seekWait = CmsSeekWait.arm()
         markWait(CmsWaitEvent.Seek)
         playback.seekTo(target)
         if (resume) playback.play() else playback.pause()
@@ -436,9 +438,11 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         val positive = playback.videoHeights().filter { it > 0 }.distinct().sorted()
         val current = playback.videoHeight()
         val mode = reconcileQuality(positive)
+        val position = playback.position()
+        resolveSeekWait(position)
         _ui.update {
             it.copy(
-                positionMs = playback.position(),
+                positionMs = position,
                 playing = playback.player.playbackState == Player.STATE_READY && playback.player.playWhenReady,
                 qualities = CmsQualities.choices(positive),
                 qualityHeight = current,
@@ -1107,6 +1111,7 @@ private suspend fun resolveLazy(
         val clamped = target.coerceIn(0L, duration)
         pendingSeekMs = -1L
         CmsTransfer.reset()
+        seekWait = CmsSeekWait.arm()
         markWait(CmsWaitEvent.Seek)
         playback.seekTo(clamped)
         if (pendingSeekResume) playback.play() else playback.pause()
@@ -1114,6 +1119,9 @@ private suspend fun resolveLazy(
     }
 
     private fun onPlaybackEnded() {
+        if (_ui.value.wait == CmsWait.Seeking || _ui.value.wait == CmsWait.Buffering) {
+            markWait(CmsWaitEvent.PausedReady)
+        }
         val hasNext = _ui.value.episodeIndex + 1 < _ui.value.episodeTitles.size
         when (PlaybackAdvance.afterEnded(settings.loop, settings.autoNext, hasNext)) {
             PlaybackAdvance.Action.ReplayCurrent -> {
@@ -1141,10 +1149,32 @@ private suspend fun resolveLazy(
         _ui.update { it.copy(durationMs = window.durationMs, seekable = window.seekable, live = window.live) }
     }
 
+    private fun resolveSeekWait(positionMs: Long) {
+        val tracker = seekWait ?: return
+        if (_ui.value.wait != CmsWait.Seeking) {
+            seekWait = null
+            return
+        }
+        val player = playback.player
+        val (next, clear) = CmsSeekWait.onSample(
+            tracker = tracker,
+            positionMs = positionMs,
+            active = player.playWhenReady,
+            paused = !player.playWhenReady,
+            seeking = false,
+            ended = player.playbackState == Player.STATE_ENDED,
+        )
+        seekWait = next
+        if (clear) {
+            markWait(if (player.playWhenReady) CmsWaitEvent.Playing else CmsWaitEvent.PausedReady)
+        }
+    }
+
     private fun markWait(event: CmsWaitEvent) {
         val now = SystemClock.elapsedRealtime()
         _ui.update {
             val next = CmsWaitCue.next(it.wait, event)
+            if (next != CmsWait.Seeking) seekWait = null
             if (next == it.wait) it else it.copy(wait = next, waitSinceMs = now)
         }
     }

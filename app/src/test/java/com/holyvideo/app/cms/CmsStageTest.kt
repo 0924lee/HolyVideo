@@ -63,7 +63,7 @@ class CmsStageTest {
     }
 
     @Test
-    fun waitSpinnerShowsImmediatelyForOpenAndSeek() {
+    fun waitSpinnerUsesGraceForOpenSeekAndBuffer() {
         assertEquals(CmsWait.Opening, CmsWaitCue.next(CmsWait.Off, CmsWaitEvent.Open))
         assertEquals(CmsWait.Opening, CmsWaitCue.next(CmsWait.Opening, CmsWaitEvent.Buffer))
         assertEquals(CmsWait.Seeking, CmsWaitCue.next(CmsWait.Off, CmsWaitEvent.Seek))
@@ -73,10 +73,15 @@ class CmsStageTest {
         assertEquals(CmsWait.Off, CmsWaitCue.next(CmsWait.Seeking, CmsWaitEvent.Playing))
         assertEquals(CmsWait.Off, CmsWaitCue.next(CmsWait.Opening, CmsWaitEvent.Failed))
         assertEquals(CmsWait.Off, CmsWaitCue.next(CmsWait.Buffering, CmsWaitEvent.PausedReady))
-        assertTrue(CmsWaitCue.visible(CmsWait.Opening, 0L))
-        assertTrue(CmsWaitCue.visible(CmsWait.Seeking, 0L))
+        assertTrue(CmsWaitCue.dimImmediate(CmsWait.Opening))
+        assertTrue(CmsWaitCue.dimImmediate(CmsWait.Seeking))
+        assertFalse(CmsWaitCue.dimImmediate(CmsWait.Buffering))
+        assertFalse(CmsWaitCue.visible(CmsWait.Opening, 0L))
+        assertFalse(CmsWaitCue.visible(CmsWait.Seeking, 0L))
+        assertTrue(CmsWaitCue.visible(CmsWait.Opening, CmsWaitCue.WAIT_GRACE_MS))
+        assertTrue(CmsWaitCue.visible(CmsWait.Seeking, CmsWaitCue.WAIT_GRACE_MS))
         assertFalse(CmsWaitCue.visible(CmsWait.Buffering, 100L))
-        assertTrue(CmsWaitCue.visible(CmsWait.Buffering, CmsWaitCue.REBUFFER_GRACE_MS))
+        assertTrue(CmsWaitCue.visible(CmsWait.Buffering, CmsWaitCue.WAIT_GRACE_MS))
         assertFalse(CmsWaitCue.visible(CmsWait.Off, 5_000L))
     }
 
@@ -390,8 +395,10 @@ class CmsStageTest {
     }
 
     @Test
-    fun openingStaysVisibleImmediately() {
-        assertTrue(CmsWaitCue.visible(CmsWait.Opening, elapsedMs = 0L))
+    fun openingDimsImmediatelyButSpinnerWaits() {
+        assertTrue(CmsWaitCue.dimImmediate(CmsWait.Opening))
+        assertFalse(CmsWaitCue.visible(CmsWait.Opening, elapsedMs = 0L))
+        assertTrue(CmsWaitCue.visible(CmsWait.Opening, elapsedMs = CmsWaitCue.WAIT_GRACE_MS))
         assertEquals(CmsWait.Opening, CmsWaitCue.next(CmsWait.Off, CmsWaitEvent.Open))
         assertEquals(CmsWait.Off, CmsWaitCue.next(CmsWait.Opening, CmsWaitEvent.Playing))
     }
@@ -401,7 +408,7 @@ class CmsStageTest {
         assertEquals(CmsWait.Opening, CmsWaitCue.next(CmsWait.Opening, CmsWaitEvent.Buffer))
         assertEquals(CmsWait.Buffering, CmsWaitCue.next(CmsWait.Off, CmsWaitEvent.Buffer))
         assertFalse(CmsWaitCue.visible(CmsWait.Buffering, elapsedMs = 0L))
-        assertTrue(CmsWaitCue.visible(CmsWait.Buffering, elapsedMs = CmsWaitCue.REBUFFER_GRACE_MS))
+        assertTrue(CmsWaitCue.visible(CmsWait.Buffering, elapsedMs = CmsWaitCue.WAIT_GRACE_MS))
     }
 
 
@@ -416,6 +423,28 @@ class CmsStageTest {
             CmsEpisodeAttach.affected(prevSettled = 5, settled = 5, prevStandby = -1, standby = -1),
         )
         assertTrue(CmsEpisodeAttach.affected(-1, -1, -1, -1).isEmpty())
+    }
+
+    @Test
+    fun seekWaitClearsAfterTwoAdvances() {
+        var tracker = CmsSeekWait.arm()
+        var clear = false
+        var pair = CmsSeekWait.onSample(tracker, 1_000L, active = true, paused = false, seeking = false, ended = false)
+        tracker = pair.first!!
+        assertFalse(pair.second)
+        pair = CmsSeekWait.onSample(tracker, 1_060L, active = true, paused = false, seeking = false, ended = false)
+        tracker = pair.first!!
+        assertFalse(pair.second)
+        pair = CmsSeekWait.onSample(tracker, 1_120L, active = true, paused = false, seeking = false, ended = false)
+        assertTrue(pair.second)
+        assertNull(pair.first)
+    }
+
+    @Test
+    fun homePreviewGateLoadsNearbyRailsOnly() {
+        assertEquals(setOf(0, 1), CmsHomePreviewGate.want(5, firstRail = -1, lastRail = -1))
+        assertEquals(setOf(0, 1, 2, 3), CmsHomePreviewGate.want(5, firstRail = 2, lastRail = 2))
+        assertEquals(setOf(0, 1), CmsHomePreviewGate.want(2, firstRail = 0, lastRail = 1))
     }
 
 }

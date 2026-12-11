@@ -417,9 +417,13 @@ enum class CmsWait { Off, Opening, Seeking, Buffering }
 
 enum class CmsWaitEvent { Open, Seek, Buffer, Playing, PausedReady, Failed }
 
-/** When the subscription player shows the center spinner. */
+/** When the subscription player shows the center spinner / dim. */
 object CmsWaitCue {
     const val REBUFFER_GRACE_MS = 400L
+    /** Short delay before the ring for open, seek, and rebuffer so brief waits do not flash. */
+    const val WAIT_GRACE_MS = 400L
+    /** Progress step used to clear a stuck seek wait when playback advances without a playing event. */
+    const val SEEK_PROGRESS_MS = 50L
 
     fun next(current: CmsWait, event: CmsWaitEvent): CmsWait = when (event) {
         CmsWaitEvent.Open -> CmsWait.Opening
@@ -431,13 +435,56 @@ object CmsWaitCue {
         }
     }
 
-    /** First open and a seek show at once. A later rebuffer waits out a short flicker. */
-    fun visible(wait: CmsWait, elapsedMs: Long, graceMs: Long = REBUFFER_GRACE_MS): Boolean {
+    /**
+     * Opening and Seeking dim the retained frame immediately (1.7.210 episode switch).
+     * The brass ring itself waits out [WAIT_GRACE_MS] for open, seek, and rebuffer.
+     */
+    fun dimImmediate(wait: CmsWait): Boolean = wait == CmsWait.Opening || wait == CmsWait.Seeking
+
+    fun visible(wait: CmsWait, elapsedMs: Long, graceMs: Long = WAIT_GRACE_MS): Boolean {
         val elapsed = elapsedMs.coerceAtLeast(0L)
         return when (wait) {
             CmsWait.Off -> false
-            CmsWait.Opening, CmsWait.Seeking -> true
-            CmsWait.Buffering -> elapsed >= graceMs
+            CmsWait.Opening, CmsWait.Seeking, CmsWait.Buffering -> elapsed >= graceMs
+        }
+    }
+}
+
+/**
+ * After a seek, some players keep waiting without another playing callback even though
+ * the clock is advancing (near the end of a clip). Two real advances clear that wait.
+ */
+object CmsSeekWait {
+    data class Tracker(val positionMs: Long? = null, val advanced: Boolean = false)
+
+    fun arm(): Tracker = Tracker()
+
+    fun onSeeking(tracker: Tracker): Tracker = tracker.copy(positionMs = null, advanced = false)
+
+    /**
+     * @return updated tracker (null when the wait should clear) and whether to clear.
+     */
+    fun onSample(
+        tracker: Tracker,
+        positionMs: Long,
+        active: Boolean,
+        paused: Boolean,
+        seeking: Boolean,
+        ended: Boolean,
+        stepMs: Long = CmsWaitCue.SEEK_PROGRESS_MS,
+    ): Pair<Tracker?, Boolean> {
+        if (paused || ended) return tracker to false
+        if (!active || seeking) return tracker to false
+        val marked = tracker.positionMs
+        if (marked == null) return tracker.copy(positionMs = positionMs) to false
+        val delta = positionMs - marked
+        return when {
+            delta >= stepMs -> {
+                if (tracker.advanced) null to true
+                else tracker.copy(positionMs = positionMs, advanced = true) to false
+            }
+            delta <= -stepMs -> tracker.copy(positionMs = positionMs, advanced = false) to false
+            else -> tracker to false
         }
     }
 }

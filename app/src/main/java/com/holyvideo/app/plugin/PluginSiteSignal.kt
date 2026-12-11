@@ -52,4 +52,20 @@ internal object PluginSiteSignals {
         val signal = parse(message) ?: return message
         return signal.userMessage
     }
+
+    private val embeddedPrefix = Regex(
+        "(?:" + Regex.escape(COOKIE_PREFIX) + "|" + Regex.escape(VERIFY_PREFIX) + ")\\s*",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * Text for the screen only. Drops the internal SRC_SITE_VERIFY: / SRC_COOKIE_REQUIRED:
+     * markers wherever they sit (for example after "失败："). Stored error strings keep the
+     * marker so the "去验证" check is unchanged.
+     */
+    fun displayText(message: String): String {
+        val shown = stripForDisplay(message)
+        if (!embeddedPrefix.containsMatchIn(shown)) return shown
+        return embeddedPrefix.replace(shown, "").trim()
+    }
 }

@@ -308,6 +308,16 @@ class PluginLoadNetworkTest {
         assertNull(CmsHomeMemory.recall("memory-0"))
         assertEquals(1, CmsHomeMemory.recall("memory-4")?.doors?.size)
     }
+
+    @Test
+    fun homeMemoryForgetDropsSnapshot() {
+        val door = listOf(CmsDoor(CmsDoorKind.Latest, "最近上新"))
+        val rail = listOf(CmsRailRow(CmsRail(CmsRailKind.Latest, "home", "最近上新"), emptyList()))
+        CmsHomeMemory.keep("forget-me", door, rail)
+        assertEquals(1, CmsHomeMemory.recall("forget-me")?.doors?.size)
+        CmsHomeMemory.forget("forget-me")
+        assertNull(CmsHomeMemory.recall("forget-me"))
+    }
 }
 
 private class PinnedRuntime(

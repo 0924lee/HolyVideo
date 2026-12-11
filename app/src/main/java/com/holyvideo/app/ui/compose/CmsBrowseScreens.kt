@@ -125,6 +125,7 @@ import com.holyvideo.app.cms.CmsDoorLayout
 import com.holyvideo.app.cms.CmsHomeLayout
 import com.holyvideo.app.cms.CmsHomeLoading
 import com.holyvideo.app.cms.CmsHomePlan
+import com.holyvideo.app.cms.CmsHomePreviewGate
 import com.holyvideo.app.cms.CmsTagDirectory
 import com.holyvideo.app.cms.CmsListCopy
 import com.holyvideo.app.cms.CmsPage
@@ -230,6 +231,9 @@ fun CmsSourceScreen(
     var loadingMore by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var refresh by remember { mutableIntStateOf(0) }
+    var plannedRails by remember { mutableStateOf<List<CmsRail>>(emptyList()) }
+    var homeVerifyHalt by remember { mutableStateOf(false) }
+    val homePreviewHalt = remember(catalogId, refresh) { java.util.concurrent.atomic.AtomicBoolean(false) }
     var sourceMenu by remember { mutableStateOf(false) }
     val sourceMenuAnchor = rememberGlassPopupAnchor()
     var searchFallback by remember { mutableStateOf(false) }
@@ -243,6 +247,7 @@ fun CmsSourceScreen(
     val density = LocalDensity.current
     val motion = CmsMotionClock.contentMs(rememberAnimatorScale())
     val listFade = remember { Animatable(0f) }
+    val homeScope = rememberCoroutineScope()
     LaunchedEffect(catalogId, submitted, place.cmsListKind, refresh) {
         listFade.snapTo(0f)
     }
@@ -252,6 +257,14 @@ fun CmsSourceScreen(
     }
     val sheet by library.pluginSheet.collectAsStateWithLifecycle()
     val updating by library.pluginUpdating.collectAsStateWithLifecycle()
+    LaunchedEffect(catalogId) {
+        library.pluginUpdated.collect { id ->
+            if (id != catalogId) return@collect
+            loading = true
+            error = ""
+            refresh += 1
+        }
+    }
     val openSheet = sheet?.takeIf { it.catalogId == catalogId }
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val headerSeed = with(density) {
@@ -276,6 +289,8 @@ fun CmsSourceScreen(
     LaunchedEffect(catalogId, refresh, plugin, listing, catalogReady) {
         if (listing || submitted.isNotEmpty()) return@LaunchedEffect
         if (!cmsSourceCanLoad(catalogId, catalogReady)) return@LaunchedEffect
+        homePreviewHalt.set(false)
+        homeVerifyHalt = false
         val remembered = if (refresh == 0) CmsHomeMemory.recall(catalogId) else null
         if (remembered != null) {
             doors = remembered.doors
@@ -298,27 +313,86 @@ fun CmsSourceScreen(
         }
         if (plugin) {
             val plan = if (document != null) CmsHomePlan.plugin(document) else CmsHomeLayout(emptyList(), emptyList())
-            publishHome(app, plugin, catalogId, force, document, plan, rails) { nextDoors, nextRails, busy ->
+            plannedRails = plan.rails
+            doors = plan.doors.ifEmpty { doors }
+            val want = CmsHomePreviewGate.want(plan.rails.size, firstRail = 0, lastRail = CmsHomePreviewGate.INITIAL - 1)
+            publishHome(app, plugin, catalogId, force, document, plan, rails, want, homePreviewHalt) { nextDoors, nextRails, busy, verifyError ->
                 doors = nextDoors
                 rails = nextRails
                 loading = busy
+                if (!verifyError.isNullOrBlank()) {
+                    error = verifyError
+                    homeVerifyHalt = true
+                }
             }
         } else {
+            plannedRails = emptyList()
             var seen: List<String>? = null
             app.repository.cms.categoriesFlow(catalogId, force).collect { categories ->
                 val ids = categories.map { it.typeId }
                 if (seen == ids) return@collect
                 seen = ids
                 val plan = CmsHomePlan.subscription(categories)
-                publishHome(app, false, catalogId, force, null, plan, rails) { nextDoors, nextRails, busy ->
+                plannedRails = plan.rails
+                val want = CmsHomePreviewGate.want(plan.rails.size, firstRail = 0, lastRail = CmsHomePreviewGate.INITIAL - 1)
+                publishHome(app, false, catalogId, force, null, plan, rails, want, homePreviewHalt) { nextDoors, nextRails, busy, verifyError ->
                     doors = nextDoors
                     rails = nextRails
                     loading = busy
+                    if (!verifyError.isNullOrBlank()) {
+                        error = verifyError
+                        homeVerifyHalt = true
+                    }
                 }
             }
         }
         CmsHomeMemory.keep(catalogId, doors, rails)
         loading = false
+    }
+    // Load more home rails as the user scrolls near them.
+    LaunchedEffect(
+        catalogId,
+        refresh,
+        plugin,
+        listing,
+        plannedRails,
+        homeVerifyHalt,
+        homeList.firstVisibleItemIndex,
+        homeList.layoutInfo.visibleItemsInfo.lastOrNull()?.index,
+        rails.size,
+    ) {
+        if (listing || submitted.isNotEmpty()) return@LaunchedEffect
+        if (!cmsSourceCanLoad(catalogId, catalogReady)) return@LaunchedEffect
+        if (homeVerifyHalt || homePreviewHalt.get()) return@LaunchedEffect
+        if (plannedRails.isEmpty()) return@LaunchedEffect
+        val firstVisible = homeList.firstVisibleItemIndex
+        val lastVisible = homeList.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: firstVisible
+        // Item 0 is search/doors chrome; rail rows follow.
+        val firstRail = (firstVisible - 1).coerceAtLeast(0)
+        val lastRail = (lastVisible - 1).coerceAtLeast(0)
+        val want = CmsHomePreviewGate.want(plannedRails.size, firstRail, lastRail)
+        val missing = want.any { index ->
+            val rail = plannedRails.getOrNull(index) ?: return@any false
+            rails.none { it.rail.kind == rail.kind && it.rail.id == rail.id }
+        }
+        if (!missing) return@LaunchedEffect
+        val document = if (plugin) runCatching { app.repository.plugins.document(catalogId) }.getOrNull() else null
+        val plan = if (plugin) {
+            if (document != null) CmsHomePlan.plugin(document) else CmsHomeLayout(doors, plannedRails)
+        } else {
+            CmsHomeLayout(doors, plannedRails)
+        }
+        publishHome(app, plugin, catalogId, force = false, document, plan, rails, want, homePreviewHalt) { nextDoors, nextRails, busy, verifyError ->
+            doors = nextDoors
+            rails = nextRails
+            if (busy && rails.isEmpty()) loading = true
+            if (!verifyError.isNullOrBlank()) {
+                error = verifyError
+                homeVerifyHalt = true
+            }
+        }
+        CmsHomeMemory.keep(catalogId, doors, rails)
+        if (rails.isNotEmpty()) loading = false
     }
     val authorDirectory = listing && place.cmsListKind == "authors" && place.cmsListId.isBlank()
     val tagDirectory = listing && place.cmsListKind == "tags" && place.cmsListId.isBlank()
@@ -457,6 +531,17 @@ fun CmsSourceScreen(
                 onOpenList(next, name, name)
             },
             onRetry = { refresh += 1 },
+            onVerify = {
+                homeScope.launch {
+                    val ok = runCatching { app.repository.plugins.requestSiteVerify(catalogId) }.getOrDefault(false)
+                    if (ok) {
+                        error = ""
+                        homeVerifyHalt = false
+                        homePreviewHalt.set(false)
+                        refresh += 1
+                    }
+                }
+            },
             onOpen = { item ->
                 if (place.cmsListKind == "topics") {
                     val key = CmsTopicRef.pack(item.vodId.ifBlank { item.name }, item.slug.ifBlank { item.name })
@@ -578,6 +663,17 @@ fun CmsSourceScreen(
                 error = error,
                 onQuery = { directoryQuery = it },
                 onRetry = { refresh += 1 },
+                onVerify = {
+                    homeScope.launch {
+                        val ok = runCatching { app.repository.plugins.requestSiteVerify(catalogId) }.getOrDefault(false)
+                        if (ok) {
+                            error = ""
+                            homeVerifyHalt = false
+                            homePreviewHalt.set(false)
+                            refresh += 1
+                        }
+                    }
+                },
                 onOpen = { person -> onOpenList("author", person.worksRoute, person.name) },
                 listState = authorList,
             )
@@ -589,6 +685,17 @@ fun CmsSourceScreen(
                 error = error,
                 onQuery = { directoryQuery = it },
                 onRetry = { refresh += 1 },
+                onVerify = {
+                    homeScope.launch {
+                        val ok = runCatching { app.repository.plugins.requestSiteVerify(catalogId) }.getOrDefault(false)
+                        if (ok) {
+                            error = ""
+                            homeVerifyHalt = false
+                            homePreviewHalt.set(false)
+                            refresh += 1
+                        }
+                    }
+                },
                 onOpen = { name -> onOpenList("tag", name, name) },
                 listState = tagList,
             )
@@ -623,6 +730,17 @@ fun CmsSourceScreen(
                         onQuery = { query = it },
                         onSubmit = { submitSearch() },
                         onRetry = { refresh += 1 },
+                        onVerify = {
+                            homeScope.launch {
+                                val ok = runCatching { app.repository.plugins.requestSiteVerify(catalogId) }.getOrDefault(false)
+                                if (ok) {
+                                    error = ""
+                                    homeVerifyHalt = false
+                                    homePreviewHalt.set(false)
+                                    refresh += 1
+                                }
+                            }
+                        },
                         onOpenDoor = { door ->
                             val (kind, id) = CmsHomePlan.target(door)
                             onOpenList(kind, id, door.label)
@@ -694,18 +812,21 @@ private suspend fun publishHome(
     document: com.holyvideo.app.plugin.PluginDocument?,
     plan: CmsHomeLayout,
     seed: List<CmsRailRow>,
-    publish: (List<CmsDoor>, List<CmsRailRow>, Boolean) -> Unit,
+    want: Set<Int>,
+    halt: java.util.concurrent.atomic.AtomicBoolean,
+    publish: (List<CmsDoor>, List<CmsRailRow>, Boolean, String?) -> Unit,
 ) {
     var nextDoors = plan.doors
     val slots = arrayOfNulls<CmsRailRow>(plan.rails.size)
     plan.rails.forEachIndexed { index, rail ->
         slots[index] = seed.firstOrNull { it.rail.kind == rail.kind && it.rail.id == rail.id }
     }
-    fun paint(busy: Boolean) {
+    fun paint(busy: Boolean, err: String? = null) {
         val rows = slots.filterNotNull().filter { it.items.isNotEmpty() }
-        publish(nextDoors, rows, busy && rows.isEmpty())
+        publish(nextDoors, rows, busy && rows.isEmpty(), err)
     }
     paint(busy = true)
+    val gate = kotlinx.coroutines.sync.Semaphore(CmsHomePreviewGate.MAX_IN_FLIGHT)
     coroutineScope {
         if (document != null && CmsHomePlan.topicsProbe(document.capabilities)) {
             launch {
@@ -715,25 +836,60 @@ private suspend fun publishHome(
                         nextDoors = CmsHomePlan.withTopics(nextDoors)
                         paint(busy = true)
                     }
+                }.onFailure { failure ->
+                    if (cmsNeedsSiteVerify(failure.message)) {
+                        halt.set(true)
+                        paint(busy = false, err = failure.message)
+                    }
                 }
             }
         }
-        plan.rails.mapIndexed { index, rail ->
+        val targets = want.filter { it in plan.rails.indices }.sorted()
+        targets.map { index ->
             async {
-                val (kind, id) = CmsHomePlan.target(rail)
-                runCatching {
-                    cmsPageFlow(app, plugin, catalogId, kind, id, "", 1, force).collect { page ->
-                        val items = page?.items.orEmpty().take(CmsShelf.PREVIEW)
-                        if (items.isEmpty()) return@collect
-                        slots[index] = CmsRailRow(rail, items)
-                        paint(busy = true)
+                if (halt.get()) return@async
+                val existing = slots[index]
+                if (existing != null && existing.items.isNotEmpty() && !force) return@async
+                gate.acquire()
+                try {
+                    if (halt.get()) return@async
+                    val rail = plan.rails[index]
+                    val (kind, id) = CmsHomePlan.target(rail)
+                    runCatching {
+                        cmsPageFlow(app, plugin, catalogId, kind, id, "", 1, force).collect { page ->
+                            if (halt.get()) return@collect
+                            val items = page?.items.orEmpty().take(CmsShelf.PREVIEW)
+                            if (items.isEmpty()) return@collect
+                            slots[index] = CmsRailRow(rail, items)
+                            paint(busy = true)
+                        }
+                    }.onFailure { failure ->
+                        if (cmsNeedsSiteVerify(failure.message)) {
+                            halt.set(true)
+                            paint(busy = false, err = failure.message)
+                        }
                     }
+                } finally {
+                    gate.release()
                 }
             }
         }.forEach { it.await() }
     }
     paint(busy = false)
 }
+
+/** Display copy without the internal site-signal prefixes. Button checks still read the raw text. */
+private fun cmsShownError(message: String): String =
+    com.holyvideo.app.plugin.PluginSiteSignals.displayText(message)
+
+private fun cmsNeedsSiteVerify(message: String?): Boolean {
+    val text = message.orEmpty()
+    if (text.isBlank()) return false
+    val signal = com.holyvideo.app.plugin.PluginSiteSignals.parse(text)
+    if (signal?.kind == com.holyvideo.app.plugin.PluginSiteSignalKind.SiteVerify) return true
+    return text.contains("人机验证") || text.contains("站点验证") || text.contains("仍在拦截")
+}
+
 
 private fun cmsDirectoryFlow(
     app: HolyVideoApp,
@@ -857,6 +1013,7 @@ private fun CmsSourceHome(
     onQuery: (String) -> Unit,
     onSubmit: () -> Unit,
     onRetry: () -> Unit,
+    onVerify: () -> Unit,
     onOpenDoor: (CmsDoor) -> Unit,
     onOpenRail: (CmsRail) -> Unit,
     onOpenDetail: (String, String, String, String) -> Unit,
@@ -899,15 +1056,7 @@ private fun CmsSourceHome(
             }
             if (error.isNotBlank() && rails.isEmpty() && !loading) {
                 item {
-                    Column(Modifier.padding(horizontal = HolyPageGutterDp.dp)) {
-                        Text(error, color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2)
-                        Text(
-                            "重试",
-                            modifier = Modifier.clickable(onClick = onRetry).padding(top = 8.dp),
-                            color = MiuixTheme.colorScheme.primary,
-                            style = MiuixTheme.textStyles.button,
-                        )
-                    }
+                    CmsVerifyErrorCard(error = error, onRetry = onRetry, onVerify = onVerify)
                 }
             }
             rails.forEach { row ->
@@ -1079,6 +1228,7 @@ private fun CmsPosterGrid(
     onSort: (Int) -> Unit,
     onName: (String) -> Unit,
     onRetry: () -> Unit,
+    onVerify: () -> Unit,
     onOpen: (CmsItem) -> Unit,
     onTag: (String) -> Unit,
     onLoadMore: suspend () -> Unit,
@@ -1135,16 +1285,26 @@ private fun CmsPosterGrid(
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
                     Text(
-                        CmsListCopy.shown(searching, error),
+                        CmsListCopy.shown(searching, cmsShownError(error)),
                         color = MiuixTheme.colorScheme.onSurface,
                         style = MiuixTheme.textStyles.body2,
                     )
-                    Text(
-                        "重试",
-                        modifier = Modifier.clickable(onClick = onRetry).padding(top = 8.dp),
-                        color = MiuixTheme.colorScheme.primary,
-                        style = MiuixTheme.textStyles.button,
-                    )
+                    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Text(
+                            "重试",
+                            modifier = Modifier.clickable(onClick = onRetry),
+                            color = MiuixTheme.colorScheme.primary,
+                            style = MiuixTheme.textStyles.button,
+                        )
+                        if (cmsNeedsSiteVerify(error)) {
+                            Text(
+                                "去验证",
+                                modifier = Modifier.clickable(onClick = onVerify),
+                                color = MiuixTheme.colorScheme.primary,
+                                style = MiuixTheme.textStyles.button,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1188,6 +1348,7 @@ private fun ColumnScope.CmsAuthorBoard(
     error: String,
     onQuery: (String) -> Unit,
     onRetry: () -> Unit,
+    onVerify: () -> Unit,
     onOpen: (CmsAuthor) -> Unit,
     listState: LazyListState,
 ) {
@@ -1271,7 +1432,7 @@ private fun ColumnScope.CmsAuthorBoard(
                     InfiniteProgressIndicator()
                 }
             }
-            error.isNotBlank() -> item { CmsDirectoryMessage(error, onRetry) }
+            error.isNotBlank() -> item { CmsDirectoryMessage(error, onRetry, onVerify) }
             directory.missing -> item { CmsDirectoryMessage("这个源没有作者目录。", onRetry) }
             else -> item { CmsDirectoryMessage("这里还没有作者。", onRetry) }
         }
@@ -1321,6 +1482,7 @@ private fun ColumnScope.CmsTagBoard(
     error: String,
     onQuery: (String) -> Unit,
     onRetry: () -> Unit,
+    onVerify: () -> Unit,
     onOpen: (String) -> Unit,
     listState: LazyListState,
 ) {
@@ -1358,7 +1520,7 @@ private fun ColumnScope.CmsTagBoard(
                     InfiniteProgressIndicator()
                 }
             }
-            error.isNotBlank() -> item { CmsDirectoryMessage(error, onRetry) }
+            error.isNotBlank() -> item { CmsDirectoryMessage(error, onRetry, onVerify) }
             directory.missing && groups.isEmpty() -> item { CmsDirectoryMessage("这个源没有标签目录。", onRetry) }
             groups.isEmpty() -> item { CmsDirectoryMessage("这里还没有标签。", onRetry) }
             else -> groups.forEach { group ->
@@ -1389,15 +1551,48 @@ private fun ColumnScope.CmsTagBoard(
 }
 
 @Composable
-private fun CmsDirectoryMessage(text: String, onRetry: () -> Unit) {
+private fun CmsVerifyErrorCard(error: String, onRetry: () -> Unit, onVerify: () -> Unit) {
+    Column(Modifier.padding(horizontal = HolyPageGutterDp.dp)) {
+        Text(cmsShownError(error), color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2)
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(
+                "重试",
+                modifier = Modifier.clickable(onClick = onRetry),
+                color = MiuixTheme.colorScheme.primary,
+                style = MiuixTheme.textStyles.button,
+            )
+            if (cmsNeedsSiteVerify(error)) {
+                Text(
+                    "去验证",
+                    modifier = Modifier.clickable(onClick = onVerify),
+                    color = MiuixTheme.colorScheme.primary,
+                    style = MiuixTheme.textStyles.button,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CmsDirectoryMessage(text: String, onRetry: () -> Unit, onVerify: (() -> Unit)? = null) {
     Column(Modifier.padding(vertical = 12.dp)) {
-        Text(text, color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2)
-        Text(
-            "重试",
-            modifier = Modifier.clickable(onClick = onRetry).padding(top = 8.dp),
-            color = MiuixTheme.colorScheme.primary,
-            style = MiuixTheme.textStyles.button,
-        )
+        Text(cmsShownError(text), color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2)
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(
+                "重试",
+                modifier = Modifier.clickable(onClick = onRetry),
+                color = MiuixTheme.colorScheme.primary,
+                style = MiuixTheme.textStyles.button,
+            )
+            if (onVerify != null && cmsNeedsSiteVerify(text)) {
+                Text(
+                    "去验证",
+                    modifier = Modifier.clickable(onClick = onVerify),
+                    color = MiuixTheme.colorScheme.primary,
+                    style = MiuixTheme.textStyles.button,
+                )
+            }
+        }
     }
 }
 
@@ -1729,7 +1924,7 @@ fun CmsDetailScreen(
                         }
                         if (error.isNotBlank()) {
                             Text(
-                                error,
+                                cmsShownError(error),
                                 modifier = Modifier.padding(horizontal = HolyPageGutterDp.dp),
                                 color = MiuixTheme.colorScheme.onSurface,
                                 style = MiuixTheme.textStyles.body2,
@@ -2383,7 +2578,7 @@ private fun PluginPreview(
         preview.items.forEach { item ->
             ToggleRow(
                 title = item.name,
-                summary = listOf(item.version, item.summary, probe[item.id].orEmpty(), if (item.installed) "已安装" else "").filter { it.isNotBlank() }.joinToString(" · "),
+                summary = listOf(item.version, item.summary, cmsShownError(probe[item.id].orEmpty()), if (item.installed) "已安装" else "").filter { it.isNotBlank() }.joinToString(" · "),
                 checked = item.id in preview.selected,
                 extra = {
                     Text(
@@ -2668,7 +2863,7 @@ private fun PluginChoicePanel(
             }
             if (sheet.note.isNotBlank()) {
                 Text(
-                    sheet.note,
+                    cmsShownError(sheet.note),
                     modifier = Modifier.padding(top = 4.dp),
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     style = MiuixTheme.textStyles.footnote1,
@@ -3060,6 +3255,14 @@ internal object CmsHomeMemory {
             order.remove(catalogId)
             order.addLast(catalogId)
             while (order.size > CAP) pages.remove(order.removeFirst())
+        }
+    }
+
+    fun forget(catalogId: String) {
+        if (catalogId.isBlank()) return
+        synchronized(pages) {
+            pages.remove(catalogId)
+            order.remove(catalogId)
         }
     }
 }

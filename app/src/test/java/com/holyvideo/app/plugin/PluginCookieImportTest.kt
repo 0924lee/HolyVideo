@@ -1,5 +1,7 @@
 package com.holyvideo.app.plugin
 
+import org.junit.Assert.assertFalse
+
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -29,4 +31,12 @@ class PluginCookieImportTest {
         assertTrue(summary.contains("sid"))
         assertTrue(!summary.contains("secret-value-should-not-appear"))
     }
+    @Test
+    fun ephemeralChallengeCookiesAreFiltered() {
+        assertTrue(PluginCookieJar.isEphemeralChallengeCookie("cf_chl_rc_i"))
+        assertTrue(PluginCookieJar.isEphemeralChallengeCookie("__cf_chl_tk"))
+        assertFalse(PluginCookieJar.isEphemeralChallengeCookie("cf_clearance"))
+        assertFalse(PluginCookieJar.isEphemeralChallengeCookie("session"))
+    }
+
 }
