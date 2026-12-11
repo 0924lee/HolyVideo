@@ -1,5 +1,7 @@
 package com.holyvideo.app.cms
 
+import com.holyvideo.app.plugin.PluginInlinePlaylists
+
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -85,6 +87,26 @@ internal class CmsRustlsDataSource(
         openDataSpec = dataSpec
         streamPosition = dataSpec.position.coerceAtLeast(0L)
         var current = dataSpec.uri.toString()
+        val inline = PluginInlinePlaylists.get(current)
+        if (inline != null) {
+            memory = inline.body
+            memoryOffset = 0
+            handle = 0L
+            currentUri = Uri.parse(current)
+            warmUrl = current
+            response.clear()
+            response["Content-Type"] = listOf(inline.contentType)
+            response["Content-Length"] = listOf(inline.body.size.toString())
+            remaining = inline.body.size.toLong() - dataSpec.position.coerceAtLeast(0L)
+            if (remaining < 0L) remaining = 0L
+            if (dataSpec.position > 0L && dataSpec.position < inline.body.size) {
+                memory = inline.body.copyOfRange(dataSpec.position.toInt(), inline.body.size)
+                remaining = memory!!.size.toLong()
+            }
+            transferStarted(dataSpec)
+            opened = true
+            return remaining
+        }
         // Sliding HLS lookahead when this URL is a known media segment.
         CmsHlsPreheat.onAssetAccess(current, headers, browser, connector)
         // Neighbor warm / range cache may already hold the opening window.

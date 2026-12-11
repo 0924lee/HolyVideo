@@ -5,22 +5,82 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Process-local cookie jar for one plugin source.
- * Only business origins store and send cookies. Not durable across process death.
+ * Cookie jar for one plugin source.
+ * Process memory plus optional durable store for business origins only.
  */
-class PluginCookieJar {
+class PluginCookieJar(
+    private val sourceId: String = "",
+    private val store: PluginCookieStore? = null,
+) {
     private val byHost = ConcurrentHashMap<String, LinkedHashMap<String, String>>()
+
+    init {
+        store?.load(sourceId)?.forEach { (host, cookies) ->
+            if (host.isBlank() || cookies.isEmpty()) return@forEach
+            byHost[host] = LinkedHashMap(cookies)
+        }
+    }
 
     fun clear() {
         byHost.clear()
+        if (sourceId.isNotBlank()) store?.clear(sourceId)
     }
 
-    fun applyExplicit(raw: Any?) {
-        parseExplicit(raw).forEach { (name, value) ->
-            if (value == null || value.isEmpty()) {
-                // Explicit clear needs a host; callers merge into the request map instead.
+    fun exportByHost(): Map<String, Map<String, String>> =
+        synchronized(this) { byHost.mapValues { (_, row) -> row.toMap() } }
+
+    /** Redacted names only — never values — for UI. */
+    fun redactedSummary(): String {
+        val rows = synchronized(this) {
+            byHost.entries.flatMap { (host, cookies) ->
+                cookies.keys.map { name -> "$host · $name" }
             }
         }
+        if (rows.isEmpty()) return "还没有保存的站点 Cookie"
+        val shown = rows.take(6).joinToString("；")
+        val more = if (rows.size > 6) " 等 ${rows.size} 条" else "，共 ${rows.size} 条"
+        return shown + more
+    }
+
+    fun replaceHost(host: String, cookies: Map<String, String>) {
+        val key = host.trim().lowercase(Locale.US)
+        if (key.isBlank()) return
+        synchronized(this) {
+            if (cookies.isEmpty()) {
+                byHost.remove(key)
+            } else {
+                val row = linkedMapOf<String, String>()
+                cookies.forEach { (name, value) ->
+                    val clean = name.trim()
+                    if (clean.isEmpty() || clean.length > NAME_LIMIT) return@forEach
+                    if (value.isEmpty() || value.length > VALUE_LIMIT) return@forEach
+                    if (row.size >= MAX_COOKIES && clean !in row) return@forEach
+                    row[clean] = value
+                }
+                if (row.isEmpty()) byHost.remove(key) else byHost[key] = row
+            }
+        }
+        persist()
+    }
+
+    /** Merge named cookies onto [host]; empty values clear. Explicit always wins. */
+    fun putAll(host: String, cookies: Map<String, String?>) {
+        val key = host.trim().lowercase(Locale.US)
+        if (key.isBlank()) return
+        synchronized(this) {
+            val row = byHost.getOrPut(key) { linkedMapOf() }
+            cookies.forEach { (name, value) ->
+                val clean = name.trim()
+                if (clean.isEmpty() || clean.length > NAME_LIMIT) return@forEach
+                if (value == null || value.isEmpty()) {
+                    row.remove(clean)
+                } else if (value.length <= VALUE_LIMIT) {
+                    if (row.size < MAX_COOKIES || row.containsKey(clean)) row[clean] = value
+                }
+            }
+            if (row.isEmpty()) byHost.remove(key)
+        }
+        persist()
     }
 
     fun mergeForRequest(host: String, explicit: Map<String, String?>): Map<String, String> {
@@ -57,6 +117,7 @@ class PluginCookieJar {
             }
             if (row.isEmpty()) byHost.remove(host)
         }
+        persist()
     }
 
     fun snapshot(url: String, allowed: Boolean): Pair<Map<String, String>, String> {
@@ -75,6 +136,11 @@ class PluginCookieJar {
             if (built.length > HEADER_LIMIT) return built.substring(0, HEADER_LIMIT)
         }
         return built.toString()
+    }
+
+    private fun persist() {
+        if (sourceId.isBlank() || store == null) return
+        store.save(sourceId, exportByHost())
     }
 
     companion object {
@@ -150,9 +216,7 @@ class PluginCookieJar {
                         val n = piece.substringAfter('=').trim().toLongOrNull() ?: return@forEach
                         if (n <= 0L) maxAgeZero = true
                     }
-                    lower.startsWith("expires=") -> {
-                        // Expires in the past is treated as clear when Max-Age is absent; keep simple.
-                    }
+                    lower.startsWith("expires=") -> Unit
                 }
             }
             return Parsed(name, value, maxAgeZero || value.isEmpty())
@@ -160,13 +224,24 @@ class PluginCookieJar {
     }
 }
 
-/** Shared process-local jars keyed by plugin catalog / source id. */
+/** Shared jars keyed by plugin catalog / source id. */
 object PluginCookieJars {
     private val jars = ConcurrentHashMap<String, PluginCookieJar>()
+    @Volatile private var store: PluginCookieStore? = null
 
-    fun of(sourceId: String): PluginCookieJar = jars.computeIfAbsent(sourceId) { PluginCookieJar() }
+    fun install(store: PluginCookieStore) {
+        this.store = store
+    }
+
+    fun of(sourceId: String): PluginCookieJar =
+        jars.computeIfAbsent(sourceId) { PluginCookieJar(sourceId, store) }
 
     fun drop(sourceId: String) {
         jars.remove(sourceId)?.clear()
+        store?.clear(sourceId)
+    }
+
+    fun forgetMemory(sourceId: String) {
+        jars.remove(sourceId)
     }
 }

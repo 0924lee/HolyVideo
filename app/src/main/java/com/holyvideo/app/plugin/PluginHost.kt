@@ -265,13 +265,12 @@ class PluginHost(
             if (clean.isNotBlank()) headers[clean] = text
         }
         val explicitCookies = explicitCookies(body)
-        val rawBody = text(body, "body")
-        val bytes = rawBody.toByteArray(Charsets.UTF_8)
-        if (bytes.size > BODY_LIMIT) throw PluginInputException("请求正文太大。")
+        val payloadBytes = requestBodyBytes(body)
+        if (payloadBytes.size > BODY_LIMIT) throw PluginInputException("请求正文太大。")
         val timeout = intOf(body, "timeoutMs").takeIf { it > 0 } ?: DEFAULT_TIMEOUT
         var current = url
         var verb = method
-        var payload = if (rawBody.isEmpty()) ByteArray(0) else bytes
+        var payload = payloadBytes
         var response = PluginHttpResponse(false, 0, current, emptyMap(), ByteArray(0))
         val gated = challenges !== PluginChallengeGate.Off
         val initialOrigin = PluginCookieJar.originOf(url)
@@ -368,6 +367,23 @@ class PluginHost(
                 put("text", response.body.toString(Charsets.UTF_8))
             }
         }.toString()
+    }
+
+
+    /** Prefer non-empty bodyB64 (raw bytes) over UTF-8 body text. */
+    private fun requestBodyBytes(body: JsonObject): ByteArray {
+        val b64 = text(body, "bodyB64").trim()
+        if (b64.isNotEmpty()) {
+            return try {
+                val compact = b64.replace(Regex("\\s"), "")
+                val padded = compact + "=".repeat((4 - compact.length % 4) % 4)
+                Base64.getDecoder().decode(padded)
+            } catch (_: IllegalArgumentException) {
+                throw PluginInputException("bodyB64 不是合法的 Base64。")
+            }
+        }
+        val rawBody = text(body, "body")
+        return if (rawBody.isEmpty()) ByteArray(0) else rawBody.toByteArray(Charsets.UTF_8)
     }
 
     private fun explicitCookies(body: JsonObject): Map<String, String?> {

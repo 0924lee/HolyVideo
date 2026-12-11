@@ -102,6 +102,7 @@ data class SubscriptionPreviewUi(
 
 sealed class LibraryPrompt {
     data class Login(val message: String) : LibraryPrompt()
+    data class PluginCookie(val catalogId: String, val title: String, val summary: String) : LibraryPrompt()
     data class Configure(val id: String, val title: String, val message: String) : LibraryPrompt()
     data class Notice(val title: String, val message: String) : LibraryPrompt()
 }
@@ -1062,6 +1063,27 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun titleOf(id: String): String =
         _ui.value.catalogs.firstOrNull { it.id == id }?.displayTitle() ?: "目录"
+
+
+    fun openPluginCookie(catalogId: String) {
+        viewModelScope.launch {
+            val catalog = _ui.value.catalogs.firstOrNull { it.id == catalogId } ?: return@launch
+            if (catalog.sourcePlatform != com.holyvideo.app.plugin.PluginRepository.PLATFORM) return@launch
+            val summary = repository.plugins.cookieSummary(catalogId)
+            _prompts.emit(LibraryPrompt.PluginCookie(catalogId, catalog.displayTitle(), summary))
+        }
+    }
+
+    fun submitPluginCookie(catalogId: String, paste: String) {
+        viewModelScope.launch {
+            try {
+                val message = repository.plugins.importCookies(catalogId, paste)
+                _toasts.tryEmit(message)
+            } catch (error: Exception) {
+                _toasts.tryEmit(error.message ?: "Cookie 保存失败")
+            }
+        }
+    }
 
     fun delete(catalogId: String) {
         viewModelScope.launch {

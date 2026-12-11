@@ -60,6 +60,13 @@ internal object CmsPlayPreheat {
         resolved.remove(key)
     }
 
+    fun forgetSource(catalogId: String) {
+        if (catalogId.isBlank()) return
+        val prefix = catalogId + "\u0000"
+        resolved.keys.filter { it.startsWith(prefix) }.forEach { resolved.remove(it) }
+        resolving.keys.filter { it.startsWith(prefix) }.forEach { resolving.remove(it) }
+    }
+
     /** Guards [playerOwned] / [livePlayers] so a claim and a session end cannot interleave. */
     private val ownershipLock = Any()
     private val noPlayerSession = Any()
