@@ -1,0 +1,5 @@
+Picked up JAVA_TOOL_OPTIONS: -Djava.library.path=/tmp/cms-host-lib
+V2 Signer: certificate DN: C=US, O=Android, CN=Android Debug
+V2 Signer: certificate SHA-256 digest: 574ffa2ede985d7505703e238a0aafbee35c652a953107190b65dd93be7f23c8
+V2 Signer: certificate SHA-1 digest: c3bc771121b5bf4578244c9ea57b4a7392f6f1e4
+V2 Signer: certificate MD5 digest: b20f93543c64be403661ae0e62db2660

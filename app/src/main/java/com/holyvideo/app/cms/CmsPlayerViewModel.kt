@@ -362,8 +362,10 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         standbyEpisode = -1
         standbyAdoptPending = false
         publishStandby()
-        // Drop previous episode pixels so the title does not sit on the wrong picture.
-        playback.player.stop()
+        // Pause and keep the last frame (PlayerView keepContentOnPlayerReset).
+        // stop() cleared the surface to black for seconds; a dim+spinner overlay
+        // covers the stale picture until the next first frame.
+        playback.pause()
         keepSpinner()
         openJob = viewModelScope.launch { openCurrentOrRetry(next, generation = generation) }
     }
@@ -903,7 +905,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
             standbyPreparing = -1
             standbyEpisode = -1
             publishStandby()
-            playback.player.stop()
+            playback.pause()
             keepSpinner()
             openJob = viewModelScope.launch { openCurrentOrRetry(loaded, generation = generation) }
         }
@@ -1147,7 +1149,7 @@ private suspend fun resolveLazy(
         }
     }
 
-    /** Player chrome update. Default [showPoster] false so switches wait black, not cover. */
+    /** Player chrome update. Default [showPoster] false; cold switches keep the last frame under a dim overlay instead of the cover. */
     private fun publish(loaded: CmsPlaybackSession, speed: Float, showPoster: Boolean = false) {
         val line = loaded.lines.getOrNull(loaded.lineIndex)
         val episode = line?.episodes?.getOrNull(loaded.episodeIndex)

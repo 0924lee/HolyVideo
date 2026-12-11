@@ -124,6 +124,7 @@ fun LibraryScreen(
                 is LibraryPrompt.Login -> LibraryDialog.Login(incoming.message)
                 is LibraryPrompt.Configure -> LibraryDialog.Configure(incoming.id, incoming.title, incoming.message)
                 is LibraryPrompt.Notice -> LibraryDialog.Notice(incoming.title, incoming.message)
+                is LibraryPrompt.PluginCookie -> LibraryDialog.PluginCookie(incoming.catalogId, incoming.title, incoming.summary)
             }
         }
     }
@@ -172,6 +173,7 @@ fun LibraryScreen(
         },
         onRename = { item -> prompt = LibraryDialog.Rename(item) },
         onDelete = { item -> prompt = LibraryDialog.Delete(item) },
+        onPluginCookie = { item -> model.openPluginCookie(item.id) },
     )
     when (val shown = prompt) {
         is LibraryDialog.Login -> LoginDialog(shown.message, onDismiss = { prompt = null }) { paste, rememberLogin ->
@@ -213,7 +215,16 @@ fun LibraryScreen(
                 onDismiss = { prompt = null },
             )
         }
-        null -> Unit
+                is LibraryDialog.PluginCookie -> PluginCookieDialog(
+            title = shown.title,
+            summary = shown.summary,
+            onDismiss = { prompt = null },
+        ) { paste ->
+            ScreenLog.action("library", "plugin-cookie")
+            model.submitPluginCookie(shown.catalogId, paste)
+            prompt = null
+        }
+null -> Unit
     }
 }
 
@@ -237,6 +248,7 @@ internal fun LibraryBody(
     onUpdate: (CatalogEntity) -> Unit,
     onRename: (CatalogEntity) -> Unit,
     onDelete: (CatalogEntity) -> Unit,
+    onPluginCookie: (CatalogEntity) -> Unit = {},
     draggingId: String? = null,
     promptOpen: Boolean = false,
     onBeginDrag: (String) -> Boolean = { false },
@@ -397,6 +409,7 @@ internal fun LibraryBody(
                 onUpdate = { onUpdate(item) },
                 onRename = { onRename(item) },
                 onDelete = { onDelete(item) },
+                onPluginCookie = if (item.sourcePlatform == com.holyvideo.app.plugin.PluginRepository.PLATFORM) ({ onPluginCookie(item) }) else null,
                 cmsCategoryCount = cmsCategoryCounts[item.id] ?: 0,
                 pluginSummary = pluginSummaries[item.id].orEmpty(),
                 pluginCoverHint = pluginCardCovers[item.id].orEmpty(),
@@ -420,6 +433,7 @@ private sealed interface LibraryDialog {
     data class Notice(val title: String, val message: String) : LibraryDialog
     data class Rename(val catalog: CatalogEntity) : LibraryDialog
     data class Delete(val catalog: CatalogEntity) : LibraryDialog
+    data class PluginCookie(val catalogId: String, val title: String, val summary: String) : LibraryDialog
 }
 
 internal const val SourceMarkScale = 0.58f
@@ -432,8 +446,9 @@ internal fun catalogCoverSide(cardWidth: Dp): Dp {
 }
 
 /**
- * 四颗键的单行宽度加间距能否放进按钮行。
+ * 四颗键（更新/改名/移除/播放）的单行宽度加间距能否放进按钮行。
  * 放不下时调用方只收起最后一颗「播放」，前三颗始终留下。
+ * 插件卡另有 Cookie 键时调用方直接不显示「播放」，不再走此宽度探测。
  */
 internal fun catalogPlayFits(availablePx: Int, buttonWidthsPx: List<Int>, gapPx: Int): Boolean {
     if (buttonWidthsPx.size < 4) return true
@@ -559,6 +574,7 @@ internal fun CatalogCard(
     onUpdate: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
+    onPluginCookie: (() -> Unit)? = null,
     previews: Boolean = true,
     stills: CatalogStillSource? = null,
     preview: ImageBitmap? = null,
@@ -688,7 +704,8 @@ internal fun CatalogCard(
                         Spacer(Modifier.width(with(LocalDensity.current) { (textWidthPx + pad).toDp() }).height(1.dp))
                     }.first().measure(Constraints(maxWidth = 4096)).width
                 }
-                val showPlay = catalogPlayFits(actionBudget, buttonWidths, gap)
+                // 有 Cookie 键时不再显示「播放」，避免五颗键把「播放」挤到下一行。
+                val showPlay = onPluginCookie == null && catalogPlayFits(actionBudget, buttonWidths, gap)
                 val textPlaceable = subcompose("copy") {
                     Column(Modifier.fillMaxWidth()) {
                         Column(
@@ -728,6 +745,9 @@ internal fun CatalogCard(
                         ) {
                             TextAction("更新", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, onClick = onUpdate)
                             TextAction("改名", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, onClick = onRename)
+                            if (onPluginCookie != null) {
+                                TextAction("Cookie", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, onClick = onPluginCookie)
+                            }
                             TextAction("移除", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, destructive = true, onClick = onDelete)
                             if (showPlay) {
                                 TextAction("播放", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, emphasize = true, onClick = onPlay)
@@ -1036,6 +1056,44 @@ private fun Modifier.fadedMark(): Modifier = this
         )
     }
 
+
+@Composable
+private fun PluginCookieDialog(
+    title: String,
+    summary: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var paste by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var shake by remember { mutableIntStateOf(0) }
+    PromptDialog(
+        title = "站点 Cookie · " + title,
+        message = summary,
+        confirm = "保存",
+        onConfirm = {
+            if (paste.isBlank()) {
+                error = "请粘贴 Cookie 文本"
+                shake += 1
+            } else {
+                onSave(paste)
+            }
+        },
+        onDismiss = onDismiss,
+    ) {
+        HolyTextField(
+            value = paste,
+            onValueChange = {
+                paste = it
+                error = null
+            },
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            label = "Cookie 文本（k=v; / JSON / cookies.txt）",
+            error = error,
+            shakeToken = shake,
+        )
+    }
+}
 @Composable
 private fun RenameDialog(catalog: CatalogEntity, onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var name by remember(catalog.id) { mutableStateOf(catalog.displayTitle()) }

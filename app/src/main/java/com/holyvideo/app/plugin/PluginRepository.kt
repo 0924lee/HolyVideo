@@ -5,6 +5,7 @@ import com.holyvideo.app.cms.CmsAuthorCopy
 import com.holyvideo.app.cms.CmsAuthorDirectory
 import com.holyvideo.app.cms.CmsAuthorRef
 import com.holyvideo.app.cms.CmsCategory
+import com.holyvideo.app.cms.CmsPlayPreheat
 import com.holyvideo.app.cms.CmsDetail
 import com.holyvideo.app.cms.CmsHomePlan
 import com.holyvideo.app.cms.CmsPage
@@ -47,6 +48,7 @@ import kotlinx.serialization.json.contentOrNull
 
 internal fun acceptedPlaybackUrl(url: String): String {
     if (url.isBlank()) throw PluginInputException("没有可播地址。")
+    if (PluginInlinePlaylists.isInlineUrl(url) && url.startsWith("https://")) return url
     if (!url.startsWith("https://")) throw PluginInputException("播放地址只接受 HTTPS。")
     if (CmsUrls.blockedHost(CmsUrls.host(url))) throw PluginInputException("播放地址不能指向内网或本机。")
     return url
@@ -59,7 +61,11 @@ class PluginRepository(
     private val challenges: PluginChallengeGate = PluginChallengeGate.Off,
     private val runtimeOf: (PluginHost) -> PluginRuntime = { host -> QuickJsRuntime(host) },
 ) {
-    private val root = File(context.applicationContext.filesDir, "plugin-packages")
+    private val appContext = context.applicationContext
+    private val root = File(appContext.filesDir, "plugin-packages")
+    init {
+        PluginCookieJars.install(PluginCookieStore(appContext))
+    }
     private val methods = PluginMethodMemory()
     private val authJson = Json { ignoreUnknownKeys = true; isLenient = true }
     private val memories = ConcurrentHashMap<String, MemoryPluginStorage>()
@@ -67,6 +73,8 @@ class PluginRepository(
     private val detailFlights = ConcurrentHashMap<String, CompletableDeferred<CmsDetail>>()
     private val warm = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val coverGate = Semaphore(2)
+    /** False for prefetch / warm / background probe — never open the site-check UI. */
+    private val interactiveGate = ThreadLocal.withInitial { true }
     private val lanes by lazy {
         PluginScriptLanes<Live>(dispatchers = scriptDispatchers) { catalogId -> openSession(catalogId) }
     }
@@ -162,7 +170,18 @@ class PluginRepository(
                     coverIv = document.cover?.iv.orEmpty(),
                 ),
             )
-            if (existing == null) added += 1 else updated += 1
+            if (existing == null) {
+                added += 1
+            } else {
+                updated += 1
+                // Same id overwrite: drop stale list/detail/play warm for this source only.
+                db.plugins().deleteListings(id)
+                db.plugins().deleteDetails(id)
+                methods.forgetAll(id)
+                PluginInlinePlaylists.dropSource(id)
+                CmsPlayPreheat.forgetSource(id)
+                PluginCookieJars.forgetMemory(id)
+            }
         }
         if (newcomers.isNotEmpty()) db.writeListOrder(CatalogListOrder.dense(db.catalogs().all(), newcomers))
         return@withContext "已安装 $added 个插件，更新 $updated 个。"
@@ -170,7 +189,27 @@ class PluginRepository(
 
     suspend fun categories(catalogId: String, force: Boolean): List<CmsCategory> = withContext(Dispatchers.IO) {
         if (force) closeSession(catalogId)
-        PluginPages.categories(load(catalogId))
+        val document = load(catalogId)
+        val declared = PluginPages.categories(document)
+        if (!document.capabilities.categories) return@withContext declared
+        val runtime = try {
+            when (val call = invoke(catalogId, "categories", "{}", interactive = true)) {
+                is PluginCall.Missing -> emptyList()
+                is PluginCall.Value -> PluginPages.runtimeCategories(call.json)
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        if (runtime.isEmpty()) return@withContext declared
+        val seen = linkedSetOf<String>()
+        buildList {
+            runtime.forEach {
+                if (seen.add(it.typeId)) add(it)
+            }
+            declared.forEach {
+                if (seen.add(it.typeId)) add(it)
+            }
+        }
     }
 
     fun browseFlow(catalogId: String, typeId: String?, page: Int, force: Boolean): Flow<CmsPage> = flow {
@@ -227,7 +266,13 @@ class PluginRepository(
     suspend fun warmDetail(catalogId: String, vodId: String, stream: String = "") {
         withContext(Dispatchers.IO) {
             if (freshDetail(catalogId, vodId, stream) != null) return@withContext
-            loadDetail(catalogId, vodId, stream)
+            val previous = interactiveGate.get()
+            interactiveGate.set(false)
+            try {
+                loadDetail(catalogId, vodId, stream)
+            } finally {
+                interactiveGate.set(previous)
+            }
         }
     }
 
@@ -465,7 +510,7 @@ class PluginRepository(
             val picked = PluginPages.segments(playback).let { segments ->
                 segments.firstOrNull { it.token == episode.trim() } ?: segments.singleOrNull()
             }
-            val parsed = if (playback.isNotBlank()) PluginPlayInfo.parse(playback) else PluginPlayResult("")
+            val parsed = if (playback.isNotBlank()) PluginPlayInfo.parse(playback, catalogId) else PluginPlayResult("")
             val fromPlayback = picked?.url?.takeIf { it.isNotBlank() } ?: parsed.url
             val resolved = PluginCover.absolute(fromPlayback, origin).ifBlank {
                 val post = when (val call = invoke(catalogId, "post", PluginPages.idArgs(vodId, ::jsonQuote))) {
@@ -478,17 +523,19 @@ class PluginRepository(
                 url = acceptedPlaybackUrl(resolved),
                 headers = parsed.headers,
                 decrypt = parsed.decrypt,
+                qualities = parsed.qualities,
             )
         }
         val quotedId = jsonQuote(vodId)
         val quotedEpisode = jsonQuote(episode)
         val args = """{"id":$quotedId,"ep":$quotedEpisode}"""
         val payload = callRaw(catalogId, "playback", args, "这个插件不能取播放地址。")
-        val parsed = PluginPlayInfo.parse(payload)
+        val parsed = PluginPlayInfo.parse(payload, catalogId)
         return PluginPlayResult(
             url = acceptedPlaybackUrl(parsed.url),
             headers = parsed.headers,
             decrypt = parsed.decrypt,
+            qualities = parsed.qualities,
         )
     }
 
@@ -604,8 +651,50 @@ class PluginRepository(
         }
     }
 
+    fun cookieSummary(catalogId: String): String = PluginCookieJars.of(catalogId).redactedSummary()
+
+    suspend fun importCookies(catalogId: String, paste: String): String = withContext(Dispatchers.IO) {
+        load(catalogId)
+        val parsed = PluginCookieImportParser.parse(paste)
+        val document = load(catalogId)
+        val host = parsed.hostHint.ifBlank {
+            document.origins.firstOrNull()?.let { PluginCookieJar.hostOf(it) }.orEmpty()
+        }
+        if (host.isBlank()) throw PluginInputException("没有可用的站点域名来保存 Cookie。")
+        val allowed = document.origins.any { origin ->
+            val allowedHost = PluginCookieJar.hostOf(origin).orEmpty()
+            host == allowedHost || host.endsWith("." + allowedHost)
+        }
+        if (!allowed) throw PluginInputException("Cookie 域名不在这个插件的授权来源里。")
+        val jar = PluginCookieJars.of(catalogId)
+        jar.replaceHost(host, parsed.cookies)
+        "已保存 " + parsed.count + " 条 Cookie（仅显示名称，不含值）。"
+    }
+
+    private fun captureChallengeCookies(catalogId: String, origin: String) {
+        if (!origin.startsWith("https://")) return
+        val host = PluginCookieJar.hostOf(origin) ?: return
+        val header = try {
+            android.webkit.CookieManager.getInstance().getCookie(origin).orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+        if (header.isBlank()) return
+        val parsed = PluginCookieJar.parseExplicit(header)
+            .mapNotNull { (name, value) ->
+                val text = value?.trim().orEmpty()
+                if (text.isEmpty()) null else name to text
+            }
+            .toMap(linkedMapOf())
+        if (parsed.isEmpty()) return
+        PluginCookieJars.of(catalogId).putAll(host, parsed.mapValues { it.value })
+    }
+
     suspend fun delete(catalogId: String) {
         closeSession(catalogId)
+        PluginCookieJars.drop(catalogId)
+        PluginInlinePlaylists.dropSource(catalogId)
+        CmsPlayPreheat.forgetSource(catalogId)
         db.plugins().deleteSource(catalogId)
         db.plugins().deleteStorage(catalogId)
         db.plugins().deleteListings(catalogId)
@@ -1060,28 +1149,84 @@ class PluginRepository(
      * A call that meets a site check stops, the user answers the check outside the script
      * lane, and the same call runs again. Pages already shown stay where they are.
      */
-    private suspend fun invoke(catalogId: String, method: String, args: String): PluginCall {
+    private suspend fun invoke(
+        catalogId: String,
+        method: String,
+        args: String,
+        interactive: Boolean = true,
+    ): PluginCall {
+        val allowUi = interactive && (interactiveGate.get() != false)
         var rounds = 0
         while (true) {
-            val blocked = try {
+            val outcome = try {
                 when (val attempt = withSession(catalogId) { live -> attempt(live, method, args) }) {
                     is Attempt.Done -> return attempt.call
-                    is Attempt.Blocked -> attempt.challenge
+                    is Attempt.Blocked -> AttemptGate.Challenge(attempt.challenge)
+                    is Attempt.SiteSignal -> AttemptGate.Signal(attempt.signal)
                 }
             } catch (blocked: PluginChallengeBlocked) {
-                blocked.challenge
+                AttemptGate.Challenge(blocked.challenge)
+            } catch (error: PluginInputException) {
+                val signal = PluginSiteSignals.parse(error.message) ?: PluginSiteSignals.parse(error.userFacing)
+                if (signal != null) AttemptGate.Signal(signal) else throw error
             }
             rounds += 1
             if (rounds > CHALLENGE_ROUNDS) throw PluginInputException("验证后站点仍在拦截，请稍后再试。")
-            if (!challenges.verify(blocked)) throw PluginInputException("需要先完成站点的人机验证才能加载。")
+            when (outcome) {
+                is AttemptGate.Challenge -> {
+                    if (!allowUi) {
+                        throw PluginInputException(
+                            PluginSiteSignals.VERIFY_PREFIX + " 后台加载遇到站点验证。",
+                            "后台加载遇到站点验证。",
+                        )
+                    }
+                    if (!challenges.verify(outcome.challenge)) {
+                        throw PluginInputException("需要先完成站点的人机验证才能加载。")
+                    }
+                }
+                is AttemptGate.Signal -> {
+                    val message = outcome.signal.userMessage
+                    if (!allowUi) {
+                        throw PluginInputException(outcome.signal.raw, message)
+                    }
+                    when (outcome.signal.kind) {
+                        PluginSiteSignalKind.SiteVerify -> {
+                            val origin = try { coverOrigin(catalogId) } catch (_: Exception) { "" }
+                            val page = origin.ifBlank {
+                                load(catalogId).origins.firstOrNull { it.startsWith("https://") }.orEmpty()
+                            }
+                            if (page.isBlank()) throw PluginInputException(outcome.signal.raw, message)
+                            val challenge = PluginChallenge.of(page, "GET")
+                                ?: throw PluginInputException(outcome.signal.raw, message)
+                            if (!challenges.verify(challenge)) {
+                                throw PluginInputException(outcome.signal.raw, message)
+                            }
+                            captureChallengeCookies(catalogId, challenge.origin)
+                        }
+                        PluginSiteSignalKind.CookieRequired -> {
+                            // Interactive callers surface the stripped reason; user can paste Cookie from the card.
+                            throw PluginInputException(outcome.signal.raw, message)
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    private sealed class AttemptGate {
+        class Challenge(val challenge: PluginChallenge) : AttemptGate()
+        class Signal(val signal: PluginSiteSignal) : AttemptGate()
     }
 
     private fun attempt(live: Live, method: String, args: String): Attempt {
         val call = try {
             live.runtime.call(method, args, CALL_TIMEOUT)
         } catch (error: PluginInputException) {
-            return live.host.takeChallenge()?.let { Attempt.Blocked(it) } ?: throw error
+            live.host.takeChallenge()?.let { return Attempt.Blocked(it) }
+            val signal = PluginSiteSignals.parse(error.message) ?: PluginSiteSignals.parse(error.userFacing)
+            if (signal != null) return Attempt.SiteSignal(signal)
+            val stripped = PluginSiteSignals.stripForDisplay(error.message ?: error.userFacing ?: "失败")
+            throw PluginInputException(error.message ?: stripped, stripped)
         }
         val blocked = live.host.takeChallenge()
         if (blocked != null) return Attempt.Blocked(blocked)
@@ -1117,6 +1262,7 @@ class PluginRepository(
     private sealed class Attempt {
         class Done(val call: PluginCall) : Attempt()
         class Blocked(val challenge: PluginChallenge) : Attempt()
+        class SiteSignal(val signal: PluginSiteSignal) : Attempt()
     }
 
     private suspend fun <T> withSession(catalogId: String, block: suspend (Live) -> T): T {
@@ -1197,7 +1343,7 @@ class PluginRepository(
         PluginSessionCancel.cancel(catalogId)
         lanes.close(catalogId)
         methods.forgetAll(catalogId)
-        PluginCookieJars.drop(catalogId)
+        PluginCookieJars.forgetMemory(catalogId)
         PluginSessionCancel.drop(catalogId)
         val storage = memories.remove(catalogId) ?: return
         flushStorage(catalogId, storage)

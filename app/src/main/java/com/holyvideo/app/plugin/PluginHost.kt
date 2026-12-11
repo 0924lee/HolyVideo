@@ -1,5 +1,8 @@
 package com.holyvideo.app.plugin
 
+import com.holyvideo.app.cms.CmsError
+import com.holyvideo.app.cms.CmsMessages
+import com.holyvideo.app.cms.CmsTlsSignal
 import com.holyvideo.app.cms.CmsUrls
 import org.jsoup.Jsoup
 import java.math.BigInteger
@@ -161,8 +164,25 @@ class PluginHost(
         } catch (cancelled: CancellationException) {
             failed("请求已取消", "请求已取消")
         } catch (error: Exception) {
-            failed("宿主调用失败。", "宿主调用失败。")
+            val message = hostCallMessage(error)
+            failed(message, message)
         }
+    }
+
+    /** Prefer the concrete network/CMS reason over a generic host failure label. */
+    private fun hostCallMessage(error: Exception): String {
+        generateSequence(error as Throwable) { it.cause }.forEach { item ->
+            when (item) {
+                is PluginInputException -> return item.userFacing ?: item.message ?: "失败"
+                is CmsError -> {
+                    val text = item.message?.trim().orEmpty()
+                    if (text.isNotEmpty()) return text
+                }
+                is CmsTlsSignal -> return CmsMessages.headline(item)
+            }
+        }
+        val raw = error.message?.trim().orEmpty()
+        return raw.ifBlank { "宿主调用失败。" }
     }
 
     private fun perform(op: String, payload: String): String {
@@ -184,6 +204,7 @@ class PluginHost(
             "auth" -> buildJsonObject { put("token", authToken) }.toString()
             "browserFetch" -> browserFetch(body)
             "crypto.sha256" -> binary(sha256(bytesOf(body)))
+            "crypto.sha256Hex" -> buildJsonObject { put("hex", hexEncode(sha256(bytesOf(body)))) }.toString()
             "crypto.hmacSha256" -> binary(hmac(bytesOf(body, "key"), bytesOf(body, "data")))
             "crypto.randomBytes" -> binary(random(intOf(body, "n")))
             "crypto.base64Encode" -> binary(bytesOf(body))
@@ -265,13 +286,12 @@ class PluginHost(
             if (clean.isNotBlank()) headers[clean] = text
         }
         val explicitCookies = explicitCookies(body)
-        val rawBody = text(body, "body")
-        val bytes = rawBody.toByteArray(Charsets.UTF_8)
-        if (bytes.size > BODY_LIMIT) throw PluginInputException("请求正文太大。")
+        val payloadBytes = requestBodyBytes(body)
+        if (payloadBytes.size > BODY_LIMIT) throw PluginInputException("请求正文太大。")
         val timeout = intOf(body, "timeoutMs").takeIf { it > 0 } ?: DEFAULT_TIMEOUT
         var current = url
         var verb = method
-        var payload = if (rawBody.isEmpty()) ByteArray(0) else bytes
+        var payload = payloadBytes
         var response = PluginHttpResponse(false, 0, current, emptyMap(), ByteArray(0))
         val gated = challenges !== PluginChallengeGate.Off
         val initialOrigin = PluginCookieJar.originOf(url)
@@ -368,6 +388,23 @@ class PluginHost(
                 put("text", response.body.toString(Charsets.UTF_8))
             }
         }.toString()
+    }
+
+
+    /** Prefer non-empty bodyB64 (raw bytes) over UTF-8 body text. */
+    private fun requestBodyBytes(body: JsonObject): ByteArray {
+        val b64 = text(body, "bodyB64").trim()
+        if (b64.isNotEmpty()) {
+            return try {
+                val compact = b64.replace(Regex("\\s"), "")
+                val padded = compact + "=".repeat((4 - compact.length % 4) % 4)
+                Base64.getDecoder().decode(padded)
+            } catch (_: IllegalArgumentException) {
+                throw PluginInputException("bodyB64 不是合法的 Base64。")
+            }
+        }
+        val rawBody = text(body, "body")
+        return if (rawBody.isEmpty()) ByteArray(0) else rawBody.toByteArray(Charsets.UTF_8)
     }
 
     private fun explicitCookies(body: JsonObject): Map<String, String?> {

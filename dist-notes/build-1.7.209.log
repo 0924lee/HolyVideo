@@ -1,0 +1,197 @@
+Picked up JAVA_TOOL_OPTIONS: -Djava.library.path=/tmp/cms-host-lib
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.9.3/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+
+> Task :app:buildCmsTls
+    Finished `release` profile [optimized] target(s) in 0.73s
+    Finished `release` profile [optimized] target(s) in 0.17s
+    Finished `release` profile [optimized] target(s) in 0.23s
+
+> Task :app:buildQuickJs
+android arm64-v8a
+android armeabi-v7a
+android x86_64
+
+> Task :app:buildLeeParkAar
+Flutter 3.50.2 • channel [user-branch] • https://github.com/flutter/flutter.git
+Framework • revision 7ba05ddf9b (6 days ago) • 2026-12-04 15:16:04 -0800
+Engine • hash 30b324ad2b91dcbebcffcb12b29235730e06170e (revision 243fd89367) (8 days ago) • 2026-12-02 22:13:26.000Z
+Tools • Dart 3.14.2 • DevTools 2.61.0
+Resolving dependencies...
+Downloading packages...
+  _fe_analyzer_shared 109.0.0 (111.0.0 available)
+  analyzer 14.5.0 (14.7.0 available)
+  android_file_picker 2.3.0 (2.4.0 available)
+  build_daemon 4.1.6 (4.1.7 available)
+  built_collection 5.1.2 (6.0.0 available)
+  built_value 8.13.0 (8.13.1 available)
+  cli_util 0.6.0 (0.6.2 available)
+  code_assets 1.2.1 (2.2.0 available)
+  cross_file 0.3.5+5 (0.4.0 available)
+  dart_style 3.1.13 (3.1.14 available)
+  dbus 0.8.0 (0.8.1 available)
+  drift 2.35.4 (2.36.0 available)
+  drift_dev 2.35.3 (2.36.0 available)
+  file_picker 13.5.0 (13.6.1 available)
+  file_picker_darwin 2.6.0 (2.7.0 available)
+  file_picker_linux 2.0.6 (2.1.0 available)
+  file_picker_platform_interface 4.4.0 (4.5.0 available)
+  file_picker_web 4.2.3 (4.3.0 available)
+  flutter_secure_storage 10.3.4 (11.2.0 available)
+  flutter_secure_storage_darwin 0.3.2 (0.4.3 available)
+  gal 2.3.3 (3.0.1 available)
+  http_multi_server 3.2.2 (3.2.3 available)
+  jni 1.1.0 (1.2.1 available)
+  jni_flutter 1.0.4+1 (1.1.0 available)
+  local_auth_android 2.2.0 (2.3.2 available)
+  local_auth_darwin 2.0.4 (2.0.5 available)
+  material_color_utilities 0.13.0 (0.13.1 available)
+  native_toolchain_c 0.19.2 (0.19.6 available)
+  objective_c 9.5.0 (9.6.4 available)
+  petitparser 7.0.2 (7.3.0 available)
+  posix 6.5.2 (6.5.4 available)
+  pubspec_parse 1.6.0 (1.7.0 available)
+  qr 3.0.2 (4.0.1 available)
+  shelf 1.4.2 (1.4.3 available)
+  sqlparser 0.45.0 (0.46.0 available)
+  test_api 0.7.14 (0.7.16 available)
+  url_launcher_android 6.3.33 (6.3.35 available)
+  url_launcher_windows 3.1.6 (3.1.7 available)
+  uuid 4.6.0 (4.7.0 available)
+! video_player_android 2.13.0 (overridden)
+  video_player_avfoundation 2.12.1 (2.12.6 available)
+  vm_service 15.3.0 (15.4.0 available)
+  web 1.1.1 (1.1.2 available)
+  windows_file_picker 2.1.0 (2.2.0 available)
+  xml 7.0.1 (7.2.0 available)
+Got dependencies!
+44 packages have newer versions incompatible with dependency constraints.
+Try `flutter pub outdated` for more information.
+already patched /home/box/.pub-cache/hosted/pub.dev/flutter_inappwebview_android-1.2.0-beta.3/android/src/main/java/com/pichillilorenzo/flutter_inappwebview_android/webview/in_app_webview/FlutterWebView.java
+LeePark AAR 已是最新，跳过重新编译。
+
+> Task :app:preBuild
+> Task :app:preNodebugBuild
+> Task :app:mergeNodebugJniLibFolders
+> Task :app:mergeNodebugArtProfile
+> Task :app:expandNodebugL8ArtProfileWildcards
+> Task :app:checkNodebugDuplicateClasses
+> Task :app:dataBindingMergeDependencyArtifactsNodebug
+> Task :app:generateNodebugResources
+> Task :app:mergeNodebugNativeLibs
+> Task :app:mergeNodebugResources
+> Task :app:packageNodebugResources
+> Task :app:processNodebugNavigationResources
+> Task :app:parseNodebugLocalResources
+> Task :app:stripNodebugDebugSymbols
+> Task :app:dataBindingGenBaseClassesNodebug
+> Task :app:generateNodebugRFile
+> Task :app:extractNodebugNativeSymbolTables
+> Task :app:mergeNodebugNativeDebugMetadata
+> Task :app:javaPreCompileNodebug
+> Task :app:checkNodebugAarMetadata
+> Task :app:mapNodebugSourceSetPaths
+> Task :app:compileNodebugNavigationResources
+> Task :app:createNodebugCompatibleScreenManifests
+> Task :app:extractDeepLinksNodebug
+> Task :app:processNodebugMainManifest
+> Task :app:processNodebugManifest
+> Task :app:processNodebugManifestForPackage
+> Task :app:processNodebugResources
+> Task :app:extractProguardFiles
+> Task :app:mergeNodebugStartupProfile
+> Task :app:generateNodebugAssets UP-TO-DATE
+> Task :app:mergeNodebugAssets
+> Task :app:compressNodebugAssets
+> Task :app:extractNodebugVersionControlInfo
+> Task :app:collectNodebugDependencies
+> Task :app:sdkNodebugDependencyData
+> Task :app:validateSigningNodebug
+> Task :app:writeNodebugAppMetadata
+> Task :app:writeNodebugSigningConfigVersions
+> Task :app:kspNodebugKotlin
+> Task :app:compileNodebugKotlin
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/Leepark/Lee_park/MainActivity.kt:670:74 Redundant call of conversion method.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/Leepark/Lee_park/MediaRemuxer.kt:300:25 'constructor(p0: Int, p1: TimestampAdjuster, p2: TsPayloadReader.Factory): TsExtractor' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/Leepark/Lee_park/MediaRemuxer.kt:423:32 'constructor(p0: OutputStream): FragmentedMp4Muxer.Builder' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/cms/CmsMp4Cenc.kt:683:52 Redundant call of conversion method.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/park/ParkRemuxer.kt:161:25 'constructor(p0: Int, p1: TimestampAdjuster, p2: TsPayloadReader.Factory): TsExtractor' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/pikpak/PikPakCredentialStore.kt:99:29 'class MasterKey : Any' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/pikpak/PikPakCredentialStore.kt:99:39 'constructor(p0: Context): MasterKey.Builder' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/pikpak/PikPakCredentialStore.kt:100:31 'class MasterKey : Any' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/pikpak/PikPakCredentialStore.kt:100:41 'enum class KeyScheme : Enum<MasterKey.KeyScheme!>' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/pikpak/PikPakCredentialStore.kt:102:13 'class EncryptedSharedPreferences : Any, SharedPreferences' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/pikpak/PikPakCredentialStore.kt:106:17 'class EncryptedSharedPreferences : Any, SharedPreferences' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/pikpak/PikPakCredentialStore.kt:106:44 'enum class PrefKeyEncryptionScheme : Enum<EncryptedSharedPreferences.PrefKeyEncryptionScheme!>' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/pikpak/PikPakCredentialStore.kt:107:17 'class EncryptedSharedPreferences : Any, SharedPreferences' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/pikpak/PikPakCredentialStore.kt:107:44 'enum class PrefValueEncryptionScheme : Enum<EncryptedSharedPreferences.PrefValueEncryptionScheme!>' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/plugin/PluginCookieJar.kt:112:59 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/plugin/PluginCookieJar.kt:115:54 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/telegram/TelegramCredentialStore.kt:59:29 'class MasterKey : Any' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/telegram/TelegramCredentialStore.kt:59:39 'constructor(p0: Context): MasterKey.Builder' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/telegram/TelegramCredentialStore.kt:60:31 'class MasterKey : Any' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/telegram/TelegramCredentialStore.kt:60:41 'enum class KeyScheme : Enum<MasterKey.KeyScheme!>' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/telegram/TelegramCredentialStore.kt:62:13 'class EncryptedSharedPreferences : Any, SharedPreferences' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/telegram/TelegramCredentialStore.kt:66:17 'class EncryptedSharedPreferences : Any, SharedPreferences' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/telegram/TelegramCredentialStore.kt:66:44 'enum class PrefKeyEncryptionScheme : Enum<EncryptedSharedPreferences.PrefKeyEncryptionScheme!>' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/telegram/TelegramCredentialStore.kt:67:17 'class EncryptedSharedPreferences : Any, SharedPreferences' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/telegram/TelegramCredentialStore.kt:67:44 'enum class PrefValueEncryptionScheme : Enum<EncryptedSharedPreferences.PrefValueEncryptionScheme!>' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/telegram/TelegramStreamSource.kt:27:62 Unnecessary safe call on a non-null receiver of type 'Uri'.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/telegram/TelegramThumbPlan.kt:132:93 Return in function with expression body and without explicit return type. Use block body '{...}' or add an explicit return type. This will become an error in language version 2.5. See https://youtrack.jetbrains.com/issue/KTLC-288.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/ui/FeedAdapter.kt:613:74 Redundant call of conversion method.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/ui/FeedAdapter.kt:631:74 Redundant call of conversion method.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/ui/FeedAdapter.kt:647:70 Redundant call of conversion method.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/ui/FeedAdapter.kt:992:38 Redundant call of conversion method.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/ui/FeedAdapter.kt:992:57 Redundant call of conversion method.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/ui/FeedAdapter.kt:1412:52 Redundant call of conversion method.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/ui/compose/CmsPlayerScreen.kt:1495:29 'field unappliedRotationDegrees: Int' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/ui/compose/CmsPlayerScreen.kt:1495:73 'field unappliedRotationDegrees: Int' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/ui/compose/HolyFields.kt:93:27 'fun interface VisualTransformation : Any' is deprecated. The TextField flavors that use VisualTransformation are deprecated. Please refer to OutputTransformation.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/ui/compose/HolyFields.kt:93:50 'fun interface VisualTransformation : Any' is deprecated. The TextField flavors that use VisualTransformation are deprecated. Please refer to OutputTransformation.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/ui/compose/HolyFields.kt:122:13 'fun TextField(value: String, onValueChange: (String) -> Unit, modifier: Modifier = ..., insideMargin: DpSize = ..., colors: TextFieldColors = ..., cornerRadius: Dp = ..., label: String = ..., useLabelAsPlaceholder: Boolean = ..., enabled: Boolean = ..., readOnly: Boolean = ..., textStyle: TextStyle = ..., keyboardOptions: KeyboardOptions = ..., keyboardActions: KeyboardActions = ..., leadingIcon: ComposableFunction0<Unit>? = ..., trailingIcon: ComposableFunction0<Unit>? = ..., singleLine: Boolean = ..., maxLines: Int = ..., minLines: Int = ..., visualTransformation: VisualTransformation = ..., onTextLayout: (TextLayoutResult) -> Unit = ..., interactionSource: MutableInteractionSource? = ..., cursorBrush: Brush = ...): Unit' is deprecated. Use the TextField(state: TextFieldState, ...) overload instead. To migrate: create a TextFieldState via rememberTextFieldState(initialText) in composition or TextFieldState(initialText) in a state holder; read text from state.text and update it programmatically via state.edit { ... } or state.setTextAndPlaceCursorAtEnd(text); observe text changes for side effects via snapshotFlow { state.text }.collect { ... }; and replace onValueChange input filtering with InputTransformation, visualTransformation with OutputTransformation, singleLine/maxLines/minLines with TextFieldLineLimits, and keyboardActions with onKeyboardAction. See https://developer.android.com/develop/ui/compose/text/migrate-state-based for full migration guidance.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/ui/compose/HolyFields.kt:285:27 'fun interface VisualTransformation : Any' is deprecated. The TextField flavors that use VisualTransformation are deprecated. Please refer to OutputTransformation.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/ui/compose/HolyFields.kt:285:50 'fun interface VisualTransformation : Any' is deprecated. The TextField flavors that use VisualTransformation are deprecated. Please refer to OutputTransformation.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/ui/compose/HolyFields.kt:292:13 'fun GlassTextField(value: String, onValueChange: (String) -> Unit, modifier: Modifier = ..., insideMargin: DpSize = ..., colors: TextFieldColors = ..., cornerRadius: Dp = ..., label: String = ..., useLabelAsPlaceholder: Boolean = ..., enabled: Boolean = ..., readOnly: Boolean = ..., textStyle: TextStyle = ..., keyboardOptions: KeyboardOptions = ..., keyboardActions: KeyboardActions = ..., singleLine: Boolean = ..., maxLines: Int = ..., minLines: Int = ..., leadingIcon: ComposableFunction0<Unit>? = ..., trailingIcon: ComposableFunction0<Unit>? = ..., visualTransformation: VisualTransformation = ..., onTextLayout: (TextLayoutResult) -> Unit = ..., interactionSource: MutableInteractionSource? = ..., cursorBrush: Brush = ...): Unit' is deprecated. Use the GlassTextField(state: TextFieldState, ...) overload instead. To migrate: create a TextFieldState via rememberTextFieldState(initialText) in composition or TextFieldState(initialText) in a state holder; read text from state.text and update it programmatically via state.edit { ... } or state.setTextAndPlaceCursorAtEnd(text); observe text changes for side effects via snapshotFlow { state.text }.collect { ... }; and replace onValueChange input filtering with InputTransformation, visualTransformation with OutputTransformation, singleLine/maxLines/minLines with TextFieldLineLimits, and keyboardActions with onKeyboardAction. See https://developer.android.com/develop/ui/compose/text/migrate-state-based for full migration guidance.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/ui/compose/HolyFields.kt:305:13 'fun GlassTextField(value: String, onValueChange: (String) -> Unit, modifier: Modifier = ..., insideMargin: DpSize = ..., colors: TextFieldColors = ..., cornerRadius: Dp = ..., label: String = ..., useLabelAsPlaceholder: Boolean = ..., enabled: Boolean = ..., readOnly: Boolean = ..., textStyle: TextStyle = ..., keyboardOptions: KeyboardOptions = ..., keyboardActions: KeyboardActions = ..., singleLine: Boolean = ..., maxLines: Int = ..., minLines: Int = ..., leadingIcon: ComposableFunction0<Unit>? = ..., trailingIcon: ComposableFunction0<Unit>? = ..., visualTransformation: VisualTransformation = ..., onTextLayout: (TextLayoutResult) -> Unit = ..., interactionSource: MutableInteractionSource? = ..., cursorBrush: Brush = ...): Unit' is deprecated. Use the GlassTextField(state: TextFieldState, ...) overload instead. To migrate: create a TextFieldState via rememberTextFieldState(initialText) in composition or TextFieldState(initialText) in a state holder; read text from state.text and update it programmatically via state.edit { ... } or state.setTextAndPlaceCursorAtEnd(text); observe text changes for side effects via snapshotFlow { state.text }.collect { ... }; and replace onValueChange input filtering with InputTransformation, visualTransformation with OutputTransformation, singleLine/maxLines/minLines with TextFieldLineLimits, and keyboardActions with onKeyboardAction. See https://developer.android.com/develop/ui/compose/text/migrate-state-based for full migration guidance.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/ui/compose/LibraryScreen.kt:1174:36 'constructor(mask: Char = ...): PasswordVisualTransformation' is deprecated. The TextField flavors that use VisualTransformation are deprecated. Please refer to BasicSecureTextField and other SecureTextField composables for password inputs.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/ui/compose/PikPakCollectScreen.kt:166:40 'constructor(mask: Char = ...): PasswordVisualTransformation' is deprecated. The TextField flavors that use VisualTransformation are deprecated. Please refer to BasicSecureTextField and other SecureTextField composables for password inputs.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/ui/compose/TelegramCollectScreen.kt:311:60 'constructor(mask: Char = ...): PasswordVisualTransformation' is deprecated. The TextField flavors that use VisualTransformation are deprecated. Please refer to BasicSecureTextField and other SecureTextField composables for password inputs.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/ui/compose/TelegramCollectScreen.kt:343:37 'constructor(mask: Char = ...): PasswordVisualTransformation' is deprecated. The TextField flavors that use VisualTransformation are deprecated. Please refer to BasicSecureTextField and other SecureTextField composables for password inputs.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/ui/compose/TelegramCollectScreen.kt:345:37 'fun interface VisualTransformation : Any' is deprecated. The TextField flavors that use VisualTransformation are deprecated. Please refer to OutputTransformation.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/ui/compose/XCollectScreen.kt:171:44 'constructor(mask: Char = ...): PasswordVisualTransformation' is deprecated. The TextField flavors that use VisualTransformation are deprecated. Please refer to BasicSecureTextField and other SecureTextField composables for password inputs.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/xcollect/XCookieStore.kt:47:29 'class MasterKey : Any' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/xcollect/XCookieStore.kt:47:39 'constructor(p0: Context): MasterKey.Builder' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/xcollect/XCookieStore.kt:48:31 'class MasterKey : Any' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/xcollect/XCookieStore.kt:48:41 'enum class KeyScheme : Enum<MasterKey.KeyScheme!>' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/xcollect/XCookieStore.kt:50:27 'class EncryptedSharedPreferences : Any, SharedPreferences' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/xcollect/XCookieStore.kt:54:17 'class EncryptedSharedPreferences : Any, SharedPreferences' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/xcollect/XCookieStore.kt:54:44 'enum class PrefKeyEncryptionScheme : Enum<EncryptedSharedPreferences.PrefKeyEncryptionScheme!>' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/xcollect/XCookieStore.kt:55:17 'class EncryptedSharedPreferences : Any, SharedPreferences' is deprecated. Deprecated in Java.
+w: file:///workspace/holyvideo-plaza-import/app/src/main/java/com/holyvideo/app/xcollect/XCookieStore.kt:55:44 'enum class PrefValueEncryptionScheme : Enum<EncryptedSharedPreferences.PrefValueEncryptionScheme!>' is deprecated. Deprecated in Java.
+
+> Task :app:compileNodebugJavaWithJavac
+> Task :app:mergeNodebugGeneratedProguardFiles
+> Task :app:compressNodebugJavaRes
+> Task :app:mergeNodebugJavaResource
+> Task :app:expandNodebugArtProfileWildcards
+> Task :app:produceNodebugComposeMapping
+> Task :app:reportNodebugComposeMappingErrors
+> Task :app:generateNodebugLintVitalReportModel
+> Task :app:minifyNodebugWithR8
+> Task :app:lintVitalAnalyzeNodebug
+> Task :app:lintVitalReportNodebug
+> Task :app:lintVitalNodebug
+> Task :app:convertShrunkResourcesToBinaryNodebug
+> Task :app:optimizeNodebugResources
+> Task :app:l8DexDesugarLibNodebug
+> Task :app:mergeNodebugComposeMapping
+> Task :app:compileNodebugArtProfile
+> Task :app:packageNodebug
+> Task :app:createNodebugApkListingFileRedirect
+> Task :app:assembleNodebug
+
+[Incubating] Problems report is available at: file:///workspace/holyvideo-plaza-import/build/reports/problems/problems-report.html
+
+BUILD SUCCESSFUL in 3m 51s
+60 actionable tasks: 60 executed
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.9.3/userguide/configuration_cache_enabling.html

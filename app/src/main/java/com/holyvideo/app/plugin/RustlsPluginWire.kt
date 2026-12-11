@@ -1,20 +1,31 @@
 package com.holyvideo.app.plugin
 
+import com.holyvideo.app.cms.AliyunDohLookup
 import com.holyvideo.app.cms.CmsCall
+import com.holyvideo.app.cms.CmsConnector
+import com.holyvideo.app.cms.CmsDns
 import com.holyvideo.app.cms.CmsProxy
 import com.holyvideo.app.cms.CmsProxyChoice
+import com.holyvideo.app.cms.CmsRoute
 import com.holyvideo.app.cms.CmsRustls
 import com.holyvideo.app.cms.CmsUrls
+import com.holyvideo.app.cms.SystemHostLookup
 import java.io.ByteArrayOutputStream
+import java.net.InetAddress
 import java.net.URI
 import kotlinx.coroutines.CancellationException
 
 /**
  * One HTTPS hop through the existing rustls client and the system proxy.
  * Redirects are decided by the caller so each hop can be checked again.
+ *
+ * Address selection for plugin fetch is shaped here (IPv6-first, drop FakeIP
+ * ULA AAAA, keep 198.18 FakeIP IPv4) so subscription / LeePark / cover paths
+ * that use CmsConnector + cms-tls defaults are unchanged.
  */
 class RustlsPluginWire(
-    private val routes: com.holyvideo.app.cms.CmsConnector = com.holyvideo.app.cms.CmsConnector(),
+    private val systemLookup: com.holyvideo.app.cms.HostLookup = SystemHostLookup,
+    private val publicLookup: com.holyvideo.app.cms.HostLookup = AliyunDohLookup(),
 ) : PluginWire {
     override fun exchange(request: PluginHttpRequest): PluginHttpResponse {
         val idempotent = request.method.equals("GET", ignoreCase = true) && request.body.isEmpty()
@@ -28,15 +39,42 @@ class RustlsPluginWire(
     private fun hop(request: PluginHttpRequest): PluginHttpResponse {
         if (!request.url.startsWith("https://")) throw PluginInputException("只接受 HTTPS。")
         if (CmsUrls.blockedHost(CmsUrls.host(request.url))) throw PluginInputException("不能访问内网或本机地址。")
+        val host = CmsUrls.host(request.url).ifBlank { "未知站点" }
         val proxy = runCatching { CmsProxy.choose(URI(request.url)) }.getOrDefault(CmsProxyChoice("none"))
-        return routes.withRoute(request.url, proxy) { addresses ->
-            val opened = open(request, addresses)
-            try {
-                val bytes = CmsRustls.readAll(opened.handle, PluginHost.RESPONSE_LIMIT)
-                response(request, opened, bytes)
-            } finally {
-                CmsRustls.close(opened.handle)
+        val systemAddresses = runCatching { systemLookup.lookup(host) }.getOrDefault(emptyList())
+        val shaped = PluginNetAddrs.shape(systemAddresses)
+        return try {
+            openAndRead(request, shaped.ifEmpty { null })
+        } catch (error: Exception) {
+            // Mirror CmsConnector.withRoute DNS fallback, but only when no proxy
+            // and the system answer was not FakeIP (same policy as subscriptions).
+            if (proxy.kind != "none" || !CmsConnector.recoverable(error)) {
+                throw CmsConnector.explain(error, host, CmsRoute.System, publicTried = false)
             }
+            if (systemAddresses.any { CmsDns.isFakeIp(it) }) {
+                throw CmsConnector.explain(error, host, CmsRoute.FakeIp, publicTried = false)
+            }
+            val resolved = try {
+                publicLookup.lookup(host)
+            } catch (_: Exception) {
+                throw CmsConnector.explain(error, host, CmsRoute.System, publicTried = true)
+            }
+            if (resolved.isEmpty()) throw CmsConnector.explain(error, host, CmsRoute.PublicDns, publicTried = true)
+            try {
+                openAndRead(request, PluginNetAddrs.shape(resolved))
+            } catch (again: Exception) {
+                throw CmsConnector.explain(again, host, CmsRoute.PublicDns, publicTried = true)
+            }
+        }
+    }
+
+    private fun openAndRead(request: PluginHttpRequest, addresses: List<InetAddress>?): PluginHttpResponse {
+        val opened = open(request, addresses)
+        try {
+            val bytes = CmsRustls.readAll(opened.handle, PluginHost.RESPONSE_LIMIT)
+            return response(request, opened, bytes)
+        } finally {
+            CmsRustls.close(opened.handle)
         }
     }
 
@@ -59,7 +97,7 @@ class RustlsPluginWire(
         }
     }
 
-    private fun open(request: PluginHttpRequest, addresses: List<java.net.InetAddress>?): CmsRustls.Opened {
+    private fun open(request: PluginHttpRequest, addresses: List<InetAddress>?): CmsRustls.Opened {
         if (!request.url.startsWith("https://")) throw PluginInputException("只接受 HTTPS。")
         if (CmsUrls.blockedHost(CmsUrls.host(request.url))) throw PluginInputException("不能访问内网或本机地址。")
         val proxy = runCatching { CmsProxy.choose(URI(request.url)) }.getOrDefault(CmsProxyChoice("none"))

@@ -609,6 +609,9 @@ private fun CmsVideo(
             }
         }
         if (showWait) {
+            // Dim the retained last frame (keepContentOnPlayerReset) so a new episode
+            // title does not sit on a bright stale picture for long.
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                 CmsBrassSpinner()
                 if (!rateLabel.isNullOrBlank()) {
@@ -680,6 +683,7 @@ private fun CmsEpisodePager(
                 pages.settled = start
                 if (count > 0) setCurrentItem(start, false)
                 (getChildAt(0) as? RecyclerView)?.itemAnimator = null
+                val pager = this
                 registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
                     override fun onPageScrollStateChanged(state: Int) {
                         val current = adapter as? CmsEpisodePageAdapter ?: return
@@ -697,16 +701,18 @@ private fun CmsEpisodePager(
                         if (state != ViewPager2.SCROLL_STATE_IDLE) {
                             return
                         }
-                        post {
-                            val pages = adapter as? CmsEpisodePageAdapter ?: return@post
+                        pager.post {
+                            val pages = pager.adapter as? CmsEpisodePageAdapter ?: return@post
                             pages.freezeAttachments = false
                             pages.scrolling = false
-                            pages.settled = currentItem
+                            pages.settled = pager.currentItem
                             val stage = model.ui.value
                             pages.frontSlot = stage.frontSlot
                             pages.standbyEpisode = stage.standbyEpisode
-                            pages.notifyDataSetChanged()
-                            if (pages.armed) model.selectEpisode(currentItem)
+                            // Targeted visible-holder sync only. Full notifyDataSetChanged can
+                            // detach SurfaceView (API 34+ follows attachment) and flash black.
+                            pages.syncVisibleAttachments(pager)
+                            if (pages.armed) model.selectEpisode(pager.currentItem)
                             model.onEpisodePagerIdle()
                         }
                     }
@@ -729,7 +735,7 @@ private fun CmsEpisodePager(
             if (!moving && (pages.frontSlot != stageFront || pages.standbyEpisode != stageStandby)) {
                 pages.frontSlot = stageFront
                 pages.standbyEpisode = stageStandby
-                pages.notifyDataSetChanged()
+                pages.syncVisibleAttachments(pager)
             }
             pager.isUserInputEnabled = paging
             val safe = if (count <= 0 || index !in 0 until count) -1 else index
@@ -839,6 +845,14 @@ private class CmsEpisodePageAdapter(
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
+        bindPage(holder, position)
+    }
+
+    /**
+     * Update cover + PlayerView parents for one page. Used from onBind and from
+     * [syncVisibleAttachments] so idle/standby updates never call notifyDataSetChanged.
+     */
+    private fun bindPage(holder: Holder, position: Int) {
         showCover(holder, position)
         if (freezeAttachments) return
         val front = if (frontSlot == 1) standbyView else playerView
@@ -857,19 +871,32 @@ private class CmsEpisodePageAdapter(
         }
     }
 
+    /** Walk laid-out pager children only; leave off-screen holders for the next onBind. */
+    fun syncVisibleAttachments(pager: ViewPager2) {
+        if (freezeAttachments) return
+        val recycler = pager.getChildAt(0) as? RecyclerView ?: return
+        for (index in 0 until recycler.childCount) {
+            val child = recycler.getChildAt(index) ?: continue
+            val holder = recycler.getChildViewHolder(child) as? Holder ?: continue
+            val position = holder.bindingAdapterPosition
+            if (position == RecyclerView.NO_POSITION) continue
+            bindPage(holder, position)
+        }
+    }
+
     private fun attachTo(view: PlayerView, holder: Holder) {
         // Re-assert MATCH_PARENT after reparenting. A WRAP_CONTENT AspectRatio
         // height lands as a top strip with black below (FrameLayout gravity top).
+        if (view.parent == holder.root) {
+            holdTouch(view, holder.touch)
+            return
+        }
         view.layoutParams = android.widget.FrameLayout.LayoutParams(
             android.view.ViewGroup.LayoutParams.MATCH_PARENT,
             android.view.ViewGroup.LayoutParams.MATCH_PARENT,
         )
-        if (view.parent != holder.root) {
-            (view.parent as? android.view.ViewGroup)?.removeView(view)
-            holder.root.addView(view)
-        } else {
-            view.requestLayout()
-        }
+        (view.parent as? android.view.ViewGroup)?.removeView(view)
+        holder.root.addView(view)
         holdTouch(view, holder.touch)
     }
 
@@ -1480,9 +1507,10 @@ private fun cmsPlayerView(context: android.content.Context): PlayerView {
     return PlayerView(context).apply {
         useController = false
         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-        // false: episode switches go black instead of leaving the previous picture
-        // under a new title while Opening spins.
-        setKeepContentOnPlayerReset(false)
+        // true: cold episode switches keep the last frame until the next first frame
+        // instead of closing the shutter to black. A dim+spinner overlay covers the
+        // stale picture while the new title is already showing.
+        setKeepContentOnPlayerReset(true)
         layoutParams = ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,

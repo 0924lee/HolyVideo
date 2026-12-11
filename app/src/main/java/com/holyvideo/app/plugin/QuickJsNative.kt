@@ -71,7 +71,7 @@ object QuickJsNative {
         throw PluginInputException(explain(message))
     }
 
-    internal fun explain(message: String): String {
+        internal fun explain(message: String): String {
         val clean = message.replace(Regex("\\s+"), " ").trim()
         if (clean.contains("out of memory", ignoreCase = true)) return "脚本超出内存上限。"
         if (clean.contains("超时")) return "脚本运行超时。"
@@ -83,6 +83,14 @@ object QuickJsNative {
             .removePrefix("InternalError:")
             .removePrefix("SyntaxError:")
             .trim()
+        PluginSiteSignals.parse(body)?.let { signal ->
+            return (signal.kind.name.let {
+                when (signal.kind) {
+                    PluginSiteSignalKind.CookieRequired -> PluginSiteSignals.COOKIE_PREFIX + " " + signal.reason
+                    PluginSiteSignalKind.SiteVerify -> PluginSiteSignals.VERIFY_PREFIX + " " + signal.reason
+                }
+            }).trim().take(180)
+        }
         val located = when {
             body.contains("is not a function") -> "脚本调用了宿主没有提供的方法。"
             body.contains("is not defined") -> "脚本用到了没有准备好的内容。"

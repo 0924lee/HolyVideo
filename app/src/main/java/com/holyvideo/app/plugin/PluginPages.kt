@@ -191,6 +191,24 @@ object PluginPages {
         return main.ifBlank { hevc }
     }
 
+    fun runtimeCategories(text: String): List<CmsCategory> {
+        val root = objectOf(text)
+        if (root.isEmpty()) return emptyList()
+        val items = (root["items"] as? JsonArray)
+            ?: (root["categories"] as? JsonArray)
+            ?: (root["list"] as? JsonArray)
+            ?: return emptyList()
+        val out = ArrayList<CmsCategory>(items.size)
+        items.forEach { element ->
+            val obj = element as? JsonObject ?: return@forEach
+            val id = scalar(obj["id"]).ifBlank { scalar(obj["type_id"]) }.ifBlank { scalar(obj["cate"]) }
+            val name = scalar(obj["name"]).ifBlank { scalar(obj["type_name"]) }.ifBlank { scalar(obj["label"]) }.ifBlank { id }
+            if (id.isBlank() || name.isBlank()) return@forEach
+            out += CmsCategory(id, name)
+        }
+        return out
+    }
+
     fun categories(document: PluginDocument): List<CmsCategory> {
         val chips = mutableListOf<CmsCategory>()
         document.shortcuts.forEach { chips += CmsCategory(it.id, it.label) }
