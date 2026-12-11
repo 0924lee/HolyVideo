@@ -330,7 +330,7 @@ fun CmsPlayerScreen(
         }
         if (state.error.isNotBlank()) {
             Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(state.error, color = Color.White, style = MiuixTheme.textStyles.body2)
+                Text(com.holyvideo.app.plugin.PluginSiteSignals.displayText(state.error), color = Color.White, style = MiuixTheme.textStyles.body2)
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(top = 8.dp)) {
                     CmsPlayerButton("重试") { model.retry() }
                     CmsPlayerButton("换线路") { linesOpen = true }

@@ -878,6 +878,10 @@ private suspend fun publishHome(
     paint(busy = false)
 }
 
+/** Display copy without the internal site-signal prefixes. Button checks still read the raw text. */
+private fun cmsShownError(message: String): String =
+    com.holyvideo.app.plugin.PluginSiteSignals.displayText(message)
+
 private fun cmsNeedsSiteVerify(message: String?): Boolean {
     val text = message.orEmpty()
     if (text.isBlank()) return false
@@ -1281,7 +1285,7 @@ private fun CmsPosterGrid(
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
                     Text(
-                        CmsListCopy.shown(searching, error),
+                        CmsListCopy.shown(searching, cmsShownError(error)),
                         color = MiuixTheme.colorScheme.onSurface,
                         style = MiuixTheme.textStyles.body2,
                     )
@@ -1549,7 +1553,7 @@ private fun ColumnScope.CmsTagBoard(
 @Composable
 private fun CmsVerifyErrorCard(error: String, onRetry: () -> Unit, onVerify: () -> Unit) {
     Column(Modifier.padding(horizontal = HolyPageGutterDp.dp)) {
-        Text(error, color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2)
+        Text(cmsShownError(error), color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2)
         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(
                 "重试",
@@ -1572,7 +1576,7 @@ private fun CmsVerifyErrorCard(error: String, onRetry: () -> Unit, onVerify: () 
 @Composable
 private fun CmsDirectoryMessage(text: String, onRetry: () -> Unit, onVerify: (() -> Unit)? = null) {
     Column(Modifier.padding(vertical = 12.dp)) {
-        Text(text, color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2)
+        Text(cmsShownError(text), color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2)
         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(
                 "重试",
@@ -1920,7 +1924,7 @@ fun CmsDetailScreen(
                         }
                         if (error.isNotBlank()) {
                             Text(
-                                error,
+                                cmsShownError(error),
                                 modifier = Modifier.padding(horizontal = HolyPageGutterDp.dp),
                                 color = MiuixTheme.colorScheme.onSurface,
                                 style = MiuixTheme.textStyles.body2,
@@ -2574,7 +2578,7 @@ private fun PluginPreview(
         preview.items.forEach { item ->
             ToggleRow(
                 title = item.name,
-                summary = listOf(item.version, item.summary, probe[item.id].orEmpty(), if (item.installed) "已安装" else "").filter { it.isNotBlank() }.joinToString(" · "),
+                summary = listOf(item.version, item.summary, cmsShownError(probe[item.id].orEmpty()), if (item.installed) "已安装" else "").filter { it.isNotBlank() }.joinToString(" · "),
                 checked = item.id in preview.selected,
                 extra = {
                     Text(
@@ -2859,7 +2863,7 @@ private fun PluginChoicePanel(
             }
             if (sheet.note.isNotBlank()) {
                 Text(
-                    sheet.note,
+                    cmsShownError(sheet.note),
                     modifier = Modifier.padding(top = 4.dp),
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     style = MiuixTheme.textStyles.footnote1,
