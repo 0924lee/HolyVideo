@@ -50,10 +50,21 @@ internal object CmsPlayPreheat {
     fun put(key: String, play: PluginPlayResult) {
         if (key.isBlank() || play.url.isBlank()) return
         resolved[key] = play
+        rememberCacheKey(key, play.url)
         while (resolved.size > 24) {
             val victim = resolved.keys.firstOrNull { it != key } ?: break
             resolved.remove(victim)
         }
+    }
+
+    private fun rememberCacheKey(key: String, url: String) {
+        val parts = key.split('\u0000')
+        if (parts.size < 5) return
+        val catalogId = parts[0]
+        val vodId = parts[1]
+        val lineIndex = parts[2].toIntOrNull() ?: return
+        val episodeIndex = parts[3].toIntOrNull() ?: return
+        CmsPlayCacheKey.rememberEpisode(url, catalogId, vodId, lineIndex, episodeIndex)
     }
 
     fun forget(key: String) {
@@ -65,6 +76,7 @@ internal object CmsPlayPreheat {
         val prefix = catalogId + "\u0000"
         resolved.keys.filter { it.startsWith(prefix) }.forEach { resolved.remove(it) }
         resolving.keys.filter { it.startsWith(prefix) }.forEach { resolving.remove(it) }
+        CmsPlayCacheKey.forgetSource(catalogId)
     }
 
     /** Guards [playerOwned] / [livePlayers] so a claim and a session end cannot interleave. */

@@ -623,10 +623,10 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Resolve ±2 play URLs without touching media warm jobs. */
+    /** Resolve neighbor play URLs (ahead/behind defaults) without media warm. */
     private fun resolveNeighbors(loaded: CmsPlaybackSession) {
         val episodes = loaded.lines.getOrNull(loaded.lineIndex)?.episodes ?: return
-        val targets = CmsCencOpenPlan.warmIndices(loaded.episodeIndex, episodes.size, radius = 2)
+        val targets = CmsCencOpenPlan.warmIndices(loaded.episodeIndex, episodes.size)
         if (targets.isEmpty()) return
         resolveJob?.cancel()
         val generation = openGeneration
@@ -642,13 +642,14 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Warm ±2 neighbor media after the current episode is ready (first frame / buffered).
+     * Warm neighbor media after the current episode is ready (first frame / buffered).
+     * Default window: [CmsCencOpenPlan.WARM_AHEAD] ahead / [CmsCencOpenPlan.WARM_BEHIND] behind.
      * Does not cancel an in-flight warm for the next episode — starts missing indices only.
      * Media bytes wait until ready so they do not fight the current open.
      */
     private fun warmNeighbors(loaded: CmsPlaybackSession) {
         val episodes = loaded.lines.getOrNull(loaded.lineIndex)?.episodes ?: return
-        val targets = CmsCencOpenPlan.warmIndices(loaded.episodeIndex, episodes.size, radius = 2)
+        val targets = CmsCencOpenPlan.warmIndices(loaded.episodeIndex, episodes.size)
         if (targets.isEmpty()) return
         val generation = openGeneration
         for (index in targets) {

@@ -7,12 +7,12 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * HLS playlist / key / init / segment warm and a small sliding lookahead.
- * Behavioural target: HGhubX INITIAL_SEGMENTS=2 and LOOKAHEAD_SEGMENTS=2,
- * written independently for HolyVideo (no upstream source copied).
+ * Behavioural target raised for plugin playback pre-read (1.7.212):
+ * INITIAL_SEGMENTS=6 and LOOKAHEAD_SEGMENTS=6, written independently.
  */
 internal object CmsHlsPreheat {
-    const val INITIAL_SEGMENTS = 2
-    const val LOOKAHEAD_SEGMENTS = 2
+    const val INITIAL_SEGMENTS = 6
+    const val LOOKAHEAD_SEGMENTS = 6
     const val MAX_PLAYLIST_BYTES = 2 * 1024 * 1024
 
     const val TYPE_PLAYLIST = "application/vnd.apple.mpegurl"

@@ -47,9 +47,20 @@ class CmsCencOpenPlanTest {
 
     @Test
     fun warmIndicesPreferAheadThenBehindUpToRadiusTwo() {
-        assertEquals(listOf(3, 4, 1, 0), CmsCencOpenPlan.warmIndices(current = 2, episodeCount = 5, radius = 2))
-        assertEquals(listOf(1), CmsCencOpenPlan.warmIndices(current = 0, episodeCount = 2, radius = 2))
-        assertEquals(emptyList<Int>(), CmsCencOpenPlan.warmIndices(current = 0, episodeCount = 1, radius = 2))
+        assertEquals(listOf(3, 4, 1, 0), CmsCencOpenPlan.warmIndices(current = 2, episodeCount = 5, ahead = 2, behind = 2))
+        assertEquals(listOf(1), CmsCencOpenPlan.warmIndices(current = 0, episodeCount = 2, ahead = 2, behind = 2))
+        assertEquals(emptyList<Int>(), CmsCencOpenPlan.warmIndices(current = 0, episodeCount = 1, ahead = 2, behind = 2))
+    }
+
+    @Test
+    fun warmIndicesDefaultAheadSixBehindTwo() {
+        assertEquals(
+            listOf(3, 4, 5, 6, 7, 8, 1, 0),
+            CmsCencOpenPlan.warmIndices(current = 2, episodeCount = 10),
+        )
+        assertEquals(CmsCencOpenPlan.WARM_AHEAD, 6)
+        assertEquals(CmsCencOpenPlan.WARM_BEHIND, 2)
+        assertEquals(8L * 1024L * 1024L, CmsCencOpenPlan.WARM_HEAD_BYTES)
     }
 
     @Test
@@ -99,8 +110,9 @@ class CmsCencOpenPlanTest {
         assertTrue(http.contains("warmUrl"))
         assertTrue(http.contains("LENGTH_UNSET"))
         val range = java.io.File("src/main/java/com/holyvideo/app/cms/CmsRangeCache.kt").readText()
-        assertTrue(range.contains("MAX_BYTES = 8"))
-        assertTrue(range.contains("MAX_ITEMS = 32"))
+        assertTrue(range.contains("MAX_BYTES = 512"))
+        assertTrue(range.contains("MAX_ITEMS = 2048"))
+        assertTrue(range.contains("MAX_SLICE_BYTES = 32"))
     }
 
     @Test
@@ -119,27 +131,32 @@ class CmsCencOpenPlanTest {
         val model = java.io.File("src/main/java/com/holyvideo/app/cms/CmsPlayerViewModel.kt").readText()
         assertTrue(model.contains("warmMedia = true"))
         assertTrue(model.contains("CmsCencOpenPlan.warmIndices"))
-        assertTrue(model.contains("radius = 2"))
-        assertTrue(model.contains("CmsCencSessions.warm"))
-        assertTrue(model.contains("CmsMediaHeadCache.warm"))
+        assertTrue(model.contains("CmsCencOpenPlan.warmIndices(loaded.episodeIndex, episodes.size)"))
+        assertTrue(!model.contains("radius = 2"))
+        // Neighbor media warm goes through CmsPlayPreheat (CENC / HLS / progressive).
+        assertTrue(model.contains("CmsPlayPreheat.warmMedia"))
+        assertTrue(model.contains("warmPlayMedia"))
         assertTrue(model.contains("resolveNeighbors"))
         assertTrue(model.contains("warmNeighbors"))
-        assertTrue(model.contains("CmsHlsPreheat"))
         assertTrue(model.contains("scheduleStandby"))
         assertTrue(model.contains("standbyStillWanted"))
         assertTrue(model.contains("keepWarmEpisode"))
         assertTrue(!model.contains("prefetchJob"))
+        val preheat = java.io.File("src/main/java/com/holyvideo/app/cms/CmsPlayPreheat.kt").readText()
+        assertTrue(preheat.contains("CmsCencSessions.warm"))
+        assertTrue(preheat.contains("CmsMediaHeadCache.warm"))
+        assertTrue(preheat.contains("CmsHlsPreheat"))
     }
 
     @Test
     fun viewModelPrefetchIsNotPluginOnly() {
         val model = java.io.File("src/main/java/com/holyvideo/app/cms/CmsPlayerViewModel.kt").readText()
-        val prefetch = model.substringAfter("private fun prefetchAround").substringBefore("private suspend fun resolveLazy")
+        val prefetch = model.substringAfter("private fun ensureWarmEpisode").substringBefore("private fun warmPlayMedia")
         // Must not bail out for ordinary MacCMS / direct-URL sessions.
         assertTrue(!prefetch.contains("if (!loaded.lazyPlayback) return"))
         assertTrue(prefetch.contains("loaded.lazyPlayback"))
         assertTrue(prefetch.contains("PluginPlayResult(url = it)"))
-        assertTrue(prefetch.contains("CmsMediaHeadCache.warm") || model.contains("CmsMediaHeadCache.warm"))
+        assertTrue(model.contains("CmsPlayPreheat.warmMedia"))
     }
 
     @Test

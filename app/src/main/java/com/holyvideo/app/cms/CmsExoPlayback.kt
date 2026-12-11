@@ -180,6 +180,7 @@ class CmsExoPlayback(
         if (released) return
         released = true
         CmsCencSessions.clear()
+        // Memory windows only — CmsDiskRangeCache (filesDir) survives across sessions.
         CmsMediaHeadCache.clear()
         CmsRangeCache.clear()
         player.release()
