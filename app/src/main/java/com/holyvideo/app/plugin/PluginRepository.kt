@@ -682,12 +682,26 @@ class PluginRepository(
         if (header.isBlank()) return
         val parsed = PluginCookieJar.parseExplicit(header)
             .mapNotNull { (name, value) ->
+                if (PluginCookieJar.isEphemeralChallengeCookie(name)) return@mapNotNull null
                 val text = value?.trim().orEmpty()
                 if (text.isEmpty()) null else name to text
             }
             .toMap(linkedMapOf())
         if (parsed.isEmpty()) return
         PluginCookieJars.of(catalogId).putAll(host, parsed.mapValues { it.value })
+    }
+
+    /** Manual site check from the browse error card. Does not count as an automatic round. */
+    suspend fun requestSiteVerify(catalogId: String): Boolean = withContext(Dispatchers.IO) {
+        val origin = try { coverOrigin(catalogId) } catch (_: Exception) { "" }
+        val page = origin.ifBlank {
+            load(catalogId).origins.firstOrNull { it.startsWith("https://") }.orEmpty()
+        }
+        if (page.isBlank()) return@withContext false
+        val challenge = PluginChallenge.of(page, "GET") ?: return@withContext false
+        val ok = challenges.verify(challenge)
+        if (ok) captureChallengeCookies(catalogId, challenge.origin)
+        ok
     }
 
     suspend fun delete(catalogId: String) {
@@ -1171,7 +1185,12 @@ class PluginRepository(
                 if (signal != null) AttemptGate.Signal(signal) else throw error
             }
             rounds += 1
-            if (rounds > CHALLENGE_ROUNDS) throw PluginInputException("验证后站点仍在拦截，请稍后再试。")
+            if (rounds > CHALLENGE_ROUNDS) {
+                throw PluginInputException(
+                    PluginSiteSignals.VERIFY_PREFIX + " 验证后站点仍在拦截，请稍后再试。",
+                    "验证后站点仍在拦截，请稍后再试。",
+                )
+            }
             when (outcome) {
                 is AttemptGate.Challenge -> {
                     if (!allowUi) {
@@ -1181,8 +1200,12 @@ class PluginRepository(
                         )
                     }
                     if (!challenges.verify(outcome.challenge)) {
-                        throw PluginInputException("需要先完成站点的人机验证才能加载。")
+                        throw PluginInputException(
+                            PluginSiteSignals.VERIFY_PREFIX + " 需要先完成站点的人机验证才能加载。",
+                            "需要先完成站点的人机验证才能加载。",
+                        )
                     }
+                    captureChallengeCookies(catalogId, outcome.challenge.origin)
                 }
                 is AttemptGate.Signal -> {
                     val message = outcome.signal.userMessage
@@ -1420,7 +1443,7 @@ class PluginRepository(
         const val PLATFORM = "plugin"
         const val INIT_TIMEOUT = 6_000
         const val CALL_TIMEOUT = 12_000
-        const val CHALLENGE_ROUNDS = 3
+        const val CHALLENGE_ROUNDS = 1
         const val LISTING_TTL_MS = 10L * 60L * 1000L
         const val DETAIL_TTL_MS = 30L * 60L * 1000L
         const val DETAIL_CAP = 16

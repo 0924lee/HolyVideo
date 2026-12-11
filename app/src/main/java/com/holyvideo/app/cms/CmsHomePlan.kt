@@ -245,6 +245,27 @@ object CmsTopicRef {
  * It stays hidden for a short beat so a fast reply never flashes, then the
  * caption changes if the connection is still open. No glass shader here.
  */
+/**
+ * Home rail previews: load only near the visible window and cap concurrent fetches.
+ */
+object CmsHomePreviewGate {
+    const val INITIAL = 2
+    const val AHEAD = 1
+    const val MAX_IN_FLIGHT = 2
+
+    fun want(planned: Int, firstRail: Int, lastRail: Int): Set<Int> {
+        if (planned <= 0) return emptySet()
+        val out = linkedSetOf<Int>()
+        for (i in 0 until minOf(INITIAL, planned)) out.add(i)
+        if (firstRail >= 0 && lastRail >= firstRail) {
+            val from = firstRail.coerceIn(0, planned - 1)
+            val to = (lastRail + AHEAD).coerceIn(0, planned - 1)
+            for (i in from..to) out.add(i)
+        }
+        return out
+    }
+}
+
 object CmsHomeLoading {
     const val APPEAR_MS = 180L
     const val SLOW_MS = 3_000L

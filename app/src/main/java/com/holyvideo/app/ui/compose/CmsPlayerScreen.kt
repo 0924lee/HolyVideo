@@ -181,15 +181,17 @@ fun CmsPlayerScreen(
     live.sync(state.positionMs, state.durationMs, state.playing, state.seekable)
     var waitTick by remember { mutableLongStateOf(0L) }
     LaunchedEffect(state.wait, state.waitSinceMs) {
-        if (state.wait != CmsWait.Buffering) return@LaunchedEffect
+        if (state.wait == CmsWait.Off) return@LaunchedEffect
         val elapsed = android.os.SystemClock.elapsedRealtime() - state.waitSinceMs
-        val remain = CmsWaitCue.REBUFFER_GRACE_MS - elapsed
+        val remain = CmsWaitCue.WAIT_GRACE_MS - elapsed
         if (remain > 0L) delay(remain)
         waitTick = android.os.SystemClock.elapsedRealtime()
     }
     val waitElapsed = android.os.SystemClock.elapsedRealtime() - state.waitSinceMs
-    val showWait = waitTick >= 0L && state.error.isBlank() && !state.confirmMobile &&
-        CmsWaitCue.visible(state.wait, waitElapsed)
+    val canShowWait = state.error.isBlank() && !state.confirmMobile
+    // Dim Opening/Seeking at once so episode switches keep covering the last frame (1.7.210).
+    val showDim = canShowWait && CmsWaitCue.dimImmediate(state.wait)
+    val showWait = canShowWait && waitTick >= 0L && CmsWaitCue.visible(state.wait, waitElapsed)
     LaunchedEffect(state.playing, state.ready, state.wait) {
         while (true) {
             model.refreshClock()
@@ -283,6 +285,7 @@ fun CmsPlayerScreen(
                 },
                 onRotate = onRotate,
                 showWait = showWait,
+                showDim = showDim,
                 rateLabel = state.rateLabel,
             )
         } else {
@@ -310,6 +313,7 @@ fun CmsPlayerScreen(
                 muted = state.muted,
                 episodeCount = state.episodeTitles.size,
                 showWait = showWait,
+                showDim = showDim,
                 rateLabel = state.rateLabel,
             )
         }
@@ -397,6 +401,7 @@ private fun CmsPortrait(
     muted: Boolean,
     episodeCount: Int,
     showWait: Boolean,
+    showDim: Boolean,
     rateLabel: String?,
 ) {
     Column(Modifier.fillMaxSize()) {
@@ -418,6 +423,7 @@ private fun CmsPortrait(
                 scrubbing = scrub.active,
                 onToggleChrome = onToggleChrome,
                 showWait = showWait,
+                showDim = showDim,
                 rateLabel = rateLabel,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -493,6 +499,7 @@ private fun CmsLandscape(
     onUnlock: () -> Unit,
     onRotate: () -> Unit,
     showWait: Boolean,
+    showDim: Boolean,
     rateLabel: String?,
 ) {
     Box(Modifier.fillMaxSize()) {
@@ -505,6 +512,7 @@ private fun CmsLandscape(
             scrubbing = scrub.active,
             onToggleChrome = onToggleChrome,
             showWait = showWait,
+            showDim = showDim,
             rateLabel = rateLabel,
             modifier = Modifier.fillMaxSize(),
         )
@@ -575,6 +583,7 @@ private fun CmsVideo(
     scrubbing: Boolean,
     onToggleChrome: () -> Unit,
     showWait: Boolean,
+    showDim: Boolean,
     rateLabel: String?,
     modifier: Modifier,
 ) {
@@ -608,10 +617,12 @@ private fun CmsVideo(
                 CmsStill(poster, Modifier.fillMaxSize(), ContentScale.Fit)
             }
         }
-        if (showWait) {
-            // Dim the retained last frame (keepContentOnPlayerReset) so a new episode
-            // title does not sit on a bright stale picture for long.
+        if (showDim || showWait) {
+            // Dim Opening/Seeking immediately; the ring waits out WAIT_GRACE_MS.
+            // Episode switches keep covering the last frame (1.7.210).
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
+        }
+        if (showWait) {
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                 CmsBrassSpinner()
                 if (!rateLabel.isNullOrBlank()) {

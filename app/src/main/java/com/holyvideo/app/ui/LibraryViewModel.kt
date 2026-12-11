@@ -29,6 +29,7 @@ import com.holyvideo.app.data.SettingsStore
 import com.holyvideo.app.shell.MainTab
 import com.holyvideo.app.shell.ShellNavigation
 import com.holyvideo.app.shell.ShellPlace
+import com.holyvideo.app.ui.compose.CmsHomeMemory
 import com.holyvideo.app.telegram.TelegramClient
 import com.holyvideo.app.telegram.TelegramCredentialStore
 import com.holyvideo.app.xcollect.AndroidXTransport
@@ -134,6 +135,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     val pluginSheet: StateFlow<PluginSheet?> = _pluginSheet.asStateFlow()
     private val _pluginUpdating = MutableStateFlow("")
     val pluginUpdating: StateFlow<String> = _pluginUpdating.asStateFlow()
+    private val _pluginUpdated = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val pluginUpdated: SharedFlow<String> = _pluginUpdated.asSharedFlow()
     private var pluginTargets: List<String> = emptyList()
     private var pluginSheetEpoch = 0
     private val detailMemory = HashMap<String, CmsDetail>()
@@ -479,6 +482,10 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 error.message ?: "更新失败"
             }
             if (_pluginUpdating.value == catalogId) _pluginUpdating.value = ""
+            if (message.startsWith("已更新")) {
+                CmsHomeMemory.forget(catalogId)
+                _pluginUpdated.tryEmit(catalogId)
+            }
             _toasts.emit(message)
         }
     }

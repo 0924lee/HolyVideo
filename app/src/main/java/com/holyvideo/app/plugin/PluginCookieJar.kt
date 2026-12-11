@@ -170,6 +170,14 @@ class PluginCookieJar(
             return a.equals(b, ignoreCase = true)
         }
 
+        /**
+         * Cloudflare challenge scratch cookies. Keep cf_clearance and ordinary session cookies.
+         */
+        fun isEphemeralChallengeCookie(name: String): Boolean {
+            val n = name.trim().lowercase(Locale.US)
+            return n.startsWith("cf_chl_") || n.startsWith("__cf_chl")
+        }
+
         fun parseExplicit(raw: Any?): Map<String, String?> {
             val out = linkedMapOf<String, String?>()
             when (raw) {
