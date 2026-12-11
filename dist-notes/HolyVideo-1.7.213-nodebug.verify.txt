@@ -1,5 +1,5 @@
 HolyVideo 1.7.213 nodebug
-commit: c349e5e
+branch: release/1.7.213
 versionName: 1.7.213
 versionCode: 238
 apk: /workspace/HolyVideo-1.7.213-nodebug.apk
