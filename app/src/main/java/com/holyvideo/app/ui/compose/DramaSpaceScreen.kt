@@ -44,10 +44,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,10 +57,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.holyvideo.app.HolyVideoApp
+import com.holyvideo.app.R
 import com.holyvideo.app.cms.CmsSessions
 import com.holyvideo.app.cms.CmsUrls
 import com.holyvideo.app.cms.DramaProgressLabel
 import com.holyvideo.app.cms.CmsPosterCopy
+import com.holyvideo.app.cms.CmsPosterFrame
 import com.holyvideo.app.cms.DramaSpaceStore
 import com.holyvideo.app.cms.CmsPlayerActivity
 import com.holyvideo.app.data.FavoriteEntity
@@ -130,7 +134,11 @@ fun DramaSpaceScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(GroupedSurface.page(MiuixTheme.colorScheme)),
+    ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -371,12 +379,16 @@ private fun DepthHistoryCarousel(
     onLongClick: (WatchHistoryEntity) -> Unit,
 ) {
     val pager = rememberPagerState(pageCount = { items.size })
-    HorizontalPager(
-        state = pager,
-        contentPadding = PaddingValues(horizontal = 72.dp),
-        pageSpacing = 10.dp,
-        modifier = Modifier.fillMaxWidth().height(250.dp),
-    ) { page ->
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val sidePad = 72.dp
+        val pageWidth = (maxWidth - sidePad * 2).coerceAtLeast(120.dp)
+        val pageHeight = pageWidth / CmsPosterFrame.FRAME_ASPECT
+        HorizontalPager(
+            state = pager,
+            contentPadding = PaddingValues(horizontal = sidePad),
+            pageSpacing = 10.dp,
+            modifier = Modifier.fillMaxWidth().height(pageHeight),
+        ) { page ->
         val row = items[page]
         val pageOffset = ((pager.currentPage - page) + pager.currentPageOffsetFraction).absoluteValue
         val scale = 1f - (pageOffset.coerceIn(0f, 1f) * 0.14f)
@@ -388,7 +400,8 @@ private fun DepthHistoryCarousel(
                     scaleY = scale
                     this.alpha = alpha
                 }
-                .fillMaxSize()
+                .fillMaxWidth()
+                .aspectRatio(CmsPosterFrame.FRAME_ASPECT)
                 .clip(RoundedCornerShape(20.dp))
                 .combinedClickable(onClick = { onClick(row) }, onLongClick = { onLongClick(row) }),
         ) {
@@ -433,6 +446,7 @@ private fun DepthHistoryCarousel(
             )
         }
     }
+    } // BoxWithConstraints
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -451,7 +465,7 @@ private fun FavoriteCard(
                 url = row.coverUrl,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(3f / 4f)
+                    .aspectRatio(CmsPosterFrame.FRAME_ASPECT)
                     .clip(RoundedCornerShape(14.dp)),
             )
             val score = CmsPosterCopy.scoreText(row.rating)
@@ -543,7 +557,7 @@ private fun AllHistoryList(
                     DramaCover(
                         catalogId = row.siteKey,
                         url = row.coverUrl,
-                        modifier = Modifier.size(width = 44.dp, height = 58.dp).clip(RoundedCornerShape(10.dp)),
+                        modifier = Modifier.width(48.dp).aspectRatio(CmsPosterFrame.FRAME_ASPECT).clip(RoundedCornerShape(10.dp)),
                     )
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -614,7 +628,7 @@ fun HomeDramaWidgetCard(
     catalogId: String,
     latest: WatchHistoryEntity?,
     latestFavorite: FavoriteEntity?,
-    favoriteCount: Int,
+    @Suppress("UNUSED_PARAMETER") favoriteCount: Int,
     onContinue: () -> Unit,
     onOpenFavorites: () -> Unit,
     onOpenHistory: () -> Unit,
@@ -700,18 +714,18 @@ fun HomeDramaWidgetCard(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 WidgetSquare(
-                    label = if (favoriteCount > 0) "收藏 " + favoriteCount else "收藏",
+                    label = "收藏",
+                    icon = R.drawable.ic_bookmark,
                     onClick = onOpenFavorites,
                     subtle = subtle,
                     onSurface = onSurface,
-                    muted = muted,
                 )
                 WidgetSquare(
                     label = "历史",
+                    icon = R.drawable.ic_history_clock,
                     onClick = onOpenHistory,
                     subtle = subtle,
                     onSurface = onSurface,
-                    muted = muted,
                 )
             }
         }
@@ -721,10 +735,10 @@ fun HomeDramaWidgetCard(
 @Composable
 private fun WidgetSquare(
     label: String,
+    icon: Int,
     onClick: () -> Unit,
     subtle: Color,
     onSurface: Color,
-    muted: Color,
 ) {
     Column(
         Modifier
@@ -735,9 +749,13 @@ private fun WidgetSquare(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(label.take(2), color = onSurface, style = MiuixTheme.textStyles.footnote1, fontWeight = FontWeight.Medium)
-        if (label.length > 2) {
-            Text(label.drop(2).trim(), color = muted, style = MiuixTheme.textStyles.footnote2, maxLines = 1)
-        }
+        Image(
+            painterResource(icon),
+            contentDescription = label,
+            modifier = Modifier.size(20.dp),
+            colorFilter = ColorFilter.tint(onSurface),
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(label, color = onSurface, style = MiuixTheme.textStyles.footnote2, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }

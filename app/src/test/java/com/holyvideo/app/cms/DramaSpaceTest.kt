@@ -1,6 +1,7 @@
 package com.holyvideo.app.cms
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -77,4 +78,36 @@ class DramaSpaceTest {
             CmsSessions.remove(plain.id)
         }
     }
+
+    @Test
+    fun playerCommentsAndDramaSpaceUiContracts() {
+        val player = source("CmsPlayerScreen.kt")
+        val drama = source("DramaSpaceScreen.kt")
+        assertTrue(player.contains(".align(Alignment.BottomEnd)"))
+        assertTrue(player.contains("0xFFFFD60A"))
+        assertTrue(player.contains(".size(28.dp)"))
+        assertFalse(player.contains("加载更多"))
+        assertTrue(player.contains("Hairline()"))
+        assertTrue(player.contains("HolyTheme(appearance)"))
+        assertTrue(player.contains("rememberLazyListState"))
+        assertTrue(player.contains("CmsCommentAvatar"))
+        assertTrue(drama.contains("ic_bookmark"))
+        assertTrue(drama.contains("ic_history_clock"))
+        assertFalse(drama.contains("\"收藏 \" + favoriteCount"))
+        assertTrue(drama.contains("GroupedSurface.page"))
+        assertTrue(drama.contains("CmsPosterFrame.FRAME_ASPECT"))
+        assertFalse(drama.contains(".height(250.dp)"))
+    }
+
+    private fun source(name: String): String {
+        val candidates = listOf(
+            java.io.File("src/main/java/com/holyvideo/app/ui/compose", name),
+            java.io.File("app/src/main/java/com/holyvideo/app/ui/compose", name),
+            java.io.File("../app/src/main/java/com/holyvideo/app/ui/compose", name),
+        )
+        val file = candidates.firstOrNull { it.isFile }
+            ?: error("missing " + name)
+        return file.readText()
+    }
+
 }
