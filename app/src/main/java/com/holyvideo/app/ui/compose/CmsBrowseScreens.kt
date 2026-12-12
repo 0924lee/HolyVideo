@@ -123,7 +123,6 @@ import com.holyvideo.app.cms.CmsDoorKind
 import com.holyvideo.app.cms.CmsEpisodeWindows
 import com.holyvideo.app.cms.CmsHeroTone
 import com.holyvideo.app.cms.CmsAuthor
-import com.holyvideo.app.cms.CmsAuthorCopy
 import com.holyvideo.app.cms.CmsAuthorDirectory
 import com.holyvideo.app.cms.CmsDoorLayout
 import com.holyvideo.app.cms.CmsHomeLayout
@@ -183,6 +182,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
@@ -593,6 +593,8 @@ fun CmsSourceScreen(
         homeOpen -> homeList.canScrollBackward
         else -> grid.canScrollBackward
     }
+    // Tag and author directories follow the plain design: bare icons and a horizontal "⋯".
+    val directoryPage = authorDirectory || tagDirectory
     HolyPage(
         title = if (listing) place.cmsListTitle.ifBlank { title } else title,
         pageGlass = true,
@@ -602,21 +604,41 @@ fun CmsSourceScreen(
         headerSeed = headerSeed,
         contentBleed = true,
         navigationIcon = {
-            top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = onBack) {
-                top.yukonga.miuix.kmp.basic.Icon(HolyIcons.Back, contentDescription = "返回", tint = MiuixTheme.colorScheme.onSurface)
+            if (directoryPage) {
+                IconButton(onClick = onBack) {
+                    top.yukonga.miuix.kmp.basic.Icon(HolyIcons.Back, contentDescription = "返回", tint = MiuixTheme.colorScheme.onSurface)
+                }
+            } else {
+                top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = onBack) {
+                    top.yukonga.miuix.kmp.basic.Icon(HolyIcons.Back, contentDescription = "返回", tint = MiuixTheme.colorScheme.onSurface)
+                }
             }
         },
         headerActions = {
-            GlassIconButton(
-                onClick = { sourceMenu = true },
-                modifier = Modifier.glassPopupAnchor(sourceMenuAnchor, cornerRadius = 22.dp),
-            ) {
-                Icon(
-                    HolyIcons.Menu,
-                    contentDescription = "更多",
-                    modifier = Modifier.size(22.dp).glassPopupAnchorContent(sourceMenuAnchor),
-                    tint = MiuixTheme.colorScheme.onSurface,
-                )
+            if (directoryPage) {
+                IconButton(
+                    onClick = { sourceMenu = true },
+                    modifier = Modifier.glassPopupAnchor(sourceMenuAnchor, cornerRadius = 22.dp),
+                ) {
+                    Icon(
+                        CmsMoreAcrossGlyph,
+                        contentDescription = "更多",
+                        modifier = Modifier.size(24.dp).glassPopupAnchorContent(sourceMenuAnchor),
+                        tint = MiuixTheme.colorScheme.onSurface,
+                    )
+                }
+            } else {
+                GlassIconButton(
+                    onClick = { sourceMenu = true },
+                    modifier = Modifier.glassPopupAnchor(sourceMenuAnchor, cornerRadius = 22.dp),
+                ) {
+                    Icon(
+                        HolyIcons.Menu,
+                        contentDescription = "更多",
+                        modifier = Modifier.size(22.dp).glassPopupAnchorContent(sourceMenuAnchor),
+                        tint = MiuixTheme.colorScheme.onSurface,
+                    )
+                }
             }
         },
         pageOverlay = {
@@ -629,7 +651,11 @@ fun CmsSourceScreen(
                 sizing = GlassPopupSizing(minWidth = catalogMenuWidth(labels)),
                 backdrop = LocalCatalogContentBackdrop.current ?: LocalCatalogPageBackdrop.current,
                 anchorContent = {
-                    Icon(HolyIcons.Menu, contentDescription = null, modifier = Modifier.size(22.dp), tint = colors.onSurface)
+                    if (directoryPage) {
+                        Icon(CmsMoreAcrossGlyph, contentDescription = null, modifier = Modifier.size(24.dp), tint = colors.onSurface)
+                    } else {
+                        Icon(HolyIcons.Menu, contentDescription = null, modifier = Modifier.size(22.dp), tint = colors.onSurface)
+                    }
                 },
             ) {
                 labels.forEachIndexed { index, label ->
@@ -1471,10 +1497,15 @@ private fun ColumnScope.CmsAuthorBoard(
 ) {
     val palette = cmsDirectoryPalette()
     val needle = query.trim()
+    // Local only: reorders the authors already loaded. No request and no load change.
+    var byFans by remember { mutableStateOf(false) }
     val people = directory.people.filter {
         needle.isEmpty() || it.name.contains(needle, ignoreCase = true) || it.username.contains(needle, ignoreCase = true)
     }
-    val sections = people.groupBy { it.group.orEmpty() }.entries.toList()
+    val sections = people.groupBy { it.group.orEmpty() }.entries.map { (title, rows) ->
+        title to if (byFans) CmsAuthorFans.byFans(rows) else rows
+    }
+    val sortable = directory.people.any { CmsAuthorFans.parse(it.fans) != null }
     LazyColumn(
         modifier = Modifier.weight(1f),
         state = listState,
@@ -1483,13 +1514,21 @@ private fun ColumnScope.CmsAuthorBoard(
         item {
             Column {
                 CmsDirectorySearch(query, onQuery, palette)
-                if (directory.total != null) {
-                    Text(
-                        "共 ${directory.total} 人",
-                        modifier = Modifier.padding(start = 4.dp, top = 14.dp, bottom = 2.dp),
-                        color = palette.muted,
-                        style = MiuixTheme.textStyles.body2,
-                    )
+                if (directory.total != null || (sortable && people.isNotEmpty())) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 4.dp, end = 2.dp, top = 12.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            if (directory.total != null) "共 ${directory.total} 人" else "",
+                            modifier = Modifier.weight(1f),
+                            color = palette.muted,
+                            style = MiuixTheme.textStyles.body2,
+                        )
+                        if (sortable && people.isNotEmpty()) {
+                            CmsAuthorSortChip(active = byFans, palette = palette) { byFans = !byFans }
+                        }
+                    }
                 }
             }
         }
@@ -1564,17 +1603,11 @@ private fun CmsAuthorRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (person.bio.isNotBlank()) {
-                    Text(
-                        person.bio,
-                        color = palette.muted,
-                        style = MiuixTheme.textStyles.footnote1,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
-            val counts = CmsAuthorCopy.counts(person)
+            // Design shows only "N 粉丝". Without a fan count, keep the works count instead of a blank.
+            val counts = person.fans?.takeIf { it.isNotBlank() }?.let { "$it 粉丝" }
+                ?: person.works?.takeIf { it.isNotBlank() }?.let { "$it 部" }
+                ?: ""
             if (counts.isNotBlank()) {
                 Text(
                     counts,
@@ -3400,6 +3433,81 @@ private fun CmsSourceSearch(
             }
         },
     )
+}
+
+/** Horizontal ellipsis for the tag and author directory headers. */
+private val CmsMoreAcrossGlyph: ImageVector = ImageVector.Builder(
+    name = "MoreAcross",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).apply {
+    addPath(
+        pathData = PathParser().parsePathString(
+            "M6.4,12a1.6,1.6 0,1 1,-3.2 0a1.6,1.6 0,1 1,3.2 0z" +
+                "M13.6,12a1.6,1.6 0,1 1,-3.2 0a1.6,1.6 0,1 1,3.2 0z" +
+                "M20.8,12a1.6,1.6 0,1 1,-3.2 0a1.6,1.6 0,1 1,3.2 0z",
+        ).toNodes(),
+        fill = SolidColor(Color.Black),
+    )
+}.build()
+
+/** Fan counts as the plugins write them: "2029", "1,234", "1.3万", "2亿". */
+internal object CmsAuthorFans {
+    private val PATTERN = Regex("""^(\d+(?:\.\d+)?)\s*(万|萬|亿|億|[wWkK])?$""")
+
+    fun parse(raw: String?): Double? {
+        var text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return null
+        text = text.replace(",", "").replace("，", "").removeSuffix("粉丝").removeSuffix("粉絲").trim()
+        val match = PATTERN.matchEntire(text) ?: return null
+        val base = match.groupValues[1].toDoubleOrNull() ?: return null
+        val scale = when (match.groupValues[2]) {
+            "万", "萬", "w", "W" -> 10_000.0
+            "亿", "億" -> 100_000_000.0
+            "k", "K" -> 1_000.0
+            else -> 1.0
+        }
+        return base * scale
+    }
+
+    /** Most fans first. Authors without a readable fan count go last and keep their original order. */
+    fun byFans(people: List<CmsAuthor>): List<CmsAuthor> {
+        val (known, unknown) = people.partition { parse(it.fans) != null }
+        return known.sortedByDescending { parse(it.fans) } + unknown
+    }
+}
+
+/** Design's "按粉丝排序" entry: white pill, gray text, small downward triangle. Tap toggles. */
+@Composable
+private fun CmsAuthorSortChip(active: Boolean, palette: CmsDirectoryPalette, onClick: () -> Unit) {
+    val ink = if (active) palette.accent else if (palette.dark) Color(0xFFB0B0B6) else Color(0xFF6B6B6B)
+    Row(
+        Modifier
+            .clip(CircleShape)
+            .background(palette.card)
+            .clickable(onClick = onClick)
+            .padding(start = 12.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "按粉丝排序",
+            color = ink,
+            style = MiuixTheme.textStyles.body2,
+            maxLines = 1,
+        )
+        Spacer(Modifier.width(4.dp))
+        androidx.compose.foundation.Canvas(Modifier.size(width = 9.dp, height = 6.dp)) {
+            val path = androidx.compose.ui.graphics.Path().apply {
+                moveTo(0f, 0f)
+                lineTo(size.width, 0f)
+                lineTo(size.width / 2f, size.height)
+                close()
+            }
+            drawPath(path, ink)
+        }
+    }
 }
 
 private val CmsSearchGlyph: ImageVector = ImageVector.Builder(
