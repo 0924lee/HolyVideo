@@ -3,6 +3,7 @@ package com.holyvideo.app.ui.compose
 import android.graphics.Bitmap
 import android.graphics.Shader
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -226,6 +227,8 @@ fun CmsSourceScreen(
     var query by remember { mutableStateOf("") }
     var submitted by remember { mutableStateOf("") }
     var searchFocused by remember { mutableStateOf(false) }
+    // False until this search's page-1 flow finishes, including the network refresh after a cache hit.
+    var searchSettled by remember { mutableStateOf(true) }
     var historyWords by remember(catalogId) { mutableStateOf<List<String>>(emptyList()) }
     var hotTitles by remember(catalogId) { mutableStateOf<List<String>>(emptyList()) }
     var hotOffset by remember(catalogId) { mutableIntStateOf(0) }
@@ -288,6 +291,7 @@ fun CmsSourceScreen(
         query = confirmed
         submitted = confirmed
         searchFocused = false
+        searchSettled = false
         homeScope.launch {
             runCatching { app.settings.rememberSearch(catalogId, confirmed) }
             historyWords = CmsSearchHistory.remember(historyWords, confirmed)
@@ -505,23 +509,33 @@ fun CmsSourceScreen(
         page = 1
         loading = true
         error = ""
-        runCatching {
-            val pages = if (plugin) {
-                app.repository.plugins.searchFlow(catalogId, submitted, 1, refresh > 0)
-            } else {
-                app.repository.cms.searchFlow(catalogId, submitted, 1, refresh > 0)
-            }
-            pages.collect {
-                rows = it.items
-                pageCount = it.pageCount
+        searchSettled = false
+        try {
+            runCatching {
+                val pages = if (plugin) {
+                    app.repository.plugins.searchFlow(catalogId, submitted, 1, refresh > 0)
+                } else {
+                    app.repository.cms.searchFlow(catalogId, submitted, 1, refresh > 0)
+                }
+                pages.collect {
+                    // A cached page 1 is shown first. The network refresh follows.
+                    // If load-more already appended later pages, that refresh must not
+                    // replace them with page 1 again.
+                    if (page <= 1) {
+                        rows = it.items
+                        pageCount = it.pageCount
+                    }
+                    loading = false
+                }
+            }.onFailure {
+                if (rows.isEmpty()) {
+                    rows = emptyList()
+                    error = it.message ?: "加载失败"
+                }
                 loading = false
             }
-        }.onFailure {
-            if (rows.isEmpty()) {
-                rows = emptyList()
-                error = it.message ?: "加载失败"
-            }
-            loading = false
+        } finally {
+            searchSettled = true
         }
     }
     val sourcePoster: @Composable (Modifier) -> Unit = { modifier ->
@@ -549,6 +563,7 @@ fun CmsSourceScreen(
             finder = ranking,
             searchFallback = searchFallback,
             hasMore = page < pageCount && rows.isNotEmpty(),
+            loadMoreEpoch = if (!listing && submitted.isNotEmpty() && !searchSettled) 0 else 1,
             fade = listFade.value,
             query = query,
             onQuery = { query = it },
@@ -584,7 +599,8 @@ fun CmsSourceScreen(
             },
             onTag = { tag -> onOpenList("tag", tag, tag) },
             onLoadMore = {
-                if (page < pageCount && !loadingMore) {
+                val waitingForSearch = !listing && submitted.isNotEmpty() && !searchSettled
+                if (page < pageCount && !loadingMore && !waitingForSearch) {
                     loadingMore = true
                     val next = page + 1
                     try {
@@ -611,6 +627,12 @@ fun CmsSourceScreen(
     }
     val authorBoard = authorDirectory && (authorCatalog.people.isNotEmpty() || rows.isEmpty())
     val homeOpen = !listing && submitted.isEmpty()
+    val searchResultsOpen = !listing && submitted.isNotEmpty()
+    fun returnToSearchPage() {
+        submitted = ""
+        searchFocused = true
+    }
+    BackHandler(enabled = searchResultsOpen && showPanels) { returnToSearchPage() }
     // Lazy pages do not scroll the HolyPage column. Bleed lets each list draw
     // under the shared glass bar; the bar height is that list's top padding.
     val contentScrolled = when {
@@ -635,7 +657,9 @@ fun CmsSourceScreen(
                     top.yukonga.miuix.kmp.basic.Icon(HolyIcons.Back, contentDescription = "返回", tint = MiuixTheme.colorScheme.onSurface)
                 }
             } else {
-                top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = onBack) {
+                top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = {
+                    if (searchResultsOpen) returnToSearchPage() else onBack()
+                }) {
                     top.yukonga.miuix.kmp.basic.Icon(HolyIcons.Back, contentDescription = "返回", tint = MiuixTheme.colorScheme.onSurface)
                 }
             }
@@ -1326,6 +1350,7 @@ private fun CmsPosterGrid(
     finder: Boolean = false,
     searchFallback: Boolean,
     hasMore: Boolean,
+    loadMoreEpoch: Int = 1,
     fade: Float,
     query: String,
     onQuery: (String) -> Unit,
@@ -1435,7 +1460,7 @@ private fun CmsPosterGrid(
         }
         if (hasMore) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                LaunchedEffect(rows.size) { onLoadMore() }
+                LaunchedEffect(rows.size, loadMoreEpoch) { if (loadMoreEpoch != 0) onLoadMore() }
                 Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
                     if (loadingMore) InfiniteProgressIndicator()
                 }
