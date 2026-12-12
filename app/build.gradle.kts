@@ -22,8 +22,8 @@ android {
         applicationId = "com.holyvideo.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 238
-        versionName = "1.7.213"
+        versionCode = 239
+        versionName = "1.7.214"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         // Three Flutter engines make a universal APK about 575MB. This package

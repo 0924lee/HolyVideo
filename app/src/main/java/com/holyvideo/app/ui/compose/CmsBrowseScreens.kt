@@ -24,6 +24,10 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -240,6 +244,8 @@ fun CmsSourceScreen(
     var authorCatalog by remember { mutableStateOf(CmsAuthorDirectory()) }
     var tagCatalog by remember { mutableStateOf(CmsTagDirectory()) }
     var directoryQuery by remember { mutableStateOf("") }
+    // Tag directory: the tag opened last keeps the design's selected capsule when the user comes back.
+    var openedTag by remember(catalogId) { mutableStateOf("") }
     val grid = rememberLazyGridState()
     val homeList = rememberLazyListState()
     val authorList = rememberLazyListState()
@@ -696,7 +702,11 @@ fun CmsSourceScreen(
                         }
                     }
                 },
-                onOpen = { name -> onOpenList("tag", name, name) },
+                selected = openedTag,
+                onOpen = { name ->
+                    openedTag = name
+                    onOpenList("tag", name, name)
+                },
                 listState = tagList,
             )
         } else if (!listing) {
@@ -1339,6 +1349,113 @@ private fun CmsPosterGrid(
     }
 }
 
+/** Palette of the 1.7.214 tag and author directory redesign (light values from the design). */
+private class CmsDirectoryPalette(
+    val dark: Boolean,
+    val card: Color,
+    val chip: Color,
+    val searchFill: Color,
+    val searchHint: Color,
+    val muted: Color,
+    val divider: Color,
+    val chevron: Color,
+    val accent: Color,
+    val accentFill: Color,
+    val accentBorder: Color,
+    val accentMuted: Color,
+)
+
+@Composable
+private fun cmsDirectoryPalette(): CmsDirectoryPalette {
+    val dark = catalogWashDark()
+    val accent = if (dark) Color(0xFF6FB0FF) else Color(0xFF4A8FE0)
+    return CmsDirectoryPalette(
+        dark = dark,
+        card = if (dark) Color(0xFF1C1D20) else Color.White,
+        chip = if (dark) Color(0xFF2B2D31) else Color(0xFFF1F2F4),
+        searchFill = if (dark) Color.White.copy(alpha = 0.08f) else Color(0xFFE6E7E9),
+        searchHint = if (dark) Color(0xFF8E8E93) else Color(0xFFA3A3A3),
+        muted = if (dark) Color(0xFF9A9AA0) else Color(0xFF9C9C9C),
+        divider = if (dark) Color.White.copy(alpha = 0.08f) else Color(0xFFEDEDED),
+        chevron = if (dark) Color(0xFF6E6E73) else Color(0xFFC4C4C4),
+        accent = accent,
+        accentFill = if (dark) accent.copy(alpha = 0.18f) else Color(0xFFE2EFFD),
+        accentBorder = if (dark) accent.copy(alpha = 0.9f) else Color(0xFF6C9FD6),
+        accentMuted = accent.copy(alpha = 0.72f),
+    )
+}
+
+private val CmsDirectoryDots = listOf(
+    Color(0xFF3B93FD),
+    Color(0xFFF77D62),
+    Color(0xFF9369F1),
+    Color(0xFF817DFC),
+)
+
+/** Plain search pill for the tag and author directories: magnifier on the left, no glass. */
+@Composable
+private fun CmsDirectorySearch(query: String, onQuery: (String) -> Unit, palette: CmsDirectoryPalette) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val ink = MiuixTheme.colorScheme.onSurface
+    val textStyle = MiuixTheme.textStyles.body1.copy(color = ink)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(46.dp)
+            .clip(CircleShape)
+            .background(palette.searchFill)
+            .then(
+                if (focused) Modifier.border(1.dp, palette.accentBorder.copy(alpha = 0.6f), CircleShape) else Modifier,
+            )
+            .padding(start = 16.dp, end = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            CmsSearchGlyph,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = palette.searchHint,
+        )
+        Spacer(Modifier.width(8.dp))
+        BasicTextField(
+            value = query,
+            onValueChange = onQuery,
+            modifier = Modifier.weight(1f),
+            textStyle = textStyle,
+            singleLine = true,
+            cursorBrush = SolidColor(palette.accent),
+            interactionSource = interaction,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }, onDone = { keyboard?.hide() }),
+            decorationBox = { inner ->
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) {
+                        Text("搜索", color = palette.searchHint, style = MiuixTheme.textStyles.body1, maxLines = 1)
+                    }
+                    inner()
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun CmsDirectoryCard(
+    palette: CmsDirectoryPalette,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(palette.card),
+        content = content,
+    )
+}
+
 @Composable
 private fun ColumnScope.CmsAuthorBoard(
     directory: CmsAuthorDirectory,
@@ -1352,11 +1469,12 @@ private fun ColumnScope.CmsAuthorBoard(
     onOpen: (CmsAuthor) -> Unit,
     listState: LazyListState,
 ) {
+    val palette = cmsDirectoryPalette()
     val needle = query.trim()
     val people = directory.people.filter {
         needle.isEmpty() || it.name.contains(needle, ignoreCase = true) || it.username.contains(needle, ignoreCase = true)
     }
-    val grouped = people.groupBy { it.group.orEmpty() }
+    val sections = people.groupBy { it.group.orEmpty() }.entries.toList()
     LazyColumn(
         modifier = Modifier.weight(1f),
         state = listState,
@@ -1364,66 +1482,44 @@ private fun ColumnScope.CmsAuthorBoard(
     ) {
         item {
             Column {
-                CmsSourceSearch(query, onQuery, {}, label = "搜索")
+                CmsDirectorySearch(query, onQuery, palette)
                 if (directory.total != null) {
                     Text(
-                        "${directory.total} 人",
-                        modifier = Modifier.padding(top = 8.dp),
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        style = MiuixTheme.textStyles.footnote1,
+                        "共 ${directory.total} 人",
+                        modifier = Modifier.padding(start = 4.dp, top = 14.dp, bottom = 2.dp),
+                        color = palette.muted,
+                        style = MiuixTheme.textStyles.body2,
                     )
                 }
             }
         }
         when {
-            people.isNotEmpty() -> grouped.forEach { (title, rows) ->
-                if (title.isNotBlank()) {
-                    item {
-                        Text(
-                            title,
-                            modifier = Modifier.padding(vertical = 8.dp),
-                            color = MiuixTheme.colorScheme.onSurface,
-                            style = MiuixTheme.textStyles.body1,
-                        )
-                    }
-                }
-                itemsIndexed(rows, key = { index, person -> "$index\u0001${person.id}" }) { _, person ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .cmsPressed(onClick = { onOpen(person) })
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        CmsAuthorMark(avatarCatalog, person)
-                        Column(Modifier.weight(1f)) {
+            people.isNotEmpty() -> sections.forEachIndexed { sectionIndex, (title, rows) ->
+                item(key = "author-section\u0001$sectionIndex\u0001$title") {
+                    CmsDirectoryCard(palette) {
+                        // Group names come from the payload. A single ungrouped list gets the design's "全部作者".
+                        val heading = title.ifBlank { if (sections.size == 1) "全部作者" else "" }
+                        if (heading.isNotBlank()) {
                             Text(
-                                person.name,
+                                heading,
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
                                 color = MiuixTheme.colorScheme.onSurface,
-                                style = MiuixTheme.textStyles.body1,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                style = MiuixTheme.textStyles.title3,
+                                fontWeight = FontWeight.SemiBold,
                             )
-                            if (person.bio.isNotBlank()) {
-                                Text(
-                                    person.bio,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    style = MiuixTheme.textStyles.footnote1,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                        } else {
+                            Spacer(Modifier.height(6.dp))
                         }
-                        val counts = CmsAuthorCopy.counts(person)
-                        if (counts.isNotBlank()) {
-                            Text(
-                                counts,
-                                modifier = Modifier.padding(start = 8.dp),
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                style = MiuixTheme.textStyles.footnote1,
-                                maxLines = 1,
+                        rows.forEachIndexed { index, person ->
+                            CmsAuthorRow(
+                                catalogId = avatarCatalog,
+                                person = person,
+                                palette = palette,
+                                divider = index < rows.lastIndex,
+                                onClick = { onOpen(person) },
                             )
                         }
+                        Spacer(Modifier.height(6.dp))
                     }
                 }
             }
@@ -1447,20 +1543,100 @@ private fun ColumnScope.CmsAuthorBoard(
 }
 
 @Composable
-private fun CmsAuthorMark(catalogId: String, person: CmsAuthor) {
+private fun CmsAuthorRow(
+    catalogId: String,
+    person: CmsAuthor,
+    palette: CmsDirectoryPalette,
+    divider: Boolean,
+    onClick: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().cmsPressed(onClick = onClick)) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CmsAuthorMark(catalogId, person, palette)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    person.name,
+                    color = MiuixTheme.colorScheme.onSurface,
+                    style = MiuixTheme.textStyles.body1,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (person.bio.isNotBlank()) {
+                    Text(
+                        person.bio,
+                        color = palette.muted,
+                        style = MiuixTheme.textStyles.footnote1,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            val counts = CmsAuthorCopy.counts(person)
+            if (counts.isNotBlank()) {
+                Text(
+                    counts,
+                    modifier = Modifier.padding(start = 8.dp),
+                    color = palette.muted,
+                    style = MiuixTheme.textStyles.body2,
+                    maxLines = 1,
+                )
+            }
+            Icon(
+                HolyIcons.Chevron,
+                contentDescription = null,
+                modifier = Modifier.padding(start = 4.dp).size(18.dp),
+                tint = palette.chevron,
+            )
+        }
+        if (divider) {
+            Box(
+                Modifier
+                    .padding(start = 72.dp, end = 16.dp)
+                    .fillMaxWidth()
+                    .height(0.7.dp)
+                    .background(palette.divider),
+            )
+        }
+    }
+}
+
+private val CmsAuthorLetterFills = listOf(
+    Color(0xFFBFD9F7),
+    Color(0xFFB5E6D3),
+    Color(0xFFFBE0B8),
+    Color(0xFFD6C6F7),
+    Color(0xFFF9C3BC),
+)
+
+private val CmsAuthorLetterInks = listOf(
+    Color(0xFF4F7FB5),
+    Color(0xFF3E9A78),
+    Color(0xFFC8903A),
+    Color(0xFF7C62C4),
+    Color(0xFFD8604F),
+)
+
+@Composable
+private fun CmsAuthorMark(catalogId: String, person: CmsAuthor, palette: CmsDirectoryPalette) {
     val mark = person.name.trim().take(1).ifBlank { "作" }
+    val slot = (person.name.hashCode() and 0x7fffffff) % CmsAuthorLetterFills.size
+    val fill = if (palette.dark) CmsAuthorLetterFills[slot].copy(alpha = 0.28f) else CmsAuthorLetterFills[slot]
+    val ink = if (palette.dark) CmsAuthorLetterFills[slot] else CmsAuthorLetterInks[slot]
     Box(
-        Modifier.padding(end = 10.dp).size(32.dp).clip(CircleShape).background(MiuixTheme.colorScheme.surfaceContainer),
+        Modifier.padding(end = 12.dp).size(44.dp).clip(CircleShape).background(fill),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             mark,
-            color = MiuixTheme.colorScheme.onSurface,
-            style = MiuixTheme.textStyles.button,
+            color = ink,
+            style = MiuixTheme.textStyles.title3,
             maxLines = 1,
         )
         if (catalogId.isNotBlank() && person.avatar.isNotBlank()) {
-            val avatarPx = with(LocalDensity.current) { 32.dp.roundToPx() }
+            val avatarPx = with(LocalDensity.current) { 44.dp.roundToPx() }
             val avatar = rememberPluginBitmap(catalogId, person.avatar, size = CoverDecode.box(avatarPx, 1f))
             if (avatar != null) {
                 Image(
@@ -1480,12 +1656,14 @@ private fun ColumnScope.CmsTagBoard(
     query: String,
     loading: Boolean,
     error: String,
+    selected: String,
     onQuery: (String) -> Unit,
     onRetry: () -> Unit,
     onVerify: () -> Unit,
     onOpen: (String) -> Unit,
     listState: LazyListState,
 ) {
+    val palette = cmsDirectoryPalette()
     val needle = query.trim()
     val groups = directory.groups.mapNotNull { group ->
         val tags = group.tags.filter { needle.isEmpty() || needle in it.name }
@@ -1495,21 +1673,22 @@ private fun ColumnScope.CmsTagBoard(
         modifier = Modifier.weight(1f),
         state = listState,
         contentPadding = cmsUnderBarPadding(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item {
             Column {
-                CmsSourceSearch(query, onQuery, {}, label = "搜索")
-                val summary = listOfNotNull(
-                    directory.total?.let { "$it 个" },
-                    directory.groupCount?.let { "$it 组" },
-                ).joinToString(" · ")
+                CmsDirectorySearch(query, onQuery, palette)
+                val summary = when {
+                    directory.groupCount != null && directory.groups.size > 1 -> "共 ${directory.groupCount} 组"
+                    directory.total != null -> "共 ${directory.total} 个"
+                    directory.groupCount != null -> "共 ${directory.groupCount} 组"
+                    else -> ""
+                }
                 if (summary.isNotBlank()) {
                     Text(
                         summary,
-                        modifier = Modifier.padding(top = 8.dp),
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        style = MiuixTheme.textStyles.footnote1,
+                        modifier = Modifier.padding(start = 4.dp, top = 14.dp, bottom = 2.dp),
+                        color = palette.muted,
+                        style = MiuixTheme.textStyles.body2,
                     )
                 }
             }
@@ -1523,29 +1702,93 @@ private fun ColumnScope.CmsTagBoard(
             error.isNotBlank() -> item { CmsDirectoryMessage(error, onRetry, onVerify) }
             directory.missing && groups.isEmpty() -> item { CmsDirectoryMessage("这个源没有标签目录。", onRetry) }
             groups.isEmpty() -> item { CmsDirectoryMessage("这里还没有标签。", onRetry) }
-            else -> groups.forEach { group ->
+            else -> groups.forEachIndexed { groupIndex, group ->
                 item {
-                    Column {
-                        if (group.title.isNotBlank()) {
+                    CmsDirectoryCard(palette) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 16.dp, end = 18.dp, top = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(11.dp)
+                                    .clip(CircleShape)
+                                    .background(CmsDirectoryDots[groupIndex % CmsDirectoryDots.size]),
+                            )
                             Text(
-                                group.title,
+                                group.title.ifBlank { "标签" },
+                                modifier = Modifier.padding(start = 8.dp).weight(1f),
                                 color = MiuixTheme.colorScheme.onSurface,
+                                style = MiuixTheme.textStyles.title3,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                group.tags.size.toString(),
+                                modifier = Modifier.padding(start = 8.dp),
+                                color = palette.muted,
                                 style = MiuixTheme.textStyles.body1,
                             )
                         }
                         FlowRow(
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             group.tags.forEach { tag ->
-                                val caption = if (tag.heat.isNullOrBlank()) tag.name else "${tag.name}  ${tag.heat}"
-                                CmsGlassLabel(caption) { onOpen(tag.name) }
+                                CmsPlainTagChip(
+                                    name = tag.name,
+                                    heat = tag.heat,
+                                    selected = selected.isNotEmpty() && selected == tag.name,
+                                    palette = palette,
+                                ) { onOpen(tag.name) }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+/** Ordinary (non-glass) capsule. The selected look is the design's blue outline and blue text. */
+@Composable
+private fun CmsPlainTagChip(
+    name: String,
+    heat: String?,
+    selected: Boolean,
+    palette: CmsDirectoryPalette,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val active = selected || pressed
+    val shape = CircleShape
+    Row(
+        Modifier
+            .height(40.dp)
+            .clip(shape)
+            .background(if (active) palette.accentFill else palette.chip)
+            .then(if (active) Modifier.border(1.5.dp, palette.accentBorder, shape) else Modifier)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            name,
+            color = if (active) palette.accent else MiuixTheme.colorScheme.onSurface,
+            style = MiuixTheme.textStyles.body1,
+            maxLines = 1,
+        )
+        if (!heat.isNullOrBlank()) {
+            Text(
+                heat,
+                modifier = Modifier.padding(start = 6.dp),
+                color = if (active) palette.accentMuted else palette.muted,
+                style = MiuixTheme.textStyles.body2,
+                maxLines = 1,
+            )
         }
     }
 }
