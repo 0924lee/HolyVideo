@@ -35,6 +35,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -286,13 +287,20 @@ internal fun ImportGlassField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     trailingIcon: (@Composable () -> Unit)? = null,
+    onFocusChange: ((Boolean) -> Unit)? = null,
 ) {
+    val fieldModifier = Modifier
+        .fillMaxWidth()
+        .then(
+            if (onFocusChange == null) Modifier
+            else Modifier.onFocusChanged { onFocusChange(it.isFocused) },
+        )
     Column(modifier) {
         if (trailingIcon == null) {
             GlassTextField(
                 value = value,
                 onValueChange = onValueChange,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = fieldModifier,
                 label = label,
                 useLabelAsPlaceholder = true,
                 enabled = enabled,
@@ -305,7 +313,7 @@ internal fun ImportGlassField(
             GlassTextField(
                 value = value,
                 onValueChange = onValueChange,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = fieldModifier,
                 label = label,
                 useLabelAsPlaceholder = true,
                 enabled = enabled,

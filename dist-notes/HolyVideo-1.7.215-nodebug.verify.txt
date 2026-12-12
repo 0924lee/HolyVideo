@@ -1,0 +1,35 @@
+package: name='com.holyvideo.app' versionCode='240' versionName='1.7.215' platformBuildVersionName='17' platformBuildVersionCode='37' compileSdkVersion='37' compileSdkVersionCodename='17'
+sdkVersion:'26'
+targetSdkVersion:'36'
+uses-permission: name='android.permission.INTERNET'
+uses-permission: name='android.permission.ACCESS_NETWORK_STATE'
+---
+3:    A: android:versionCode(0x0101021b)=(type 0x10)0xf0
+4:    A: android:versionName(0x0101021c)="1.7.215" (Raw: "1.7.215")
+89:    E: application (line=85)
+---
+Picked up JAVA_TOOL_OPTIONS: -Djava.library.path=/tmp/cms-host-lib
+Verifies
+Verified using v1 scheme (JAR signing): false
+Verified using v2 scheme (APK Signature Scheme v2): true
+Verified using v3 scheme (APK Signature Scheme v3): false
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v3.2 scheme (APK Signature Scheme v3.2): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1
+V2 Signer: certificate DN: C=US, O=Android, CN=Android Debug
+V2 Signer: certificate SHA-256 digest: 574ffa2ede985d7505703e238a0aafbee35c652a953107190b65dd93be7f23c8
+V2 Signer: certificate SHA-1 digest: c3bc771121b5bf4578244c9ea57b4a7392f6f1e4
+V2 Signer: certificate MD5 digest: b20f93543c64be403661ae0e62db2660
+V2 Signer: key algorithm: RSA
+V2 Signer: key size (bits): 2048
+V2 Signer: public key SHA-256 digest: a46f0edbc971f7a3f320207836920d7df527ee13e89ebb401a09d25077e492af
+V2 Signer: public key SHA-1 digest: 80f250c79552b36880a4111a2aea08c77e68ec28
+V2 Signer: public key MD5 digest: 38452c7f9c8462da13d46216f1f9f8e8
+---
+aee097e382903004dcb1a139ba29beb1b8245ea40f67c8e17bac0b0b7c439514  /workspace/HolyVideo-1.7.215-nodebug.apk
+35765238 bytes
+
+debuggable attribute absent (false)
+Drive: https://drive.google.com/file/d/1UZ4V2VAHosOXNHwqDsCjhSY-LaeJlFP4/view?usp=drivesdk

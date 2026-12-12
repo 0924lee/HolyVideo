@@ -3,6 +3,7 @@ package com.holyvideo.app.ui.compose
 import android.graphics.Bitmap
 import android.graphics.Shader
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -57,12 +58,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -154,6 +155,8 @@ import com.holyvideo.app.cms.CmsProbe
 import com.holyvideo.app.cms.CmsPosterCopy
 import com.holyvideo.app.cms.CmsPosterFrame
 import com.holyvideo.app.cms.CmsQuery
+import com.holyvideo.app.cms.CmsSearchHistory
+import com.holyvideo.app.cms.CmsSearchMerge
 import com.holyvideo.app.cms.CmsSessions
 import com.holyvideo.app.cms.CmsSheetChrome
 import com.holyvideo.app.cms.CmsSourceGrid
@@ -223,6 +226,12 @@ fun CmsSourceScreen(
     val previews = libraryState.coverPreviews != false
     var query by remember { mutableStateOf("") }
     var submitted by remember { mutableStateOf("") }
+    var searchFocused by remember { mutableStateOf(false) }
+    // False until this search's page-1 flow finishes, including the network refresh after a cache hit.
+    var searchSettled by remember { mutableStateOf(true) }
+    var historyWords by remember(catalogId) { mutableStateOf<List<String>>(emptyList()) }
+    var hotTitles by remember(catalogId) { mutableStateOf<List<String>>(emptyList()) }
+    var hotOffset by remember(catalogId) { mutableIntStateOf(0) }
     var doors by remember { mutableStateOf<List<CmsDoor>>(emptyList()) }
     var rails by remember { mutableStateOf<List<CmsRailRow>>(emptyList()) }
     var rows by remember { mutableStateOf<List<CmsItem>>(emptyList()) }
@@ -276,8 +285,29 @@ fun CmsSourceScreen(
     val headerSeed = with(density) {
         CmsSourceInset.headerSeedDp(statusTop.value, 64f).dp
     }
-    fun submitSearch() {
-        submitted = CmsQuery.confirmed(query)
+    fun submitSearch(raw: String = query) {
+        val confirmed = CmsQuery.confirmed(raw)
+        if (confirmed.isBlank()) return
+        query = confirmed
+        submitted = confirmed
+        searchFocused = false
+        searchSettled = false
+        homeScope.launch {
+            runCatching { app.settings.rememberSearch(catalogId, confirmed) }
+            historyWords = CmsSearchHistory.remember(historyWords, confirmed)
+        }
+    }
+
+    LaunchedEffect(catalogId) {
+        historyWords = runCatching { app.settings.searchHistory(catalogId) }.getOrDefault(emptyList())
+        hotTitles = emptyList()
+        hotOffset = 0
+        searchFocused = false
+    }
+    LaunchedEffect(catalogId, plugin, searchFocused) {
+        if (!plugin || !searchFocused || hotTitles.isNotEmpty()) return@LaunchedEffect
+        val loaded = runCatching { app.repository.plugins.searchHot(catalogId) }.getOrDefault(emptyList())
+        hotTitles = loaded.map { it.title.trim() }.filter { it.isNotBlank() }.distinct()
     }
     val latestDoors by rememberUpdatedState(doors)
     val latestRails by rememberUpdatedState(rails)
@@ -479,23 +509,33 @@ fun CmsSourceScreen(
         page = 1
         loading = true
         error = ""
-        runCatching {
-            val pages = if (plugin) {
-                app.repository.plugins.searchFlow(catalogId, submitted, 1, refresh > 0)
-            } else {
-                app.repository.cms.searchFlow(catalogId, submitted, 1, refresh > 0)
-            }
-            pages.collect {
-                rows = it.items
-                pageCount = it.pageCount
+        searchSettled = false
+        try {
+            runCatching {
+                val pages = if (plugin) {
+                    app.repository.plugins.searchFlow(catalogId, submitted, 1, refresh > 0)
+                } else {
+                    app.repository.cms.searchFlow(catalogId, submitted, 1, refresh > 0)
+                }
+                pages.collect {
+                    // A cached page 1 is shown first. The network refresh follows.
+                    // If load-more already appended later pages, that refresh must not
+                    // replace them with page 1 again.
+                    if (page <= 1) {
+                        rows = it.items
+                        pageCount = it.pageCount
+                    }
+                    loading = false
+                }
+            }.onFailure {
+                if (rows.isEmpty()) {
+                    rows = emptyList()
+                    error = it.message ?: "加载失败"
+                }
                 loading = false
             }
-        }.onFailure {
-            if (rows.isEmpty()) {
-                rows = emptyList()
-                error = it.message ?: "加载失败"
-            }
-            loading = false
+        } finally {
+            searchSettled = true
         }
     }
     val sourcePoster: @Composable (Modifier) -> Unit = { modifier ->
@@ -523,6 +563,7 @@ fun CmsSourceScreen(
             finder = ranking,
             searchFallback = searchFallback,
             hasMore = page < pageCount && rows.isNotEmpty(),
+            loadMoreEpoch = if (!listing && submitted.isNotEmpty() && !searchSettled) 0 else 1,
             fade = listFade.value,
             query = query,
             onQuery = { query = it },
@@ -558,7 +599,8 @@ fun CmsSourceScreen(
             },
             onTag = { tag -> onOpenList("tag", tag, tag) },
             onLoadMore = {
-                if (page < pageCount && !loadingMore) {
+                val waitingForSearch = !listing && submitted.isNotEmpty() && !searchSettled
+                if (page < pageCount && !loadingMore && !waitingForSearch) {
                     loadingMore = true
                     val next = page + 1
                     try {
@@ -574,7 +616,7 @@ fun CmsSourceScreen(
                         if (loaded != null) {
                             page = next
                             pageCount = loaded.pageCount
-                            rows = rows + loaded.items
+                            rows = CmsSearchMerge.append(rows, loaded.items)
                         }
                     } finally {
                         loadingMore = false
@@ -585,6 +627,12 @@ fun CmsSourceScreen(
     }
     val authorBoard = authorDirectory && (authorCatalog.people.isNotEmpty() || rows.isEmpty())
     val homeOpen = !listing && submitted.isEmpty()
+    val searchResultsOpen = !listing && submitted.isNotEmpty()
+    fun returnToSearchPage() {
+        submitted = ""
+        searchFocused = true
+    }
+    BackHandler(enabled = searchResultsOpen && showPanels) { returnToSearchPage() }
     // Lazy pages do not scroll the HolyPage column. Bleed lets each list draw
     // under the shared glass bar; the bar height is that list's top padding.
     val contentScrolled = when {
@@ -609,7 +657,9 @@ fun CmsSourceScreen(
                     top.yukonga.miuix.kmp.basic.Icon(HolyIcons.Back, contentDescription = "返回", tint = MiuixTheme.colorScheme.onSurface)
                 }
             } else {
-                top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = onBack) {
+                top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = {
+                    if (searchResultsOpen) returnToSearchPage() else onBack()
+                }) {
                     top.yukonga.miuix.kmp.basic.Icon(HolyIcons.Back, contentDescription = "返回", tint = MiuixTheme.colorScheme.onSurface)
                 }
             }
@@ -763,8 +813,23 @@ fun CmsSourceScreen(
                         reload = refresh,
                         loading = loading && rails.isEmpty(),
                         error = error,
+                        searchFocused = searchFocused,
+                        historyWords = historyWords,
+                        hotTitles = hotTitles,
+                        hotOffset = hotOffset,
                         onQuery = { query = it },
+                        onFocusChange = { searchFocused = it },
                         onSubmit = { submitSearch() },
+                        onPickWord = { word -> submitSearch(word) },
+                        onClearHistory = {
+                            historyWords = emptyList()
+                            homeScope.launch { runCatching { app.settings.clearSearchHistory(catalogId) } }
+                        },
+                        onSwapHot = {
+                            if (hotTitles.isNotEmpty()) {
+                                hotOffset = (hotOffset + CmsSearchHistory.HOT_PAGE) % hotTitles.size
+                            }
+                        },
                         onRetry = { refresh += 1 },
                         onVerify = {
                             homeScope.launch {
@@ -807,7 +872,12 @@ fun CmsSourceScreen(
     LaunchedEffect(plugin, rows, grid.layoutInfo.visibleItemsInfo.firstOrNull()?.index, grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index) {
         if (!plugin || rows.isEmpty() || !previews) return@LaunchedEffect
         val keys = grid.layoutInfo.visibleItemsInfo.map { it.key }.toSet()
-        val last = rows.indexOfLast { (it.vodId.ifBlank { it.name }) in keys }
+        val last = rows.indexOfLast { item ->
+            keys.any { key ->
+                val textKey = key as? String ?: return@any false
+                textKey == CmsSearchMerge.stableId(item) || textKey.startsWith(CmsSearchMerge.stableId(item) + "#")
+            }
+        }
         val ahead = if (last < 0) rows.take(8) else rows.drop(last + 1).take(2)
         if (ahead.isEmpty()) return@LaunchedEffect
         val generation = app.repository.plugins.coverGeneration(catalogId)
@@ -1046,8 +1116,16 @@ private fun CmsSourceHome(
     reload: Int,
     loading: Boolean,
     error: String,
+    searchFocused: Boolean,
+    historyWords: List<String>,
+    hotTitles: List<String>,
+    hotOffset: Int,
     onQuery: (String) -> Unit,
+    onFocusChange: (Boolean) -> Unit,
     onSubmit: () -> Unit,
+    onPickWord: (String) -> Unit,
+    onClearHistory: () -> Unit,
+    onSwapHot: () -> Unit,
     onRetry: () -> Unit,
     onVerify: () -> Unit,
     onOpenDoor: (CmsDoor) -> Unit,
@@ -1059,8 +1137,12 @@ private fun CmsSourceHome(
     val bar = LocalHolyBarHeight.current
     val density = LocalDensity.current
     var chromeHeight by remember { mutableStateOf(0.dp) }
-    val phase = rememberCmsHomeLoadPhase(loading)
-    val showFootnote = CmsHomeLoading.showFootnote(loading, rails.isEmpty(), error)
+    val suggesting = searchFocused
+    val phase = rememberCmsHomeLoadPhase(loading && !suggesting)
+    val showFootnote = !suggesting && CmsHomeLoading.showFootnote(loading, rails.isEmpty(), error)
+    val hotWindow = remember(hotTitles, hotOffset) {
+        CmsSearchHistory.hotWindow(hotTitles, hotOffset)
+    }
     Box(modifier) {
         LazyColumn(
             state = listState,
@@ -1075,8 +1157,17 @@ private fun CmsSourceHome(
                             chromeHeight = with(density) { size.height.toDp() }
                         },
                     ) {
-                        CmsSourceSearch(query, onQuery, onSubmit)
-                        if (doors.isNotEmpty()) {
+                        CmsSourceSearch(query, onQuery, onSubmit, onFocusChange = onFocusChange)
+                        if (suggesting) {
+                            CmsSearchSuggestPanel(
+                                historyWords = historyWords,
+                                hotTitles = hotWindow,
+                                showHot = hotTitles.isNotEmpty(),
+                                onClearHistory = onClearHistory,
+                                onPickWord = onPickWord,
+                                onSwapHot = onSwapHot,
+                            )
+                        } else if (doors.isNotEmpty()) {
                             CmsDoorBoard(doors, onOpenDoor)
                         }
                     }
@@ -1090,14 +1181,16 @@ private fun CmsSourceHome(
                     }
                 }
             }
-            if (error.isNotBlank() && rails.isEmpty() && !loading) {
+            if (!suggesting && error.isNotBlank() && rails.isEmpty() && !loading) {
                 item {
                     CmsVerifyErrorCard(error = error, onRetry = onRetry, onVerify = onVerify)
                 }
             }
-            rails.forEach { row ->
-                item(key = row.rail.kind.name + row.rail.id) {
-                    CmsRailBlock(row, previews, pluginCatalog, warmCatalog, reload, onOpenRail, onOpenDetail, onOpenTag)
+            if (!suggesting) {
+                rails.forEach { row ->
+                    item(key = row.rail.kind.name + row.rail.id) {
+                        CmsRailBlock(row, previews, pluginCatalog, warmCatalog, reload, onOpenRail, onOpenDetail, onOpenTag)
+                    }
                 }
             }
         }
@@ -1257,6 +1350,7 @@ private fun CmsPosterGrid(
     finder: Boolean = false,
     searchFallback: Boolean,
     hasMore: Boolean,
+    loadMoreEpoch: Int = 1,
     fade: Float,
     query: String,
     onQuery: (String) -> Unit,
@@ -1353,7 +1447,7 @@ private fun CmsPosterGrid(
                 )
             }
         }
-        items(rows, key = { it.vodId.ifBlank { it.name } }) { item ->
+        itemsIndexed(rows, key = { index, item -> CmsSearchMerge.gridKey(item, index) }) { _, item ->
             CmsCoverCell(
                 item,
                 previews,
@@ -1366,7 +1460,7 @@ private fun CmsPosterGrid(
         }
         if (hasMore) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                LaunchedEffect(rows.size) { onLoadMore() }
+                LaunchedEffect(rows.size, loadMoreEpoch) { if (loadMoreEpoch != 0) onLoadMore() }
                 Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
                     if (loadingMore) InfiniteProgressIndicator()
                 }
@@ -3402,6 +3496,7 @@ private fun CmsSourceSearch(
     onQuery: (String) -> Unit,
     onSubmit: () -> Unit,
     label: String = "搜索这个站点",
+    onFocusChange: (Boolean) -> Unit = {},
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
     fun submit() {
@@ -3433,8 +3528,211 @@ private fun CmsSourceSearch(
                 )
             }
         },
+        onFocusChange = onFocusChange,
     )
 }
+
+@Composable
+private fun CmsSearchSuggestPanel(
+    historyWords: List<String>,
+    hotTitles: List<String>,
+    showHot: Boolean,
+    onClearHistory: () -> Unit,
+    onPickWord: (String) -> Unit,
+    onSwapHot: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().padding(top = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (historyWords.isNotEmpty()) {
+            CmsSearchHistoryBlock(historyWords, onClearHistory, onPickWord)
+        }
+        if (showHot && hotTitles.isNotEmpty()) {
+            CmsSearchHotCard(hotTitles, onPickWord, onSwapHot)
+        }
+    }
+}
+
+@Composable
+private fun CmsSearchHistoryBlock(
+    words: List<String>,
+    onClear: () -> Unit,
+    onPick: (String) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "搜索历史",
+                modifier = Modifier.weight(1f),
+                color = MiuixTheme.colorScheme.onSurface,
+                style = MiuixTheme.textStyles.subtitle,
+                maxLines = 1,
+            )
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .cmsPressed(onClick = onClear),
+                contentAlignment = Alignment.Center,
+            ) {
+                top.yukonga.miuix.kmp.basic.Icon(
+                    HolyIcons.Trash,
+                    contentDescription = "清空搜索历史",
+                    modifier = Modifier.size(20.dp),
+                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+        }
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(end = 4.dp),
+        ) {
+            items(words, key = { it }) { word ->
+                CmsSearchHistoryChip(word) { onPick(word) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CmsSearchHistoryChip(label: String, onClick: () -> Unit) {
+    val colors = MiuixTheme.colorScheme
+    Box(
+        Modifier
+            .heightIn(min = 36.dp)
+            .cmsPressed(onClick = onClick)
+            .clip(RoundedCornerShape(999.dp))
+            .background(colors.surfaceContainer)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            color = colors.onSurface,
+            style = MiuixTheme.textStyles.body2,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun CmsSearchHotCard(
+    titles: List<String>,
+    onPick: (String) -> Unit,
+    onSwap: () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val left = titles.take(4)
+    val right = titles.drop(4).take(4)
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Color.White,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                top.yukonga.miuix.kmp.basic.Icon(
+                    CmsHotFlameGlyph,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = colors.primary,
+                )
+                Text(
+                    "热搜榜",
+                    modifier = Modifier.padding(start = 6.dp).weight(1f),
+                    color = colors.onSurface,
+                    style = MiuixTheme.textStyles.subtitle,
+                    maxLines = 1,
+                )
+                Row(
+                    Modifier.cmsPressed(onClick = onSwap),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    top.yukonga.miuix.kmp.basic.Icon(
+                        HolyIcons.Rotate,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = colors.onSurfaceVariantSummary,
+                    )
+                    Text(
+                        "换一换",
+                        color = colors.onSurfaceVariantSummary,
+                        style = MiuixTheme.textStyles.footnote1,
+                        maxLines = 1,
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    left.forEachIndexed { index, title ->
+                        CmsSearchHotRow(rank = index + 1, title = title) { onPick(title) }
+                    }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    right.forEachIndexed { index, title ->
+                        CmsSearchHotRow(rank = index + 5, title = title) { onPick(title) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CmsSearchHotRow(rank: Int, title: String, onClick: () -> Unit) {
+    val colors = MiuixTheme.colorScheme
+    val rankColor = if (rank <= 3) colors.primary else colors.onSurfaceVariantSummary
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .cmsPressed(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            rank.toString(),
+            modifier = Modifier.width(18.dp),
+            color = rankColor,
+            style = MiuixTheme.textStyles.body2.copy(fontWeight = FontWeight.SemiBold),
+            maxLines = 1,
+        )
+        Text(
+            title,
+            modifier = Modifier.weight(1f).padding(start = 4.dp),
+            color = colors.onSurface,
+            style = MiuixTheme.textStyles.body2,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+private val CmsHotFlameGlyph: ImageVector = ImageVector.Builder(
+    name = "HotFlame",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).apply {
+    addPath(
+        pathData = PathParser().parsePathString(
+            "M12,2c0,0 5,5.2 5,10.2C17,15.8 14.8,18 12,18s-5,-2.2 -5,-5.8C7,7.2 12,2 12,2z" +
+                "M12,18c2.2,0 4,1.6 4,3.5S14.2,23 12,23s-4,-0.9 -4,-2.5S9.8,18 12,18z",
+        ).toNodes(),
+        fill = SolidColor(Color.Black),
+    )
+}.build()
 
 /** Horizontal ellipsis for the tag and author directory headers. */
 private val CmsMoreAcrossGlyph: ImageVector = ImageVector.Builder(
