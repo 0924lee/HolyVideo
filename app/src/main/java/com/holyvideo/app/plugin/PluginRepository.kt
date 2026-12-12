@@ -6,6 +6,7 @@ import com.holyvideo.app.cms.CmsAuthorDirectory
 import com.holyvideo.app.cms.CmsAuthorRef
 import com.holyvideo.app.cms.CmsCategory
 import com.holyvideo.app.cms.CmsPlayPreheat
+import com.holyvideo.app.cms.CmsCommentPage
 import com.holyvideo.app.cms.CmsDetail
 import com.holyvideo.app.cms.CmsHomePlan
 import com.holyvideo.app.cms.CmsPage
@@ -251,6 +252,27 @@ class PluginRepository(
         val cached = if (force) null else withContext(Dispatchers.IO) { freshDetail(catalogId, vodId, stream) }
         CmsCacheFirst.updates(cached) { loadDetail(catalogId, vodId, stream) }.collect { emit(it) }
     }
+
+    suspend fun comments(catalogId: String, vodId: String, episode: Int, page: Int = 1, size: Int = 20): CmsCommentPage? =
+        withContext(Dispatchers.IO) {
+            val ep = episode.coerceAtLeast(1)
+            val pg = page.coerceAtLeast(1)
+            val sz = size.coerceIn(1, 50)
+            val quoted = jsonQuote(vodId)
+            val args = buildString {
+                append("{\"id\":")
+                append(quoted)
+                append(",\"ep\":")
+                append(ep)
+                append(",\"page\":")
+                append(pg)
+                append(",\"size\":")
+                append(sz)
+                append('}')
+            }
+            val payload = optionalRaw(catalogId, "comments", args) ?: return@withContext null
+            PluginPages.comments(payload, ep)
+        }
 
     suspend fun detail(catalogId: String, vodId: String, stream: String = ""): CmsDetail {
         return detailFlow(catalogId, vodId, stream).first()

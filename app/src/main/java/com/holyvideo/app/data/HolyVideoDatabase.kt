@@ -18,8 +18,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PluginStorageEntity::class,
         PluginListingCacheEntity::class,
         PluginDetailCacheEntity::class,
+        WatchHistoryEntity::class,
+        FavoriteEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = false,
 )
 abstract class HolyVideoDatabase : RoomDatabase() {
@@ -28,6 +30,7 @@ abstract class HolyVideoDatabase : RoomDatabase() {
     abstract fun playables(): PlayableDao
     abstract fun cms(): CmsDao
     abstract fun plugins(): PluginDao
+    abstract fun dramaSpace(): DramaSpaceDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -237,6 +240,51 @@ abstract class HolyVideoDatabase : RoomDatabase() {
                                     )
                                 )
                             )
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `watch_history` (
+                      `siteKey` TEXT NOT NULL,
+                      `dramaId` TEXT NOT NULL,
+                      `title` TEXT NOT NULL,
+                      `coverUrl` TEXT NOT NULL,
+                      `episodeIndex` INTEGER NOT NULL,
+                      `episodeTitle` TEXT NOT NULL,
+                      `lineIndex` INTEGER NOT NULL,
+                      `lineName` TEXT NOT NULL,
+                      `totalEpisodes` INTEGER NOT NULL,
+                      `positionMs` INTEGER NOT NULL,
+                      `durationMs` INTEGER NOT NULL,
+                      `lastWatchedAt` INTEGER NOT NULL,
+                      `stream` TEXT NOT NULL,
+                      `score` TEXT NOT NULL,
+                      `categoryTag` TEXT NOT NULL,
+                      `finished` INTEGER NOT NULL,
+                      PRIMARY KEY(`siteKey`, `dramaId`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `favorites` (
+                      `siteKey` TEXT NOT NULL,
+                      `dramaId` TEXT NOT NULL,
+                      `title` TEXT NOT NULL,
+                      `coverUrl` TEXT NOT NULL,
+                      `rating` TEXT NOT NULL,
+                      `categoryTag` TEXT NOT NULL,
+                      `totalEpisodes` INTEGER NOT NULL,
+                      `finished` INTEGER NOT NULL,
+                      `stream` TEXT NOT NULL,
+                      `createdAt` INTEGER NOT NULL,
+                      PRIMARY KEY(`siteKey`, `dramaId`)
                     )
                     """.trimIndent(),
                 )

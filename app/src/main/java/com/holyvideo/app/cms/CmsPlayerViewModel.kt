@@ -63,7 +63,19 @@ data class CmsPlayerUi(
     val standbyEpisode: Int = -1,
     val waitSinceMs: Long = 0L,
     val rateLabel: String? = null,
+    val catalogId: String = "",
+    val vodId: String = "",
+    val favorited: Boolean = false,
+    val collectCount: Long = 0L,
+    val commentCount: Long = 0L,
+    val commentsSupported: Boolean = false,
+    val stream: String = "",
+    val score: String = "",
+    val categoryTag: String = "",
+    val totalEpisodes: Int = 0,
+    val finished: Int = -1,
 )
+
 
 class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val graph = app as HolyVideoApp
@@ -218,6 +230,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
             }
             session = loaded
             settings = graph.settings.readPlayer()
+            loadSocial(loaded)
             val opening = CmsOpeningSpeed.sessionStart()
             playback.apply(settings.copy(speed = opening))
             publish(loaded, opening)
@@ -486,7 +499,9 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun remember() {
         val loaded = session ?: return
         val position = playback.position()
+        val duration = playback.player.duration.coerceAtLeast(0L)
         rememberWatch(loaded, if (settings.resumePosition) position else 0L)
+        rememberDramaHistory(loaded, position, duration)
         if (!settings.resumePosition) return
         val episode = loaded.lines.getOrNull(loaded.lineIndex)?.episodes?.getOrNull(loaded.episodeIndex) ?: return
         val key = CmsProgress.key(loaded.catalogId, loaded.vodId, loaded.lines[loaded.lineIndex].name, loaded.episodeIndex)
@@ -497,6 +512,110 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         if (episode.url.isBlank()) return
+    }
+
+    private fun loadSocial(loaded: CmsPlaybackSession) {
+        viewModelScope.launch {
+            val favorited = runCatching {
+                graph.repository.dramaSpace.isFavorite(loaded.catalogId, loaded.vodId)
+            }.getOrDefault(false)
+            var collect = 0L
+            var comment = 0L
+            var commentsSupported = false
+            var score = ""
+            var tag = loaded.kind
+            var total = loaded.lines.maxOfOrNull { it.episodes.size } ?: 0
+            var finished = -1
+            runCatching {
+                val doc = graph.repository.plugins.document(loaded.catalogId)
+                commentsSupported = doc.capabilities.comments
+            }
+            runCatching {
+                val detail = if (loaded.lazyPlayback) {
+                    graph.repository.plugins.detail(loaded.catalogId, loaded.vodId, loaded.stream)
+                } else {
+                    graph.repository.cms.detail(loaded.catalogId, loaded.vodId)
+                }
+                collect = detail.counts.collect
+                comment = detail.counts.comment
+                score = detail.item.score
+                tag = detail.item.typeName.ifBlank { detail.item.tag }.ifBlank { loaded.kind }
+                if (detail.totalEpisodes > 0) total = detail.totalEpisodes
+                finished = detail.finished
+            }
+            _ui.update {
+                it.copy(
+                    catalogId = loaded.catalogId,
+                    vodId = loaded.vodId,
+                    favorited = favorited,
+                    collectCount = collect,
+                    commentCount = comment,
+                    commentsSupported = commentsSupported,
+                    stream = loaded.stream,
+                    score = score,
+                    categoryTag = tag,
+                    totalEpisodes = total,
+                    finished = finished,
+                )
+            }
+        }
+    }
+
+    fun toggleFavorite() {
+        val loaded = session ?: return
+        val ui = _ui.value
+        viewModelScope.launch {
+            val next = runCatching {
+                graph.repository.dramaSpace.toggleFavorite(
+                    siteKey = loaded.catalogId,
+                    dramaId = loaded.vodId,
+                    title = loaded.title,
+                    coverUrl = loaded.poster,
+                    rating = ui.score,
+                    categoryTag = ui.categoryTag,
+                    totalEpisodes = ui.totalEpisodes,
+                    finished = ui.finished,
+                    stream = loaded.stream,
+                )
+            }.getOrDefault(ui.favorited)
+            _ui.update { it.copy(favorited = next) }
+        }
+    }
+
+    suspend fun loadComments(page: Int = 1): com.holyvideo.app.cms.CmsCommentPage? {
+        val loaded = session ?: return null
+        if (!loaded.lazyPlayback) return null
+        val ep = (_ui.value.episodeIndex + 1).coerceAtLeast(1)
+        return runCatching {
+            graph.repository.plugins.comments(loaded.catalogId, loaded.vodId, ep, page)
+        }.getOrNull()
+    }
+
+    private fun rememberDramaHistory(loaded: CmsPlaybackSession, positionMs: Long, durationMs: Long) {
+        val line = loaded.lines.getOrNull(loaded.lineIndex) ?: return
+        val episode = line.episodes.getOrNull(loaded.episodeIndex)
+        val ui = _ui.value
+        viewModelScope.launch {
+            runCatching {
+                graph.repository.dramaSpace.rememberWatch(
+                    siteKey = loaded.catalogId,
+                    dramaId = loaded.vodId,
+                    title = loaded.title,
+                    coverUrl = loaded.poster,
+                    episodeIndex = loaded.episodeIndex,
+                    episodeTitle = episode?.title.orEmpty().ifBlank { ui.episodeTitle },
+                    lineIndex = loaded.lineIndex,
+                    lineName = line.name,
+                    totalEpisodes = ui.totalEpisodes.takeIf { it > 0 } ?: line.episodes.size,
+                    positionMs = positionMs.coerceAtLeast(0L),
+                    durationMs = durationMs.coerceAtLeast(0L),
+                    stream = loaded.stream,
+                    score = ui.score,
+                    categoryTag = ui.categoryTag,
+                    finished = ui.finished,
+                )
+            }
+        }
     }
 
     private fun rememberWatch(loaded: CmsPlaybackSession, positionMs: Long) {

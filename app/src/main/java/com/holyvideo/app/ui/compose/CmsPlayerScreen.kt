@@ -167,6 +167,7 @@ fun CmsPlayerScreen(
     var linesOpen by remember { mutableStateOf(false) }
     var episodesOpen by remember { mutableStateOf(false) }
     var qualityOpen by remember { mutableStateOf(false) }
+    var commentsOpen by remember { mutableStateOf(false) }
     val turn = remember { Animatable(1f) }
     var spun by remember { mutableStateOf(false) }
     val live = remember { CmsSeekLive() }
@@ -315,6 +316,12 @@ fun CmsPlayerScreen(
                 showWait = showWait,
                 showDim = showDim,
                 rateLabel = state.rateLabel,
+                onFavorite = { model.toggleFavorite() },
+                onComments = { commentsOpen = true },
+                favorited = state.favorited,
+                collectCount = state.collectCount,
+                commentCount = state.commentCount,
+                commentsSupported = state.commentsSupported,
             )
         }
         if (locked && !landscape) {
@@ -373,6 +380,13 @@ fun CmsPlayerScreen(
                 },
             )
         }
+        CmsSheet(commentsOpen, panel) {
+            CmsCommentsSheet(
+                model = model,
+                episodeLabel = state.episodeTitle,
+                onDismiss = { commentsOpen = false },
+            )
+        }
     }
 }
 
@@ -403,6 +417,12 @@ private fun CmsPortrait(
     showWait: Boolean,
     showDim: Boolean,
     rateLabel: String?,
+    onFavorite: () -> Unit,
+    onComments: () -> Unit,
+    favorited: Boolean,
+    collectCount: Long,
+    commentCount: Long,
+    commentsSupported: Boolean,
 ) {
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
@@ -437,6 +457,19 @@ private fun CmsPortrait(
                     .padding(horizontal = 12.dp)
                     .padding(bottom = PlayerChrome.PORTRAIT_TIME_GAP_DP.dp),
             )
+            CmsFade(showChrome && !scrub.active, motion) {
+                CmsSocialRail(
+                    favorited = favorited,
+                    collectCount = collectCount,
+                    commentCount = commentCount,
+                    commentsSupported = commentsSupported,
+                    onFavorite = onFavorite,
+                    onComments = onComments,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 10.dp, bottom = (PlayerChrome.PORTRAIT_TIME_GAP_DP + 8).dp),
+                )
+            }
         }
         Column(
             Modifier
@@ -1539,5 +1572,171 @@ private fun applyPortraitFill(view: PlayerView, videoSize: androidx.media3.commo
         AspectRatioFrameLayout.RESIZE_MODE_ZOOM
     } else {
         AspectRatioFrameLayout.RESIZE_MODE_FIT
+    }
+}
+
+@Composable
+private fun CmsSocialRail(
+    favorited: Boolean,
+    collectCount: Long,
+    commentCount: Long,
+    commentsSupported: Boolean,
+    onFavorite: () -> Unit,
+    onComments: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        CmsSocialAction(
+            icon = if (favorited) R.drawable.ic_star_filled else R.drawable.ic_star_outline,
+            label = com.holyvideo.app.cms.DramaProgressLabel.formatCount(collectCount),
+            description = if (favorited) "取消收藏" else "收藏",
+            onClick = onFavorite,
+        )
+        if (commentsSupported) {
+            CmsSocialAction(
+                icon = R.drawable.ic_comment,
+                label = com.holyvideo.app.cms.DramaProgressLabel.formatCount(commentCount),
+                description = "评论",
+                onClick = onComments,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CmsSocialAction(
+    icon: Int,
+    label: String?,
+    description: String,
+    onClick: () -> Unit,
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Image(
+            painterResource(icon),
+            contentDescription = description,
+            modifier = Modifier
+                .size(34.dp)
+                .cmsPressed(onClick = onClick),
+            colorFilter = ColorFilter.tint(Color.White),
+        )
+        if (label != null) {
+            Text(
+                label,
+                color = Color.White,
+                style = TextStyle(
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    shadow = Shadow(Color.Black.copy(alpha = 0.45f), Offset(0f, 1f), 2f),
+                ),
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CmsCommentsSheet(
+    model: CmsPlayerViewModel,
+    episodeLabel: String,
+    onDismiss: () -> Unit,
+) {
+    var page by remember { mutableStateOf(1) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf("") }
+    var items by remember { mutableStateOf(listOf<com.holyvideo.app.cms.CmsComment>()) }
+    var total by remember { mutableStateOf(0) }
+    var pages by remember { mutableStateOf(1) }
+    LaunchedEffect(page) {
+        loading = true
+        error = ""
+        val result = model.loadComments(page)
+        loading = false
+        if (result == null) {
+            error = "暂时读不到评论。"
+            return@LaunchedEffect
+        }
+        items = if (page <= 1) result.items else items + result.items
+        total = result.total
+        pages = result.pages.coerceAtLeast(1)
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(max = 420.dp)
+            .background(Color(0xFF1C1C1E), RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                buildString {
+                    append("评论")
+                    if (total > 0) {
+                        append(" · ")
+                        append(total)
+                    }
+                    if (episodeLabel.isNotBlank()) {
+                        append(" · ")
+                        append(episodeLabel)
+                    }
+                },
+                color = Color.White,
+                style = MiuixTheme.textStyles.title3,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            CmsRoundLabel("关闭", onDismiss)
+        }
+        Spacer(Modifier.height(8.dp))
+        when {
+            loading && items.isEmpty() -> {
+                Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+                    Text("加载中…", color = Color(0xFF8E8E93), style = MiuixTheme.textStyles.body2)
+                }
+            }
+            error.isNotBlank() && items.isEmpty() -> {
+                Text(error, color = Color(0xFF8E8E93), style = MiuixTheme.textStyles.body2)
+            }
+            items.isEmpty() -> {
+                Text("这一集还没有评论。", color = Color(0xFF8E8E93), style = MiuixTheme.textStyles.body2)
+            }
+            else -> {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items.forEach { comment ->
+                        Column(Modifier.fillMaxWidth()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    comment.nickname,
+                                    color = Color.White,
+                                    style = MiuixTheme.textStyles.body1,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (comment.time.isNotBlank()) {
+                                    Text(comment.time, color = Color(0xFF8E8E93), style = MiuixTheme.textStyles.footnote2)
+                                }
+                            }
+                            Text(
+                                comment.text,
+                                color = Color(0xFFE5E5EA),
+                                style = MiuixTheme.textStyles.body2,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                    }
+                    if (page < pages) {
+                        CmsPlayerButton(if (loading) "加载中…" else "加载更多") {
+                            if (!loading) page += 1
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+            }
+        }
     }
 }

@@ -46,6 +46,10 @@ data class CmsDetail(
     val tags: List<String> = emptyList(),
     val related: List<CmsItem> = emptyList(),
     val bodyImages: List<String> = emptyList(),
+    val counts: CmsCounts = CmsCounts(),
+    /** -1 unknown, 0 updating, 1 finished. Prefer detail over list cards. */
+    val finished: Int = -1,
+    val totalEpisodes: Int = 0,
 )
 
 object MacCmsJson {

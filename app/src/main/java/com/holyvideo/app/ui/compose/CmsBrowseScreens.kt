@@ -211,6 +211,9 @@ fun CmsSourceScreen(
     onBack: () -> Unit,
     onOpenDetail: (String, String, String, String) -> Unit,
     onOpenList: (String, String, String) -> Unit,
+    onOpenFavorites: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onContinueWatch: () -> Unit,
     showPanels: Boolean = true,
 ) {
     val catalogId = place.cmsCatalogId
@@ -852,6 +855,9 @@ fun CmsSourceScreen(
                         },
                         onOpenDetail = onOpenDetail,
                         onOpenTag = { tag -> onOpenList("tag", tag, tag) },
+                        onOpenFavorites = onOpenFavorites,
+                        onOpenHistory = onOpenHistory,
+                        onContinueWatch = onContinueWatch,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -1132,6 +1138,9 @@ private fun CmsSourceHome(
     onOpenRail: (CmsRail) -> Unit,
     onOpenDetail: (String, String, String, String) -> Unit,
     onOpenTag: (String) -> Unit,
+    onOpenFavorites: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onContinueWatch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val bar = LocalHolyBarHeight.current
@@ -1170,6 +1179,14 @@ private fun CmsSourceHome(
                         } else if (doors.isNotEmpty()) {
                             CmsDoorBoard(doors, onOpenDoor)
                         }
+                    }
+                    if (!suggesting) {
+                        CmsHomeDramaWidget(
+                            catalogId = warmCatalog.ifBlank { pluginCatalog },
+                            onOpenFavorites = onOpenFavorites,
+                            onOpenHistory = onOpenHistory,
+                            onContinue = onContinueWatch,
+                        )
                     }
                     if (showFootnote) {
                         Text(
@@ -3921,4 +3938,67 @@ internal fun CmsShellBack(place: ShellPlace, library: LibraryViewModel): () -> U
         val next = ShellNavigation.back(place)
         if (next != null) library.requestPlace(next)
     }
+}
+
+
+@Composable
+private fun CmsHomeDramaWidget(
+    catalogId: String,
+    onOpenFavorites: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onContinue: () -> Unit,
+) {
+    if (catalogId.isBlank()) return
+    val context = LocalContext.current
+    val app = context.applicationContext as HolyVideoApp
+    val history by app.repository.dramaSpace.observeHistory(catalogId).collectAsStateWithLifecycle(emptyList())
+    val favorites by app.repository.dramaSpace.observeFavorites(catalogId).collectAsStateWithLifecycle(emptyList())
+    val latest = history.firstOrNull()
+    val latestFavorite = favorites.firstOrNull()
+    val scope = rememberCoroutineScope()
+    HomeDramaWidgetCard(
+        catalogId = catalogId,
+        latest = latest,
+        latestFavorite = latestFavorite,
+        favoriteCount = favorites.size,
+        onContinue = {
+            val row = latest
+            if (row == null) {
+                val fav = latestFavorite
+                if (fav != null) onContinue()
+                else onContinue()
+                return@HomeDramaWidgetCard
+            }
+            scope.launch {
+                val plugin = catalogId.startsWith("plugin.")
+                val detail = withContext(Dispatchers.IO) {
+                    runCatching {
+                        if (plugin) app.repository.plugins.detail(catalogId, row.dramaId, row.stream)
+                        else app.repository.cms.detail(catalogId, row.dramaId)
+                    }.getOrNull()
+                }
+                if (detail == null) {
+                    onContinue()
+                    return@launch
+                }
+                val session = CmsSessions.create(
+                    catalogId = catalogId,
+                    vodId = row.dramaId,
+                    title = detail.item.name.ifBlank { row.title },
+                    poster = detail.item.pic.ifBlank { row.coverUrl },
+                    apiOrigin = "",
+                    lines = detail.lines,
+                    lineIndex = row.lineIndex,
+                    episodeIndex = row.episodeIndex,
+                    kind = detail.item.typeName,
+                    lazyPlayback = plugin,
+                    stream = row.stream,
+                )
+                CmsPlayerActivity.launch(context, session.id)
+            }
+        },
+        onOpenFavorites = onOpenFavorites,
+        onOpenHistory = onOpenHistory,
+        modifier = Modifier.padding(top = 12.dp),
+    )
 }

@@ -40,6 +40,7 @@ data class PluginCapabilities(
     val rankings: Boolean = false,
     val posts: Boolean = false,
     val topicsDeclared: Boolean = false,
+    val comments: Boolean = false,
 ) {
     fun summary(): String {
         val parts = buildList {
@@ -54,6 +55,7 @@ data class PluginCapabilities(
             if (related) add("相关")
             if (lines) add("线路")
             if (episodes) add("选集")
+            if (comments) add("评论")
         }
         return if (parts.isEmpty()) "外部源插件" else parts.joinToString("·")
     }
@@ -282,6 +284,7 @@ object PluginPackageParser {
             rankings = flag(catalog, "rankings") || flag(obj, "rankings"),
             posts = flag(catalog, "posts") || flag(obj, "posts"),
             topicsDeclared = catalog?.containsKey("topics") == true || obj?.containsKey("topics") == true,
+            comments = flag(detail, "comments"),
         )
     }
 
