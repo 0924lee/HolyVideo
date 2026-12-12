@@ -42,4 +42,39 @@ class DramaSpaceTest {
         assertEquals(1, page.items.size)
         assertEquals("好看", page.items.single().text)
     }
+
+    @Test
+    fun historyResumeCarriesPositionIntoSession() {
+        val session = CmsSessions.create(
+            catalogId = "plugin.test",
+            vodId = "v1",
+            title = "甲",
+            poster = "",
+            apiOrigin = "",
+            lines = listOf(CmsLine("播放", listOf(CmsEpisode("第1集", "", "1")))),
+            lineIndex = 0,
+            episodeIndex = 0,
+            startPositionMs = 42_000L,
+        )
+        try {
+            assertEquals(42_000L, CmsSessions.get(session.id)?.startPositionMs)
+        } finally {
+            CmsSessions.remove(session.id)
+        }
+        val plain = CmsSessions.create(
+            catalogId = "plugin.test",
+            vodId = "v2",
+            title = "乙",
+            poster = "",
+            apiOrigin = "",
+            lines = listOf(CmsLine("播放", listOf(CmsEpisode("第1集", "", "1")))),
+            lineIndex = 0,
+            episodeIndex = 0,
+        )
+        try {
+            assertEquals(0L, plain.startPositionMs)
+        } finally {
+            CmsSessions.remove(plain.id)
+        }
+    }
 }

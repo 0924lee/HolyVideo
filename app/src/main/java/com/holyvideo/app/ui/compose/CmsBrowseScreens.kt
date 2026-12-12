@@ -3993,6 +3993,7 @@ private fun CmsHomeDramaWidget(
                     kind = detail.item.typeName,
                     lazyPlayback = plugin,
                     stream = row.stream,
+                    startPositionMs = row.positionMs,
                 )
                 CmsPlayerActivity.launch(context, session.id)
             }

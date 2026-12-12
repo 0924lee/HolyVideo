@@ -109,6 +109,8 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     private var settings = PlayerSettings()
     private var started = false
     private var pendingSeekMs = -1L
+    /** History start for a session opened from the drama widget / drama space; 0 once consumed or switched. */
+    private var historyStartMs = 0L
     private var pendingSeekResume = true
     private var seekWait: CmsSeekWait.Tracker? = null
     private val resolvedPlayback = ConcurrentHashMap<String, com.holyvideo.app.plugin.PluginPlayResult>()
@@ -229,6 +231,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             session = loaded
+            historyStartMs = loaded.startPositionMs.coerceAtLeast(0L)
             settings = graph.settings.readPlayer()
             loadSocial(loaded)
             val opening = CmsOpeningSpeed.sessionStart()
@@ -311,6 +314,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         remember()
         resetRetryBudget(cancelJob = true)
         cancelOpenWatchdog()
+        historyStartMs = 0L
         val next = loaded.copy(lineIndex = index)
         session = next
         CmsSessions.rememberLine(next.catalogId, next.vodId, index)
@@ -349,6 +353,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         remember()
         resetRetryBudget(cancelJob = true)
         cancelOpenWatchdog()
+        historyStartMs = 0L
         val next = loaded.copy(episodeIndex = index)
         session = next
         publish(next, CmsOpeningSpeed.withinSession(_ui.value.speed))
@@ -685,7 +690,13 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
             CmsPlayHeaders.remember(play.url, play.headers)
         }
         val key = CmsProgress.key(loaded.catalogId, loaded.vodId, line.name, loaded.episodeIndex)
-        val saved = if (positionOverride != null) {
+        val saved = if (positionOverride != null && positionOverride > 0L) {
+            positionOverride
+        } else if (historyStartMs > 0L) {
+            // Opened from local watch history: use its stored position even when
+            // "记忆播放进度" is off, including retries that report position 0.
+            historyStartMs
+        } else if (positionOverride != null) {
             positionOverride
         } else if (settings.resumePosition) {
             PlayerSettings.resumeSeek(graph.settings.readResumeMap()[key] ?: 0L, 0L, true)

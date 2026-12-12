@@ -603,6 +603,7 @@ private suspend fun resumeSession(
         episodeIndex = row.episodeIndex,
         kind = detail.item.typeName,
         lazyPlayback = plugin,
+        startPositionMs = row.positionMs,
         stream = row.stream,
     )
 }
