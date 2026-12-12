@@ -9,6 +9,7 @@ object PluginHostCompat {
     val authors: List<String> = listOf("popularAuthors", "authors", "api_popular_authors")
     val tags: List<String> = listOf("tags", "api_tags")
     val hotTags: List<String> = listOf("hotTags", "api_hot_tags")
+    val searchHot: List<String> = listOf("searchHot", "api_search_hot")
 
     suspend fun <T : Any> firstValue(
         methods: List<String>,

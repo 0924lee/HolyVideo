@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.catalog.ScaleMode
+import com.holyvideo.app.cms.CmsSearchHistory
 import com.holyvideo.app.cms.CmsWatch
 import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.shell.stored
@@ -197,6 +198,34 @@ class SettingsStore internal constructor(
         store.edit { it[KEY_SEED] = value }
     }
 
+    suspend fun readCmsSearchHistory(): Map<String, List<String>> {
+        return CmsSearchHistory.decodeMap(store.data.first()[KEY_CMS_SEARCH_HISTORY])
+    }
+
+    suspend fun writeCmsSearchHistory(entries: Map<String, List<String>>) {
+        store.edit { it[KEY_CMS_SEARCH_HISTORY] = CmsSearchHistory.encodeMap(entries) }
+    }
+
+    suspend fun searchHistory(catalogId: String): List<String> {
+        return CmsSearchHistory.wordsFor(readCmsSearchHistory(), catalogId)
+    }
+
+    suspend fun rememberSearch(catalogId: String, word: String) {
+        if (catalogId.isBlank()) return
+        val query = word.trim()
+        if (query.isBlank()) return
+        val current = readCmsSearchHistory()
+        val next = CmsSearchHistory.remember(CmsSearchHistory.wordsFor(current, catalogId), query)
+        writeCmsSearchHistory(CmsSearchHistory.put(current, catalogId, next))
+    }
+
+    suspend fun clearSearchHistory(catalogId: String) {
+        if (catalogId.isBlank()) return
+        val current = readCmsSearchHistory()
+        if (!current.containsKey(catalogId)) return
+        writeCmsSearchHistory(CmsSearchHistory.put(current, catalogId, emptyList()))
+    }
+
     private fun indexKey(key: String) = "index_$key"
 
     companion object {
@@ -228,6 +257,7 @@ class SettingsStore internal constructor(
         private val KEY_ALLOW_HTTP_CMS = booleanPreferencesKey("cms_allow_http")
         private val KEY_RESUME_MAP = stringPreferencesKey("player_resume_map")
         private val KEY_CMS_WATCH = stringPreferencesKey("cms_watch_map")
+        private val KEY_CMS_SEARCH_HISTORY = stringPreferencesKey("cms_search_history")
         private val KEY_THEME_CHOICE = stringPreferencesKey("theme_choice")
         private val KEY_THEME_MONET = booleanPreferencesKey("theme_monet")
         private val KEY_THEME_BLUR = booleanPreferencesKey("theme_blur")

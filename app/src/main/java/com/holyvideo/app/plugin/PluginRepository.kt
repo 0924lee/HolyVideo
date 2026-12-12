@@ -309,6 +309,22 @@ class PluginRepository(
         if (parsed.isNotEmpty()) parsed else tags(catalogId)
     }
 
+    /**
+     * Plugin searchHot rows. Missing export, failed call, or empty payload all
+     * return an empty list so the host can hide the hot-search card.
+     */
+    suspend fun searchHot(catalogId: String, force: Boolean = false): List<PluginHotSearch> = withContext(Dispatchers.IO) {
+        val hit = methods.resolve(
+            catalogId,
+            "searchHot",
+            PluginHostCompat.searchHot,
+            force,
+            parse = PluginPages::searchHot,
+            hasItems = { it.isNotEmpty() },
+        ) { method -> invoke(catalogId, method, "{}") }
+        if (hit == null) emptyList() else PluginPages.searchHot(hit.json)
+    }
+
     fun tagVideosFlow(catalogId: String, tag: String, page: Int, force: Boolean = false): Flow<CmsPage> = flow {
         val safe = page.coerceAtLeast(1)
         val query = tag.trim()

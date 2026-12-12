@@ -230,6 +230,24 @@ object PluginPages {
         return strings(root, "items", "tags")
     }
 
+    /** Hot search titles from searchHot / api_search_hot. Missing method payloads stay empty. */
+    fun searchHot(text: String): List<PluginHotSearch> {
+        val root = objectOf(text)
+        if (root.isEmpty()) return emptyList()
+        val items = array(root, "items", "list", "rankList")
+        if (items.isEmpty()) return emptyList()
+        val out = ArrayList<PluginHotSearch>(items.size.coerceAtMost(40))
+        items.forEach { element ->
+            val obj = element as? JsonObject ?: return@forEach
+            val title = scalar(obj["title"]).ifBlank { scalar(obj["name"]) }.ifBlank { scalar(obj["keyword"]) }
+            if (title.isBlank()) return@forEach
+            val id = scalar(obj["video_id"]).ifBlank { scalar(obj["vod_id"]) }.ifBlank { scalar(obj["id"]) }
+            val plays = scalar(obj["plays"]).ifBlank { scalar(obj["heat"]) }.ifBlank { scalar(obj["hot"]) }
+            out += PluginHotSearch(videoId = id, title = title, plays = plays)
+        }
+        return out
+    }
+
     /** Author rows from fields the payload actually carries. Media rows are not renamed into people. */
     fun authorDirectory(text: String): CmsAuthorDirectory {
         val (scope, people) = directoryItems(objectOf(text), "authors", "items", "list") { obj ->
