@@ -19,6 +19,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.unit.DpSize
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.glass.GlassBottomSheet
+import top.yukonga.miuix.kmp.glass.GlassBottomSheetDefaults
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -177,6 +184,8 @@ fun CmsPlayerScreen(
     var episodesOpen by remember { mutableStateOf(false) }
     var qualityOpen by remember { mutableStateOf(false) }
     var commentsOpen by remember { mutableStateOf(false) }
+    var commentsHeld by remember { mutableStateOf(false) }
+    if (commentsOpen && !commentsHeld) commentsHeld = true
     val turn = remember { Animatable(1f) }
     var spun by remember { mutableStateOf(false) }
     val live = remember { CmsSeekLive() }
@@ -389,11 +398,15 @@ fun CmsPlayerScreen(
                 },
             )
         }
-        CmsSheet(commentsOpen, panel) {
+        if (commentsOpen || commentsHeld) {
             CmsCommentsSheet(
                 model = model,
                 episodeLabel = state.episodeTitle,
+                show = commentsOpen,
                 onDismiss = { commentsOpen = false },
+                onDismissFinished = {
+                    if (!commentsOpen) commentsHeld = false
+                },
             )
         }
     }
@@ -1655,7 +1668,9 @@ private fun CmsSocialAction(
 private fun CmsCommentsSheet(
     model: CmsPlayerViewModel,
     episodeLabel: String,
+    show: Boolean,
     onDismiss: () -> Unit,
+    onDismissFinished: () -> Unit,
 ) {
     val app = LocalContext.current.applicationContext as HolyVideoApp
     val appearance by app.settings.appearance.collectAsStateWithLifecycle(Appearance())
@@ -1692,110 +1707,112 @@ private fun CmsCommentsSheet(
                 }
             }
     }
+    // Player chrome is forced dark. The comments sheet follows the stored user appearance,
+    // the same way the update sheet does, so a light catalog still opens a light plate.
     HolyTheme(appearance) {
+        val dark = catalogWashDark()
+        val plate = CatalogWashTone.plate(dark)
         val colors = MiuixTheme.colorScheme
         val styles = MiuixTheme.textStyles
-        Box(Modifier.fillMaxSize()) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .cmsPressed(onClick = onDismiss),
-            )
-            Column(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .cmsBottomCard()
-                    .heightIn(max = cmsSheetCap())
-                    .background(colors.surface)
-                    .navigationBarsPadding(),
-            ) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        buildString {
-                            append("评论")
-                            if (total > 0) {
-                                append(" ")
-                                append(total)
-                            }
-                            if (episodeLabel.isNotBlank()) {
-                                append(" · ")
-                                append(episodeLabel)
+        val title = buildString {
+            append("评论")
+            if (total > 0) {
+                append(" ")
+                append(total)
+            }
+            if (episodeLabel.isNotBlank()) {
+                append(" · ")
+                append(episodeLabel)
+            }
+        }
+        // Shown sheet registers a back handler immediately. Provide a root dispatcher
+        // the same way UpdateSheet does, so a missing view-tree dispatcher cannot crash.
+        val navigationOwner = rememberNavigationEventDispatcherOwner(parent = null)
+        CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides navigationOwner) {
+            Box(Modifier.fillMaxSize()) {
+                Scaffold(
+                    containerColor = Color.Transparent,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                ) { _ ->
+                    GlassBottomSheet(
+                        onDismissRequest = onDismiss,
+                        show = show,
+                        backdrop = null,
+                        progressiveBlur = false,
+                        insideMargin = DpSize(16.dp, 0.dp),
+                        material = GlassBottomSheetDefaults.material(),
+                        stroke = GlassBottomSheetDefaults.stroke(),
+                        containerColor = plate,
+                        title = title,
+                        onDismissFinished = onDismissFinished,
+                        endAction = {
+                            Box(
+                                Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.surfaceContainer)
+                                    .cmsPressed(onClick = onDismiss),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("×", color = colors.onSurfaceVariantSummary, style = styles.title3)
                             }
                         },
-                        color = colors.onSurface,
-                        style = styles.title3,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Box(
-                        Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(colors.surfaceContainer)
-                            .cmsPressed(onClick = onDismiss),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("×", color = colors.onSurfaceVariantSummary, style = styles.title3)
-                    }
-                }
-                when {
-                    loading && items.isEmpty() -> {
-                        Box(
-                            Modifier.fillMaxWidth().height(140.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("加载中…", color = colors.onSurfaceVariantSummary, style = styles.body2)
-                        }
-                    }
-                    error.isNotBlank() && items.isEmpty() -> {
-                        Text(
-                            error,
-                            color = colors.onSurfaceVariantSummary,
-                            style = styles.body2,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
-                        )
-                    }
-                    items.isEmpty() -> {
-                        Text(
-                            "这一集还没有评论。",
-                            color = colors.onSurfaceVariantSummary,
-                            style = styles.body2,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
-                        )
-                    }
-                    else -> {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = cmsSheetCap() - 64.dp),
-                        ) {
-                            itemsIndexed(items, key = { index, comment ->
-                                comment.id.ifBlank { "c-" + index + "-" + comment.nickname }
-                            }) { index, comment ->
-                                CmsCommentRow(catalogId = catalogId, comment = comment)
-                                if (index < items.lastIndex) {
-                                    Hairline()
+                    ) { _ ->
+                        val maxList = (LocalConfiguration.current.screenHeightDp * 0.62f).dp
+                        when {
+                            loading && items.isEmpty() -> {
+                                Box(
+                                    Modifier.fillMaxWidth().height(140.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("加载中…", color = colors.onSurfaceVariantSummary, style = styles.body2)
                                 }
                             }
-                            if (loading) {
-                                item("loading-more") {
-                                    Box(
-                                        Modifier.fillMaxWidth().padding(vertical = 16.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text("加载中…", color = colors.onSurfaceVariantSummary, style = styles.footnote1)
+                            error.isNotBlank() && items.isEmpty() -> {
+                                Text(
+                                    error,
+                                    color = colors.onSurfaceVariantSummary,
+                                    style = styles.body2,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
+                                )
+                            }
+                            items.isEmpty() -> {
+                                Text(
+                                    "这一集还没有评论。",
+                                    color = colors.onSurfaceVariantSummary,
+                                    style = styles.body2,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
+                                )
+                            }
+                            else -> {
+                                LazyColumn(
+                                    state = listState,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = maxList)
+                                        .navigationBarsPadding(),
+                                ) {
+                                    itemsIndexed(items, key = { index, comment ->
+                                        comment.id.ifBlank { "c-" + index + "-" + comment.nickname }
+                                    }) { index, comment ->
+                                        CmsCommentRow(catalogId = catalogId, comment = comment)
+                                        if (index < items.lastIndex) {
+                                            Hairline()
+                                        }
                                     }
+                                    if (loading) {
+                                        item("loading-more") {
+                                            Box(
+                                                Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text("加载中…", color = colors.onSurfaceVariantSummary, style = styles.footnote1)
+                                            }
+                                        }
+                                    }
+                                    item("tail-space") { Spacer(Modifier.height(12.dp)) }
                                 }
                             }
-                            item("tail-space") { Spacer(Modifier.height(12.dp)) }
                         }
                     }
                 }
@@ -1849,7 +1866,7 @@ private fun CmsCommentRow(
                     "♡ " + comment.likeCount,
                     color = colors.onSurfaceVariantSummary,
                     style = styles.footnote2,
-                    modifier = Modifier.padding(top = 6.dp).align(Alignment.End),
+                    modifier = Modifier.padding(top = 6.dp),
                 )
             }
         }
