@@ -10,7 +10,17 @@ internal object CmsCencOpenPlan {
     const val WHOLE_FILE_LIMIT = 32L * 1024L * 1024L
     const val MAX_MOOV = 16L * 1024L * 1024L
     /** Bytes of clear media to warm ahead of a swipe (head window). */
-    const val WARM_HEAD_BYTES = 2L * 1024L * 1024L
+    const val WARM_HEAD_BYTES = 8L * 1024L * 1024L
+    /** Neighbor episodes to warm ahead of the current one (byte warm only). */
+    const val WARM_AHEAD = 6
+    /** Neighbor episodes to warm behind the current one. */
+    const val WARM_BEHIND = 2
+    /**
+     * Max concurrent neighbor media-warm downloads. Next episode is opened by the
+     * standby player and is excluded from this queue; remaining targets share these slots
+     * in priority order (closer ahead first).
+     */
+    const val WARM_CONCURRENCY = 1
 
     /**
      * How many bytes [CmsCencDataSource.open] / warm HTTP open must report to ExoPlayer.
@@ -80,18 +90,51 @@ internal object CmsCencOpenPlan {
         }
     }
 
-    /** Neighbor episode indices to resolve and warm, next-first then previous. */
-    fun warmIndices(current: Int, episodeCount: Int, radius: Int = 2): List<Int> {
+    /**
+     * Neighbor episode indices in priority order: next-first, then further ahead,
+     * then previous (lowest priority). Default: [WARM_AHEAD] ahead and [WARM_BEHIND] behind.
+     */
+    fun warmIndices(
+        current: Int,
+        episodeCount: Int,
+        ahead: Int = WARM_AHEAD,
+        behind: Int = WARM_BEHIND,
+    ): List<Int> {
         if (episodeCount <= 0 || current !in 0 until episodeCount) return emptyList()
-        val out = ArrayList<Int>(radius * 2)
-        for (delta in 1..radius) {
-            val ahead = current + delta
-            if (ahead < episodeCount) out.add(ahead)
+        val out = ArrayList<Int>(ahead + behind)
+        for (delta in 1..ahead) {
+            val next = current + delta
+            if (next < episodeCount) out.add(next)
         }
-        for (delta in 1..radius) {
-            val behind = current - delta
-            if (behind >= 0) out.add(behind)
+        for (delta in 1..behind) {
+            val prev = current - delta
+            if (prev >= 0) out.add(prev)
         }
         return out
+    }
+
+    /**
+     * Media-warm targets in the same priority order as [warmIndices].
+     * When [skipNext] is true (default), drops current+1 so the standby player
+     * can open the next episode without a competing 8 MiB head warm.
+     */
+    fun warmMediaTargets(
+        current: Int,
+        episodeCount: Int,
+        ahead: Int = WARM_AHEAD,
+        behind: Int = WARM_BEHIND,
+        skipNext: Boolean = true,
+    ): List<Int> {
+        val all = warmIndices(current, episodeCount, ahead, behind)
+        if (!skipNext) return all
+        val next = current + 1
+        return all.filter { it != next }
+    }
+
+    /** Indices among [active] that fell outside the rolling [window]. */
+    fun warmOutOfWindow(active: Collection<Int>, window: Collection<Int>): List<Int> {
+        if (active.isEmpty()) return emptyList()
+        val keep = window.toHashSet()
+        return active.filter { it !in keep }
     }
 }

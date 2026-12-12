@@ -47,6 +47,9 @@ import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.shuyu.gsyvideoplayer.GSYVideoManager
 import com.holyvideo.app.HolyVideoApp
+import com.holyvideo.app.cms.CmsDiskRangeCache
+import com.holyvideo.app.cms.CmsMediaHeadCache
+import com.holyvideo.app.cms.CmsRangeCache
 import com.holyvideo.app.R
 import com.holyvideo.app.catalog.DocumentSave
 import com.holyvideo.app.catalog.LandscapeBars
@@ -1173,6 +1176,12 @@ class FeedActivity : AppCompatActivity() {
             true
         } catch (_: Exception) {
             false
+        }
+        // CMS plugin player disk pool (filesDir/cms-play-cache) + in-memory windows.
+        runCatching {
+            CmsMediaHeadCache.clear()
+            CmsRangeCache.clear()
+            CmsDiskRangeCache.clearAll()
         }
         Toast.makeText(this, if (cleared) "已清除播放缓存" else "没能清除缓存", Toast.LENGTH_SHORT).show()
     }

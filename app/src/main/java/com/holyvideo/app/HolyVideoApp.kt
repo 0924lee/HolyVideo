@@ -18,6 +18,7 @@ import com.Leepark.Lee_park.NativeCrashLog
 import com.holyvideo.app.park.ParkWebWindow
 import com.holyvideo.app.player.PlaybackDebug
 import com.holyvideo.app.player.TwimgHttpFactory
+import com.holyvideo.app.cms.CmsDiskRangeCache
 import com.holyvideo.app.plugin.PluginCoverBridge
 import com.holyvideo.app.plugin.RustlsPluginWire
 import java.io.File
@@ -51,6 +52,7 @@ class HolyVideoApp : Application() {
         ParkWebWindow.install(this)
         PikPakStreamSource.appContext = this
         PlaybackDebug.install(File(filesDir, "debug-log"))
+        CmsDiskRangeCache.init(this)
         Debuger.disable()
         PlayerFactory.setPlayManager(Exo2PlayerManager::class.java)
         CacheFactory.setCacheManager(ExoPlayerCacheManager::class.java)

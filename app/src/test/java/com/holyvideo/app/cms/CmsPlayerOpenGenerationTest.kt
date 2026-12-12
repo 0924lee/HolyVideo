@@ -40,6 +40,10 @@ class CmsPlayerOpenGenerationTest {
         assertTrue(watchdog.contains("OPEN_WATCHDOG_STALL_MS"))
         assertTrue(watchdog.contains("sliceMs"))
         assertTrue(watchdog.contains("bufferedPosition"))
+        val promoted = model.substringAfter("private fun armPromotedWatchdog").substringBefore("private suspend fun openCurrentOrRetry")
+        assertTrue(promoted.contains("healthyPlaySlices"))
+        assertFalse(promoted.trimStart().startsWith("if (playback.player.isPlaying) return"))
+        assertTrue(promoted.contains("scheduleSilentRetry"))
     }
 
     @Test

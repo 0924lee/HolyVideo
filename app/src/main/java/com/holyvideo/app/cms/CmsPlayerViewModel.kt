@@ -10,6 +10,9 @@ import com.holyvideo.app.HolyVideoApp
 import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.player.PlaybackAdvance
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
@@ -24,6 +27,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.yield
 
 data class CmsPlayerUi(
@@ -107,6 +111,10 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
      * so an in-flight download can still land in [CmsRangeCache]; other indices cancel.
      */
     private val warmJobs = java.util.concurrent.ConcurrentHashMap<Int, Job>()
+    /** Fair slots so higher-priority neighbors (enqueued first) run before farther ones. */
+    private val warmGate = Semaphore(CmsCencOpenPlan.WARM_CONCURRENCY, true)
+    /** When set, in-flight warm IO for that episode must stop via cancelIf. */
+    private val warmCancelFlags = ConcurrentHashMap<Int, AtomicBoolean>()
 
     init {
         // Claims made by this session's Exo data sources are released in [onCleared].
@@ -312,6 +320,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         val keep = keepWarmEpisode
         val victims = warmJobs.entries.filter { (index, _) -> keep == null || index != keep }
         for ((index, job) in victims) {
+            warmCancelFlags[index]?.set(true)
             job.cancel()
             warmJobs.remove(index, job)
         }
@@ -401,7 +410,11 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
             markWait(CmsWaitEvent.Open)
         }
         _ui.update { it.copy(error = "", showPoster = false, playing = incoming.player.isPlaying) }
-        session?.let { resolveNeighbors(it) }
+        session?.let {
+            // Rolling warm window after promote. onReady may not re-fire when the
+            // standby was already READY, so kick media warm here explicitly.
+            prefetchAround(it, warmMedia = true)
+        }
         // The outgoing player becomes the next standby. Opening it while the
         // previous page is still on screen clears that surface to black.
         standbyDeferred = true
@@ -623,10 +636,10 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Resolve ±2 play URLs without touching media warm jobs. */
+    /** Resolve neighbor play URLs (ahead/behind defaults) without media warm. */
     private fun resolveNeighbors(loaded: CmsPlaybackSession) {
         val episodes = loaded.lines.getOrNull(loaded.lineIndex)?.episodes ?: return
-        val targets = CmsCencOpenPlan.warmIndices(loaded.episodeIndex, episodes.size, radius = 2)
+        val targets = CmsCencOpenPlan.warmIndices(loaded.episodeIndex, episodes.size)
         if (targets.isEmpty()) return
         resolveJob?.cancel()
         val generation = openGeneration
@@ -642,15 +655,24 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Warm ±2 neighbor media after the current episode is ready (first frame / buffered).
-     * Does not cancel an in-flight warm for the next episode — starts missing indices only.
-     * Media bytes wait until ready so they do not fight the current open.
+     * Warm neighbor media after the current episode is ready (first frame / buffered).
+     * Priority: farther-ahead lower; behind lowest. [CmsCencOpenPlan.warmMediaTargets]
+     * skips current+1 (standby owns that open). At most [CmsCencOpenPlan.WARM_CONCURRENCY]
+     * downloads run at once; out-of-window jobs are cancelled and their IO stops via cancelIf.
      */
     private fun warmNeighbors(loaded: CmsPlaybackSession) {
         val episodes = loaded.lines.getOrNull(loaded.lineIndex)?.episodes ?: return
-        val targets = CmsCencOpenPlan.warmIndices(loaded.episodeIndex, episodes.size, radius = 2)
+        val window = CmsCencOpenPlan.warmIndices(loaded.episodeIndex, episodes.size)
+        val targets = CmsCencOpenPlan.warmMediaTargets(loaded.episodeIndex, episodes.size)
+        val windowSet = window.toHashSet()
+        for (index in CmsCencOpenPlan.warmOutOfWindow(warmJobs.keys.toList(), windowSet)) {
+            warmCancelFlags[index]?.set(true)
+            val job = warmJobs.remove(index)
+            job?.cancel()
+        }
         if (targets.isEmpty()) return
         val generation = openGeneration
+        // Enqueue in priority order so the fair warmGate serves closer episodes first.
         for (index in targets) {
             ensureWarmEpisode(loaded, index, generation)
         }
@@ -665,31 +687,62 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         if (existing?.isActive == true) return
         val episodes = loaded.lines.getOrNull(loaded.lineIndex)?.episodes ?: return
         val episode = episodes.getOrNull(index) ?: return
+        val cancelFlag = AtomicBoolean(false)
+        warmCancelFlags[index] = cancelFlag
         val job = viewModelScope.launch(Dispatchers.IO) {
-            if (generation != openGeneration && index != loaded.episodeIndex) {
-                // Generation moved; still finish if this index is the open target kept alive.
-                val current = session?.episodeIndex
-                if (current != index) return@launch
-            }
-            val play = if (loaded.lazyPlayback) {
-                runCatching { resolveLazy(loaded, episode, index) }.getOrNull()
-            } else {
-                episode.url.trim().takeIf { it.isNotEmpty() }?.let {
-                    com.holyvideo.app.plugin.PluginPlayResult(url = it)
+            var acquired = false
+            try {
+                while (!warmGate.tryAcquire(50L, TimeUnit.MILLISECONDS)) {
+                    if (cancelFlag.get() || !isActive) return@launch
+                    val current = session?.episodeIndex ?: return@launch
+                    val episodeCount = session
+                        ?.lines
+                        ?.getOrNull(session?.lineIndex ?: return@launch)
+                        ?.episodes
+                        ?.size
+                        ?: return@launch
+                    val stillWanted = CmsCencOpenPlan.warmMediaTargets(current, episodeCount)
+                    if (index !in stillWanted) return@launch
                 }
-            } ?: return@launch
-            runCatching { warmPlayMedia(loaded, play) }
+                acquired = true
+                if (cancelFlag.get() || !isActive) return@launch
+                if (generation != openGeneration && index != loaded.episodeIndex) {
+                    val current = session?.episodeIndex
+                    if (current != index) return@launch
+                }
+                val play = if (loaded.lazyPlayback) {
+                    runCatching { resolveLazy(loaded, episode, index) }.getOrNull()
+                } else {
+                    episode.url.trim().takeIf { it.isNotEmpty() }?.let {
+                        com.holyvideo.app.plugin.PluginPlayResult(url = it)
+                    }
+                } ?: return@launch
+                if (cancelFlag.get() || CmsPlayPreheat.playerOwns(play.url)) return@launch
+                runCatching {
+                    warmPlayMedia(loaded, play) {
+                        cancelFlag.get() || CmsPlayPreheat.playerOwns(play.url)
+                    }
+                }
+            } finally {
+                if (acquired) warmGate.release()
+                warmCancelFlags.remove(index, cancelFlag)
+            }
         }
         warmJobs[index] = job
         job.invokeOnCompletion { warmJobs.remove(index, job) }
     }
 
-    private fun warmPlayMedia(loaded: CmsPlaybackSession, play: com.holyvideo.app.plugin.PluginPlayResult) {
+    private fun warmPlayMedia(
+        loaded: CmsPlaybackSession,
+        play: com.holyvideo.app.plugin.PluginPlayResult,
+        cancelIf: () -> Boolean = { false },
+    ) {
         CmsPlayPreheat.warmMedia(
             appContext = getApplication(),
             apiOrigin = loaded.apiOrigin,
             attachSite = loaded.attachSite,
             play = play,
+            cancelIf = cancelIf,
         )
     }
 
@@ -969,10 +1022,55 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Promoted standby can be BUFFERING without a frame. Watch it like a cold open. */
+    /**
+     * Promoted standby often already isPlaying with a short buffered head.
+     * Keep watching after promote so a mid-play stall (head drained, no more
+     * bytes) still triggers the silent retry — do not bail just because
+     * isPlaying was true at promote time.
+     */
     private fun armPromotedWatchdog(generation: Int) {
-        if (playback.player.isPlaying) return
-        armOpenWatchdog(generation)
+        cancelOpenWatchdog()
+        openWatchdogJob = viewModelScope.launch {
+            var armedPosition = playback.position().coerceAtLeast(0L)
+            var armedBuffered = playback.player.bufferedPosition.coerceAtLeast(0L)
+            var sliceMs = CmsPlaybackRetry.OPEN_WATCHDOG_STALL_MS
+            var healthyPlaySlices = 0
+            while (true) {
+                delay(sliceMs)
+                if (generation != openGeneration) return@launch
+                val state = playback.player.playbackState
+                val position = playback.position().coerceAtLeast(0L)
+                val buffered = playback.player.bufferedPosition.coerceAtLeast(0L)
+                val now = SystemClock.elapsedRealtime()
+                val flowing = CmsTransfer.throughput.perSecond(now) != null
+                if (state == Player.STATE_ENDED) return@launch
+                if (state == Player.STATE_READY && !playback.player.playWhenReady) return@launch
+                val progressing = CmsPlaybackRetry.watchdogHasProgress(
+                    positionMs = position,
+                    armedPositionMs = armedPosition,
+                    bufferedPositionMs = buffered,
+                    armedBufferedPositionMs = armedBuffered,
+                    bytesRecentlyFlowing = flowing,
+                )
+                if (progressing) {
+                    armedPosition = position
+                    armedBuffered = buffered
+                    sliceMs = CmsPlaybackRetry.OPEN_WATCHDOG_MS
+                    if (playback.player.isPlaying) {
+                        healthyPlaySlices += 1
+                        if (healthyPlaySlices >= 2) return@launch
+                    }
+                    continue
+                }
+                // Head drained / open stalled: user wants play but nothing moves.
+                if (playback.player.playWhenReady) {
+                    retryPositionMs = position
+                    lastFailureFromResolve = false
+                    scheduleSilentRetry("播不了这一集。可以换线路或重试。")
+                }
+                return@launch
+            }
+        }
     }
 
     /**

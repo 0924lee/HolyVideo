@@ -56,7 +56,7 @@ internal object CmsMediaHeadCache {
             }
         }
         val limit = when {
-            length > 0L -> length.toInt().coerceAtMost(CmsRangeCache.MAX_BYTES)
+            length > 0L -> length.toInt().coerceAtMost(CmsRangeCache.MAX_SLICE_BYTES)
             else -> CmsCencOpenPlan.WARM_HEAD_BYTES.toInt()
         }
         val ranged = CmsRangeCache.prefix(url, position, limit) ?: return null

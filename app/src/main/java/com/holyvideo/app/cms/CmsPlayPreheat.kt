@@ -50,10 +50,21 @@ internal object CmsPlayPreheat {
     fun put(key: String, play: PluginPlayResult) {
         if (key.isBlank() || play.url.isBlank()) return
         resolved[key] = play
+        rememberCacheKey(key, play.url)
         while (resolved.size > 24) {
             val victim = resolved.keys.firstOrNull { it != key } ?: break
             resolved.remove(victim)
         }
+    }
+
+    private fun rememberCacheKey(key: String, url: String) {
+        val parts = key.split('\u0000')
+        if (parts.size < 5) return
+        val catalogId = parts[0]
+        val vodId = parts[1]
+        val lineIndex = parts[2].toIntOrNull() ?: return
+        val episodeIndex = parts[3].toIntOrNull() ?: return
+        CmsPlayCacheKey.rememberEpisode(url, catalogId, vodId, lineIndex, episodeIndex)
     }
 
     fun forget(key: String) {
@@ -65,6 +76,7 @@ internal object CmsPlayPreheat {
         val prefix = catalogId + "\u0000"
         resolved.keys.filter { it.startsWith(prefix) }.forEach { resolved.remove(it) }
         resolving.keys.filter { it.startsWith(prefix) }.forEach { resolving.remove(it) }
+        CmsPlayCacheKey.forgetSource(catalogId)
     }
 
     /** Guards [playerOwned] / [livePlayers] so a claim and a session end cannot interleave. */
@@ -270,9 +282,10 @@ internal object CmsPlayPreheat {
         apiOrigin: String,
         attachSite: Boolean,
         play: PluginPlayResult,
+        cancelIf: () -> Boolean = { false },
     ) {
         if (play.url.isBlank()) return
-        if (playerOwns(play.url)) return
+        if (playerOwns(play.url) || cancelIf()) return
         val created = CompletableFuture<Unit>()
         val prior = warming.putIfAbsent(play.url, created)
         if (prior != null) {
@@ -282,12 +295,12 @@ internal object CmsPlayPreheat {
             return
         }
         try {
-            if (playerOwns(play.url)) return
+            if (playerOwns(play.url) || cancelIf()) return
             // Preheat shares CmsRustls with the live player. Hide those bytes from
             // the spinner speed + open watchdog so a lingering detail warm cannot
             // look like Exo progress after [CmsPlayerActivity] has started.
             CmsTransfer.suppressing {
-                warmMediaUnlocked(appContext, apiOrigin, attachSite, play)
+                warmMediaUnlocked(appContext, apiOrigin, attachSite, play, cancelIf)
             }
         } finally {
             warming.remove(play.url, created)
@@ -300,8 +313,9 @@ internal object CmsPlayPreheat {
         apiOrigin: String,
         attachSite: Boolean,
         play: PluginPlayResult,
+        cancelIf: () -> Boolean = { false },
     ) {
-        if (playerOwns(play.url)) return
+        if (playerOwns(play.url) || cancelIf()) return
         val headers = LinkedHashMap<String, String>()
         CmsPlayHeaders.extra(play.url).forEach { (key, value) ->
             if (key.equals("Range", true) || key.equals("Host", true)) return@forEach
@@ -332,7 +346,7 @@ internal object CmsPlayPreheat {
                     connector = CmsConnector(),
                     keySet = CmsMp4Cenc.KeySet(decrypt.key, decrypt.kid),
                     headBytes = CmsCencOpenPlan.WARM_HEAD_BYTES,
-                    cancelIf = { CmsPlayPreheat.playerOwns(play.url) },
+                    cancelIf = { CmsPlayPreheat.playerOwns(play.url) || cancelIf() },
                 )
             }
             return
@@ -346,7 +360,7 @@ internal object CmsPlayPreheat {
                         headers = headers,
                         browser = browser,
                         connector = CmsConnector(),
-                        cancelIf = { CmsPlayPreheat.playerOwns(play.url) },
+                        cancelIf = { CmsPlayPreheat.playerOwns(play.url) || cancelIf() },
                     )
                 }
                 if (kind == CmsMediaKind.Hls) return
@@ -361,7 +375,7 @@ internal object CmsPlayPreheat {
                 browser = browser,
                 connector = CmsConnector(),
                 headBytes = CmsCencOpenPlan.WARM_HEAD_BYTES,
-                cancelIf = { CmsPlayPreheat.playerOwns(play.url) },
+                cancelIf = { CmsPlayPreheat.playerOwns(play.url) || cancelIf() },
             )
         }
     }

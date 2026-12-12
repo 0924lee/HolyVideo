@@ -1,0 +1,12 @@
+HolyVideo 1.7.213 nodebug
+branch: release/1.7.213
+versionName: 1.7.213
+versionCode: 238
+apk: /workspace/HolyVideo-1.7.213-nodebug.apk
+size: 35749958 bytes (~34.1 MB)
+sha256: 39c025c712816be6bee0dd25ecb4c52ebb9f549322393687950fa47976af0e5d
+signing: official debug, v2 only
+cert SHA-256: 574ffa2ede985d7505703e238a0aafbee35c652a953107190b65dd93be7f23c8
+Drive: https://drive.google.com/file/d/1gE7pL8HtzH-ZYe0rOYExP3ihgij5650c/view?usp=drivesdk
+unit tests: CMS com.holyvideo.app.cms.* all passed; full suite 716 completed, 15 failed, 2 skipped (baseline 1.7.212: 714/16/2; no new CMS failures)
+warm priority: next via standby player; media warm targets current+2..ahead then behind; WARM_CONCURRENCY=1; cancelIf stops IO; rolling window on promote; promoted watchdog watches after isPlaying
