@@ -1536,8 +1536,9 @@ private fun ColumnScope.CmsAuthorBoard(
             people.isNotEmpty() -> sections.forEachIndexed { sectionIndex, (title, rows) ->
                 item(key = "author-section\u0001$sectionIndex\u0001$title") {
                     CmsDirectoryCard(palette) {
-                        // Group names come from the payload. A single ungrouped list gets the design's "全部作者".
-                        val heading = title.ifBlank { if (sections.size == 1) "全部作者" else "" }
+                        // Group names come from the payload. An ungrouped list gets the design's "全部作者",
+                        // even when the page also has named groups.
+                        val heading = title.ifBlank { "全部作者" }
                         if (heading.isNotBlank()) {
                             Text(
                                 heading,
@@ -3479,16 +3480,14 @@ internal object CmsAuthorFans {
     }
 }
 
-/** Design's "按粉丝排序" entry: white pill, gray text, small downward triangle. Tap toggles. */
+/** Design's "按粉丝排序" entry: plain gray text with a small downward triangle, no pill. Tap toggles. */
 @Composable
 private fun CmsAuthorSortChip(active: Boolean, palette: CmsDirectoryPalette, onClick: () -> Unit) {
     val ink = if (active) palette.accent else if (palette.dark) Color(0xFFB0B0B6) else Color(0xFF6B6B6B)
     Row(
         Modifier
-            .clip(CircleShape)
-            .background(palette.card)
             .clickable(onClick = onClick)
-            .padding(start = 12.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = 4.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
