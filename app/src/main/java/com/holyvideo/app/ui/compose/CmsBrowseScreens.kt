@@ -1436,20 +1436,31 @@ private fun CmsPosterGrid(
                         color = MiuixTheme.colorScheme.onSurface,
                         style = MiuixTheme.textStyles.body2,
                     )
-                    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Text(
-                            "重试",
-                            modifier = Modifier.clickable(onClick = onRetry),
-                            color = MiuixTheme.colorScheme.primary,
-                            style = MiuixTheme.textStyles.button,
-                        )
-                        if (cmsNeedsSiteVerify(error)) {
+                    Row(
+                        Modifier.padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (catalogWashDark()) 8.dp else 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (catalogWashDark()) {
+                            CmsDarkGlassAction("重试", onClick = onRetry)
+                            if (cmsNeedsSiteVerify(error)) {
+                                CmsDarkGlassAction("去验证", onClick = onVerify)
+                            }
+                        } else {
                             Text(
-                                "去验证",
-                                modifier = Modifier.clickable(onClick = onVerify),
+                                "重试",
+                                modifier = Modifier.clickable(onClick = onRetry),
                                 color = MiuixTheme.colorScheme.primary,
                                 style = MiuixTheme.textStyles.button,
                             )
+                            if (cmsNeedsSiteVerify(error)) {
+                                Text(
+                                    "去验证",
+                                    modifier = Modifier.clickable(onClick = onVerify),
+                                    color = MiuixTheme.colorScheme.primary,
+                                    style = MiuixTheme.textStyles.button,
+                                )
+                            }
                         }
                     }
                 }
@@ -1541,8 +1552,7 @@ private fun CmsDirectorySearch(query: String, onQuery: (String) -> Unit, palette
         Modifier
             .fillMaxWidth()
             .height(46.dp)
-            .clip(CircleShape)
-            .background(palette.searchFill)
+            .cmsDarkGlassFill(fallback = palette.searchFill, corner = 23.dp)
             .then(
                 if (focused) Modifier.border(1.dp, palette.accentBorder.copy(alpha = 0.6f), CircleShape) else Modifier,
             )
@@ -1583,14 +1593,22 @@ private fun CmsDirectoryCard(
     palette: CmsDirectoryPalette,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = 12.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .background(palette.card),
-        content = content,
-    )
+    // Dark: source-home label glass. Light keeps the white card from the design.
+    if (palette.dark) {
+        CatalogGlassPanel(
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            content = content,
+        )
+    } else {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(palette.card),
+            content = content,
+        )
+    }
 }
 
 @Composable
@@ -1910,12 +1928,19 @@ private fun CmsPlainTagChip(
     val pressed by interaction.collectIsPressedAsState()
     val active = selected || pressed
     val shape = CircleShape
+    // Active keeps the blue outline fill. Idle dark uses source-home glass; light keeps chip gray.
+    val shell = if (active) {
+        Modifier
+            .clip(shape)
+            .background(palette.accentFill)
+            .border(1.5.dp, palette.accentBorder, shape)
+    } else {
+        Modifier.cmsDarkGlassFill(fallback = palette.chip, corner = 20.dp)
+    }
     Row(
         Modifier
             .height(40.dp)
-            .clip(shape)
-            .background(if (active) palette.accentFill else palette.chip)
-            .then(if (active) Modifier.border(1.5.dp, palette.accentBorder, shape) else Modifier)
+            .then(shell)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1942,20 +1967,31 @@ private fun CmsPlainTagChip(
 private fun CmsVerifyErrorCard(error: String, onRetry: () -> Unit, onVerify: () -> Unit) {
     Column(Modifier.padding(horizontal = HolyPageGutterDp.dp)) {
         Text(cmsShownError(error), color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2)
-        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(
-                "重试",
-                modifier = Modifier.clickable(onClick = onRetry),
-                color = MiuixTheme.colorScheme.primary,
-                style = MiuixTheme.textStyles.button,
-            )
-            if (cmsNeedsSiteVerify(error)) {
+        Row(
+            Modifier.padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (catalogWashDark()) 8.dp else 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (catalogWashDark()) {
+                CmsDarkGlassAction("重试", onClick = onRetry)
+                if (cmsNeedsSiteVerify(error)) {
+                    CmsDarkGlassAction("去验证", onClick = onVerify)
+                }
+            } else {
                 Text(
-                    "去验证",
-                    modifier = Modifier.clickable(onClick = onVerify),
+                    "重试",
+                    modifier = Modifier.clickable(onClick = onRetry),
                     color = MiuixTheme.colorScheme.primary,
                     style = MiuixTheme.textStyles.button,
                 )
+                if (cmsNeedsSiteVerify(error)) {
+                    Text(
+                        "去验证",
+                        modifier = Modifier.clickable(onClick = onVerify),
+                        color = MiuixTheme.colorScheme.primary,
+                        style = MiuixTheme.textStyles.button,
+                    )
+                }
             }
         }
     }
@@ -1965,20 +2001,31 @@ private fun CmsVerifyErrorCard(error: String, onRetry: () -> Unit, onVerify: () 
 private fun CmsDirectoryMessage(text: String, onRetry: () -> Unit, onVerify: (() -> Unit)? = null) {
     Column(Modifier.padding(vertical = 12.dp)) {
         Text(cmsShownError(text), color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2)
-        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(
-                "重试",
-                modifier = Modifier.clickable(onClick = onRetry),
-                color = MiuixTheme.colorScheme.primary,
-                style = MiuixTheme.textStyles.button,
-            )
-            if (onVerify != null && cmsNeedsSiteVerify(text)) {
+        Row(
+            Modifier.padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (catalogWashDark()) 8.dp else 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (catalogWashDark()) {
+                CmsDarkGlassAction("重试", onClick = onRetry)
+                if (onVerify != null && cmsNeedsSiteVerify(text)) {
+                    CmsDarkGlassAction("去验证") { onVerify() }
+                }
+            } else {
                 Text(
-                    "去验证",
-                    modifier = Modifier.clickable(onClick = onVerify),
+                    "重试",
+                    modifier = Modifier.clickable(onClick = onRetry),
                     color = MiuixTheme.colorScheme.primary,
                     style = MiuixTheme.textStyles.button,
                 )
+                if (onVerify != null && cmsNeedsSiteVerify(text)) {
+                    Text(
+                        "去验证",
+                        modifier = Modifier.clickable(onClick = onVerify),
+                        color = MiuixTheme.colorScheme.primary,
+                        style = MiuixTheme.textStyles.button,
+                    )
+                }
             }
         }
     }
@@ -2076,6 +2123,79 @@ private fun CmsGlassLabel(text: String, onClick: () -> Unit) {
         Surface(onClick = onClick, shape = shape, color = MiuixTheme.colorScheme.surfaceContainer) {
             Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) { label() }
         }
+    }
+}
+
+/**
+ * Dark-mode stand-in for a bare blue text action on the catalog glass pages.
+ * Same glass button as the detail tag labels ([CmsGlassLabel]): glassPanel over the
+ * page backdrop with the dark glass style, onSurface text. Without a backdrop it
+ * falls back to the surfaceContainer pill, like the label's fallback.
+ */
+@Composable
+internal fun CmsDarkGlassAction(
+    label: String,
+    modifier: Modifier = Modifier,
+    ink: Color = MiuixTheme.colorScheme.onSurface,
+    style: androidx.compose.ui.text.TextStyle = MiuixTheme.textStyles.button,
+    weight: FontWeight? = null,
+    onClick: () -> Unit,
+) {
+    val dark = catalogWashDark()
+    val backdrop = LocalCatalogPageBackdrop.current
+    val text = @Composable {
+        Text(
+            label,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            color = ink,
+            style = style,
+            fontWeight = weight,
+            maxLines = 1,
+        )
+    }
+    if (backdrop != null && isRuntimeShaderSupported()) {
+        Box(
+            modifier.glassPanel(
+                backdrop = backdrop,
+                shape = GlassShape(16.dp),
+                style = GlassDefaults.style(dark),
+                shadow = null,
+                shading = true,
+            ).cmsPressed(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) { text() }
+    } else {
+        Box(
+            modifier
+                .clip(RoundedCornerShape(16.dp))
+                .background(MiuixTheme.colorScheme.surfaceContainer)
+                .cmsPressed(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) { text() }
+    }
+}
+
+/**
+ * Dark glass fill for pills, search shells, and small cards on catalog wash pages.
+ * Same glass as [CmsDoorChip] / [CmsDarkGlassAction]. Light and no-backdrop keep [fallback].
+ */
+@Composable
+internal fun Modifier.cmsDarkGlassFill(
+    fallback: Color,
+    corner: Dp = 16.dp,
+): Modifier {
+    val dark = catalogWashDark()
+    val backdrop = LocalCatalogPageBackdrop.current
+    return if (dark && backdrop != null && isRuntimeShaderSupported()) {
+        this.glassPanel(
+            backdrop = backdrop,
+            shape = GlassShape(corner),
+            style = GlassDefaults.style(true),
+            shadow = null,
+            shading = true,
+        )
+    } else {
+        this.clip(RoundedCornerShape(corner)).background(fallback)
     }
 }
 
@@ -2405,12 +2525,16 @@ fun CmsDetailScreen(
                                 horizontalArrangement = Arrangement.End,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    "全部 ${episodes.size} 集 >",
-                                    modifier = Modifier.cmsPressed(onClick = { showAll = !showAll }),
-                                    color = MiuixTheme.colorScheme.primary,
-                                    style = MiuixTheme.textStyles.button,
-                                )
+                                if (catalogWashDark()) {
+                                    CmsDarkGlassAction("全部 ${episodes.size} 集 >") { showAll = !showAll }
+                                } else {
+                                    Text(
+                                        "全部 ${episodes.size} 集 >",
+                                        modifier = Modifier.cmsPressed(onClick = { showAll = !showAll }),
+                                        color = MiuixTheme.colorScheme.primary,
+                                        style = MiuixTheme.textStyles.button,
+                                    )
+                                }
                             }
                         }
                         if (ranges.size > 1) {
@@ -2587,12 +2711,16 @@ private fun CmsDetailCard(
                     onTextLayout = { layout -> if (!expanded) onOverflow(layout.hasVisualOverflow) },
                 )
                 if (expanded || blurbOverflow) {
-                    Text(
-                        if (expanded) "收起" else "展开",
-                        modifier = Modifier.cmsPressed(onClick = { onExpanded(!expanded) }),
-                        color = MiuixTheme.colorScheme.primary,
-                        style = MiuixTheme.textStyles.button,
-                    )
+                    if (catalogWashDark()) {
+                        CmsDarkGlassAction(if (expanded) "收起" else "展开") { onExpanded(!expanded) }
+                    } else {
+                        Text(
+                            if (expanded) "收起" else "展开",
+                            modifier = Modifier.cmsPressed(onClick = { onExpanded(!expanded) }),
+                            color = MiuixTheme.colorScheme.primary,
+                            style = MiuixTheme.textStyles.button,
+                        )
+                    }
                 }
             }
         }
@@ -2623,8 +2751,7 @@ private fun CmsDetailCard(
                     Box(
                         Modifier
                             .size(48.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MiuixTheme.colorScheme.surface)
+                            .cmsDarkGlassFill(fallback = MiuixTheme.colorScheme.surface, corner = 16.dp)
                             .cmsPressed(onClick = onLines),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -3130,43 +3257,63 @@ private fun CmsChips(
             .padding(start = gutter, end = gutter, top = 12.dp, bottom = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        val darkGlass = catalogWashDark()
         labels.forEachIndexed { index, label ->
             val on = index == selected
-            val fill by animateColorAsState(
-                if (on) colors.primary else colors.surfaceContainer,
-                tween(motion),
-                label = "cms-chip",
-            )
-            val ink by animateColorAsState(
-                if (on) colors.onPrimary else colors.onSurface,
-                tween(motion),
-                label = "cms-chip-ink",
-            )
-            Surface(
-                onClick = { onSelect(index) },
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .onGloballyPositioned { coordinates ->
-                        val start = coordinates.positionInParent().x.roundToInt()
-                        val width = coordinates.size.width
-                        val known = frames[index]
-                        if (known == null || known.first != start || known.second != width) {
-                            frames[index] = start to width
-                        }
-                    },
-                shape = RoundedCornerShape(16.dp),
-                color = fill,
-            ) {
+            val position = Modifier
+                .heightIn(min = 48.dp)
+                .onGloballyPositioned { coordinates ->
+                    val start = coordinates.positionInParent().x.roundToInt()
+                    val width = coordinates.size.width
+                    val known = frames[index]
+                    if (known == null || known.first != start || known.second != width) {
+                        frames[index] = start to width
+                    }
+                }
+            if (darkGlass && !on) {
+                // Idle dark filter: source-home glass. Selected stays primary below.
                 Box(
-                    Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp),
+                    position
+                        .cmsDarkGlassFill(fallback = colors.surfaceContainer, corner = 16.dp)
+                        .clickable { onSelect(index) }
+                        .padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         label,
-                        color = ink,
+                        color = colors.onSurface,
                         style = MiuixTheme.textStyles.button,
                         maxLines = 1,
                     )
+                }
+            } else {
+                val fill by animateColorAsState(
+                    if (on) colors.primary else colors.surfaceContainer,
+                    tween(motion),
+                    label = "cms-chip",
+                )
+                val ink by animateColorAsState(
+                    if (on) colors.onPrimary else colors.onSurface,
+                    tween(motion),
+                    label = "cms-chip-ink",
+                )
+                Surface(
+                    onClick = { onSelect(index) },
+                    modifier = position,
+                    shape = RoundedCornerShape(16.dp),
+                    color = fill,
+                ) {
+                    Box(
+                        Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            label,
+                            color = ink,
+                            style = MiuixTheme.textStyles.button,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
@@ -3221,12 +3368,12 @@ private fun PluginChoicePanel(
     val windowCap = PortraitSheet.maxHeightDp(LocalConfiguration.current.screenHeightDp).dp
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val cap = if (maxHeight == Dp.Infinity) windowCap else minOf(maxHeight, windowCap)
+        val sheetCorner = CmsSheetChrome.RADIUS_DP.dp
         Column(
             Modifier
                 .fillMaxWidth()
                 .heightIn(max = cap)
-                .clip(RoundedCornerShape(CmsSheetChrome.RADIUS_DP.dp))
-                .background(MiuixTheme.colorScheme.surfaceContainer)
+                .cmsDarkGlassFill(fallback = MiuixTheme.colorScheme.surfaceContainer, corner = sheetCorner)
                 .padding(16.dp),
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -3238,15 +3385,19 @@ private fun PluginChoicePanel(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Box(
-                    Modifier.heightIn(min = 48.dp).clickable(onClick = onClose).padding(horizontal = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        "关闭",
-                        color = MiuixTheme.colorScheme.primary,
-                        style = MiuixTheme.textStyles.button,
-                    )
+                if (catalogWashDark()) {
+                    CmsDarkGlassAction("关闭", onClick = onClose)
+                } else {
+                    Box(
+                        Modifier.heightIn(min = 48.dp).clickable(onClick = onClose).padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "关闭",
+                            color = MiuixTheme.colorScheme.primary,
+                            style = MiuixTheme.textStyles.button,
+                        )
+                    }
                 }
             }
             if (sheet.note.isNotBlank()) {
@@ -3488,18 +3639,22 @@ internal fun CmsEpisodeChip(
     onClick: () -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
-    val fill = if (selected) colors.primary else colors.surfaceContainer
     val ink = when {
         selected -> colors.onPrimary
         cleartext -> colors.primary
         else -> colors.onSurface
     }
+    // Selected stays primary. Idle dark uses source-home glass; light keeps surfaceContainer.
+    val shell = if (selected) {
+        Modifier.clip(RoundedCornerShape(16.dp)).background(colors.primary)
+    } else {
+        Modifier.cmsDarkGlassFill(fallback = colors.surfaceContainer, corner = 16.dp)
+    }
     Box(
         modifier
             .heightIn(min = 48.dp)
+            .then(shell)
             .cmsPressed(onClick = onClick)
-            .clip(RoundedCornerShape(16.dp))
-            .background(fill)
             .padding(horizontal = 8.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -3620,9 +3775,8 @@ private fun CmsSearchHistoryChip(label: String, onClick: () -> Unit) {
     Box(
         Modifier
             .heightIn(min = 36.dp)
+            .cmsDarkGlassFill(fallback = colors.surfaceContainer, corner = 999.dp)
             .cmsPressed(onClick = onClick)
-            .clip(RoundedCornerShape(999.dp))
-            .background(colors.surfaceContainer)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -3645,11 +3799,20 @@ private fun CmsSearchHotCard(
     val colors = MiuixTheme.colorScheme
     val left = titles.take(4)
     val right = titles.drop(4).take(4)
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = Color.White,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
+    // Light keeps the white card from the design. Dark uses the source-home label
+    // glass (CatalogGlassPanel) so the light onSurface text stays readable.
+    val panel: @Composable (@Composable ColumnScope.() -> Unit) -> Unit = if (catalogWashDark()) {
+        { body -> CatalogGlassPanel(content = body) }
+    } else {
+        { body ->
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color.White,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Column(content = body) }
+        }
+    }
+    panel {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(
                 Modifier.fillMaxWidth(),

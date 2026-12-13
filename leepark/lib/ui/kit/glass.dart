@@ -13,6 +13,7 @@ class GlassSurface extends StatelessWidget {
     this.edge = GlassEdge.none,
     this.sigma = 22,
     this.opacity,
+    this.color,
     this.shape,
     this.shadow = true,
   });
@@ -23,6 +24,9 @@ class GlassSurface extends StatelessWidget {
 
   /// 覆盖默认半透明表面色；null 时按明暗主题取 surface。
   final double? opacity;
+
+  /// 覆盖填充色（底栏用 surfaceContainer 对齐 HolyLiquid）。
+  final Color? color;
 
   /// 非空时按形状裁剪（悬浮胶囊用）。
   final ShapeBorder? shape;
@@ -35,7 +39,7 @@ class GlassSurface extends StatelessWidget {
     final scheme = context.colors;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final alpha = opacity ?? (dark ? 0.64 : 0.70);
-    final fill = scheme.surface.withValues(alpha: alpha);
+    final fill = (color ?? scheme.surface).withValues(alpha: alpha);
     final border = scheme.outlineVariant.withValues(alpha: dark ? 0.45 : 0.55);
     final blur = MediaQuery.disableAnimationsOf(context) ? 0.0 : sigma;
     final side = switch (edge) {
@@ -117,8 +121,11 @@ class LiquidGlassSurface extends StatefulWidget {
     this.enabled = true,
     this.sigma = 16,
     this.fillOpacity,
+    this.tint,
     this.refract,
     this.rim,
+    this.sheen,
+    this.rimAlpha,
     this.shadow = true,
     this.highlight = true,
   });
@@ -129,11 +136,20 @@ class LiquidGlassSurface extends StatefulWidget {
   final double sigma;
   final double? fillOpacity;
 
+  /// 覆盖着色（HolyLiquid 用 surfaceContainer；默认 surface）。
+  final Color? tint;
+
   /// 覆盖默认折射强度（0..1）。
   final double? refract;
 
   /// 覆盖默认边缘高光（0..1）。
   final double? rim;
+
+  /// 顶部白色 sheen 强度（0..1）；深色底栏应压低，避免灰白发亮。
+  final double? sheen;
+
+  /// 细白描边不透明度；对齐 EdgeStroke white@0.12。
+  final double? rimAlpha;
 
   /// 阴影画在裁剪外。
   final bool shadow;
@@ -198,6 +214,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
         shape: widget.shape,
         sigma: widget.sigma,
         opacity: widget.fillOpacity,
+        color: widget.tint,
         shadow: widget.shadow,
         child: widget.child,
       );
@@ -207,7 +224,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
     final dark = Theme.of(context).brightness == Brightness.dark;
     // 更透的填充，让背后内容与边缘折射可读；过实会像实心胶囊。
     final alpha = widget.fillOpacity ?? (dark ? 0.26 : 0.28);
-    final tint = scheme.surface;
+    final tint = widget.tint ?? scheme.surface;
     final shader = _shader!;
     // u_size (0,1) 由引擎写入；其后是自写 uniform。
     shader.setFloat(2, widget.refract ?? (dark ? 1.05 : 0.92)); // u_refract
@@ -223,12 +240,17 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
       inner: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
     );
 
+    // EdgeStroke-like thin white rim (HolyLiquidCapsule ~ white@0.12).
+    final rimA = widget.rimAlpha ?? (dark ? 0.30 : 0.42);
     final rimSide = widget.highlight && widget.shape is OutlinedBorder
         ? BorderSide(
-            color: Colors.white.withValues(alpha: dark ? 0.38 : 0.58),
+            color: Colors.white.withValues(alpha: rimA),
             width: 1.0,
           )
         : BorderSide.none;
+
+    final sheenA = (widget.sheen ?? (dark ? 0.28 : 0.40)).clamp(0.0, 1.0);
+    final sheenTop = Color.fromRGBO(255, 255, 255, sheenA);
 
     // 分层：模糊裁进形状；描边与顶缘高光叠在裁剪之上，避免「上半截断」。
     final pane = Stack(
@@ -246,21 +268,21 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
             ),
           ),
         ),
-        if (widget.highlight)
+        if (widget.highlight && sheenA > 0)
           Positioned.fill(
             child: IgnorePointer(
               child: ClipPath(
                 clipper: ShapeBorderClipper(shape: widget.shape),
-                child: const DecoratedBox(
+                child: DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                       colors: [
-                        Color(0x66FFFFFF),
-                        Color(0x00FFFFFF),
+                        sheenTop,
+                        const Color(0x00FFFFFF),
                       ],
-                      stops: [0.0, 0.42],
+                      stops: const [0.0, 0.42],
                     ),
                   ),
                 ),

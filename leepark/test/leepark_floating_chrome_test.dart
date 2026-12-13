@@ -50,7 +50,7 @@ void main() {
       ),
     );
     expect(margin, 24);
-    expect(reserve, 62 + 24 + 10);
+    expect(reserve, 64 + 24 + 10);
   });
 
   test('ParkText.serif follows system style', () {
@@ -59,7 +59,7 @@ void main() {
     expect(ParkText.serif(base)?.fontFamily, isNull);
   });
 
-  testWidgets('bottom veil frosts the system inset strip', (tester) async {
+  testWidgets('dock gap under capsule is clear, glass only on capsule', (tester) async {
     final destinations = [
       const NavigationDestination(
         icon: Icon(Icons.home_outlined),
@@ -101,14 +101,17 @@ void main() {
       ),
     );
     await tester.pump();
-    // Capsule + bottom veil share GlassSurface / LiquidGlassSurface (BackdropFilter inside).
+    // Capsule still frosts; the under-capsule gap must not paint another full-width glass strip.
     expect(
       find.byType(LiquidGlassSurface).evaluate().isNotEmpty ||
           find.byType(GlassSurface).evaluate().isNotEmpty,
       isTrue,
     );
-    expect(find.byType(BackdropFilter), findsWidgets);
+    expect(find.bySemanticsLabel('leepark-dock-clear-229'), findsOneWidget);
     expect(find.text('发现'), findsOneWidget);
+    final navSrc = File('lib/ui/kit/platform_navigation.dart').readAsStringSync();
+    expect(navSrc.contains('_DockBottomVeil'), isFalse);
+    expect(navSrc.contains('leepark-dock-clear-229'), isTrue);
   });
 
   testWidgets('floating dock builds with glass layers', (tester) async {
@@ -385,8 +388,9 @@ void main() {
     final home = File('lib/ui/home/home_page.dart').readAsStringSync();
     expect(home.contains('backgroundColor: Colors.transparent'), isTrue);
     final veil = File('lib/ui/kit/platform_navigation.dart').readAsStringSync();
-    expect(veil.contains('leepark-dock-veil-202'), isTrue);
-    expect(veil.contains('fillOpacity: opacity') || veil.contains('GlassSurface'), isTrue);
+    expect(veil.contains('leepark-dock-clear-229'), isTrue);
+    expect(veil.contains('_DockBottomVeil'), isFalse);
+    expect(veil.contains('LiquidGlassSurface') || veil.contains('GlassSurface'), isTrue);
   });
 }
 

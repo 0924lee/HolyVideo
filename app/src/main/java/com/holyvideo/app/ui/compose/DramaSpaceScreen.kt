@@ -75,6 +75,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.glassPanel
+import top.yukonga.miuix.kmp.material.GlassDefaults
+import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -102,6 +105,9 @@ fun DramaSpaceScreen(
     val onSurface = MiuixTheme.colorScheme.onSurface
     val muted = MiuixTheme.colorScheme.onSurfaceVariantSummary
     val primary = MiuixTheme.colorScheme.primary
+    // Dark mode: bare blue text actions and tinted filter chips take the catalog
+    // glass button used by the detail tag labels. Light mode is unchanged.
+    val darkButtons = catalogWashDark()
 
     val filteredFavorites = remember(favorites, filter, query) {
         favorites.asSequence()
@@ -168,23 +174,50 @@ fun DramaSpaceScreen(
                     modifier = Modifier
                         .weight(1f)
                         .height(40.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(MiuixTheme.colorScheme.surfaceContainer)
+                        .then(
+                            if (darkButtons) {
+                                val backdrop = LocalCatalogPageBackdrop.current
+                                if (backdrop != null && isRuntimeShaderSupported()) {
+                                    Modifier.glassPanel(
+                                        backdrop = backdrop,
+                                        shape = GlassShape(20.dp),
+                                        style = GlassDefaults.style(true),
+                                        shadow = null,
+                                        shading = true,
+                                    )
+                                } else {
+                                    Modifier.clip(RoundedCornerShape(20.dp)).background(MiuixTheme.colorScheme.surfaceContainer)
+                                }
+                            } else {
+                                Modifier.clip(RoundedCornerShape(20.dp)).background(MiuixTheme.colorScheme.surfaceContainer)
+                            },
+                        )
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     decorationBox = { inner ->
                         if (query.isEmpty()) Text("搜索收藏和历史", color = muted, style = MiuixTheme.textStyles.body1)
                         inner()
                     },
                 )
-                Text(
-                    "取消",
-                    color = primary,
-                    style = MiuixTheme.textStyles.body1,
-                    modifier = Modifier.padding(start = 10.dp).clickable {
+                if (darkButtons) {
+                    CmsDarkGlassAction(
+                        "取消",
+                        modifier = Modifier.padding(start = 10.dp),
+                        style = MiuixTheme.textStyles.body1,
+                    ) {
                         searching = false
                         query = ""
-                    },
-                )
+                    }
+                } else {
+                    Text(
+                        "取消",
+                        color = primary,
+                        style = MiuixTheme.textStyles.body1,
+                        modifier = Modifier.padding(start = 10.dp).clickable {
+                            searching = false
+                            query = ""
+                        },
+                    )
+                }
               }
             } else {
                 Text(
@@ -197,17 +230,24 @@ fun DramaSpaceScreen(
                     Modifier.align(Alignment.CenterEnd),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("搜索", color = primary, style = MiuixTheme.textStyles.body1, modifier = Modifier.clickable { searching = true })
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        if (managing) "完成" else "管理",
-                        color = primary,
-                        style = MiuixTheme.textStyles.body1,
-                        modifier = Modifier.clickable {
-                            managing = !managing
-                            if (!managing) selected = emptySet()
-                        },
-                    )
+                    val toggleManage = {
+                        managing = !managing
+                        if (!managing) selected = emptySet()
+                    }
+                    if (darkButtons) {
+                        CmsDarkGlassAction("搜索", style = MiuixTheme.textStyles.body1) { searching = true }
+                        Spacer(Modifier.width(8.dp))
+                        CmsDarkGlassAction(if (managing) "完成" else "管理", style = MiuixTheme.textStyles.body1, onClick = toggleManage)
+                    } else {
+                        Text("搜索", color = primary, style = MiuixTheme.textStyles.body1, modifier = Modifier.clickable { searching = true })
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            if (managing) "完成" else "管理",
+                            color = primary,
+                            style = MiuixTheme.textStyles.body1,
+                            modifier = Modifier.clickable(onClick = toggleManage),
+                        )
+                    }
                 }
             }
         }
@@ -256,12 +296,16 @@ fun DramaSpaceScreen(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.End,
                     ) {
-                        Text(
-                            "全部历史 >",
-                            color = primary,
-                            style = MiuixTheme.textStyles.footnote1,
-                            modifier = Modifier.clickable { showAllHistory = true },
-                        )
+                        if (darkButtons) {
+                            CmsDarkGlassAction("全部历史 >", style = MiuixTheme.textStyles.footnote1) { showAllHistory = true }
+                        } else {
+                            Text(
+                                "全部历史 >",
+                                color = primary,
+                                style = MiuixTheme.textStyles.footnote1,
+                                modifier = Modifier.clickable { showAllHistory = true },
+                            )
+                        }
                     }
                 }
 
@@ -295,16 +339,31 @@ fun DramaSpaceScreen(
                     Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("全部", "更新中", "已看完").forEachIndexed { index, label ->
                             val active = filter == index
-                            Text(
-                                label,
-                                color = if (active) primary else muted,
-                                style = MiuixTheme.textStyles.footnote1,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(if (active) primary.copy(alpha = 0.12f) else MiuixTheme.colorScheme.surfaceContainer)
-                                    .clickable { filter = index }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                            )
+                            if (darkButtons && active) {
+                                // Selected filter: same glass as the source-home labels, light text.
+                                CmsDarkGlassAction(
+                                    label,
+                                    style = MiuixTheme.textStyles.footnote1,
+                                    weight = FontWeight.Medium,
+                                ) { filter = index }
+                            } else if (darkButtons) {
+                                // Unselected filter: same glass as selected / source-home chips.
+                                CmsDarkGlassAction(
+                                    label,
+                                    style = MiuixTheme.textStyles.footnote1,
+                                ) { filter = index }
+                            } else {
+                                Text(
+                                    label,
+                                    color = if (active) primary else muted,
+                                    style = MiuixTheme.textStyles.footnote1,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (active) primary.copy(alpha = 0.12f) else MiuixTheme.colorScheme.surfaceContainer)
+                                        .clickable { filter = index }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                            }
                         }
                     }
                     Spacer(Modifier.height(8.dp))
@@ -349,28 +408,35 @@ fun DramaSpaceScreen(
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(
-                        "取消收藏",
-                        color = Color(0xFFF53F3F),
-                        style = MiuixTheme.textStyles.body1,
-                        modifier = Modifier.clickable {
-                            scope.launch {
-                                app.repository.dramaSpace.removeFavorites(catalogId, selected.toList())
-                                selected = emptySet()
-                            }
-                        },
-                    )
-                    Text(
-                        "删除历史",
-                        color = Color(0xFFF53F3F),
-                        style = MiuixTheme.textStyles.body1,
-                        modifier = Modifier.clickable {
-                            scope.launch {
-                                app.repository.dramaSpace.removeHistories(catalogId, selected.toList())
-                                selected = emptySet()
-                            }
-                        },
-                    )
+                    val unfavorite: () -> Unit = {
+                        scope.launch {
+                            app.repository.dramaSpace.removeFavorites(catalogId, selected.toList())
+                            selected = emptySet()
+                        }
+                    }
+                    val dropHistory: () -> Unit = {
+                        scope.launch {
+                            app.repository.dramaSpace.removeHistories(catalogId, selected.toList())
+                            selected = emptySet()
+                        }
+                    }
+                    if (darkButtons) {
+                        CmsDarkGlassAction("取消收藏", ink = Color(0xFFF53F3F), style = MiuixTheme.textStyles.body1, onClick = unfavorite)
+                        CmsDarkGlassAction("删除历史", ink = Color(0xFFF53F3F), style = MiuixTheme.textStyles.body1, onClick = dropHistory)
+                    } else {
+                        Text(
+                            "取消收藏",
+                            color = Color(0xFFF53F3F),
+                            style = MiuixTheme.textStyles.body1,
+                            modifier = Modifier.clickable(onClick = unfavorite),
+                        )
+                        Text(
+                            "删除历史",
+                            color = Color(0xFFF53F3F),
+                            style = MiuixTheme.textStyles.body1,
+                            modifier = Modifier.clickable(onClick = dropHistory),
+                        )
+                    }
                 }
             }
         }
@@ -565,10 +631,18 @@ private fun AllHistoryList(
 ) {
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("< 返回画廊", color = MiuixTheme.colorScheme.primary, modifier = Modifier.clickable(onClick = onBack))
+            if (catalogWashDark()) {
+                CmsDarkGlassAction("< 返回画廊", style = MiuixTheme.textStyles.body1, onClick = onBack)
+            } else {
+                Text("< 返回画廊", color = MiuixTheme.colorScheme.primary, modifier = Modifier.clickable(onClick = onBack))
+            }
             Spacer(Modifier.weight(1f))
             if (managing && selected.isNotEmpty()) {
-                Text("删除", color = Color(0xFFF53F3F), modifier = Modifier.clickable { onDelete(selected) })
+                if (catalogWashDark()) {
+                    CmsDarkGlassAction("删除", ink = Color(0xFFF53F3F), style = MiuixTheme.textStyles.body1) { onDelete(selected) }
+                } else {
+                    Text("删除", color = Color(0xFFF53F3F), modifier = Modifier.clickable { onDelete(selected) })
+                }
             }
         }
         val groups = remember(rows) { groupHistory(rows) }
@@ -779,12 +853,24 @@ private fun WidgetSquare(
     subtle: Color,
     onSurface: Color,
 ) {
+    // Dark: same glass as source-home label chips. Light keeps the solid fill.
+    val dark = catalogWashDark()
+    val backdrop = LocalCatalogPageBackdrop.current
+    val shell = Modifier.size(56.dp).then(
+        if (dark && backdrop != null && isRuntimeShaderSupported()) {
+            Modifier.glassPanel(
+                backdrop = backdrop,
+                shape = GlassShape(14.dp),
+                style = GlassDefaults.style(true),
+                shadow = null,
+                shading = true,
+            )
+        } else {
+            Modifier.clip(RoundedCornerShape(14.dp)).background(subtle)
+        },
+    ).clickable(onClick = onClick)
     Column(
-        Modifier
-            .size(56.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(subtle)
-            .clickable(onClick = onClick),
+        shell,
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
