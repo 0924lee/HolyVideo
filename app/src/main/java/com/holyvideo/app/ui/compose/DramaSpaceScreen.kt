@@ -75,6 +75,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -98,7 +99,6 @@ fun DramaSpaceScreen(
     var showAllHistory by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val surface = MiuixTheme.colorScheme.surface
     val onSurface = MiuixTheme.colorScheme.onSurface
     val muted = MiuixTheme.colorScheme.onSurfaceVariantSummary
     val primary = MiuixTheme.colorScheme.primary
@@ -135,10 +135,11 @@ fun DramaSpaceScreen(
         }
     }
 
+    Box(Modifier.fillMaxSize()) {
+    DramaSpacePagePlate()
     Column(
         Modifier
             .fillMaxSize()
-            .background(GroupedSurface.page(MiuixTheme.colorScheme))
             .statusBarsPadding(),
     ) {
         Box(
@@ -270,7 +271,6 @@ fun DramaSpaceScreen(
                         .fillMaxWidth()
                         .weight(1f)
                         .clip(shape)
-                        .background(surface)
                         .border(0.5.dp, MiuixTheme.colorScheme.dividerLine, shape),
                 ) {
                     Box(
@@ -346,7 +346,6 @@ fun DramaSpaceScreen(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .background(surface)
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -375,6 +374,28 @@ fun DramaSpaceScreen(
                 }
             }
         }
+    }
+    }
+}
+
+
+@Composable
+private fun DramaSpacePagePlate() {
+    if (LocalCatalogBarePage.current) {
+        val paint = LocalCatalogWash.current
+        CatalogWash(image = paint.image, photo = paint.photo)
+        return
+    }
+    val backdrop = LocalCatalogPageBackdrop.current
+    val plate = if (backdrop != null && isRuntimeShaderSupported()) {
+        Modifier.catalogPageGlass(backdrop)
+    } else {
+        Modifier.background(GroupedSurface.page(MiuixTheme.colorScheme))
+    }
+    Box(Modifier.fillMaxSize()) {
+        val paint = LocalCatalogWash.current
+        CatalogWash(image = paint.image, photo = paint.photo)
+        Box(Modifier.fillMaxSize().then(plate))
     }
 }
 
@@ -654,7 +675,6 @@ fun HomeDramaWidgetCard(
     onOpenHistory: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val surface = MiuixTheme.colorScheme.surface
     val muted = MiuixTheme.colorScheme.onSurfaceVariantSummary
     val onSurface = MiuixTheme.colorScheme.onSurface
     val primary = MiuixTheme.colorScheme.primary
@@ -679,16 +699,15 @@ fun HomeDramaWidgetCard(
             finished = fav.finished,
         )
     }
-    Box(
-        modifier
+    CatalogGlassPanel(
+        modifier = modifier
             .fillMaxWidth()
-            .height(80.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(surface)
-            .border(0.5.dp, MiuixTheme.colorScheme.dividerLine, RoundedCornerShape(20.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .height(80.dp),
     ) {
-        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Row(
                 Modifier
                     .weight(1f)
