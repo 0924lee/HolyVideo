@@ -329,19 +329,24 @@ class _FloatingNavDockState extends State<_FloatingNavDock>
                                 0.0,
                                 (n - 1).toDouble(),
                               );
-                              // HolyLiquidCapsule: surfaceContainer @ 0.4 + 细边高光。
+                              // 对齐 HolyLiquidCapsule：surfaceContainer@0.4；深色压低折射/高光，避免灰白发亮。
+                              final scheme = context.colors;
                               final chrome = liquid
                                   ? LiquidGlassSurface(
                                       shape: _shape,
                                       fillOpacity: 0.40,
+                                      tint: scheme.surfaceContainer,
                                       sigma: 4,
-                                      refract: dark ? 0.70 : 0.55,
-                                      rim: dark ? 0.55 : 0.48,
+                                      refract: dark ? 0.28 : 0.55,
+                                      rim: dark ? 0.18 : 0.42,
+                                      sheen: dark ? 0.08 : 0.40,
+                                      rimAlpha: dark ? 0.12 : 0.42,
                                       child: const SizedBox.expand(),
                                     )
                                   : GlassSurface(
                                       shape: _shape,
                                       opacity: 0.40,
+                                      color: scheme.surfaceContainer,
                                       sigma: 16,
                                       child: const SizedBox.expand(),
                                     );
@@ -390,50 +395,14 @@ class _FloatingNavDockState extends State<_FloatingNavDock>
                 );
               },
             ),
-            _DockBottomVeil(height: bottomMargin),
+            // 只要透明垫高把胶囊抬离手势条；不要再铺全宽毛玻璃条（1.7.228 那条横贯遮挡）。
+            Semantics(
+              label: 'leepark-dock-clear-229',
+              child: SizedBox(height: bottomMargin, width: double.infinity),
+            ),
           ],
         );
       },
-    );
-  }
-}
-
-/// 胶囊下方到物理底边：与胶囊同一套毛玻璃，更低不透明度，透出背后列表。
-/// 不再自绘 surface@0.46 叠在壳层实心 surface 上（那样观感仍是实色垫脚）。
-class _DockBottomVeil extends StatelessWidget {
-  const _DockBottomVeil({required this.height});
-
-  final double height;
-
-  @override
-  Widget build(BuildContext context) {
-    if (height <= 0) return const SizedBox.shrink();
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final liquid = AppSettings.instance.liquidNavGlass;
-    final child = SizedBox(height: height, width: double.infinity);
-    // 比胶囊更透，保证手势条区域仍能透出列表（勿改实心黑垫脚）。
-    final opacity = dark ? 0.18 : 0.22;
-    if (liquid) {
-      return Semantics(
-        label: 'leepark-dock-veil-228',
-        child: LiquidGlassSurface(
-          shape: const RoundedRectangleBorder(),
-          fillOpacity: opacity,
-          sigma: 4,
-          shadow: false,
-          highlight: false,
-          child: child,
-        ),
-      );
-    }
-    return Semantics(
-      label: 'leepark-dock-veil-228',
-      child: GlassSurface(
-        opacity: opacity,
-        sigma: 12,
-        shadow: false,
-        child: child,
-      ),
     );
   }
 }
@@ -451,7 +420,8 @@ class _SelectedNavLens extends StatelessWidget {
     final dark = Theme.of(context).brightness == Brightness.dark;
     // HolyLiquidCapsule selected pill: subtle plate (white/black @ 0.1) + edge stroke.
     final rim = BorderSide(
-      color: Colors.white.withValues(alpha: dark ? 0.28 : 0.40),
+      // HolyLiquid EdgeStroke base is white@0.12; keep light mode a bit stronger for read.
+      color: Colors.white.withValues(alpha: dark ? 0.14 : 0.40),
       width: 1.0,
     );
     final fill = liquid
@@ -465,7 +435,7 @@ class _SelectedNavLens extends StatelessWidget {
       begin: Alignment.topCenter,
       end: Alignment.bottomCenter,
       colors: [
-        Colors.white.withValues(alpha: dark ? 0.22 : 0.34),
+        Colors.white.withValues(alpha: dark ? 0.08 : 0.34),
         Colors.white.withValues(alpha: 0.0),
       ],
       stops: const [0.0, 0.42],
