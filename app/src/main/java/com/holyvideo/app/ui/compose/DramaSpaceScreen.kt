@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -47,8 +48,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
@@ -64,6 +63,7 @@ import com.holyvideo.app.cms.CmsUrls
 import com.holyvideo.app.cms.DramaProgressLabel
 import com.holyvideo.app.cms.CmsPosterCopy
 import com.holyvideo.app.cms.CmsPosterFrame
+import com.holyvideo.app.cms.CmsShelf
 import com.holyvideo.app.cms.DramaSpaceStore
 import com.holyvideo.app.cms.CmsPlayerActivity
 import com.holyvideo.app.data.FavoriteEntity
@@ -139,31 +139,22 @@ fun DramaSpaceScreen(
         Modifier
             .fillMaxSize()
             .background(GroupedSurface.page(MiuixTheme.colorScheme))
-            // The source homepage stays composed underneath. Empty areas here
-            // have no pointer handler, so a tap would otherwise reach that page.
-            // Main runs after children, so cards, buttons and scrolling still win.
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Main)
-                        event.changes.forEach { change ->
-                            if (!change.isConsumed) change.consume()
-                        }
-                    }
-                }
-            },
+            .statusBarsPadding(),
     ) {
-        Row(
+        Box(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onBack),
+                Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onBack).align(Alignment.CenterStart),
                 contentAlignment = Alignment.Center,
             ) {
                 Text("<", color = onSurface, style = MiuixTheme.textStyles.title2)
             }
             if (searching) {
+              Row(
+                Modifier.fillMaxWidth().padding(start = 44.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
                 BasicTextField(
                     value = query,
                     onValueChange = { query = it },
@@ -190,25 +181,31 @@ fun DramaSpaceScreen(
                         query = ""
                     },
                 )
+              }
             } else {
                 Text(
                     "追剧空间",
                     color = onSurface,
                     style = MiuixTheme.textStyles.title2,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f).padding(start = 4.dp),
+                    modifier = Modifier.align(Alignment.Center),
                 )
-                Text("搜索", color = primary, style = MiuixTheme.textStyles.body1, modifier = Modifier.clickable { searching = true })
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    if (managing) "完成" else "管理",
-                    color = primary,
-                    style = MiuixTheme.textStyles.body1,
-                    modifier = Modifier.clickable {
-                        managing = !managing
-                        if (!managing) selected = emptySet()
-                    },
-                )
+                Row(
+                    Modifier.align(Alignment.CenterEnd),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("搜索", color = primary, style = MiuixTheme.textStyles.body1, modifier = Modifier.clickable { searching = true })
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        if (managing) "完成" else "管理",
+                        color = primary,
+                        style = MiuixTheme.textStyles.body1,
+                        modifier = Modifier.clickable {
+                            managing = !managing
+                            if (!managing) selected = emptySet()
+                        },
+                    )
+                }
             }
         }
 
@@ -394,8 +391,9 @@ private fun DepthHistoryCarousel(
 ) {
     val pager = rememberPagerState(pageCount = { items.size })
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val sidePad = 72.dp
-        val pageWidth = (maxWidth - sidePad * 2).coerceAtLeast(120.dp)
+        // Match the source homepage shelf: about 2.25 cards across.
+        val pageWidth = CmsShelf.cardWidthDp(maxWidth.value, 12f).dp.coerceAtLeast(120.dp)
+        val sidePad = ((maxWidth - pageWidth) / 2).coerceAtLeast(0.dp)
         val pageHeight = pageWidth / CmsPosterFrame.FRAME_ASPECT
         HorizontalPager(
             state = pager,

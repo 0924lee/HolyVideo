@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
@@ -417,14 +418,30 @@ private fun DramaSpaceSlides(place: ShellPlace, library: LibraryViewModel) {
     val open = place.page == ShellPage.CmsDramaSpace
     CatalogPageSlide(visible = open, animate = true) {
         if (open) {
-            DramaSpaceScreen(
-                library = library,
-                place = place,
-                onBack = { library.requestPlace(ShellNavigation.back(place) ?: place) },
-                onOpenDetail = { vodId, title, pic, stream ->
-                    library.requestPlace(ShellNavigation.openCmsDetail(place.copy(page = ShellPage.CmsSource), vodId, title, pic, stream))
-                },
-            )
+            Box(Modifier.fillMaxSize()) {
+                // Behind the page, so blank taps stop here instead of reaching
+                // the source homepage, while controls on top still receive them.
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    event.changes.forEach { change -> change.consume() }
+                                }
+                            }
+                        },
+                )
+                DramaSpaceScreen(
+                    library = library,
+                    place = place,
+                    onBack = { library.requestPlace(ShellNavigation.back(place) ?: place) },
+                    onOpenDetail = { vodId, title, pic, stream ->
+                        library.requestPlace(ShellNavigation.openCmsDetail(place.copy(page = ShellPage.CmsSource), vodId, title, pic, stream))
+                    },
+                )
+            }
         }
     }
 }
