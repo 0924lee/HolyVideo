@@ -1436,20 +1436,31 @@ private fun CmsPosterGrid(
                         color = MiuixTheme.colorScheme.onSurface,
                         style = MiuixTheme.textStyles.body2,
                     )
-                    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Text(
-                            "重试",
-                            modifier = Modifier.clickable(onClick = onRetry),
-                            color = MiuixTheme.colorScheme.primary,
-                            style = MiuixTheme.textStyles.button,
-                        )
-                        if (cmsNeedsSiteVerify(error)) {
+                    Row(
+                        Modifier.padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (catalogWashDark()) 8.dp else 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (catalogWashDark()) {
+                            CmsDarkGlassAction("重试", onClick = onRetry)
+                            if (cmsNeedsSiteVerify(error)) {
+                                CmsDarkGlassAction("去验证", onClick = onVerify)
+                            }
+                        } else {
                             Text(
-                                "去验证",
-                                modifier = Modifier.clickable(onClick = onVerify),
+                                "重试",
+                                modifier = Modifier.clickable(onClick = onRetry),
                                 color = MiuixTheme.colorScheme.primary,
                                 style = MiuixTheme.textStyles.button,
                             )
+                            if (cmsNeedsSiteVerify(error)) {
+                                Text(
+                                    "去验证",
+                                    modifier = Modifier.clickable(onClick = onVerify),
+                                    color = MiuixTheme.colorScheme.primary,
+                                    style = MiuixTheme.textStyles.button,
+                                )
+                            }
                         }
                     }
                 }
@@ -1942,20 +1953,31 @@ private fun CmsPlainTagChip(
 private fun CmsVerifyErrorCard(error: String, onRetry: () -> Unit, onVerify: () -> Unit) {
     Column(Modifier.padding(horizontal = HolyPageGutterDp.dp)) {
         Text(cmsShownError(error), color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2)
-        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(
-                "重试",
-                modifier = Modifier.clickable(onClick = onRetry),
-                color = MiuixTheme.colorScheme.primary,
-                style = MiuixTheme.textStyles.button,
-            )
-            if (cmsNeedsSiteVerify(error)) {
+        Row(
+            Modifier.padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (catalogWashDark()) 8.dp else 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (catalogWashDark()) {
+                CmsDarkGlassAction("重试", onClick = onRetry)
+                if (cmsNeedsSiteVerify(error)) {
+                    CmsDarkGlassAction("去验证", onClick = onVerify)
+                }
+            } else {
                 Text(
-                    "去验证",
-                    modifier = Modifier.clickable(onClick = onVerify),
+                    "重试",
+                    modifier = Modifier.clickable(onClick = onRetry),
                     color = MiuixTheme.colorScheme.primary,
                     style = MiuixTheme.textStyles.button,
                 )
+                if (cmsNeedsSiteVerify(error)) {
+                    Text(
+                        "去验证",
+                        modifier = Modifier.clickable(onClick = onVerify),
+                        color = MiuixTheme.colorScheme.primary,
+                        style = MiuixTheme.textStyles.button,
+                    )
+                }
             }
         }
     }
@@ -1965,20 +1987,31 @@ private fun CmsVerifyErrorCard(error: String, onRetry: () -> Unit, onVerify: () 
 private fun CmsDirectoryMessage(text: String, onRetry: () -> Unit, onVerify: (() -> Unit)? = null) {
     Column(Modifier.padding(vertical = 12.dp)) {
         Text(cmsShownError(text), color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body2)
-        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(
-                "重试",
-                modifier = Modifier.clickable(onClick = onRetry),
-                color = MiuixTheme.colorScheme.primary,
-                style = MiuixTheme.textStyles.button,
-            )
-            if (onVerify != null && cmsNeedsSiteVerify(text)) {
+        Row(
+            Modifier.padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (catalogWashDark()) 8.dp else 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (catalogWashDark()) {
+                CmsDarkGlassAction("重试", onClick = onRetry)
+                if (onVerify != null && cmsNeedsSiteVerify(text)) {
+                    CmsDarkGlassAction("去验证") { onVerify() }
+                }
+            } else {
                 Text(
-                    "去验证",
-                    modifier = Modifier.clickable(onClick = onVerify),
+                    "重试",
+                    modifier = Modifier.clickable(onClick = onRetry),
                     color = MiuixTheme.colorScheme.primary,
                     style = MiuixTheme.textStyles.button,
                 )
+                if (onVerify != null && cmsNeedsSiteVerify(text)) {
+                    Text(
+                        "去验证",
+                        modifier = Modifier.clickable(onClick = onVerify),
+                        color = MiuixTheme.colorScheme.primary,
+                        style = MiuixTheme.textStyles.button,
+                    )
+                }
             }
         }
     }
@@ -2076,6 +2109,55 @@ private fun CmsGlassLabel(text: String, onClick: () -> Unit) {
         Surface(onClick = onClick, shape = shape, color = MiuixTheme.colorScheme.surfaceContainer) {
             Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) { label() }
         }
+    }
+}
+
+/**
+ * Dark-mode stand-in for a bare blue text action on the catalog glass pages.
+ * Same glass button as the detail tag labels ([CmsGlassLabel]): glassPanel over the
+ * page backdrop with the dark glass style, onSurface text. Without a backdrop it
+ * falls back to the surfaceContainer pill, like the label's fallback.
+ */
+@Composable
+internal fun CmsDarkGlassAction(
+    label: String,
+    modifier: Modifier = Modifier,
+    ink: Color = MiuixTheme.colorScheme.onSurface,
+    style: androidx.compose.ui.text.TextStyle = MiuixTheme.textStyles.button,
+    weight: FontWeight? = null,
+    onClick: () -> Unit,
+) {
+    val dark = catalogWashDark()
+    val backdrop = LocalCatalogPageBackdrop.current
+    val text = @Composable {
+        Text(
+            label,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            color = ink,
+            style = style,
+            fontWeight = weight,
+            maxLines = 1,
+        )
+    }
+    if (backdrop != null && isRuntimeShaderSupported()) {
+        Box(
+            modifier.glassPanel(
+                backdrop = backdrop,
+                shape = GlassShape(16.dp),
+                style = GlassDefaults.style(dark),
+                shadow = null,
+                shading = true,
+            ).cmsPressed(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) { text() }
+    } else {
+        Box(
+            modifier
+                .clip(RoundedCornerShape(16.dp))
+                .background(MiuixTheme.colorScheme.surfaceContainer)
+                .cmsPressed(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) { text() }
     }
 }
 
@@ -2405,12 +2487,16 @@ fun CmsDetailScreen(
                                 horizontalArrangement = Arrangement.End,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    "全部 ${episodes.size} 集 >",
-                                    modifier = Modifier.cmsPressed(onClick = { showAll = !showAll }),
-                                    color = MiuixTheme.colorScheme.primary,
-                                    style = MiuixTheme.textStyles.button,
-                                )
+                                if (catalogWashDark()) {
+                                    CmsDarkGlassAction("全部 ${episodes.size} 集 >") { showAll = !showAll }
+                                } else {
+                                    Text(
+                                        "全部 ${episodes.size} 集 >",
+                                        modifier = Modifier.cmsPressed(onClick = { showAll = !showAll }),
+                                        color = MiuixTheme.colorScheme.primary,
+                                        style = MiuixTheme.textStyles.button,
+                                    )
+                                }
                             }
                         }
                         if (ranges.size > 1) {
@@ -2587,12 +2673,16 @@ private fun CmsDetailCard(
                     onTextLayout = { layout -> if (!expanded) onOverflow(layout.hasVisualOverflow) },
                 )
                 if (expanded || blurbOverflow) {
-                    Text(
-                        if (expanded) "收起" else "展开",
-                        modifier = Modifier.cmsPressed(onClick = { onExpanded(!expanded) }),
-                        color = MiuixTheme.colorScheme.primary,
-                        style = MiuixTheme.textStyles.button,
-                    )
+                    if (catalogWashDark()) {
+                        CmsDarkGlassAction(if (expanded) "收起" else "展开") { onExpanded(!expanded) }
+                    } else {
+                        Text(
+                            if (expanded) "收起" else "展开",
+                            modifier = Modifier.cmsPressed(onClick = { onExpanded(!expanded) }),
+                            color = MiuixTheme.colorScheme.primary,
+                            style = MiuixTheme.textStyles.button,
+                        )
+                    }
                 }
             }
         }
@@ -3645,11 +3735,20 @@ private fun CmsSearchHotCard(
     val colors = MiuixTheme.colorScheme
     val left = titles.take(4)
     val right = titles.drop(4).take(4)
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = Color.White,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
+    // Light keeps the white card from the design. Dark uses the source-home label
+    // glass (CatalogGlassPanel) so the light onSurface text stays readable.
+    val panel: @Composable (@Composable ColumnScope.() -> Unit) -> Unit = if (catalogWashDark()) {
+        { body -> CatalogGlassPanel(content = body) }
+    } else {
+        { body ->
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color.White,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Column(content = body) }
+        }
+    }
+    panel {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
