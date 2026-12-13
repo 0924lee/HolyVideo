@@ -75,6 +75,21 @@ class SourceImportSheetTest {
         assertTrue(document.capabilities.tags().contains("选集"))
     }
 
+    @Test
+    fun loadingPanelFailureStaysOnPanelAsFailed() {
+        val vm = text("app/src/main/java/com/holyvideo/app/ui/LibraryViewModel.kt")
+        val start = vm.indexOf("private fun showImportError(message: String)")
+        val body = vm.substring(start, vm.indexOf("private fun importFailureMessage", start))
+        val loading = body.indexOf("current is SourceImportUi.Loading")
+        val failed = body.indexOf("SourceImportUi.Failed(")
+        val ret = body.indexOf("return", failed)
+        val nav = body.indexOf("requestPlace(ShellNavigation.openImport())")
+        assertTrue(loading in 0 until failed)
+        assertTrue(failed < ret)
+        assertTrue(ret < nav)
+        assertTrue(body.contains("current.sourceHost"))
+    }
+
     private fun text(relative: String): String {
         var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
         repeat(8) {

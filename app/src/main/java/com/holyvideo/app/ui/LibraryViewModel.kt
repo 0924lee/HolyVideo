@@ -438,6 +438,15 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun showImportError(message: String) {
+        // 源导入加载面板在显示时，失败留在面板上显示原因，不再跳到导入页。
+        val current = _sourceImport.value
+        if (current is SourceImportUi.Loading) {
+            _sourceImport.value = SourceImportUi.Failed(
+                message,
+                current.sourceHost.ifBlank { offerSourceHost },
+            )
+            return
+        }
         _subscriptionError.value = message
         requestPlace(ShellNavigation.openImport())
     }
