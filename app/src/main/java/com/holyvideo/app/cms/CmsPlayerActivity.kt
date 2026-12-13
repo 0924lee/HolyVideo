@@ -71,6 +71,7 @@ class CmsPlayerActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         model.refreshClock()
+        model.reloadPlaybackSettings()
     }
 
     override fun onPause() {

@@ -235,7 +235,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
             settings = graph.settings.readPlayer()
             loadSocial(loaded)
             val opening = CmsOpeningSpeed.sessionStart()
-            playback.apply(settings.copy(speed = opening))
+            applyPlaybackSettings(settings.copy(speed = opening))
             publish(loaded, opening)
             if (settings.confirmMobileData && CmsExoPlayback.onCellular(getApplication())) {
                 _ui.update { it.copy(confirmMobile = true, showPoster = false) }
@@ -1346,10 +1346,40 @@ private suspend fun resolveLazy(
         _ui.update { it.copy(positionMs = clamped, playing = pendingSeekResume) }
     }
 
+    private fun applyPlaybackSettings(next: PlayerSettings) {
+        playbackA.apply(next)
+        playbackB.apply(next)
+    }
+
+    /** Re-read so a switch changed in settings, or the value stored before this player opened, is the one used. */
+    fun reloadPlaybackSettings() {
+        viewModelScope.launch {
+            val loaded = try {
+                graph.settings.readPlayer()
+            } catch (_: Exception) {
+                return@launch
+            }
+            settings = loaded
+            applyPlaybackSettings(loaded)
+        }
+    }
+
     private fun onPlaybackEnded() {
         if (_ui.value.wait == CmsWait.Seeking || _ui.value.wait == CmsWait.Buffering) {
             markWait(CmsWaitEvent.PausedReady)
         }
+        viewModelScope.launch {
+            settings = try {
+                graph.settings.readPlayer()
+            } catch (_: Exception) {
+                settings
+            }
+            applyPlaybackSettings(settings)
+            finishEnded()
+        }
+    }
+
+    private fun finishEnded() {
         val hasNext = _ui.value.episodeIndex + 1 < _ui.value.episodeTitles.size
         when (PlaybackAdvance.afterEnded(settings.loop, settings.autoNext, hasNext)) {
             PlaybackAdvance.Action.ReplayCurrent -> {

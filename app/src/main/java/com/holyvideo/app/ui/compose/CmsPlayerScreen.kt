@@ -2,6 +2,7 @@ package com.holyvideo.app.ui.compose
 
 import android.graphics.drawable.BitmapDrawable
 import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloat
@@ -408,6 +409,9 @@ fun CmsPlayerScreen(
                     model.selectQuality(height)
                 },
             )
+        }
+        BackHandler(enabled = commentsOpen || commentsHeld) {
+            commentsOpen = false
         }
         if (commentsOpen || commentsHeld) {
             CmsCommentsSheet(
@@ -1700,6 +1704,29 @@ private fun CmsSocialAction(
     }
 }
 
+/** Keep the first occurrence of each comment id when later pages repeat one. */
+private fun appendUniqueComments(
+    existing: List<com.holyvideo.app.cms.CmsComment>,
+    incoming: List<com.holyvideo.app.cms.CmsComment>,
+): List<com.holyvideo.app.cms.CmsComment> {
+    if (incoming.isEmpty()) return existing
+    val seen = LinkedHashSet<String>()
+    existing.forEach { comment ->
+        val id = comment.id.trim()
+        if (id.isNotEmpty()) seen += id
+    }
+    val out = ArrayList<com.holyvideo.app.cms.CmsComment>(existing.size + incoming.size)
+    out.addAll(existing)
+    incoming.forEach { comment ->
+        val id = comment.id.trim()
+        if (id.isEmpty() || id !in seen) {
+            if (id.isNotEmpty()) seen += id
+            out += comment
+        }
+    }
+    return out
+}
+
 @Composable
 private fun CmsCommentsSheet(
     model: CmsPlayerViewModel,
@@ -1758,7 +1785,7 @@ private fun CmsCommentsSheet(
         val result = model.loadComments(page)
         loading = false
         if (result == null) return@LaunchedEffect
-        items = items + result.items
+        items = appendUniqueComments(items, result.items)
         total = result.total
         pages = result.pages.coerceAtLeast(1)
     }
@@ -1866,7 +1893,7 @@ private fun CmsCommentsSheet(
                                         modifier = Modifier.fillMaxSize(),
                                     ) {
                                         itemsIndexed(items, key = { index, comment ->
-                                            comment.id.ifBlank { "c-" + index + "-" + comment.nickname }
+                                            "comment-" + index + "-" + comment.id.ifBlank { comment.nickname }
                                         }) { index, comment ->
                                             CmsCommentRow(catalogId = catalogId, comment = comment)
                                             if (index < items.lastIndex) {

@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -137,7 +138,20 @@ fun DramaSpaceScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(GroupedSurface.page(MiuixTheme.colorScheme)),
+            .background(GroupedSurface.page(MiuixTheme.colorScheme))
+            // The source homepage stays composed underneath. Empty areas here
+            // have no pointer handler, so a tap would otherwise reach that page.
+            // Main runs after children, so cards, buttons and scrolling still win.
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        event.changes.forEach { change ->
+                            if (!change.isConsumed) change.consume()
+                        }
+                    }
+                }
+            },
     ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
