@@ -2080,7 +2080,7 @@ private fun CmsGlassLabel(text: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun CmsDoorMark(icon: ImageVector) {
+internal fun CmsDoorMark(icon: ImageVector) {
     Box(
         Modifier.size(28.dp).clip(CircleShape).background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)),
         contentAlignment = Alignment.Center,
@@ -2810,7 +2810,7 @@ private fun cmsDoorIcon(kind: CmsDoorKind): ImageVector = when (kind) {
     CmsDoorKind.Authors -> CmsDoorPerson
 }
 
-private val CmsDoorClock: ImageVector = cmsGlyph(
+internal val CmsDoorClock: ImageVector = cmsGlyph(
     "M12,4a8,8 0,1 0,0 16a8,8 0,0 0,0 -16zM12.8,8v4.2l3.2,1.9l-0.8,1.3l-4,-2.4V8z",
 )
 private val CmsDoorStar: ImageVector = cmsGlyph(

@@ -145,6 +145,18 @@ object ShellNavigation {
                     cmsStream = previous.stream,
                     cmsBack = place.cmsBack.dropLast(1),
                 )
+            } else if (
+                place.cmsListKind == "favorites" ||
+                place.cmsListKind == "history"
+            ) {
+                place.copy(
+                    page = ShellPage.CmsDramaSpace,
+                    cmsVodId = "",
+                    cmsTitle = "",
+                    cmsPic = "",
+                    cmsStream = "",
+                    cmsBack = emptyList(),
+                )
             } else if (place.cmsListKind.isNotBlank()) {
                 place.copy(
                     page = ShellPage.CmsList,

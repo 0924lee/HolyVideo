@@ -438,7 +438,7 @@ private fun DramaSpaceSlides(place: ShellPlace, library: LibraryViewModel) {
                     place = place,
                     onBack = { library.requestPlace(ShellNavigation.back(place) ?: place) },
                     onOpenDetail = { vodId, title, pic, stream ->
-                        library.requestPlace(ShellNavigation.openCmsDetail(place.copy(page = ShellPage.CmsSource), vodId, title, pic, stream))
+                        library.requestPlace(ShellNavigation.openCmsDetail(place, vodId, title, pic, stream))
                     },
                 )
             }

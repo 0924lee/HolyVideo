@@ -37,8 +37,9 @@ internal object CmsPanes {
 
 /** List route while that list is on screen or sitting under a detail opened from it. */
 internal fun cmsListRoute(place: ShellPlace): String? {
+    val dramaFocus = place.cmsListKind == "favorites" || place.cmsListKind == "history"
     val listed = place.page == ShellPage.CmsList ||
-        (place.page == ShellPage.CmsDetail && place.cmsListKind.isNotBlank())
+        (place.page == ShellPage.CmsDetail && place.cmsListKind.isNotBlank() && !dramaFocus)
     if (!listed) return null
     return listOf(place.cmsCatalogId, place.cmsListKind, place.cmsListId, place.cmsListTitle)
         .joinToString("\u0001")

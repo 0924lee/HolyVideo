@@ -144,11 +144,14 @@ fun DramaSpaceScreen(
         Box(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
-            Box(
-                Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onBack).align(Alignment.CenterStart),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("<", color = onSurface, style = MiuixTheme.textStyles.title2)
+            Box(Modifier.align(Alignment.CenterStart)) {
+                top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = onBack) {
+                    top.yukonga.miuix.kmp.basic.Icon(
+                        HolyIcons.Back,
+                        contentDescription = "返回",
+                        tint = onSurface,
+                    )
+                }
             }
             if (searching) {
               Row(
@@ -186,8 +189,7 @@ fun DramaSpaceScreen(
                 Text(
                     "追剧空间",
                     color = onSurface,
-                    style = MiuixTheme.textStyles.title2,
-                    fontWeight = FontWeight.Bold,
+                    style = MiuixTheme.textStyles.title3,
                     modifier = Modifier.align(Alignment.Center),
                 )
                 Row(
@@ -224,13 +226,18 @@ fun DramaSpaceScreen(
             )
         } else {
             Column(Modifier.weight(1f)) {
-                Text(
-                    "最近在看",
-                    color = onSurface,
-                    style = MiuixTheme.textStyles.title3,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                )
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CmsDoorMark(CmsDoorClock)
+                    Text(
+                        "最近在看",
+                        color = onSurface,
+                        style = MiuixTheme.textStyles.body1,
+                    )
+                }
                 if (filteredHistory.isEmpty()) {
                     Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
                         Text("暂无观看记录", color = muted, style = MiuixTheme.textStyles.body2)
@@ -276,11 +283,12 @@ fun DramaSpaceScreen(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        CmsDoorMark(HolyIcons.Bookmark)
+                        Spacer(Modifier.width(8.dp))
                         Text(
                             "我的收藏（" + favorites.size + "）",
                             color = onSurface,
-                            style = MiuixTheme.textStyles.title3,
-                            fontWeight = FontWeight.SemiBold,
+                            style = MiuixTheme.textStyles.body1,
                             modifier = Modifier.weight(1f),
                         )
                     }
