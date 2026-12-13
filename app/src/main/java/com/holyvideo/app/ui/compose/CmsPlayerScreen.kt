@@ -34,12 +34,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.filterNotNull
 import com.holyvideo.app.HolyVideoApp
 import com.holyvideo.app.shell.Appearance
 import androidx.compose.runtime.snapshotFlow
-import kotlinx.coroutines.async
-import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -124,6 +124,7 @@ import com.holyvideo.app.R
 import com.holyvideo.app.catalog.LandscapeStatusBars
 import com.holyvideo.app.catalog.PlayerChrome
 import com.holyvideo.app.cms.CmsCommentTime
+import com.holyvideo.app.data.CatalogBackgroundStore
 import com.holyvideo.app.cms.CmsHeadline
 import com.holyvideo.app.plugin.PluginCoverChain
 import com.holyvideo.app.cms.CmsMotionClock
@@ -341,7 +342,10 @@ fun CmsPlayerScreen(
                 showDim = showDim,
                 rateLabel = state.rateLabel,
                 onFavorite = { model.toggleFavorite() },
-                onComments = { commentsHeld = true },
+                onComments = {
+                    commentsHeld = true
+                    commentsOpen = true
+                },
                 favorited = state.favorited,
                 collectCount = state.collectCount,
                 commentCount = state.commentCount,
@@ -409,7 +413,6 @@ fun CmsPlayerScreen(
                 model = model,
                 episodeLabel = state.episodeTitle,
                 show = commentsOpen,
-                onReadyToShow = { commentsOpen = true },
                 onDismiss = { commentsOpen = false },
                 onDismissFinished = {
                     commentsOpen = false
@@ -1677,7 +1680,6 @@ private fun CmsCommentsSheet(
     model: CmsPlayerViewModel,
     episodeLabel: String,
     show: Boolean,
-    onReadyToShow: () -> Unit,
     onDismiss: () -> Unit,
     onDismissFinished: () -> Unit,
 ) {
@@ -1689,43 +1691,42 @@ private fun CmsCommentsSheet(
     var items by remember { mutableStateOf(listOf<com.holyvideo.app.cms.CmsComment>()) }
     var total by remember { mutableStateOf(0) }
     var pages by remember { mutableStateOf(1) }
-    var initialReady by remember { mutableStateOf(false) }
+    var enterDone by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val catalogId = model.ui.value.catalogId
+    val animatorScale = rememberAnimatorScale()
+    val openMs = CmsMotionClock.panelMs(animatorScale)
 
-    // Prefetch the first page while the sheet host is held but still closed, then
-    // open. Loading and list swaps must not fight the slide animation.
+    // Load in the background as soon as the host is held. Do not gate the sheet
+    // open on the network — the enter slide must start on the tap.
     LaunchedEffect(Unit) {
         loading = true
         error = ""
-        val deferred = async { model.loadComments(1) }
-        val early = withTimeoutOrNull(240L) { deferred.await() }
-        if (early != null) {
-            items = early.items
-            total = early.total
-            pages = early.pages.coerceAtLeast(1)
-            loading = false
-            if (early.items.isEmpty() && early.total <= 0) {
-                // Keep empty state after open; no error when the site returned an empty page.
-            }
+        val result = model.loadComments(1)
+        loading = false
+        if (result == null) {
+            if (items.isEmpty()) error = "暂时读不到评论。"
+            return@LaunchedEffect
         }
-        initialReady = true
-        onReadyToShow()
-        if (early == null) {
-            val late = deferred.await()
-            loading = false
-            if (late == null) {
-                if (items.isEmpty()) error = "暂时读不到评论。"
-            } else {
-                items = late.items
-                total = late.total
-                pages = late.pages.coerceAtLeast(1)
-            }
+        items = result.items
+        total = result.total
+        pages = result.pages.coerceAtLeast(1)
+    }
+
+    // Reveal list only after the open slide settles. Animator scale 0 finishes now.
+    // Keep enterDone true while closing so the exit slide still shows the list.
+    LaunchedEffect(show, openMs) {
+        if (!show) return@LaunchedEffect
+        enterDone = false
+        if (openMs <= 0) {
+            enterDone = true
+        } else {
+            delay(openMs.toLong() + 48L)
+            if (show) enterDone = true
         }
     }
 
-    // Later pages only while the sheet is visible. Never clear [items] on dismiss
-    // so the exit slide keeps the same content.
+    // Later pages only while shown. Never clear [items] on dismiss.
     LaunchedEffect(page, show) {
         if (page <= 1 || !show) return@LaunchedEffect
         loading = true
@@ -1736,8 +1737,8 @@ private fun CmsCommentsSheet(
         total = result.total
         pages = result.pages.coerceAtLeast(1)
     }
-    LaunchedEffect(listState, items.size, page, pages, loading, show) {
-        if (!show) return@LaunchedEffect
+    LaunchedEffect(listState, items.size, page, pages, loading, show, enterDone) {
+        if (!show || !enterDone) return@LaunchedEffect
         snapshotFlow {
             listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
         }
@@ -1749,14 +1750,28 @@ private fun CmsCommentsSheet(
                 }
             }
     }
-    // Player chrome is forced dark. The comments sheet follows the stored user appearance,
-    // the same way the update sheet does, so a light catalog still opens a light plate.
+
+    // Player chrome is forced dark. Comments follow the stored appearance, like the
+    // resource page, so light and dark match the catalog shell.
     HolyTheme(appearance) {
-        val dark = catalogWashDark()
-        val plate = CatalogWashTone.plate(dark)
         val colors = MiuixTheme.colorScheme
         val styles = MiuixTheme.textStyles
-        val washBackdrop = rememberCommentWashBackdrop()
+        // Same solid the resource page uses when page glass is unavailable.
+        val pageColor = GroupedSurface.page(colors)
+        var customBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+        LaunchedEffect(appearance.customBackground) {
+            customBitmap = if (appearance.customBackground) {
+                withContext(Dispatchers.IO) { CatalogBackgroundStore.load(app) }
+            } else {
+                null
+            }
+        }
+        val wash = CatalogWashPaint(
+            image = customBitmap,
+            photo = appearance.backgroundOpacity / 100f,
+        )
+        val barePage = appearance.customBackground
+        val sheetBackdrop = rememberCommentSheetBackdrop()
         val title = buildString {
             append("评论")
             if (total > 0) {
@@ -1768,15 +1783,17 @@ private fun CmsCommentsSheet(
                 append(episodeLabel)
             }
         }
-        // Shown sheet registers a back handler immediately. Provide a root dispatcher
-        // the same way UpdateSheet does, so a missing view-tree dispatcher cannot crash.
         val navigationOwner = rememberNavigationEventDispatcherOwner(parent = null)
         CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides navigationOwner) {
             Box(Modifier.fillMaxSize()) {
-                // Record the same catalog wash the resource page paints, so the glass
-                // samples that background instead of falling back to an opaque plate.
-                if (washBackdrop != null) {
-                    CommentWashRecording(backdrop = washBackdrop)
+                // Rebuild the resource-page plate off-screen, then let the sheet glass
+                // sample it: CatalogWash (+ page glass when not a custom bare page).
+                if (sheetBackdrop != null) {
+                    CommentResourcePageRecording(
+                        sheetBackdrop = sheetBackdrop,
+                        wash = wash,
+                        barePage = barePage,
+                    )
                 }
                 Scaffold(
                     containerColor = Color.Transparent,
@@ -1785,12 +1802,13 @@ private fun CmsCommentsSheet(
                     GlassBottomSheet(
                         onDismissRequest = onDismiss,
                         show = show,
-                        backdrop = washBackdrop,
+                        backdrop = sheetBackdrop,
                         progressiveBlur = false,
                         insideMargin = DpSize(16.dp, 0.dp),
                         material = GlassBottomSheetDefaults.material(),
                         stroke = GlassBottomSheetDefaults.stroke(),
-                        containerColor = plate,
+                        // Resource page fallback is GroupedSurface.page, not the wash edge tone.
+                        containerColor = pageColor,
                         title = title,
                         onDismissFinished = onDismissFinished,
                         endAction = {
@@ -1807,16 +1825,17 @@ private fun CmsCommentsSheet(
                         },
                     ) { _ ->
                         val maxList = (LocalConfiguration.current.screenHeightDp * 0.62f).dp
-                        // Fixed height: swapping placeholder ↔ list must not resize the sheet
-                        // during open or close.
                         Box(
                             Modifier
                                 .fillMaxWidth()
                                 .height(maxList)
                                 .navigationBarsPadding(),
                         ) {
+                            // During the open slide keep one stable placeholder. Even if
+                            // comments already arrived, do not mount the list until enterDone.
+                            val showList = enterDone && items.isNotEmpty()
                             when {
-                                items.isNotEmpty() -> {
+                                showList -> {
                                     LazyColumn(
                                         state = listState,
                                         modifier = Modifier.fillMaxSize(),
@@ -1842,7 +1861,7 @@ private fun CmsCommentsSheet(
                                         item("tail-space") { Spacer(Modifier.height(12.dp)) }
                                     }
                                 }
-                                loading || !initialReady -> {
+                                !enterDone || loading -> {
                                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                         Text("加载中…", color = colors.onSurfaceVariantSummary, style = styles.body2)
                                     }
@@ -1872,20 +1891,51 @@ private fun CmsCommentsSheet(
     }
 }
 
+/**
+ * Off-screen recording that matches [PagePlate] on the resource page.
+ *
+ * Default: shell wash under [catalogPageGlass], then the sheet samples that frosted
+ * page. Custom background ([barePage]): resource pages paint [CatalogWash] only, so
+ * the sheet samples that wash. Without a runtime shader the sheet uses
+ * [GroupedSurface.page] via containerColor and skips this recording.
+ */
 @Composable
-private fun CommentWashRecording(backdrop: LayerBackdrop) {
+private fun CommentResourcePageRecording(
+    sheetBackdrop: LayerBackdrop,
+    wash: CatalogWashPaint,
+    barePage: Boolean,
+) {
+    val washBackdrop = rememberLayerBackdrop()
     Box(
         Modifier
             .fillMaxSize()
             .graphicsLayer { alpha = 0f }
-            .layerBackdrop(backdrop),
+            .layerBackdrop(washBackdrop),
     ) {
-        CatalogWash()
+        CatalogWash(image = wash.image, photo = wash.photo)
+    }
+    if (barePage) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = 0f }
+                .layerBackdrop(sheetBackdrop),
+        ) {
+            CatalogWash(image = wash.image, photo = wash.photo)
+        }
+    } else {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = 0f }
+                .layerBackdrop(sheetBackdrop)
+                .catalogPageGlass(washBackdrop),
+        )
     }
 }
 
 @Composable
-private fun rememberCommentWashBackdrop(): LayerBackdrop? {
+private fun rememberCommentSheetBackdrop(): LayerBackdrop? {
     if (!isRuntimeShaderSupported()) return null
     return rememberLayerBackdrop()
 }

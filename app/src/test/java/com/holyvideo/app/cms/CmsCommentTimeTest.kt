@@ -34,8 +34,9 @@ class CmsCommentTimeTest {
     fun playerUsesFormatter() {
         val player = source("CmsPlayerScreen.kt")
         assertTrue(player.contains("CmsCommentTime.display"))
-        assertTrue(player.contains("onReadyToShow"))
-        assertTrue(player.contains("rememberCommentWashBackdrop"))
+        assertTrue(player.contains("enterDone"))
+        assertTrue(player.contains("GroupedSurface.page"))
+        assertTrue(player.contains("catalogPageGlass"))
         assertTrue(player.contains(".height(maxList)"))
     }
 
