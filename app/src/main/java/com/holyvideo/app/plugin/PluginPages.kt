@@ -5,6 +5,9 @@ import com.holyvideo.app.cms.CmsAuthorDirectory
 import com.holyvideo.app.cms.CmsCategory
 import com.holyvideo.app.cms.CmsPosterCopy
 import com.holyvideo.app.cms.CoverUrls
+import com.holyvideo.app.cms.CmsComment
+import com.holyvideo.app.cms.CmsCommentPage
+import com.holyvideo.app.cms.CmsCounts
 import com.holyvideo.app.cms.CmsDetail
 import com.holyvideo.app.cms.CmsEpisode
 import com.holyvideo.app.cms.CmsItem
@@ -69,6 +72,11 @@ object PluginPages {
         val index = lines.indexOfFirst { line -> line.name.isNotBlank() }.coerceAtLeast(0)
         val body = body(scalar(data["content"]).ifBlank { scalar(data["vod_content"]) })
         val shown = parsed.copy(blurb = prose(parsed.blurb, body.text))
+        val counts = countsOf(data)
+        val finished = finishedFlag(data)
+        val totalEpisodes = number(data, "total_episodes", "totalEpisodes").takeIf { it > 0 }
+            ?: lines.maxOfOrNull { it.episodes.size }?.takeIf { it > 0 }
+            ?: 0
         return CmsDetail(
             shown,
             if (lines.isEmpty()) listOf(CmsLine("播放", listOf(CmsEpisode("播放", "", vodId)))) else lines,
@@ -76,9 +84,89 @@ object PluginPages {
             tags,
             related,
             body.images,
+            counts,
+            finished,
+            totalEpisodes,
         )
     }
 
+    fun comments(text: String, episode: Int = 1): CmsCommentPage {
+        val root = objectOf(text)
+        val data = (root["data"] as? JsonObject) ?: root
+        val ep = number(data, "ep", "episode").takeIf { it > 0 } ?: episode.coerceAtLeast(1)
+        val pagination = data["pagination"] as? JsonObject
+        val page = number(data, "page").takeIf { it > 0 }
+            ?: pagination?.let { number(it, "page") }?.takeIf { it > 0 }
+            ?: 1
+        val pages = number(data, "pages", "pageCount", "pagecount").takeIf { it > 0 }
+            ?: pagination?.let { number(it, "pages", "pageCount", "pagecount") }?.takeIf { it > 0 }
+            ?: 1
+        val total = number(data, "total").takeIf { it >= 0 }
+            ?: pagination?.let { number(it, "total") }?.takeIf { it >= 0 }
+            ?: 0
+        val items = array(data, "items", "comments", "list").mapNotNull { element ->
+            val obj = element as? JsonObject ?: return@mapNotNull null
+            commentItem(obj)
+        }
+        return CmsCommentPage(ep, items, page, pages, total)
+    }
+
+    private fun commentItem(obj: JsonObject): CmsComment? {
+        val text = scalar(obj["text"]).ifBlank { scalar(obj["content"]) }.ifBlank { scalar(obj["body"]) }
+        if (text.isBlank()) return null
+        val id = scalar(obj["id"]).ifBlank { scalar(obj["comment_id"]) }.ifBlank { text.hashCode().toString() }
+        val nickname = scalar(obj["nickname"]).ifBlank { scalar(obj["user"]) }
+            .ifBlank { scalar(obj["author"]) }.ifBlank { scalar(obj["user_name"]) }.ifBlank { "观众" }
+        val avatar = scalar(obj["avatar"]).ifBlank { scalar(obj["user_avatar"]) }
+        val time = scalar(obj["time"]).ifBlank { scalar(obj["created_at"]) }.ifBlank { scalar(obj["date"]) }
+        val like = longCount(obj, "like_count", "like", "digg_count")
+        val pinned = truth(obj, "is_pinned") || truth(obj, "pinned")
+        return CmsComment(id, nickname, avatar, text, time, like, pinned)
+    }
+
+    private fun countsOf(obj: JsonObject): CmsCounts {
+        val nested = obj["counts"] as? JsonObject
+        val like = longCount(obj, "like_count", "like").takeIf { it > 0L }
+            ?: nested?.let { longCount(it, "like", "like_count") }
+            ?: 0L
+        val collect = longCount(obj, "collect_count", "collect", "favorite_count").takeIf { it > 0L }
+            ?: nested?.let { longCount(it, "collect", "collect_count", "favorite") }
+            ?: 0L
+        val comment = longCount(obj, "comment_count", "comment", "comments").takeIf { it > 0L }
+            ?: nested?.let { longCount(it, "comment", "comment_count", "comments") }
+            ?: 0L
+        return CmsCounts(like = like, collect = collect, comment = comment)
+    }
+
+    private fun finishedFlag(obj: JsonObject): Int {
+        return when {
+            obj.containsKey("is_finished") -> if (truth(obj, "is_finished")) 1 else 0
+            obj.containsKey("finished") -> if (truth(obj, "finished")) 1 else 0
+            else -> -1
+        }
+    }
+
+    private fun longCount(obj: JsonObject, vararg keys: String): Long {
+        for (key in keys) {
+            val raw = present(obj, key) ?: continue
+            val digits = raw.replace(",", "").trim()
+            val asLong = digits.toLongOrNull()
+            if (asLong != null && asLong >= 0L) return asLong
+            val cn = parseCnCount(digits)
+            if (cn > 0L) return cn
+        }
+        return 0L
+    }
+
+    private fun parseCnCount(raw: String): Long {
+        val text = raw.trim()
+        if (text.isEmpty()) return 0L
+        return when {
+            text.endsWith("亿") -> ((text.dropLast(1).toDoubleOrNull() ?: 0.0) * 100_000_000.0).toLong()
+            text.endsWith("万") -> ((text.dropLast(1).toDoubleOrNull() ?: 0.0) * 10_000.0).toLong()
+            else -> text.filter { it.isDigit() }.toLongOrNull() ?: 0L
+        }
+    }
     /** Integer ids stay unquoted. Anything that is not a plain integer stays a JSON string. */
     fun idLiteral(id: String, quote: (String) -> String): String {
         val trimmed = id.trim()

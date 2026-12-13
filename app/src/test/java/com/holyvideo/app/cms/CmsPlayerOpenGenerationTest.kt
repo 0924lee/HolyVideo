@@ -57,4 +57,18 @@ class CmsPlayerOpenGenerationTest {
         assertTrue(adopt.contains("standbyAdoptPending = false"))
     }
 
+
+    @Test
+    fun autoNextPagerJumpDefersFrontSurfaceSync() {
+        val screen = java.io.File("src/main/java/com/holyvideo/app/ui/compose/CmsPlayerScreen.kt").readText()
+        assertTrue(screen.contains("CmsEpisodeAttach.canSyncFront"))
+        assertTrue(screen.contains("pager.setCurrentItem(safe, false)"))
+        // Must not sync frontSlot while pager still shows the previous episode.
+        val update = screen.substringAfter("update = { pager ->").substringBefore("onRelease =")
+        assertTrue(update.contains("canSyncFront"))
+        assertTrue(update.indexOf("canSyncFront") < update.indexOf("pager.setCurrentItem(safe, false)"))
+        assertTrue(update.contains("pages.syncVisibleAttachments(pager)"))
+        assertTrue(update.contains("model.onEpisodePagerIdle()"))
+    }
+
 }

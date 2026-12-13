@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
@@ -307,7 +308,7 @@ private fun CatalogPager(
             onPlay = { id -> library.play(id) },
         )
     }
-    val cmsSourceOpen = place.page == ShellPage.CmsSource || place.page == ShellPage.CmsDetail || place.page == ShellPage.CmsList
+    val cmsSourceOpen = place.page == ShellPage.CmsSource || place.page == ShellPage.CmsDetail || place.page == ShellPage.CmsList || place.page == ShellPage.CmsDramaSpace
     var heldCms by remember { mutableStateOf(place) }
     val cmsPlace = cmsSourceLayerPlace(cmsSourceOpen, place, heldCms)
     SideEffect {
@@ -336,12 +337,22 @@ private fun CatalogPager(
                 onOpenList = { kind, id, title ->
                     library.requestPlace(ShellNavigation.openCmsList(cmsPlace, kind, id, title))
                 },
+                onOpenFavorites = {
+                    library.requestPlace(ShellNavigation.openDramaSpace(cmsPlace, com.holyvideo.app.cms.DramaSpaceStore.FOCUS_FAVORITES))
+                },
+                onOpenHistory = {
+                    library.requestPlace(ShellNavigation.openDramaSpace(cmsPlace, com.holyvideo.app.cms.DramaSpaceStore.FOCUS_HISTORY))
+                },
+                onContinueWatch = {
+                    library.requestPlace(ShellNavigation.openDramaSpace(cmsPlace, com.holyvideo.app.cms.DramaSpaceStore.FOCUS_HISTORY))
+                },
             )
         }
     }
     if (!parkLayer) {
         CmsListSlides(place, library)
         CmsDetailSlides(place, library)
+        DramaSpaceSlides(place, library)
     }
     val aboutOpen = place.tab == MainTab.Settings && place.page == ShellPage.About
     CatalogPageSlide(visible = aboutOpen, animate = true) {
@@ -402,4 +413,35 @@ internal fun CatalogPageSlide(
     }
 }
 
-
+@Composable
+private fun DramaSpaceSlides(place: ShellPlace, library: LibraryViewModel) {
+    val open = place.page == ShellPage.CmsDramaSpace
+    CatalogPageSlide(visible = open, animate = true) {
+        if (open) {
+            Box(Modifier.fillMaxSize()) {
+                // Behind the page, so blank taps stop here instead of reaching
+                // the source homepage, while controls on top still receive them.
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    event.changes.forEach { change -> change.consume() }
+                                }
+                            }
+                        },
+                )
+                DramaSpaceScreen(
+                    library = library,
+                    place = place,
+                    onBack = { library.requestPlace(ShellNavigation.back(place) ?: place) },
+                    onOpenDetail = { vodId, title, pic, stream ->
+                        library.requestPlace(ShellNavigation.openCmsDetail(place, vodId, title, pic, stream))
+                    },
+                )
+            }
+        }
+    }
+}

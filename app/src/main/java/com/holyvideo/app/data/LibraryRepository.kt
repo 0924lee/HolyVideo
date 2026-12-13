@@ -98,11 +98,13 @@ class LibraryRepository(
             HolyVideoDatabase.MIGRATION_6_7,
             HolyVideoDatabase.MIGRATION_7_8,
             HolyVideoDatabase.MIGRATION_8_9,
+            HolyVideoDatabase.MIGRATION_9_10,
         )
         .build()
 
     val cms = CmsRepository(db)
     val plugins = PluginRepository(appContext, db, challenges = pluginChallenges)
+    val dramaSpace = com.holyvideo.app.cms.DramaSpaceStore(db.dramaSpace())
     val park by lazy { com.holyvideo.app.park.ParkRepository(appContext, db) }
     private val _subscriptionArrival = MutableSharedFlow<com.holyvideo.app.cms.SubscriptionDraft>(extraBufferCapacity = 1)
     val subscriptionArrival: SharedFlow<com.holyvideo.app.cms.SubscriptionDraft> = _subscriptionArrival.asSharedFlow()
@@ -616,6 +618,7 @@ class LibraryRepository(
         if (catalog.sourceKind == "bundled") settings.dismissBundled(catalog.id)
         if (catalog.sourcePlatform == PluginRepository.PLATFORM) plugins.delete(id)
         if (catalog.sourcePlatform == "park") park.forget(catalog.sourceAccounts)
+        dramaSpace.clearSite(id)
         db.withTransaction {
             cms.delete(id)
             db.clips().deleteCatalog(id)

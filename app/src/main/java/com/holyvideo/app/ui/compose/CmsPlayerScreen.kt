@@ -2,6 +2,7 @@ package com.holyvideo.app.ui.compose
 
 import android.graphics.drawable.BitmapDrawable
 import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloat
@@ -19,6 +20,28 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.unit.DpSize
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.glass.GlassBottomSheet
+import top.yukonga.miuix.kmp.glass.GlassBottomSheetDefaults
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.filterNotNull
+import com.holyvideo.app.HolyVideoApp
+import com.holyvideo.app.shell.Appearance
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -101,6 +124,8 @@ import coil3.request.allowHardware
 import com.holyvideo.app.R
 import com.holyvideo.app.catalog.LandscapeStatusBars
 import com.holyvideo.app.catalog.PlayerChrome
+import com.holyvideo.app.cms.CmsCommentTime
+import com.holyvideo.app.data.CatalogBackgroundStore
 import com.holyvideo.app.cms.CmsHeadline
 import com.holyvideo.app.plugin.PluginCoverChain
 import com.holyvideo.app.cms.CmsMotionClock
@@ -110,6 +135,7 @@ import com.holyvideo.app.cms.CmsEpisodePagerPolicy
 import com.holyvideo.app.cms.CmsVideoTouch
 import com.holyvideo.app.cms.CmsLandscapeBarMetrics
 import com.holyvideo.app.cms.CmsTransportMetrics
+import com.holyvideo.app.cms.CmsEpisodeAttach
 import com.holyvideo.app.cms.CmsPageCover
 import com.holyvideo.app.cms.CmsPlayerGestures
 import com.holyvideo.app.cms.CmsSheetChrome
@@ -167,6 +193,8 @@ fun CmsPlayerScreen(
     var linesOpen by remember { mutableStateOf(false) }
     var episodesOpen by remember { mutableStateOf(false) }
     var qualityOpen by remember { mutableStateOf(false) }
+    var commentsOpen by remember { mutableStateOf(false) }
+    var commentsHeld by remember { mutableStateOf(false) }
     val turn = remember { Animatable(1f) }
     var spun by remember { mutableStateOf(false) }
     val live = remember { CmsSeekLive() }
@@ -315,6 +343,15 @@ fun CmsPlayerScreen(
                 showWait = showWait,
                 showDim = showDim,
                 rateLabel = state.rateLabel,
+                onFavorite = { model.toggleFavorite() },
+                onComments = {
+                    commentsHeld = true
+                    commentsOpen = true
+                },
+                favorited = state.favorited,
+                collectCount = state.collectCount,
+                commentCount = state.commentCount,
+                commentsSupported = state.commentsSupported,
             )
         }
         if (locked && !landscape) {
@@ -373,6 +410,21 @@ fun CmsPlayerScreen(
                 },
             )
         }
+        BackHandler(enabled = commentsOpen || commentsHeld) {
+            commentsOpen = false
+        }
+        if (commentsOpen || commentsHeld) {
+            CmsCommentsSheet(
+                model = model,
+                episodeLabel = state.episodeTitle,
+                show = commentsOpen,
+                onDismiss = { commentsOpen = false },
+                onDismissFinished = {
+                    commentsOpen = false
+                    commentsHeld = false
+                },
+            )
+        }
     }
 }
 
@@ -403,6 +455,12 @@ private fun CmsPortrait(
     showWait: Boolean,
     showDim: Boolean,
     rateLabel: String?,
+    onFavorite: () -> Unit,
+    onComments: () -> Unit,
+    favorited: Boolean,
+    collectCount: Long,
+    commentCount: Long,
+    commentsSupported: Boolean,
 ) {
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
@@ -437,6 +495,22 @@ private fun CmsPortrait(
                     .padding(horizontal = 12.dp)
                     .padding(bottom = PlayerChrome.PORTRAIT_TIME_GAP_DP.dp),
             )
+            CmsFade(
+                showChrome && !scrub.active,
+                motion,
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 12.dp, bottom = (PlayerChrome.PORTRAIT_TIME_GAP_DP + 10).dp),
+            ) {
+                CmsSocialRail(
+                    favorited = favorited,
+                    collectCount = collectCount,
+                    commentCount = commentCount,
+                    commentsSupported = commentsSupported,
+                    onFavorite = onFavorite,
+                    onComments = onComments,
+                )
+            }
         }
         Column(
             Modifier
@@ -742,12 +816,6 @@ private fun CmsEpisodePager(
             pages.armed = true
             val stageFront = frontSlot
             val stageStandby = standbyEpisode
-            val moving = pager.scrollState != ViewPager2.SCROLL_STATE_IDLE || pages.freezeAttachments
-            if (!moving && (pages.frontSlot != stageFront || pages.standbyEpisode != stageStandby)) {
-                pages.frontSlot = stageFront
-                pages.standbyEpisode = stageStandby
-                pages.syncVisibleAttachments(pager)
-            }
             pager.isUserInputEnabled = paging
             val safe = if (count <= 0 || index !in 0 until count) -1 else index
             val idle = pager.scrollState == ViewPager2.SCROLL_STATE_IDLE
@@ -755,9 +823,39 @@ private fun CmsEpisodePager(
             val lineChanged = pages.line != lineIndex
             if (countChanged) pages.count = count
             if (lineChanged) pages.line = lineIndex
+            // Programmatic jumps (auto-next / episode sheet) change episodeIndex
+            // before ViewPager2 moves. Sync frontSlot only when the pager already
+            // shows that episode; otherwise a promote reparents the playing
+            // SurfaceView onto the old page and the new page stays black with audio.
+            val canSyncFront = CmsEpisodeAttach.canSyncFront(
+                pagerIdle = idle,
+                freezeAttachments = pages.freezeAttachments,
+                pagerItem = pager.currentItem,
+                episodeIndex = safe,
+            )
+            if (canSyncFront && (pages.frontSlot != stageFront || pages.standbyEpisode != stageStandby)) {
+                pages.frontSlot = stageFront
+                pages.standbyEpisode = stageStandby
+                pages.syncVisibleAttachments(pager)
+            }
             if (idle && safe >= 0 && (pager.currentItem != safe || lineChanged)) {
                 pages.settled = safe
+                pages.frontSlot = stageFront
+                pages.standbyEpisode = stageStandby
                 pager.setCurrentItem(safe, false)
+                // Jump may settle without a scroll callback on some builds; attach
+                // on the next frame when idle so the promoted surface lands on the
+                // new page instead of staying black.
+                pager.post {
+                    if (pages.freezeAttachments) return@post
+                    if (pager.scrollState != ViewPager2.SCROLL_STATE_IDLE) return@post
+                    pages.settled = pager.currentItem
+                    val stage = model.ui.value
+                    pages.frontSlot = stage.frontSlot
+                    pages.standbyEpisode = stage.standbyEpisode
+                    pages.syncVisibleAttachments(pager)
+                    model.onEpisodePagerIdle()
+                }
             }
             val structural = idle && (countChanged || posterChanged || lineChanged)
             if (structural) {
@@ -1540,4 +1638,459 @@ private fun applyPortraitFill(view: PlayerView, videoSize: androidx.media3.commo
     } else {
         AspectRatioFrameLayout.RESIZE_MODE_FIT
     }
+}
+
+@Composable
+private fun CmsSocialRail(
+    favorited: Boolean,
+    collectCount: Long,
+    commentCount: Long,
+    commentsSupported: Boolean,
+    onFavorite: () -> Unit,
+    onComments: () -> Unit,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        CmsSocialAction(
+            icon = if (favorited) R.drawable.ic_star_filled else R.drawable.ic_star_outline,
+            label = com.holyvideo.app.cms.DramaProgressLabel.formatCount(collectCount),
+            description = if (favorited) "取消收藏" else "收藏",
+            tint = if (favorited) Color(0xFFFFD60A) else Color.White,
+            onClick = onFavorite,
+        )
+        if (commentsSupported) {
+            CmsSocialAction(
+                icon = R.drawable.ic_comment,
+                label = com.holyvideo.app.cms.DramaProgressLabel.formatCount(commentCount),
+                description = "评论",
+                tint = Color.White,
+                onClick = onComments,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CmsSocialAction(
+    icon: Int,
+    label: String?,
+    description: String,
+    tint: Color,
+    onClick: () -> Unit,
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Image(
+            painterResource(icon),
+            contentDescription = description,
+            modifier = Modifier
+                .size(28.dp)
+                .cmsPressed(onClick = onClick),
+            colorFilter = ColorFilter.tint(tint),
+        )
+        if (label != null) {
+            Text(
+                label,
+                color = Color.White,
+                style = TextStyle(
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    shadow = Shadow(Color.Black.copy(alpha = 0.45f), Offset(0f, 1f), 2f),
+                ),
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/** Keep the first occurrence of each comment id when later pages repeat one. */
+private fun appendUniqueComments(
+    existing: List<com.holyvideo.app.cms.CmsComment>,
+    incoming: List<com.holyvideo.app.cms.CmsComment>,
+): List<com.holyvideo.app.cms.CmsComment> {
+    if (incoming.isEmpty()) return existing
+    val seen = LinkedHashSet<String>()
+    existing.forEach { comment ->
+        val id = comment.id.trim()
+        if (id.isNotEmpty()) seen += id
+    }
+    val out = ArrayList<com.holyvideo.app.cms.CmsComment>(existing.size + incoming.size)
+    out.addAll(existing)
+    incoming.forEach { comment ->
+        val id = comment.id.trim()
+        if (id.isEmpty() || id !in seen) {
+            if (id.isNotEmpty()) seen += id
+            out += comment
+        }
+    }
+    return out
+}
+
+@Composable
+private fun CmsCommentsSheet(
+    model: CmsPlayerViewModel,
+    episodeLabel: String,
+    show: Boolean,
+    onDismiss: () -> Unit,
+    onDismissFinished: () -> Unit,
+) {
+    val app = LocalContext.current.applicationContext as HolyVideoApp
+    val appearance by app.settings.appearance.collectAsStateWithLifecycle(Appearance())
+    var page by remember { mutableStateOf(1) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf("") }
+    var items by remember { mutableStateOf(listOf<com.holyvideo.app.cms.CmsComment>()) }
+    var total by remember { mutableStateOf(0) }
+    var pages by remember { mutableStateOf(1) }
+    var enterDone by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val catalogId = model.ui.value.catalogId
+    val animatorScale = rememberAnimatorScale()
+    val openMs = CmsMotionClock.panelMs(animatorScale)
+
+    // Load in the background as soon as the host is held. Do not gate the sheet
+    // open on the network — the enter slide must start on the tap.
+    LaunchedEffect(Unit) {
+        loading = true
+        error = ""
+        val result = model.loadComments(1)
+        loading = false
+        if (result == null) {
+            if (items.isEmpty()) error = "暂时读不到评论。"
+            return@LaunchedEffect
+        }
+        items = result.items
+        total = result.total
+        pages = result.pages.coerceAtLeast(1)
+    }
+
+    // Reveal list only after the open slide settles. Animator scale 0 finishes now.
+    // Keep enterDone true while closing so the exit slide still shows the list.
+    LaunchedEffect(show, openMs) {
+        if (!show) return@LaunchedEffect
+        enterDone = false
+        if (openMs <= 0) {
+            enterDone = true
+        } else {
+            delay(openMs.toLong() + 48L)
+            if (show) enterDone = true
+        }
+    }
+
+    // Later pages only while shown. Never clear [items] on dismiss.
+    LaunchedEffect(page, show) {
+        if (page <= 1 || !show) return@LaunchedEffect
+        loading = true
+        val result = model.loadComments(page)
+        loading = false
+        if (result == null) return@LaunchedEffect
+        items = appendUniqueComments(items, result.items)
+        total = result.total
+        pages = result.pages.coerceAtLeast(1)
+    }
+    LaunchedEffect(listState, items.size, page, pages, loading, show, enterDone) {
+        if (!show || !enterDone) return@LaunchedEffect
+        snapshotFlow {
+            listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+        }
+            .filterNotNull()
+            .distinctUntilChanged()
+            .collect { last ->
+                if (!loading && page < pages && last >= items.size - 3 && items.isNotEmpty()) {
+                    page += 1
+                }
+            }
+    }
+
+    // Player chrome is forced dark. Comments follow the stored appearance, like the
+    // resource page, so light and dark match the catalog shell.
+    HolyTheme(appearance) {
+        val colors = MiuixTheme.colorScheme
+        val styles = MiuixTheme.textStyles
+        // Same solid the resource page uses when page glass is unavailable.
+        val pageColor = GroupedSurface.page(colors)
+        var customBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+        LaunchedEffect(appearance.customBackground) {
+            customBitmap = if (appearance.customBackground) {
+                withContext(Dispatchers.IO) { CatalogBackgroundStore.load(app) }
+            } else {
+                null
+            }
+        }
+        val wash = CatalogWashPaint(
+            image = customBitmap,
+            photo = appearance.backgroundOpacity / 100f,
+        )
+        val barePage = appearance.customBackground
+        val sheetBackdrop = rememberCommentSheetBackdrop()
+        val title = buildString {
+            append("评论")
+            if (total > 0) {
+                append(" ")
+                append(total)
+            }
+            if (episodeLabel.isNotBlank()) {
+                append(" · ")
+                append(episodeLabel)
+            }
+        }
+        val navigationOwner = rememberNavigationEventDispatcherOwner(parent = null)
+        CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides navigationOwner) {
+            Box(Modifier.fillMaxSize()) {
+                // Rebuild the resource-page plate off-screen, then let the sheet glass
+                // sample it: CatalogWash (+ page glass when not a custom bare page).
+                if (sheetBackdrop != null) {
+                    CommentResourcePageRecording(
+                        sheetBackdrop = sheetBackdrop,
+                        wash = wash,
+                        barePage = barePage,
+                    )
+                }
+                Scaffold(
+                    containerColor = Color.Transparent,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                ) { _ ->
+                    GlassBottomSheet(
+                        onDismissRequest = onDismiss,
+                        show = show,
+                        backdrop = sheetBackdrop,
+                        progressiveBlur = false,
+                        insideMargin = DpSize(16.dp, 0.dp),
+                        material = GlassBottomSheetDefaults.material(),
+                        stroke = GlassBottomSheetDefaults.stroke(),
+                        // Resource page fallback is GroupedSurface.page, not the wash edge tone.
+                        containerColor = pageColor,
+                        title = title,
+                        onDismissFinished = onDismissFinished,
+                        endAction = {
+                            Box(
+                                Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.surfaceContainer)
+                                    .cmsPressed(onClick = onDismiss),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("×", color = colors.onSurfaceVariantSummary, style = styles.title3)
+                            }
+                        },
+                    ) { _ ->
+                        val maxList = (LocalConfiguration.current.screenHeightDp * 0.62f).dp
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(maxList)
+                                .navigationBarsPadding(),
+                        ) {
+                            // During the open slide keep one stable placeholder. Even if
+                            // comments already arrived, do not mount the list until enterDone.
+                            val showList = enterDone && items.isNotEmpty()
+                            when {
+                                showList -> {
+                                    LazyColumn(
+                                        state = listState,
+                                        modifier = Modifier.fillMaxSize(),
+                                    ) {
+                                        itemsIndexed(items, key = { index, comment ->
+                                            "comment-" + index + "-" + comment.id.ifBlank { comment.nickname }
+                                        }) { index, comment ->
+                                            CmsCommentRow(catalogId = catalogId, comment = comment)
+                                            if (index < items.lastIndex) {
+                                                Hairline()
+                                            }
+                                        }
+                                        if (loading) {
+                                            item("loading-more") {
+                                                Box(
+                                                    Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Text("加载中…", color = colors.onSurfaceVariantSummary, style = styles.footnote1)
+                                                }
+                                            }
+                                        }
+                                        item("tail-space") { Spacer(Modifier.height(12.dp)) }
+                                    }
+                                }
+                                !enterDone || loading -> {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        Text("加载中…", color = colors.onSurfaceVariantSummary, style = styles.body2)
+                                    }
+                                }
+                                error.isNotBlank() -> {
+                                    Text(
+                                        error,
+                                        color = colors.onSurfaceVariantSummary,
+                                        style = styles.body2,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
+                                    )
+                                }
+                                else -> {
+                                    Text(
+                                        "这一集还没有评论。",
+                                        color = colors.onSurfaceVariantSummary,
+                                        style = styles.body2,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Off-screen recording that matches [PagePlate] on the resource page.
+ *
+ * Default: shell wash under [catalogPageGlass], then the sheet samples that frosted
+ * page. Custom background ([barePage]): resource pages paint [CatalogWash] only, so
+ * the sheet samples that wash. Without a runtime shader the sheet uses
+ * [GroupedSurface.page] via containerColor and skips this recording.
+ */
+@Composable
+private fun CommentResourcePageRecording(
+    sheetBackdrop: LayerBackdrop,
+    wash: CatalogWashPaint,
+    barePage: Boolean,
+) {
+    val washBackdrop = rememberLayerBackdrop()
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = 0f }
+            .layerBackdrop(washBackdrop),
+    ) {
+        CatalogWash(image = wash.image, photo = wash.photo)
+    }
+    if (barePage) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = 0f }
+                .layerBackdrop(sheetBackdrop),
+        ) {
+            CatalogWash(image = wash.image, photo = wash.photo)
+        }
+    } else {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = 0f }
+                .layerBackdrop(sheetBackdrop)
+                .catalogPageGlass(washBackdrop),
+        )
+    }
+}
+
+@Composable
+private fun rememberCommentSheetBackdrop(): LayerBackdrop? {
+    if (!isRuntimeShaderSupported()) return null
+    return rememberLayerBackdrop()
+}
+
+@Composable
+private fun CmsCommentRow(
+    catalogId: String,
+    comment: com.holyvideo.app.cms.CmsComment,
+) {
+    val colors = MiuixTheme.colorScheme
+    val styles = MiuixTheme.textStyles
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        CmsCommentAvatar(catalogId = catalogId, nickname = comment.nickname, avatar = comment.avatar)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    comment.nickname.ifBlank { "用户" },
+                    color = colors.onSurface,
+                    style = styles.body1,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                val timeLabel = CmsCommentTime.display(comment.time)
+                if (timeLabel.isNotBlank()) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        timeLabel,
+                        color = colors.onSurfaceVariantSummary,
+                        style = styles.footnote2,
+                        maxLines = 1,
+                    )
+                }
+            }
+            Text(
+                comment.text,
+                color = colors.onSurface,
+                style = styles.body2,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            if (comment.likeCount > 0) {
+                Text(
+                    "♡ " + comment.likeCount,
+                    color = colors.onSurfaceVariantSummary,
+                    style = styles.footnote2,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CmsCommentAvatar(
+    catalogId: String,
+    nickname: String,
+    avatar: String,
+) {
+    val glyph = nickname.trim().firstOrNull()?.toString() ?: "?"
+    val tint = commentAvatarColor(nickname)
+    Box(
+        Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(tint),
+        contentAlignment = Alignment.Center,
+    ) {
+        val bitmap = if (catalogId.isNotBlank() && avatar.isNotBlank()) {
+            rememberPluginBitmap(catalogId, avatar)
+        } else {
+            null
+        }
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text(glyph, color = Color.White, style = MiuixTheme.textStyles.body1)
+        }
+    }
+}
+
+private fun commentAvatarColor(seed: String): Color {
+    val palette = listOf(
+        Color(0xFF7C4DFF),
+        Color(0xFF5C6BC0),
+        Color(0xFF26A69A),
+        Color(0xFFEF5350),
+        Color(0xFFFFA726),
+        Color(0xFF42A5F5),
+        Color(0xFFAB47BC),
+        Color(0xFF66BB6A),
+    )
+    if (seed.isBlank()) return palette[0]
+    var hash = 0
+    for (ch in seed) hash = hash * 31 + ch.code
+    return palette[kotlin.math.abs(hash) % palette.size]
 }

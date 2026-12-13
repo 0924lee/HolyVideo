@@ -17,6 +17,12 @@ data class CmsPlaybackSession(
     val lazyPlayback: Boolean = false,
     val stream: String = "",
     val attachSite: Boolean = false,
+    /**
+     * Milliseconds to start at when this session was opened from local watch history
+     * (home drama widget or drama space). 0 means no history start. Applied on the
+     * first open regardless of the "记忆播放进度" switch; cleared on line/episode change.
+     */
+    val startPositionMs: Long = 0L,
 )
 
 /**
@@ -45,6 +51,7 @@ object CmsSessions {
         lazyPlayback: Boolean = false,
         stream: String = "",
         attachSite: Boolean = false,
+        startPositionMs: Long = 0L,
     ): CmsPlaybackSession {
         val remembered = lineMemory[CmsProgress.lineMemory(catalogId, vodId)]
         val line = if (remembered != null && remembered in lines.indices) remembered else lineIndex
@@ -62,6 +69,7 @@ object CmsSessions {
             lazyPlayback = lazyPlayback,
             stream = stream.trim(),
             attachSite = attachSite,
+            startPositionMs = startPositionMs.coerceAtLeast(0L),
         )
         put(session)
         return session

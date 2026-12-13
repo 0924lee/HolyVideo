@@ -63,7 +63,19 @@ data class CmsPlayerUi(
     val standbyEpisode: Int = -1,
     val waitSinceMs: Long = 0L,
     val rateLabel: String? = null,
+    val catalogId: String = "",
+    val vodId: String = "",
+    val favorited: Boolean = false,
+    val collectCount: Long = 0L,
+    val commentCount: Long = 0L,
+    val commentsSupported: Boolean = false,
+    val stream: String = "",
+    val score: String = "",
+    val categoryTag: String = "",
+    val totalEpisodes: Int = 0,
+    val finished: Int = -1,
 )
+
 
 class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val graph = app as HolyVideoApp
@@ -97,6 +109,8 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     private var settings = PlayerSettings()
     private var started = false
     private var pendingSeekMs = -1L
+    /** History start for a session opened from the drama widget / drama space; 0 once consumed or switched. */
+    private var historyStartMs = 0L
     private var pendingSeekResume = true
     private var seekWait: CmsSeekWait.Tracker? = null
     private val resolvedPlayback = ConcurrentHashMap<String, com.holyvideo.app.plugin.PluginPlayResult>()
@@ -217,9 +231,11 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             session = loaded
+            historyStartMs = loaded.startPositionMs.coerceAtLeast(0L)
             settings = graph.settings.readPlayer()
+            loadSocial(loaded)
             val opening = CmsOpeningSpeed.sessionStart()
-            playback.apply(settings.copy(speed = opening))
+            applyPlaybackSettings(settings.copy(speed = opening))
             publish(loaded, opening)
             if (settings.confirmMobileData && CmsExoPlayback.onCellular(getApplication())) {
                 _ui.update { it.copy(confirmMobile = true, showPoster = false) }
@@ -298,6 +314,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         remember()
         resetRetryBudget(cancelJob = true)
         cancelOpenWatchdog()
+        historyStartMs = 0L
         val next = loaded.copy(lineIndex = index)
         session = next
         CmsSessions.rememberLine(next.catalogId, next.vodId, index)
@@ -336,6 +353,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         remember()
         resetRetryBudget(cancelJob = true)
         cancelOpenWatchdog()
+        historyStartMs = 0L
         val next = loaded.copy(episodeIndex = index)
         session = next
         publish(next, CmsOpeningSpeed.withinSession(_ui.value.speed))
@@ -486,7 +504,9 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun remember() {
         val loaded = session ?: return
         val position = playback.position()
+        val duration = playback.player.duration.coerceAtLeast(0L)
         rememberWatch(loaded, if (settings.resumePosition) position else 0L)
+        rememberDramaHistory(loaded, position, duration)
         if (!settings.resumePosition) return
         val episode = loaded.lines.getOrNull(loaded.lineIndex)?.episodes?.getOrNull(loaded.episodeIndex) ?: return
         val key = CmsProgress.key(loaded.catalogId, loaded.vodId, loaded.lines[loaded.lineIndex].name, loaded.episodeIndex)
@@ -497,6 +517,110 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         if (episode.url.isBlank()) return
+    }
+
+    private fun loadSocial(loaded: CmsPlaybackSession) {
+        viewModelScope.launch {
+            val favorited = runCatching {
+                graph.repository.dramaSpace.isFavorite(loaded.catalogId, loaded.vodId)
+            }.getOrDefault(false)
+            var collect = 0L
+            var comment = 0L
+            var commentsSupported = false
+            var score = ""
+            var tag = loaded.kind
+            var total = loaded.lines.maxOfOrNull { it.episodes.size } ?: 0
+            var finished = -1
+            runCatching {
+                val doc = graph.repository.plugins.document(loaded.catalogId)
+                commentsSupported = doc.capabilities.comments
+            }
+            runCatching {
+                val detail = if (loaded.lazyPlayback) {
+                    graph.repository.plugins.detail(loaded.catalogId, loaded.vodId, loaded.stream)
+                } else {
+                    graph.repository.cms.detail(loaded.catalogId, loaded.vodId)
+                }
+                collect = detail.counts.collect
+                comment = detail.counts.comment
+                score = detail.item.score
+                tag = detail.item.typeName.ifBlank { detail.item.tag }.ifBlank { loaded.kind }
+                if (detail.totalEpisodes > 0) total = detail.totalEpisodes
+                finished = detail.finished
+            }
+            _ui.update {
+                it.copy(
+                    catalogId = loaded.catalogId,
+                    vodId = loaded.vodId,
+                    favorited = favorited,
+                    collectCount = collect,
+                    commentCount = comment,
+                    commentsSupported = commentsSupported,
+                    stream = loaded.stream,
+                    score = score,
+                    categoryTag = tag,
+                    totalEpisodes = total,
+                    finished = finished,
+                )
+            }
+        }
+    }
+
+    fun toggleFavorite() {
+        val loaded = session ?: return
+        val ui = _ui.value
+        viewModelScope.launch {
+            val next = runCatching {
+                graph.repository.dramaSpace.toggleFavorite(
+                    siteKey = loaded.catalogId,
+                    dramaId = loaded.vodId,
+                    title = loaded.title,
+                    coverUrl = loaded.poster,
+                    rating = ui.score,
+                    categoryTag = ui.categoryTag,
+                    totalEpisodes = ui.totalEpisodes,
+                    finished = ui.finished,
+                    stream = loaded.stream,
+                )
+            }.getOrDefault(ui.favorited)
+            _ui.update { it.copy(favorited = next) }
+        }
+    }
+
+    suspend fun loadComments(page: Int = 1): com.holyvideo.app.cms.CmsCommentPage? {
+        val loaded = session ?: return null
+        if (!loaded.lazyPlayback) return null
+        val ep = (_ui.value.episodeIndex + 1).coerceAtLeast(1)
+        return runCatching {
+            graph.repository.plugins.comments(loaded.catalogId, loaded.vodId, ep, page)
+        }.getOrNull()
+    }
+
+    private fun rememberDramaHistory(loaded: CmsPlaybackSession, positionMs: Long, durationMs: Long) {
+        val line = loaded.lines.getOrNull(loaded.lineIndex) ?: return
+        val episode = line.episodes.getOrNull(loaded.episodeIndex)
+        val ui = _ui.value
+        viewModelScope.launch {
+            runCatching {
+                graph.repository.dramaSpace.rememberWatch(
+                    siteKey = loaded.catalogId,
+                    dramaId = loaded.vodId,
+                    title = loaded.title,
+                    coverUrl = loaded.poster,
+                    episodeIndex = loaded.episodeIndex,
+                    episodeTitle = episode?.title.orEmpty().ifBlank { ui.episodeTitle },
+                    lineIndex = loaded.lineIndex,
+                    lineName = line.name,
+                    totalEpisodes = ui.totalEpisodes.takeIf { it > 0 } ?: line.episodes.size,
+                    positionMs = positionMs.coerceAtLeast(0L),
+                    durationMs = durationMs.coerceAtLeast(0L),
+                    stream = loaded.stream,
+                    score = ui.score,
+                    categoryTag = ui.categoryTag,
+                    finished = ui.finished,
+                )
+            }
+        }
     }
 
     private fun rememberWatch(loaded: CmsPlaybackSession, positionMs: Long) {
@@ -566,7 +690,13 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
             CmsPlayHeaders.remember(play.url, play.headers)
         }
         val key = CmsProgress.key(loaded.catalogId, loaded.vodId, line.name, loaded.episodeIndex)
-        val saved = if (positionOverride != null) {
+        val saved = if (positionOverride != null && positionOverride > 0L) {
+            positionOverride
+        } else if (historyStartMs > 0L) {
+            // Opened from local watch history: use its stored position even when
+            // "记忆播放进度" is off, including retries that report position 0.
+            historyStartMs
+        } else if (positionOverride != null) {
             positionOverride
         } else if (settings.resumePosition) {
             PlayerSettings.resumeSeek(graph.settings.readResumeMap()[key] ?: 0L, 0L, true)
@@ -1216,10 +1346,40 @@ private suspend fun resolveLazy(
         _ui.update { it.copy(positionMs = clamped, playing = pendingSeekResume) }
     }
 
+    private fun applyPlaybackSettings(next: PlayerSettings) {
+        playbackA.apply(next)
+        playbackB.apply(next)
+    }
+
+    /** Re-read so a switch changed in settings, or the value stored before this player opened, is the one used. */
+    fun reloadPlaybackSettings() {
+        viewModelScope.launch {
+            val loaded = try {
+                graph.settings.readPlayer()
+            } catch (_: Exception) {
+                return@launch
+            }
+            settings = loaded
+            applyPlaybackSettings(loaded)
+        }
+    }
+
     private fun onPlaybackEnded() {
         if (_ui.value.wait == CmsWait.Seeking || _ui.value.wait == CmsWait.Buffering) {
             markWait(CmsWaitEvent.PausedReady)
         }
+        viewModelScope.launch {
+            settings = try {
+                graph.settings.readPlayer()
+            } catch (_: Exception) {
+                settings
+            }
+            applyPlaybackSettings(settings)
+            finishEnded()
+        }
+    }
+
+    private fun finishEnded() {
         val hasNext = _ui.value.episodeIndex + 1 < _ui.value.episodeTitles.size
         when (PlaybackAdvance.afterEnded(settings.loop, settings.autoNext, hasNext)) {
             PlaybackAdvance.Action.ReplayCurrent -> {

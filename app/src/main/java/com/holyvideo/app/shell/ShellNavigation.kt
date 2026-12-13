@@ -6,7 +6,7 @@ package com.holyvideo.app.shell
  */
 enum class MainTab { Play, Resources, Settings }
 
-enum class ShellPage { Root, Theme, Import, About, CmsSource, CmsList, CmsDetail }
+enum class ShellPage { Root, Theme, Import, About, CmsSource, CmsList, CmsDetail, CmsDramaSpace }
 
 data class CmsFrame(val vodId: String, val title: String, val pic: String, val stream: String = "")
 
@@ -85,6 +85,21 @@ object ShellNavigation {
         )
     }
 
+    fun openDramaSpace(place: ShellPlace, focus: String = "history"): ShellPlace {
+        return place.copy(
+            tab = MainTab.Resources,
+            page = ShellPage.CmsDramaSpace,
+            cmsListKind = focus,
+            cmsListId = "",
+            cmsListTitle = "",
+            cmsVodId = "",
+            cmsTitle = "",
+            cmsPic = "",
+            cmsStream = "",
+            cmsBack = emptyList(),
+        )
+    }
+
     fun openCmsDetail(place: ShellPlace, vodId: String, title: String, pic: String, stream: String = ""): ShellPlace {
         val back = if (place.page == ShellPage.CmsDetail && place.cmsVodId.isNotBlank() && place.cmsVodId != vodId) {
             place.cmsBack + CmsFrame(place.cmsVodId, place.cmsTitle, place.cmsPic, place.cmsStream)
@@ -108,6 +123,17 @@ object ShellNavigation {
      * Playback itself is the root, so the activity can finish.
      */
     fun back(place: ShellPlace): ShellPlace? = when (place.page) {
+        ShellPage.CmsDramaSpace -> place.copy(
+            page = ShellPage.CmsSource,
+            cmsListKind = "",
+            cmsListId = "",
+            cmsListTitle = "",
+            cmsVodId = "",
+            cmsTitle = "",
+            cmsPic = "",
+            cmsStream = "",
+            cmsBack = emptyList(),
+        )
         ShellPage.CmsDetail -> {
             val previous = place.cmsBack.lastOrNull()
             if (previous != null) {
@@ -118,6 +144,18 @@ object ShellNavigation {
                     cmsPic = previous.pic,
                     cmsStream = previous.stream,
                     cmsBack = place.cmsBack.dropLast(1),
+                )
+            } else if (
+                place.cmsListKind == "favorites" ||
+                place.cmsListKind == "history"
+            ) {
+                place.copy(
+                    page = ShellPage.CmsDramaSpace,
+                    cmsVodId = "",
+                    cmsTitle = "",
+                    cmsPic = "",
+                    cmsStream = "",
+                    cmsBack = emptyList(),
                 )
             } else if (place.cmsListKind.isNotBlank()) {
                 place.copy(

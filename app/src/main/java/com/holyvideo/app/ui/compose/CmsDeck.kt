@@ -112,6 +112,15 @@ internal fun CmsListSlides(place: ShellPlace, library: LibraryViewModel) {
                     onOpenList = { kind, id, title ->
                         library.requestPlace(ShellNavigation.openCmsList(shown, kind, id, title))
                     },
+                    onOpenFavorites = {
+                        library.requestPlace(ShellNavigation.openDramaSpace(shown, com.holyvideo.app.cms.DramaSpaceStore.FOCUS_FAVORITES))
+                    },
+                    onOpenHistory = {
+                        library.requestPlace(ShellNavigation.openDramaSpace(shown, com.holyvideo.app.cms.DramaSpaceStore.FOCUS_HISTORY))
+                    },
+                    onContinueWatch = {
+                        library.requestPlace(ShellNavigation.openDramaSpace(shown, com.holyvideo.app.cms.DramaSpaceStore.FOCUS_HISTORY))
+                    },
                 )
             }
         }
