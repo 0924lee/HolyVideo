@@ -16,11 +16,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -34,6 +36,7 @@ internal fun PromptDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     notes: List<Pair<String, List<String>>>? = null,
+    panelColor: Color? = null,
     extra: @Composable () -> Unit = {},
 ) {
     val colors = MiuixTheme.colorScheme
@@ -58,7 +61,17 @@ internal fun PromptDialog(
                 availableDp = maxHeight.value.toInt(),
                 chromeDp = PortraitSheet.PROMPT_CHROME_DP,
             ).dp
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = if (panelColor != null) {
+                    CardDefaults.defaultColors(
+                        color = panelColor,
+                        contentColor = colors.onSurface,
+                    )
+                } else {
+                    CardDefaults.defaultColors()
+                },
+            ) {
                 Column(
                     Modifier
                         .heightIn(max = cap)

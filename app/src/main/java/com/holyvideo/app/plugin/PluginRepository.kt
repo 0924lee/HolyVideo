@@ -45,7 +45,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
 
 internal fun acceptedPlaybackUrl(url: String): String {
     if (url.isBlank()) throw PluginInputException("没有可播地址。")
@@ -54,6 +56,13 @@ internal fun acceptedPlaybackUrl(url: String): String {
     if (CmsUrls.blockedHost(CmsUrls.host(url))) throw PluginInputException("播放地址不能指向内网或本机。")
     return url
 }
+
+data class PluginAuthStatus(
+    val accountEnabled: Boolean,
+    val loggedIn: Boolean,
+    val loginFields: List<PluginAccountField>,
+    val submitLabel: String,
+)
 
 class PluginRepository(
     context: Context,
@@ -709,6 +718,48 @@ class PluginRepository(
         val jar = PluginCookieJars.of(catalogId)
         jar.replaceHost(host, parsed.cookies)
         "已保存 " + parsed.count + " 条 Cookie（仅显示名称，不含值）。"
+    }
+
+    suspend fun clearCookies(catalogId: String): String = withContext(Dispatchers.IO) {
+        load(catalogId)
+        PluginCookieJars.drop(catalogId)
+        "已清除本源 Cookie。"
+    }
+
+    suspend fun authStatus(catalogId: String): PluginAuthStatus = withContext(Dispatchers.IO) {
+        val document = load(catalogId)
+        val storage = sharedStorage(catalogId)
+        val token = storage.get(AUTH_TOKEN_KEY).orEmpty()
+        PluginAuthStatus(
+            accountEnabled = document.capabilities.account && document.accountLogin != null,
+            loggedIn = token.isNotBlank(),
+            loginFields = document.accountLogin?.fields.orEmpty(),
+            submitLabel = document.accountLogin?.submitLabel?.ifBlank { "登录" } ?: "登录",
+        )
+    }
+
+    suspend fun login(catalogId: String, fields: Map<String, String>): String = withContext(Dispatchers.IO) {
+        val document = load(catalogId)
+        if (!document.capabilities.account || document.accountLogin == null) {
+            throw PluginInputException("这个源没有账号登录。")
+        }
+        val args = buildJsonObject {
+            fields.forEach { (key, value) -> put(key, value) }
+        }.toString()
+        invoke(catalogId, "login", args)
+        memories[catalogId]?.let { flushStorage(catalogId, it) }
+        "已登录。"
+    }
+
+    suspend fun logout(catalogId: String): String = withContext(Dispatchers.IO) {
+        load(catalogId)
+        runCatching { invoke(catalogId, "logout", "{}") }
+        withSession(catalogId) { live ->
+            live.host.authToken = ""
+            live.storage.set(AUTH_TOKEN_KEY, null)
+        }
+        memories[catalogId]?.let { flushStorage(catalogId, it) }
+        "已退出登录。"
     }
 
     private fun captureChallengeCookies(catalogId: String, origin: String) {
@@ -1441,9 +1492,30 @@ class PluginRepository(
     private suspend fun fetchText(url: String): String {
         if (!url.startsWith("https://")) throw PluginInputException("更新地址只接受 HTTPS。")
         if (CmsUrls.blockedHost(CmsUrls.host(url))) throw PluginInputException("不能访问内网或本机地址。")
-        val response = wire.exchange(PluginHttpRequest(url, "GET", emptyMap(), ByteArray(0), PluginHost.DEFAULT_TIMEOUT))
-        if (!response.ok) throw PluginInputException("更新请求失败（${response.status}）。")
-        return response.body.toString(Charsets.UTF_8)
+        var current = url
+        repeat(com.holyvideo.app.cms.SubscriptionFetcher.MAX_HOPS) {
+            if (!current.startsWith("https://")) throw PluginInputException("更新地址只接受 HTTPS。")
+            if (CmsUrls.blockedHost(CmsUrls.host(current))) throw PluginInputException("不能访问内网或本机地址。")
+            val response = wire.exchange(
+                PluginHttpRequest(current, "GET", emptyMap(), ByteArray(0), PluginHost.DEFAULT_TIMEOUT),
+            )
+            if (response.status in 300..399) {
+                val location = response.headers.entries
+                    .firstOrNull { it.key.equals("location", true) }
+                    ?.value
+                    .orEmpty()
+                    .trim()
+                if (location.isBlank()) throw PluginInputException("重定向没有目标地址。")
+                val next = com.holyvideo.app.cms.SubscriptionFetcher.resolve(current, location)
+                if (!next.startsWith("https://")) throw PluginInputException("重定向到了非 HTTPS 地址。")
+                if (CmsUrls.blockedHost(CmsUrls.host(next))) throw PluginInputException("不能访问内网或本机地址。")
+                current = next
+                return@repeat
+            }
+            if (!response.ok) throw PluginInputException("更新请求失败（${response.status}）。")
+            return response.body.toString(Charsets.UTF_8)
+        }
+        throw PluginInputException("重定向次数太多。")
     }
 
     private fun split(raw: String): List<String> = raw.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()

@@ -12,6 +12,7 @@ import com.holyvideo.app.catalog.SourceKind
 import com.holyvideo.app.cms.CmsDetail
 import com.holyvideo.app.cms.CmsCardSeed
 import com.holyvideo.app.cms.CmsError
+import com.holyvideo.app.cms.CmsUrls
 import com.holyvideo.app.cms.CmsImportPlan
 import com.holyvideo.app.cms.CmsPlayRoute
 import com.holyvideo.app.cms.CmsProbeResult
@@ -101,9 +102,48 @@ data class SubscriptionPreviewUi(
     val listedApis: Set<String> = emptySet(),
 )
 
+data class SourceImportOffer(
+    val document: PluginDocument,
+    val name: String,
+    val version: String,
+    val author: String,
+    val description: String,
+    val sizeLabel: String,
+    val sourceHost: String,
+    val sourceUrl: String,
+    val originsLabel: String,
+    val capabilityTags: List<String>,
+    val signaturePresent: Boolean,
+    val installed: Boolean,
+) {
+    val kindLabel: String
+        get() {
+            val kind = if (installed) "已安装" else "新视频源"
+            return if (author.isBlank()) kind else "$kind · $author"
+        }
+
+    val signatureLabel: String
+        get() = if (signaturePresent) "已签名" else "未签名"
+}
+
+sealed class SourceImportUi {
+    data object Hidden : SourceImportUi()
+    data class Loading(val sourceHost: String, val progress: String) : SourceImportUi()
+    data class Ready(val offer: SourceImportOffer) : SourceImportUi()
+    data class Failed(val message: String, val sourceHost: String) : SourceImportUi()
+}
+
 sealed class LibraryPrompt {
     data class Login(val message: String) : LibraryPrompt()
-    data class PluginCookie(val catalogId: String, val title: String, val summary: String) : LibraryPrompt()
+    data class PluginManage(
+        val catalogId: String,
+        val title: String,
+        val cookieSummary: String,
+        val accountEnabled: Boolean,
+        val loggedIn: Boolean,
+        val loginFields: List<com.holyvideo.app.plugin.PluginAccountField>,
+        val submitLabel: String,
+    ) : LibraryPrompt()
     data class Configure(val id: String, val title: String, val message: String) : LibraryPrompt()
     data class Notice(val title: String, val message: String) : LibraryPrompt()
 }
@@ -131,6 +171,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private val _pluginProbe = MutableStateFlow<Map<String, String>>(emptyMap())
     val pluginProbe: StateFlow<Map<String, String>> = _pluginProbe.asStateFlow()
     private var pluginDocuments: List<PluginDocument> = emptyList()
+    private val _sourceImport = MutableStateFlow<SourceImportUi>(SourceImportUi.Hidden)
+    val sourceImport: StateFlow<SourceImportUi> = _sourceImport.asStateFlow()
+    private var sourceImportJob: Job? = null
+    private var offerSourceUrl: String = ""
+    private var offerSourceHost: String = ""
     private val _pluginSheet = MutableStateFlow<PluginSheet?>(null)
     val pluginSheet: StateFlow<PluginSheet?> = _pluginSheet.asStateFlow()
     private val _pluginUpdating = MutableStateFlow("")
@@ -282,11 +327,16 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun previewSubscriptionText(text: String) {
-        viewModelScope.launch {
+        sourceImportJob?.cancel()
+        sourceImportJob = viewModelScope.launch {
             _subscriptionBusy.value = true
             _subscriptionError.value = ""
             try {
-                applyImportDecision(ImportFormatRouter.route(text), fallbackText = text)
+                val decision = ImportFormatRouter.route(text)
+                beginSourceImportIfNeeded(decision, text)
+                applyImportDecision(decision, fallbackText = text)
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
             } catch (error: Exception) {
                 showImportError(importFailureMessage(error, "解析失败"))
             } finally {
@@ -296,13 +346,18 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun previewSubscriptionFile(uri: Uri) {
-        viewModelScope.launch {
+        sourceImportJob?.cancel()
+        sourceImportJob = viewModelScope.launch {
             _subscriptionBusy.value = true
             _subscriptionError.value = ""
             try {
                 val file = repository.readUri(uri)
                 val text = LibraryRepository.decode(file.bytes)
-                applyImportDecision(ImportFormatRouter.route(text), fallbackText = text)
+                val decision = ImportFormatRouter.route(text)
+                beginSourceImportIfNeeded(decision, text)
+                applyImportDecision(decision, fallbackText = text)
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
             } catch (error: Exception) {
                 showImportError(error.message ?: "读不到文件")
             } finally {
@@ -312,11 +367,17 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun previewSubscriptionUrl(raw: String) {
-        viewModelScope.launch {
+        sourceImportJob?.cancel()
+        sourceImportJob = viewModelScope.launch {
             _subscriptionBusy.value = true
             _subscriptionError.value = ""
             try {
-                applyImportDecision(ImportFormatRouter.route(raw.trim()), fallbackText = raw.trim())
+                val text = raw.trim()
+                val decision = ImportFormatRouter.route(text)
+                beginSourceImportIfNeeded(decision, text)
+                applyImportDecision(decision, fallbackText = text)
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
             } catch (error: Exception) {
                 showImportError(importFailureMessage(error, "拉取失败"))
             } finally {
@@ -331,7 +392,18 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             is ImportDecision.Plugin -> presentPlugins(listOf(decision.document))
             is ImportDecision.Plugins -> presentPlugins(decision.documents, skipped = decision.skipped)
             is ImportDecision.Fetch -> {
-                val body = repository.plugins.fetchBody(decision.url)
+                // 1.7.180 起 Fetch 误走插件 fetchBody（不跟重定向、不 reveal），
+                // 订阅清单 URL 一旦 302 就整段失败。改回 SubscriptionFetcher：
+                // HTTPS 重定向 + CmsPayload.reveal；失败时再退回带重定向的插件拉取。
+                offerSourceUrl = decision.url
+                offerSourceHost = CmsUrls.host(decision.url).ifBlank { offerSourceHost.ifBlank { "远程源" } }
+                if (_sourceImport.value is SourceImportUi.Loading) {
+                    _sourceImport.value = SourceImportUi.Loading(
+                        offerSourceHost,
+                        "正在获取远程分享链接…",
+                    )
+                }
+                val body = fetchImportPayload(decision.url)
                 when (val next = ImportFormatRouter.route(body)) {
                     is ImportDecision.Fetch -> showImportError("地址返回的还是链接，请粘贴插件包或订阅清单。")
                     is ImportDecision.Plain -> applyPlainImport(body)
@@ -345,6 +417,18 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private suspend fun fetchImportPayload(url: String): String {
+        return try {
+            repository.cms.fetchList(url)
+        } catch (first: Exception) {
+            try {
+                repository.plugins.fetchBody(url)
+            } catch (_: Exception) {
+                throw first
+            }
+        }
+    }
+
     private suspend fun applyPlainImport(text: String) {
         if (!SubscriptionParser.looksLike(text)) {
             showImportError("这不是资源站订阅清单。")
@@ -354,6 +438,15 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun showImportError(message: String) {
+        // 源导入加载面板在显示时，失败留在面板上显示原因，不再跳到导入页。
+        val current = _sourceImport.value
+        if (current is SourceImportUi.Loading) {
+            _sourceImport.value = SourceImportUi.Failed(
+                message,
+                current.sourceHost.ifBlank { offerSourceHost },
+            )
+            return
+        }
         _subscriptionError.value = message
         requestPlace(ShellNavigation.openImport())
     }
@@ -712,20 +805,121 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+
+    private fun beginSourceImportIfNeeded(decision: ImportDecision, raw: String) {
+        when (decision) {
+            is ImportDecision.Fetch -> {
+                // 外部 hghubx:// 一键导入才先升起加载面板；普通订阅 URL 仍走导入页。
+                if (!raw.startsWith("hghubx://", ignoreCase = true)) return
+                val host = CmsUrls.host(decision.url).ifBlank { "远程源" }
+                offerSourceUrl = decision.url
+                offerSourceHost = host
+                _sourceImport.value = SourceImportUi.Loading(host, "正在获取远程分享链接…")
+            }
+            is ImportDecision.Plugin -> {
+                offerSourceUrl = ""
+                offerSourceHost = "本地分享"
+                _sourceImport.value = SourceImportUi.Loading("本地分享", "正在解析视频源…")
+            }
+            is ImportDecision.Plugins -> {
+                if (decision.documents.size == 1) {
+                    offerSourceUrl = ""
+                    offerSourceHost = "本地分享"
+                    _sourceImport.value = SourceImportUi.Loading("本地分享", "正在解析视频源…")
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    private suspend fun presentSourceOffer(document: PluginDocument, installedIds: Set<String>) {
+        val host = offerSourceHost.ifBlank {
+            document.origins.firstOrNull()?.let { CmsUrls.host(it) }.orEmpty().ifBlank { "本地分享" }
+        }
+        val installed = document.id in installedIds || document.catalogId in installedIds
+        val bytes = document.rawJson.toByteArray(Charsets.UTF_8).size
+        _pluginPreview.value = null
+        _pluginProbe.value = emptyMap()
+        _sourceImport.value = SourceImportUi.Ready(
+            SourceImportOffer(
+                document = document,
+                name = document.name,
+                version = document.version,
+                author = document.author,
+                description = document.description,
+                sizeLabel = formatSourceBytes(bytes),
+                sourceHost = host,
+                sourceUrl = offerSourceUrl.ifBlank { document.updateUrls.firstOrNull().orEmpty() },
+                originsLabel = (document.origins + document.publishOrigins).distinct().joinToString("\n"),
+                capabilityTags = document.capabilities.tags(),
+                signaturePresent = document.signaturePresent,
+                installed = installed,
+            ),
+        )
+    }
+
+    fun dismissSourceImport() {
+        sourceImportJob?.cancel()
+        sourceImportJob = null
+        _sourceImport.value = SourceImportUi.Hidden
+        offerSourceUrl = ""
+        offerSourceHost = ""
+        if (_pluginPreview.value == null) {
+            pluginDocuments = emptyList()
+        }
+    }
+
+    fun confirmSourceImport() {
+        val ready = _sourceImport.value as? SourceImportUi.Ready ?: return
+        val document = ready.offer.document
+        sourceImportJob?.cancel()
+        sourceImportJob = viewModelScope.launch {
+            _subscriptionBusy.value = true
+            try {
+                repository.plugins.install(listOf(document), ready.offer.sourceUrl)
+                val message = "已导入 " + ready.offer.name + " v" + ready.offer.version
+                dismissSourceImport()
+                _toasts.emit(message)
+                val summaries = runCatching { repository.plugins.summaries() }.getOrDefault(emptyMap())
+                _ui.update { it.copy(pluginSummaries = summaries) }
+                requestPlace(ShellPlace(com.holyvideo.app.shell.MainTab.Resources))
+            } catch (error: Exception) {
+                _sourceImport.value = SourceImportUi.Failed(
+                    error.message ?: "导入失败",
+                    ready.offer.sourceHost,
+                )
+            } finally {
+                _subscriptionBusy.value = false
+            }
+        }
+    }
+
+    private fun formatSourceBytes(bytes: Int): String {
+        if (bytes < 1024) return bytes.toString() + " B"
+        val kb = bytes / 1024.0
+        return if (kb < 10.0) String.format("%.1f KB", kb) else String.format("%.0f KB", kb)
+    }
+
     private suspend fun presentPlugins(documents: List<PluginDocument>, skipped: List<String> = emptyList()) {
         pluginDocuments = documents
         val installed = repository.plugins.installedIds()
-        _pluginPreview.value = PluginPreviewUi(PluginPreview.items(documents, installed))
-        _pluginProbe.value = emptyMap()
         _subscriptionError.value = if (skipped.isEmpty()) {
             ""
         } else {
-            "已跳过 ${skipped.size} 个源：${skipped.joinToString("；")}"
+            "已跳过 " + skipped.size + " 个源：" + skipped.joinToString("；")
         }
+        if (documents.size == 1) {
+            presentSourceOffer(documents.single(), installed)
+            return
+        }
+        _sourceImport.value = SourceImportUi.Hidden
+        _pluginPreview.value = PluginPreviewUi(PluginPreview.items(documents, installed))
+        _pluginProbe.value = emptyMap()
         requestPlace(ShellNavigation.openImport())
     }
 
     private suspend fun presentSubscription(draft: SubscriptionDraft, notice: String) {
+        _sourceImport.value = SourceImportUi.Hidden
         if (draft.sources.isNotEmpty()) subscriptionSources = draft.sources
         subscriptionNotice = notice
         val installed = repository.catalogList()
@@ -1072,12 +1266,25 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         _ui.value.catalogs.firstOrNull { it.id == id }?.displayTitle() ?: "目录"
 
 
-    fun openPluginCookie(catalogId: String) {
+    fun openPluginManage(catalogId: String) {
         viewModelScope.launch {
             val catalog = _ui.value.catalogs.firstOrNull { it.id == catalogId } ?: return@launch
             if (catalog.sourcePlatform != com.holyvideo.app.plugin.PluginRepository.PLATFORM) return@launch
             val summary = repository.plugins.cookieSummary(catalogId)
-            _prompts.emit(LibraryPrompt.PluginCookie(catalogId, catalog.displayTitle(), summary))
+            val auth = runCatching { repository.plugins.authStatus(catalogId) }.getOrElse {
+                com.holyvideo.app.plugin.PluginAuthStatus(false, false, emptyList(), "登录")
+            }
+            _prompts.emit(
+                LibraryPrompt.PluginManage(
+                    catalogId = catalogId,
+                    title = catalog.displayTitle(),
+                    cookieSummary = summary,
+                    accountEnabled = auth.accountEnabled,
+                    loggedIn = auth.loggedIn,
+                    loginFields = auth.loginFields,
+                    submitLabel = auth.submitLabel,
+                ),
+            )
         }
     }
 
@@ -1088,6 +1295,36 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 _toasts.tryEmit(message)
             } catch (error: Exception) {
                 _toasts.tryEmit(error.message ?: "Cookie 保存失败")
+            }
+        }
+    }
+
+    fun clearPluginCookies(catalogId: String) {
+        viewModelScope.launch {
+            try {
+                _toasts.tryEmit(repository.plugins.clearCookies(catalogId))
+            } catch (error: Exception) {
+                _toasts.tryEmit(error.message ?: "清除 Cookie 失败")
+            }
+        }
+    }
+
+    fun loginPlugin(catalogId: String, fields: Map<String, String>) {
+        viewModelScope.launch {
+            try {
+                _toasts.tryEmit(repository.plugins.login(catalogId, fields))
+            } catch (error: Exception) {
+                _toasts.tryEmit(error.message ?: "登录失败")
+            }
+        }
+    }
+
+    fun logoutPlugin(catalogId: String) {
+        viewModelScope.launch {
+            try {
+                _toasts.tryEmit(repository.plugins.logout(catalogId))
+            } catch (error: Exception) {
+                _toasts.tryEmit(error.message ?: "退出失败")
             }
         }
     }

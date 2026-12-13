@@ -40,7 +40,7 @@ object ImportFormatRouter {
         if (ShareCode.matches(revealed)) return share(revealed)
         if (SubscriptionParser.looksLike(revealed)) return ImportDecision.MacCms(revealed)
         if (hasPosts(revealed)) return ImportDecision.Playlist(revealed)
-        if (plainHttpsUrl(text)) return httpsAddress(text)
+        if (plainHttpsUrl(text)) return httpsAddress(expandImportUrl(text))
         return ImportDecision.Plain(text)
     }
 
@@ -71,12 +71,30 @@ object ImportFormatRouter {
     }
 
     private fun plainHttpsUrl(text: String): Boolean {
-        if (!text.startsWith("https://", ignoreCase = true)) return false
         if (text.any { it.isWhitespace() }) return false
         if (text.startsWith("{") || text.startsWith("[")) return false
-        return when (CmsUrls.classifyApi(text)) {
+        val candidate = when {
+            text.startsWith("https://", ignoreCase = true) -> text
+            text.startsWith("http://", ignoreCase = true) -> text
+            // HGhubX expand_import_urls: bare host/path such as example.com/list.json
+            else -> {
+                val slash = text.indexOf('/')
+                if (slash <= 0) return false
+                val host = text.substring(0, slash)
+                if ('.' !in host || ':' in host) return false
+                "https://$text"
+            }
+        }
+        return when (CmsUrls.classifyApi(candidate)) {
             is ApiClass.Https -> true
             else -> false
+        }
+    }
+
+    private fun expandImportUrl(text: String): String {
+        return when {
+            text.startsWith("https://", ignoreCase = true) || text.startsWith("http://", ignoreCase = true) -> text
+            else -> "https://$text"
         }
     }
 

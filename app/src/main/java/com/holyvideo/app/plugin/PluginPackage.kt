@@ -25,6 +25,22 @@ data class PluginChannel(
     val posts: Boolean get() = kind.equals(PluginRoutes.POST, ignoreCase = true)
 }
 
+data class PluginAccountField(
+    val name: String,
+    val type: String,
+    val label: String,
+    val placeholder: String = "",
+    val required: Boolean = true,
+    val minLength: Int = 0,
+    val maxLength: Int = 0,
+)
+
+data class PluginAccountLogin(
+    val enabled: Boolean,
+    val fields: List<PluginAccountField>,
+    val submitLabel: String = "登录",
+)
+
 data class PluginCapabilities(
     val home: Boolean,
     val search: Boolean,
@@ -41,22 +57,26 @@ data class PluginCapabilities(
     val posts: Boolean = false,
     val topicsDeclared: Boolean = false,
     val comments: Boolean = false,
+    val account: Boolean = false,
 ) {
+    fun tags(): List<String> = buildList {
+        if (home) add("首页")
+        if (search) add("搜索")
+        if (categories) add("分类")
+        if (tags) add("标签")
+        if (topics) add("专题")
+        if (authors) add("作者")
+        if (rankings) add("热门")
+        if (posts) add("图文")
+        if (related) add("相关")
+        if (lines) add("线路")
+        if (episodes) add("选集")
+        if (comments) add("评论")
+        if (account) add("账号")
+    }
+
     fun summary(): String {
-        val parts = buildList {
-            if (home) add("首页")
-            if (search) add("搜索")
-            if (categories) add("分类")
-            if (tags) add("标签")
-            if (topics) add("专题")
-            if (authors) add("作者")
-            if (rankings) add("热门")
-            if (posts) add("图文")
-            if (related) add("相关")
-            if (lines) add("线路")
-            if (episodes) add("选集")
-            if (comments) add("评论")
-        }
+        val parts = tags()
         return if (parts.isEmpty()) "外部源插件" else parts.joinToString("·")
     }
 }
@@ -77,7 +97,10 @@ data class PluginDocument(
     val channels: List<PluginChannel>,
     val cover: CoverCipherSpec?,
     val poster: String = "",
+    val description: String = "",
+    val author: String = "",
     val signaturePresent: Boolean,
+    val accountLogin: PluginAccountLogin? = null,
 ) {
     val catalogId: String get() = PluginIds.catalogId(id)
 
@@ -164,6 +187,10 @@ object PluginPackageParser {
         }
         val name = primitive(manifest["name"]).ifBlank { id }
         val version = primitive(manifest["version"]).ifBlank { "0" }
+        val description = primitive(manifest["description"])
+        val author = primitive(manifest["author"]).ifBlank {
+            primitive(manifest["publisher"]).ifBlank { primitive(manifest["owner"]) }
+        }
         val network = manifest["network"] as? JsonObject
         val origins = stringList(network?.get("origins") as? JsonArray).map { normalizeOrigin(it, "来源") }
         val media = stringList(network?.get("mediaOrigins") as? JsonArray).map { normalizeOrigin(it, "来源") }
@@ -178,6 +205,7 @@ object PluginPackageParser {
             root.containsKey("signatures") ||
             manifest.containsKey("signature") ||
             manifest.containsKey("signatures")
+        val accountLogin = accountLogin(manifest["account"] as? JsonObject, capabilities.account)
         return PluginDocument(
             rawJson = body,
             id = id,
@@ -194,7 +222,10 @@ object PluginPackageParser {
             channels = channels,
             cover = cover,
             poster = poster,
+            description = description,
+            author = author,
             signaturePresent = signature,
+            accountLogin = accountLogin,
         )
     }
 
@@ -285,6 +316,7 @@ object PluginPackageParser {
             posts = flag(catalog, "posts") || flag(obj, "posts"),
             topicsDeclared = catalog?.containsKey("topics") == true || obj?.containsKey("topics") == true,
             comments = flag(detail, "comments"),
+            account = flag(obj, "account"),
         )
     }
 
@@ -341,6 +373,37 @@ object PluginPackageParser {
             return parsed.mapIndexed { index, sort -> if (index == 0) sort.copy(default = true) else sort }
         }
         return parsed
+    }
+
+    private fun accountLogin(obj: JsonObject?, accountCapability: Boolean): PluginAccountLogin? {
+        if (!accountCapability) return null
+        val login = obj?.get("login") as? JsonObject
+        val enabled = when {
+            login == null -> true
+            login.containsKey("enabled") -> flag(login, "enabled")
+            else -> true
+        }
+        if (!enabled) return null
+        val allowed = setOf("text", "email", "phone", "password")
+        val parsed = (login?.get("fields") as? JsonArray)?.mapNotNull { element ->
+            val field = element as? JsonObject ?: return@mapNotNull null
+            val name = primitive(field["name"])
+            if (name.isBlank()) return@mapNotNull null
+            val type = primitive(field["type"]).ifBlank { "text" }.lowercase()
+            if (type !in allowed) return@mapNotNull null
+            val label = primitive(field["label"]).ifBlank { name }
+            val placeholder = primitive(field["placeholder"])
+            val required = if (field.containsKey("required")) flag(field, "required") else true
+            val minLength = (field["minLength"] as? JsonPrimitive)?.intOrNull ?: 0
+            val maxLength = (field["maxLength"] as? JsonPrimitive)?.intOrNull ?: 0
+            PluginAccountField(name, type, label, placeholder, required, minLength, maxLength)
+        }.orEmpty()
+        val fields = if (parsed.isNotEmpty()) parsed else listOf(
+            PluginAccountField("username", "text", "账号", required = true),
+            PluginAccountField("password", "password", "密码", required = true),
+        )
+        val submit = primitive(login?.get("submitLabel")).ifBlank { "登录" }
+        return PluginAccountLogin(enabled = true, fields = fields, submitLabel = submit)
     }
 
     private fun cover(manifest: JsonObject): CoverCipherSpec? {
