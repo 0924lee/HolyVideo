@@ -223,9 +223,10 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
       inner: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
     );
 
+    // EdgeStroke-like thin white rim (HolyLiquidCapsule bodyFront ~0.75 of soft specular).
     final rimSide = widget.highlight && widget.shape is OutlinedBorder
         ? BorderSide(
-            color: Colors.white.withValues(alpha: dark ? 0.38 : 0.58),
+            color: Colors.white.withValues(alpha: dark ? 0.30 : 0.42),
             width: 1.0,
           )
         : BorderSide.none;

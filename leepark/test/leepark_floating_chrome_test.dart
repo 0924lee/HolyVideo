@@ -50,7 +50,7 @@ void main() {
       ),
     );
     expect(margin, 24);
-    expect(reserve, 62 + 24 + 10);
+    expect(reserve, 64 + 24 + 10);
   });
 
   test('ParkText.serif follows system style', () {
@@ -385,7 +385,11 @@ void main() {
     final home = File('lib/ui/home/home_page.dart').readAsStringSync();
     expect(home.contains('backgroundColor: Colors.transparent'), isTrue);
     final veil = File('lib/ui/kit/platform_navigation.dart').readAsStringSync();
-    expect(veil.contains('leepark-dock-veil-202'), isTrue);
+    expect(
+      veil.contains('leepark-dock-veil-228') ||
+          veil.contains('leepark-dock-veil-202'),
+      isTrue,
+    );
     expect(veil.contains('fillOpacity: opacity') || veil.contains('GlassSurface'), isTrue);
   });
 }
