@@ -103,7 +103,15 @@ data class SubscriptionPreviewUi(
 
 sealed class LibraryPrompt {
     data class Login(val message: String) : LibraryPrompt()
-    data class PluginCookie(val catalogId: String, val title: String, val summary: String) : LibraryPrompt()
+    data class PluginManage(
+        val catalogId: String,
+        val title: String,
+        val cookieSummary: String,
+        val accountEnabled: Boolean,
+        val loggedIn: Boolean,
+        val loginFields: List<com.holyvideo.app.plugin.PluginAccountField>,
+        val submitLabel: String,
+    ) : LibraryPrompt()
     data class Configure(val id: String, val title: String, val message: String) : LibraryPrompt()
     data class Notice(val title: String, val message: String) : LibraryPrompt()
 }
@@ -331,7 +339,10 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             is ImportDecision.Plugin -> presentPlugins(listOf(decision.document))
             is ImportDecision.Plugins -> presentPlugins(decision.documents, skipped = decision.skipped)
             is ImportDecision.Fetch -> {
-                val body = repository.plugins.fetchBody(decision.url)
+                // 1.7.180 起 Fetch 误走插件 fetchBody（不跟重定向、不 reveal），
+                // 订阅清单 URL 一旦 302 就整段失败。改回 SubscriptionFetcher：
+                // HTTPS 重定向 + CmsPayload.reveal；失败时再退回带重定向的插件拉取。
+                val body = fetchImportPayload(decision.url)
                 when (val next = ImportFormatRouter.route(body)) {
                     is ImportDecision.Fetch -> showImportError("地址返回的还是链接，请粘贴插件包或订阅清单。")
                     is ImportDecision.Plain -> applyPlainImport(body)
@@ -342,6 +353,18 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 presentSubscription(SubscriptionParser.parse(decision.json, _allowHttpSources.value), "")
             }
             is ImportDecision.Playlist, is ImportDecision.Plain -> applyPlainImport(fallbackText)
+        }
+    }
+
+    private suspend fun fetchImportPayload(url: String): String {
+        return try {
+            repository.cms.fetchList(url)
+        } catch (first: Exception) {
+            try {
+                repository.plugins.fetchBody(url)
+            } catch (_: Exception) {
+                throw first
+            }
         }
     }
 
@@ -1072,12 +1095,25 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         _ui.value.catalogs.firstOrNull { it.id == id }?.displayTitle() ?: "目录"
 
 
-    fun openPluginCookie(catalogId: String) {
+    fun openPluginManage(catalogId: String) {
         viewModelScope.launch {
             val catalog = _ui.value.catalogs.firstOrNull { it.id == catalogId } ?: return@launch
             if (catalog.sourcePlatform != com.holyvideo.app.plugin.PluginRepository.PLATFORM) return@launch
             val summary = repository.plugins.cookieSummary(catalogId)
-            _prompts.emit(LibraryPrompt.PluginCookie(catalogId, catalog.displayTitle(), summary))
+            val auth = runCatching { repository.plugins.authStatus(catalogId) }.getOrElse {
+                com.holyvideo.app.plugin.PluginAuthStatus(false, false, emptyList(), "登录")
+            }
+            _prompts.emit(
+                LibraryPrompt.PluginManage(
+                    catalogId = catalogId,
+                    title = catalog.displayTitle(),
+                    cookieSummary = summary,
+                    accountEnabled = auth.accountEnabled,
+                    loggedIn = auth.loggedIn,
+                    loginFields = auth.loginFields,
+                    submitLabel = auth.submitLabel,
+                ),
+            )
         }
     }
 
@@ -1088,6 +1124,36 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 _toasts.tryEmit(message)
             } catch (error: Exception) {
                 _toasts.tryEmit(error.message ?: "Cookie 保存失败")
+            }
+        }
+    }
+
+    fun clearPluginCookies(catalogId: String) {
+        viewModelScope.launch {
+            try {
+                _toasts.tryEmit(repository.plugins.clearCookies(catalogId))
+            } catch (error: Exception) {
+                _toasts.tryEmit(error.message ?: "清除 Cookie 失败")
+            }
+        }
+    }
+
+    fun loginPlugin(catalogId: String, fields: Map<String, String>) {
+        viewModelScope.launch {
+            try {
+                _toasts.tryEmit(repository.plugins.login(catalogId, fields))
+            } catch (error: Exception) {
+                _toasts.tryEmit(error.message ?: "登录失败")
+            }
+        }
+    }
+
+    fun logoutPlugin(catalogId: String) {
+        viewModelScope.launch {
+            try {
+                _toasts.tryEmit(repository.plugins.logout(catalogId))
+            } catch (error: Exception) {
+                _toasts.tryEmit(error.message ?: "退出失败")
             }
         }
     }

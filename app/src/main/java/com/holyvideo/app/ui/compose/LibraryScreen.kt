@@ -124,7 +124,15 @@ fun LibraryScreen(
                 is LibraryPrompt.Login -> LibraryDialog.Login(incoming.message)
                 is LibraryPrompt.Configure -> LibraryDialog.Configure(incoming.id, incoming.title, incoming.message)
                 is LibraryPrompt.Notice -> LibraryDialog.Notice(incoming.title, incoming.message)
-                is LibraryPrompt.PluginCookie -> LibraryDialog.PluginCookie(incoming.catalogId, incoming.title, incoming.summary)
+                is LibraryPrompt.PluginManage -> LibraryDialog.PluginManage(
+                    incoming.catalogId,
+                    incoming.title,
+                    incoming.cookieSummary,
+                    incoming.accountEnabled,
+                    incoming.loggedIn,
+                    incoming.loginFields,
+                    incoming.submitLabel,
+                )
             }
         }
     }
@@ -173,7 +181,7 @@ fun LibraryScreen(
         },
         onRename = { item -> prompt = LibraryDialog.Rename(item) },
         onDelete = { item -> prompt = LibraryDialog.Delete(item) },
-        onPluginCookie = { item -> model.openPluginCookie(item.id) },
+        onPluginCookie = { item -> model.openPluginManage(item.id) },
     )
     when (val shown = prompt) {
         is LibraryDialog.Login -> LoginDialog(shown.message, onDismiss = { prompt = null }) { paste, rememberLogin ->
@@ -215,15 +223,33 @@ fun LibraryScreen(
                 onDismiss = { prompt = null },
             )
         }
-                is LibraryDialog.PluginCookie -> PluginCookieDialog(
+                is LibraryDialog.PluginManage -> PluginManageDialog(
             title = shown.title,
-            summary = shown.summary,
+            cookieSummary = shown.cookieSummary,
+            accountEnabled = shown.accountEnabled,
+            loggedIn = shown.loggedIn,
+            loginFields = shown.loginFields,
+            submitLabel = shown.submitLabel,
             onDismiss = { prompt = null },
-        ) { paste ->
-            ScreenLog.action("library", "plugin-cookie")
-            model.submitPluginCookie(shown.catalogId, paste)
-            prompt = null
-        }
+            onSaveCookie = { paste ->
+                ScreenLog.action("library", "plugin-cookie")
+                model.submitPluginCookie(shown.catalogId, paste)
+            },
+            onClearCookie = {
+                ScreenLog.action("library", "plugin-cookie-clear")
+                model.clearPluginCookies(shown.catalogId)
+            },
+            onLogin = { fields ->
+                ScreenLog.action("library", "plugin-login")
+                model.loginPlugin(shown.catalogId, fields)
+                prompt = null
+            },
+            onLogout = {
+                ScreenLog.action("library", "plugin-logout")
+                model.logoutPlugin(shown.catalogId)
+                prompt = null
+            },
+        )
 null -> Unit
     }
 }
@@ -433,7 +459,15 @@ private sealed interface LibraryDialog {
     data class Notice(val title: String, val message: String) : LibraryDialog
     data class Rename(val catalog: CatalogEntity) : LibraryDialog
     data class Delete(val catalog: CatalogEntity) : LibraryDialog
-    data class PluginCookie(val catalogId: String, val title: String, val summary: String) : LibraryDialog
+    data class PluginManage(
+        val catalogId: String,
+        val title: String,
+        val cookieSummary: String,
+        val accountEnabled: Boolean,
+        val loggedIn: Boolean,
+        val loginFields: List<com.holyvideo.app.plugin.PluginAccountField>,
+        val submitLabel: String,
+    ) : LibraryDialog
 }
 
 internal const val SourceMarkScale = 0.58f
@@ -448,7 +482,7 @@ internal fun catalogCoverSide(cardWidth: Dp): Dp {
 /**
  * 四颗键（更新/改名/移除/播放）的单行宽度加间距能否放进按钮行。
  * 放不下时调用方只收起最后一颗「播放」，前三颗始终留下。
- * 插件卡另有 Cookie 键时调用方直接不显示「播放」，不再走此宽度探测。
+ * 插件卡另有「管理」键时调用方直接不显示「播放」，不再走此宽度探测。
  */
 internal fun catalogPlayFits(availablePx: Int, buttonWidthsPx: List<Int>, gapPx: Int): Boolean {
     if (buttonWidthsPx.size < 4) return true
@@ -704,7 +738,7 @@ internal fun CatalogCard(
                         Spacer(Modifier.width(with(LocalDensity.current) { (textWidthPx + pad).toDp() }).height(1.dp))
                     }.first().measure(Constraints(maxWidth = 4096)).width
                 }
-                // 有 Cookie 键时不再显示「播放」，避免五颗键把「播放」挤到下一行。
+                // 有「管理」键时不再显示「播放」，避免五颗键把「播放」挤到下一行。
                 val showPlay = onPluginCookie == null && catalogPlayFits(actionBudget, buttonWidths, gap)
                 val textPlaceable = subcompose("copy") {
                     Column(Modifier.fillMaxWidth()) {
@@ -746,7 +780,7 @@ internal fun CatalogCard(
                             TextAction("更新", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, onClick = onUpdate)
                             TextAction("改名", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, onClick = onRename)
                             if (onPluginCookie != null) {
-                                TextAction("Cookie", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, onClick = onPluginCookie)
+                                TextAction("管理", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, onClick = onPluginCookie)
                             }
                             TextAction("移除", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, destructive = true, onClick = onDelete)
                             if (showPlay) {
@@ -1058,42 +1092,147 @@ private fun Modifier.fadedMark(): Modifier = this
 
 
 @Composable
-private fun PluginCookieDialog(
+private fun PluginManageDialog(
     title: String,
-    summary: String,
+    cookieSummary: String,
+    accountEnabled: Boolean,
+    loggedIn: Boolean,
+    loginFields: List<com.holyvideo.app.plugin.PluginAccountField>,
+    submitLabel: String,
     onDismiss: () -> Unit,
-    onSave: (String) -> Unit,
+    onSaveCookie: (String) -> Unit,
+    onClearCookie: () -> Unit,
+    onLogin: (Map<String, String>) -> Unit,
+    onLogout: () -> Unit,
 ) {
     var paste by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-    var shake by remember { mutableIntStateOf(0) }
+    var cookieError by remember { mutableStateOf<String?>(null) }
+    var loginError by remember { mutableStateOf<String?>(null) }
+    var values by remember(loginFields) {
+        mutableStateOf(loginFields.associate { it.name to "" })
+    }
     PromptDialog(
-        title = "站点 Cookie · " + title,
-        message = summary,
-        confirm = "保存",
-        onConfirm = {
-            if (paste.isBlank()) {
-                error = "请粘贴 Cookie 文本"
-                shake += 1
-            } else {
-                onSave(paste)
-            }
-        },
+        title = "管理 · " + title,
+        message = "",
+        confirm = "完成",
+        onConfirm = onDismiss,
         onDismiss = onDismiss,
     ) {
-        HolyTextField(
+        Text(
+            "Cookie",
+            modifier = Modifier.padding(top = 12.dp),
+            color = MiuixTheme.colorScheme.onSurface,
+            style = MiuixTheme.textStyles.body1,
+        )
+        Text(
+            cookieSummary.ifBlank { "尚未保存本源 Cookie" },
+            modifier = Modifier.padding(top = 4.dp),
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            style = MiuixTheme.textStyles.footnote1,
+        )
+        ImportGlassField(
             value = paste,
             onValueChange = {
                 paste = it
-                error = null
+                cookieError = null
             },
-            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
             label = "Cookie 文本（k=v; / JSON / cookies.txt）",
-            error = error,
-            shakeToken = shake,
+            modifier = Modifier.padding(top = 8.dp),
+            error = cookieError,
         )
+        Row(
+            Modifier.fillMaxWidth().padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TextAction(
+                "保存 Cookie",
+                onClick = {
+                    if (paste.isBlank()) cookieError = "请粘贴 Cookie 文本"
+                    else onSaveCookie(paste)
+                },
+            )
+            TextAction("清除 Cookie", onClick = onClearCookie, destructive = true)
+        }
+        if (accountEnabled) {
+            Text(
+                "账号",
+                modifier = Modifier.padding(top = 16.dp),
+                color = MiuixTheme.colorScheme.onSurface,
+                style = MiuixTheme.textStyles.body1,
+            )
+            Text(
+                if (loggedIn) "已登录" else "未登录",
+                modifier = Modifier.padding(top = 4.dp),
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                style = MiuixTheme.textStyles.footnote1,
+            )
+            if (!loggedIn) {
+                loginFields.forEach { field ->
+                    val isPassword = field.type.equals("password", ignoreCase = true)
+                    ImportGlassField(
+                        value = values[field.name].orEmpty(),
+                        onValueChange = { next ->
+                            val clipped = if (field.maxLength > 0) next.take(field.maxLength) else next
+                            values = values + (field.name to clipped)
+                            loginError = null
+                        },
+                        label = field.placeholder.ifBlank { field.label },
+                        modifier = Modifier.padding(top = 8.dp),
+                        singleLine = true,
+                        visualTransformation = if (isPassword) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = when (field.type.lowercase()) {
+                                "email" -> KeyboardType.Email
+                                "phone" -> KeyboardType.Phone
+                                "password" -> KeyboardType.Password
+                                else -> KeyboardType.Text
+                            },
+                        ),
+                    )
+                }
+                if (!loginError.isNullOrBlank()) {
+                    Text(
+                        loginError!!,
+                        modifier = Modifier.padding(top = 4.dp),
+                        color = MiuixTheme.colorScheme.error,
+                        style = MiuixTheme.textStyles.footnote1,
+                    )
+                }
+                Box(Modifier.padding(top = 8.dp)) {
+                    TextAction(
+                    submitLabel.ifBlank { "登录" },
+                    emphasize = true,
+                    onClick = {
+                        val missing = loginFields.firstOrNull { it.required && values[it.name].orEmpty().isBlank() }
+                        if (missing != null) {
+                            loginError = "请填写" + missing.label
+                            return@TextAction
+                        }
+                        val short = loginFields.firstOrNull {
+                            val textValue = values[it.name].orEmpty()
+                            it.minLength > 0 && textValue.isNotBlank() && textValue.length < it.minLength
+                        }
+                        if (short != null) {
+                            loginError = short.label + "至少 " + short.minLength + " 位"
+                            return@TextAction
+                        }
+                        onLogin(values)
+                    },
+                )
+                }
+            } else {
+                Box(Modifier.padding(top = 8.dp)) {
+                    TextAction(
+                    "退出登录",
+                    destructive = true,
+                    onClick = onLogout,
+                )
+                }
+            }
+        }
     }
 }
+
 @Composable
 private fun RenameDialog(catalog: CatalogEntity, onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var name by remember(catalog.id) { mutableStateOf(catalog.displayTitle()) }

@@ -143,7 +143,7 @@ class PlazaImportTest {
             }
         }
         assertTrue("plaza samples failed: $failed", failed.isEmpty())
-        assertEquals(24, files.size)
+        assertEquals(25, files.size)
     }
 
     @Test
@@ -179,4 +179,19 @@ class PlazaImportTest {
         }
         error("$relative not found")
     }
+
+    @Test
+    fun bareHostPathRoutesToFetch() {
+        val routed = ImportFormatRouter.route("cdn.example/list.json")
+        assertTrue(routed is ImportDecision.Fetch)
+        assertEquals("https://cdn.example/list.json", (routed as ImportDecision.Fetch).url)
+    }
+
+    @Test
+    fun subscriptionJsonStillRoutesToMacCms() {
+        val json = """{"api_site":{"one":{"name":"甲","api":"https://cdn.example/api.php"}}}"""
+        val routed = ImportFormatRouter.route(json)
+        assertTrue(routed is ImportDecision.MacCms)
+    }
+
 }
