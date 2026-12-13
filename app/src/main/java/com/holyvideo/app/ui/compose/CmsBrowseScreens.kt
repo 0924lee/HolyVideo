@@ -1552,8 +1552,7 @@ private fun CmsDirectorySearch(query: String, onQuery: (String) -> Unit, palette
         Modifier
             .fillMaxWidth()
             .height(46.dp)
-            .clip(CircleShape)
-            .background(palette.searchFill)
+            .cmsDarkGlassFill(fallback = palette.searchFill, corner = 23.dp)
             .then(
                 if (focused) Modifier.border(1.dp, palette.accentBorder.copy(alpha = 0.6f), CircleShape) else Modifier,
             )
@@ -1594,14 +1593,22 @@ private fun CmsDirectoryCard(
     palette: CmsDirectoryPalette,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = 12.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .background(palette.card),
-        content = content,
-    )
+    // Dark: source-home label glass. Light keeps the white card from the design.
+    if (palette.dark) {
+        CatalogGlassPanel(
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            content = content,
+        )
+    } else {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(palette.card),
+            content = content,
+        )
+    }
 }
 
 @Composable
@@ -1921,12 +1928,19 @@ private fun CmsPlainTagChip(
     val pressed by interaction.collectIsPressedAsState()
     val active = selected || pressed
     val shape = CircleShape
+    // Active keeps the blue outline fill. Idle dark uses source-home glass; light keeps chip gray.
+    val shell = if (active) {
+        Modifier
+            .clip(shape)
+            .background(palette.accentFill)
+            .border(1.5.dp, palette.accentBorder, shape)
+    } else {
+        Modifier.cmsDarkGlassFill(fallback = palette.chip, corner = 20.dp)
+    }
     Row(
         Modifier
             .height(40.dp)
-            .clip(shape)
-            .background(if (active) palette.accentFill else palette.chip)
-            .then(if (active) Modifier.border(1.5.dp, palette.accentBorder, shape) else Modifier)
+            .then(shell)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2158,6 +2172,30 @@ internal fun CmsDarkGlassAction(
                 .cmsPressed(onClick = onClick),
             contentAlignment = Alignment.Center,
         ) { text() }
+    }
+}
+
+/**
+ * Dark glass fill for pills, search shells, and small cards on catalog wash pages.
+ * Same glass as [CmsDoorChip] / [CmsDarkGlassAction]. Light and no-backdrop keep [fallback].
+ */
+@Composable
+internal fun Modifier.cmsDarkGlassFill(
+    fallback: Color,
+    corner: Dp = 16.dp,
+): Modifier {
+    val dark = catalogWashDark()
+    val backdrop = LocalCatalogPageBackdrop.current
+    return if (dark && backdrop != null && isRuntimeShaderSupported()) {
+        this.glassPanel(
+            backdrop = backdrop,
+            shape = GlassShape(corner),
+            style = GlassDefaults.style(true),
+            shadow = null,
+            shading = true,
+        )
+    } else {
+        this.clip(RoundedCornerShape(corner)).background(fallback)
     }
 }
 
@@ -2713,8 +2751,7 @@ private fun CmsDetailCard(
                     Box(
                         Modifier
                             .size(48.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MiuixTheme.colorScheme.surface)
+                            .cmsDarkGlassFill(fallback = MiuixTheme.colorScheme.surface, corner = 16.dp)
                             .cmsPressed(onClick = onLines),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -3220,43 +3257,63 @@ private fun CmsChips(
             .padding(start = gutter, end = gutter, top = 12.dp, bottom = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        val darkGlass = catalogWashDark()
         labels.forEachIndexed { index, label ->
             val on = index == selected
-            val fill by animateColorAsState(
-                if (on) colors.primary else colors.surfaceContainer,
-                tween(motion),
-                label = "cms-chip",
-            )
-            val ink by animateColorAsState(
-                if (on) colors.onPrimary else colors.onSurface,
-                tween(motion),
-                label = "cms-chip-ink",
-            )
-            Surface(
-                onClick = { onSelect(index) },
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .onGloballyPositioned { coordinates ->
-                        val start = coordinates.positionInParent().x.roundToInt()
-                        val width = coordinates.size.width
-                        val known = frames[index]
-                        if (known == null || known.first != start || known.second != width) {
-                            frames[index] = start to width
-                        }
-                    },
-                shape = RoundedCornerShape(16.dp),
-                color = fill,
-            ) {
+            val position = Modifier
+                .heightIn(min = 48.dp)
+                .onGloballyPositioned { coordinates ->
+                    val start = coordinates.positionInParent().x.roundToInt()
+                    val width = coordinates.size.width
+                    val known = frames[index]
+                    if (known == null || known.first != start || known.second != width) {
+                        frames[index] = start to width
+                    }
+                }
+            if (darkGlass && !on) {
+                // Idle dark filter: source-home glass. Selected stays primary below.
                 Box(
-                    Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp),
+                    position
+                        .cmsDarkGlassFill(fallback = colors.surfaceContainer, corner = 16.dp)
+                        .clickable { onSelect(index) }
+                        .padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         label,
-                        color = ink,
+                        color = colors.onSurface,
                         style = MiuixTheme.textStyles.button,
                         maxLines = 1,
                     )
+                }
+            } else {
+                val fill by animateColorAsState(
+                    if (on) colors.primary else colors.surfaceContainer,
+                    tween(motion),
+                    label = "cms-chip",
+                )
+                val ink by animateColorAsState(
+                    if (on) colors.onPrimary else colors.onSurface,
+                    tween(motion),
+                    label = "cms-chip-ink",
+                )
+                Surface(
+                    onClick = { onSelect(index) },
+                    modifier = position,
+                    shape = RoundedCornerShape(16.dp),
+                    color = fill,
+                ) {
+                    Box(
+                        Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            label,
+                            color = ink,
+                            style = MiuixTheme.textStyles.button,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
@@ -3311,12 +3368,12 @@ private fun PluginChoicePanel(
     val windowCap = PortraitSheet.maxHeightDp(LocalConfiguration.current.screenHeightDp).dp
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val cap = if (maxHeight == Dp.Infinity) windowCap else minOf(maxHeight, windowCap)
+        val sheetCorner = CmsSheetChrome.RADIUS_DP.dp
         Column(
             Modifier
                 .fillMaxWidth()
                 .heightIn(max = cap)
-                .clip(RoundedCornerShape(CmsSheetChrome.RADIUS_DP.dp))
-                .background(MiuixTheme.colorScheme.surfaceContainer)
+                .cmsDarkGlassFill(fallback = MiuixTheme.colorScheme.surfaceContainer, corner = sheetCorner)
                 .padding(16.dp),
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -3328,15 +3385,19 @@ private fun PluginChoicePanel(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Box(
-                    Modifier.heightIn(min = 48.dp).clickable(onClick = onClose).padding(horizontal = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        "关闭",
-                        color = MiuixTheme.colorScheme.primary,
-                        style = MiuixTheme.textStyles.button,
-                    )
+                if (catalogWashDark()) {
+                    CmsDarkGlassAction("关闭", onClick = onClose)
+                } else {
+                    Box(
+                        Modifier.heightIn(min = 48.dp).clickable(onClick = onClose).padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "关闭",
+                            color = MiuixTheme.colorScheme.primary,
+                            style = MiuixTheme.textStyles.button,
+                        )
+                    }
                 }
             }
             if (sheet.note.isNotBlank()) {
@@ -3578,18 +3639,22 @@ internal fun CmsEpisodeChip(
     onClick: () -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
-    val fill = if (selected) colors.primary else colors.surfaceContainer
     val ink = when {
         selected -> colors.onPrimary
         cleartext -> colors.primary
         else -> colors.onSurface
     }
+    // Selected stays primary. Idle dark uses source-home glass; light keeps surfaceContainer.
+    val shell = if (selected) {
+        Modifier.clip(RoundedCornerShape(16.dp)).background(colors.primary)
+    } else {
+        Modifier.cmsDarkGlassFill(fallback = colors.surfaceContainer, corner = 16.dp)
+    }
     Box(
         modifier
             .heightIn(min = 48.dp)
+            .then(shell)
             .cmsPressed(onClick = onClick)
-            .clip(RoundedCornerShape(16.dp))
-            .background(fill)
             .padding(horizontal = 8.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -3710,9 +3775,8 @@ private fun CmsSearchHistoryChip(label: String, onClick: () -> Unit) {
     Box(
         Modifier
             .heightIn(min = 36.dp)
+            .cmsDarkGlassFill(fallback = colors.surfaceContainer, corner = 999.dp)
             .cmsPressed(onClick = onClick)
-            .clip(RoundedCornerShape(999.dp))
-            .background(colors.surfaceContainer)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {

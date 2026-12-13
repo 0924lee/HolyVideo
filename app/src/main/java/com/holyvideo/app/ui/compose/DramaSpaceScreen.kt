@@ -75,6 +75,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.glassPanel
+import top.yukonga.miuix.kmp.material.GlassDefaults
+import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -171,8 +174,24 @@ fun DramaSpaceScreen(
                     modifier = Modifier
                         .weight(1f)
                         .height(40.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(MiuixTheme.colorScheme.surfaceContainer)
+                        .then(
+                            if (darkButtons) {
+                                val backdrop = LocalCatalogPageBackdrop.current
+                                if (backdrop != null && isRuntimeShaderSupported()) {
+                                    Modifier.glassPanel(
+                                        backdrop = backdrop,
+                                        shape = GlassShape(20.dp),
+                                        style = GlassDefaults.style(true),
+                                        shadow = null,
+                                        shading = true,
+                                    )
+                                } else {
+                                    Modifier.clip(RoundedCornerShape(20.dp)).background(MiuixTheme.colorScheme.surfaceContainer)
+                                }
+                            } else {
+                                Modifier.clip(RoundedCornerShape(20.dp)).background(MiuixTheme.colorScheme.surfaceContainer)
+                            },
+                        )
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     decorationBox = { inner ->
                         if (query.isEmpty()) Text("搜索收藏和历史", color = muted, style = MiuixTheme.textStyles.body1)
@@ -328,18 +347,11 @@ fun DramaSpaceScreen(
                                     weight = FontWeight.Medium,
                                 ) { filter = index }
                             } else if (darkButtons) {
-                                // Unselected filter: same dark rounded fill and light text as the
-                                // home drama card's 收藏 / 历史 squares.
-                                Text(
+                                // Unselected filter: same glass as selected / source-home chips.
+                                CmsDarkGlassAction(
                                     label,
-                                    color = onSurface,
                                     style = MiuixTheme.textStyles.footnote1,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(MiuixTheme.colorScheme.surfaceContainer)
-                                        .clickable { filter = index }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                )
+                                ) { filter = index }
                             } else {
                                 Text(
                                     label,
@@ -841,12 +853,24 @@ private fun WidgetSquare(
     subtle: Color,
     onSurface: Color,
 ) {
+    // Dark: same glass as source-home label chips. Light keeps the solid fill.
+    val dark = catalogWashDark()
+    val backdrop = LocalCatalogPageBackdrop.current
+    val shell = Modifier.size(56.dp).then(
+        if (dark && backdrop != null && isRuntimeShaderSupported()) {
+            Modifier.glassPanel(
+                backdrop = backdrop,
+                shape = GlassShape(14.dp),
+                style = GlassDefaults.style(true),
+                shadow = null,
+                shading = true,
+            )
+        } else {
+            Modifier.clip(RoundedCornerShape(14.dp)).background(subtle)
+        },
+    ).clickable(onClick = onClick)
     Column(
-        Modifier
-            .size(56.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(subtle)
-            .clickable(onClick = onClick),
+        shell,
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
