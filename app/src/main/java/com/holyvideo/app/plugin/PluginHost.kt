@@ -139,6 +139,7 @@ class PluginHost(
     val cookies: PluginCookieJar = PluginCookieJar(),
     val cancelled: () -> Boolean = { false },
     val sourceKey: String = facts.id,
+    val browser: PluginBrowserEngine = PluginBrowserEngine.Off,
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     @Volatile private var challenge: PluginChallenge? = null
@@ -238,14 +239,53 @@ class PluginHost(
 
     /**
      * Plugin entry aligned with hghubx host.browserFetch shape.
-     * Independent implementation: GET-only over the same HTTPS wire and cookie
-     * rules as host.fetch. Does not drive an isolated WebView, so render /
-     * waitForSelector / waitMs / interactive challenge UI are accepted as
-     * no-ops (still returns the HTTP body). Not a claim of hghubx parity.
+     * Independent implementation: GET-only. When render / waitForSelector / waitMs
+     * ask for a real document, [browser] loads the page in an isolated WebView so
+     * soft checks that run page JS (for example kankanya /robot.php) can finish.
+     * Without a browser engine, falls back to the plain HTTPS wire.
      */
     private fun browserFetch(body: JsonObject): String {
         val method = text(body, "method").ifBlank { "GET" }.uppercase()
         if (method != "GET") throw PluginInputException("browserFetch 只支持 GET。")
+        val waitForSelector = text(body, "waitForSelector")
+        val waitMs = intOf(body, "waitMs").coerceAtLeast(0)
+        val renderFlag = when (val node = body["render"]) {
+            is JsonPrimitive -> node.contentOrNull?.equals("true", true) == true || node.contentOrNull == "1"
+            else -> false
+        }
+        val interactiveFlag = when (val node = body["interactive"]) {
+            is JsonPrimitive -> {
+                val raw = node.contentOrNull
+                raw == null || raw.equals("true", true) || raw == "1"
+            }
+            else -> true
+        }
+        val wantsRender = renderFlag || waitForSelector.isNotBlank() || waitMs > 0
+        if (wantsRender && browser !== PluginBrowserEngine.Off) {
+            val url = text(body, "url")
+            val headers = linkedMapOf<String, String>()
+            (body["headers"] as? JsonObject)?.forEach { (name, value) ->
+                val clean = name.trim()
+                if (clean.isBlank()) return@forEach
+                if (clean.lowercase() in BLOCKED_HEADERS) throw PluginInputException("不能设置 $clean 请求头。")
+                headers[clean] = (value as? JsonPrimitive)?.contentOrNull.orEmpty()
+            }
+            val timeout = intOf(body, "timeoutMs").takeIf { it > 0 } ?: 15_000
+            val response = browser.load(
+                PluginBrowserRequest(
+                    url = url,
+                    headers = headers,
+                    timeoutMs = timeout,
+                    waitForSelector = waitForSelector.ifBlank { null },
+                    waitMs = waitMs,
+                    interactive = interactiveFlag,
+                    cancelled = cancelled,
+                    cookies = cookies,
+                    originAllowed = { candidate -> hostAllowed(candidate, facts.fetchOrigins()) },
+                ),
+            )
+            return fetchResult(response, url, "text", cookieAllowed(url))
+        }
         val patched = buildJsonObject {
             body.forEach { (key, value) ->
                 if (key == "method" || key == "responseType" || key == "redirect" || key == "body") return@forEach
@@ -254,7 +294,6 @@ class PluginHost(
             put("method", "GET")
             put("responseType", "text")
             put("redirect", "follow")
-            // waitForSelector / waitMs / render / interactive are intentionally ignored.
         }
         return fetch(patched)
     }
@@ -479,7 +518,7 @@ class PluginHost(
                 buildJsonObject {
                     put("memory", 16 * 1024 * 1024)
                     put("stack", 512 * 1024)
-                    put("timeoutMs", 12_000)
+                    put("timeoutMs", 45_000)
                     put("fetchBytes", RESPONSE_LIMIT)
                 },
             )

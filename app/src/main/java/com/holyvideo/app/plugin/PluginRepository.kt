@@ -60,8 +60,10 @@ class PluginRepository(
     private val db: HolyVideoDatabase,
     private val wire: PluginWire = RustlsPluginWire(),
     private val challenges: PluginChallengeGate = PluginChallengeGate.Off,
+    browserEngine: PluginBrowserEngine? = null,
     private val runtimeOf: (PluginHost) -> PluginRuntime = { host -> QuickJsRuntime(host) },
 ) {
+    private val browser: PluginBrowserEngine = browserEngine ?: PluginBrowserWebEngine(context.applicationContext)
     private val appContext = context.applicationContext
     private val root = File(appContext.filesDir, "plugin-packages")
     init {
@@ -88,7 +90,7 @@ class PluginRepository(
 
     suspend fun probe(document: PluginDocument): String = withContext(scriptDispatchers.first()) {
         val facts = facts(document, "")
-        val host = PluginHost(facts, MemoryPluginStorage(), wire, challenges)
+        val host = PluginHost(facts, MemoryPluginStorage(), wire, challenges, browser = browser)
         val runtime = runtimeOf(host)
         try {
             runtime.install(document.code, INIT_TIMEOUT)
@@ -1351,6 +1353,7 @@ class PluginRepository(
             cookies = PluginCookieJars.of(catalogId),
             cancelled = { PluginSessionCancel.isCancelled(catalogId) },
             sourceKey = catalogId,
+            browser = browser,
         ).also { it.authToken = storage.get(AUTH_TOKEN_KEY).orEmpty() }
         val runtime = runtimeOf(host)
         try {
@@ -1480,7 +1483,7 @@ class PluginRepository(
         }
         const val PLATFORM = "plugin"
         const val INIT_TIMEOUT = 6_000
-        const val CALL_TIMEOUT = 12_000
+        const val CALL_TIMEOUT = 45_000
         const val CHALLENGE_ROUNDS = 1
         const val LISTING_TTL_MS = 10L * 60L * 1000L
         const val DETAIL_TTL_MS = 30L * 60L * 1000L
