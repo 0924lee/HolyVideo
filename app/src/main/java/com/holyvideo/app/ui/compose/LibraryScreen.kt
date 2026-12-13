@@ -1111,12 +1111,15 @@ private fun PluginManageDialog(
     var values by remember(loginFields) {
         mutableStateOf(loginFields.associate { it.name to "" })
     }
+    val dark = catalogWashDark()
+    val plate = CatalogWashTone.plate(dark)
     PromptDialog(
         title = "管理 · " + title,
         message = "",
         confirm = "完成",
         onConfirm = onDismiss,
         onDismiss = onDismiss,
+        panelColor = plate,
     ) {
         Text(
             "Cookie",
@@ -1136,7 +1139,7 @@ private fun PluginManageDialog(
                 paste = it
                 cookieError = null
             },
-            label = "Cookie 文本（k=v; / JSON / cookies.txt）",
+            label = stripHintParens("Cookie 文本（k=v; / JSON / cookies.txt）"),
             modifier = Modifier.padding(top = 8.dp),
             error = cookieError,
         )
@@ -1176,7 +1179,7 @@ private fun PluginManageDialog(
                             values = values + (field.name to clipped)
                             loginError = null
                         },
-                        label = field.placeholder.ifBlank { field.label },
+                        label = stripHintParens(field.placeholder.ifBlank { field.label }),
                         modifier = Modifier.padding(top = 8.dp),
                         singleLine = true,
                         visualTransformation = if (isPassword) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,

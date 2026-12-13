@@ -59,22 +59,24 @@ data class PluginCapabilities(
     val comments: Boolean = false,
     val account: Boolean = false,
 ) {
+    fun tags(): List<String> = buildList {
+        if (home) add("首页")
+        if (search) add("搜索")
+        if (categories) add("分类")
+        if (tags) add("标签")
+        if (topics) add("专题")
+        if (authors) add("作者")
+        if (rankings) add("热门")
+        if (posts) add("图文")
+        if (related) add("相关")
+        if (lines) add("线路")
+        if (episodes) add("选集")
+        if (comments) add("评论")
+        if (account) add("账号")
+    }
+
     fun summary(): String {
-        val parts = buildList {
-            if (home) add("首页")
-            if (search) add("搜索")
-            if (categories) add("分类")
-            if (tags) add("标签")
-            if (topics) add("专题")
-            if (authors) add("作者")
-            if (rankings) add("热门")
-            if (posts) add("图文")
-            if (related) add("相关")
-            if (lines) add("线路")
-            if (episodes) add("选集")
-            if (comments) add("评论")
-            if (account) add("账号")
-        }
+        val parts = tags()
         return if (parts.isEmpty()) "外部源插件" else parts.joinToString("·")
     }
 }
@@ -95,6 +97,8 @@ data class PluginDocument(
     val channels: List<PluginChannel>,
     val cover: CoverCipherSpec?,
     val poster: String = "",
+    val description: String = "",
+    val author: String = "",
     val signaturePresent: Boolean,
     val accountLogin: PluginAccountLogin? = null,
 ) {
@@ -183,6 +187,10 @@ object PluginPackageParser {
         }
         val name = primitive(manifest["name"]).ifBlank { id }
         val version = primitive(manifest["version"]).ifBlank { "0" }
+        val description = primitive(manifest["description"])
+        val author = primitive(manifest["author"]).ifBlank {
+            primitive(manifest["publisher"]).ifBlank { primitive(manifest["owner"]) }
+        }
         val network = manifest["network"] as? JsonObject
         val origins = stringList(network?.get("origins") as? JsonArray).map { normalizeOrigin(it, "来源") }
         val media = stringList(network?.get("mediaOrigins") as? JsonArray).map { normalizeOrigin(it, "来源") }
@@ -214,6 +222,8 @@ object PluginPackageParser {
             channels = channels,
             cover = cover,
             poster = poster,
+            description = description,
+            author = author,
             signaturePresent = signature,
             accountLogin = accountLogin,
         )

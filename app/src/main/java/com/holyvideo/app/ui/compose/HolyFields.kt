@@ -437,3 +437,17 @@ internal fun GuideButton(
         }
     }
 }
+
+/**
+ * Drop parenthetical hint notes from field placeholders.
+ * Keeps the leading prompt; removes both fullwidth and ASCII parentheses.
+ */
+internal fun stripHintParens(text: String): String {
+    return text
+        .replace(Regex("（[^）]*）"), "")
+        .replace(Regex("\\([^)]*\\)"), "")
+        .replace(Regex("\\s{2,}"), " ")
+        .trim()
+        .trimEnd('：', ':')
+        .trim()
+}
