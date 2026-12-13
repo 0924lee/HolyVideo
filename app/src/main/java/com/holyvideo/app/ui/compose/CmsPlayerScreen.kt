@@ -134,6 +134,7 @@ import com.holyvideo.app.cms.CmsEpisodePagerPolicy
 import com.holyvideo.app.cms.CmsVideoTouch
 import com.holyvideo.app.cms.CmsLandscapeBarMetrics
 import com.holyvideo.app.cms.CmsTransportMetrics
+import com.holyvideo.app.cms.CmsEpisodeAttach
 import com.holyvideo.app.cms.CmsPageCover
 import com.holyvideo.app.cms.CmsPlayerGestures
 import com.holyvideo.app.cms.CmsSheetChrome
@@ -811,12 +812,6 @@ private fun CmsEpisodePager(
             pages.armed = true
             val stageFront = frontSlot
             val stageStandby = standbyEpisode
-            val moving = pager.scrollState != ViewPager2.SCROLL_STATE_IDLE || pages.freezeAttachments
-            if (!moving && (pages.frontSlot != stageFront || pages.standbyEpisode != stageStandby)) {
-                pages.frontSlot = stageFront
-                pages.standbyEpisode = stageStandby
-                pages.syncVisibleAttachments(pager)
-            }
             pager.isUserInputEnabled = paging
             val safe = if (count <= 0 || index !in 0 until count) -1 else index
             val idle = pager.scrollState == ViewPager2.SCROLL_STATE_IDLE
@@ -824,9 +819,39 @@ private fun CmsEpisodePager(
             val lineChanged = pages.line != lineIndex
             if (countChanged) pages.count = count
             if (lineChanged) pages.line = lineIndex
+            // Programmatic jumps (auto-next / episode sheet) change episodeIndex
+            // before ViewPager2 moves. Sync frontSlot only when the pager already
+            // shows that episode; otherwise a promote reparents the playing
+            // SurfaceView onto the old page and the new page stays black with audio.
+            val canSyncFront = CmsEpisodeAttach.canSyncFront(
+                pagerIdle = idle,
+                freezeAttachments = pages.freezeAttachments,
+                pagerItem = pager.currentItem,
+                episodeIndex = safe,
+            )
+            if (canSyncFront && (pages.frontSlot != stageFront || pages.standbyEpisode != stageStandby)) {
+                pages.frontSlot = stageFront
+                pages.standbyEpisode = stageStandby
+                pages.syncVisibleAttachments(pager)
+            }
             if (idle && safe >= 0 && (pager.currentItem != safe || lineChanged)) {
                 pages.settled = safe
+                pages.frontSlot = stageFront
+                pages.standbyEpisode = stageStandby
                 pager.setCurrentItem(safe, false)
+                // Jump may settle without a scroll callback on some builds; attach
+                // on the next frame when idle so the promoted surface lands on the
+                // new page instead of staying black.
+                pager.post {
+                    if (pages.freezeAttachments) return@post
+                    if (pager.scrollState != ViewPager2.SCROLL_STATE_IDLE) return@post
+                    pages.settled = pager.currentItem
+                    val stage = model.ui.value
+                    pages.frontSlot = stage.frontSlot
+                    pages.standbyEpisode = stage.standbyEpisode
+                    pages.syncVisibleAttachments(pager)
+                    model.onEpisodePagerIdle()
+                }
             }
             val structural = idle && (countChanged || posterChanged || lineChanged)
             if (structural) {

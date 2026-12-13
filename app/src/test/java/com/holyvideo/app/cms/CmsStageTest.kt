@@ -426,6 +426,45 @@ class CmsStageTest {
     }
 
     @Test
+    fun frontSyncWaitsForProgrammaticPagerJump() {
+        // Auto-next: episodeIndex already advanced, pager still on the old page.
+        assertFalse(
+            CmsEpisodeAttach.canSyncFront(
+                pagerIdle = true,
+                freezeAttachments = false,
+                pagerItem = 7,
+                episodeIndex = 8,
+            ),
+        )
+        // After the jump lands on the new episode, frontSlot may sync.
+        assertTrue(
+            CmsEpisodeAttach.canSyncFront(
+                pagerIdle = true,
+                freezeAttachments = false,
+                pagerItem = 8,
+                episodeIndex = 8,
+            ),
+        )
+        // Manual swipe keeps attachments frozen until idle.
+        assertFalse(
+            CmsEpisodeAttach.canSyncFront(
+                pagerIdle = true,
+                freezeAttachments = true,
+                pagerItem = 8,
+                episodeIndex = 8,
+            ),
+        )
+        assertFalse(
+            CmsEpisodeAttach.canSyncFront(
+                pagerIdle = false,
+                freezeAttachments = false,
+                pagerItem = 8,
+                episodeIndex = 8,
+            ),
+        )
+    }
+
+    @Test
     fun seekWaitClearsAfterTwoAdvances() {
         var tracker = CmsSeekWait.arm()
         var clear = false

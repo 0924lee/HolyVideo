@@ -670,6 +670,24 @@ object CmsEpisodeAttach {
         if (standby >= 0) out.add(standby)
         return out.toList()
     }
+
+    /**
+     * Auto-next / episode-sheet selection updates [episodeIndex] and may promote
+     * the standby player before ViewPager2 leaves the old page. Syncing the new
+     * frontSlot onto the old settled page reparents a playing SurfaceView; the
+     * new page then stays black while audio and the scrubber keep advancing.
+     * Manual swipes freeze attachments until idle, so they never hit this path.
+     */
+    fun canSyncFront(
+        pagerIdle: Boolean,
+        freezeAttachments: Boolean,
+        pagerItem: Int,
+        episodeIndex: Int,
+    ): Boolean {
+        if (!pagerIdle || freezeAttachments) return false
+        if (episodeIndex >= 0 && pagerItem != episodeIndex) return false
+        return true
+    }
 }
 
 object CmsPageCover {
