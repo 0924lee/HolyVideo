@@ -44,8 +44,9 @@ class SourceImportSheetTest {
 
     @Test
     fun appShellHostsSourceImportSheet() {
-        val shell = text("app/src/main/java/com/holyvideo/app/ui/compose/AppShell.kt")
-        assertTrue(shell.contains("SourceImportSheetHost(library = library)"))
+        // 1.7.232: hosted by FeedActivity above the resident bar, not inside AppShell.
+        val activity = text("app/src/main/java/com/holyvideo/app/ui/FeedActivity.kt")
+        assertTrue(activity.contains("SourceImportSheetHost("))
     }
 
     @Test

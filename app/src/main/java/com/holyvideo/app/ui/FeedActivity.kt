@@ -77,6 +77,8 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.holyvideo.app.ui.compose.AppShell
 import com.holyvideo.app.ui.compose.CatalogWashPaint
 import com.holyvideo.app.ui.compose.UpdateSheetHost
+import com.holyvideo.app.ui.compose.SourceImportSheetHost
+import com.holyvideo.app.ui.SourceImportUi
 import com.holyvideo.app.update.UpdateCheck
 import com.holyvideo.app.update.UpdateCoordinator
 import com.holyvideo.app.ui.compose.CatalogBackdropSlot
@@ -484,6 +486,7 @@ class FeedActivity : AppCompatActivity() {
         binding.pageShell.setContent { catalogContent() }
         binding.playBar.setContent { barContent() }
         bindUpdateSheet()
+        bindSourceImportSheet()
         binding.root.postDelayed(autoUpdateCheck, SPLASH_HOLD_MS)
         syncShellVisibility()
         binding.pageShell.post { warmCatalogShell() }
@@ -549,6 +552,10 @@ class FeedActivity : AppCompatActivity() {
         if (!data.scheme.equals("hghubx", ignoreCase = true)) return
         // Deep links carry hghubx://import?url=… which routes to Fetch; the URL
         // preview path downloads then re-routes. Text preview used to drop Fetch.
+        // 一键导入默认落在资源页，加载、确认、失败全过程都在资源页上显示。
+        if (place.tab != MainTab.Resources || place.page != ShellPage.Root) {
+            showPlace(ShellPlace(MainTab.Resources), resumePlayback = false)
+        }
         libraryModel.previewSubscriptionUrl(data.toString())
         incoming.data = null
     }
@@ -1209,6 +1216,38 @@ class FeedActivity : AppCompatActivity() {
                 onAction = { updates.onAction(this@FeedActivity) },
                 onHostOpen = { open ->
                     binding.updateHost.visibility = if (open) View.VISIBLE else View.GONE
+                },
+            )
+        }
+    }
+
+    /**
+     * Source import sheet on its own full-screen host above [playBar]
+     * (translationZ 9 > bar 1). Inside pageShell it was covered by the bar,
+     * and off screen while the play tab kept the shell off screen.
+     */
+    private fun bindSourceImportSheet() {
+        val host = binding.sourceImportHost
+        host.setViewTreeLifecycleOwner(this)
+        host.setViewTreeSavedStateRegistryOwner(this)
+        host.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+        host.translationZ = 9f
+        lifecycleScope.launch {
+            libraryModel.sourceImport.collect { state ->
+                if (state !is SourceImportUi.Hidden) host.visibility = View.VISIBLE
+            }
+        }
+        host.setContent {
+            val appearance by appearanceState
+            SourceImportSheetHost(
+                library = libraryModel,
+                appearance = appearance,
+                wash = CatalogWashPaint(
+                    image = catalogBackground,
+                    photo = appearance.backgroundOpacity / 100f,
+                ),
+                onHostOpen = { open ->
+                    host.visibility = if (open) View.VISIBLE else View.GONE
                 },
             )
         }

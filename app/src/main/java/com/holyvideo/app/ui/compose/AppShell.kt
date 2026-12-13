@@ -156,7 +156,6 @@ fun AppShell(
                     onPickBackground = onPickBackground,
                     catalogBar = catalogBar,
                 )
-                SourceImportSheetHost(library = library)
             }
         }
     }

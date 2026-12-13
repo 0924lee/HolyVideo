@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
+import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.ui.LibraryViewModel
 import com.holyvideo.app.ui.SourceImportOffer
 import com.holyvideo.app.ui.SourceImportUi
@@ -61,23 +63,34 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * the user taps 导入并启用; success leaves the user on Resources.
  */
 @Composable
-internal fun SourceImportSheetHost(library: LibraryViewModel) {
+internal fun SourceImportSheetHost(
+    library: LibraryViewModel,
+    appearance: Appearance,
+    wash: CatalogWashPaint = CatalogWashPaint(),
+    onHostOpen: (Boolean) -> Unit = {},
+) {
     val state by library.sourceImport.collectAsStateWithLifecycle()
     var held by remember { mutableStateOf(false) }
     val present by rememberUpdatedState(state !is SourceImportUi.Hidden)
     if (present && !held) held = true
     val open = present || held
+    SideEffect { onHostOpen(open) }
     if (!open) return
-    val wash = LocalCatalogWash.current
-    SourceImportSheet(
-        state = state,
-        wash = wash,
-        onDismiss = library::dismissSourceImport,
-        onConfirm = library::confirmSourceImport,
-        onDismissFinished = {
-            if (!present) held = false
-        },
-    )
+    // Own ComposeView above the resident bar: use the appearance the shell shows.
+    HolyTheme(appearance) {
+        SourceImportSheet(
+            state = state,
+            wash = wash,
+            onDismiss = library::dismissSourceImport,
+            onConfirm = library::confirmSourceImport,
+            onDismissFinished = {
+                if (!present) {
+                    held = false
+                    onHostOpen(false)
+                }
+            },
+        )
+    }
 }
 
 @Composable
