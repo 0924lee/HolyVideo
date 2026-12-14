@@ -1928,14 +1928,14 @@ private fun CmsPlainTagChip(
     val pressed by interaction.collectIsPressedAsState()
     val active = selected || pressed
     val shape = CircleShape
-    // Active keeps the blue outline fill. Idle dark uses source-home glass; light keeps chip gray.
+    // Active keeps the blue outline fill. Idle uses the ordinary chip color in both themes, no glass.
     val shell = if (active) {
         Modifier
             .clip(shape)
             .background(palette.accentFill)
             .border(1.5.dp, palette.accentBorder, shape)
     } else {
-        Modifier.cmsDarkGlassFill(fallback = palette.chip, corner = 20.dp)
+        Modifier.clip(shape).background(palette.chip)
     }
     Row(
         Modifier
