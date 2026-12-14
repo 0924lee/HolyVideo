@@ -22,6 +22,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -322,7 +323,18 @@ class FeedActivity : AppCompatActivity() {
         val splashHoldUntil = SystemClock.uptimeMillis() + SPLASH_HOLD_MS
         splashScreen.setKeepOnScreenCondition { SystemClock.uptimeMillis() < splashHoldUntil }
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // Default enableEdgeToEdge draws light/dark nav scrims. On CMS source pages the
+        // tab bar is hidden, so that scrim showed as a bottom strip over the wash.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+            ),
+            navigationBarStyle = SystemBarStyle.auto(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+            ),
+        )
         binding = ActivityFeedBinding.inflate(layoutInflater)
         setContentView(binding.root)
         landscapeBars = LandscapeStatusBars(binding.root)

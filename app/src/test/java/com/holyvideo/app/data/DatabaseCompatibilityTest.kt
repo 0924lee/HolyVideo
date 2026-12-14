@@ -252,10 +252,9 @@ class DatabaseCompatibilityTest {
 
     @Test
     fun testClasspathResolvesKotlinAndMiuixFromThisUpgrade() {
-        // Miuix 0.9.5-rc06 resolves kotlin-stdlib to 2.5.0; KotlinVersion.CURRENT follows stdlib.
-        // Compiler pin remains 2.4.21 in the version catalog.
+        // Compiler and stdlib are both 2.5.0 after the Kotlin upgrade.
         assertEquals("2.5.0", KotlinVersion.CURRENT.toString())
-        assertTrue(versionCatalog().contains("kotlin = \"2.4.21\""))
+        assertTrue(versionCatalog().contains("kotlin = \"2.5.0\""))
         val merged = buildReport("manifest-merger-debug-report.txt")
         assertTrue(merged.contains("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc06"))
         assertTrue(merged.contains("top.yukonga.miuix.kmp:miuix-blur-android:0.9.5-rc06"))

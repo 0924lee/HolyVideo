@@ -17,6 +17,9 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -74,8 +77,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -132,6 +138,8 @@ import com.holyvideo.app.cms.CmsMotionClock
 import com.holyvideo.app.cms.CmsWait
 import com.holyvideo.app.cms.CmsWaitCue
 import com.holyvideo.app.cms.CmsEpisodePagerPolicy
+import com.holyvideo.app.cms.CmsEpisodeGrid
+import com.holyvideo.app.cms.CmsEpisodeWindows
 import com.holyvideo.app.cms.CmsVideoTouch
 import com.holyvideo.app.cms.CmsLandscapeBarMetrics
 import com.holyvideo.app.cms.CmsTransportMetrics
@@ -1477,28 +1485,200 @@ private fun CmsEpisodeSheet(
     onDismiss: () -> Unit,
     onSelect: (Int) -> Unit,
 ) {
-    Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)).cmsPressed(onClick = onDismiss))
-        Column(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .cmsBottomCard()
-                .heightIn(max = cmsSheetCap())
-                .background(MiuixTheme.colorScheme.surface)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-        ) {
-            Text("分集", color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body1)
-            FlowRow(
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+    val app = LocalContext.current.applicationContext as HolyVideoApp
+    val appearance by app.settings.appearance.collectAsStateWithLifecycle(Appearance())
+    // Player chrome is forced dark. Episode sheet follows stored appearance like the
+    // resource page and comments sheet, so light and dark stay unified.
+    HolyTheme(appearance) {
+        val colors = MiuixTheme.colorScheme
+        val pageColor = GroupedSurface.page(colors)
+        val dark = catalogWashDark()
+        // Tag-directory capsule palette (CmsPlainTagChip / cmsDirectoryPalette).
+        val accent = if (dark) Color(0xFF6FB0FF) else Color(0xFF4A8FE0)
+        val accentFill = if (dark) accent.copy(alpha = 0.18f) else Color(0xFFE2EFFD)
+        val accentBorder = if (dark) accent.copy(alpha = 0.9f) else Color(0xFF6C9FD6)
+        val idleChip = if (dark) Color(0xFF2B2D31) else Color(0xFFF1F2F4)
+        var customBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+        LaunchedEffect(appearance.customBackground) {
+            customBitmap = if (appearance.customBackground) {
+                withContext(Dispatchers.IO) { CatalogBackgroundStore.load(app) }
+            } else {
+                null
+            }
+        }
+        val wash = CatalogWashPaint(
+            image = customBitmap,
+            photo = appearance.backgroundOpacity / 100f,
+        )
+        val barePage = appearance.customBackground
+        val ranges = CmsEpisodeWindows.ranges(labels.size)
+        var windowIndex by remember(selected, labels.size) {
+            mutableIntStateOf(CmsEpisodeWindows.indexFor(selected, labels.size))
+        }
+        var showAll by remember { mutableStateOf(false) }
+        Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)).cmsPressed(onClick = onDismiss))
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .cmsBottomCard()
+                    .heightIn(max = cmsSheetCap())
+                    .clip(RoundedCornerShape(CmsSheetChrome.RADIUS_DP.dp)),
             ) {
-                labels.forEachIndexed { index, label ->
-                    CmsEpisodeChip(label, cleartext = false, selected = index == selected) { onSelect(index) }
+                // Same plate as the resource page: CatalogWash (+ page glass when available).
+                EpisodeResourcePagePlate(wash = wash, barePage = barePage, fallback = pageColor)
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                ) {
+                Text("分集", color = colors.onSurface, style = MiuixTheme.textStyles.body1)
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "全部 ${labels.size} 集 >",
+                        modifier = Modifier.cmsPressed(onClick = { showAll = !showAll }),
+                        color = colors.primary,
+                        style = MiuixTheme.textStyles.button,
+                    )
+                }
+                if (ranges.size > 1) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(top = 8.dp, bottom = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ranges.forEachIndexed { index, range ->
+                            CmsPlayerTagCapsule(
+                                label = CmsEpisodeWindows.label(range),
+                                selected = !showAll && index == windowIndex,
+                                dark = dark,
+                                accent = accent,
+                                accentFill = accentFill,
+                                accentBorder = accentBorder,
+                                idleChip = idleChip,
+                                onClick = {
+                                    windowIndex = index
+                                    showAll = false
+                                },
+                            )
+                        }
+                    }
+                }
+                val active = ranges.getOrNull(windowIndex) ?: ranges.firstOrNull()
+                val span = if (showAll || active == null) 0 until labels.size else active
+                val rowCount = (span.count() + CmsEpisodeGrid.COLUMNS - 1) / CmsEpisodeGrid.COLUMNS
+                repeat(rowCount) { row ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        repeat(CmsEpisodeGrid.COLUMNS) { column ->
+                            val episodeIndex = span.first + row * CmsEpisodeGrid.COLUMNS + column
+                            if (episodeIndex <= span.last) {
+                                CmsPlayerTagCapsule(
+                                    label = CmsPlayerGestures.episodeChipLabel(episodeIndex),
+                                    selected = episodeIndex == selected,
+                                    dark = dark,
+                                    accent = accent,
+                                    accentFill = accentFill,
+                                    accentBorder = accentBorder,
+                                    idleChip = idleChip,
+                                    modifier = Modifier.weight(1f),
+                                    fill = true,
+                                    onClick = { onSelect(episodeIndex) },
+                                )
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
                 }
             }
         }
+    }
+}
+
+/** Resource-page plate for the episode sheet: wash, then page glass when the shader exists. */
+@Composable
+private fun EpisodeResourcePagePlate(
+    wash: CatalogWashPaint,
+    barePage: Boolean,
+    fallback: Color,
+) {
+    if (barePage) {
+        CatalogWash(image = wash.image, photo = wash.photo)
+        return
+    }
+    if (!isRuntimeShaderSupported()) {
+        Box(Modifier.fillMaxSize().background(fallback))
+        return
+    }
+    val washBackdrop = rememberLayerBackdrop()
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = 0f }
+            .layerBackdrop(washBackdrop),
+    ) {
+        CatalogWash(image = wash.image, photo = wash.photo)
+    }
+    Box(Modifier.fillMaxSize().catalogPageGlass(washBackdrop))
+}
+
+@Composable
+private fun CmsPlayerTagCapsule(
+    label: String,
+    selected: Boolean,
+    dark: Boolean,
+    accent: Color,
+    accentFill: Color,
+    accentBorder: Color,
+    idleChip: Color,
+    modifier: Modifier = Modifier,
+    fill: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val active = selected || pressed
+    val shape = CircleShape
+    val shell = if (active) {
+        Modifier
+            .clip(shape)
+            .background(accentFill)
+            .border(1.5.dp, accentBorder, shape)
+    } else if (dark) {
+        Modifier
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.06f))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), shape)
+    } else {
+        Modifier.clip(shape).background(idleChip)
+    }
+    Box(
+        modifier
+            .heightIn(min = if (fill) 48.dp else 40.dp)
+            .then(shell)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = if (fill) 8.dp else 16.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            color = if (active) accent else MiuixTheme.colorScheme.onSurface,
+            style = MiuixTheme.textStyles.button,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
