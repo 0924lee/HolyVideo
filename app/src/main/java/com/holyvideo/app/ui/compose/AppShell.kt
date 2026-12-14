@@ -101,6 +101,9 @@ fun AppShell(
             }
         }
         val extraBottom = with(density) { extraBottomPx.toDp() }
+        // Resources/Settings stay composed under About/Theme/Import. Keep their
+        // bar clearance so the scroll content height does not shrink and clamp.
+        // Overlay pages do not show the bar, so they take 0 below.
         val pageBackdrop = rememberCatalogPageBackdrop()
         val wash = CatalogWashPaint(
             image = catalogBackground,
@@ -132,7 +135,7 @@ fun AppShell(
                     muted = muted,
                     library = library,
                     appearance = appearance,
-                    extraBottom = if (showBar) extraBottom else 0.dp,
+                    extraBottom = extraBottom,
                     onTab = onTab,
                     onOpenTheme = onOpenTheme,
                     onBackTheme = onBackTheme,
@@ -292,7 +295,7 @@ private fun CatalogPager(
             appearance = appearance,
             onAppearance = onAppearance,
             onBack = onBackTheme,
-            extraBottom = extraBottom,
+            extraBottom = 0.dp,
             onPickBackground = onPickBackground,
         )
     }
@@ -356,7 +359,7 @@ private fun CatalogPager(
     }
     val aboutOpen = place.tab == MainTab.Settings && place.page == ShellPage.About
     CatalogPageSlide(visible = aboutOpen, animate = true) {
-        AboutScreen(onBack = onBackAbout, extraBottom = extraBottom)
+        AboutScreen(onBack = onBackAbout, extraBottom = 0.dp)
     }
 }
 
