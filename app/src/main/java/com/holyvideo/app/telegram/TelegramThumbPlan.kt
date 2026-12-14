@@ -128,7 +128,7 @@ object TelegramThumbPlan {
         }
 
         /** Park a stopped key without taking a slot from the cell that just started. */
-        fun park(key: String, visible: Boolean) = synchronized(this) {
+        fun park(key: String, visible: Boolean): Unit = synchronized(this) {
             if (key.isBlank() || key in running || key in waitVisible || key in waitNearby) return
             if (visible) waitVisible.addLast(key) else waitNearby.addLast(key)
         }

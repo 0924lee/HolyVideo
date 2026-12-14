@@ -615,7 +615,7 @@ class CmsHomeTest {
         assertTrue(cover.contains("padding(top = 8.dp)"))
         assertTrue(cover.contains("padding(top = 2.dp)"))
         val versions = source("gradle/libs.versions.toml")
-        assertTrue(versions.contains("miuix = \"0.9.5-rc01\""))
+        assertTrue(versions.contains("miuix = \"0.9.5-rc06\""))
         assertFalse(versions.contains("miuix-nav"))
     }
 
@@ -660,7 +660,7 @@ class CmsHomeTest {
         assertTrue(home.contains("delay(CmsHomeLoading.APPEAR_MS)"))
         assertTrue(home.contains("delay(CmsHomeLoading.SLOW_MS)"))
         assertTrue(home.contains("tween(CmsHomeLoading.FADE_MS)"))
-        assertTrue(home.contains("contentPadding = PaddingValues(top = bar, bottom = 20.dp)"))
+        assertTrue(home.contains("contentPadding = PaddingValues(top = bar, bottom = 20.dp + navBottom)"))
         assertFalse(home.contains("glassPanel"))
         assertFalse(home.contains("catalogPageGlass"))
         assertFalse(home.contains("isRuntimeShaderSupported"))

@@ -31,7 +31,8 @@ import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SliderDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Promotions
+import top.yukonga.miuix.kmp.icon.symbol.Promotions
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
 
@@ -260,7 +261,7 @@ fun SettingsScreen(
             ActionRow(
                 "检测更新",
                 onClick = onCheckUpdate,
-                icon = MiuixIcons.Promotions,
+                icon = remember { MiuixIcons.Symbol.Promotions.toImageVector() },
                 summary = updateSummary,
                 enabled = updateEnabled,
             )

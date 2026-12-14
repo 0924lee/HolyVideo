@@ -555,7 +555,7 @@ class ParkHostTest {
         val entry = File(root, "app/src/main/java/com/holyvideo/app/ui/compose/LeeParkEntry.kt").readText()
         assertTrue(entry.contains("com.Leepark.Lee_park.MainActivity"))
         assertFalse(entry.contains("CmsPlayerActivity"))
-        assertTrue(File(root, "gradle/libs.versions.toml").readText().contains("miuix = \"0.9.5-rc01\""))
+        assertTrue(File(root, "gradle/libs.versions.toml").readText().contains("miuix = \"0.9.5-rc06\""))
         assertEquals("https://k636174616c6f672d66616e7a61.source.park.invalid/", ParkEngine.origin("catalog-fanza"))
     }
 

@@ -890,8 +890,13 @@ internal fun HolyPage(
     // right, and the wash itself reaches both physical edges. That extra 8dp
     // is the only horizontal inset this column still applied. Keyboard clearance
     // stays on the bottom: safe-drawing already includes the IME bottom.
+    // glassHeader + contentBleed (CMS source/detail): paint to the physical bottom.
+    // The previous safeDrawing bottom inset stopped the list above the nav bar and
+    // left a blank plate strip. Lists keep their own bottom contentPadding so the
+    // last row can clear the gesture area. Resource/settings keep the inset.
     val inset = when {
         !reserveInsets -> Modifier.imePadding()
+        glassHeader && contentBleed -> Modifier.imePadding()
         glassHeader -> Modifier
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
         else -> Modifier.windowInsetsPadding(WindowInsets.safeDrawing).imePadding()

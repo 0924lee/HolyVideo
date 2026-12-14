@@ -52,6 +52,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -899,7 +900,6 @@ fun CmsSourceScreen(
                 modifier = Modifier.padding(horizontal = if (homeOpen) 0.dp else HolyPageGutterDp.dp),
             )
         }
-        Spacer(Modifier.height(20.dp))
     }
     LaunchedEffect(plugin, rows, grid.layoutInfo.visibleItemsInfo.firstOrNull()?.index, grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index) {
         if (!plugin || rows.isEmpty() || !previews) return@LaunchedEffect
@@ -1170,6 +1170,7 @@ private fun CmsSourceHome(
     modifier: Modifier = Modifier,
 ) {
     val bar = LocalHolyBarHeight.current
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val density = LocalDensity.current
     var chromeHeight by remember { mutableStateOf(0.dp) }
     val suggesting = searchFocused
@@ -1182,7 +1183,7 @@ private fun CmsSourceHome(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = bar, bottom = 20.dp),
+            contentPadding = PaddingValues(top = bar, bottom = 20.dp + navBottom),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item {
@@ -1305,11 +1306,12 @@ private fun rememberCmsHomeLoadPhase(busy: Boolean): CmsHomeLoadPhase {
 
 @Composable
 private fun cmsUnderBarPadding(): PaddingValues {
+    val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     return PaddingValues(
         start = HolyPageGutterDp.dp,
         top = LocalHolyBarHeight.current,
         end = HolyPageGutterDp.dp,
-        bottom = 20.dp,
+        bottom = 20.dp + nav,
     )
 }
 
@@ -2394,6 +2396,7 @@ fun CmsDetailScreen(
         }
     }
     val detailList = androidx.compose.foundation.lazy.rememberLazyListState()
+    val detailNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     HolyPage(
         title = "",
         pageGlass = true,
@@ -2416,7 +2419,7 @@ fun CmsDetailScreen(
         LazyColumn(
             state = detailList,
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(bottom = 24.dp),
+            contentPadding = PaddingValues(bottom = 24.dp + detailNavBottom),
         ) {
             item {
                 Box(Modifier.fillMaxWidth()) {
