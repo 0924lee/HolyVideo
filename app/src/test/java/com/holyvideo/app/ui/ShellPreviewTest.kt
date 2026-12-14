@@ -6,15 +6,10 @@ import android.view.View.MeasureSpec
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
@@ -32,7 +27,7 @@ import com.holyvideo.app.ui.compose.HolyTheme
 import com.holyvideo.app.ui.compose.MainTabBar
 import com.holyvideo.app.ui.compose.NavRow
 import com.holyvideo.app.ui.compose.SectionLabel
-import com.holyvideo.app.ui.compose.ThemePreview
+import com.holyvideo.app.ui.compose.ThemeModePreviews
 import com.holyvideo.app.ui.compose.ToggleRow
 import com.holyvideo.app.ui.compose.glyphInk
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -104,26 +99,12 @@ class ShellPreviewTest {
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        ThemePreview(floating = true, frosted = false)
-                        val colors = MiuixTheme.colorScheme
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("跟随系统" to (choice == ThemeChoice.System), "浅色" to (choice == ThemeChoice.Light), "深色" to (choice == ThemeChoice.Dark)).forEach { (label, selected) ->
-                                Box(
-                                    Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .clip(RoundedCornerShape(24.dp))
-                                        .background(if (selected) colors.onSurface else colors.onSurface.copy(alpha = 0.12f)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    top.yukonga.miuix.kmp.basic.Text(
-                                        label,
-                                        color = if (selected) colors.surface else colors.onSurface,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
+                        ThemeModePreviews(
+                            effectiveDark = choice == ThemeChoice.Dark,
+                            onSelectLight = {},
+                            onSelectDark = {},
+                        )
+                        ToggleRow("跟随系统", "", choice == ThemeChoice.System, icon = HolyIcons.Sun) {}
                         ToggleRow("启用 Monet 颜色", effect.monetNote ?: "用系统强调色", appearance.monet, icon = HolyIcons.Palette) {}
                         ToggleRow("模糊", "资源和设置模糊底栏后面的页面。播放页是深色玻璃外观，透出视频，不折射画面", false, icon = HolyIcons.Blur) {}
                         ToggleRow("迷你底栏", "收成短胶囊。关闭后仍是同一条底栏，改成宽扁尺寸", true, icon = HolyIcons.Capsule) {}
