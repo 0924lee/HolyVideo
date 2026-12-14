@@ -8,6 +8,18 @@ use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use url::Url;
 
+use crate::h2wire::{self, H2Body};
+
+/// ALPN labels reported back to Kotlin for diagnostics.
+pub(crate) const PROTO_H1: &str = "http/1.1";
+pub(crate) const PROTO_H2: &str = "h2";
+
+/// Offer HTTP/2 first, then HTTP/1.1. A server that picks h2 gets real HTTP/2
+/// framing (see h2wire); http/1.1 or no ALPN keeps the hand-written HTTP/1.1 path.
+fn alpn_offer() -> Vec<Vec<u8>> {
+    vec![PROTO_H2.as_bytes().to_vec(), PROTO_H1.as_bytes().to_vec()]
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FailKind {
     Dns,
@@ -24,14 +36,27 @@ pub enum FailKind {
 #[derive(Debug)]
 pub struct Fail {
     pub kind: FailKind,
+    /// Protocol already negotiated when the failure happened, if any.
+    pub proto: Option<&'static str>,
 }
 
 impl Fail {
     pub(crate) fn new(kind: FailKind) -> Self {
-        Self { kind }
+        Self { kind, proto: None }
     }
 
-    pub fn code(self) -> &'static str {
+    pub(crate) fn on(mut self, proto: &'static str) -> Self {
+        if self.proto.is_none() {
+            self.proto = Some(proto);
+        }
+        self
+    }
+
+    pub fn proto_label(&self) -> &'static str {
+        self.proto.unwrap_or("")
+    }
+
+    pub fn code(&self) -> &'static str {
         match self.kind {
             FailKind::Dns => "dns",
             FailKind::Timeout => "timeout",
@@ -72,6 +97,7 @@ pub struct Request {
 
 pub struct Response {
     pub code: u16,
+    pub proto: &'static str,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
@@ -79,6 +105,8 @@ pub struct Response {
 pub struct Live {
     pub code: u16,
     pub headers: Vec<(String, String)>,
+    /// "h2" or "http/1.1".
+    pub proto: &'static str,
     kind: BodyKind,
     key: PoolKey,
     reusable: bool,
@@ -90,6 +118,8 @@ impl Read for Live {
         match &mut self.kind {
             BodyKind::Plain(body) => body.read(buf),
             BodyKind::Gzip(body) => body.read(buf),
+            BodyKind::H2(body) => body.read(buf),
+            BodyKind::H2Gzip(body) => body.read(buf),
             BodyKind::Empty => Ok(0),
         }
     }
@@ -154,7 +184,7 @@ impl IoStream {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-struct PoolKey {
+pub(crate) struct PoolKey {
     scheme: String,
     host: String,
     port: u16,
@@ -169,6 +199,8 @@ struct Parked {
 enum BodyKind {
     Plain(HttpBody),
     Gzip(GzDecoder<HttpBody>),
+    H2(H2Body),
+    H2Gzip(GzDecoder<H2Body>),
     Empty,
 }
 
@@ -181,8 +213,8 @@ fn pool_lock() -> std::sync::MutexGuard<'static, Vec<(PoolKey, Parked)>> {
     pool().lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
-const POOL_IDLE: Duration = Duration::from_secs(180);
-const POOL_CAP: usize = 8;
+pub(crate) const POOL_IDLE: Duration = Duration::from_secs(180);
+pub(crate) const POOL_CAP: usize = 8;
 
 fn pool_take(key: &PoolKey) -> Option<IoStream> {
     let mut slots = pool_lock();
@@ -226,7 +258,8 @@ fn take_reusable(kind: BodyKind, reusable: bool) -> Option<IoStream> {
     let body = match kind {
         BodyKind::Plain(body) => body,
         BodyKind::Gzip(decoder) => decoder.into_inner(),
-        BodyKind::Empty => return None,
+        // HTTP/2 connections stay in the h2 pool; the stream itself is never parked.
+        BodyKind::H2(_) | BodyKind::H2Gzip(_) | BodyKind::Empty => return None,
     };
     if !body.complete {
         return None;
@@ -257,6 +290,7 @@ pub fn exchange(request: Request, roots: Roots) -> Result<Response, Fail> {
     }
     Ok(Response {
         code: live.code,
+        proto: live.proto,
         headers: std::mem::take(&mut live.headers),
         body,
     })
@@ -277,19 +311,111 @@ fn open_live(request: Request, roots: Roots) -> Result<Live, Fail> {
         proxy: proxy_label(request.proxy.as_ref()),
     };
     let secure = scheme == "https";
+    if secure {
+        if let Some(send) = h2wire::pooled(&key) {
+            match h2_exchange(send, &request, &parsed, &host, port, key.clone()) {
+                Ok(live) => return Ok(live),
+                Err(_) => h2wire::forget(&key),
+            }
+        }
+    }
     if let Some(io) = pool_take(&key) {
-        if let Ok(live) = speak(io, &request, &parsed, &host, port, key.clone(), secure) {
+        if let Ok(live) = speak(io, &request, &parsed, &host, port, key.clone(), false) {
             return Ok(live);
         }
     }
     let explicit = parse_addresses(&request.addresses)?;
     let tcp = connect_tcp(&host, port, &explicit, request.proxy.as_ref(), request.connect_timeout, request.read_timeout)?;
-    let io = if secure {
-        IoStream::Tls(tls_wrap(tcp, &host, &roots)?)
+    if !secure {
+        return speak(IoStream::Plain(tcp), &request, &parsed, &host, port, key, false).map_err(|fail| fail.on(PROTO_H1));
+    }
+    match tls_connect(tcp, &host, &roots, request.read_timeout)? {
+        Tls::H1(stream) => {
+            speak(IoStream::Tls(stream), &request, &parsed, &host, port, key, false).map_err(|fail| fail.on(PROTO_H1))
+        }
+        Tls::H2(stream) => {
+            let send = h2wire::handshake(stream, request.read_timeout)?;
+            h2wire::park(key.clone(), send.clone());
+            let result = h2_exchange(send, &request, &parsed, &host, port, key.clone());
+            if result.is_err() {
+                h2wire::forget(&key);
+            }
+            result
+        }
+    }
+}
+
+fn h2_exchange(
+    send: h2::client::SendRequest<bytes::Bytes>,
+    request: &Request,
+    parsed: &Url,
+    host: &str,
+    port: u16,
+    key: PoolKey,
+) -> Result<Live, Fail> {
+    let head = build_h2_request(request, parsed, host, port).map_err(|fail| fail.on(PROTO_H2))?;
+    let opened = h2wire::send(send, head, request.body.clone(), request.read_timeout)?;
+    let kind = if header_is(&opened.headers, "content-encoding", "gzip") {
+        BodyKind::H2Gzip(GzDecoder::new(opened.body))
     } else {
-        IoStream::Plain(tcp)
+        BodyKind::H2(opened.body)
     };
-    speak(io, &request, &parsed, &host, port, key, secure)
+    Ok(Live {
+        code: opened.code,
+        headers: opened.headers,
+        proto: PROTO_H2,
+        kind,
+        key,
+        reusable: false,
+        parked: false,
+    })
+}
+
+/// Headers that HTTP/2 forbids (RFC 9113 §8.2.2) or that h2 derives itself.
+fn h2_skip(name: &str) -> bool {
+    matches!(
+        name,
+        "host" | "connection" | "keep-alive" | "proxy-connection" | "transfer-encoding" | "upgrade" | "te" | "content-length"
+    )
+}
+
+pub(crate) fn build_h2_request(request: &Request, parsed: &Url, host: &str, port: u16) -> Result<http::Request<()>, Fail> {
+    let method_text = if request.method.is_empty() { "GET" } else { request.method.as_str() };
+    let method = http::Method::from_bytes(method_text.as_bytes()).map_err(|_| Fail::new(FailKind::Connect))?;
+    let uri = format!("{}://{}{}", parsed.scheme(), host_header(host, port, parsed.scheme()), path_and_query(parsed));
+    let mut builder = http::Request::builder().method(method).uri(uri).version(http::Version::HTTP_2);
+    let mut saw_ua = false;
+    for (name, value) in &request.headers {
+        let lower = name.trim().to_ascii_lowercase();
+        if lower.is_empty() || h2_skip(&lower) {
+            continue;
+        }
+        let Ok(header) = http::header::HeaderName::from_bytes(lower.as_bytes()) else { continue };
+        let Ok(content) = http::header::HeaderValue::from_str(value.trim()) else { continue };
+        if lower == "user-agent" {
+            saw_ua = true;
+        }
+        builder = builder.header(header, content);
+    }
+    if !saw_ua {
+        builder = builder.header("user-agent", "Mozilla/5.0");
+    }
+    if !request.body.is_empty() {
+        builder = builder.header("content-length", request.body.len().to_string());
+    }
+    builder.body(()).map_err(|_| Fail::new(FailKind::Connect))
+}
+
+fn path_and_query(parsed: &Url) -> String {
+    let mut path = parsed.path().to_string();
+    if path.is_empty() {
+        path = "/".to_string();
+    }
+    if let Some(query) = parsed.query() {
+        path.push('?');
+        path.push_str(query);
+    }
+    path
 }
 
 fn speak(
@@ -321,6 +447,7 @@ fn speak(
     Ok(Live {
         code,
         headers,
+        proto: PROTO_H1,
         kind,
         key,
         reusable,
@@ -492,14 +619,44 @@ fn proxy_io(err: io::Error) -> Fail {
     if mapped.kind == FailKind::Timeout { mapped } else { Fail::new(FailKind::Proxy) }
 }
 
-fn tls_wrap(tcp: TcpStream, host: &str, roots: &Roots) -> Result<StreamOwned<ClientConnection, TcpStream>, Fail> {
+enum Tls {
+    H1(StreamOwned<ClientConnection, TcpStream>),
+    H2(tokio_rustls::client::TlsStream<tokio::net::TcpStream>),
+}
+
+/// Completes the TLS handshake (offering h2 and http/1.1) on the already
+/// connected socket, which may be a direct TCP connection or a CONNECT/SOCKS
+/// tunnel. h2 keeps the async stream for the h2 client; anything else is handed
+/// back to the blocking HTTP/1.1 path with the same rustls session.
+fn tls_connect(tcp: TcpStream, host: &str, roots: &Roots, timeout: Duration) -> Result<Tls, Fail> {
     let config = match roots {
         Roots::Webpki => webpki_config(),
         Roots::Custom(certs) => Arc::new(config_from_roots(certs)?),
     };
     let name = ServerName::try_from(host.to_string()).map_err(|_| Fail::new(FailKind::CertName))?;
-    let conn = ClientConnection::new(config, name).map_err(|err| map_rustls(&err))?;
-    Ok(StreamOwned::new(conn, tcp))
+    let runtime = h2wire::runtime();
+    tcp.set_nonblocking(true).map_err(|_| Fail::new(FailKind::Connect))?;
+    let stream = {
+        let _enter = runtime.enter();
+        tokio::net::TcpStream::from_std(tcp).map_err(|_| Fail::new(FailKind::Connect))?
+    };
+    let connector = tokio_rustls::TlsConnector::from(config);
+    let tls = runtime
+        .block_on(async move { tokio::time::timeout(timeout, connector.connect(name, stream)).await })
+        .map_err(|_| Fail::new(FailKind::Timeout))?
+        .map_err(|err| map_io(err, true))?;
+    if tls.get_ref().1.alpn_protocol() == Some(PROTO_H2.as_bytes()) {
+        return Ok(Tls::H2(tls));
+    }
+    let (stream, conn) = tls.into_inner();
+    let std_stream = {
+        let _enter = runtime.enter();
+        stream.into_std().map_err(|_| Fail::new(FailKind::Connect))?
+    };
+    std_stream.set_nonblocking(false).map_err(|_| Fail::new(FailKind::Connect))?;
+    let _ = std_stream.set_read_timeout(Some(timeout));
+    let _ = std_stream.set_write_timeout(Some(timeout));
+    Ok(Tls::H1(StreamOwned::new(conn, std_stream)))
 }
 
 fn webpki_config() -> Arc<ClientConfig> {
@@ -511,7 +668,7 @@ fn webpki_config() -> Arc<ClientConfig> {
             let mut config = ClientConfig::builder()
                 .with_root_certificates(store)
                 .with_no_client_auth();
-            config.alpn_protocols = vec![b"http/1.1".to_vec()];
+            config.alpn_protocols = alpn_offer();
             Arc::new(config)
         })
         .clone()
@@ -531,19 +688,12 @@ fn config_from_roots(roots: &[CertificateDer<'static>]) -> Result<ClientConfig, 
     let mut config = ClientConfig::builder()
         .with_root_certificates(store)
         .with_no_client_auth();
-    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    config.alpn_protocols = alpn_offer();
     Ok(config)
 }
 
 fn build_request(request: &Request, parsed: &Url, host: &str, port: u16) -> String {
-    let mut path = parsed.path().to_string();
-    if path.is_empty() {
-        path = "/".to_string();
-    }
-    if let Some(query) = parsed.query() {
-        path.push('?');
-        path.push_str(query);
-    }
+    let path = path_and_query(parsed);
     let method = if request.method.is_empty() { "GET" } else { request.method.as_str() };
     let mut text = format!("{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: keep-alive\r\n", host_header(host, port, parsed.scheme()));
     let mut saw_ua = false;
@@ -800,7 +950,7 @@ impl HttpBody {
     }
 }
 
-fn map_io(err: io::Error, handshake: bool) -> Fail {
+pub(crate) fn map_io(err: io::Error, handshake: bool) -> Fail {
     if let Some(source) = err.get_ref() {
         if let Some(tls) = source.downcast_ref::<rustls::Error>() {
             return map_rustls(tls);

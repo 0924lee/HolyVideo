@@ -11,6 +11,8 @@ internal object CmsRustls {
         val handle: Long,
         val code: Int,
         val headers: Map<String, String>,
+        /** Negotiated protocol: "h2" or "http/1.1". */
+        val protocol: String = "",
     ) {
         fun header(name: String): String = headers[name.lowercase()].orEmpty()
     }
@@ -35,14 +37,21 @@ internal object CmsRustls {
             call.readTimeoutMs.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt(),
             call.maxBody.coerceAtLeast(1),
         )
+        return parseOpened(raw, call)
+    }
+
+    /**
+     * Native result: `OK\t<handle>\t<status>\t<proto>\t<headers>` or `ERR\t<kind>\t<proto>`.
+     */
+    internal fun parseOpened(raw: String, call: CmsCall): Opened {
         if (raw.startsWith("ERR\t")) {
-            val kind = raw.split('\t').getOrNull(1).orEmpty()
-            throw signal(kind, call.proxy.kind)
+            val parts = raw.split('\t')
+            throw signal(parts.getOrNull(1).orEmpty(), call, parts.getOrNull(2).orEmpty())
         }
-        val parts = raw.split('\t', limit = 4)
-        val handle = parts.getOrNull(1)?.toLongOrNull() ?: throw signal("connect", call.proxy.kind)
-        val code = parts.getOrNull(2)?.toIntOrNull() ?: throw signal("connect", call.proxy.kind)
-        return Opened(handle, code, parseHeaders(parts.getOrNull(3).orEmpty()))
+        val parts = raw.split('\t', limit = 5)
+        val handle = parts.getOrNull(1)?.toLongOrNull() ?: throw signal("connect", call, "")
+        val code = parts.getOrNull(2)?.toIntOrNull() ?: throw signal("connect", call, "")
+        return Opened(handle, code, parseHeaders(parts.getOrNull(4).orEmpty()), parts.getOrNull(3).orEmpty())
     }
 
     fun read(handle: Long, buffer: ByteArray, offset: Int, length: Int): Int {
@@ -85,6 +94,25 @@ internal object CmsRustls {
                 throw CmsTlsSignal(CmsTlsSignal.Kind.Library, "rustls", "none")
             }
         }
+    }
+
+    internal fun signal(kind: String, call: CmsCall, protocol: String): CmsTlsSignal {
+        val resolution = when {
+            call.addresses != null -> "given"
+            call.proxy.kind == "http" || call.proxy.kind == "socks" -> "proxy"
+            else -> "system"
+        }
+        val base = signal(kind, call.proxy.kind)
+        return CmsTlsSignal(
+            kind = base.kind,
+            stack = base.stack,
+            proxy = base.proxy,
+            protocol = protocol,
+            resolution = resolution,
+            proxyHost = call.proxy.host,
+            proxyPort = call.proxy.port,
+            pluginDirect = call.proxy.pluginDirect,
+        )
     }
 
     private fun signal(kind: String, proxy: String): CmsTlsSignal {
@@ -139,14 +167,7 @@ internal object CmsRustls {
             call.maxBody.coerceAtLeast(1),
             body,
         )
-        if (raw.startsWith("ERR\t")) {
-            val kind = raw.split('\t').getOrNull(1).orEmpty()
-            throw signal(kind, call.proxy.kind)
-        }
-        val parts = raw.split('\t', limit = 4)
-        val handle = parts.getOrNull(1)?.toLongOrNull() ?: throw signal("connect", call.proxy.kind)
-        val code = parts.getOrNull(2)?.toIntOrNull() ?: throw signal("connect", call.proxy.kind)
-        return Opened(handle, code, parseHeaders(parts.getOrNull(3).orEmpty()))
+        return parseOpened(raw, call)
     }
 
     @JvmStatic

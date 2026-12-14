@@ -14,6 +14,13 @@ object PluginInlinePlaylists {
     const val MAX_CHILDREN = 16
     const val MAX_TOTAL_BYTES = 2 * 1024 * 1024
 
+    /**
+     * Origin for playlists registered without an HTTPS base (HGhubX allows an
+     * empty base too). Never contacted: the data source serves these from memory.
+     */
+    const val DETACHED_ORIGIN = "https://inline.holyvideo.invalid"
+    const val MISSING_MESSAGE = "内联播放列表里的相对地址没有基址，无法播放。"
+
     data class Entry(val sourceId: String, val body: ByteArray, val contentType: String = "application/vnd.apple.mpegurl")
 
     private val entries = ConcurrentHashMap<String, Entry>()
@@ -31,19 +38,42 @@ object PluginInlinePlaylists {
 
     fun isInlineUrl(url: String): Boolean = url.contains(PATH_MARK)
 
+    /** Hosts of absolute http(s) URIs inside the playlists registered for [sourceId]. */
+    fun mediaHosts(sourceId: String): Set<String> {
+        val out = linkedSetOf<String>()
+        for (entry in entries.values) {
+            if (entry.sourceId != sourceId) continue
+            val text = entry.body.toString(Charsets.UTF_8)
+            Regex("https?://([^/\"\\s?#]+)").findAll(text).forEach { match ->
+                val host = match.groupValues[1].substringAfterLast('@').substringBefore(':').lowercase()
+                if (host.isNotBlank() && host != DETACHED_HOST && out.size < 64) out += host
+            }
+        }
+        return out
+    }
+
+    private val DETACHED_HOST = DETACHED_ORIGIN.removePrefix("https://")
+
     /**
      * Register [playlist] (and optional [children]) under a synthetic HTTPS URL on [baseUrl]'s origin.
      * Relative URIs inside the playlist are resolved against [baseUrl].
      * Child keys referenced as whole lines or URI="key" are rewritten to child synthetic URLs.
+     *
+     * [baseUrl] may be blank or non-HTTPS (as HGhubX allows): the playlist is then
+     * hosted on [DETACHED_ORIGIN]. Absolute URIs and child keys work as usual;
+     * other relative URIs are left untouched and fail with [MISSING_MESSAGE] when
+     * the player asks for them, instead of being guessed onto some host.
      */
     fun register(
         sourceId: String,
         playlist: String,
-        baseUrl: String,
+        baseUrl: String?,
         children: Map<String, String> = emptyMap(),
     ): String {
-        val origin = PluginCookieJar.originOf(baseUrl)?.takeIf { it.startsWith("https://") }
-            ?: throw PluginInputException("内联播放列表需要 HTTPS 基址。")
+        val base = baseUrl?.trim().orEmpty().takeIf { it.startsWith("https://") }
+        val origin = base?.let { PluginCookieJar.originOf(it) }?.takeIf { it.startsWith("https://") }
+            ?: DETACHED_ORIGIN
+        val resolveBase = if (origin == DETACHED_ORIGIN) null else base
         val main = playlist.trim()
         if (!main.startsWith("#EXTM3U")) throw PluginInputException("内联播放列表必须以 #EXTM3U 开头。")
         val mainBytes = main.toByteArray(Charsets.UTF_8)
@@ -65,15 +95,15 @@ object PluginInlinePlaylists {
             if (total > MAX_TOTAL_BYTES) throw PluginInputException("内联播放列表合计太大。")
             val childUrl = origin + PATH_MARK + scope + "/" + cleanKey + ".m3u8"
             childUrls[cleanKey] = childUrl
-            entries[childUrl] = Entry(sourceId, rewrite(body, baseUrl, emptyMap()).toByteArray(Charsets.UTF_8))
+            entries[childUrl] = Entry(sourceId, rewrite(body, resolveBase, emptyMap()).toByteArray(Charsets.UTF_8))
         }
-        val rewritten = rewrite(main, baseUrl, childUrls)
+        val rewritten = rewrite(main, resolveBase, childUrls)
         val url = origin + PATH_MARK + scope + "/index.m3u8"
         entries[url] = Entry(sourceId, rewritten.toByteArray(Charsets.UTF_8))
         return url
     }
 
-    private fun rewrite(playlist: String, baseUrl: String, childUrls: Map<String, String>): String {
+    private fun rewrite(playlist: String, baseUrl: String?, childUrls: Map<String, String>): String {
         val lines = playlist.replace("\uFEFF", "").split('\n', '\r')
         val out = ArrayList<String>(lines.size)
         for (raw in lines) {
@@ -117,7 +147,8 @@ object PluginInlinePlaylists {
         return out.joinToString("\n")
     }
 
-    private fun resolve(baseUrl: String, relative: String): String? {
+    private fun resolve(baseUrl: String?, relative: String): String? {
+        if (baseUrl == null) return null
         return try {
             val base = java.net.URI(baseUrl)
             base.resolve(relative).toString()

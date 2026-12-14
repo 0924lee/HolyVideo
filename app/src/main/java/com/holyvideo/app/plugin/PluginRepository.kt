@@ -568,11 +568,15 @@ class PluginRepository(
                 }
                 PluginCover.absolute(PluginPages.playbackUrl(post), origin)
             }
-            return PluginPlayResult(
-                url = acceptedPlaybackUrl(resolved),
-                headers = parsed.headers,
-                decrypt = parsed.decrypt,
-                qualities = parsed.qualities,
+            return directRoutes(
+                catalogId,
+                PluginPlayResult(
+                    url = acceptedPlaybackUrl(resolved),
+                    headers = parsed.headers,
+                    decrypt = parsed.decrypt,
+                    qualities = parsed.qualities,
+                    hevcUrl = parsed.hevcUrl,
+                ),
             )
         }
         val quotedId = jsonQuote(vodId)
@@ -580,12 +584,31 @@ class PluginRepository(
         val args = """{"id":$quotedId,"ep":$quotedEpisode}"""
         val payload = callRaw(catalogId, "playback", args, "这个插件不能取播放地址。")
         val parsed = PluginPlayInfo.parse(payload, catalogId)
-        return PluginPlayResult(
-            url = acceptedPlaybackUrl(parsed.url),
-            headers = parsed.headers,
-            decrypt = parsed.decrypt,
-            qualities = parsed.qualities,
+        return directRoutes(
+            catalogId,
+            PluginPlayResult(
+                url = acceptedPlaybackUrl(parsed.url),
+                headers = parsed.headers,
+                decrypt = parsed.decrypt,
+                qualities = parsed.qualities,
+                hevcUrl = parsed.hevcUrl,
+            ),
         )
+    }
+
+    /**
+     * Marks this plugin's media hosts as direct (no system proxy) before the player
+     * or preheat opens them: declared network/media origins, the play addresses,
+     * and hosts inside its inline playlists (e.g. googlevideo segments).
+     */
+    private suspend fun directRoutes(catalogId: String, play: PluginPlayResult): PluginPlayResult {
+        val declared = runCatching {
+            withContext(Dispatchers.IO) { load(catalogId).let { it.origins + it.mediaOrigins } }
+        }.getOrDefault(emptyList())
+        val addresses = (listOf(play.url, play.hevcUrl) + play.qualities.map { it.url })
+            .filter { it.startsWith("https://") && !PluginInlinePlaylists.isInlineUrl(it) }
+        PluginDirectRoutes.remember(declared + addresses + PluginInlinePlaylists.mediaHosts(catalogId))
+        return play
     }
 
     suspend fun originTargets(catalogId: String): List<String> = withContext(Dispatchers.IO) {

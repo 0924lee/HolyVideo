@@ -37,7 +37,7 @@ class RustlsHeadReader(
                 "Range" to "bytes=0-511",
             )
             requestHeaders.putAll(CmsHeaderPolicy.sanitize(headers))
-            val proxy = runCatching { CmsProxy.choose(URI(current)) }.getOrDefault(CmsProxyChoice("none"))
+            val proxy = CmsProxy.forMedia(current, startUrl = url)
             val opened = connector.withRoute(current, proxy) { addresses ->
                 CmsRustls.open(
                     CmsCall(current, requestHeaders, addresses, 8_000, 8_000, proxy, 512),
@@ -88,6 +88,11 @@ internal class CmsRustlsDataSource(
         streamPosition = dataSpec.position.coerceAtLeast(0L)
         var current = dataSpec.uri.toString()
         val inline = PluginInlinePlaylists.get(current)
+        if (inline == null && PluginInlinePlaylists.isInlineUrl(current)) {
+            // A relative URI left in a base-less inline playlist resolves onto the
+            // synthetic inline origin; there is nothing on the network to fetch.
+            throw CmsError.NoPlayable(PluginInlinePlaylists.MISSING_MESSAGE)
+        }
         if (inline != null) {
             memory = inline.body
             memoryOffset = 0
@@ -302,7 +307,7 @@ internal class CmsRustlsDataSource(
             requestHeaders.putAll(CmsHeaderPolicy.sanitize(headers))
             if (pluginUa != null) requestHeaders["User-Agent"] = pluginUa
             rangeHeader(dataSpec)?.let { requestHeaders["Range"] = it }
-            val proxy = runCatching { CmsProxy.choose(URI(current)) }.getOrDefault(CmsProxyChoice("none"))
+            val proxy = CmsProxy.forMedia(current, startUrl = currentUrl)
             val openedCall = try {
                 connector.withRoute(current, proxy) { addresses ->
                     CmsRustls.open(
