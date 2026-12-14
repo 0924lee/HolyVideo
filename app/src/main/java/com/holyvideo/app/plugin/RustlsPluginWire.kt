@@ -41,10 +41,18 @@ class RustlsPluginWire(
         if (CmsUrls.blockedHost(CmsUrls.host(request.url))) throw PluginInputException("不能访问内网或本机地址。")
         val host = CmsUrls.host(request.url).ifBlank { "未知站点" }
         val proxy = runCatching { CmsProxy.choose(URI(request.url)) }.getOrDefault(CmsProxyChoice("none"))
-        val systemAddresses = runCatching { systemLookup.lookup(host) }.getOrDefault(emptyList())
+        // HTTP proxy: do not pin the system-resolved IP, so CONNECT carries the
+        // hostname and the proxy resolves it (same as HGhubX). Direct and SOCKS
+        // keep the shaped system addresses.
+        val httpProxy = proxy.kind == "http"
+        val systemAddresses = if (httpProxy) {
+            emptyList()
+        } else {
+            runCatching { systemLookup.lookup(host) }.getOrDefault(emptyList())
+        }
         val shaped = PluginNetAddrs.shape(systemAddresses)
         return try {
-            openAndRead(request, shaped.ifEmpty { null })
+            openAndRead(request, if (httpProxy) null else shaped.ifEmpty { null })
         } catch (error: Exception) {
             // Mirror CmsConnector.withRoute DNS fallback, but only when no proxy
             // and the system answer was not FakeIP (same policy as subscriptions).
