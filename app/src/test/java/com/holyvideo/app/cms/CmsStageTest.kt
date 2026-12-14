@@ -369,6 +369,16 @@ class CmsStageTest {
         assertTrue(episodeSheet.contains("CmsEpisodeWindows"))
         assertTrue(episodeSheet.contains("EpisodeResourcePagePlate"))
         assertTrue(episodeSheet.contains("CatalogWash"))
+        assertFalse(episodeSheet.contains("showAll"))
+        assertFalse(episodeSheet.contains("全部 \${"))
+        assertFalse(episodeSheet.contains("navigationBarsPadding"))
+        assertTrue(episodeSheet.contains("matchParentSize"))
+        assertTrue(episodeSheet.contains("CmsEpisodeCloseButton"))
+        val browseScreen = browse.substring(
+            browse.indexOf("fun CmsSourceScreen("),
+            browse.indexOf("private fun sourceActionEnabled("),
+        )
+        assertFalse(browseScreen.contains("Spacer(Modifier.height(20.dp))"))
         val layout = text("app/src/main/java/com/holyvideo/app/ui/compose/HolyLayout.kt")
         assertTrue(layout.contains("glassHeader && contentBleed -> Modifier.imePadding()"))
         val feed = text("app/src/main/java/com/holyvideo/app/ui/FeedActivity.kt")

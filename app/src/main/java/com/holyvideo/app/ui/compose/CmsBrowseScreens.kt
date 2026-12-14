@@ -900,7 +900,6 @@ fun CmsSourceScreen(
                 modifier = Modifier.padding(horizontal = if (homeOpen) 0.dp else HolyPageGutterDp.dp),
             )
         }
-        Spacer(Modifier.height(20.dp))
     }
     LaunchedEffect(plugin, rows, grid.layoutInfo.visibleItemsInfo.firstOrNull()?.index, grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index) {
         if (!plugin || rows.isEmpty() || !previews) return@LaunchedEffect

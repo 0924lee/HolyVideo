@@ -86,6 +86,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -1498,6 +1500,9 @@ private fun CmsEpisodeSheet(
         val accentFill = if (dark) accent.copy(alpha = 0.18f) else Color(0xFFE2EFFD)
         val accentBorder = if (dark) accent.copy(alpha = 0.9f) else Color(0xFF6C9FD6)
         val idleChip = if (dark) Color(0xFF2B2D31) else Color(0xFFF1F2F4)
+        // Thin outline shared by the sheet and its close button.
+        val hairline = if (dark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.12f)
+        val sheetShape = RoundedCornerShape(CmsSheetChrome.RADIUS_DP.dp)
         var customBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
         LaunchedEffect(appearance.customBackground) {
             customBitmap = if (appearance.customBackground) {
@@ -1515,7 +1520,6 @@ private fun CmsEpisodeSheet(
         var windowIndex by remember(selected, labels.size) {
             mutableIntStateOf(CmsEpisodeWindows.indexFor(selected, labels.size))
         }
-        var showAll by remember { mutableStateOf(false) }
         Box(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)).cmsPressed(onClick = onDismiss))
             Box(
@@ -1523,29 +1527,28 @@ private fun CmsEpisodeSheet(
                     .align(Alignment.BottomCenter)
                     .cmsBottomCard()
                     .heightIn(max = cmsSheetCap())
-                    .clip(RoundedCornerShape(CmsSheetChrome.RADIUS_DP.dp)),
+                    .clip(sheetShape)
+                    .border(1.dp, hairline, sheetShape),
             ) {
                 // Same plate as the resource page: CatalogWash (+ page glass when available).
-                EpisodeResourcePagePlate(wash = wash, barePage = barePage, fallback = pageColor)
+                // matchParentSize: the plate follows the content height instead of
+                // stretching the sheet to cmsSheetCap().
+                Box(Modifier.matchParentSize().clip(sheetShape)) {
+                    EpisodeResourcePagePlate(wash = wash, barePage = barePage, fallback = pageColor)
+                }
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding()
                         .verticalScroll(rememberScrollState())
                         .padding(16.dp),
                 ) {
-                Text("分集", color = colors.onSurface, style = MiuixTheme.textStyles.body1)
                 Row(
-                    Modifier.fillMaxWidth().padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.End,
+                    Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        "全部 ${labels.size} 集 >",
-                        modifier = Modifier.cmsPressed(onClick = { showAll = !showAll }),
-                        color = colors.primary,
-                        style = MiuixTheme.textStyles.button,
-                    )
+                    Text("分集", color = colors.onSurface, style = MiuixTheme.textStyles.body1)
+                    Spacer(Modifier.weight(1f))
+                    CmsEpisodeCloseButton(hairline = hairline, onClick = onDismiss)
                 }
                 if (ranges.size > 1) {
                     Row(
@@ -1558,22 +1561,20 @@ private fun CmsEpisodeSheet(
                         ranges.forEachIndexed { index, range ->
                             CmsPlayerTagCapsule(
                                 label = CmsEpisodeWindows.label(range),
-                                selected = !showAll && index == windowIndex,
+                                selected = index == windowIndex,
                                 dark = dark,
                                 accent = accent,
                                 accentFill = accentFill,
                                 accentBorder = accentBorder,
                                 idleChip = idleChip,
-                                onClick = {
-                                    windowIndex = index
-                                    showAll = false
-                                },
+                                onClick = { windowIndex = index },
                             )
                         }
                     }
                 }
+                // Always one 20-episode window, four columns.
                 val active = ranges.getOrNull(windowIndex) ?: ranges.firstOrNull()
-                val span = if (showAll || active == null) 0 until labels.size else active
+                val span = active ?: (0 until labels.size)
                 val rowCount = (span.count() + CmsEpisodeGrid.COLUMNS - 1) / CmsEpisodeGrid.COLUMNS
                 repeat(rowCount) { row ->
                     Row(
@@ -1603,6 +1604,29 @@ private fun CmsEpisodeSheet(
                 }
                 }
             }
+        }
+    }
+}
+
+/** Close (x) for the episode sheet: resource-page plate fill with a thin outline. */
+@Composable
+private fun CmsEpisodeCloseButton(hairline: Color, onClick: () -> Unit) {
+    val ink = MiuixTheme.colorScheme.onSurface
+    Box(
+        Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .cmsPressed(onClick = onClick)
+            .border(1.dp, hairline, CircleShape)
+            .semantics { contentDescription = "关闭" },
+        contentAlignment = Alignment.Center,
+    ) {
+        // No fill: the sheet's resource-page plate shows through, so the button
+        // keeps the same background, including a custom background image.
+        Canvas(Modifier.size(12.dp)) {
+            val stroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+            drawLine(ink, Offset(0f, 0f), Offset(size.width, size.height), strokeWidth = stroke.width, cap = StrokeCap.Round)
+            drawLine(ink, Offset(size.width, 0f), Offset(0f, size.height), strokeWidth = stroke.width, cap = StrokeCap.Round)
         }
     }
 }
