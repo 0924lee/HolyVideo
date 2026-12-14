@@ -151,12 +151,31 @@ data class CmsProxyChoice(
     val kind: String,
     val host: String = "",
     val port: Int = 0,
-)
+    /** True when this is a plugin-source request that deliberately ignores the system proxy. */
+    val pluginDirect: Boolean = false,
+) {
+    companion object {
+        val NONE = CmsProxyChoice("none")
+
+        /**
+         * Plugin sources connect directly, like HGhubX on Android: no Wi-Fi/system or
+         * JVM proxy; a VPN/TUN app still takes the traffic at the OS level.
+         */
+        val PLUGIN_DIRECT = CmsProxyChoice("none", pluginDirect = true)
+    }
+}
 
 class CmsTlsSignal(
     val kind: Kind,
     val stack: String,
     val proxy: String,
+    /** ALPN result when the failure happened after TLS: "h2", "http/1.1", or blank. */
+    val protocol: String = "",
+    /** Who resolved the host for this attempt: "system", "given" (addresses handed in), "proxy". */
+    val resolution: String = "",
+    val proxyHost: String = "",
+    val proxyPort: Int = 0,
+    val pluginDirect: Boolean = false,
 ) : IOException(kind.name) {
     enum class Kind {
         Handshake,
@@ -244,14 +263,30 @@ object CmsDns {
 object CmsMessages {
     fun describe(host: String, route: CmsRoute, error: Throwable, publicTried: Boolean): String {
         val safeHost = host.substringBefore("/").substringBefore("?").ifBlank { "未知站点" }
-        val base = "${headline(error)}。主机 $safeHost。阶段：${phase(error)}。${routeLine(route, publicTried)}"
-        val signal = generateSequence(error) { it.cause }.filterIsInstance<CmsTlsSignal>().firstOrNull() ?: return base
-        val proxy = when (signal.proxy) {
-            "socks" -> "SOCKS"
-            "http" -> "HTTP"
-            else -> "无"
+        val signal = generateSequence(error) { it.cause }.filterIsInstance<CmsTlsSignal>().firstOrNull()
+        val resolve = if (signal?.resolution == "proxy") proxyResolveLine(publicTried) else routeLine(route, publicTried)
+        val base = "${headline(error)}。主机 $safeHost。阶段：${phase(error)}。$resolve"
+        if (signal == null) return base
+        return "$base 通道：${signal.stack}。代理：${proxyText(signal)}。协议：${protocolText(signal)}。"
+    }
+
+    /** CONNECT / SOCKS carried the hostname, so the proxy resolved it, not this phone. */
+    fun proxyResolveLine(publicTried: Boolean): String =
+        if (publicTried) "解析：交给代理解析主机名。已尝试公共 DNS 仍失败。" else "解析：交给代理解析主机名，本机未解析。"
+
+    fun proxyText(signal: CmsTlsSignal): String {
+        val target = if (signal.proxyHost.isNotBlank() && signal.proxyPort > 0) " ${signal.proxyHost}:${signal.proxyPort}" else ""
+        return when (signal.proxy) {
+            "socks" -> "SOCKS$target"
+            "http" -> "HTTP$target"
+            else -> if (signal.pluginDirect) "无（插件源直连，不走系统代理）" else "无"
         }
-        return "$base 通道：${signal.stack}。代理：$proxy。"
+    }
+
+    fun protocolText(signal: CmsTlsSignal): String = when (signal.protocol) {
+        "h2" -> "HTTP/2（h2）"
+        "http/1.1" -> "HTTP/1.1"
+        else -> "未协商（TLS 未完成）"
     }
 
     fun headline(error: Throwable): String {

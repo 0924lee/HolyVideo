@@ -362,7 +362,7 @@ internal object CmsCencHttp {
             }
             val requestHeaders = withUa(headers)
             requestHeaders["Range"] = "bytes=$start-$endInclusive"
-            val proxy = runCatching { CmsProxy.choose(URI(current)) }.getOrDefault(CmsProxyChoice("none"))
+            val proxy = CmsProxy.forMedia(current, startUrl = url)
             val openedCall = connector.withRoute(current, proxy) { addresses ->
                 CmsRustls.open(
                     CmsCall(

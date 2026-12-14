@@ -318,9 +318,13 @@ fun CmsSourceScreen(
         onDispose { CmsHomeMemory.keep(catalogId, latestDoors, latestRails) }
     }
     // Leaving or switching this source aborts its in-flight plugin script/HTTP.
+    // The source home stays composed under its lists, and a covered list is dropped
+    // after the next list has started loading. Only abort when the last screen of
+    // this source is gone, otherwise opening a tag cancels that tag's own request.
     DisposableEffect(catalogId, plugin) {
+        if (plugin) com.holyvideo.app.plugin.PluginSessionCancel.retain(catalogId)
         onDispose {
-            if (plugin) {
+            if (plugin && com.holyvideo.app.plugin.PluginSessionCancel.release(catalogId)) {
                 runCatching { app.repository.plugins.cancelInFlight(catalogId) }
             }
         }
@@ -488,23 +492,45 @@ fun CmsSourceScreen(
             names = emptyList()
             rows = emptyList()
             val kind = place.cmsListKind
-            runCatching {
-                cmsDirectoryFlow(app, plugin, catalogId, kind, place.cmsListId, sortIndex, refresh > 0).collect { directory ->
-                    sorts = directory.sorts
-                    if (sortIndex > directory.sorts.lastIndex) sortIndex = 0
-                    when {
-                        directory.fallback -> searchFallback = true
-                        directory.names.isNotEmpty() && directory.rows.isEmpty() -> names = directory.names
-                        else -> {
-                            rows = directory.rows
-                            pageCount = directory.pageCount
+            // Opening a tag often fails once with "请求已取消" and succeeds on retry.
+            // Keep the loading state and retry up to 5 times before showing the error.
+            val tagRetries = if (plugin && kind == "tag") 5 else 0
+            var retries = 0
+            while (true) {
+                var failure: Exception? = null
+                try {
+                    cmsDirectoryFlow(app, plugin, catalogId, kind, place.cmsListId, sortIndex, refresh > 0 || retries > 0).collect { directory ->
+                        sorts = directory.sorts
+                        if (sortIndex > directory.sorts.lastIndex) sortIndex = 0
+                        when {
+                            directory.fallback -> searchFallback = true
+                            directory.names.isNotEmpty() && directory.rows.isEmpty() -> names = directory.names
+                            else -> {
+                                rows = directory.rows
+                                pageCount = directory.pageCount
+                            }
                         }
+                        loading = false
                     }
-                    loading = false
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failed: Exception) {
+                    failure = failed
                 }
-            }.onFailure {
-                if (rows.isEmpty() && names.isEmpty()) error = it.message ?: "加载失败"
+                if (failure == null) break
+                val empty = rows.isEmpty() && names.isEmpty()
+                val message = failure.message.orEmpty()
+                val verify = message.contains("验证") || message.contains("SRC_SITE_VERIFY")
+                if (tagRetries > 0 && retries < tagRetries && empty && !verify) {
+                    retries += 1
+                    loading = true
+                    error = ""
+                    delay(300)
+                    continue
+                }
+                if (empty) error = failure.message ?: "加载失败"
                 loading = false
+                break
             }
             return@LaunchedEffect
         }
@@ -1928,14 +1954,20 @@ private fun CmsPlainTagChip(
     val pressed by interaction.collectIsPressedAsState()
     val active = selected || pressed
     val shape = CircleShape
-    // Active keeps the blue outline fill. Idle dark uses source-home glass; light keeps chip gray.
+    // Active keeps the blue outline fill. Idle dark uses a light veil close to the
+    // previous glass fill, plus a thin edge so the capsule stays visible. Light stays chip gray.
     val shell = if (active) {
         Modifier
             .clip(shape)
             .background(palette.accentFill)
             .border(1.5.dp, palette.accentBorder, shape)
+    } else if (palette.dark) {
+        Modifier
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.06f))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), shape)
     } else {
-        Modifier.cmsDarkGlassFill(fallback = palette.chip, corner = 20.dp)
+        Modifier.clip(shape).background(palette.chip)
     }
     Row(
         Modifier

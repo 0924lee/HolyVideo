@@ -25,6 +25,12 @@ data class PluginPlayResult(
     val headers: Map<String, String> = emptyMap(),
     val decrypt: CmsPlayDecrypt? = null,
     val qualities: List<PluginPlayQuality> = emptyList(),
+    /**
+     * HEVC / alternate address (`streams.hevc`, `video_url_hevc`, or the inline
+     * `playlistHevc`). Kept as a spare like HGhubX's video_url_hevc; it never
+     * replaces [url] when the plugin gave a main address.
+     */
+    val hevcUrl: String = "",
 )
 
 object PluginPlayInfo {
@@ -41,38 +47,38 @@ object PluginPlayInfo {
         val headers = headers(data["headers"] as? JsonObject)
         val decrypt = decrypt(data["decrypt"])
         val baseHint = scalar(data["playlistBaseUrl"]).ifBlank { main }.ifBlank { hevc }
+            .takeIf { it.startsWith("https://") }
         val children = inlineChildren(data["inlinePlaylists"] as? JsonObject)
         val playlist = scalar(data["playlist"])
         val playlistHevc = scalar(data["playlistHevc"])
-        var url = main.ifBlank { hevc }
-        if (url.isBlank() || playlist.isNotBlank() || playlistHevc.isNotBlank()) {
-            val chosenPlaylist = when {
-                playlist.isNotBlank() -> playlist
-                playlistHevc.isNotBlank() -> playlistHevc
-                else -> ""
-            }
-            if (chosenPlaylist.isNotBlank()) {
-                if (baseHint.isBlank() || !baseHint.startsWith("https://")) {
-                    // Cannot host without an HTTPS base; leave url as-is.
-                } else {
-                    val inlineUrl = PluginInlinePlaylists.register(
-                        sourceId = sourceId.ifBlank { "play" },
-                        playlist = chosenPlaylist,
-                        baseUrl = baseHint,
-                        children = children,
-                    )
-                    url = inlineUrl
-                }
-            }
+        val owner = sourceId.ifBlank { "play" }
+        val registered = linkedMapOf<String, String>()
+        fun host(text: String): String? {
+            if (text.isBlank()) return null
+            registered[text]?.let { return it }
+            // A blank or non-HTTPS base is allowed (HGhubX register_inline_playlist).
+            val inlineUrl = runCatching {
+                PluginInlinePlaylists.register(owner, text, baseHint, children)
+            }.getOrNull() ?: return null
+            registered[text] = inlineUrl
+            return inlineUrl
         }
+        // Main slot: `playlist` (inline master) replaces video_url, like HGhubX.
+        // HEVC slot: `playlistHevc` only fills the spare address; the multi-bitrate
+        // video_url stays the default.
+        var url = host(playlist) ?: main
+        var hevcUrl = host(playlistHevc) ?: hevc
+        if (url.isBlank()) url = hevcUrl
         if (url.isBlank() && qualities.isNotEmpty()) {
             url = pickQualityUrl(qualities)
         }
+        if (hevcUrl == url) hevcUrl = ""
         return PluginPlayResult(
             url = url,
             headers = headers,
             decrypt = decrypt,
             qualities = qualities,
+            hevcUrl = hevcUrl,
         )
     }
 

@@ -77,7 +77,7 @@ pub extern "system" fn Java_com_holyvideo_app_cms_CmsRustls_nativeOpen<'local>(
     }));
     let text = match outcome {
         Ok(Ok(value)) => value,
-        Ok(Err(fail)) => format!("ERR\t{}\t", fail.code()),
+        Ok(Err(fail)) => format!("ERR\t{}\t{}", fail.code(), fail.proto_label()),
         Err(_) => "ERR\thandshake\t".to_string(),
     };
     return_string(&mut env, text)
@@ -128,7 +128,7 @@ fn open_session(
     };
     let opened = engine::open_for_jni(request, Roots::Webpki)?;
     let id = next_id();
-    let mut encoded = format!("OK\t{id}\t{}\t", opened.code);
+    let mut encoded = format!("OK\t{id}\t{}\t{}\t", opened.code, opened.proto);
     for (name, value) in &opened.headers {
         let clean = value.replace(['\t', '\u{0001}', '\u{0002}'], " ");
         encoded.push_str(name);
@@ -178,7 +178,7 @@ pub extern "system" fn Java_com_holyvideo_app_cms_CmsRustls_nativeOpenBody<'loca
     }));
     let text = match outcome {
         Ok(Ok(value)) => value,
-        Ok(Err(fail)) => format!("ERR\t{}\t", fail.code()),
+        Ok(Err(fail)) => format!("ERR\t{}\t{}", fail.code(), fail.proto_label()),
         Err(_) => "ERR\thandshake\t".to_string(),
     };
     let _ = class;

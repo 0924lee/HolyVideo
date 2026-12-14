@@ -6,6 +6,21 @@ import java.net.ProxySelector
 import java.net.URI
 
 object CmsProxy {
+    /**
+     * Proxy for one media request (player, head probe, preheat). Plugin-source media
+     * goes direct like the plugin wire; subscription and CMS media keep the system proxy.
+     * [startUrl] is the URL the open started from, so redirect hops of a plugin stream
+     * stay direct too.
+     */
+    fun forMedia(url: String, startUrl: String = url): CmsProxyChoice {
+        if (com.holyvideo.app.plugin.PluginDirectRoutes.covers(startUrl) ||
+            com.holyvideo.app.plugin.PluginDirectRoutes.covers(url)
+        ) {
+            return CmsProxyChoice.PLUGIN_DIRECT
+        }
+        return runCatching { choose(URI(url)) }.getOrDefault(CmsProxyChoice.NONE)
+    }
+
     fun choose(uri: URI): CmsProxyChoice {
         val selected = runCatching { ProxySelector.getDefault()?.select(uri).orEmpty() }.getOrDefault(emptyList())
         val https = uri.scheme.equals("https", ignoreCase = true)
