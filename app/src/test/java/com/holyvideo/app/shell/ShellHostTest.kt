@@ -35,6 +35,12 @@ class ShellHostTest {
             assertTrue(it, theme.contains(it))
         }
         assertTrue(theme.contains("glassHeader = true"))
+        assertTrue(theme.contains("ThemeModePreviews"))
+        assertTrue(theme.contains("ThemeModeIllustration"))
+        assertTrue(theme.contains("HolyIcons.Sun"))
+        assertTrue(theme.contains("RoundedCornerShape(26.dp)"))
+        assertFalse(theme.contains("ThemePreview"))
+
         assertTrue(theme.contains("仅用于目录和设置页"))
         assertTrue(theme.contains("0 默认渐变，100 铺满照片"))
         assertTrue(theme.contains("模糊目录和设置，播放页透出视频"))

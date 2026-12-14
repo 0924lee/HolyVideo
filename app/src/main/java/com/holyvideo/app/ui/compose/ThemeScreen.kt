@@ -1,20 +1,21 @@
 package com.holyvideo.app.ui.compose
 
 import android.os.Build
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -22,12 +23,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -36,7 +43,6 @@ import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.shell.AppearancePolicy
 import com.holyvideo.app.shell.ThemeChoice
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
 import top.yukonga.miuix.kmp.glass.GlassIconButton
@@ -118,40 +124,38 @@ internal fun ThemeSettingsBody(
 ) {
     val effect = AppearancePolicy.effective(appearance, Build.VERSION.SDK_INT)
     val colors = MiuixTheme.colorScheme
+    val followSystem = appearance.choice == ThemeChoice.System
+    val systemDark = isSystemInDarkTheme()
+    val effectiveDark = when (appearance.choice) {
+        ThemeChoice.Dark -> true
+        ThemeChoice.Light -> false
+        ThemeChoice.System -> systemDark
+    }
     Column(Modifier.fillMaxWidth()) {
-        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-            ThemePreview(floating = appearance.floatingBar, frosted = effect.blur || effect.glass)
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            ThemeChoice.entries.forEach { choice ->
-                val selected = appearance.choice == choice
-                Surface(
-                    onClick = { onAppearance(appearance.copy(choice = choice)) },
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                    shape = RoundedCornerShape(24.dp),
-                    color = if (selected) colors.onSurface else colors.onSurface.copy(alpha = 0.12f),
-                ) {
-                    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                        Text(
-                            when (choice) {
-                                ThemeChoice.System -> "跟随系统"
-                                ThemeChoice.Light -> "浅色"
-                                ThemeChoice.Dark -> "深色"
-                            },
-                            color = if (selected) colors.surface else colors.onSurface,
-                            style = MiuixTheme.textStyles.button,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                        )
+        ThemeModePreviews(
+            effectiveDark = effectiveDark,
+            onSelectLight = { onAppearance(appearance.copy(choice = ThemeChoice.Light)) },
+            onSelectDark = { onAppearance(appearance.copy(choice = ThemeChoice.Dark)) },
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            CatalogGlassCard {
+                ToggleRow(
+                    title = "跟随系统",
+                    summary = "",
+                    checked = followSystem,
+                    icon = HolyIcons.Sun,
+                    summaryMaxLines = 1,
+                ) { follow ->
+                    val next = if (follow) {
+                        ThemeChoice.System
+                    } else if (systemDark) {
+                        ThemeChoice.Dark
+                    } else {
+                        ThemeChoice.Light
                     }
+                    onAppearance(appearance.copy(choice = next))
                 }
             }
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             CatalogGlassCard {
                 Row(
                     Modifier
@@ -247,60 +251,109 @@ internal fun ThemeSettingsBody(
 }
 
 @Composable
-internal fun ThemePreview(floating: Boolean, frosted: Boolean) {
+internal fun ThemeModePreviews(
+    effectiveDark: Boolean,
+    onSelectLight: () -> Unit,
+    onSelectDark: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp, bottom = 12.dp)
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        ThemeModeCard(
+            title = "浅色",
+            dark = false,
+            selected = !effectiveDark,
+            onClick = onSelectLight,
+            modifier = Modifier.weight(1f),
+        )
+        ThemeModeCard(
+            title = "深色",
+            dark = true,
+            selected = effectiveDark,
+            onClick = onSelectDark,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+internal fun ThemeModeCard(
+    title: String,
+    dark: Boolean,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val accent = MiuixTheme.colorScheme.primary
     val colors = MiuixTheme.colorScheme
     Column(
-        Modifier
-            .width(200.dp)
-            .height(268.dp)
-            .clip(RoundedCornerShape(28.dp))
-            .border(1.dp, colors.dividerLine, RoundedCornerShape(28.dp))
-            .background(GroupedSurface.page(colors))
-            .padding(14.dp),
+        modifier
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = onClick,
+            )
+            .padding(bottom = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        ThemeModeIllustration(
+            dark = dark,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(3.dp, if (selected) accent else Color.Transparent, RoundedCornerShape(26.dp))
+                .padding(6.dp)
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(20.dp)),
+        )
         Text(
-            "HolyVideo",
-            color = colors.onBackground,
-            style = MiuixTheme.textStyles.footnote1,
+            title,
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            color = if (selected) accent else colors.onSurfaceVariantSummary,
+            style = MiuixTheme.textStyles.body2,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Box(
-            Modifier
-                .padding(top = 10.dp)
-                .fillMaxWidth()
-                .height(28.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(colors.primaryContainer),
-        )
-        Box(
-            Modifier
-                .padding(top = 8.dp)
-                .fillMaxWidth()
-                .weight(1f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(GroupedSurface.card(colors)),
-        )
-        val bar = GroupedSurface.card(colors)
-        val barColor = if (frosted) bar.copy(alpha = 0.72f) else bar
-        val shape = CircleShape
-        Row(
-            Modifier
-                .padding(top = 10.dp)
-                .padding(horizontal = if (floating) 18.dp else 6.dp)
-                .fillMaxWidth()
-                .height(if (floating) 28.dp else 22.dp)
-                .clip(shape)
-                .background(barColor)
-                .then(if (frosted) Modifier.border(1.dp, colors.onSurface.copy(alpha = 0.16f), shape) else Modifier),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            repeat(3) { index ->
-                Box(
-                    Modifier
-                        .size(if (index == 0) 10.dp else 8.dp)
-                        .background(if (index == 0) colors.primary else colors.onSurface.copy(alpha = 0.35f), CircleShape),
+    }
+}
+
+/**
+ * 独立绘制的浅色/深色示意块。观感参考常见主题页的两块面板示意，
+ * 几何用固定比例手写，不复用其他项目的源码或资源。
+ */
+@Composable
+internal fun ThemeModeIllustration(
+    dark: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val gradient = remember {
+        Brush.verticalGradient(listOf(Color(0xFF406EFF), Color(0xFF55B9FA)))
+    }
+    val panelColor = if (dark) Color.Black.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.2f)
+    val lineColor = if (dark) Color.White.copy(alpha = 0.35f) else Color(0xFF285ABC).copy(alpha = 0.6f)
+    Canvas(modifier = modifier.background(gradient)) {
+        val unitX = size.width / 680f
+        val unitY = size.height / 680f
+        val cornerUnit = minOf(unitX, unitY)
+        repeat(2) { panel ->
+            val top = 148f + 208f * panel
+            drawRoundRect(
+                color = panelColor,
+                topLeft = Offset(48f * unitX, top * unitY),
+                size = Size(584f * unitX, 176f * unitY),
+                cornerRadius = CornerRadius(44f * cornerUnit),
+            )
+            repeat(2) { line ->
+                drawRoundRect(
+                    color = lineColor,
+                    topLeft = Offset(112f * unitX, (top + 52f + 48f * line) * unitY),
+                    size = Size((if (line == 0) 460f else 312f) * unitX, 24f * unitY),
+                    cornerRadius = CornerRadius(12f * cornerUnit),
                 )
             }
         }
