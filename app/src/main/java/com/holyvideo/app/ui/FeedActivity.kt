@@ -144,6 +144,8 @@ class FeedActivity : AppCompatActivity() {
         }
     }
     private val shellExtraBottom = mutableIntStateOf(0)
+    /** Last non-zero catalog bar height. Kept while a slide overlay hides the bar. */
+    private var lastCatalogBarHeightPx = 0
     private var tabPaused = false
     /** 首页被盖住（例如进入 LeePark）后停掉的预取，回到前台再恢复。 */
     private var backgroundIoHeld = false
@@ -1522,11 +1524,17 @@ class FeedActivity : AppCompatActivity() {
         val visible = ShellNavigation.showBar(place, landscape, chromeVisible, keyboardOpen)
         val cover = ShellNavigation.barCoversPlayback(place, visible)
         adapter.bottomInset = ShellNavigation.playbackBottomInset(systemBottom, barHeightPx, cover)
-        shellExtraBottom.intValue = if (visible && place.tab != MainTab.Play) {
-            ShellNavigation.pageExtraBottomPx(systemBottom, barHeightPx, true)
-        } else {
-            0
+        if (barHeightPx > 0 && place.tab != MainTab.Play) {
+            lastCatalogBarHeightPx = barHeightPx
         }
+        val measuredExtra = ShellNavigation.pageExtraBottomPx(systemBottom, barHeightPx, visible)
+        val heldExtra = ShellNavigation.pageExtraBottomPx(systemBottom, lastCatalogBarHeightPx, true)
+        shellExtraBottom.intValue = ShellNavigation.rootPagerExtraBottomPx(
+            place = place,
+            barVisible = visible,
+            measuredPx = measuredExtra,
+            heldPx = heldExtra,
+        )
         visibleHolders().forEach { it.layoutChrome() }
     }
 

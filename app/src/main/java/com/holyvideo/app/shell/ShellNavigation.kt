@@ -226,6 +226,24 @@ object ShellNavigation {
         if (!barVisible || barHeightPx <= 0) return 0
         return (barHeightPx - systemBottomPx.coerceAtLeast(0)).coerceAtLeast(0)
     }
+
+    /**
+     * Bottom clearance for Resources/Settings while they stay composed under a
+     * slide overlay. Zeroing this when the bar hides for About/Theme/Import
+     * shrinks the scroll content and clamps [androidx.compose.foundation.ScrollState],
+     * so the list jumps down on return.
+     */
+    fun rootPagerExtraBottomPx(
+        place: ShellPlace,
+        barVisible: Boolean,
+        measuredPx: Int,
+        heldPx: Int,
+    ): Int {
+        if (place.tab == MainTab.Play) return 0
+        if (barVisible) return if (measuredPx > 0) measuredPx else heldPx.coerceAtLeast(0)
+        if (place.page != ShellPage.Root) return heldPx.coerceAtLeast(0)
+        return 0
+    }
 }
 
 /**

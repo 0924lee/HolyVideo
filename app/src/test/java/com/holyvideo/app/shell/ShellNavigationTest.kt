@@ -90,6 +90,60 @@ class ShellNavigationTest {
         assertEquals(48, ShellNavigation.playbackBottomInset(48, 0, barCoversPlayback = true))
         assertEquals(72, ShellNavigation.pageExtraBottomPx(48, 120, barVisible = true))
         assertEquals(0, ShellNavigation.pageExtraBottomPx(48, 120, barVisible = false))
+        assertEquals(
+            72,
+            ShellNavigation.rootPagerExtraBottomPx(
+                ShellPlace(MainTab.Settings),
+                barVisible = true,
+                measuredPx = 72,
+                heldPx = 72,
+            ),
+        )
+        assertEquals(
+            72,
+            ShellNavigation.rootPagerExtraBottomPx(
+                ShellNavigation.openAbout(),
+                barVisible = false,
+                measuredPx = 0,
+                heldPx = 72,
+            ),
+        )
+        assertEquals(
+            72,
+            ShellNavigation.rootPagerExtraBottomPx(
+                ShellNavigation.openTheme(),
+                barVisible = false,
+                measuredPx = 0,
+                heldPx = 72,
+            ),
+        )
+        assertEquals(
+            0,
+            ShellNavigation.rootPagerExtraBottomPx(
+                ShellPlace(MainTab.Settings),
+                barVisible = false,
+                measuredPx = 0,
+                heldPx = 72,
+            ),
+        )
+        assertEquals(
+            0,
+            ShellNavigation.rootPagerExtraBottomPx(
+                ShellPlace(MainTab.Play),
+                barVisible = true,
+                measuredPx = 72,
+                heldPx = 72,
+            ),
+        )
+        assertEquals(
+            72,
+            ShellNavigation.rootPagerExtraBottomPx(
+                ShellPlace(MainTab.Settings),
+                barVisible = true,
+                measuredPx = 0,
+                heldPx = 72,
+            ),
+        )
         assertTrue(ShellNavigation.barCoversPlayback(ShellPlace(MainTab.Play), barVisible = true))
         assertFalse(ShellNavigation.barCoversPlayback(ShellPlace(MainTab.Resources), barVisible = true))
         assertFalse(ShellNavigation.barCoversPlayback(ShellPlace(MainTab.Play), barVisible = false))

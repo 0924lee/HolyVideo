@@ -219,6 +219,18 @@ class ShellHostTest {
         assertTrue(shell.contains("fallback-api"))
     }
 
+    @Test
+    fun aboutOverlayKeepsSettingsBarClearance() {
+        val shell = source("AppShell.kt")
+        assertFalse(shell.contains("extraBottom = if (showBar) extraBottom else 0.dp"))
+        assertTrue(shell.contains("AboutScreen(onBack = onBackAbout, extraBottom = 0.dp)"))
+        assertTrue(shell.contains("extraBottom = 0.dp,"))
+        val feed = source("FeedActivity.kt")
+        assertTrue(feed.contains("lastCatalogBarHeightPx"))
+        assertTrue(feed.contains("rootPagerExtraBottomPx"))
+        assertTrue(source("ShellNavigation.kt").contains("fun rootPagerExtraBottomPx"))
+    }
+
     private fun functionBody(source: String, name: String): String {
         val start = source.indexOf("private fun $name(")
         assertTrue(name, start >= 0)
