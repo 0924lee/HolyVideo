@@ -615,7 +615,7 @@ class CmsHomeTest {
         assertTrue(cover.contains("padding(top = 8.dp)"))
         assertTrue(cover.contains("padding(top = 2.dp)"))
         val versions = source("gradle/libs.versions.toml")
-        assertTrue(versions.contains("miuix = \"0.9.5-rc01\""))
+        assertTrue(versions.contains("miuix = \"0.9.5-rc06\""))
         assertFalse(versions.contains("miuix-nav"))
     }
 

@@ -252,12 +252,15 @@ class DatabaseCompatibilityTest {
 
     @Test
     fun testClasspathResolvesKotlinAndMiuixFromThisUpgrade() {
-        assertEquals("2.4.21", KotlinVersion.CURRENT.toString())
+        // Miuix 0.9.5-rc06 resolves kotlin-stdlib to 2.5.0; KotlinVersion.CURRENT follows stdlib.
+        // Compiler pin remains 2.4.21 in the version catalog.
+        assertEquals("2.5.0", KotlinVersion.CURRENT.toString())
+        assertTrue(versionCatalog().contains("kotlin = \"2.4.21\""))
         val merged = buildReport("manifest-merger-debug-report.txt")
-        assertTrue(merged.contains("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc01"))
-        assertTrue(merged.contains("top.yukonga.miuix.kmp:miuix-blur-android:0.9.5-rc01"))
-        assertTrue(merged.contains("top.yukonga.miuix.kmp:miuix-material-android:0.9.5-rc01"))
-        assertTrue(merged.contains("top.yukonga.miuix.kmp:miuix-glass-android:0.9.5-rc01"))
+        assertTrue(merged.contains("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc06"))
+        assertTrue(merged.contains("top.yukonga.miuix.kmp:miuix-blur-android:0.9.5-rc06"))
+        assertTrue(merged.contains("top.yukonga.miuix.kmp:miuix-material-android:0.9.5-rc06"))
+        assertTrue(merged.contains("top.yukonga.miuix.kmp:miuix-glass-android:0.9.5-rc06"))
         assertFalse(merged.contains("miuix-shader-android"))
         assertFalse(merged.contains("miuix-nav"))
         assertFalse(merged.contains("miuix-ui-android:0.9.1"))
@@ -500,7 +503,19 @@ class DatabaseCompatibilityTest {
         sortIndex = 0,
     )
 
+    private fun versionCatalog(): String {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        repeat(6) {
+            val current = dir ?: return@repeat
+            val found = File(current, "gradle/libs.versions.toml")
+            if (found.isFile) return found.readText()
+            dir = current.parentFile
+        }
+        error("gradle/libs.versions.toml not found")
+    }
+
     private fun buildReport(name: String): String {
+
         var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
         repeat(6) {
             val current = dir ?: return@repeat

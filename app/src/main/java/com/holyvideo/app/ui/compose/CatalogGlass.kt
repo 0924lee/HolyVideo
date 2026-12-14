@@ -293,6 +293,8 @@ internal fun CatalogGlassHeader(
         expandable = false,
         progressiveBlur = sample != null && isRuntimeShaderSupported(),
         backdrop = sample,
+        // Keep rc01 progressive band overhang; rc06 default is 10.dp.
+        bandOverhang = 32.dp,
         style = GlassDefaults.style(dark),
         defaultWindowInsetsPadding = false,
         modifier = modifier,

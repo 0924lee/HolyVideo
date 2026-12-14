@@ -155,7 +155,7 @@ class UpdateContractTest {
         val between = settings.substring(settings.indexOf("导出调试日志"), settings.indexOf("title = \"关于\""))
         assertTrue(between.contains("检测更新"))
         val updateRow = settings.substring(settings.indexOf("\"检测更新\""), settings.indexOf("if (onOpenAbout != null)"))
-        assertTrue(updateRow.contains("MiuixIcons.Promotions"))
+        assertTrue(updateRow.contains("MiuixIcons.Symbol.Promotions"))
         assertFalse(updateRow.contains("HolyIcons"))
         assertFalse(updateRow.contains("Campaign"))
         assertFalse(updateRow.contains("NewReleases"))
