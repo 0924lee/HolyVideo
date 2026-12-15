@@ -6,6 +6,35 @@ mixin _NovelLayout on _NovelReaderBase {
   String? _fontScript;
   bool _songtiReady = false;
   (bool, String, Locale, String)? _lastFontRequest;
+  TextPainter? _scrollPainter;
+  Object? _scrollPainterKey;
+
+  void _disposeScrollPainter() {
+    _scrollPainter?.dispose();
+    _scrollPainter = null;
+    _scrollPainterKey = null;
+  }
+
+  /// 滚动位置映射复用同一段的已排版 TextPainter，避免每个滚动事件重排整段文字。
+  TextPainter _cachedSegmentPainter(NovelPage segment) {
+    final key = (
+      segment.start,
+      segment.end,
+      _text,
+      _effectiveStyle,
+      _textWidth,
+      _textDirection,
+      _align,
+      _settings.novelIndent,
+    );
+    final current = _scrollPainter;
+    if (current != null && _scrollPainterKey == key) return current;
+    current?.dispose();
+    final painter = _segmentPainter(segment);
+    _scrollPainter = painter;
+    _scrollPainterKey = key;
+    return painter;
+  }
 
   void _updateSerif() {
     final language = _translationDocument != null
@@ -53,23 +82,19 @@ mixin _NovelLayout on _NovelReaderBase {
   double _scrollAlignment(int offset) {
     if (_segments.isEmpty || _viewport.height <= 0) return 0;
     final segment = _segments[novelPageAt(_segments, offset)];
-    final painter = _segmentPainter(segment);
-    try {
-      final prefix =
-          _settings.novelIndent && novelParagraphStart(_text, segment.start)
-          ? 2
-          : 0;
-      final position = (offset - segment.start + prefix).clamp(
-        0,
-        painter.text!.toPlainText().length,
-      );
-      return -painter
-              .getOffsetForCaret(TextPosition(offset: position), Rect.zero)
-              .dy /
-          _viewport.height;
-    } finally {
-      painter.dispose();
-    }
+    final painter = _cachedSegmentPainter(segment);
+    final prefix =
+        _settings.novelIndent && novelParagraphStart(_text, segment.start)
+        ? 2
+        : 0;
+    final position = (offset - segment.start + prefix).clamp(
+      0,
+      painter.text!.toPlainText().length,
+    );
+    return -painter
+            .getOffsetForCaret(TextPosition(offset: position), Rect.zero)
+            .dy /
+        _viewport.height;
   }
 
   void _onScroll() {
@@ -90,28 +115,22 @@ mixin _NovelLayout on _NovelReaderBase {
     }
     if (first.index >= _segments.length) return;
     final segment = _segments[first.index];
-    final painter = _segmentPainter(segment);
-    try {
-      final prefix =
-          _settings.novelIndent && novelParagraphStart(_text, segment.start)
-          ? 2
-          : 0;
-      final local =
-          painter
-              .getPositionForOffset(
-                Offset(
-                  _textDirection == TextDirection.rtl ? painter.width : 0,
-                  math.max(0, -first.itemLeadingEdge * _viewport.height),
-                ),
-              )
-              .offset -
-          prefix;
-      _changedOffset(
-        segment.start + local.clamp(0, segment.end - segment.start),
-      );
-    } finally {
-      painter.dispose();
-    }
+    final painter = _cachedSegmentPainter(segment);
+    final prefix =
+        _settings.novelIndent && novelParagraphStart(_text, segment.start)
+        ? 2
+        : 0;
+    final local =
+        painter
+            .getPositionForOffset(
+              Offset(
+                _textDirection == TextDirection.rtl ? painter.width : 0,
+                math.max(0, -first.itemLeadingEdge * _viewport.height),
+              ),
+            )
+            .offset -
+        prefix;
+    _changedOffset(segment.start + local.clamp(0, segment.end - segment.start));
   }
 
   (Color, Color) _colors(BuildContext context) =>
@@ -229,6 +248,8 @@ mixin _NovelLayout on _NovelReaderBase {
               onPageChanged: (i) {
                 _page = i;
                 _changedOffset(_pages[i].start);
+                _syncProgress(force: true);
+                if (mounted) setState(() {});
               },
               itemBuilder: (ctx, i) {
                 final p = _pages[i];

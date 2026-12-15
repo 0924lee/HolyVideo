@@ -65,12 +65,36 @@ class _OnlineGamePageState extends State<OnlineGamePage>
   final _closing = SerialExecutor();
   Future<void> _screenUpdates = Future.value();
   final Set<String> _pressed = {};
+  Animation<double>? _routeAnimation;
+  bool _routeReady = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     AppLock.instance.addListener(_lifecycleChanged);
+  }
+
+  void _ensureRouteReady() {
+    if (_routeReady) return;
+    final animation = ModalRoute.of(context)?.animation;
+    if (animation == null || animation.status == AnimationStatus.completed) {
+      _routeReady = true;
+      scheduleMicrotask(() {
+        if (mounted) unawaited(_load());
+      });
+      return;
+    }
+    _routeAnimation?.removeStatusListener(_routeStatus);
+    _routeAnimation = animation;
+    animation.addStatusListener(_routeStatus);
+  }
+
+  void _routeStatus(AnimationStatus status) {
+    if (status != AnimationStatus.completed || _routeReady || !mounted) return;
+    _routeReady = true;
+    _routeAnimation?.removeStatusListener(_routeStatus);
+    _routeAnimation = null;
     unawaited(_load());
   }
 
@@ -346,6 +370,7 @@ document.head.appendChild(script);
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _ensureRouteReady();
     final route = ModalRoute.of(context);
     if (identical(route, _route)) return;
     Nav.routeObserver.unsubscribe(this);
@@ -590,6 +615,7 @@ catch(_){try{localStorage.clear();for(const [k,v] of Object.entries(old))localSt
 
   @override
   void dispose() {
+    _routeAnimation?.removeStatusListener(_routeStatus);
     Nav.routeObserver.unsubscribe(this);
     WidgetsBinding.instance.removeObserver(this);
     AppLock.instance.removeListener(_lifecycleChanged);

@@ -1,4 +1,5 @@
 import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:Lee_park/core/settings.dart';
@@ -17,8 +18,9 @@ void main() {
     expect(Radii.superellipseLarge.borderRadius, Radii.large);
   });
 
-  test('liquidNavGlass defaults on', () {
-    expect(AppSettings.instance.liquidNavGlass, isTrue);
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('liquidNavGlass defaults off for lightweight dock', () {
+    expect(AppSettings.instance.liquidNavGlass, isFalse);
   });
 
   test('FloatingNavMetrics.reserve covers dock chrome', () {
@@ -55,11 +57,16 @@ void main() {
 
   test('ParkText.serif follows system style', () {
     const base = TextStyle(fontSize: 18, fontWeight: FontWeight.w500);
-    expect(identical(ParkText.serif(base), base) || ParkText.serif(base) == base, isTrue);
+    expect(
+      identical(ParkText.serif(base), base) || ParkText.serif(base) == base,
+      isTrue,
+    );
     expect(ParkText.serif(base)?.fontFamily, isNull);
   });
 
-  testWidgets('dock gap under capsule is clear, glass only on capsule', (tester) async {
+  testWidgets('dock gap under capsule is clear, glass only on capsule', (
+    tester,
+  ) async {
     final destinations = [
       const NavigationDestination(
         icon: Icon(Icons.home_outlined),
@@ -109,7 +116,8 @@ void main() {
     );
     expect(find.bySemanticsLabel('leepark-dock-clear-229'), findsOneWidget);
     expect(find.text('发现'), findsOneWidget);
-    final navSrc = File('lib/ui/kit/platform_navigation.dart').readAsStringSync();
+    final navSrc = File('lib/ui/kit/platform_navigation.dart')
+        .readAsStringSync();
     expect(navSrc.contains('_DockBottomVeil'), isFalse);
     expect(navSrc.contains('leepark-dock-clear-229'), isTrue);
   });
@@ -306,8 +314,9 @@ void main() {
     expect(box.size.height, 92);
   });
 
-
-  testWidgets('SystemNavBoundary immersive toggle keeps child State', (tester) async {
+  testWidgets('SystemNavBoundary immersive toggle keeps child State', (
+    tester,
+  ) async {
     final probeKey = GlobalKey<_FullscreenProbeState>();
     await tester.pumpWidget(
       MaterialApp(
@@ -334,7 +343,9 @@ void main() {
     expect(probeKey.currentState, same(state));
   });
 
-  testWidgets('SystemNavBoundary edge-to-edge keeps viewPadding', (tester) async {
+  testWidgets('SystemNavBoundary edge-to-edge keeps viewPadding', (
+    tester,
+  ) async {
     late MediaQueryData inner;
     await tester.pumpWidget(
       MaterialApp(
@@ -390,7 +401,10 @@ void main() {
     final veil = File('lib/ui/kit/platform_navigation.dart').readAsStringSync();
     expect(veil.contains('leepark-dock-clear-229'), isTrue);
     expect(veil.contains('_DockBottomVeil'), isFalse);
-    expect(veil.contains('LiquidGlassSurface') || veil.contains('GlassSurface'), isTrue);
+    expect(
+      veil.contains('LiquidGlassSurface') || veil.contains('GlassSurface'),
+      isTrue,
+    );
   });
 }
 
@@ -412,11 +426,6 @@ class _FullscreenProbeState extends State<_FullscreenProbe> {
   void enterFullscreen() => setState(() => fullscreen = true);
 
   @override
-  Widget build(BuildContext context) => ImmersiveRegion(
-        enabled: fullscreen,
-        child: const SizedBox.shrink(),
-      );
-
-
-
+  Widget build(BuildContext context) =>
+      ImmersiveRegion(enabled: fullscreen, child: const SizedBox.shrink());
 }

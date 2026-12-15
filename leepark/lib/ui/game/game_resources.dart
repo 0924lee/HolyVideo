@@ -357,7 +357,12 @@ class GameDownloadTile extends StatelessWidget {
   const GameDownloadTile({super.key, required this.task});
   final GameDownloadTask task;
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: GameDownloadManager.instance.forTask(task.key),
+    builder: (context, _) => _build(context),
+  );
+
+  Widget _build(BuildContext context) {
     final manager = GameDownloadManager.instance;
     final running = task.status == DownloadStatus.running;
     final queued = task.status == DownloadStatus.queued;

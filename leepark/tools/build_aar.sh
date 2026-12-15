@@ -70,8 +70,19 @@ patch_compile_sdk() {
   done
 }
 patch_compile_sdk
+# Windows 上 Kotlin 增量缓存与独立编译 daemon 容易因文件锁关闭失败，插件 AAR 构建关闭增量并改为进程内编译。
+patch_windows_kotlin() {
+  if [[ "${OS:-}" == "Windows_NT" ]]; then
+    local props="$ROOT/.android/gradle.properties"
+    if [[ -f "$props" ]] && ! grep -q '^kotlin.incremental=' "$props"; then
+      printf '\nkotlin.incremental=false\nkotlin.compiler.execution.strategy=in-process\n' >> "$props"
+    fi
+  fi
+}
+patch_windows_kotlin
 if ! "$FLUTTER_BIN" build aar --no-profile --build-number=1.0; then
   # 首次生成可能在构建中途才写出模板；失败后补丁再跑一次
   patch_compile_sdk
+  patch_windows_kotlin
   "$FLUTTER_BIN" build aar --no-profile --build-number=1.0
 fi

@@ -11,7 +11,7 @@ Park.register({
   },
   key: 'missav',
   name: 'MissAV',
-  version: '0.0.14', minAppVersion: '0.13.6',
+  version: '0.0.15', minAppVersion: '0.13.6',
   type: 'video',
   category: 'jav',
   color: '#EF4444',
@@ -23,7 +23,8 @@ Park.register({
   idPattern: '^[a-z0-9][a-z0-9-]{1,120}$',
   idExample: 'bank-250',
   imageHeaders: {Referer: 'https://missav.ai/'},
-  network: {mode: 'browser', origin: 'https://missav.ai', vpnHint: true},
+  // 优先原生请求；遇到 Cloudflare 挑战再回退隐藏浏览器并复用 clearance Cookie。
+  network: {mode: 'auto', origin: 'https://missav.ai', vpnHint: true},
   media: {mode: 'browser', scope: 'session', origin: 'https://missav.ai'},
   settings: [{key: 'quality', type: 'select', label: '默认清晰度', default: '1080', options: [
     {value: '1080', label: '1080P'}, {value: '720', label: '720P'}, {value: '480', label: '480P'},
@@ -189,6 +190,18 @@ Park.register({
     return {html: response.body, doc: Park.html.parse(response.body)};
   },
 
+  rememberDetail(id, html) {
+    this._detailPages ??= new Map();
+    this._detailPages.set(id, {time: Date.now(), html});
+    while (this._detailPages.size > 6) this._detailPages.delete(this._detailPages.keys().next().value);
+  },
+
+  cachedDetailDoc(id) {
+    const entry = this._detailPages?.get(id);
+    if (!entry || Date.now() - entry.time > 60000) return null;
+    return Park.html.parse(entry.html);
+  },
+
   cards(doc) {
     const out = [];
     for (const card of doc.querySelectorAll('.thumbnail')) {
@@ -340,13 +353,19 @@ Park.register({
     const id = this.validId(value), page = Number(req.page || 1);
     if (!Number.isSafeInteger(page) || page < 1) throw Park.error('CONFIG', '站点返回了无效结果');
     if (page > 1) return {items: [], page, hasNext: false};
-    const {doc} = await this.getPage('/cn/' + id);
+    let doc = this.cachedDetailDoc(id);
+    if (!doc) {
+      const pageData = await this.getPage('/cn/' + id);
+      this.rememberDetail(id, pageData.html);
+      doc = pageData.doc;
+    }
     return {items: await this.relatedItems(doc, id), page, hasNext: false};
   },
 
   async detail(id) {
     id = this.validId(id);
     const {html, doc} = await this.getPage('/cn/' + id);
+    this.rememberDetail(id, html);
     const meta = key => { const el = doc.querySelector(`meta[property="${key}"]`); return el ? el.getAttribute('content') || '' : ''; };
     const title = Park.html.text(doc.querySelector('h1')) || meta('og:title');
     if (!title) throw Park.error('NOT_FOUND', '影片不存在');

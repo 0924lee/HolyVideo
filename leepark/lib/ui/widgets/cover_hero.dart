@@ -26,52 +26,90 @@ class CoverHero extends StatelessWidget {
   ) {
     final from = fromContext.widget as Hero;
     final to = toContext.widget as Hero;
-    Widget endpoint(BuildContext context, Widget child) => FittedBox(
-      child: SizedBox.fromSize(
-        size: (context.findRenderObject()! as RenderBox).size,
-        child: child,
+    Size sizeOf(BuildContext context) {
+      final box = context.findRenderObject();
+      return box is RenderBox && box.hasSize ? box.size : Size.zero;
+    }
+
+    final fromSize = sizeOf(fromContext);
+    final toSize = sizeOf(toContext);
+    Widget endpoint(Widget child, Size size) => FittedBox(
+      child: SizedBox.fromSize(size: size, child: child),
+    );
+    // 端点尺寸与子树在飞行开始时缓存，弹簧动画期间不再查询 RenderBox 或重建两端。
+    return RepaintBoundary(
+      child: _CoverHeroFlight(
+        animation: animation,
+        direction: direction,
+        from: endpoint(from.child, fromSize),
+        to: endpoint(to.child, toSize),
       ),
     );
-    final curved = CurvedAnimation(
-      parent: animation,
-      curve: Motion.springIn,
-      reverseCurve: Motion.springOut,
-    );
-    return AnimatedBuilder(
-      animation: curved,
-      builder: (context, _) {
-        final raw = direction == HeroFlightDirection.push
-            ? curved.value
-            : 1 - curved.value;
-        final radius = BorderRadius.lerp(Radii.small, Radii.medium, raw)!;
-        final dim = 0.10 * (1 - (raw - 0.5).abs() * 2).clamp(0.0, 1.0);
-        final scale = lerpDouble(1.0, 1.02, raw)!;
-        return Transform.scale(
-          scale: scale,
-          filterQuality: FilterQuality.low,
-          child: ClipRSuperellipse(
-            borderRadius: radius,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                endpoint(fromContext, from.child),
-                FadeTransition(
-                  opacity: direction == HeroFlightDirection.push
-                      ? curved
-                      : ReverseAnimation(curved),
-                  child: endpoint(toContext, to.child),
-                ),
-                if (dim > 0.001)
-                  IgnorePointer(
-                    child: ColoredBox(
-                      color: Colors.black.withValues(alpha: dim),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
   }
+}
+
+class _CoverHeroFlight extends StatefulWidget {
+  const _CoverHeroFlight({
+    required this.animation,
+    required this.direction,
+    required this.from,
+    required this.to,
+  });
+
+  final Animation<double> animation;
+  final HeroFlightDirection direction;
+  final Widget from;
+  final Widget to;
+
+  @override
+  State<_CoverHeroFlight> createState() => _CoverHeroFlightState();
+}
+
+class _CoverHeroFlightState extends State<_CoverHeroFlight> {
+  late final CurvedAnimation _curved = CurvedAnimation(
+    parent: widget.animation,
+    curve: Motion.springIn,
+    reverseCurve: Motion.springOut,
+  );
+
+  @override
+  void dispose() {
+    _curved.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _curved,
+    child: null,
+    builder: (context, _) {
+      final raw = widget.direction == HeroFlightDirection.push
+          ? _curved.value
+          : 1 - _curved.value;
+      final radius = BorderRadius.lerp(Radii.small, Radii.medium, raw)!;
+      final dim = 0.10 * (1 - (raw - 0.5).abs() * 2).clamp(0.0, 1.0);
+      final scale = lerpDouble(1.0, 1.02, raw)!;
+      final fade = widget.direction == HeroFlightDirection.push
+          ? _curved
+          : ReverseAnimation(_curved);
+      return Transform.scale(
+        scale: scale,
+        filterQuality: FilterQuality.low,
+        child: ClipRSuperellipse(
+          borderRadius: radius,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              widget.from,
+              FadeTransition(opacity: fade, child: widget.to),
+              if (dim > 0.001)
+                IgnorePointer(
+                  child: ColoredBox(color: Colors.black.withValues(alpha: dim)),
+                ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
 }

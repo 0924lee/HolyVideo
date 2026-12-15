@@ -184,6 +184,7 @@ class _SubscriptionPostsPageState extends State<SubscriptionPostsPage> {
         error = null;
       });
     }
+
     // 刷新立刻标 loading；分页写入延到停稳，避免滑动中整页 setState。
     if (refresh) {
       markLoading();
@@ -206,17 +207,20 @@ class _SubscriptionPostsPageState extends State<SubscriptionPostsPage> {
           final added = p.items.where((p) => ids.add(p.id)).toList();
           posts.addAll(added);
           final blocklist = TagBlocklist.current();
-          _emptyPages =
-              added.any((post) => _isVisible(post, blocklist)) ? 0 : _emptyPages + 1;
+          _emptyPages = added.any((post) => _isVisible(post, blocklist))
+              ? 0
+              : _emptyPages + 1;
           _rebuildVisiblePosts();
           final next = p.cursor;
           final invalid =
-              p.hasNext && (next == null || next.isEmpty || !_cursors.add(next));
+              p.hasNext &&
+              (next == null || next.isEmpty || !_cursors.add(next));
           hasNext = p.hasNext && !invalid;
           if (invalid) error = SourceError('PARSE', '分页链接无效');
           cursor = p.cursor;
         });
       }
+
       if (refresh || widget.initialPostId != null) {
         apply();
       } else {
@@ -284,14 +288,14 @@ class _SubscriptionPostsPageState extends State<SubscriptionPostsPage> {
     );
     final hint =
         manifest?.copy.text(
-              (manifest.json['subscription']
-                          as Map?)?[widget.targetKind == 'community'
-                          ? 'communityHint'
-                          : 'hint']
-                      ?.toString() ??
-                  '无需登录即可保存订阅；媒体访问取决于原站权限。',
-            ) ??
-            tr('无需登录即可保存订阅；媒体访问取决于原站权限。');
+          (manifest.json['subscription'] as Map?)?[widget.targetKind ==
+                          'community'
+                      ? 'communityHint'
+                      : 'hint']
+                  ?.toString() ??
+              '无需登录即可保存订阅；媒体访问取决于原站权限。',
+        ) ??
+        tr('无需登录即可保存订阅；媒体访问取决于原站权限。');
     // header(hint+gap+filters) + posts + optional footers
     final showEmpty = visible.isEmpty && !loading && error == null;
     final showLoading = loading;
@@ -427,11 +431,7 @@ class _SubscriptionPostsPageState extends State<SubscriptionPostsPage> {
                   return Padding(
                     padding: const EdgeInsets.all(24),
                     child: Text(
-                      tr(
-                        hasNext
-                            ? '本页没有匹配的内容，可继续加载'
-                            : '当前筛选下没有帖子或媒体',
-                      ),
+                      tr(hasNext ? '本页没有匹配的内容，可继续加载' : '当前筛选下没有帖子或媒体'),
                     ),
                   );
                 }
@@ -456,9 +456,7 @@ class _SubscriptionPostsPageState extends State<SubscriptionPostsPage> {
                       _emptyPages = 0;
                       _load();
                     },
-                    child: SelectionContainer.disabled(
-                      child: Text(tr('加载更多')),
-                    ),
+                    child: SelectionContainer.disabled(child: Text(tr('加载更多'))),
                   ),
                 );
               }
@@ -595,6 +593,7 @@ class _SubscriptionPostMediaStrip extends StatefulWidget {
 class _SubscriptionPostMediaStripState
     extends State<_SubscriptionPostMediaStrip> {
   static const _foldAt = 9;
+
   /// 首批立刻挂载张数；其余等一帧后再建，避免一卡 9 张同时解码。
   static const _eagerCount = 3;
   bool _expanded = false;
@@ -620,7 +619,9 @@ class _SubscriptionPostMediaStripState
     final folded = !_expanded && indexes.length > _foldAt;
     final shown = folded ? indexes.take(_foldAt).toList() : indexes;
     final eager = shown.take(_eagerCount).toList();
-    final rest = _mountRest || _expanded ? shown.skip(_eagerCount).toList() : const <int>[];
+    final rest = _mountRest || _expanded
+        ? shown.skip(_eagerCount).toList()
+        : const <int>[];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -739,66 +740,93 @@ class SubscriptionGalleryPage extends StatefulWidget {
 
 class _SubscriptionGalleryPageState extends State<SubscriptionGalleryPage> {
   late int _index = widget.index.clamp(0, widget.post.media.length - 1);
+  late final _indexNotifier = ValueNotifier<int>(_index);
   late final PageController _pages = PageController(initialPage: _index);
   @override
   void dispose() {
     _pages.dispose();
+    _indexNotifier.dispose();
     super.dispose();
+  }
+
+  void _onPageChanged(int index) {
+    _index = index;
+    _indexNotifier.value = index;
+    // 仅预解码相邻图片，并按屏幕像素限制解码尺寸，避免整页重建与全分辨率峰值。
+    final width = MediaQuery.sizeOf(context).width;
+    final height = MediaQuery.sizeOf(context).height;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    for (final offset in [-1, 1]) {
+      final i = index + offset;
+      if (i < 0 || i >= widget.post.media.length) continue;
+      final media = widget.post.media[i];
+      if (media.type != 'image' || media.preview.isEmpty) continue;
+      final provider = ResizeImage(
+        ParkImage.url(widget.source, media.preview),
+        width: (width * dpr).round(),
+        height: (height * dpr).round(),
+        policy: ResizeImagePolicy.fit,
+      );
+      unawaited(
+        precacheImage(provider, context).then<void>((_) {}, onError: (_, _) {}),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: Text(
-        '${widget.post.title}  ${_index + 1}/${widget.post.media.length}',
+      title: ValueListenableBuilder<int>(
+        valueListenable: _indexNotifier,
+        builder: (context, index, _) => Text(
+          '${widget.post.title}  ${index + 1}/${widget.post.media.length}',
+        ),
       ),
     ),
-    body: PageView.builder(
-      controller: _pages,
-      physics: widget.post.media[_index].type == 'video'
-          ? null
-          : const NeverScrollableScrollPhysics(),
-      itemCount: widget.post.media.length,
-      onPageChanged: (index) {
-        setState(() => _index = index);
-        // 预解码相邻预览。
-        for (final offset in [-1, 1]) {
-          final i = index + offset;
-          if (i < 0 || i >= widget.post.media.length) continue;
-          final url = widget.post.media[i].preview;
-          if (url.isEmpty) continue;
-          precacheImage(ParkImage.url(widget.source, url), context);
-        }
-      },
-      itemBuilder: (_, index) => index == _index
-          ? SubscriptionMediaPage(
-              key: ValueKey(index),
-              source: widget.source,
-              post: widget.post,
-              index: index,
-              embedded: true,
-              onPage: (step) {
-                final target = index + step;
-                if (target >= 0 && target < widget.post.media.length) {
-                  _pages.animateToPage(
-                    target,
-                    duration: Motion.medium,
-                    curve: Motion.curve,
-                  );
-                }
-              },
-            )
-          : widget.post.media[index].type == 'video' &&
-                widget.post.media[index].preview.isEmpty
-          ? const ColoredBox(color: Colors.black)
-          : Center(
+    body: ValueListenableBuilder<int>(
+      valueListenable: _indexNotifier,
+      builder: (context, current, _) {
+        final blocked = widget.post.media[current].type == 'video';
+        return PageView.builder(
+          controller: _pages,
+          physics: blocked ? null : const NeverScrollableScrollPhysics(),
+          itemCount: widget.post.media.length,
+          onPageChanged: _onPageChanged,
+          itemBuilder: (_, index) {
+            final media = widget.post.media[index];
+            if (index == current) {
+              return SubscriptionMediaPage(
+                key: ValueKey(index),
+                source: widget.source,
+                post: widget.post,
+                index: index,
+                embedded: true,
+                onPage: (step) {
+                  final target = index + step;
+                  if (target >= 0 && target < widget.post.media.length) {
+                    _pages.animateToPage(
+                      target,
+                      duration: Motion.medium,
+                      curve: Motion.curve,
+                    );
+                  }
+                },
+              );
+            }
+            if (media.type == 'video' && media.preview.isEmpty) {
+              return const ColoredBox(color: Colors.black);
+            }
+            return Center(
               child: CoverImage(
                 source: widget.source,
-                url: widget.post.media[index].preview,
+                url: media.preview,
                 fit: BoxFit.contain,
                 title: widget.post.title,
               ),
-            ),
+            );
+          },
+        );
+      },
     ),
   );
 }
@@ -949,7 +977,19 @@ class _SubscriptionMediaPageState extends State<SubscriptionMediaPage> {
           imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
           enabled: media.json['blurred'] == true,
           child: file != null
-              ? Image.file(file!, errorBuilder: (_, e, s) => Text(tr('媒体数据无效')))
+              ? Builder(
+                  builder: (context) {
+                    final dpr = MediaQuery.devicePixelRatioOf(context);
+                    final width = (MediaQuery.sizeOf(context).width * dpr)
+                        .round()
+                        .clamp(1, 4096);
+                    return Image.file(
+                      file!,
+                      cacheWidth: width,
+                      errorBuilder: (_, e, s) => Text(tr('媒体数据无效')),
+                    );
+                  },
+                )
               : LayoutBuilder(
                   builder: (context, constraints) {
                     final ratio = MediaQuery.devicePixelRatioOf(context);
@@ -959,7 +999,10 @@ class _SubscriptionMediaPageState extends State<SubscriptionMediaPage> {
                     final h = constraints.maxHeight.isFinite
                         ? (constraints.maxHeight * ratio).round()
                         : null;
-                    ImageProvider provider = ParkImage.url(widget.source, media.url);
+                    ImageProvider provider = ParkImage.url(
+                      widget.source,
+                      media.url,
+                    );
                     // 滑动浏览用屏幕像素解码；GalleryZoom 放大时仍可看清（屏幕 DPR）。
                     if (w != null && h != null && w > 0 && h > 0) {
                       provider = ResizeImage(

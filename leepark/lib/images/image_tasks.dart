@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../core/work_scheduler.dart';
 import '../engine/cancellation.dart';
 
 enum ImagePriority { visible, preload, background }
@@ -12,9 +13,15 @@ enum ImagePriority { visible, preload, background }
 /// 列表滑动时压低非可见封面的调度；不改变 imageConcurrency 上限。
 /// 同时也作为封面模糊降载信号，并在忙时请求 Dart latency 模式。
 class ImageScrollPressure {
-  static int _depth = 0;
-  static final listenable = ChangeNotifier();
-  static bool get active => _depth > 0;
+  /// 非滚动来源的引用计数（例如分类 Tab 切换、测试）。
+  static int _manualDepth = 0;
+
+  /// 正在滚动的 Scrollable 通知上下文。以通知上下文去重，根级与子级
+  /// ImageScrollBinder 会收到同一条通知，不能重复计数；回调用于清理已经
+  /// 销毁的滚动组件残留的计数。
+  static final Map<Object, bool Function()> _scrollTokens = {};
+  static final listenable = _PressureNotifier();
+  static bool get active => _manualDepth > 0 || _scrollTokens.isNotEmpty;
 
   static PerformanceModeRequestHandle? _performanceHandle;
 
@@ -29,8 +36,9 @@ class ImageScrollPressure {
   static DartPerformanceMode? debugPerformanceMode;
 
   static void _setBusy(bool busy) {
-    final mode =
-        busy ? DartPerformanceMode.latency : DartPerformanceMode.balanced;
+    final mode = busy
+        ? DartPerformanceMode.latency
+        : DartPerformanceMode.balanced;
     debugPerformanceMode = mode;
     onPerformanceMode?.call(mode);
     if (!useSchedulerPerformanceMode) {
@@ -48,39 +56,140 @@ class ImageScrollPressure {
     }
   }
 
-  static void enter() {
-    _depth++;
-    if (_depth == 1) {
-      _setBusy(true);
-      listenable.notifyListeners();
+  static Timer? _watchdog;
+
+  static void _armWatchdog() {
+    _watchdog?.cancel();
+    if (!active) return;
+    _watchdog = Timer(const Duration(seconds: 6), () {
+      if (active) reset();
+    });
+  }
+
+  static void _becomeBusy() {
+    _setBusy(true);
+    WorkScheduler.instance.beginInteraction();
+    listenable.ping();
+    _armWatchdog();
+  }
+
+  static void _becomeIdle({required bool immediate}) {
+    _watchdog?.cancel();
+    _watchdog = null;
+    _setBusy(false);
+    if (immediate) {
+      WorkScheduler.instance.resetInteractions();
+    } else {
+      WorkScheduler.instance.endInteraction();
+    }
+    listenable.ping();
+    CoverRevealGate.onScrollIdle();
+  }
+
+  static void _pruneDeadScrolls() {
+    if (_scrollTokens.isEmpty) return;
+    _scrollTokens.removeWhere((_, isAlive) {
+      try {
+        return !isAlive();
+      } catch (_) {
+        return true;
+      }
+    });
+  }
+
+  /// 滚动通知持续到达时续期并清理已经销毁的滚动组件，防止计数泄漏。
+  static void keepAlive() {
+    final was = active;
+    _pruneDeadScrolls();
+    if (was && !active) {
+      _becomeIdle(immediate: false);
+    } else if (active) {
+      _armWatchdog();
     }
   }
 
-  static void leave() {
-    if (_depth <= 0) return;
-    _depth--;
-    if (_depth == 0) {
-      _setBusy(false);
-      listenable.notifyListeners();
-      CoverRevealGate.onScrollIdle();
+  /// 按滚动组件通知上下文登记一次滚动；重复通知只登记一次。
+  static void beginScroll(Object token, bool Function() isAlive) {
+    final was = active;
+    _pruneDeadScrolls();
+    _scrollTokens[token] = isAlive;
+    if (!was && active) {
+      _becomeBusy();
+    } else if (active) {
+      _armWatchdog();
     }
+  }
+
+  /// 与 [beginScroll] 配对；不同绑定器重复收到同一条结束通知时只释放一次。
+  static void endScroll(Object token) {
+    if (_scrollTokens.isEmpty) return;
+    final was = active;
+    _scrollTokens.remove(token);
+    _pruneDeadScrolls();
+    if (was && !active) {
+      _becomeIdle(immediate: false);
+    } else if (active) {
+      _armWatchdog();
+    }
+  }
+
+  /// 手动进入忙碌（没有滚动通知对象时使用）。
+  static void enter() {
+    final was = active;
+    _manualDepth++;
+    if (!was) {
+      _becomeBusy();
+    } else {
+      _armWatchdog();
+    }
+  }
+
+  /// 与 [enter] 配对。
+  static void leave() {
+    if (_manualDepth <= 0) return;
+    final was = active;
+    _manualDepth--;
+    if (was && !active) {
+      _becomeIdle(immediate: false);
+    } else if (active) {
+      _armWatchdog();
+    }
+  }
+
+  /// 强制复位：路由切换/兜底清理在滚动中销毁而收不到结束通知的滚动。
+  /// [immediate] 为 false 时仍保留短暂的交互冷却，避免转场期间立刻拉起后台任务。
+  static void reset({bool immediate = true}) {
+    _watchdog?.cancel();
+    _watchdog = null;
+    final was = active;
+    _manualDepth = 0;
+    _scrollTokens.clear();
+    if (was) _becomeIdle(immediate: immediate);
   }
 
   @visibleForTesting
   static void debugReset() {
-    _depth = 0;
+    _watchdog?.cancel();
+    _watchdog = null;
+    _manualDepth = 0;
+    _scrollTokens.clear();
     CoverRevealGate.debugReset();
     useSchedulerPerformanceMode = true;
     onPerformanceMode = null;
     _setBusy(false);
-    listenable.notifyListeners();
+    WorkScheduler.instance.debugReset();
+    listenable.ping();
   }
+}
+
+class _PressureNotifier extends ChangeNotifier {
+  void ping() => notifyListeners();
 }
 
 /// 停稳后按帧放行封面解码，避免一帧内整页同时 decode / 上传。
 /// 滑动中仅允许「磁盘命中」类 waiter 走 perFrame 配额，网络/解密仍等停手。
 class CoverRevealGate {
-  static const int perFrame = 2;
+  static const int perFrame = 4;
   static int _claimed = 0;
   static bool _frameArmed = false;
   static final List<VoidCallback> _waiters = <VoidCallback>[];
@@ -147,10 +256,7 @@ class CoverRevealGate {
         }
         return;
       }
-      final batch = <VoidCallback>[
-        ..._scrollDiskWaiters,
-        ..._waiters,
-      ];
+      final batch = <VoidCallback>[..._scrollDiskWaiters, ..._waiters];
       _scrollDiskWaiters.clear();
       _waiters.clear();
       if (batch.isEmpty) return;
@@ -246,15 +352,21 @@ class ImageScheduler {
     };
   }
 
+  /// 滚动中仍允许少量可见优先级下载，避免快滑新区域只能干等占位。
+  static const int scrollVisibleLimit = 3;
+
   void refresh() {
     while (_running < maximum) {
+      final scrolling = ImageScrollPressure.active;
       final eligible = _waiting
           .where(
             (e) =>
                 (_hosts[e.host] ?? 0) < hostLimit() &&
                 (e.session == null ||
                     (_browser < 4 && (_sessions[e.session] ?? 0) < 2)) &&
-                !ImageScrollPressure.active,
+                (!scrolling ||
+                    (_running < scrollVisibleLimit &&
+                        e.priority() == ImagePriority.visible)),
           )
           .toList();
       if (eligible.isEmpty) return;

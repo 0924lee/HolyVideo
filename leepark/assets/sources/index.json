@@ -265,7 +265,7 @@
     {
       "key": "hanime1",
       "name": "Hanime1",
-      "version": "0.0.12",
+      "version": "0.0.13",
       "type": "video",
       "category": "anime",
       "file": "hanime1.js",
@@ -295,7 +295,7 @@
     {
       "key": "iwara",
       "name": "Iwara",
-      "version": "0.0.6",
+      "version": "0.0.7",
       "type": "video",
       "category": "anime",
       "file": "iwara.js",
@@ -305,7 +305,7 @@
     {
       "key": "Leehaven",
       "name": "LeeHaven",
-      "version": "0.0.6",
+      "version": "0.0.7",
       "type": "video",
       "category": "anime",
       "file": "Leehaven.js",
@@ -315,7 +315,7 @@
     {
       "key": "missav",
       "name": "MissAV",
-      "version": "0.0.14",
+      "version": "0.0.15",
       "type": "video",
       "category": "jav",
       "file": "missav.js",
@@ -325,7 +325,7 @@
     {
       "key": "jable",
       "name": "JableTV",
-      "version": "0.0.10",
+      "version": "0.0.11",
       "type": "video",
       "category": "jav",
       "file": "jable.js",
@@ -335,7 +335,7 @@
     {
       "key": "av123",
       "name": "123AV",
-      "version": "0.0.14",
+      "version": "0.0.15",
       "type": "video",
       "category": "jav",
       "file": "av123.js",
@@ -345,7 +345,7 @@
     {
       "key": "supjav",
       "name": "SupJav",
-      "version": "0.0.12",
+      "version": "0.0.13",
       "type": "video",
       "category": "jav",
       "file": "supjav.js",
@@ -455,7 +455,7 @@
     {
       "key": "tikporn",
       "name": "Tik.porn",
-      "version": "0.0.10",
+      "version": "0.0.11",
       "type": "video",
       "category": "shortvideo",
       "file": "tikporn.js",

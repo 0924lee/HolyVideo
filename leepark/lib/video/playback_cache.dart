@@ -13,21 +13,36 @@ class _CacheFile {
   _CacheFile._(this._file, this._handle);
 
   static const limit = 2 * 1024 * 1024 * 1024;
-  static Future<void>? _sweep;
+  static bool _swept = false;
 
   static Future<_CacheFile?> open() async {
     try {
       final root = Directory(p.join(AppPaths.cache.path, 'playback'));
-      await (_sweep ??= () async {
-        if (await root.exists()) await root.delete(recursive: true);
-      }().catchError((Object _) {}));
       await root.create(recursive: true);
       final file = File(p.join(root.path, const Uuid().v4()));
-      return _CacheFile._(file, await file.open(mode: FileMode.write));
+      final handle = await file.open(mode: FileMode.write);
+      // 旧进程残留文件在后台清理，不阻塞本次打开。
+      _sweepInBackground(root, file.path);
+      return _CacheFile._(file, handle);
     } catch (_) {
       // 缓存只是加速；无法创建时按原方式直接播放。
       return null;
     }
+  }
+
+  static void _sweepInBackground(Directory root, String keep) {
+    if (_swept) return;
+    _swept = true;
+    unawaited(() async {
+      try {
+        await for (final entity in root.list(followLinks: false)) {
+          if (entity is! File || entity.path == keep) continue;
+          try {
+            await entity.delete();
+          } catch (_) {}
+        }
+      } catch (_) {}
+    }());
   }
 
   final File _file;
@@ -119,6 +134,12 @@ class ByteRangeCache {
   Future<Uint8List> read(int offset, int length) => _file.read(offset, length);
 
   void _add(int start, int end) {
+    var overlap = 0;
+    for (final range in _ranges) {
+      final s = range.$1 > start ? range.$1 : start;
+      final e = range.$2 < end ? range.$2 : end;
+      if (e > s) overlap += e - s;
+    }
     final merged = <(int, int)>[];
     var s = start, e = end;
     var inserted = false;
@@ -140,7 +161,7 @@ class ByteRangeCache {
     _ranges
       ..clear()
       ..addAll(merged);
-    _bytes = _ranges.fold(0, (sum, range) => sum + range.$2 - range.$1);
+    _bytes += (end - start) - overlap;
   }
 
   Future<void> close() => _file.close();

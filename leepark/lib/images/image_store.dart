@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
@@ -12,6 +13,7 @@ import '../core/async_tasks.dart';
 import '../core/models.dart';
 import '../core/settings.dart';
 import '../core/storage.dart';
+import '../core/work_scheduler.dart';
 import '../engine/cancellation.dart';
 import '../engine/cookie_store.dart';
 import '../engine/domains.dart';
@@ -51,37 +53,57 @@ class ImageStore {
   int _bytes = 0;
   int _generation = 0;
   int? _lastLimit;
+  Timer? _trimTimer;
+  Future<void>? _indexing;
 
   int _shardOf(String cacheKey) => cacheKey.hashCode & (_shardCount - 1);
 
-  Future<T> _withKeyRead<T>(
-    String cacheKey,
-    Future<T> Function() operation,
-  ) => _rw.read(() => _diskShards[_shardOf(cacheKey)].run(operation));
+  Future<T> _withKeyRead<T>(String cacheKey, Future<T> Function() operation) =>
+      _rw.read(() => _diskShards[_shardOf(cacheKey)].run(operation));
 
   Future<T> _withWrite<T>(Future<T> Function() operation) =>
       _rw.write(operation);
 
+  /// 目录扫描放到 worker isolate，且不持有读写锁，扫描期间封面读取/下载照常进行。
   Future<void> _index() async {
-    if (_indexedPath == _dir.path) return;
-    _files.clear();
-    _bytes = 0;
-    _indexedPath = null;
-    if (!await _dir.exists()) {
-      _indexedPath = _dir.path;
+    final path = _dir.path;
+    if (_indexedPath == path) return;
+    final pending = _indexing;
+    if (pending != null) return pending;
+    final future = _buildIndex(path);
+    _indexing = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_indexing, future)) _indexing = null;
+    }
+  }
+
+  Future<void> _buildIndex(String path) async {
+    if (!await Directory(path).exists()) {
+      _files.clear();
+      _bytes = 0;
+      _indexedPath = path;
       return;
     }
-    await for (final entity in _dir.list(recursive: true)) {
-      if (entity is! File) continue;
-      if (p.basename(entity.path).contains('.tmp-')) {
-        await entity.delete();
-        continue;
-      }
-      final stat = await entity.stat();
-      _files[entity.path] = (size: stat.size, modified: stat.modified);
-      _bytes += stat.size;
+    final rows = await Isolate.run(() => _scanImageDirectory(path));
+    final merged = <String, ({int size, DateTime modified})>{};
+    for (final row in rows) {
+      final filePath = row[0] as String;
+      merged[filePath] = (
+        size: (row[1] as num).toInt(),
+        modified: DateTime.fromMillisecondsSinceEpoch((row[2] as num).toInt()),
+      );
     }
-    _indexedPath = _dir.path;
+    // 扫描期间新写入/命中的条目不能被旧快照覆盖。
+    for (final entry in _files.entries) {
+      merged.putIfAbsent(entry.key, () => entry.value);
+    }
+    _files
+      ..clear()
+      ..addAll(merged);
+    _bytes = _files.values.fold(0, (sum, entry) => sum + entry.size);
+    _indexedPath = path;
   }
 
   void _forget(String path) {
@@ -147,7 +169,8 @@ class ImageStore {
     final temporary = '$path.tmp-${DateTime.now().microsecondsSinceEpoch}';
     try {
       await file.parent.create(recursive: true);
-      await File(temporary).writeAsBytes(bytes, flush: true);
+      // 缓存可重建，原子改名即可，无需每张图片都 fsync。
+      await File(temporary).writeAsBytes(bytes);
       if (canCommit != null && !canCommit()) {
         try {
           await File(temporary).delete();
@@ -168,10 +191,14 @@ class ImageStore {
   Future<bool> existsOnDisk(
     String cacheKey, {
     String partition = CookieStore.appPartition,
-  }) => _withKeyRead(cacheKey, () async {
-    final f = await _cacheFile(cacheKey, partition: partition);
-    return f.exists();
-  });
+  }) async {
+    final f = fileFor(cacheKey, partition: partition);
+    if (_indexedPath == _dir.path && _files.containsKey(f.path)) return true;
+    return _withKeyRead(cacheKey, () async {
+      final file = await _cacheFile(cacheKey, partition: partition);
+      return file.exists();
+    });
+  }
 
   Future<Uint8List?> cached(
     String cacheKey, {
@@ -261,10 +288,8 @@ class ImageStore {
         if (!committed) return;
         _rememberHit(f.path, bytes.length);
       });
-      // trim / 全量索引走写锁，不堵其它 key 的读。
-      unawaited(
-        trim().catchError((Object e) => AppLog.error(e, event: 'image_cache')),
-      );
+      // trim 防抖后再取写锁，避免每次下载都阻塞其它 key 的读取。
+      _scheduleTrim();
       return bytes;
     }
 
@@ -437,11 +462,11 @@ class ImageStore {
     throw lastError ?? SourceError('NETWORK', '图片加载失败');
   }
 
-  Future<int> cacheSize() => _withWrite(() async {
+  Future<int> cacheSize() async {
     await _index();
     await _trim();
     return _bytes + await SubscriptionCache.instance.size();
-  });
+  }
 
   Future<void> clear() {
     _generation++;
@@ -455,25 +480,46 @@ class ImageStore {
     });
   }
 
+  void _scheduleTrim() {
+    if (_trimTimer != null) return;
+    _trimTimer = Timer(const Duration(seconds: 4), () {
+      _trimTimer = null;
+      if (WorkScheduler.instance.interactive) {
+        WorkScheduler.instance.whenIdle(_runScheduledTrim);
+      } else {
+        _runScheduledTrim();
+      }
+    });
+  }
+
+  void _runScheduledTrim() {
+    unawaited(
+      trim().catchError((Object e) => AppLog.error(e, event: 'image_cache')),
+    );
+  }
+
   /// Trims the cache to the configured size, oldest files first.
-  Future<void> trim() => _withWrite(() async {
+  /// 索引扫描在后台 isolate 完成，删除阶段不拿全局写锁，避免阻塞正在显示的封面。
+  Future<void> trim() async {
     await _index();
     await _trim();
-  });
+  }
 
   Future<void> _trim() async {
     final totalLimit = AppSettings.instance.cacheLimitMb * 1024 * 1024;
     final mediaSize = await SubscriptionCache.instance.size();
-    final limit = (totalLimit - mediaSize).clamp(0, totalLimit);
     if (_bytes + mediaSize <= totalLimit) return;
+    final limit = (totalLimit - mediaSize).clamp(0, totalLimit);
     final files = _files.entries.toList()
       ..sort((a, b) => a.value.modified.compareTo(b.value.modified));
     for (final file in files) {
       if (_bytes <= limit * 0.8) break;
+      final snapshot = _files[file.key];
+      if (snapshot == null) continue;
+      _forget(file.key);
       try {
         final f = File(file.key);
         if (await f.exists()) await f.delete();
-        _forget(file.key);
       } catch (_) {}
     }
     debugPrint('image cache trimmed to ${_bytes ~/ 1048576} MB');
@@ -481,6 +527,27 @@ class ImageStore {
       (totalLimit - _bytes).clamp(0, totalLimit),
     );
   }
+}
+
+/// 在后台 isolate 中递归扫描图片缓存；只返回可发送的原始值。
+Future<List<List<Object>>> _scanImageDirectory(String path) async {
+  final dir = Directory(path);
+  final out = <List<Object>>[];
+  if (!await dir.exists()) return out;
+  await for (final entity in dir.list(recursive: true, followLinks: false)) {
+    if (entity is! File) continue;
+    if (p.basename(entity.path).contains('.tmp-')) {
+      try {
+        await entity.delete();
+      } catch (_) {}
+      continue;
+    }
+    try {
+      final stat = await entity.stat();
+      out.add([entity.path, stat.size, stat.modified.millisecondsSinceEpoch]);
+    } catch (_) {}
+  }
+  return out;
 }
 
 bool _looksLikeImageBytes(Uint8List b) {
@@ -503,54 +570,58 @@ bool _looksLikeImageBytes(Uint8List b) {
 }
 
 /// 多读单写：不同 key 的读可并行；trim/clear 独占写。
+/// 写者优先，避免持续读请求让 trim/clear 长期饥饿。
 class _ImageStoreRwLock {
   int _readers = 0;
   bool _writing = false;
-  final List<Completer<void>> _queue = <Completer<void>>[];
-
-  Future<void> _waitTurn() async {
-    final gate = Completer<void>();
-    _queue.add(gate);
-    await gate.future;
-  }
-
-  void _pump() {
-    if (_writing || _queue.isEmpty) return;
-    // 写请求与读请求共用队列；写必须等 readers==0。
-    // 若队首是写且仍有读者，先不放行。
-    // 简化：每次状态变化尝试放行队首；读可连续放行直到遇到写。
-    while (_queue.isNotEmpty && !_writing) {
-      // 无法区分队首意图，由调用方在获得信号后重新检查条件。
-      final next = _queue.removeAt(0);
-      if (!next.isCompleted) next.complete();
-      // 只唤醒一个，让其重新竞争，避免惊群写坏计数。
-      break;
-    }
-  }
+  int _waitingWriters = 0;
+  final List<Completer<void>> _readQueue = <Completer<void>>[];
+  final List<Completer<void>> _writeQueue = <Completer<void>>[];
 
   Future<T> read<T>(Future<T> Function() action) async {
-    while (_writing) {
-      await _waitTurn();
+    while (_writing || _waitingWriters > 0) {
+      final gate = Completer<void>();
+      _readQueue.add(gate);
+      await gate.future;
     }
     _readers++;
     try {
       return await action();
     } finally {
       _readers--;
-      _pump();
+      _drain();
     }
   }
 
   Future<T> write<T>(Future<T> Function() action) async {
+    _waitingWriters++;
     while (_writing || _readers > 0) {
-      await _waitTurn();
+      final gate = Completer<void>();
+      _writeQueue.add(gate);
+      await gate.future;
     }
+    _waitingWriters--;
     _writing = true;
     try {
       return await action();
     } finally {
       _writing = false;
-      _pump();
+      _drain();
+    }
+  }
+
+  void _drain() {
+    if (_writing) return;
+    if (_waitingWriters > 0) {
+      if (_readers == 0 && _writeQueue.isNotEmpty) {
+        final gate = _writeQueue.removeAt(0);
+        if (!gate.isCompleted) gate.complete();
+      }
+      return;
+    }
+    while (_readQueue.isNotEmpty) {
+      final gate = _readQueue.removeAt(0);
+      if (!gate.isCompleted) gate.complete();
     }
   }
 }

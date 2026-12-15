@@ -550,8 +550,10 @@ mixin _SourceApi on _SourceRegistry {
     if (background) (_backgroundFeeds[key] ??= {}).add(token);
     try {
       await _requireAccount(key, cancelToken: token);
-      // 每次读取摘要，登录、退出及网页登录改变身份后不能命中旧账号主页。
-      final cookies = await CookieStore.instance.snapshotPartition(key);
+      // 每次读取轻量身份摘要（generation + revision），登录、退出及网页登录改变后
+      // 不能命中旧账号主页，同时避免每次翻页都递归读取 Cookie 文件。
+      final cookies =
+          '${CookieStore.instance.generation(key)}:${CookieStore.instance.revision(key)}';
       final result = await HomeCache.instance.request(
         [
           key,
@@ -713,13 +715,16 @@ mixin _SourceApi on _SourceRegistry {
       }
       return WorkDetail(value.cast<String, dynamic>(), key);
     }
+    // 与 feed 一样使用轻量身份摘要，避免每次打开详情都递归读取 Cookie 文件。
+    final cookies =
+        '${CookieStore.instance.generation(key)}:${CookieStore.instance.revision(key)}';
     final result = await HomeCache.instance.request(
       [
         'detail',
         key,
         manifest(key)?.version,
         id,
-        await CookieStore.instance.snapshotPartition(key),
+        cookies,
         settingsOf(key),
         _state[key]?['data'],
         AppSettings.instance.proxy,
@@ -982,33 +987,55 @@ mixin _SourceApi on _SourceRegistry {
       policy.requestHeaders(source.headers);
     }
     if (!sources.any((s) => s.format == 'hls')) return sources;
-    final resolved = <VideoSource>[];
-    final mirrors = <String>{};
-    Object? failure;
-    for (final source in sources) {
-      if (source.format != 'hls') {
-        resolved.add(source);
-        continue;
-      }
-      // 同名同清晰度的多个地址是同一线路的镜像（如备用 CDN），按顺序取第一个可用的；
-      // 单个线路不可达时保留其他线路，全部失败才报告第一个错误。
-      final line = '${source.label}|${source.quality}';
-      if (mirrors.contains(line)) continue;
-      try {
-        resolved.addAll(
-          await HlsSources(
+    // 各 HLS 线路并行拉取清单；结果仍按原顺序合并，同名同清晰度的镜像优先取前一个成功项。
+    final results = await Future.wait(
+      List.generate(sources.length, (i) async {
+        final source = sources[i];
+        if (source.format != 'hls') {
+          return (
+            index: i,
+            resolved: null as List<VideoSource>?,
+            error: null as Object?,
+          );
+        }
+        try {
+          final list = await HlsSources(
             createMediaTransport(
               sourceManifest,
               headers: source.headers,
               initialUrl: Uri.parse(source.url),
               hls: source.hls,
             ),
-          ).resolve([source], cancelToken: cancelToken),
-        );
+          ).resolve([source], cancelToken: cancelToken);
+          return (index: i, resolved: list, error: null as Object?);
+        } catch (error) {
+          if (cancelToken?.cancelError != null) rethrow;
+          return (
+            index: i,
+            resolved: null as List<VideoSource>?,
+            error: error as Object?,
+          );
+        }
+      }),
+    );
+    if (cancelToken?.cancelError case final cancelled?) throw cancelled;
+    final resolved = <VideoSource>[];
+    final mirrors = <String>{};
+    Object? failure;
+    for (final result in results) {
+      final source = sources[result.index];
+      if (source.format != 'hls') {
+        resolved.add(source);
+        continue;
+      }
+      final line = '${source.label}|${source.quality}';
+      if (mirrors.contains(line)) continue;
+      final variants = result.resolved;
+      if (variants != null) {
+        resolved.addAll(variants);
         mirrors.add(line);
-      } catch (error) {
-        if (cancelToken?.cancelError case final cancelled?) throw cancelled;
-        failure ??= error;
+      } else {
+        failure ??= result.error;
       }
     }
     if (resolved.isEmpty && failure != null) throw failure;

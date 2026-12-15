@@ -98,6 +98,7 @@ mixin _NovelTranslation on _NovelReaderBase {
     if (!incremental || _speech.playing) {
       unawaited(_speech.stop().catchError((Object _) {}));
     }
+    _disposeScrollPainter();
     setState(() {
       _translationDocument = document;
       _text = document?.text ?? _originalText;
@@ -107,6 +108,7 @@ mixin _NovelTranslation on _NovelReaderBase {
       _selected = '';
       _layoutKey = null;
     });
+    _syncProgress(force: true);
   }
 
   Widget _translationStatus(Color background) {

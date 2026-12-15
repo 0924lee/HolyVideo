@@ -580,119 +580,103 @@ class VideoDetails extends StatelessWidget {
       if (offline) tr('离线播放'),
       ?quality,
     ];
-    return CustomScrollView(
-      shrinkWrap: true,
-      primary: false,
-      physics: const NeverScrollableScrollPhysics(),
-      slivers: [
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
         if (showHeader)
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(Gap.page, Gap.m, Gap.page, 0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  ContentTranslation(
-                    text: d.title,
-                    source: d.source,
-                    builder: (value) => SelectableText(
-                      value,
-                      style: ParkText.serif(context.text.titleMedium),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Gap.page, Gap.m, Gap.page, 0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ContentTranslation(
+                  text: d.title,
+                  source: d.source,
+                  builder: (value) => SelectableText(
+                    value,
+                    style: ParkText.serif(context.text.titleMedium),
+                  ),
+                ),
+                if (d.authors.isNotEmpty)
+                  Wrap(
+                    spacing: Gap.s,
+                    children: [
+                      for (final author in d.authors)
+                        ToolbarButton.icon(
+                          icon: const Icon(Icons.person_outline_rounded),
+                          label: Text(author),
+                          onPressed: offline
+                              ? null
+                              : () {
+                                  final search = d.authorSearch;
+                                  if (search?['url'] is String) {
+                                    Nav.openContentLink(
+                                      context,
+                                      d.source,
+                                      search!['url'] as String,
+                                    );
+                                  } else {
+                                    Nav.openSourceSearch(
+                                      context,
+                                      d.source,
+                                      keyword: (search?['keyword'] ?? author)
+                                          .toString(),
+                                      filters: (search?['filters'] as Map?)
+                                          ?.cast<String, Object?>(),
+                                    );
+                                  }
+                                },
+                        ),
+                    ],
+                  ),
+                if (onEpisodes != null)
+                  ToolbarButton.icon(
+                    onPressed: onEpisodes,
+                    icon: const Icon(Icons.playlist_play_rounded),
+                    label: Text(
+                      '${tr('选集')} · ${episodeTitle ?? ''}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  if (d.authors.isNotEmpty)
-                    Wrap(
-                      spacing: Gap.s,
-                      children: [
-                        for (final author in d.authors)
-                          ToolbarButton.icon(
-                            icon: const Icon(Icons.person_outline_rounded),
-                            label: Text(author),
-                            onPressed: offline
-                                ? null
-                                : () {
-                                    final search = d.authorSearch;
-                                    if (search?['url'] is String) {
-                                      Nav.openContentLink(
-                                        context,
-                                        d.source,
-                                        search!['url'] as String,
-                                      );
-                                    } else {
-                                      Nav.openSourceSearch(
-                                        context,
-                                        d.source,
-                                        keyword: (search?['keyword'] ?? author)
-                                            .toString(),
-                                        filters: (search?['filters'] as Map?)
-                                            ?.cast<String, Object?>(),
-                                      );
-                                    }
-                                  },
-                          ),
-                      ],
-                    ),
-                  if (onEpisodes != null)
-                    ToolbarButton.icon(
-                      onPressed: onEpisodes,
-                      icon: const Icon(Icons.playlist_play_rounded),
-                      label: Text(
-                        '${tr('选集')} · ${episodeTitle ?? ''}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                if (meta.isNotEmpty) ...[
+                  const SizedBox(height: Gap.xs),
+                  ContentTranslation(
+                    text: meta.join(' · '),
+                    source: d.source,
+                    builder: (value) => Text(
+                      value,
+                      style: context.text.bodySmall?.copyWith(
+                        color: context.colors.onSurfaceVariant,
                       ),
                     ),
-                  if (meta.isNotEmpty) ...[
-                    const SizedBox(height: Gap.xs),
-                    ContentTranslation(
-                      text: meta.join(' · '),
-                      source: d.source,
-                      builder: (value) => Text(
-                        value,
-                        style: context.text.bodySmall?.copyWith(
-                          color: context.colors.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ],
-              ),
+              ],
             ),
           ),
         if (showHeader && !offline)
-          SliverToBoxAdapter(
-            child: CommentsEntry(
-              source: d.source,
-              workId: d.id,
-              count: d.comments,
-              available: d.commentsAvailable,
-              context: {
-                'url': d.url,
-                if (episodeId != null) 'episodeId': episodeId,
-              },
-            ),
+          CommentsEntry(
+            source: d.source,
+            workId: d.id,
+            count: d.comments,
+            available: d.commentsAvailable,
+            context: {
+              'url': d.url,
+              if (episodeId != null) 'episodeId': episodeId,
+            },
           ),
         if (showRelated && d.description.isNotEmpty)
-          SliverToBoxAdapter(
-            child: ExpandableDescription(
-              key: ValueKey(d.uid),
-              text: d.description,
-            ),
-          ),
+          ExpandableDescription(key: ValueKey(d.uid), text: d.description),
         if (showRelated && d.series.isNotEmpty)
-          SliverToBoxAdapter(
-            child: WorkRecommendations(title: tr('同系列'), items: d.series),
-          ),
+          WorkRecommendations(title: tr('同系列'), items: d.series),
         if (showRelated &&
             (d.related.isNotEmpty ||
                 d.relatedSections.isNotEmpty ||
                 SourceManager.instance.manifest(d.source)?.can('related') ==
                     true))
-          SliverToBoxAdapter(
-            child: RelatedWorks(key: ObjectKey(d), detail: d),
-          ),
-        if (showRelated)
-          const SliverToBoxAdapter(child: SizedBox(height: Gap.xxl)),
+          RelatedWorks(key: ObjectKey(d), detail: d),
+        if (showRelated) const SizedBox(height: Gap.xxl),
       ],
     );
   }

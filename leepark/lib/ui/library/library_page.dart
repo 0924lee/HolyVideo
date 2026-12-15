@@ -46,7 +46,26 @@ class _LibraryPageState extends State<LibraryPage> {
       : _category;
 
   @override
+  void initState() {
+    super.initState();
+    Library.instance
+        .collection(LibraryCollection.favorites)
+        .addListener(_pruneSelection);
+  }
+
+  void _pruneSelection() {
+    if (!mounted || _selected.isEmpty) return;
+    final lib = Library.instance;
+    final before = _selected.length;
+    _selected.removeWhere((uid) => !lib.isFavorite(uid));
+    if (_selected.length != before) setState(() {});
+  }
+
+  @override
   void dispose() {
+    Library.instance
+        .collection(LibraryCollection.favorites)
+        .removeListener(_pruneSelection);
     _query.dispose();
     super.dispose();
   }
@@ -129,29 +148,20 @@ class _LibraryPageState extends State<LibraryPage> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([
-        AppSettings.instance.watch(const {'libraryDisplay'}),
-        for (final c in LibraryCollection.values)
-          if (c != LibraryCollection.history) Library.instance.collection(c),
-      ]),
-      builder: (context, _) {
-        final lib = Library.instance;
-        _selected.removeWhere((uid) => !lib.isFavorite(uid));
-        return ParkPageScaffold(
-          appBar: _selected.isNotEmpty ? _selectionBar() : _appBar(context),
-          body: _LibraryTab(
-            category: _activeCategory,
-            query: _query.text,
-            scope: _scope,
-            selected: _selected,
-            onToggle: _toggle,
-            onScopeChanged: (scope) => setState(() => _scope = scope),
-            onCategoryChanged: (category) =>
-                setState(() => _category = category),
-            onRefresh: () => _update(_activeCategory),
-          ),
-        );
-      },
+      listenable: AppSettings.instance.watch(const {'libraryDisplay'}),
+      builder: (context, _) => ParkPageScaffold(
+        appBar: _selected.isNotEmpty ? _selectionBar() : _appBar(context),
+        body: _LibraryTab(
+          category: _activeCategory,
+          query: _query.text,
+          scope: _scope,
+          selected: _selected,
+          onToggle: _toggle,
+          onScopeChanged: (scope) => setState(() => _scope = scope),
+          onCategoryChanged: (category) => setState(() => _category = category),
+          onRefresh: () => _update(_activeCategory),
+        ),
+      ),
     );
   }
 
@@ -276,7 +286,7 @@ class _LibraryPageState extends State<LibraryPage> {
   }
 }
 
-class _LibraryTab extends StatelessWidget {
+class _LibraryTab extends StatefulWidget {
   const _LibraryTab({
     required this.category,
     required this.query,
@@ -296,10 +306,49 @@ class _LibraryTab extends StatelessWidget {
   final ValueChanged<int?> onCategoryChanged;
   final Future<void> Function() onRefresh;
 
+  @override
+  State<_LibraryTab> createState() => _LibraryTabState();
+}
+
+class _LibraryTabState extends State<_LibraryTab> {
+  List<FavoriteEntry>? _cachedEntries;
+  Object? _cacheKey;
+  int _revision = 0;
+  Listenable? _listenable;
+
+  @override
+  void initState() {
+    super.initState();
+    _listenable = Listenable.merge([
+      AppSettings.instance.domain(SettingsDomain.library),
+      AppSettings.instance.watch(const {'gridColumns'}),
+      DownloadManager.instance.structure,
+      SourceManager.instance,
+      for (final c in LibraryCollection.values) Library.instance.collection(c),
+    ]);
+    _listenable!.addListener(_changed);
+  }
+
+  void _changed() {
+    if (!mounted) return;
+    setState(() => _revision++);
+  }
+
+  @override
+  void dispose() {
+    _listenable?.removeListener(_changed);
+    super.dispose();
+  }
+
   List<FavoriteEntry> _entries() {
+    final key = (_revision, widget.category, widget.query, widget.scope);
+    if (_cachedEntries != null && _cacheKey == key) return _cachedEntries!;
     final lib = Library.instance;
     final s = AppSettings.instance;
     final dm = DownloadManager.instance;
+    final category = widget.category;
+    final query = widget.query;
+    final scope = widget.scope;
     final q = normalizeTitle(query);
     final sources = s.libraryFilterSources;
     bool downloaded(String uid) {
@@ -345,84 +394,73 @@ class _LibraryTab extends StatelessWidget {
     }
 
     list.sort((a, b) => s.librarySortAsc ? byKey(a, b) : byKey(b, a));
+    _cacheKey = key;
+    _cachedEntries = list;
     return list;
   }
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: Listenable.merge([
-        AppSettings.instance.domain(SettingsDomain.library),
-        AppSettings.instance.watch(const {'gridColumns'}),
-        DownloadManager.instance,
-        SourceManager.instance,
-      ]),
-      builder: (context, _) {
-        final entries = _entries();
-        final s = AppSettings.instance;
-        final Widget content;
-        if (entries.isEmpty) {
-          final filtered = Library.instance
-              .favorites(category: category)
-              .isNotEmpty;
-          content = SliverFillRemaining(
-            hasScrollBody: false,
-            child: EmptyState(
-              icon: Icons.bookmark_border_rounded,
-              title: filtered ? tr('没有符合条件的作品') : tr('还没有收藏'),
-              message: filtered
-                  ? tr('调整搜索或筛选条件试试')
-                  : tr('在作品详情页点“收藏”，作品就会出现在这里'),
-            ),
-          );
-        } else if (s.libraryDisplay == 'list' ||
-            entries.any(
-              (f) =>
-                  f.item.isNovel ||
-                  SourceManager.instance.manifest(f.item.source)?.isNovel ==
-                      true,
-            )) {
-          content = SliverList.builder(
-            itemCount: entries.length,
-            itemBuilder: (context, i) => _listTile(context, entries[i]),
-          );
-        } else {
-          content = _grid(context, entries);
-        }
-        return ParkRefresh(
-          onRefresh: onRefresh,
-          child: CustomScrollView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: [
-              SliverToBoxAdapter(
-                child: SizedBox(height: PageHeader.bodyTopInset(context)),
-              ),
-              SliverToBoxAdapter(
-                child: ContentScopeSelector(
-                  scope: scope,
-                  onChanged: onScopeChanged,
-                  categoryId: category,
-                  onCategoryChanged: onCategoryChanged,
-                  items: [
-                    for (final f in Library.instance.favorites(
-                      category: category,
-                    ))
-                      f.item,
-                  ],
-                ),
-              ),
-              const SliverToBoxAdapter(child: SizedBox(height: Gap.s)),
-              content,
-              const SliverToBoxAdapter(child: DockAwareBottomSpacer()),
-            ],
+    final entries = _entries();
+    final s = AppSettings.instance;
+    final category = widget.category;
+    final scope = widget.scope;
+    final Widget content;
+    if (entries.isEmpty) {
+      final filtered = Library.instance
+          .favorites(category: category)
+          .isNotEmpty;
+      content = SliverFillRemaining(
+        hasScrollBody: false,
+        child: EmptyState(
+          icon: Icons.bookmark_border_rounded,
+          title: filtered ? tr('没有符合条件的作品') : tr('还没有收藏'),
+          message: filtered ? tr('调整搜索或筛选条件试试') : tr('在作品详情页点“收藏”，作品就会出现在这里'),
+        ),
+      );
+    } else if (s.libraryDisplay == 'list' ||
+        entries.any(
+          (f) =>
+              f.item.isNovel ||
+              SourceManager.instance.manifest(f.item.source)?.isNovel == true,
+        )) {
+      content = SliverList.builder(
+        itemCount: entries.length,
+        itemBuilder: (context, i) => _listTile(context, entries[i]),
+      );
+    } else {
+      content = _grid(context, entries);
+    }
+    return ParkRefresh(
+      onRefresh: widget.onRefresh,
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverToBoxAdapter(
+            child: SizedBox(height: PageHeader.bodyTopInset(context)),
           ),
-        );
-      },
+          SliverToBoxAdapter(
+            child: ContentScopeSelector(
+              scope: scope,
+              onChanged: widget.onScopeChanged,
+              categoryId: category,
+              onCategoryChanged: widget.onCategoryChanged,
+              items: [
+                for (final f in Library.instance.favorites(category: category))
+                  f.item,
+              ],
+            ),
+          ),
+          const SliverToBoxAdapter(child: SizedBox(height: Gap.s)),
+          content,
+          const SliverToBoxAdapter(child: DockAwareBottomSpacer()),
+        ],
+      ),
     );
   }
 
-  void _tap(BuildContext context, FavoriteEntry f) => selected.isNotEmpty
-      ? onToggle(f.item.uid)
+  void _tap(BuildContext context, FavoriteEntry f) => widget.selected.isNotEmpty
+      ? widget.onToggle(f.item.uid)
       : Nav.openWork(context, f.item);
 
   List<CoverBadge> _badges(BuildContext context, FavoriteEntry f) {
@@ -434,7 +472,7 @@ class _LibraryTab extends StatelessWidget {
       if (s.badgeUnread && stats.unread > 0 && !lib.isOneShot(f.item.uid))
         (
           tag: Tag('${stats.unread}', accent: true),
-          label: '${tr('未读数')} ${stats.unread}',
+          label: '${tr('未读')} ${stats.unread}',
         ),
       if (s.badgeDownloaded &&
           t != null &&
@@ -447,6 +485,7 @@ class _LibraryTab extends StatelessWidget {
   }
 
   Widget _grid(BuildContext context, List<FavoriteEntry> entries) {
+    final selected = widget.selected;
     return SliverLayoutBuilder(
       builder: (context, c) {
         final cols = gridColumnsFor(context, c.crossAxisExtent);
@@ -476,8 +515,10 @@ class _LibraryTab extends StatelessWidget {
                 showSource: AppSettings.instance.badgeSource,
                 selected: selected.contains(f.item.uid),
                 badges: _badges(context, f),
-                onTap: selected.isNotEmpty ? () => onToggle(f.item.uid) : null,
-                onLongPress: () => onToggle(f.item.uid),
+                onTap: selected.isNotEmpty
+                    ? () => widget.onToggle(f.item.uid)
+                    : null,
+                onLongPress: () => widget.onToggle(f.item.uid),
               );
             }, childCount: entries.length),
           ),
@@ -488,13 +529,14 @@ class _LibraryTab extends StatelessWidget {
 
   Widget _listTile(BuildContext context, FavoriteEntry f) {
     final c = context.colors;
+    final selected = widget.selected;
     final sel = selected.contains(f.item.uid);
     final h = Library.instance.historyOf(f.item.uid);
     return Material(
       color: sel ? c.secondaryContainer : Colors.transparent,
       child: ActionInkWell(
         onTap: () => _tap(context, f),
-        onLongPress: () => onToggle(f.item.uid),
+        onLongPress: () => widget.onToggle(f.item.uid),
         child: SelectionContainer.disabled(
           child: Padding(
             padding: const EdgeInsets.symmetric(

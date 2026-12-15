@@ -4,8 +4,10 @@ import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../../core/models.dart';
+import '../../core/performance_governor.dart';
 import '../../core/platform_capabilities.dart';
 import '../../core/settings.dart';
 import '../../engine/source_manager.dart';
@@ -174,9 +176,10 @@ class _CoverImageState extends State<CoverImage> {
   }
 
   void _unloadCover() {
-    // 远 tab 只卸 widget，不清 ImageCache，也不 unpin：
-    // 钉扎让回流分类仍命中解码图，避免占位↔图闪烁。
+    // 远 tab 卸 widget 并释放 pin，但不清 ImageCache：
+    // 回到邻接/当前分类仍可由 ImageCache LRU 命中，同时避免钉扎长期占内存。
     _stopPressureListen();
+    _unpinCurrent();
     if (_loadAllowed) {
       setState(() => _loadAllowed = false);
     } else {
@@ -303,6 +306,8 @@ class _CoverImageState extends State<CoverImage> {
     if (!mounted || _loadAllowed) return;
 
     if (ImageScrollPressure.active) {
+      // 滚动中：解密/浏览器抓取等重路径仍等停稳；普通封面允许少量可见优先加载，
+      // 由 ImageScheduler 限制滚动期并发，滑走时取消。
       if (_coverNeedsHeavyFetch()) {
         _ensurePressureListen();
         return;
@@ -310,7 +315,12 @@ class _CoverImageState extends State<CoverImage> {
       final onDisk = await _plainDiskHit();
       if (!mounted || _loadAllowed) return;
       if (!onDisk) {
-        // 需网络拉取：滑动中继续延后到停稳。
+        // 网络封面尝试占用当前帧滚动配额；配额用完则等停稳再加载，避免逐帧重查磁盘。
+        if (CoverRevealGate.tryClaim(allowWhileScrolling: true)) {
+          _stopPressureListen();
+          setState(() => _loadAllowed = true);
+          return;
+        }
         _ensurePressureListen();
         return;
       }
@@ -341,11 +351,16 @@ class _CoverImageState extends State<CoverImage> {
 
   ImageProvider _providerFor(BoxConstraints constraints, BuildContext context) {
     final ratio = MediaQuery.devicePixelRatioOf(context);
+    // 隐私/源站模糊本身会抹掉细节，按较低分辨率解码可显著降低 GPU 模糊与纹理内存开销。
+    final blurred =
+        widget.sourceBlurred ||
+        (widget.blur ?? AppSettings.instance.blurCovers);
+    final scale = blurred ? 0.55 : 1.0;
     final width = constraints.hasBoundedWidth && constraints.maxWidth > 0
-        ? (constraints.maxWidth * ratio).ceil()
+        ? (constraints.maxWidth * ratio * scale).ceil()
         : null;
     final height = constraints.hasBoundedHeight && constraints.maxHeight > 0
-        ? (constraints.maxHeight * ratio).ceil()
+        ? (constraints.maxHeight * ratio * scale).ceil()
         : null;
     final provider = ParkImage.url(widget.source, widget.url);
     if (width != null && height != null) {
@@ -372,7 +387,8 @@ class _CoverImageState extends State<CoverImage> {
   Widget build(BuildContext context) {
     final colors = context.colors;
     final kind =
-        widget.mediaKind ?? SourceManager.instance.manifest(widget.source)?.kind;
+        widget.mediaKind ??
+        SourceManager.instance.manifest(widget.source)?.kind;
     Widget child;
     if (widget.url.isEmpty) {
       _notifyReady();
@@ -398,59 +414,60 @@ class _CoverImageState extends State<CoverImage> {
         });
       } else {
         Widget buildCover(BoxConstraints constraints) {
-            final logical = Size(
-              constraints.hasBoundedWidth ? constraints.maxWidth : 0,
-              constraints.hasBoundedHeight ? constraints.maxHeight : 0,
-            );
-            final ImageProvider provider;
-            if (_layoutProvider != null && _layoutLogicalSize == logical) {
-              provider = _layoutProvider!;
+          final logical = Size(
+            constraints.hasBoundedWidth ? constraints.maxWidth : 0,
+            constraints.hasBoundedHeight ? constraints.maxHeight : 0,
+          );
+          final ImageProvider provider;
+          if (_layoutProvider != null && _layoutLogicalSize == logical) {
+            provider = _layoutProvider!;
+          } else {
+            provider = _providerFor(constraints, context);
+            _layoutProvider = provider;
+            _layoutLogicalSize = logical;
+          }
+          if (!_loadAllowed) {
+            // 曾显示过的封面回流时直接允许加载（缓存未 evict），避免再走占位→RevealGate。
+            if (_hasDisplayed) {
+              _loadAllowed = true;
+              _stopPressureListen();
+            } else if (_memoryHitSync(provider)) {
+              // 内存已命中：同步直通，跳过占位与异步 decide 的 1～2 帧延迟。
+              _loadAllowed = true;
+              _stopPressureListen();
             } else {
-              provider = _providerFor(constraints, context);
-              _layoutProvider = provider;
-              _layoutLogicalSize = logical;
+              _queueDecide(provider);
+              return _placeholder(colors, switch (kind) {
+                MediaKind.novel || MediaKind.comic => Icons.menu_book_rounded,
+                MediaKind.voice => Icons.headphones_rounded,
+                MediaKind.game => Icons.sports_esports_rounded,
+                MediaKind.video => Icons.movie_outlined,
+                MediaKind.article => Icons.article_outlined,
+                _ => Icons.collections_bookmark_outlined,
+              });
             }
-            if (!_loadAllowed) {
-              // 曾显示过的封面回流时直接允许加载（缓存未 evict），避免再走占位→RevealGate。
-              if (_hasDisplayed) {
-                _loadAllowed = true;
-                _stopPressureListen();
-              } else if (_memoryHitSync(provider)) {
-                // 内存已命中：同步直通，跳过占位与异步 decide 的 1～2 帧延迟。
-                _loadAllowed = true;
-                _stopPressureListen();
-              } else {
-                _queueDecide(provider);
-                return _placeholder(colors, switch (kind) {
-                  MediaKind.novel || MediaKind.comic => Icons.menu_book_rounded,
-                  MediaKind.voice => Icons.headphones_rounded,
-                  MediaKind.game => Icons.sports_esports_rounded,
-                  MediaKind.video => Icons.movie_outlined,
-                  MediaKind.article => Icons.article_outlined,
-                  _ => Icons.collections_bookmark_outlined,
-                });
-              }
-            }
-            return Image(
-              image: provider,
-              fit: widget.fit,
-              gaplessPlayback: true,
-              filterQuality: FilterQuality.low,
-              frameBuilder: (context, child, frame, sync) {
-                if (sync || frame != null) {
-                  _hasDisplayed = true;
-                  _pinDisplayed(provider);
-                  _notifyReady();
-                }
-                // 分帧上屏时跳过批量 AnimatedOpacity，避免停稳后一页同时淡入抢帧。
-                return child;
-              },
-              errorBuilder: (_, _, _) {
+          }
+          return Image(
+            image: provider,
+            fit: widget.fit,
+            gaplessPlayback: true,
+            filterQuality: FilterQuality.low,
+            frameBuilder: (context, child, frame, sync) {
+              if (sync || frame != null) {
+                _hasDisplayed = true;
+                _pinDisplayed(provider);
                 _notifyReady();
-                return _placeholder(colors, Icons.broken_image_outlined);
-              },
-            );
+              }
+              // 分帧上屏时跳过批量 AnimatedOpacity，避免停稳后一页同时淡入抢帧。
+              return child;
+            },
+            errorBuilder: (_, _, _) {
+              _notifyReady();
+              return _placeholder(colors, Icons.broken_image_outlined);
+            },
+          );
         }
+
         final fixed = widget.decodeSize;
         if (fixed != null && fixed.width > 0 && fixed.height > 0) {
           child = buildCover(BoxConstraints.tight(fixed));
@@ -593,28 +610,48 @@ class Skeleton extends StatefulWidget {
   State<Skeleton> createState() => _SkeletonState();
 }
 
-class _SkeletonState extends State<Skeleton>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1200),
-  );
+class _SkeletonState extends State<Skeleton> {
+  bool _animating = false;
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    // "Remove animations" leaves a still placeholder.
-    if (PlatformCapabilities.desktop ||
-        MediaQuery.disableAnimationsOf(context)) {
-      _c.stop();
-    } else if (!_c.isAnimating) {
-      _c.repeat();
+  void initState() {
+    super.initState();
+    PerformanceGovernor.instance.addListener(_onGovernor);
+  }
+
+  void _onGovernor() {
+    if (mounted) setState(() {});
+  }
+
+  bool get _disabled =>
+      PlatformCapabilities.desktop ||
+      MediaQuery.disableAnimationsOf(context) ||
+      PerformanceGovernor.instance.reducedEffects;
+
+  void _syncAnimation() {
+    final disabled = _disabled;
+    if (disabled && _animating) {
+      _animating = false;
+      _SkeletonClock.detach();
+    } else if (!disabled && !_animating) {
+      _animating = true;
+      _SkeletonClock.attach();
     }
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncAnimation();
+  }
+
+  @override
   void dispose() {
-    _c.dispose();
+    PerformanceGovernor.instance.removeListener(_onGovernor);
+    if (_animating) {
+      _animating = false;
+      _SkeletonClock.detach();
+    }
     super.dispose();
   }
 
@@ -622,10 +659,9 @@ class _SkeletonState extends State<Skeleton>
   Widget build(BuildContext context) {
     final base = context.colors.surfaceContainerHigh;
     final hi = context.colors.surfaceContainerHighest;
-    // 桌面首屏可同时展示数百个占位块，不为每块启动独立 ticker 和逐帧 rebuild。
     final radius = BorderRadius.all(Radius.circular(widget.radius));
-    if (PlatformCapabilities.desktop ||
-        MediaQuery.disableAnimationsOf(context)) {
+    // 桌面/减少动画/降级模式下保持静态占位，避免逐帧流光。
+    if (_disabled) {
       return Container(
         width: widget.width,
         height: widget.height,
@@ -635,22 +671,79 @@ class _SkeletonState extends State<Skeleton>
         ),
       );
     }
-    return AnimatedBuilder(
-      animation: _c,
-      builder: (_, _) => Container(
-        width: widget.width,
-        height: widget.height,
-        decoration: ShapeDecoration(
-          shape: RoundedSuperellipseBorder(borderRadius: radius),
-          gradient: LinearGradient(
-            begin: Alignment(-1 - 2 * (1 - _c.value) + 2, 0),
-            end: Alignment(1 - 2 * (1 - _c.value) + 2, 0),
-            colors: [base, hi, base],
-            stops: const [0.2, 0.5, 0.8],
-          ),
-        ),
+    // 共享时钟直接驱动 CustomPainter 重绘，不再让每个骨架块逐帧重建 Widget。
+    return CustomPaint(
+      painter: _SkeletonPainter(
+        base: base,
+        highlight: hi,
+        radius: widget.radius,
       ),
+      child: SizedBox(width: widget.width, height: widget.height),
     );
+  }
+}
+
+class _SkeletonPainter extends CustomPainter {
+  _SkeletonPainter({
+    required this.base,
+    required this.highlight,
+    required this.radius,
+  }) : super(repaint: _SkeletonClock.value);
+
+  final Color base;
+  final Color highlight;
+  final double radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = Offset.zero & size;
+    final path = RoundedSuperellipseBorder(
+      borderRadius: BorderRadius.all(Radius.circular(radius)),
+    ).getOuterPath(rect, textDirection: TextDirection.ltr);
+    final phase = _SkeletonClock.value.value;
+    final paint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment(-1 - 2 * (1 - phase) + 2, 0),
+        end: Alignment(1 - 2 * (1 - phase) + 2, 0),
+        colors: [base, highlight, base],
+        stops: const [0.2, 0.5, 0.8],
+      ).createShader(rect);
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(_SkeletonPainter oldDelegate) =>
+      base != oldDelegate.base ||
+      highlight != oldDelegate.highlight ||
+      radius != oldDelegate.radius;
+}
+
+/// 所有骨架屏共享一个 ticker，减少每块独立 AnimationController 的开销。
+class _SkeletonClock {
+  static final ValueNotifier<double> value = ValueNotifier<double>(0);
+  static Ticker? _ticker;
+  static int _users = 0;
+
+  static void attach() {
+    _users++;
+    if (_ticker?.isActive == true) return;
+    _ticker ??= Ticker(_onTick);
+    _ticker!.start();
+  }
+
+  static void detach() {
+    if (_users > 0) _users--;
+    if (_users == 0) {
+      _ticker?.stop();
+      _ticker?.dispose();
+      _ticker = null;
+      value.value = 0;
+    }
+  }
+
+  static void _onTick(Duration elapsed) {
+    value.value = (elapsed.inMilliseconds % 1200) / 1200;
   }
 }
 

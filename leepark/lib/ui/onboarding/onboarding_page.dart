@@ -272,7 +272,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
   Widget _interestsStep(BuildContext context) => _frame(
     context,
     title: tr('感兴趣的分类'),
-    message: tr('发现页会为这些分类放上书架。所有分类仍可在发现页顶部切换。'),
+    message: tr('选中的分类会排在分类宫格前面，其余分类仍会显示。'),
     body: [
       Wrap(
         spacing: Gap.s,

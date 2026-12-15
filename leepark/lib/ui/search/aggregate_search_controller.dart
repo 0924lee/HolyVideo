@@ -11,6 +11,10 @@ typedef AggregateLoader = Future<WorkPage> Function(
   CancelToken token,
 );
 
+class _ResultSignal extends ChangeNotifier {
+  void notify() => notifyListeners();
+}
+
 class AggregateResult {
   WorkPage? page;
   Object? error;
@@ -18,10 +22,27 @@ class AggregateResult {
 }
 
 /// 提交即调度全部站点，与列表构建无关。每轮持有自己的取消和并发状态。
+///
+/// 多个源几乎同时返回时合并到同一帧附近统一通知，避免几十个站点逐条完成
+/// 触发整页反复重建。
 class AggregateSearchController extends ChangeNotifier {
   final results = <String, AggregateResult>{};
+  final Map<String, _ResultSignal> _signals = {};
   _SearchRun? _run;
   bool _disposed = false;
+  Timer? _notifyTimer;
+
+  /// 单个来源的结果更新只通知对应结果行，不重建整个搜索页。
+  Listenable resultOf(String source) =>
+      _signals.putIfAbsent(source, _ResultSignal.new);
+
+  void _notifySource(String source) => _signals[source]?.notify();
+
+  void _notifyAllSources() {
+    for (final signal in _signals.values) {
+      signal.notify();
+    }
+  }
 
   void start(Iterable<String> sources, AggregateLoader loader) {
     if (_disposed) return;
@@ -31,21 +52,37 @@ class AggregateSearchController extends ChangeNotifier {
     for (final source in run.queue) {
       results[source] = AggregateResult();
     }
+    _notifyAllSources();
     notifyListeners();
     _pump(run);
   }
 
   void reset() {
+    _notifyTimer?.cancel();
+    _notifyTimer = null;
     _run?.token.cancel();
     _run = null;
     results.clear();
   }
 
+  void _scheduleNotify() {
+    if (_disposed || _notifyTimer != null) return;
+    _notifyTimer = Timer(const Duration(milliseconds: 32), () {
+      _notifyTimer = null;
+      if (!_disposed) notifyListeners();
+    });
+  }
+
   void retry(String source) {
     final run = _run;
     if (_disposed || run == null || results[source]?.loading != false) return;
-    results[source] = AggregateResult();
+    final result = results.putIfAbsent(source, AggregateResult.new)
+      ..page = null
+      ..error = null
+      ..loading = true;
+    if (results[source] != result) results[source] = result;
     run.queue.add(source);
+    _notifySource(source);
     notifyListeners();
     _pump(run);
   }
@@ -69,7 +106,8 @@ class AggregateSearchController extends ChangeNotifier {
       run.active--;
       if (_current(run)) {
         results[source]!.loading = false;
-        notifyListeners();
+        _notifySource(source);
+        _scheduleNotify();
         _pump(run);
       }
     }

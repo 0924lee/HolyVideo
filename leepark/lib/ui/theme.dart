@@ -8,6 +8,46 @@ import '../core/localization.dart';
 import '../core/platform_capabilities.dart';
 import 'kit/tokens.dart';
 
+/// 轻量页面转场：短淡入 + 极轻微上移，只对转场层做透明度和位移，
+/// 不让新旧两张重页面在缩放中持续逐帧重绘。
+class ParkPageTransitionsBuilder extends PageTransitionsBuilder {
+  const ParkPageTransitionsBuilder();
+
+  static const _duration = Duration(milliseconds: 210);
+
+  @override
+  Duration get transitionDuration => _duration;
+
+  @override
+  Duration get reverseTransitionDuration => _duration;
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (MediaQuery.disableAnimationsOf(context)) return child;
+    final curved = CurvedAnimation(
+      parent: animation,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    return FadeTransition(
+      opacity: curved,
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(0, 0.018),
+          end: Offset.zero,
+        ).animate(curved),
+        child: child,
+      ),
+    );
+  }
+}
+
 /// 桌面只对进入的页面做短淡入，避免移动整张工作区。
 class DesktopPageTransitionsBuilder extends PageTransitionsBuilder {
   const DesktopPageTransitionsBuilder();
@@ -582,12 +622,7 @@ class ParkTheme {
       // Android 缩放转场；关掉路由快照，避免圆角/BackdropFilter 外侧露出黑月牙。
       // backgroundColor 默认走 colorScheme.surface（浅色浅、深色深）。
       pageTransitionsTheme: const PageTransitionsTheme(
-        builders: {
-          TargetPlatform.android: ZoomPageTransitionsBuilder(
-            allowSnapshotting: false,
-            allowEnterRouteSnapshotting: false,
-          ),
-        },
+        builders: {TargetPlatform.android: ParkPageTransitionsBuilder()},
       ),
     );
   }

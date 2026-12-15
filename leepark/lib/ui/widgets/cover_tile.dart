@@ -80,9 +80,13 @@ class CoverTile extends StatefulWidget {
     this.imageOnly = false,
     this.sequence,
     this.coverFrame,
+    this.decodeSize,
   });
   final WorkItem item;
   final double? aspect;
+
+  /// 网格/货架已知卡片逻辑尺寸时传入，省去每格 LayoutBuilder。
+  final Size? decodeSize;
   final bool showSource;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
@@ -171,109 +175,19 @@ class _CoverTileState extends State<CoverTile> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final ratio = widget.aspect ??
-                      item.coverAspect ??
-                      (video ? 16 / 9 : 0.7);
-                  final decodeSize =
-                      constraints.maxWidth.isFinite && constraints.maxWidth > 0
-                      ? Size(
-                          constraints.maxWidth,
-                          constraints.maxWidth / ratio,
-                        )
-                      : null;
-                  return AspectRatio(
-                    aspectRatio: ratio,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        _frame(
-                          // 始终保留 CoverHero，避免滑动起停拆挂 Hero 造成单格闪烁。
-                          CoverHero(
-                            tag: _coverHeroTag,
-                            child:
-                                (item.json['cover'] ?? '').toString().isEmpty &&
-                                    item.coverImages.isNotEmpty
-                                ? AdaptivePostCover(
-                                    source: item.source,
-                                    urls: item.coverImages,
-                                    fallback: item.cover,
-                                    sourceBlurred:
-                                        item.json['coverBlurred'] == true,
-                                    title: item.title,
-                                  )
-                                : CoverImage(
-                                    source: item.source,
-                                    url: item.cover,
-                                    sourceBlurred:
-                                        item.json['coverBlurred'] == true,
-                                    title: item.title,
-                                    mediaKind: item.mediaKind,
-                                    decodeSize: decodeSize,
-                                  ),
-                          ),
-                        ),
-                          if (!widget.imageOnly &&
-                              badge != null &&
-                              widget.coverFrame == null)
-                            PositionedDirectional(
-                              start: Gap.xs + 2,
-                              top: Gap.xs + 2,
-                              end: Gap.xs + 2,
-                              child: Align(
-                                alignment: AlignmentDirectional.centerStart,
-                                child: badge,
-                              ),
-                            ),
-                          if (!widget.imageOnly && item.duration.isNotEmpty)
-                            PositionedDirectional(
-                              end: Gap.xs + 2,
-                              bottom: Gap.xs + 2,
-                              child: Tag(item.duration, onImage: true),
-                            ),
-                          if (!widget.imageOnly &&
-                              widget.coverFrame == null &&
-                              history != null &&
-                              history.progress > 0)
-                            Positioned(
-                              left: 0,
-                              right: 0,
-                              bottom: 0,
-                              child: ClipRRect(
-                                borderRadius: const BorderRadius.vertical(
-                                  bottom: Radius.circular(Radii.sm),
-                                ),
-                                child: LinearProgressIndicator(
-                                  value: history.progress,
-                                  minHeight: 3,
-                                  backgroundColor: Scrims.soft,
-                                ),
-                              ),
-                            ),
-                          if (widget.selected)
-                            DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: Scrims.soft,
-                                borderRadius: Radii.small,
-                                border: Border.all(color: c.primary, width: 2),
-                              ),
-                              child: Align(
-                                alignment: AlignmentDirectional.topEnd,
-                                child: Padding(
-                                  padding: const EdgeInsets.all(Gap.xs + 2),
-                                  child: Icon(
-                                    Icons.check_circle_rounded,
-                                    color: c.primary,
-                                    size: 24,
-                                  ),
-                                ),
-                              ),
-                            ),
-                      ],
-                    ),
-                  );
-                },
+              _CoverSurface(
+                item: item,
+                video: video,
+                badge: badge,
+                history: history,
+                imageOnly: widget.imageOnly,
+                coverFrame: _frame,
+                framed: widget.coverFrame != null,
+                coverHeroTag: _coverHeroTag,
+                aspect: widget.aspect,
+                decodeSize: widget.decodeSize,
+                colors: c,
+                selected: widget.selected,
               ),
               if (!widget.imageOnly)
                 ActionInkWell(
@@ -334,6 +248,143 @@ class _CoverTileState extends State<CoverTile> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _CoverSurface extends StatelessWidget {
+  const _CoverSurface({
+    required this.item,
+    required this.video,
+    required this.badge,
+    required this.history,
+    required this.imageOnly,
+    required this.coverFrame,
+    required this.framed,
+    required this.coverHeroTag,
+    required this.aspect,
+    required this.decodeSize,
+    required this.colors,
+    required this.selected,
+  });
+
+  final WorkItem item;
+  final bool video;
+  final Widget? badge;
+  final HistoryEntry? history;
+  final bool imageOnly;
+  final Widget Function(Widget child) coverFrame;
+  final bool framed;
+  final Object coverHeroTag;
+  final double? aspect;
+  final Size? decodeSize;
+  final ColorScheme colors;
+  final bool selected;
+
+  Widget _buildCover(BuildContext context, BoxConstraints? constraints) {
+    final ratio = aspect ?? item.coverAspect ?? (video ? 16 / 9 : 0.7);
+    final fixed = decodeSize;
+    final size =
+        fixed ??
+        (constraints != null &&
+                constraints.maxWidth.isFinite &&
+                constraints.maxWidth > 0
+            ? Size(constraints.maxWidth, constraints.maxWidth / ratio)
+            : null);
+    final c = colors;
+    return AspectRatio(
+      aspectRatio: ratio,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          coverFrame(
+            // 始终保留 CoverHero，避免滑动起停拆挂 Hero 造成单格闪烁。
+            CoverHero(
+              tag: coverHeroTag,
+              child:
+                  (item.json['cover'] ?? '').toString().isEmpty &&
+                      item.coverImages.isNotEmpty
+                  ? AdaptivePostCover(
+                      source: item.source,
+                      urls: item.coverImages,
+                      fallback: item.cover,
+                      sourceBlurred: item.json['coverBlurred'] == true,
+                      title: item.title,
+                    )
+                  : CoverImage(
+                      source: item.source,
+                      url: item.cover,
+                      sourceBlurred: item.json['coverBlurred'] == true,
+                      title: item.title,
+                      mediaKind: item.mediaKind,
+                      decodeSize: size,
+                    ),
+            ),
+          ),
+          if (!imageOnly && badge != null && !framed)
+            PositionedDirectional(
+              start: Gap.xs + 2,
+              top: Gap.xs + 2,
+              end: Gap.xs + 2,
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: badge,
+              ),
+            ),
+          if (!imageOnly && item.duration.isNotEmpty)
+            PositionedDirectional(
+              end: Gap.xs + 2,
+              bottom: Gap.xs + 2,
+              child: Tag(item.duration, onImage: true),
+            ),
+          if (!imageOnly && !framed && history != null && history!.progress > 0)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: ClipRRect(
+                borderRadius: const BorderRadius.vertical(
+                  bottom: Radius.circular(Radii.sm),
+                ),
+                child: LinearProgressIndicator(
+                  value: history!.progress,
+                  minHeight: 3,
+                  backgroundColor: Scrims.soft,
+                ),
+              ),
+            ),
+          if (selected)
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: Scrims.soft,
+                borderRadius: Radii.small,
+                border: Border.all(color: c.primary, width: 2),
+              ),
+              child: Align(
+                alignment: AlignmentDirectional.topEnd,
+                child: Padding(
+                  padding: const EdgeInsets.all(Gap.xs + 2),
+                  child: Icon(
+                    Icons.check_circle_rounded,
+                    color: c.primary,
+                    size: 24,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fixed = decodeSize;
+    if (fixed != null && fixed.width > 0 && fixed.height > 0) {
+      return _buildCover(context, null);
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) => _buildCover(context, constraints),
     );
   }
 }
@@ -618,6 +669,7 @@ Future<void> showWorkActions(
 /// measured with the user's text scaler: Android scales large fonts non-linearly, so scaling
 /// one total height would under-reserve at large font sizes and clip the text.
 final _metadataHeights = <Object, double>{};
+final _lineHeightCache = <(TextStyle?, TextScaler), double>{};
 
 double cardTextExtent(
   BuildContext context, {
@@ -627,6 +679,9 @@ double cardTextExtent(
 }) {
   final scaler = MediaQuery.textScalerOf(context);
   double lineHeight(TextStyle? style) {
+    final key = (style, scaler);
+    final cached = _lineHeightCache[key];
+    if (cached != null) return cached;
     final painter = TextPainter(
       text: TextSpan(text: 'Hg国', style: style),
       textDirection: TextDirection.ltr,
@@ -634,6 +689,8 @@ double cardTextExtent(
     )..layout();
     final height = painter.height;
     painter.dispose();
+    if (_lineHeightCache.length >= 128) _lineHeightCache.clear();
+    _lineHeightCache[key] = height;
     return height;
   }
 
@@ -666,7 +723,11 @@ double cardTextExtent(
       )..layout(maxWidth: width);
       // 使用与实际摘要相同的字体、宽度和缩放计算完整高度。
       if (painter.height > metadataHeight) metadataHeight = painter.height;
-      if (_metadataHeights.length >= 2048) _metadataHeights.clear();
+      if (_metadataHeights.length >= 2048) {
+        for (final stale in _metadataHeights.keys.take(512).toList()) {
+          _metadataHeights.remove(stale);
+        }
+      }
       _metadataHeights[key] = painter.height;
       painter.dispose();
     }

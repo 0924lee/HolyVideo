@@ -178,7 +178,7 @@ class WorkDownloadButton extends StatelessWidget {
   final Color? color;
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: DownloadManager.instance,
+    listenable: DownloadManager.instance.structure,
     builder: (context, _) {
       final task = DownloadManager.instance.task(item.uid);
       return IconButton(

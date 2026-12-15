@@ -3,8 +3,8 @@ Park.register({
   i18n: {
     "zh-Hant": {"里番目录、搜索与 HLS 播放": "裏番目錄、搜尋與 HLS 播放"}, ja: {"里番目录、搜索与 HLS 播放": "アニメの一覧・検索・HLS再生"}, ko: {"里番目录、搜索与 HLS 播放": "리반 카탈로그, 검색 및 HLS 재생"}, en: {"里番目录、搜索与 HLS 播放": "Anime catalog, search and HLS playback"}, es: {"里番目录、搜索与 HLS 播放": "Catálogo de anime, búsqueda y reproducción HLS"}, ru: {"里番目录、搜索与 HLS 播放": "Каталог аниме, поиск и воспроизведение HLS"}, ar: {"里番目录、搜索与 HLS 播放": "دليل أنمي مع البحث وتشغيل HLS"},
   },
-  key: 'Leehaven', name: 'LeeHaven', version: '0.0.6', minAppVersion: '0.13.6', type: 'video', category: 'anime', language: 'en', color: '#9c4dcc',
-  homepage: 'https://Leehaven.xxx/', description: '里番目录、搜索与 HLS 播放', domains: ['Leehaven.xxx'], network: {mode: 'browser', origin: 'https://Leehaven.xxx', vpnHint: true},
+  key: 'Leehaven', name: 'LeeHaven', version: '0.0.7', minAppVersion: '0.13.6', type: 'video', category: 'anime', language: 'en', color: '#9c4dcc',
+  homepage: 'https://Leehaven.xxx/', description: '里番目录、搜索与 HLS 播放', domains: ['Leehaven.xxx'], network: {mode: 'auto', origin: 'https://Leehaven.xxx', vpnHint: true},
   media: {mode: 'native', origin: 'https://Leehaven.xxx', scope: 'session'},
   imageHeaders: {Referer: 'https://Leehaven.xxx/'}, idPattern: '^[a-z0-9-]{1,240}$', defaultFeed: 'trending', feeds: [{key: 'trending', label: '热门'}], API: 'https://Leehaven.xxx/api/manga/',
   validId(v) { const id = String(v || ''); if (!/^[a-z0-9-]{1,240}$/.test(id)) throw Park.error('NOT_FOUND', '作品编号无效'); return id; },

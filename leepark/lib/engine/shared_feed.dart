@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -20,9 +21,10 @@ class SharedFeedSession extends ChangeNotifier {
 
   SharedFeedLoader _load;
   final _items = <WorkItem>[];
+  late final List<WorkItem> _itemsView = UnmodifiableListView(_items);
   final _seen = <String>{};
   final _cursors = <String>{};
-  List<WorkItem> get items => List.unmodifiable(_items);
+  List<WorkItem> get items => _itemsView;
   int _page = 1;
   String? _cursor;
   int revision = 0;

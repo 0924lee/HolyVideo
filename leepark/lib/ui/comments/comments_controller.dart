@@ -17,9 +17,13 @@ class CommentsController extends ChangeNotifier {
   }
   final CommentsLoader loader;
   final List<SourceComment> items = [];
+  List<SourceComment>? _threadsCache;
 
   /// 有些站点将回复混在时间流里；父楼后到达时也能恢复关系。
-  List<SourceComment> get threads {
+  /// 列表变化时缓存一次性构建，避免任何父级重建都重新排整棵回复树。
+  List<SourceComment> get threads => _threadsCache ??= _buildThreads();
+
+  List<SourceComment> _buildThreads() {
     final byId = {for (final item in items) item.id: item};
     final children = <String, List<SourceComment>>{};
     final roots = <SourceComment>[];
@@ -74,6 +78,7 @@ class CommentsController extends ChangeNotifier {
     _cursor = null;
     _cursors.clear();
     items.clear();
+    _threadsCache = null;
     total = null;
     hasNext = true;
     loading = false;
@@ -92,12 +97,16 @@ class CommentsController extends ChangeNotifier {
       if (_disposed || generation != _generation || token.isCancelled) return;
       if (result.reset) {
         items.clear();
+        _threadsCache = null;
         _cursors.clear();
         _cursor = null;
       }
       final seen = items.map((e) => e.id).toSet();
       final fresh = result.items.where((e) => seen.add(e.id)).toList();
-      items.addAll(fresh);
+      if (fresh.isNotEmpty) {
+        items.addAll(fresh);
+        _threadsCache = null;
+      }
       _page = result.page ?? (result.reset ? 1 : _page + 1);
       total = result.total ?? total;
       if (result.sorts.isNotEmpty) sorts = result.sorts;

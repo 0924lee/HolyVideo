@@ -94,7 +94,10 @@ class HlsPlayback implements Playback {
       }
       _upstream = url;
       _manifestUrls.add(url);
-      final playlistUrl = live || transport is LocalHlsMedia
+      final prepared =
+          transport is PreparedMediaTransport &&
+          (transport as PreparedMediaTransport).hasPreparedResource(url);
+      final playlistUrl = live || transport is LocalHlsMedia || prepared
           ? url
           : _freshPlaylistUrl(url);
       if (playlistUrl != url) authorizeMediaResource(transport, playlistUrl);
@@ -167,11 +170,24 @@ class HlsPlayback implements Playback {
           ].join('\n'),
         );
       }
+      if (!live && _windows == null && _routes.isNotEmpty) {
+        unawaited(_warmFirstSegment());
+      }
       server.listen((request) => unawaited(_serve(request)));
       return root;
     } catch (_) {
       await close();
       rethrow;
+    }
+  }
+
+  /// 起播前预热首个媒体分片；与播放器初始化并行，请求失败由正常分段路径重试。
+  Future<void> _warmFirstSegment() async {
+    try {
+      if (_closed || _routes.isEmpty) return;
+      await _resource(_routes.keys.first);
+    } catch (_) {
+      // 预取失败不影响播放。
     }
   }
 
@@ -196,12 +212,15 @@ class HlsPlayback implements Playback {
     return list;
   }
 
-  Uri _freshPlaylistUrl(Uri url) => url.replace(
+  Uri _freshPlaylistUrl(Uri url) {
     // The CDN selects its edge from this value. A monotonic small counter
     // makes retries visit the known alternate edges instead of repeatedly
     // receiving the same unhealthy host.
-    query: '${url.query}&__park_refresh=${_playlistRefresh++ % 3}',
-  );
+    final refresh = '__park_refresh=${_playlistRefresh++ % 3}';
+    return url.replace(
+      query: url.query.isEmpty ? refresh : '${url.query}&$refresh',
+    );
+  }
 
   void _publish(String path, String playlist) {
     final bytes = Uint8List.fromList(utf8.encode(playlist));
@@ -315,7 +334,8 @@ class HlsPlayback implements Playback {
         final bytes = stored ?? await _readSegment(path);
         final repaired = bytes;
         if (_closed) throw SourceError('CANCELLED', '媒体会话已关闭');
-        await _disk?.store(path, repaired);
+        // 落盘不阻塞本次响应；后续读取会等待写队列。
+        if (stored == null) unawaited(_disk?.store(path, repaired));
         if (repaired.length <= _cacheLimit) {
           while (_cacheBytes + repaired.length > _cacheLimit) {
             // Keep the rewritten manifests for retries. Segment data is a bounded LRU.
@@ -448,8 +468,11 @@ class HlsPlayback implements Playback {
       if (!finished) token.cancel(reason);
     }
 
-    unawaited(_cancel.whenCancel.then(cancel));
-    if (requestToken != null) unawaited(requestToken.whenCancel.then(cancel));
+    final cancelSub = _cancel.whenCancel.asStream().listen(cancel);
+    StreamSubscription<DioException>? requestSub;
+    if (requestToken != null) {
+      requestSub = requestToken.whenCancel.asStream().listen(cancel);
+    }
     if (_cancel.isCancelled || (requestToken?.isCancelled ?? false)) {
       token.cancel();
     }
@@ -473,6 +496,8 @@ class HlsPlayback implements Playback {
     } finally {
       finished = true;
       token.cancel('HLS CDN candidate finished');
+      await cancelSub.cancel();
+      await requestSub?.cancel();
     }
   }
 

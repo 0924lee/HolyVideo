@@ -234,6 +234,13 @@ abstract interface class MediaSessionAuthority {
   void authorize(Uri url);
 }
 
+/// Transport already carrying an in-memory playlist payload for a URL.
+/// Playback should request that exact URL instead of adding cache-busting query
+/// parameters that would miss the prepared payload.
+abstract interface class PreparedMediaTransport {
+  bool hasPreparedResource(Uri url);
+}
+
 void authorizeMediaResource(MediaTransport transport, Uri url) {
   if (transport is MediaSessionAuthority) {
     (transport as MediaSessionAuthority).authorize(url);

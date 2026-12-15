@@ -8,7 +8,8 @@ import '../engine/media_transport.dart';
 import 'hls.dart';
 
 /// 只替换本次点播清单及其引用的密钥，分片继续经过原有媒体传输与内容校验。
-class PreparedHlsMedia implements MediaTransport, MediaSessionAuthority {
+class PreparedHlsMedia
+    implements MediaTransport, MediaSessionAuthority, PreparedMediaTransport {
   PreparedHlsMedia(this.transport, this.url, HlsSourceData data) {
     if (policy.mode != 'native') throw SourceError('CONFIG', '媒体数据无效');
     transport.validate(url);
@@ -38,6 +39,8 @@ class PreparedHlsMedia implements MediaTransport, MediaSessionAuthority {
 
   @override
   MediaPolicy get policy => transport.policy;
+  @override
+  bool hasPreparedResource(Uri url) => _data.containsKey(url);
   @override
   void validate(Uri url) => transport.validate(url);
   @override

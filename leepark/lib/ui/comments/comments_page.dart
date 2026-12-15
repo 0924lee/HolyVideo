@@ -176,8 +176,7 @@ class _CommentsPageState extends State<CommentsPage> {
                               ),
                               selected:
                                   c.sort == order.value ||
-                                  c.sort == 'default' &&
-                                      order == c.sorts.first,
+                                  c.sort == 'default' && order == c.sorts.first,
                               onSelected: (_) => c.refresh(order: order.value),
                             ),
                         ],
@@ -309,13 +308,25 @@ class _CommentTileState extends State<CommentTile> {
             children: [
               if (c.avatar != null)
                 ClipOval(
-                  child: Image(
-                    image: ParkImage.url(widget.source, c.avatar!),
-                    width: 28,
-                    height: 28,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) =>
-                        const Icon(Icons.person_outline_rounded),
+                  child: Builder(
+                    builder: (context) {
+                      final px = (28 * MediaQuery.devicePixelRatioOf(context))
+                          .round()
+                          .clamp(48, 192);
+                      return Image(
+                        image: ResizeImage(
+                          ParkImage.url(widget.source, c.avatar!),
+                          width: px,
+                          height: px,
+                          policy: ResizeImagePolicy.fit,
+                        ),
+                        width: 28,
+                        height: 28,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) =>
+                            const Icon(Icons.person_outline_rounded),
+                      );
+                    },
                   ),
                 ),
               Text(
@@ -469,13 +480,27 @@ class _CommentBodyState extends State<CommentBody> {
             padding: const EdgeInsets.symmetric(vertical: Gap.s),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 240, maxWidth: 360),
-              child: Image(
-                image: ParkImage.url(widget.source, p.url!),
-                fit: BoxFit.contain,
-                errorBuilder: (_, _, _) => TextButton(
-                  onPressed: () => widget.onLink(p.url!),
-                  child: Text(tr('查看图片')),
-                ),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final dpr = MediaQuery.devicePixelRatioOf(context);
+                  final width =
+                      (constraints.maxWidth.isFinite
+                          ? constraints.maxWidth
+                          : 360.0) *
+                      dpr;
+                  return Image(
+                    image: ResizeImage(
+                      ParkImage.url(widget.source, p.url!),
+                      width: width.round().clamp(1, 4096),
+                      policy: ResizeImagePolicy.fit,
+                    ),
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, _, _) => TextButton(
+                      onPressed: () => widget.onLink(p.url!),
+                      child: Text(tr('查看图片')),
+                    ),
+                  );
+                },
               ),
             ),
           ),

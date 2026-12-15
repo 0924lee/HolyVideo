@@ -115,10 +115,12 @@ class _ReaderImageState extends State<ReaderImage> {
         width: double.infinity,
         height: widget.fillHeight ? double.infinity : null,
       );
-      if (widget.fillHeight) return img;
-      return AspectRatio(
-        aspectRatio: info.image.width / info.image.height,
-        child: img,
+      if (widget.fillHeight) return RepaintBoundary(child: img);
+      return RepaintBoundary(
+        child: AspectRatio(
+          aspectRatio: info.image.width / info.image.height,
+          child: img,
+        ),
       );
     }
     final aspect = widget.knownAspect ?? 0.7;
@@ -172,7 +174,9 @@ class _ReaderImageState extends State<ReaderImage> {
               ],
             ),
     );
-    if (widget.fillHeight) return placeholder;
-    return AspectRatio(aspectRatio: aspect, child: placeholder);
+    if (widget.fillHeight) return RepaintBoundary(child: placeholder);
+    return RepaintBoundary(
+      child: AspectRatio(aspectRatio: aspect, child: placeholder),
+    );
   }
 }

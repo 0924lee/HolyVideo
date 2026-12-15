@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../core/localization.dart';
 import '../core/models.dart';
-import '../core/settings.dart';
-import 'kit/components.dart';
 import 'kit/tokens.dart';
 import 'theme.dart';
 
@@ -27,14 +25,6 @@ class DiscoveryDestination {
   int get hashCode => key.hashCode;
 }
 
-List<DiscoveryDestination> get discoveryDestinations => [
-  const DiscoveryDestination.all(),
-  for (final domain in AppSettings.instance.domainOrder)
-    if (AppSettings.instance.homeIncludes(domain))
-      DiscoveryDestination.domain(domain),
-  const DiscoveryDestination.subscriptions(),
-];
-
 /// 从任意页面回到根发现页的某个分类；页面状态由 Shell 持有，不重复堆叠首页。
 class DiscoveryNavigation extends InheritedWidget {
   const DiscoveryNavigation({
@@ -50,7 +40,7 @@ class DiscoveryNavigation extends InheritedWidget {
       oldWidget.onSelect != onSelect;
 }
 
-/// 主页与全部站点共用的分类域入口。
+/// 主页和全部站点共用的分类入口。
 class DomainEntryButton extends StatelessWidget {
   const DomainEntryButton({super.key, required this.onPressed});
 
@@ -70,7 +60,7 @@ class DomainEntryButton extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(tr('进入域')),
+          Text(tr('进入')),
           const SizedBox(width: Gap.xs),
           const SizedBox(
             width: 24,
@@ -81,144 +71,4 @@ class DomainEntryButton extends StatelessWidget {
       ),
     ),
   );
-}
-
-/// 总览中的横向域按钮导航；订阅始终位于首位，不受内容筛选影响。
-class DiscoveryDomainCards extends StatelessWidget {
-  const DiscoveryDomainCards({super.key, required this.onSelected});
-
-  final ValueChanged<DiscoveryDestination> onSelected;
-
-  @override
-  Widget build(BuildContext context) => PageGutter(
-    child: SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.only(bottom: Gap.s),
-      child: Row(
-        children: [
-          for (final destination in [
-            const DiscoveryDestination.subscriptions(),
-            ...discoveryDestinations.where((entry) => entry.category != null),
-          ])
-            Padding(
-              padding: const EdgeInsetsDirectional.only(end: Gap.s),
-              child: _DomainChip(
-                destination: destination,
-                selected: false,
-                onSelected: onSelected,
-              ),
-            ),
-        ],
-      ),
-    ),
-  );
-}
-
-class DiscoveryDomainBar extends StatelessWidget {
-  const DiscoveryDomainBar({
-    super.key,
-    required this.selected,
-    required this.onSelected,
-  });
-  final DiscoveryDestination selected;
-  final ValueChanged<DiscoveryDestination> onSelected;
-
-  @override
-  // Start-aligned so a row that fits on a wide screen lines up with the page content.
-  Widget build(BuildContext context) => Align(
-    alignment: AlignmentDirectional.centerStart,
-    child: PageGutter(
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.only(bottom: Gap.s),
-        child: Row(
-          children: [
-            for (final destination in discoveryDestinations) ...[
-              if (destination.subscription)
-                const SizedBox(
-                  height: Gap.xl,
-                  child: VerticalDivider(width: Gap.l),
-                ),
-              Padding(
-                padding: const EdgeInsetsDirectional.only(end: Gap.s),
-                child: _DomainChip(
-                  destination: destination,
-                  selected: selected == destination,
-                  onSelected: onSelected,
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    ),
-  );
-}
-
-class _DomainChip extends StatefulWidget {
-  const _DomainChip({
-    required this.destination,
-    required this.selected,
-    required this.onSelected,
-  });
-  final DiscoveryDestination destination;
-  final bool selected;
-  final ValueChanged<DiscoveryDestination> onSelected;
-  @override
-  State<_DomainChip> createState() => _DomainChipState();
-}
-
-class _DomainChipState extends State<_DomainChip> {
-  @override
-  void initState() {
-    super.initState();
-    if (widget.selected) _reveal();
-  }
-
-  @override
-  void didUpdateWidget(_DomainChip oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.selected && !oldWidget.selected) _reveal();
-  }
-
-  void _reveal() => WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (mounted) {
-      Scrollable.ensureVisible(
-        context,
-        alignment: .5,
-        duration: Motion.of(context, Motion.medium),
-      );
-    }
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      selected: widget.selected,
-      child: OutlinedButton(
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size(48, 48),
-          padding: const EdgeInsets.symmetric(horizontal: Gap.l),
-          foregroundColor: widget.selected
-              ? context.colors.onSecondaryContainer
-              : context.colors.primary,
-          backgroundColor: widget.selected
-              ? context.colors.secondaryContainer
-              : context.colors.surfaceContainerLow,
-          side: BorderSide(
-            color: widget.selected
-                ? context.colors.primary
-                : context.colors.outlineVariant,
-          ),
-          textStyle: context.text.labelLarge?.copyWith(
-            fontWeight: widget.selected ? FontWeight.w600 : FontWeight.w400,
-          ),
-        ),
-        onPressed: () => widget.onSelected(widget.destination),
-        child: SelectionContainer.disabled(
-          child: Text(widget.destination.label),
-        ),
-      ),
-    );
-  }
 }

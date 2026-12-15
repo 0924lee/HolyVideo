@@ -93,26 +93,40 @@ class _SinglePageViewState extends State<SinglePageView> {
         label: tr('全屏查看'),
         child: GestureDetector(
           onTap: widget.onOpen,
-          child: ClipRRect(
-            borderRadius: Radii.medium,
-            child: Image(
-              image: ParkImage.page(d.source, d.id, _chapterId, 0, page),
-              width: double.infinity,
-              fit: BoxFit.fitWidth,
-              frameBuilder: (context, child, frame, synchronous) =>
-                  frame == null && !synchronous
-                  ? AspectRatio(
-                      aspectRatio: page.aspect ?? d.coverAspect ?? .7,
-                      child: const Skeleton(),
-                    )
-                  : child,
-              errorBuilder: (_, _, _) => SourceErrorView(
-                error: SourceError('NETWORK', '图片加载失败'),
-                source: d.source,
-                onRetry: _load,
-                compact: true,
-              ),
-            ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final ratio = MediaQuery.devicePixelRatioOf(context);
+              final width = constraints.maxWidth.isFinite
+                  ? constraints.maxWidth
+                  : MediaQuery.sizeOf(context).width;
+              final pixelWidth = (width * ratio).round();
+              final raw = ParkImage.page(d.source, d.id, _chapterId, 0, page);
+              // 详情页单图按实际显示宽度解码，避免把数千万像素的原图整张留在内存。
+              final provider = pixelWidth > 0
+                  ? ResizeImage.resizeIfNeeded(pixelWidth, null, raw)
+                  : raw;
+              return ClipRRect(
+                borderRadius: Radii.medium,
+                child: Image(
+                  image: provider,
+                  width: double.infinity,
+                  fit: BoxFit.fitWidth,
+                  frameBuilder: (context, child, frame, synchronous) =>
+                      frame == null && !synchronous
+                      ? AspectRatio(
+                          aspectRatio: page.aspect ?? d.coverAspect ?? .7,
+                          child: const Skeleton(),
+                        )
+                      : child,
+                  errorBuilder: (_, _, _) => SourceErrorView(
+                    error: SourceError('NETWORK', '图片加载失败'),
+                    source: d.source,
+                    onRetry: _load,
+                    compact: true,
+                  ),
+                ),
+              );
+            },
           ),
         ),
       );

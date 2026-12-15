@@ -23,11 +23,25 @@ class ImageScrollBinder extends StatelessWidget {
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
         if (!allDepths && notification.depth != 0) return false;
+        final scrollContext = notification.context;
         if (notification is ScrollStartNotification) {
-          ImageScrollPressure.enter();
+          if (scrollContext != null) {
+            ImageScrollPressure.beginScroll(
+              scrollContext,
+              () => scrollContext.mounted,
+            );
+          } else {
+            ImageScrollPressure.enter();
+          }
         } else if (notification is ScrollEndNotification) {
-          ImageScrollPressure.leave();
+          if (scrollContext != null) {
+            ImageScrollPressure.endScroll(scrollContext);
+          } else {
+            ImageScrollPressure.leave();
+          }
           ImageStore.instance.refreshPriorities();
+        } else if (ImageScrollPressure.active) {
+          ImageScrollPressure.keepAlive();
         }
         return false;
       },

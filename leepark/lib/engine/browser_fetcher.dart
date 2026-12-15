@@ -27,8 +27,10 @@ class BrowserFetcher {
   static final BrowserFetcher instance = BrowserFetcher._();
 
   final _pages = ResourcePool<_BrowserPageKey, _OriginPage>(
-    maximum: 4,
-    idleTimeout: const Duration(seconds: 30),
+    // 浏览器源每个 origin 一个隐藏 WebView；限制同时保留数量并在空闲期间复用，
+    // 避免 JAV 分类页同时挂多个源时把内存和渲染进程压垮。
+    maximum: 3,
+    idleTimeout: const Duration(minutes: 3),
     create: (key) => _OriginPage(
       key.origin,
       key.domains,
@@ -152,6 +154,9 @@ class _OriginPage {
   Uri? _documentRequest;
   bool _documentConsumed = false;
   int _documentStatus = 200;
+  String? _readyHtml;
+  int _readyHtmlGeneration = -1;
+  Uri? _readyHtmlUri;
   final _requestQueue = SerialExecutor();
   CancelToken _session = CancelToken();
   bool _retired = false;
@@ -245,12 +250,15 @@ class _OriginPage {
     _challengeAttemptAt = null;
     final ready = _ready = Completer<void>();
     Timer? timeout;
+    Timer? stableTimer;
     var challenged = false;
     var settled = false;
     void finish([Object? error]) {
       if (settled) return;
       settled = true;
       timeout?.cancel();
+      stableTimer?.cancel();
+      stableTimer = null;
       if (identical(_ready, ready)) _finishReady = null;
       error == null ? ready.complete() : ready.completeError(error);
     }
@@ -311,6 +319,11 @@ class _OriginPage {
           _challengeAttempts = 0;
           _challengeAttemptAt = null;
           stableSince = null;
+          stableTimer?.cancel();
+          stableTimer = null;
+          _readyHtml = null;
+          _readyHtmlGeneration = -1;
+          _readyHtmlUri = null;
           _documentUri = url == null ? null : Uri.tryParse(url.toString());
         }
       },
@@ -449,14 +462,36 @@ class _OriginPage {
               }
             }
             if (html.length > 200) {
-              // DOM 关闭弹窗后可能立即导航；至少跨一轮检查仍稳定才交付页面。
+              // 普通页面短暂稳定即可交付；验证/年龄门仍由上面的分支继续等待。
               stableSince ??= RequestLifecycle.instance.foregroundNow;
               if (RequestLifecycle.instance.foregroundNow.difference(
                     stableSince!,
                   ) <
-                  const Duration(milliseconds: 500)) {
+                  const Duration(milliseconds: 150)) {
+                stableTimer?.cancel();
+                final expectedGeneration = generation;
+                final expectedDocument = document;
+                stableTimer = Timer(const Duration(milliseconds: 160), () {
+                  if (!identical(_ready, ready) ||
+                      expectedGeneration != _documentGeneration ||
+                      expectedDocument != _documentUri) {
+                    return;
+                  }
+                  unawaited(
+                    inspect(
+                      c,
+                      expectedDocument == null
+                          ? null
+                          : WebUri(expectedDocument.toString()),
+                    ),
+                  );
+                });
                 return;
               }
+              // 缓存本次检查到的 HTML，随后的 readDocument 无需再读一遍完整 DOM。
+              _readyHtml = html;
+              _readyHtmlGeneration = generation;
+              _readyHtmlUri = document;
               finish();
               _finishNavigation();
             }
@@ -958,32 +993,45 @@ class _OriginPage {
           requested != _documentRequest?.toString()) {
         return null;
       }
-      final value = await awaitCancelled(
-        controller
-            .evaluateJavascript(
-              source: '''
+      late final String body;
+      if (_readyHtmlGeneration == generation &&
+          _readyHtmlUri == uri &&
+          _readyHtml != null) {
+        body = _readyHtml!;
+      } else {
+        final value = await awaitCancelled(
+          controller
+              .evaluateJavascript(
+                source: '''
         document.readyState === 'complete' && document.contentType === 'text/html'
           ? {body: document.documentElement.outerHTML, url: location.href, contentType: document.contentType}
           : null
       ''',
-            )
-            .timeout(const Duration(seconds: 5)),
-        cancelToken,
-      );
+              )
+              .timeout(const Duration(seconds: 5)),
+          cancelToken,
+        );
+        if (!identical(controller, _controller) ||
+            generation != _documentGeneration ||
+            value is! Map ||
+            value['url'] != uri.toString() ||
+            value['contentType'] != 'text/html') {
+          return null;
+        }
+        final valueBody = value['body'];
+        if (valueBody is! String) return null;
+        body = valueBody;
+      }
       if (!identical(controller, _controller) ||
           generation != _documentGeneration ||
-          value is! Map ||
-          value['url'] != uri.toString() ||
-          value['contentType'] != 'text/html') {
-        return null;
-      }
-      final body = value['body'];
-      if (body is! String ||
           body.length < 200 ||
           body.length > 4 * 1024 * 1024 ||
           hasChallengeMarkers(body)) {
         return null;
       }
+      _readyHtml = null;
+      _readyHtmlGeneration = -1;
+      _readyHtmlUri = null;
       _documentConsumed = true;
       return {
         'status': _documentStatus,
@@ -1007,6 +1055,9 @@ class _OriginPage {
   Future<void> dispose() async {
     _documentGeneration++;
     _documentRequest = null;
+    _readyHtml = null;
+    _readyHtmlGeneration = -1;
+    _readyHtmlUri = null;
     _poll?.cancel();
     _session.cancel('browser session closed');
     _finishReady?.call(SourceError('CANCELLED', '浏览器会话已关闭'));

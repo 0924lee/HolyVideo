@@ -34,6 +34,11 @@ enum DownloadMedia { comic, video, novel, bundle }
 /// Pseudo source key of works imported from local CBZ / ZIP files.
 const localSource = 'local';
 
+/// 轻量通知源：只负责通知，不持有业务状态。
+class _DownloadSignal extends ChangeNotifier {
+  void notify() => notifyListeners();
+}
+
 class DownloadTask {
   DownloadTask({
     required this.item,
@@ -201,6 +206,24 @@ class DownloadManager extends ChangeNotifier {
   final Map<String, DownloadTask> _tasks = {};
   final Map<String, DownloadRow> _restoreFailures = {};
   final _restores = SerialExecutor();
+  final _structure = _DownloadSignal();
+  final Map<String, _DownloadSignal> _taskSignals = {};
+
+  /// 只在任务集合、状态或完成章节变化时通知；高频下载进度只走 [forTask]。
+  Listenable get structure => _structure;
+
+  /// 单个任务的进度与状态通知，供列表项/详情按钮局部刷新。
+  Listenable forTask(String uid) =>
+      _taskSignals.putIfAbsent(uid, _DownloadSignal.new);
+
+  @override
+  void notifyListeners() {
+    super.notifyListeners();
+    _structure.notify();
+    for (final signal in _taskSignals.values) {
+      signal.notify();
+    }
+  }
 
   List<({String uid, String source})> get restoreFailures => [
     for (final row in _restoreFailures.values)
@@ -444,7 +467,8 @@ class DownloadManager extends ChangeNotifier {
 
   void _notifyProgress(DownloadTask task) {
     task.lease?.reportProgress(task.done, task.total);
-    notifyListeners();
+    super.notifyListeners();
+    _taskSignals[task.uid]?.notify();
   }
 
   void enqueue(

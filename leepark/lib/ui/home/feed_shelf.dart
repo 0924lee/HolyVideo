@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:flutter/material.dart';
 
@@ -8,6 +9,7 @@ import '../../core/localization.dart';
 import '../../core/models.dart';
 import '../../core/settings.dart';
 import '../../core/tag_blocklist.dart';
+import '../../core/work_scheduler.dart';
 import '../../engine/shared_feed.dart';
 import '../album/open_album.dart';
 import '../subscriptions/subscription_source_page.dart';
@@ -45,16 +47,21 @@ class FeedShelf extends StatefulWidget {
   State<FeedShelf> createState() => _FeedShelfState();
 }
 
-class _FeedShelfState extends State<FeedShelf>
-    with AutomaticKeepAliveClientMixin {
-  @override
-  bool get wantKeepAlive => true;
+class _FeedShelfState extends State<FeedShelf> {
   final _scroll = ScrollController();
   SharedFeedSession? _session;
   bool _visible = false;
   bool _scheduled = false;
+  bool _waitingIdle = false;
+  bool _filling = false;
   int _revision = -1;
   int _fillRequests = 0;
+  int _blockVersion = 0;
+  int _dataVersion = 0;
+  int _filteredDataVersion = -1;
+  int _filteredBlockVersion = -1;
+  bool _filteredShowBlocked = false;
+  List<WorkItem> _filteredItems = const [];
   late final Listenable _filters = TagBlocklist.changes;
   late final Listenable _homeVisibility = AppSettings.instance.watch(const {
     'homeHiddenSources',
@@ -84,6 +91,9 @@ class _FeedShelfState extends State<FeedShelf>
     _session = session;
     _revision = session?.revision ?? -1;
     _fillRequests = 0;
+    _dataVersion++;
+    _filteredDataVersion = -1;
+    _filteredItems = const [];
     _session?.addListener(_changed);
     _scheduleFill();
   }
@@ -96,6 +106,7 @@ class _FeedShelfState extends State<FeedShelf>
 
   void _changed() {
     if (!mounted) return;
+    _dataVersion++;
     if (_revision != _session?.revision) {
       _revision = _session?.revision ?? -1;
       _fillRequests = 0;
@@ -108,6 +119,7 @@ class _FeedShelfState extends State<FeedShelf>
   }
 
   void _filtersChanged() {
+    _blockVersion++;
     _fillRequests = 0;
     _changed();
   }
@@ -119,12 +131,49 @@ class _FeedShelfState extends State<FeedShelf>
 
   void _scheduleFill() {
     if (_scheduled || !mounted) return;
+    if (WorkScheduler.instance.interactive) {
+      if (!_waitingIdle) {
+        _waitingIdle = true;
+        WorkScheduler.instance.whenIdle(() {
+          _waitingIdle = false;
+          if (mounted) _scheduleFill();
+        });
+      }
+      return;
+    }
     _scheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scheduled = false;
       if (!mounted || !_visible) return;
+      if (WorkScheduler.instance.interactive) {
+        _scheduleFill();
+        return;
+      }
       final session = _session;
-      if (session == null ||
+      if (_filling ||
+          session == null ||
+          session.loading ||
+          session.automaticPaused ||
+          session.error != null ||
+          !session.hasNext) {
+        return;
+      }
+      _filling = true;
+      unawaited(_fill(session));
+    });
+  }
+
+  Future<void> _fill(SharedFeedSession session) async {
+    // JAV 专栏的 4 个资源源已在上一轮单独优化过（原生优先 + 串行运行时启动），
+    // 保留其原有并发行为；其余多源专栏继续走统一货架闸门。
+    final gated =
+        widget.sessions.sources.manifest(widget.sourceKey)?.category !=
+        SourceCategory.jav;
+    if (gated) await _ShelfFeedGate.acquire();
+    try {
+      if (!mounted ||
+          !_visible ||
+          !identical(session, _session) ||
           session.loading ||
           session.automaticPaused ||
           session.error != null ||
@@ -132,16 +181,20 @@ class _FeedShelfState extends State<FeedShelf>
         return;
       }
       if (!session.initialized) {
-        unawaited(session.loadMore());
+        await session.loadMore();
       } else if (_fillRequests < 3 &&
           (!_scroll.hasClients ||
               (_scroll.position.hasContentDimensions &&
                   _scroll.position.extentAfter <
                       _scroll.position.viewportDimension / 2))) {
         _fillRequests++;
-        unawaited(session.loadMore());
+        await session.loadMore();
       }
-    });
+    } finally {
+      if (gated) _ShelfFeedGate.release();
+      _filling = false;
+    }
+    if (mounted) _scheduleFill();
   }
 
   void _loadMore() {
@@ -193,22 +246,39 @@ class _FeedShelfState extends State<FeedShelf>
     ),
   );
 
+  List<WorkItem> _filteredFor(SharedFeedSession? session) {
+    if (session == null) {
+      _filteredDataVersion = _dataVersion;
+      _filteredBlockVersion = _blockVersion;
+      _filteredShowBlocked = widget.showBlocked;
+      _filteredItems = const [];
+      return _filteredItems;
+    }
+    if (_filteredDataVersion == _dataVersion &&
+        _filteredBlockVersion == _blockVersion &&
+        _filteredShowBlocked == widget.showBlocked) {
+      return _filteredItems;
+    }
+    _filteredDataVersion = _dataVersion;
+    _filteredBlockVersion = _blockVersion;
+    _filteredShowBlocked = widget.showBlocked;
+    final blocklist = TagBlocklist.current();
+    _filteredItems = session.items
+        .where(
+          (item) => widget.showBlocked || blocklist.matchItem(item) == null,
+        )
+        .toList(growable: false);
+    return _filteredItems;
+  }
+
   @override
   Widget build(BuildContext context) {
-    super.build(context);
     if (!AppSettings.instance.homeSourceVisible(widget.sourceKey)) {
       return const SizedBox.shrink();
     }
     final manifest = widget.sessions.sources.manifest(widget.sourceKey);
     final session = _session;
-    final blocklist = TagBlocklist.current();
-    final items =
-        session?.items
-            .where(
-              (item) => widget.showBlocked || blocklist.matchItem(item) == null,
-            )
-            .toList() ??
-        <WorkItem>[];
+    final items = _filteredFor(session);
     final ready = session?.initialized == true || items.isNotEmpty;
     final more = session != null && (session.hasNext || session.error != null);
     final Widget body;
@@ -269,6 +339,7 @@ class _FeedShelfState extends State<FeedShelf>
                       child: CoverTile(
                         item: items[i],
                         aspect: aspect,
+                        decodeSize: Size(width, width / aspect),
                         imageOnly: imageOnly,
                       ),
                     ),
@@ -444,4 +515,31 @@ class _ShelfMessage extends StatelessWidget {
             ],
           ),
         );
+}
+
+/// 所有分类页货架共享的加载闸门：最多同时 2 个源拉取首屏/翻页，
+/// 避免一个专栏下有 5~10 个源时同时创建运行时、请求和解析造成卡顿与内存峰值。
+class _ShelfFeedGate {
+  static const int _max = 2;
+  static int _active = 0;
+  static final Queue<Completer<void>> _waiters = Queue<Completer<void>>();
+
+  static Future<void> acquire() async {
+    if (_active < _max) {
+      _active++;
+      return;
+    }
+    final waiter = Completer<void>();
+    _waiters.add(waiter);
+    await waiter.future;
+  }
+
+  static void release() {
+    if (_waiters.isNotEmpty) {
+      final next = _waiters.removeFirst();
+      if (!next.isCompleted) next.complete();
+    } else if (_active > 0) {
+      _active--;
+    }
+  }
 }

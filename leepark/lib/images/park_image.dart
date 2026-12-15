@@ -17,6 +17,23 @@ import 'image_network.dart';
 import 'image_store.dart';
 import 'image_tasks.dart';
 
+/// 按 manifest 实例缓存解析后的图片请求头与解密配置，避免每次 build 重新哈希。
+class _ManifestImageConfig {
+  _ManifestImageConfig(SourceManifest manifest)
+    : headers = {...manifest.imageHeaders},
+      decryption = ImageDecryption.fromJson(manifest.json['imageDecrypt']);
+  final Map<String, String> headers;
+  final ImageDecryption? decryption;
+}
+
+final Expando<_ManifestImageConfig> _manifestImageConfigs =
+    Expando<_ManifestImageConfig>('park-image-config');
+
+_ManifestImageConfig? _imageConfigFor(SourceManifest? manifest) {
+  if (manifest == null) return null;
+  return _manifestImageConfigs[manifest] ??= _ManifestImageConfig(manifest);
+}
+
 /// Loads an image for a source: direct URL, or a page resolved lazily through the source
 /// (`resolveImage`), with the source's default headers and an optional pixel transform.
 @immutable
@@ -44,12 +61,12 @@ class ParkImage extends ImageProvider<ParkImage> {
     if (url.startsWith('file://')) {
       return ParkImage(source: source, localPath: Uri.parse(url).toFilePath());
     }
-    final m = SourceManager.instance.manifest(source);
+    final config = _imageConfigFor(SourceManager.instance.manifest(source));
     return ParkImage(
       source: source,
       url: url,
-      headers: {...?m?.imageHeaders, ...?headers},
-      decryption: ImageDecryption.fromJson(m?.json['imageDecrypt']),
+      headers: {...?config?.headers, ...?headers},
+      decryption: config?.decryption,
     );
   }
 
@@ -62,7 +79,7 @@ class ParkImage extends ImageProvider<ParkImage> {
     PageImage page, {
     bool crop = false,
   }) {
-    final m = SourceManager.instance.manifest(source);
+    final config = _imageConfigFor(SourceManager.instance.manifest(source));
     if (page.url.startsWith('file://')) {
       return ParkImage(
         source: source,
@@ -74,8 +91,8 @@ class ParkImage extends ImageProvider<ParkImage> {
     return ParkImage(
       source: source,
       url: page.url,
-      headers: {...?m?.imageHeaders, ...page.headers},
-      decryption: ImageDecryption.fromJson(m?.json['imageDecrypt']),
+      headers: {...?config?.headers, ...page.headers},
+      decryption: config?.decryption,
       cacheKey:
           page.cacheKey ??
           (page.needsResolve

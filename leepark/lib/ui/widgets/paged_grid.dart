@@ -9,7 +9,6 @@ import '../../core/tag_blocklist.dart';
 import '../../core/voice.dart';
 import '../../engine/home_cache.dart';
 import '../../engine/source_manager.dart';
-import '../../images/image_tasks.dart';
 import '../../subscriptions/models.dart';
 import '../feed/feed_article.dart';
 import '../short_video/short_video_sequence.dart';
@@ -60,9 +59,9 @@ List<ScrollPosition> collectScrollPositions(BuildContext context) {
 bool scrollPositionsBusy(Iterable<ScrollPosition> positions) =>
     positions.any((position) => position.isScrollingNotifier.value);
 
-/// 任一相关 ScrollPosition 或封面滑动压力活跃时视为未停稳。
+/// 当前上下文相关的 ScrollPosition 未停稳时视为忙碌。
+/// 不读取全局图片压力，避免其他页面残留的滚动状态阻塞当前列表自动翻页。
 bool scrollContentBusy(BuildContext context) =>
-    ImageScrollPressure.active ||
     scrollPositionsBusy(collectScrollPositions(context));
 
 /// 等滚动停稳后执行；已停稳则同步执行。
@@ -77,6 +76,10 @@ void whenScrollIdle(
     return;
   }
   final positions = collectScrollPositions(context);
+  if (positions.isEmpty) {
+    action();
+    return;
+  }
   var pending = true;
   void check() {
     if (!pending) return;
@@ -85,14 +88,12 @@ void whenScrollIdle(
     for (final position in positions) {
       position.isScrollingNotifier.removeListener(check);
     }
-    ImageScrollPressure.listenable.removeListener(check);
     action();
   }
 
   for (final position in positions) {
     position.isScrollingNotifier.addListener(check);
   }
-  ImageScrollPressure.listenable.addListener(check);
 }
 
 /// 手指还在拖或惯性滑时不立刻翻页；停稳后先合并缓冲结果再 loadMore。
@@ -136,8 +137,10 @@ class PagedController extends ChangeNotifier {
   final Set<String> _seen = {};
   final Set<String> _cursors = {};
   final _loaded = <WorkItem>[];
+
   /// 可见列表是否含 presentation=post；由提交/筛选增量维护，避免 build 全表 any。
   bool hasPostPresentation = false;
+
   /// 首屏锁定的网格宽高比；清空列表前保持不变，避免翻页全量 sort。
   double? _lockedGridAspect;
   bool showBlocked = false;
@@ -761,6 +764,7 @@ class PagedSliverGrid extends StatelessWidget {
                         key: ValueKey(item.id),
                         item: item,
                         aspect: aspect,
+                        decodeSize: Size(cardWidth, cardWidth / aspect),
                         imageOnly: imageOnly,
                         showSource: showSource,
                         sequence: c.sequence,
@@ -771,8 +775,8 @@ class PagedSliverGrid extends StatelessWidget {
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: EdgeInsets.only(
-                      bottom: padding.bottom +
-                          MediaQuery.paddingOf(context).bottom,
+                      bottom:
+                          padding.bottom + MediaQuery.paddingOf(context).bottom,
                     ),
                     child: _loadingFooter(context),
                   ),
@@ -839,9 +843,15 @@ class PagedSliverGrid extends StatelessWidget {
         ),
       );
     }
-    // 构建和预缓存不代表可见；仅在当前路由实际滚到列表末端时翻页。
+    // 构建和预缓存不代表可见；仅在当前路由实际接近列表末端时翻页。
+    // 提前约大半屏开始加载，用户滑到底部时下一页已接上，避免每页停顿。
+    final preload = (MediaQuery.sizeOf(context).height * 0.75).clamp(
+      280.0,
+      900.0,
+    );
     return OnVisible(
       key: ValueKey(c.page),
+      preload: preload,
       onVisible: (visible) {
         if (visible && !c.loading && c.hasNext && c.error == null) {
           requestLoadMoreWhenIdle(c, context);
@@ -1015,7 +1025,11 @@ class WorkRecommendations extends StatelessWidget {
               ),
               itemCount: items.length,
               itemBuilder: (context, index) {
-                final card = CoverTile(item: items[index], aspect: aspect);
+                final card = CoverTile(
+                  item: items[index],
+                  aspect: aspect,
+                  decodeSize: Size(cardWidth, cardWidth / aspect),
+                );
                 return onEndReached != null && index == items.length - 1
                     ? OnVisible(
                         onVisible: (visible) {
@@ -1084,6 +1098,7 @@ class WorkCarousel extends StatelessWidget {
                   child: CoverTile(
                     item: items[i],
                     aspect: aspect,
+                    decodeSize: Size(cardWidth, cardWidth / aspect),
                     showSource: showSource,
                   ),
                 );

@@ -36,6 +36,7 @@ class ReaderFilters extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!grayscale && !invert && dim <= 0 && warm <= 0) return child;
     var out = child;
     if (grayscale) out = ColorFiltered(colorFilter: _grayscale, child: out);
     if (invert) out = ColorFiltered(colorFilter: _invert, child: out);

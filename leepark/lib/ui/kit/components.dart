@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,7 +7,6 @@ import '../../core/localization.dart';
 import '../../core/platform_capabilities.dart';
 import '../theme.dart';
 import 'adaptive_sheet.dart';
-import 'glass.dart';
 import 'tokens.dart';
 
 /// 页面横向视口的固定留白；内边距放在滚动视口外，滑动时内容也不会侵入。
@@ -30,12 +28,14 @@ class PageHeader extends StatelessWidget implements PreferredSizeWidget {
     super.key,
     this.title,
     this.titleWidget,
+    this.leading,
     this.actions = const [],
     this.bottom,
     this.toolbarHeight = 64,
   });
   final String? title;
   final Widget? titleWidget;
+  final Widget? leading;
   final List<Widget> actions;
   final PreferredSizeWidget? bottom;
   final double toolbarHeight;
@@ -48,7 +48,10 @@ class PageHeader extends StatelessWidget implements PreferredSizeWidget {
 
   /// Top inset so a scroll body can start below this bar when the scaffold
   /// uses [extendBodyBehindAppBar].
-  static double bodyTopInset(BuildContext context, {double toolbarHeight = 64}) {
+  static double bodyTopInset(
+    BuildContext context, {
+    double toolbarHeight = 64,
+  }) {
     final bar = PlatformCapabilities.desktop ? 48.0 : toolbarHeight;
     return MediaQuery.paddingOf(context).top + bar;
   }
@@ -58,6 +61,7 @@ class PageHeader extends StatelessWidget implements PreferredSizeWidget {
     centerTitle: false,
     toolbarHeight: PlatformCapabilities.desktop ? 48 : toolbarHeight,
     titleSpacing: Gap.page,
+    leading: leading,
     backgroundColor: Colors.transparent,
     surfaceTintColor: Colors.transparent,
     elevation: 0,
@@ -80,8 +84,8 @@ class PageHeader extends StatelessWidget implements PreferredSizeWidget {
   );
 }
 
-/// Frosted wash that is denser under the status bar and fades out toward the
-/// content, so scrolled cards show through the title area.
+/// 顶栏的静态渐变遮罩：滚动时内容从顶栏下方经过，渐变负责保证标题可读。
+/// 不做实时 BackdropFilter：全宽模糊会在每个列表页滚动时逐帧重采样。
 class _ProgressiveHeaderWash extends StatelessWidget {
   const _ProgressiveHeaderWash();
 
@@ -89,26 +93,20 @@ class _ProgressiveHeaderWash extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = context.colors;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final blur = MediaQuery.disableAnimationsOf(context) ? 0.0 : 16.0;
-    final top = scheme.surface.withValues(alpha: dark ? 0.82 : 0.88);
-    final mid = scheme.surface.withValues(alpha: dark ? 0.42 : 0.48);
+    final top = scheme.surface.withValues(alpha: dark ? 0.94 : 0.96);
+    final mid = scheme.surface.withValues(alpha: dark ? 0.78 : 0.82);
     final edge = scheme.surface.withValues(alpha: 0);
-    final wash = DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [top, mid, edge],
-          stops: const [0.0, 0.62, 1.0],
+    return IgnorePointer(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [top, mid, edge],
+            stops: const [0.0, 0.68, 1.0],
+          ),
         ),
-      ),
-      child: const SizedBox.expand(),
-    );
-    if (blur <= 0) return wash;
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-        child: wash,
+        child: const SizedBox.expand(),
       ),
     );
   }

@@ -10,6 +10,7 @@ import '../engine/cookie_store.dart';
 import '../engine/domains.dart';
 import '../engine/http_service.dart';
 import '../engine/source_manager.dart';
+import '../images/image_tasks.dart';
 import '../library/downloads.dart';
 import '../library/library.dart';
 import '../library/playback_resolver.dart';
@@ -555,27 +556,35 @@ class _AppRouteObserver extends RouteObserver<PageRoute<dynamic>> {
     ScaffoldMessenger.maybeOf(navigator.context)?.hideCurrentSnackBar();
   }
 
+  // 路由切换时旧页面的惯性滚动可能被 TickerMode 暂停而收不到结束通知。
+  // 清空滚动压力计数，避免新页面被旧页面的滚动状态阻塞。
+  void _resetScrollPressure() => ImageScrollPressure.reset(immediate: false);
+
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
     super.didPush(route, previousRoute);
     _clearSnackBar(route);
+    _resetScrollPressure();
   }
 
   @override
   void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
     super.didPop(route, previousRoute);
     _clearSnackBar(previousRoute ?? route);
+    _resetScrollPressure();
   }
 
   @override
   void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
     super.didReplace(newRoute: newRoute, oldRoute: oldRoute);
     _clearSnackBar(newRoute ?? oldRoute);
+    _resetScrollPressure();
   }
 
   @override
   void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
     super.didRemove(route, previousRoute);
     _clearSnackBar(previousRoute ?? route);
+    _resetScrollPressure();
   }
 }

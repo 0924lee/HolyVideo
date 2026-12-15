@@ -39,6 +39,8 @@ class _TavernChatPageState extends State<TavernChatPage>
   final _scroll = ScrollController();
   late TavernConversation _chat;
   bool _following = true;
+  Timer? _changedTimer;
+  bool _pendingScroll = false;
   bool _leaving = false;
   bool _editing = false;
   SavedTavernResource? _portrait;
@@ -87,7 +89,17 @@ class _TavernChatPageState extends State<TavernChatPage>
 
   void _changed() {
     if (!mounted) return;
+    // 流式生成每个 delta 都会通知；合并到约 20fps 的局部帧，避免整页反复重建。
+    if (_following) _pendingScroll = true;
+    _changedTimer ??= Timer(const Duration(milliseconds: 50), _flushChanged);
+  }
+
+  void _flushChanged() {
+    _changedTimer = null;
+    if (!mounted) return;
     setState(() {});
+    if (!_pendingScroll) return;
+    _pendingScroll = false;
     if (_following) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _following && _scroll.hasClients) {
@@ -447,6 +459,7 @@ class _TavernChatPageState extends State<TavernChatPage>
 
   @override
   void dispose() {
+    _changedTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_chat.checkpoint());
     _chat.removeListener(_changed);

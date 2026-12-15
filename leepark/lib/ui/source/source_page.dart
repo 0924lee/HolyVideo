@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../core/localization.dart';
 import '../../core/models.dart';
 import '../../core/settings.dart';
+import '../../core/work_scheduler.dart';
 import '../../engine/source_manager.dart';
 import '../../images/cover_retention.dart';
 import '../../images/cover_prefetch.dart';
@@ -118,26 +119,39 @@ class _SourcePageState extends State<SourcePage> {
     }
   }
 
+  String get _prefetchKey => 'source-tab-prefetch:${widget.sourceKey}';
+
   void _scheduleAdjacentPrefetch() {
     final feeds = _feeds;
     final generation = _settleGeneration;
     final index = _activeFeed;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    // 相邻分类的首页/封面预取延后到当前页稳定后空闲执行，避免一打开源就并发
+    // 发 3 个 feed 请求并抢当前首屏的网络、JS 运行时和封面调度。
+    WorkScheduler.instance.cancelBackground(_prefetchKey);
+    WorkScheduler.instance.scheduleBackground(_prefetchKey, () async {
       if (!mounted || generation != _settleGeneration || index != _activeFeed) {
         return;
       }
       for (final offset in [-1, 1]) {
         final next = index + offset;
         if (next < 0 || next >= feeds.length) continue;
-        _feedKeys[feeds[next].key]?.currentState?.prefetchFirstPage();
+        if (!mounted ||
+            generation != _settleGeneration ||
+            index != _activeFeed) {
+          return;
+        }
+        await _feedKeys[feeds[next].key]?.currentState?.prefetchFirstPage();
       }
-    });
+    }, delay: const Duration(seconds: 2));
   }
 
   @override
   void didUpdateWidget(covariant SourcePage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.sourceKey != widget.sourceKey) {
+      WorkScheduler.instance.cancelBackground(
+        'source-tab-prefetch:${oldWidget.sourceKey}',
+      );
       _sources.releaseRuntime(oldWidget.sourceKey);
       _sources.retainRuntime(widget.sourceKey);
     }
@@ -145,6 +159,7 @@ class _SourcePageState extends State<SourcePage> {
 
   @override
   void dispose() {
+    WorkScheduler.instance.cancelBackground(_prefetchKey);
     if (_tabPressure) {
       _tabPressure = false;
       ImageScrollPressure.leave();
@@ -441,7 +456,8 @@ class _SourcePageState extends State<SourcePage> {
                             showBlocked: _showBlocked,
                             isActive: i == _activeFeed,
                             allowCoverReveal: i == _activeFeed && _tabsSettled,
-                            retainDecodedCovers: i == _activeFeed ||
+                            retainDecodedCovers:
+                                i == _activeFeed ||
                                 (i - _activeFeed).abs() == 1,
                             onFiltersChanged: () => setState(() {}),
                           ),
@@ -658,8 +674,6 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
     if (widget.isActive || _started) {
       _started = true;
       unawaited(_controller.loadMore());
-    } else {
-      unawaited(prefetchFirstPage());
     }
   }
 
@@ -704,7 +718,7 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
       if (!mounted || _started || ImageScrollPressure.active) return;
       var warmed = 0;
       for (final item in page.items) {
-        if (warmed >= 9) break;
+        if (warmed >= 2) break;
         final url = item.cover;
         if (url.isEmpty) continue;
         warmed++;
@@ -760,8 +774,6 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
     if (widget.isActive && !_started) {
       _started = true;
       unawaited(_controller.loadMore());
-    } else if (!widget.isActive && !_started) {
-      unawaited(prefetchFirstPage());
     }
     if (widget.allowCoverReveal && !_coversEverRevealed) {
       _coversEverRevealed = true;
@@ -821,193 +833,193 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
     return CoverRetention(
       retain: widget.retainDecodedCovers,
       child: PostVideoContext(
-      scope: PostVideoScope(
-        source: widget.source.key,
-        title: '${widget.source.name} · ${widget.feed.label}',
-        feed: widget.feed.key,
-        options: Map.of(_options),
-        common: Map.of(_common),
-      ),
-      child: Scaffold(
-        floatingActionButton: ListenableBuilder(
-          listenable: _controller,
-          builder: (context, _) => Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              FloatingActionButton.small(
-                heroTag: null,
-                tooltip: tr('跳转指定页'),
-                onPressed: _controller.loading ? null : _goToPage,
-                child: const Icon(Icons.find_in_page_outlined),
-              ),
-              const SizedBox(height: Gap.s),
-              FloatingActionButton.small(
-                heroTag: null,
-                tooltip: tr('回到顶部'),
-                onPressed: () {
-                  final scroll = _scrollContext == null
-                      ? null
-                      : PrimaryScrollController.maybeOf(_scrollContext!);
-                  if (scroll != null && scroll.hasClients) {
-                    unawaited(
-                      scroll.animateTo(
-                        0,
-                        duration: const Duration(milliseconds: 250),
-                        curve: Curves.easeOut,
-                      ),
-                    );
-                  }
-                },
-                child: const Icon(Icons.vertical_align_top_rounded),
-              ),
-            ],
-          ),
+        scope: PostVideoScope(
+          source: widget.source.key,
+          title: '${widget.source.name} · ${widget.feed.label}',
+          feed: widget.feed.key,
+          options: Map.of(_options),
+          common: Map.of(_common),
         ),
-        body: Builder(
-          builder: (context) {
-            _scrollContext = context;
-            return ParkRefresh(
-              onRefresh: () => _refresh(retainItems: true),
-              child: ImageScrollBinder(
-                child: CustomScrollView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  key: PageStorageKey(
-                    'scroll-${widget.source.key}-${widget.feed.key}',
-                  ),
-                  slivers: [
-                    if (widget.source.category == SourceCategory.asmr)
-                      SliverToBoxAdapter(
-                        child: VoiceWorkFilters(controller: _controller),
-                      ),
-                    if (widget.source.supportsAlbumMode ||
-                        widget.source.supportsShortVideoMode)
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(
-                            Gap.page,
-                            Gap.s,
-                            Gap.page,
-                            0,
-                          ),
-                          child: Wrap(
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            spacing: Gap.s,
-                            runSpacing: Gap.xs,
-                            children: [
-                              if (widget.source.supportsAlbumMode)
-                                ToolbarButton.icon(
-                                  label: Text(tr('相册')),
-                                  icon: const Icon(
-                                    Icons.photo_library_outlined,
-                                    size: 18,
-                                  ),
-                                  onPressed: () => openMediaAlbum(
-                                    context,
-                                    source: widget.source.key,
-                                    title:
-                                        '${widget.source.name} · ${widget.feed.label}',
-                                    scope: {
-                                      'feed': widget.feed.key,
-                                      'options': Map.of(_options),
-                                      'common': Map.of(_common),
-                                    },
-                                    sources:
-                                        widget.sourceManager ??
-                                        SourceManager.instance,
-                                  ),
-                                ),
-                              if (widget.source.supportsShortVideoMode)
-                                ToolbarButton.icon(
-                                  label: Text(tr('短视频模式')),
-                                  icon: const Icon(
-                                    Icons.smart_display_outlined,
-                                    size: 18,
-                                  ),
-                                  onPressed: () => Nav.push(
-                                    context,
-                                    ShortVideoPage(
+        child: Scaffold(
+          floatingActionButton: ListenableBuilder(
+            listenable: _controller,
+            builder: (context, _) => Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FloatingActionButton.small(
+                  heroTag: null,
+                  tooltip: tr('跳转指定页'),
+                  onPressed: _controller.loading ? null : _goToPage,
+                  child: const Icon(Icons.find_in_page_outlined),
+                ),
+                const SizedBox(height: Gap.s),
+                FloatingActionButton.small(
+                  heroTag: null,
+                  tooltip: tr('回到顶部'),
+                  onPressed: () {
+                    final scroll = _scrollContext == null
+                        ? null
+                        : PrimaryScrollController.maybeOf(_scrollContext!);
+                    if (scroll != null && scroll.hasClients) {
+                      unawaited(
+                        scroll.animateTo(
+                          0,
+                          duration: const Duration(milliseconds: 250),
+                          curve: Curves.easeOut,
+                        ),
+                      );
+                    }
+                  },
+                  child: const Icon(Icons.vertical_align_top_rounded),
+                ),
+              ],
+            ),
+          ),
+          body: Builder(
+            builder: (context) {
+              _scrollContext = context;
+              return ParkRefresh(
+                onRefresh: () => _refresh(retainItems: true),
+                child: ImageScrollBinder(
+                  child: CustomScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    key: PageStorageKey(
+                      'scroll-${widget.source.key}-${widget.feed.key}',
+                    ),
+                    slivers: [
+                      if (widget.source.category == SourceCategory.asmr)
+                        SliverToBoxAdapter(
+                          child: VoiceWorkFilters(controller: _controller),
+                        ),
+                      if (widget.source.supportsAlbumMode ||
+                          widget.source.supportsShortVideoMode)
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(
+                              Gap.page,
+                              Gap.s,
+                              Gap.page,
+                              0,
+                            ),
+                            child: Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: Gap.s,
+                              runSpacing: Gap.xs,
+                              children: [
+                                if (widget.source.supportsAlbumMode)
+                                  ToolbarButton.icon(
+                                    label: Text(tr('相册')),
+                                    icon: const Icon(
+                                      Icons.photo_library_outlined,
+                                      size: 18,
+                                    ),
+                                    onPressed: () => openMediaAlbum(
+                                      context,
                                       source: widget.source.key,
-                                      postScope: PostVideoScope(
+                                      title:
+                                          '${widget.source.name} · ${widget.feed.label}',
+                                      scope: {
+                                        'feed': widget.feed.key,
+                                        'options': Map.of(_options),
+                                        'common': Map.of(_common),
+                                      },
+                                      sources:
+                                          widget.sourceManager ??
+                                          SourceManager.instance,
+                                    ),
+                                  ),
+                                if (widget.source.supportsShortVideoMode)
+                                  ToolbarButton.icon(
+                                    label: Text(tr('短视频模式')),
+                                    icon: const Icon(
+                                      Icons.smart_display_outlined,
+                                      size: 18,
+                                    ),
+                                    onPressed: () => Nav.push(
+                                      context,
+                                      ShortVideoPage(
                                         source: widget.source.key,
-                                        title:
-                                            '${widget.source.name} · ${widget.feed.label}',
-                                        feed: widget.feed.key,
-                                        options: Map.of(_options),
-                                        common: Map.of(_common),
+                                        postScope: PostVideoScope(
+                                          source: widget.source.key,
+                                          title:
+                                              '${widget.source.name} · ${widget.feed.label}',
+                                          feed: widget.feed.key,
+                                          options: Map.of(_options),
+                                          common: Map.of(_common),
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                    ListenableBuilder(
-                      listenable: _controller,
-                      builder: (context, _) => _controller.staleCache
-                          ? SliverToBoxAdapter(
-                              child: Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  Gap.page,
-                                  Gap.m,
-                                  Gap.page,
-                                  0,
-                                ),
-                                child: Text(
-                                  tr('网络暂不可用，正在显示之前缓存的主页数据'),
-                                  style: context.text.bodySmall?.copyWith(
-                                    color: context.colors.onSurfaceVariant,
+                      ListenableBuilder(
+                        listenable: _controller,
+                        builder: (context, _) => _controller.staleCache
+                            ? SliverToBoxAdapter(
+                                child: Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    Gap.page,
+                                    Gap.m,
+                                    Gap.page,
+                                    0,
+                                  ),
+                                  child: Text(
+                                    tr('网络暂不可用，正在显示之前缓存的主页数据'),
+                                    style: context.text.bodySmall?.copyWith(
+                                      color: context.colors.onSurfaceVariant,
+                                    ),
                                   ),
                                 ),
-                              ),
-                            )
-                          : const SliverToBoxAdapter(),
-                    ),
-                    ListenableBuilder(
-                      listenable: _controller,
-                      builder: (context, _) =>
-                          _controller.total != null &&
-                              !_controller.hasVoiceFilters &&
-                              _controller.items.isNotEmpty
-                          ? SliverToBoxAdapter(
-                              child: Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  Gap.page,
-                                  Gap.s,
-                                  Gap.page,
-                                  0,
-                                ),
-                                child: Text(
-                                  tr('约 {value0} 部作品', {
-                                    'value0': formatCount(_controller.total),
-                                  }),
-                                  style: context.text.labelMedium?.copyWith(
-                                    color: context.colors.onSurfaceVariant,
+                              )
+                            : const SliverToBoxAdapter(),
+                      ),
+                      ListenableBuilder(
+                        listenable: _controller,
+                        builder: (context, _) =>
+                            _controller.total != null &&
+                                !_controller.hasVoiceFilters &&
+                                _controller.items.isNotEmpty
+                            ? SliverToBoxAdapter(
+                                child: Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    Gap.page,
+                                    Gap.s,
+                                    Gap.page,
+                                    0,
+                                  ),
+                                  child: Text(
+                                    tr('约 {value0} 部作品', {
+                                      'value0': formatCount(_controller.total),
+                                    }),
+                                    style: context.text.labelMedium?.copyWith(
+                                      color: context.colors.onSurfaceVariant,
+                                    ),
                                   ),
                                 ),
-                              ),
-                            )
-                          : const SliverToBoxAdapter(),
-                    ),
-                    if (!_coversEverRevealed && !widget.allowCoverReveal)
-                      _CoverRevealSkeleton(
-                        kind: widget.source.kind,
-                        listMode: widget.listMode,
-                        source: widget.source.key,
-                      )
-                    else
-                      PagedSliverGrid(
-                        controller: _controller,
-                        kind: widget.source.kind,
-                        listMode: widget.listMode,
+                              )
+                            : const SliverToBoxAdapter(),
                       ),
-                  ],
+                      if (!_coversEverRevealed && !widget.allowCoverReveal)
+                        _CoverRevealSkeleton(
+                          kind: widget.source.kind,
+                          listMode: widget.listMode,
+                          source: widget.source.key,
+                        )
+                      else
+                        PagedSliverGrid(
+                          controller: _controller,
+                          kind: widget.source.kind,
+                          listMode: widget.listMode,
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         ),
-      ),
       ),
     );
   }

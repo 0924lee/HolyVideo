@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/localization.dart';
 import '../../core/models.dart';
+import '../../core/platform_capabilities.dart';
 import '../../core/settings.dart';
 import '../../library/downloads.dart';
 import '../../library/library.dart';
@@ -140,7 +141,7 @@ class _UpdatesPageState extends State<UpdatesPage> {
   Widget build(BuildContext context) {
     final updater = LibraryUpdater.instance;
     return ListenableBuilder(
-      listenable: Listenable.merge([updater, DownloadManager.instance]),
+      listenable: DownloadManager.instance.structure,
       builder: (context, _) {
         final selecting = _selected.isNotEmpty;
         final last = AppSettings.instance.lastLibraryUpdate;
@@ -181,83 +182,91 @@ class _UpdatesPageState extends State<UpdatesPage> {
                     ),
                   ],
                 )
-              : PageHeader(
-                  titleWidget: ShelfTitle(tr('更新')),
-                  // The status sits under the tabs so they stay where the other shelves have them.
-                  bottom: PreferredSize(
-                    preferredSize: const Size.fromHeight(23),
-                    child: Column(
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(
-                            Gap.page,
-                            0,
-                            Gap.page,
-                            Gap.xs,
-                          ),
-                          child: Align(
-                            alignment: AlignmentDirectional.centerStart,
-                            child: Text(
-                              updater.running
-                                  ? tr('正在检查 {value0}/{value1}', {
-                                      'value0': updater.done,
-                                      'value1': updater.total,
-                                    })
-                                  : (last == 0
-                                        ? tr('尚未检查过更新')
-                                        : tr('上次检查：{value0}', {
-                                            'value0': timeAgo(
-                                              DateTime.fromMillisecondsSinceEpoch(
-                                                last,
-                                              ),
-                                            ),
-                                          })),
-                              style: context.text.labelSmall?.copyWith(
-                                color: context.colors.onSurfaceVariant,
+              : PreferredSize(
+                  preferredSize: Size.fromHeight(
+                    (PlatformCapabilities.desktop ? 48 : 64) + 23,
+                  ),
+                  child: ListenableBuilder(
+                    listenable: updater,
+                    builder: (context, _) => PageHeader(
+                      titleWidget: ShelfTitle(tr('更新')),
+                      // The status sits under the tabs so they stay where the other shelves have them.
+                      bottom: PreferredSize(
+                        preferredSize: const Size.fromHeight(23),
+                        child: Column(
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                Gap.page,
+                                0,
+                                Gap.page,
+                                Gap.xs,
+                              ),
+                              child: Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                child: Text(
+                                  updater.running
+                                      ? tr('正在检查 {value0}/{value1}', {
+                                          'value0': updater.done,
+                                          'value1': updater.total,
+                                        })
+                                      : (last == 0
+                                            ? tr('尚未检查过更新')
+                                            : tr('上次检查：{value0}', {
+                                                'value0': timeAgo(
+                                                  DateTime.fromMillisecondsSinceEpoch(
+                                                    last,
+                                                  ),
+                                                ),
+                                              })),
+                                  style: context.text.labelSmall?.copyWith(
+                                    color: context.colors.onSurfaceVariant,
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
+                            if (updater.running)
+                              LinearProgressIndicator(
+                                value: updater.total > 0
+                                    ? updater.done / updater.total
+                                    : null,
+                                minHeight: 3,
+                              )
+                            else
+                              const SizedBox(height: 3),
+                          ],
                         ),
-                        if (updater.running)
-                          LinearProgressIndicator(
-                            value: updater.total > 0
-                                ? updater.done / updater.total
-                                : null,
-                            minHeight: 3,
-                          )
-                        else
-                          const SizedBox(height: 3),
+                      ),
+                      actions: [
+                        const TranslationControls(),
+                        ToolbarActions(
+                          actions: [
+                            ToolbarAction(
+                              label: tr('订阅'),
+                              icon: Icons.notifications_none_rounded,
+                              showLabel: true,
+                              onPressed: () => Nav.push(
+                                context,
+                                const SubscriptionUpdatesPage(),
+                              ),
+                            ),
+                            if (updater.running)
+                              ToolbarAction(
+                                label: tr('停止'),
+                                icon: Icons.stop_circle_outlined,
+                                onPressed: updater.cancel,
+                              )
+                            else
+                              ToolbarAction(
+                                label: tr('检查更新'),
+                                icon: Icons.refresh_rounded,
+                                onPressed: _refresh,
+                              ),
+                          ],
+                        ),
                       ],
                     ),
                   ),
-                  actions: [
-                    const TranslationControls(),
-                    ToolbarActions(
-                      actions: [
-                        ToolbarAction(
-                          label: tr('订阅'),
-                          icon: Icons.notifications_none_rounded,
-                          showLabel: true,
-                          onPressed: () => Nav.push(
-                            context,
-                            const SubscriptionUpdatesPage(),
-                          ),
-                        ),
-                        if (updater.running)
-                          ToolbarAction(
-                            label: tr('停止'),
-                            icon: Icons.stop_circle_outlined,
-                            onPressed: updater.cancel,
-                          )
-                        else
-                          ToolbarAction(
-                            label: tr('检查更新'),
-                            icon: Icons.refresh_rounded,
-                            onPressed: _refresh,
-                          ),
-                      ],
-                    ),
-                  ],
                 ),
           body: ParkRefresh(
             showRefreshButton: false,
@@ -309,27 +318,35 @@ class _UpdatesPageState extends State<UpdatesPage> {
         ],
       );
     }
-    final rows = <Widget>[];
+    final rows = <Object>[];
     String? day;
     for (final e in entries) {
       final label = dayLabel(e.chapter.dateFetch);
       if (label != day) {
         day = label;
-        rows.add(
-          SectionHeader(
-            label,
+        rows.add(label);
+      }
+      rows.add(e);
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.only(bottom: 24),
+      itemCount: rows.length,
+      itemBuilder: (context, i) {
+        final row = rows[i];
+        if (row is String) {
+          return SectionHeader(
+            row,
             padding: const EdgeInsets.fromLTRB(
               Gap.page,
               Gap.page,
               Gap.page,
               Gap.xs,
             ),
-          ),
-        );
-      }
-      rows.add(_tile(context, e));
-    }
-    return ListView(padding: const EdgeInsets.only(bottom: 24), children: rows);
+          );
+        }
+        return _tile(context, row as UpdateEntry);
+      },
+    );
   }
 
   Widget _tile(BuildContext context, UpdateEntry e) {

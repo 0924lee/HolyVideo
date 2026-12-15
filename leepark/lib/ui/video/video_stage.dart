@@ -13,6 +13,93 @@ import 'video_episode_pager.dart';
 import 'video_gesture_surface.dart';
 import 'video_session.dart';
 
+/// 播放控制层：只在可见时随 playerUpdates 重建；隐藏后复用最后一次构建的子树，
+/// 避免播放过程中每 tick 重建完整的 VideoControls/LayoutBuilder/按钮树。
+class _VideoControlsOverlay extends StatefulWidget {
+  const _VideoControlsOverlay({
+    required this.session,
+    required this.controlsVisible,
+    required this.controls,
+    required this.onShowControls,
+    required this.onInteract,
+    required this.onIdle,
+    required this.onGestureCancel,
+  });
+
+  final VideoSession session;
+  final bool controlsVisible;
+  final Widget Function(VideoPlayerValue value, Widget progress) controls;
+  final VoidCallback onShowControls;
+  final VoidCallback onInteract;
+  final VoidCallback onIdle;
+  final VoidCallback onGestureCancel;
+
+  @override
+  State<_VideoControlsOverlay> createState() => _VideoControlsOverlayState();
+}
+
+class _VideoControlsOverlayState extends State<_VideoControlsOverlay> {
+  Widget? _lastControls;
+  bool _wasShown = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: widget.session.playerUpdates,
+      builder: (context, _) {
+        final session = widget.session;
+        final c = session.controller;
+        if (c == null) return const SizedBox.shrink();
+        final value = c.value;
+        final show =
+            widget.controlsVisible || (!session.isLive && value.isCompleted);
+        if (show) {
+          _lastControls = widget.controls(
+            value,
+            Listener(
+              onPointerDown: (_) => widget.onShowControls(),
+              child: AdaptiveVideoProgress(
+                position: value.position,
+                duration: value.duration,
+                buffered: value.buffered.isEmpty
+                    ? Duration.zero
+                    : value.buffered.last.end,
+                onScrubbingChanged: (scrubbing) {
+                  if (scrubbing) {
+                    widget.onGestureCancel();
+                    widget.onInteract();
+                  } else {
+                    widget.onIdle();
+                  }
+                },
+                onSeek: (position) => c.seekTo(position),
+              ),
+            ),
+          );
+        } else if (!_wasShown && _lastControls == null) {
+          return const SizedBox.shrink();
+        }
+        _wasShown = show;
+        final last = _lastControls;
+        if (last == null) return const SizedBox.shrink();
+        return RepaintBoundary(
+          child: AnimatedOpacity(
+            opacity: show ? 1 : 0,
+            duration: Motion.of(context, Motion.short),
+            child: ExcludeSemantics(
+              excluding: !show,
+              child: ExcludeFocus(
+                excluding: !show,
+                child: IgnorePointer(ignoring: !show, child: last),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 /// The black player area: video, loading and error states, gestures, the controls
 /// layer and progress bar, and vertical episode paging for AI dramas. It rebuilds on
 /// every player tick, so everything that does not change with playback stays outside.
@@ -196,47 +283,14 @@ class VideoStage extends StatelessWidget {
         children: [
           ?subtitles,
           ?liveChat,
-          AnimatedBuilder(
-            animation: session.playerUpdates,
-            builder: (context, _) {
-              final value = c.value;
-              final show = controlsVisible || (!session.isLive && value.isCompleted);
-              return AnimatedOpacity(
-                opacity: show ? 1 : 0,
-                duration: Motion.of(context, Motion.short),
-                child: ExcludeSemantics(
-                  excluding: !show,
-                  child: ExcludeFocus(
-                    excluding: !show,
-                    child: IgnorePointer(
-                      ignoring: !show,
-                      child: controls(
-                        value,
-                        Listener(
-                          onPointerDown: (_) => onShowControls(),
-                          child: AdaptiveVideoProgress(
-                            position: value.position,
-                            duration: value.duration,
-                            buffered: value.buffered.isEmpty
-                                ? Duration.zero
-                                : value.buffered.last.end,
-                            onScrubbingChanged: (scrubbing) {
-                              if (scrubbing) {
-                                onGestureCancel();
-                                onInteract();
-                              } else {
-                                onIdle();
-                              }
-                            },
-                            onSeek: (position) => c.seekTo(position),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            },
+          _VideoControlsOverlay(
+            session: session,
+            controlsVisible: controlsVisible,
+            controls: controls,
+            onShowControls: onShowControls,
+            onInteract: onInteract,
+            onIdle: onIdle,
+            onGestureCancel: onGestureCancel,
           ),
           if (hint case final hint?) VideoHint(hint),
         ],
@@ -263,11 +317,13 @@ class VideoStage extends StatelessWidget {
             IgnorePointer(
               child: ColoredBox(color: Colors.black.withValues(alpha: dim)),
             ),
-          AnimatedBuilder(
-            animation: session.playerUpdates,
-            builder: (context, _) => c.value.isBuffering
-                ? const Center(child: LoadingIndicator(color: Colors.white70))
-                : const SizedBox.shrink(),
+          RepaintBoundary(
+            child: AnimatedBuilder(
+              animation: session.playerUpdates,
+              builder: (context, _) => c.value.isBuffering
+                  ? const Center(child: LoadingIndicator(color: Colors.white70))
+                  : const SizedBox.shrink(),
+            ),
           ),
         ],
       ),

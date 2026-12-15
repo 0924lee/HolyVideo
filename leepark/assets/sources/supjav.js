@@ -9,10 +9,10 @@ Park.register({
     "ru": {"JAV 视频，支持热门、搜索与多线路播放": "JAV: популярное, поиск и воспроизведение с нескольких серверов", "中文字幕": "Китайские субтитры", "无码": "Без цензуры", "此影片没有可解析的播放线路": "Для этого видео нет доступного сервера", "播放线路暂不可用": "Серверы воспроизведения временно недоступны"},
     "ar": {"JAV 视频，支持热门、搜索与多线路播放": "فيديوهات JAV مع قوائم شائعة وبحث وتشغيل من عدة خوادم", "中文字幕": "ترجمة صينية", "无码": "غير خاضع للرقابة", "此影片没有可解析的播放线路": "لا يوجد خادم تشغيل متاح لهذا الفيديو", "播放线路暂不可用": "خوادم التشغيل غير متاحة مؤقتًا"},
   },
-  key: 'supjav', name: 'SupJav', version: '0.0.12', minAppVersion: '0.9.2', type: 'video', category: 'jav', color: '#F59E0B',
+  key: 'supjav', name: 'SupJav', version: '0.0.13', minAppVersion: '0.9.2', type: 'video', category: 'jav', color: '#F59E0B',
   description: 'JAV 视频，支持热门、搜索与多线路播放',
   homepage: 'https://supjav.com', domains: ['supjav.com', 'lk1.supremejav.com'], language: 'zh',
-  network: {mode: 'browser', origin: 'https://supjav.com', vpnHint: true},
+  network: {mode: 'auto', origin: 'https://supjav.com', vpnHint: true},
   // 各线路的播放页与 CDN 都会更换主机，媒体按本次解析结果授权。
   media: {mode: 'native', scope: 'session', origin: 'https://supjav.com'},
   imageHeaders: {Referer: 'https://supjav.com/'},
@@ -204,7 +204,7 @@ Park.register({
     return parsed && path.test(parsed.pathname) ? parsed : null;
   },
   async linePage(url, options = {}) {
-    const response = await this.http.request({url, mode: 'native', timeout: 20000, ...options});
+    const response = await this.http.request({url, mode: 'native', timeout: 10000, ...options});
     if (!response.ok || response.body.length > 4 * 1024 * 1024) throw Park.error('UNSUPPORTED', '播放线路暂不可用');
     return response;
   },
@@ -270,7 +270,7 @@ Park.register({
   // \u4E3B\u6E05\u5355\u53EF\u8BFB\u4E0D\u4EE3\u8868\u7EBF\u8DEF\u53EF\u64AD\uFF08\u5982\u4E0B\u7EBF\u7684 FST \u5206\u6BB5\u8FD4\u56DE 404\uFF09\uFF0C\u4F9D\u6B21\u786E\u8BA4\u9996\u4E2A\u5206\u6BB5\u6E05\u5355\u4E0E\u9996\u4E2A\u5206\u6BB5\u3002
   async playable(url) {
     const read = async target => {
-      const response = await this.http.request({url: target, mode: 'native', timeout: 15000});
+      const response = await this.http.request({url: target, mode: 'native', timeout: 8000});
       return response.ok && /^\uFEFF?#EXTM3U/.test(response.body) ? response.body : '';
     };
     const uri = text => text.split('\n').map(line => line.trim()).find(line => line && !line.startsWith('#'));
@@ -278,7 +278,7 @@ Park.register({
     if (/#EXT-X-STREAM-INF/.test(text)) text = await read(playlist = new URL(uri(text), playlist).href);
     const segment = /#EXTINF/.test(text) && uri(text);
     if (!segment) return null;
-    const response = await this.http.request({url: new URL(segment, playlist).href, mode: 'native', timeout: 15000,
+    const response = await this.http.request({url: new URL(segment, playlist).href, mode: 'native', timeout: 8000,
       headers: {Range: 'bytes=0-15'}, responseType: 'base64'});
     return response.status === 200 || response.status === 206 ? url : null;
   },
@@ -301,8 +301,26 @@ Park.register({
     const tasks = names.map((name, i) => this.line(name, tokens.get(name))
       .then(urls => Promise.all(urls.filter(Boolean).map(url => this.playable(url.href).catch(() => null))), () => [])
       .then(urls => { found[i] = urls.filter(Boolean); }));
-    await Promise.race([Promise.all(tasks), new Promise(resolve => setTimeout(resolve, 12000))]);
-    if (!found.some(urls => urls.length)) await Promise.all(tasks);
+    // 任意线路验证可用后立即起播，不再等其他慢线路卡满整个等待窗口。
+    await new Promise(resolve => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(finish, 8000);
+      for (const task of tasks) {
+        task.then(() => {
+          if (found.some(urls => urls.length)) finish();
+        }, finish);
+      }
+      Promise.all(tasks).then(finish, finish);
+    });
+    if (!found.some(urls => urls.length)) {
+      await Promise.race([Promise.all(tasks), new Promise(resolve => setTimeout(resolve, 4000))]);
+    }
     const urls = [...new Set(found.flat())];
     if (!urls.length) throw Park.error('UNSUPPORTED', '播放线路暂不可用');
     const quality = Number(this.config.quality) || 1080;
