@@ -262,6 +262,10 @@ class GameFileDownloader {
   }
 }
 
+class _GameDownloadSignal extends ChangeNotifier {
+  void notify() => notifyListeners();
+}
+
 class GameDownloadManager extends ChangeNotifier {
   GameDownloadManager._();
   static final instance = GameDownloadManager._();
@@ -269,6 +273,28 @@ class GameDownloadManager extends ChangeNotifier {
   final _tasks = <String, GameDownloadTask>{};
   final _unrestored = <Object?>[];
   final _active = <String, CancelToken>{};
+  final _structure = _GameDownloadSignal();
+  final Map<String, _GameDownloadSignal> _taskSignals = {};
+
+  /// 只在任务增删/状态变化时通知；高频进度用 [forTask]。
+  Listenable get structure => _structure;
+  Listenable forTask(String key) =>
+      _taskSignals.putIfAbsent(key, _GameDownloadSignal.new);
+
+  @override
+  void notifyListeners() {
+    super.notifyListeners();
+    _structure.notify();
+    for (final signal in _taskSignals.values) {
+      signal.notify();
+    }
+  }
+
+  void _notifyProgress(String key) {
+    super.notifyListeners();
+    _taskSignals[key]?.notify();
+  }
+
   bool _loaded = false;
   Future<void>? _loading;
   final _running = <String, Future<void>>{};
@@ -454,7 +480,7 @@ class GameDownloadManager extends ChangeNotifier {
           task.total = total;
           if (DateTime.now().difference(lastUpdate).inMilliseconds > 250) {
             lastUpdate = DateTime.now();
-            notifyListeners();
+            _notifyProgress(task.key);
           }
         },
       );

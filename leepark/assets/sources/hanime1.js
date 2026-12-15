@@ -48,7 +48,7 @@ Park.register({
   },
   key: 'hanime1',
   name: 'Hanime1',
-  version: '0.0.12', minAppVersion: '0.13.6',
+  version: '0.0.13', minAppVersion: '0.13.6',
   type: 'video',
   category: 'anime',
   color: '#E5355F',
@@ -60,7 +60,7 @@ Park.register({
   idPattern: '^(\\d{1,8})$',
   idExample: '408297',
   imageHeaders: { Referer: 'https://hanime1.me/' },
-  network: { mode: 'browser', origin: 'https://hanime1.me', vpnHint: true },
+  network: { mode: 'auto', origin: 'https://hanime1.me', vpnHint: true },
   media: { mode: 'native', scope: 'session', origin: 'https://hanime1.me' },
 
   settings: [

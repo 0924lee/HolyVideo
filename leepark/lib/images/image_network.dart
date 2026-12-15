@@ -165,7 +165,9 @@ class _ImageLease implements MediaTransport {
         session.users--;
         if (session.users == 0 && identical(_sessions[key], session)) {
           final owned = session;
-          session.idle = Timer(const Duration(seconds: 30), () {
+          // 浏览器图片会话启动一个隐藏 WebView 成本较高，空闲后保留更久，
+          // 用户稍后继续浏览同一源时无需重新创建。
+          session.idle = Timer(const Duration(minutes: 3), () {
             if (!identical(_sessions[key], owned)) return;
             _sessions.remove(key);
             owned.media.close().ignore();

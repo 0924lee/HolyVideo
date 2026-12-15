@@ -66,6 +66,7 @@ abstract class _ReaderBase extends State<ReaderPage> {
   int _loadGeneration = 0;
   String? _loadedChapterId;
   int _page = 0;
+  final ValueNotifier<int> _pageNotifier = ValueNotifier<int>(0);
   bool _overlay = false;
   bool _desktopFullscreen = false;
   late ReaderMode _mode = _settings.readerMode;
@@ -170,6 +171,7 @@ class _ReaderPageState extends _ReaderBase
     unawaited(PlatformBridge.setSystemBarsHidden(false));
     _pager?.dispose();
     _zoom.dispose();
+    _pageNotifier.dispose();
     _focus.dispose();
     super.dispose();
   }
@@ -185,9 +187,14 @@ class _ReaderPageState extends _ReaderBase
   void _onSettings() {
     _configureDevice();
     if (mounted) {
-      setState(() {});
+      setState(_relayout);
       _preload();
     }
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (mounted) setState(_relayout);
   }
 
   void _configureDevice() {
@@ -250,6 +257,7 @@ class _ReaderPageState extends _ReaderBase
         initialPage: spreadIndexOf(_spreads, start),
         keepPage: false,
       );
+      _pageNotifier.value = start;
       setState(() {
         _pages = pages;
         _page = start;
@@ -264,6 +272,7 @@ class _ReaderPageState extends _ReaderBase
   void _applyMode(ReaderMode mode) {
     final page = _page;
     final generation = _loadGeneration;
+    _pageNotifier.value = page;
     setState(() {
       _mode = mode;
       _positionStorage = PageStorageBucket();
@@ -298,7 +307,6 @@ class _ReaderPageState extends _ReaderBase
       ImmersiveRegion(child: _buildPage(context));
 
   Widget _buildPage(BuildContext context) {
-    if (_pages != null && _paged) _relayout();
     final s = _settings;
     final readingBrightness = _background.computeLuminance() > .5
         ? Brightness.light
@@ -352,14 +360,17 @@ class _ReaderPageState extends _ReaderBase
               ),
             ],
             bottom: _pages != null && _pages!.isNotEmpty
-                ? ReaderProgress(
-                    value: _page.toDouble(),
-                    max: (_pages!.length - 1).toDouble(),
-                    label: (v) => '${v.round() + 1}',
-                    trailingLabel: '${_pages!.length}',
-                    onSeek: (v) => _jump(v.round()),
-                    onPrevious: _hasPrevChapter ? _prevChapter : null,
-                    onNext: _hasNextChapter ? _nextChapter : null,
+                ? ValueListenableBuilder<int>(
+                    valueListenable: _pageNotifier,
+                    builder: (context, _, _) => ReaderProgress(
+                      value: _page.toDouble(),
+                      max: (_pages!.length - 1).toDouble(),
+                      label: (v) => '${v.round() + 1}',
+                      trailingLabel: '${_pages!.length}',
+                      onSeek: (v) => _jump(v.round()),
+                      onPrevious: _hasPrevChapter ? _prevChapter : null,
+                      onNext: _hasNextChapter ? _nextChapter : null,
+                    ),
                   )
                 : null,
             child: Stack(
@@ -383,7 +394,10 @@ class _ReaderPageState extends _ReaderBase
                   Positioned(
                     right: Gap.s + 2,
                     bottom: Gap.s + MediaQuery.paddingOf(context).bottom,
-                    child: ReaderBadge(_pageLabel()),
+                    child: ValueListenableBuilder<int>(
+                      valueListenable: _pageNotifier,
+                      builder: (context, _, _) => ReaderBadge(_pageLabel()),
+                    ),
                   ),
               ],
             ),

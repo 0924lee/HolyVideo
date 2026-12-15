@@ -42,12 +42,23 @@ build_android() {
   if [[ -z "$ndk" ]]; then
     ndk="$(find "$sdk/ndk" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | tail -n 1 || true)"
   fi
-  if [[ -z "$ndk" || ! -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ]]; then
+  local host_prebuilt=""
+  for candidate in linux-x86_64 windows-x86_64; do
+    if [[ -n "$ndk" && ( -x "$ndk/toolchains/llvm/prebuilt/$candidate/bin/clang" || -x "$ndk/toolchains/llvm/prebuilt/$candidate/bin/clang.exe" ) ]]; then
+      host_prebuilt="$candidate"
+      break
+    fi
+  done
+  if [[ -z "$host_prebuilt" ]]; then
     echo "找不到 Android NDK，插件运行时的 so 无法编译。" >&2
     return 1
   fi
-  local tools="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
-  local jni="$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include"
+  local clang_suffix=""
+  if [[ "$host_prebuilt" == windows-* ]]; then
+    clang_suffix=".cmd"
+  fi
+  local tools="$ndk/toolchains/llvm/prebuilt/$host_prebuilt/bin"
+  local jni="$ndk/toolchains/llvm/prebuilt/$host_prebuilt/sysroot/usr/include"
   local out="$root/app/build/plugin-qjs/jniLibs"
   local api=26
   build_one() {
@@ -59,9 +70,9 @@ build_android() {
       -lm -ldl -llog -o "$out/$abi/libhv_qjs.so"
     echo "android $abi"
   }
-  build_one "$tools/aarch64-linux-android${api}-clang" arm64-v8a
-  build_one "$tools/armv7a-linux-androideabi${api}-clang" armeabi-v7a
-  build_one "$tools/x86_64-linux-android${api}-clang" x86_64
+  build_one "$tools/aarch64-linux-android${api}-clang${clang_suffix}" arm64-v8a
+  build_one "$tools/armv7a-linux-androideabi${api}-clang${clang_suffix}" armeabi-v7a
+  build_one "$tools/x86_64-linux-android${api}-clang${clang_suffix}" x86_64
 }
 
 mode="${1:-host}"

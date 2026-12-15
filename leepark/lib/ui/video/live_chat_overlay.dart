@@ -11,6 +11,38 @@ import '../theme.dart';
 import '../widgets/content_translation.dart';
 import 'danmaku_scheduler.dart';
 
+/// 单条弹幕：内容只构建一次，水平位移每帧通过 Transform 更新，不触发重新布局。
+class _DanmakuFlightView extends StatelessWidget {
+  const _DanmakuFlightView({
+    super.key,
+    required this.flight,
+    required this.frame,
+    required this.top,
+    required this.rowHeight,
+    required this.child,
+  });
+
+  final DanmakuFlight flight;
+  final ValueNotifier<int> frame;
+  final double top;
+  final double rowHeight;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Positioned(
+    left: 0,
+    top: top,
+    width: flight.entry.width,
+    height: rowHeight,
+    child: AnimatedBuilder(
+      animation: frame,
+      child: child,
+      builder: (context, child) =>
+          Transform.translate(offset: Offset(flight.x, 0), child: child),
+    ),
+  );
+}
+
 /// 只读滚动弹幕；独立完成出屏，不受会话短期消息缓存清理影响。
 class LiveChatOverlay extends StatefulWidget {
   const LiveChatOverlay({
@@ -31,6 +63,8 @@ class _LiveChatOverlayState extends State<LiveChatOverlay>
     with SingleTickerProviderStateMixin {
   final _scheduler = DanmakuScheduler();
   late final Ticker _ticker = createTicker(_tick);
+  final _frame = ValueNotifier<int>(0);
+  var _activeIds = const <String>[];
   Duration _lastTick = Duration.zero;
   bool _visible = true;
 
@@ -63,6 +97,7 @@ class _LiveChatOverlayState extends State<LiveChatOverlay>
     _scheduler.clear(forget: forget);
     _ticker.stop();
     _lastTick = Duration.zero;
+    if (_activeIds.isNotEmpty) _activeIds = const [];
   }
 
   void _changed() {
@@ -82,13 +117,29 @@ class _LiveChatOverlayState extends State<LiveChatOverlay>
       _ticker.stop();
       _lastTick = Duration.zero;
     }
-    setState(() {});
+    // 每帧只推进变换；只有飞行集合增删时才 setState 重建轻量列表。
+    _frame.value++;
+    final active = _scheduler.active;
+    var same = active.length == _activeIds.length;
+    if (same) {
+      for (var i = 0; i < active.length; i++) {
+        if (active[i].entry.id != _activeIds[i]) {
+          same = false;
+          break;
+        }
+      }
+    }
+    if (!same) {
+      _activeIds = [for (final flight in active) flight.entry.id];
+      if (mounted) setState(() {});
+    }
   }
 
   @override
   void dispose() {
     widget.session.removeListener(_changed);
     _ticker.dispose();
+    _frame.dispose();
     super.dispose();
   }
 
@@ -200,12 +251,12 @@ class _LiveChatOverlayState extends State<LiveChatOverlay>
               child: Stack(
                 children: [
                   for (final flight in _scheduler.active)
-                    Positioned(
+                    _DanmakuFlightView(
                       key: ValueKey(flight.entry.id),
-                      left: flight.x,
+                      flight: flight,
+                      frame: _frame,
                       top: bandTop + flight.lane * lanePitch,
-                      width: flight.entry.width,
-                      height: rowHeight,
+                      rowHeight: rowHeight,
                       child: ContentTranslation(
                         text: flight.entry.text,
                         builder: (body) => Text(

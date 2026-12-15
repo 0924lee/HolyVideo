@@ -326,16 +326,44 @@ class DirectPlayback implements Playback {
         }
         if (incoming.method == 'GET') {
           var offset = position?.$1;
-          await for (final chunk in response.timeout(
-            const Duration(seconds: 40),
-          )) {
-            if (_closed || disconnected) return;
-            output.add(chunk);
-            if (offset != null && cache?.length != null) {
-              await cache!.store(offset, Uint8List.fromList(chunk));
+          var sinceFlush = 0;
+          BytesBuilder? pending;
+          int? pendingStart;
+          Future<void> flushCache() async {
+            final builder = pending;
+            final start = pendingStart;
+            pending = null;
+            pendingStart = null;
+            if (builder != null && start != null && cache != null) {
+              await cache.store(start, builder.takeBytes());
             }
-            if (offset != null) offset += chunk.length;
-            await output.flush();
+          }
+
+          try {
+            await for (final chunk in response.timeout(
+              const Duration(seconds: 40),
+            )) {
+              if (_closed || disconnected) return;
+              output.add(chunk);
+              sinceFlush += chunk.length;
+              if (offset != null) {
+                if (cache?.length != null) {
+                  pending ??= BytesBuilder(copy: false);
+                  pendingStart ??= offset;
+                  pending!.add(chunk);
+                  if (pending!.length >= 512 * 1024) await flushCache();
+                }
+                offset += chunk.length;
+              }
+              // 按批 flush 保持背压，避免逐 chunk 系统调用。
+              if (sinceFlush >= 256 * 1024) {
+                await output.flush();
+                sinceFlush = 0;
+              }
+            }
+            await flushCache();
+          } finally {
+            await flushCache();
           }
         }
       } finally {
@@ -395,12 +423,25 @@ class DirectPlayback implements Playback {
         disconnected,
         active.add,
       );
+      BytesBuilder? pending;
+      int? pendingStart;
+      Future<void> flushCache() async {
+        final builder = pending;
+        final start = pendingStart;
+        pending = null;
+        pendingStart = null;
+        if (builder != null && start != null) {
+          await cache.store(start, builder.takeBytes());
+        }
+      }
+
       try {
         // 不支持区间请求的上游会返回整份文件，此时跳过前面的字节。
         var offset = _position(response)?.$1;
         if (offset == null || offset > position) {
           throw SourceError('NETWORK', '媒体数据无效');
         }
+        var sinceFlush = 0;
         await for (final chunk in response.timeout(
           const Duration(seconds: 40),
         )) {
@@ -409,18 +450,33 @@ class DirectPlayback implements Playback {
           offset = chunkEnd;
           final from = max(chunkStart, position), to = min(chunkEnd, gapEnd);
           if (to > from) {
-            final bytes = Uint8List.fromList(
-              chunk.sublist(from - chunkStart, to - chunkStart),
-            );
+            final bytes = chunk is Uint8List
+                ? Uint8List.sublistView(
+                    chunk,
+                    from - chunkStart,
+                    to - chunkStart,
+                  )
+                : Uint8List.fromList(
+                    chunk.sublist(from - chunkStart, to - chunkStart),
+                  );
             output.add(bytes);
-            await cache.store(from, bytes);
+            pending ??= BytesBuilder(copy: false);
+            pendingStart ??= from;
+            pending!.add(bytes);
             position = to;
-            await output.flush();
+            sinceFlush += bytes.length;
+            if (pending!.length >= 512 * 1024) await flushCache();
+            if (sinceFlush >= 256 * 1024) {
+              await output.flush();
+              sinceFlush = 0;
+            }
           }
           if (position >= gapEnd) break;
         }
+        await flushCache();
         if (position < gapEnd) throw SourceError('NETWORK', '媒体数据不完整');
       } finally {
+        await flushCache();
         _release(request);
       }
     }

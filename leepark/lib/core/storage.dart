@@ -17,10 +17,11 @@ Future<bool> writeFileAtomic(
   File file,
   List<int> bytes, {
   FutureOr<bool> Function()? canCommit,
+  bool flush = true,
 }) async {
   final temporary = File('${file.path}.tmp-${const Uuid().v4()}');
   try {
-    await temporary.writeAsBytes(bytes, flush: true);
+    await temporary.writeAsBytes(bytes, flush: flush);
     if (canCommit != null && !await canCommit()) return false;
     await temporary.rename(file.path);
     return true;

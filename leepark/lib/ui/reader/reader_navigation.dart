@@ -84,7 +84,10 @@ mixin _ReaderNavigation on _ReaderBase {
   }
 
   void _setPage(int page) {
-    setState(() => _page = page);
+    if (_page != page) {
+      _page = page;
+      _pageNotifier.value = page;
+    }
     _preload();
     _saveTimer?.cancel();
     _saveTimer = Timer(const Duration(milliseconds: 800), _saveProgress);

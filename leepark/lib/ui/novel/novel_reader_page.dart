@@ -88,11 +88,25 @@ abstract class _NovelReaderBase extends State<NovelReaderPage> {
   CancelToken? _request;
   bool _translateFullText = false;
   bool _scrollTranslation = false, _persistScrollTranslation = false;
+  final _progressNotifier = ValueNotifier<double>(0);
+  int _lastProgressNotify = 0;
   String? _translationLocale;
   NovelTranslationSession? _translation;
   NovelTranslationDocument? _translationDocument;
   final _translations = <String, NovelTranslationSession>{};
   String get _originalText => _body?.paragraphs.join('\n\n') ?? '';
+  double get _readingProgress =>
+      _text.isEmpty ? 0 : (_offset / _text.length).clamp(0.0, 1.0).toDouble();
+
+  /// 滚动时进度条降频刷新，不牵动整页重建；控件显示/跳页时强制同步。
+  void _syncProgress({bool force = false}) {
+    if (!mounted) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (!force && now - _lastProgressNotify < 80) return;
+    _lastProgressNotify = now;
+    _progressNotifier.value = _readingProgress;
+  }
+
   int _sourceOffset(int offset) =>
       _translationDocument?.originalOffset(offset) ?? offset;
   int _displayOffset(int offset) =>
@@ -104,6 +118,7 @@ abstract class _NovelReaderBase extends State<NovelReaderPage> {
   bool get _paged => _settings.novelMode == 'paged';
 
   void _changedOffset(int offset);
+  void _disposeScrollPainter();
   void _jump(int offset);
   void _move(int delta);
   void _toggleControls();
@@ -159,6 +174,8 @@ class _NovelReaderPageState extends _NovelReaderBase
     AppLock.instance.removeListener(_configureDevice);
     unawaited(PlatformBridge.setSystemBarsHidden(false));
     unawaited(PlatformBridge.resetVideoBrightness());
+    _disposeScrollPainter();
+    _progressNotifier.dispose();
     _pager?.dispose();
     _focus.dispose();
     super.dispose();
@@ -220,6 +237,7 @@ class _NovelReaderPageState extends _NovelReaderBase
     final generation = ++_generation;
     _detachTranslation();
     _translationDocument = null;
+    _disposeScrollPainter();
     _request?.cancel();
     final request = _request = CancelToken();
     final key = _chapter.id;
@@ -268,6 +286,7 @@ class _NovelReaderPageState extends _NovelReaderBase
         _offline = offline;
         _loadedKey = key;
       });
+      _syncProgress(force: true);
       if (_translateFullText) _beginTranslation();
       unawaited(_prefetch(generation, request));
     } catch (e) {
@@ -322,7 +341,8 @@ class _NovelReaderPageState extends _NovelReaderBase
     _saveTimer?.cancel();
     _saveTimer = Timer(const Duration(milliseconds: 500), _save);
     _translateVisible();
-    if (mounted) setState(() {});
+    // 滚动中仅更新进度条数值，不重建正文、选择区和滚动列表。
+    _syncProgress();
   }
 
   @override
@@ -345,9 +365,11 @@ class _NovelReaderPageState extends _NovelReaderBase
   void _jump(int offset) {
     if (_body == null) return;
     _changedOffset(offset);
+    _syncProgress(force: true);
     if (_paged && _pager?.hasClients == true) {
       _page = novelPageAt(_pages, _offset);
       _pager!.jumpToPage(_page);
+      if (mounted) setState(() {});
     } else if (_items.isAttached) {
       _items.jumpTo(
         index: novelPageAt(_segments, _offset),
@@ -399,6 +421,7 @@ class _NovelReaderPageState extends _NovelReaderBase
 
   @override
   void _toggleControls() {
+    _syncProgress(force: true);
     setState(() => _controls = !_controls);
     unawaited(PlatformBridge.setSystemBarsHidden(!_controls));
   }
@@ -409,9 +432,6 @@ class _NovelReaderPageState extends _NovelReaderBase
 
   Widget _buildPage(BuildContext context) {
     final (background, foreground) = _colors(context);
-    final progress = _text.isEmpty
-        ? 0.0
-        : (_offset / _text.length).clamp(0.0, 1.0);
     final theme = Theme.of(context);
     return Theme(
       data: theme.copyWith(
@@ -481,23 +501,26 @@ class _NovelReaderPageState extends _NovelReaderBase
             ],
             bottom: _body == null
                 ? null
-                : Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (_translateFullText) _translationStatus(background),
-                      NovelReaderBottomBar(
-                        foreground: foreground,
-                        progress: progress,
-                        onSeek: (v) => _jump((v * _text.length).round()),
-                        onPrevious: _chapterIndex > 0
-                            ? () => _switchChapter(_chapterIndex - 1)
-                            : null,
-                        onNext: _chapterIndex < _chapters.length - 1
-                            ? () => _switchChapter(_chapterIndex + 1)
-                            : null,
-                        onDirectory: _directory,
-                      ),
-                    ],
+                : ValueListenableBuilder<double>(
+                    valueListenable: _progressNotifier,
+                    builder: (context, progress, _) => Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_translateFullText) _translationStatus(background),
+                        NovelReaderBottomBar(
+                          foreground: foreground,
+                          progress: progress,
+                          onSeek: (v) => _jump((v * _text.length).round()),
+                          onPrevious: _chapterIndex > 0
+                              ? () => _switchChapter(_chapterIndex - 1)
+                              : null,
+                          onNext: _chapterIndex < _chapters.length - 1
+                              ? () => _switchChapter(_chapterIndex + 1)
+                              : null,
+                          onDirectory: _directory,
+                        ),
+                      ],
+                    ),
                   ),
             child: SafeArea(
               child: Stack(
@@ -523,13 +546,16 @@ class _NovelReaderPageState extends _NovelReaderBase
                               ),
                       ),
                       if (_body != null && _settings.novelShowStatus)
-                        NovelStatusLine(
-                          foreground: foreground,
-                          offline: _offline,
-                          title: _chapter.title,
-                          progress: _paged
-                              ? '${_page + 1}/${_pages.length} · ${(progress * 100).round()}%'
-                              : '${(progress * 100).round()}%',
+                        ValueListenableBuilder<double>(
+                          valueListenable: _progressNotifier,
+                          builder: (context, progress, _) => NovelStatusLine(
+                            foreground: foreground,
+                            offline: _offline,
+                            title: _chapter.title,
+                            progress: _paged
+                                ? '${_page + 1}/${_pages.length} · ${(progress * 100).round()}%'
+                                : '${(progress * 100).round()}%',
+                          ),
                         ),
                     ],
                   ),

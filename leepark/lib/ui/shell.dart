@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../core/app_log.dart';
 import '../core/localization.dart';
 import '../core/settings.dart';
+import '../core/work_scheduler.dart';
 import '../engine/platform_bridge.dart';
 import '../library/backup.dart';
 import '../library/updater.dart';
@@ -86,11 +87,21 @@ class _ShellState extends State<Shell> {
     PlatformBridge.takeLaunchPayload().then((p) {
       if (p != null) _onNotificationTap(p);
     });
-    unawaited(updater.autoUpdateIfDue());
-    _subscriptionWakes = PlatformBridge.subscriptionWakes.listen(
-      (_) => unawaited(SubscriptionUpdater.instance.run()),
+    WorkScheduler.instance.scheduleBackground(
+      'library-auto-update',
+      updater.autoUpdateIfDue,
+      delay: const Duration(seconds: 4),
     );
-    SubscriptionUpdater.instance.start();
+    _subscriptionWakes = PlatformBridge.subscriptionWakes.listen(
+      (_) => WorkScheduler.instance.scheduleBackground(
+        'subscription-wake',
+        () => SubscriptionUpdater.instance.run(),
+        delay: const Duration(seconds: 1),
+      ),
+    );
+    WorkScheduler.instance.scheduleBackground('subscription-start', () async {
+      if (mounted) SubscriptionUpdater.instance.start();
+    }, delay: const Duration(seconds: 6));
   }
 
   @override
@@ -108,9 +119,19 @@ class _ShellState extends State<Shell> {
   }
 
   void _onResume() {
-    BackupService.instance.autoBackupIfDue();
-    LibraryUpdater.instance.autoUpdateIfDue();
-    unawaited(SubscriptionUpdater.instance.run());
+    WorkScheduler.instance.scheduleBackground(
+      'library-auto-update',
+      LibraryUpdater.instance.autoUpdateIfDue,
+      delay: const Duration(seconds: 2),
+    );
+    WorkScheduler.instance.scheduleBackground('auto-backup', () async {
+      await BackupService.instance.autoBackupIfDue();
+    }, delay: const Duration(seconds: 3));
+    WorkScheduler.instance.scheduleBackground(
+      'subscription-resume',
+      () => SubscriptionUpdater.instance.run(),
+      delay: const Duration(seconds: 4),
+    );
   }
 
   bool get _updatesVisible =>

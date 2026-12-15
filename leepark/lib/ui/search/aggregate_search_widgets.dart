@@ -182,11 +182,13 @@ class SourceResultsRow extends StatelessWidget {
     this.hidePreviews = false,
     this.sourceManager,
     this.multiSearch,
+    this.resultListenable,
   });
   final SourceManifest manifest;
   final bool showBlocked, hidePreviews;
   final SourceManager? sourceManager;
   final MultiKeywordSearch? multiSearch;
+  final Listenable? resultListenable;
 
   /// 该站点搜索的后续分页；为空时短视频只按已显示的结果播放。
   final Future<WorkPage> Function(int page, String? cursor)? loadMore;
@@ -196,6 +198,15 @@ class SourceResultsRow extends StatelessWidget {
   final VoidCallback onRetry;
   @override
   Widget build(BuildContext context) {
+    final listenable = resultListenable;
+    if (listenable == null) return _build(context);
+    return ListenableBuilder(
+      listenable: listenable,
+      builder: (context, _) => _build(context),
+    );
+  }
+
+  Widget _build(BuildContext context) {
     final m = manifest;
     final header = SectionHeader(
       m.name,

@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../core/app_lock.dart';
 import '../../core/settings.dart';
+import '../../core/work_scheduler.dart';
 import '../../engine/source_updater.dart';
 import 'update_prompt.dart';
 
@@ -58,7 +59,13 @@ class _StartupUpdateCheckState extends State<StartupUpdateCheck>
     binding.addObserver(this);
     binding.addPostFrameCallback((_) {
       if (!mounted) return;
-      unawaited(_runInitialChecks());
+      WorkScheduler.instance.scheduleBackground(
+        'source-update-check',
+        () async {
+          if (mounted) await _runInitialChecks();
+        },
+        delay: const Duration(seconds: 3),
+      );
     });
   }
 
@@ -89,9 +96,7 @@ class _StartupUpdateCheckState extends State<StartupUpdateCheck>
     _scheduleDrain();
   }
 
-  final _settings = AppSettings.instance.watch(const {
-    'autoSourceUpdates',
-  });
+  final _settings = AppSettings.instance.watch(const {'autoSourceUpdates'});
 
   void _settingsChanged() {
     final settings = AppSettings.instance;

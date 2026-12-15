@@ -67,7 +67,7 @@ class DownloadsPageState extends State<DownloadsPage> {
   @override
   void initState() {
     super.initState();
-    DownloadManager.instance.addListener(_pruneSelection);
+    DownloadManager.instance.structure.addListener(_pruneSelection);
   }
 
   void _pruneSelection() {
@@ -88,7 +88,7 @@ class DownloadsPageState extends State<DownloadsPage> {
 
   @override
   void dispose() {
-    DownloadManager.instance.removeListener(_pruneSelection);
+    DownloadManager.instance.structure.removeListener(_pruneSelection);
     _query.dispose();
     super.dispose();
   }
@@ -169,8 +169,8 @@ class DownloadsPageState extends State<DownloadsPage> {
           listenable: Listenable.merge(
             widget.active
                 ? [
-                    dm,
-                    games,
+                    dm.structure,
+                    games.structure,
                     _displayChanges,
                     LiveRecordings.instance,
                     SourceManager.instance,
@@ -475,8 +475,8 @@ class DownloadsPageState extends State<DownloadsPage> {
 
   Widget _toolbar(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([
-      DownloadManager.instance,
-      GameDownloadManager.instance,
+      DownloadManager.instance.structure,
+      GameDownloadManager.instance.structure,
     ]),
     builder: (context, _) {
       final dm = DownloadManager.instance;
@@ -604,9 +604,7 @@ class DownloadsPageState extends State<DownloadsPage> {
                 }
                 return specialRows[i ~/ 2];
               },
-              childCount: specialRows.isEmpty
-                  ? 0
-                  : specialRows.length * 2 - 1,
+              childCount: specialRows.isEmpty ? 0 : specialRows.length * 2 - 1,
             ),
           ),
         if (tasks.isNotEmpty) _gridSliver(context, tasks),
@@ -692,11 +690,15 @@ class DownloadsPageState extends State<DownloadsPage> {
               return CoverTile(
                 item: task.item,
                 aspect: 0.7,
-                coverFrame: (child) => DownloadCoverProgress(
-                  status: task.status,
-                  label: _statusLabel(task),
-                  progress: task.total > 0 ? task.progress : null,
+                coverFrame: (child) => ListenableBuilder(
+                  listenable: DownloadManager.instance.forTask(task.uid),
                   child: child,
+                  builder: (context, child) => DownloadCoverProgress(
+                    status: task.status,
+                    label: _statusLabel(task),
+                    progress: task.total > 0 ? task.progress : null,
+                    child: child!,
+                  ),
                 ),
                 showSource: true,
                 onTap: () => _selectedDownloads.isNotEmpty
@@ -1053,7 +1055,12 @@ class _TaskTile extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: DownloadManager.instance.forTask(task.uid),
+    builder: (context, _) => _build(context),
+  );
+
+  Widget _build(BuildContext context) {
     final c = context.colors;
     final t = task;
     final waitingWifi =

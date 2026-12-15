@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -30,6 +32,7 @@ class HistoryPage extends StatefulWidget {
 
 class _HistoryPageState extends State<HistoryPage> {
   final _query = TextEditingController();
+  Timer? _queryTimer;
   bool _searching = false;
   bool _selecting = false;
   final _selected = <String>{};
@@ -48,6 +51,7 @@ class _HistoryPageState extends State<HistoryPage> {
 
   @override
   void dispose() {
+    _queryTimer?.cancel();
     _query.dispose();
     super.dispose();
   }
@@ -147,7 +151,19 @@ class _HistoryPageState extends State<HistoryPage> {
                           enabledBorder: InputBorder.none,
                           focusedBorder: InputBorder.none,
                         ),
-                        onChanged: (_) => setState(() {}),
+                        onChanged: (value) {
+                          _queryTimer?.cancel();
+                          if (value.trim().isEmpty) {
+                            setState(() {});
+                            return;
+                          }
+                          _queryTimer = Timer(
+                            const Duration(milliseconds: 120),
+                            () {
+                              if (mounted) setState(() {});
+                            },
+                          );
+                        },
                       )
                     : null,
                 actions: [
@@ -295,32 +311,29 @@ class _HistoryPageState extends State<HistoryPage> {
       rows.add(h);
     }
     return SliverList(
-      delegate: SliverChildBuilderDelegate(
-        (context, i) {
-          final row = rows[i];
-          if (row is String) {
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(
-                Gap.page,
-                Gap.l,
-                Gap.page,
-                Gap.xs,
-              ),
-              child: Semantics(
-                header: true,
-                child: Text(
-                  row,
-                  style: context.text.labelLarge?.copyWith(
-                    color: context.colors.onSurfaceVariant,
-                  ),
+      delegate: SliverChildBuilderDelegate((context, i) {
+        final row = rows[i];
+        if (row is String) {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Gap.page,
+              Gap.l,
+              Gap.page,
+              Gap.xs,
+            ),
+            child: Semantics(
+              header: true,
+              child: Text(
+                row,
+                style: context.text.labelLarge?.copyWith(
+                  color: context.colors.onSurfaceVariant,
                 ),
               ),
-            );
-          }
-          return _tile(context, row as HistoryEntry);
-        },
-        childCount: rows.length,
-      ),
+            ),
+          );
+        }
+        return _tile(context, row as HistoryEntry);
+      }, childCount: rows.length),
     );
   }
 

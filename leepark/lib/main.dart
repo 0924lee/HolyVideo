@@ -13,10 +13,12 @@ import 'core/crash_log.dart';
 import 'core/host_theme.dart';
 import 'core/localization.dart';
 import 'core/models.dart';
+import 'core/performance_governor.dart';
 import 'core/settings.dart';
 import 'core/startup.dart';
 import 'core/storage.dart';
 import 'core/tag_translations.dart';
+import 'core/work_scheduler.dart';
 import 'data/database.dart';
 import 'engine/cookie_store.dart';
 import 'engine/http_service.dart';
@@ -58,7 +60,13 @@ void main() {
 Future<void> _start() async {
   WidgetsFlutterBinding.ensureInitialized();
   CoverDecodedCache.ensureConfigured();
+  PerformanceGovernor.instance.start();
+  final view = WidgetsBinding.instance.platformDispatcher.views.firstOrNull;
+  if (view != null) {
+    PerformanceGovernor.instance.updateRefreshRate(view.display.refreshRate);
+  }
   late AppDatabase db;
+  final deferred = <(String, Future<void> Function())>[];
   final startup = StartupSequence([
     () async {
       await AppLocalizations.instance.load();
@@ -95,9 +103,7 @@ Future<void> _start() async {
     AppSettings.instance.load,
     HostTheme.refresh,
     TagTranslations.instance.init,
-    WorldbookTerms.instance.init,
     CookieStore.instance.init,
-    ReadingNotes.instance.load,
     () async {
       AppLocalizations.instance.setLocale(
         AppSettings.instance.locale ??
@@ -105,15 +111,9 @@ Future<void> _start() async {
               WidgetsBinding.instance.platformDispatcher.locales,
             ),
       );
-      await WorldbookTerms.instance.ensureLoaded(
-        AppLocalizations.localeKey(AppLocalizations.instance.locale),
-      );
       HttpService.instance.init();
     },
     () => Library.instance.open(db),
-    () => DownloadManager.instance.load(db),
-    LiveRecordings.instance.load,
-    GameDownloadManager.instance.load,
     () async {
       AppLock.instance.init();
       LibraryUpdater.instance.onFinished.add(_autoDownload);
@@ -131,10 +131,8 @@ Future<void> _start() async {
           HttpService.instance.userAgent = ua.replaceAll('; wv)', ')');
         }
       } catch (_) {}
-      // App lock also hides content in the recent-apps switcher.
     },
     PlatformBridge.bindSettings,
-    NativeNotifications.instance.init,
     () async {
       PlatformBridge.refreshSubscriptions = () =>
           RequestLifecycle.instance.withBackgroundExecution(() async {
@@ -150,30 +148,66 @@ Future<void> _start() async {
           });
       PlatformBridge.cancelSubscriptionRefresh =
           SubscriptionUpdater.instance.cancel;
-      await PlatformBridge.notifySubscriptionEngineReady();
-      // Sources load after the first frame; the UI shows skeletons meanwhile.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        unawaited(
-          SourceManager.instance
-              .init()
-              .then((_) => BackupService.instance.autoBackupIfDue())
-              .catchError((Object error, StackTrace stack) {
-                CrashLog.record(error, stack);
-                return null;
-              }),
-        );
-        // trim 含目录索引+stat，延后到首屏之后，避免堵进场。
-        Future<void>.delayed(const Duration(seconds: 3), () {
-          unawaited(
-            ImageStore.instance.trim().catchError(
-              (Object e) => AppLog.error(e, event: 'image_cache'),
-            ),
-          );
-        });
-      });
     },
   ]);
-  runApp(StartupGate(initialize: startup.run, child: const ParkApp()));
+
+  // 首屏关键路径之后再补齐低频或次要服务，避免阻塞可交互时间。
+  deferred.addAll([
+    ('reading-notes', ReadingNotes.instance.load),
+    ('worldbook-terms', WorldbookTerms.instance.init),
+    ('downloads', () => DownloadManager.instance.load(db)),
+    ('live-recordings', LiveRecordings.instance.load),
+    ('game-downloads', GameDownloadManager.instance.load),
+    ('notifications', NativeNotifications.instance.init),
+    ('subscription-ready', PlatformBridge.notifySubscriptionEngineReady),
+  ]);
+
+  var scheduledDeferred = false;
+  void scheduleDeferred() {
+    if (scheduledDeferred) return;
+    scheduledDeferred = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      WorkScheduler.instance.scheduleBackground('startup-deferred', () async {
+        for (final (name, step) in deferred) {
+          try {
+            await step();
+          } catch (error, stack) {
+            AppLog.error(error, event: 'startup_deferred', stack: stack);
+            // name 只用于诊断定位，不输出到普通日志正文。
+            assert(() {
+              debugPrint('deferred startup failed: $name');
+              return true;
+            }());
+          }
+        }
+      }, delay: const Duration(milliseconds: 250));
+      WorkScheduler.instance.scheduleBackground('source-init', () async {
+        try {
+          await SourceManager.instance.init();
+          await BackupService.instance.autoBackupIfDue();
+        } catch (error, stack) {
+          CrashLog.record(error, stack);
+        }
+      }, delay: const Duration(milliseconds: 350));
+      WorkScheduler.instance.scheduleBackground('image-cache-trim', () async {
+        try {
+          await ImageStore.instance.trim();
+        } catch (error) {
+          AppLog.error(error, event: 'image_cache');
+        }
+      }, delay: const Duration(seconds: 3));
+    });
+  }
+
+  runApp(
+    StartupGate(
+      initialize: () async {
+        await startup.run();
+        scheduleDeferred();
+      },
+      child: const ParkApp(),
+    ),
+  );
 }
 
 /// "Download new chapters": queue what a library update found.

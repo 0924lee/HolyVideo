@@ -293,7 +293,24 @@ class TagBlocklist {
     }
   }
 
+  static TagBlocklist? _cached;
+  static String? _cachedLocale;
+  static bool _cacheListening = false;
+
+  static void _ensureCacheListener() {
+    if (_cacheListening) return;
+    _cacheListening = true;
+    AppSettings.instance.watch(AppSettings.filterKeys).addListener(() {
+      _cached = null;
+    });
+  }
+
   factory TagBlocklist.current() {
+    _ensureCacheListener();
+    final locale = AppLocalizations.localeKey(AppLocalizations.instance.locale);
+    final cached = _cached;
+    if (cached != null && _cachedLocale == locale) return cached;
+    _cachedLocale = locale;
     final settings = AppSettings.instance;
     final entries = <String>[];
     for (final entry in settings.blockedTags) {
@@ -320,7 +337,7 @@ class TagBlocklist {
       }
     }
 
-    return TagBlocklist(entries, titlePatterns: patterns);
+    return _cached = TagBlocklist(entries, titlePatterns: patterns);
   }
 
   /// Title pattern for a preset entry: plain latin words match as whole words (so "ntr" does
@@ -375,6 +392,12 @@ class TagBlocklist {
           .where((g) => {'artist', 'author', 'group'}.contains(g.namespace))
           .expand((g) => g.tags.map((t) => t.name)),
   }.map((v) => v.trim()).where((v) => v.isNotEmpty).toList();
+
+  @visibleForTesting
+  static void debugClearCache() {
+    _cached = null;
+    _cachedLocale = null;
+  }
 
   String? matchItem(WorkItem item) {
     final known = item is WorkDetail ? null : _known[item.uid];

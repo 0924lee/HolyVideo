@@ -47,7 +47,7 @@ class _DownloadCoverProgressState extends State<DownloadCoverProgress>
       widget.status == DownloadStatus.running && widget.progress == null;
 
   void _syncAnimation() {
-    if (widget.status == DownloadStatus.running && !_reducedMotion) {
+    if (_indeterminate && !_reducedMotion) {
       if (!_phase.isAnimating) _phase.repeat();
     } else {
       _phase.stop();
@@ -86,7 +86,7 @@ class _DownloadCoverProgressState extends State<DownloadCoverProgress>
               : widget.progress?.clamp(0.0, 1.0),
           phase: _phase.value,
           indeterminate: _indeterminate,
-          wave: widget.status == DownloadStatus.running && !_reducedMotion,
+          wave: _indeterminate && !_reducedMotion,
           color: _progressColor(context, widget.status),
           track:
               widget.status == DownloadStatus.paused ||

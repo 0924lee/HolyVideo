@@ -213,9 +213,6 @@ class _ContentTranslationState extends State<ContentTranslation> {
     // 显式订阅路由的可见状态；异步回调中的查询不能替代构建依赖。
     _route = ModalRoute.of(context);
     _reset();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _request();
-    });
   }
 
   @override
@@ -257,9 +254,12 @@ class _ContentTranslationState extends State<ContentTranslation> {
     _translated = null;
     _busy = _attempted = false;
     _waitForCapacity(false);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _request();
-    });
+    // 不可见组件不排队请求；可见后由 OnVisible 或已有 _visible 状态触发。
+    if (_visible) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _request();
+      });
+    }
   }
 
   String? _dictionary(_TranslationScope? scope) =>

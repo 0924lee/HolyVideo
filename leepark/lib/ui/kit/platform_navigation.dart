@@ -1,11 +1,11 @@
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/platform_capabilities.dart';
+import '../../core/performance_governor.dart';
 import '../../core/settings.dart';
 import '../../engine/platform_bridge.dart';
 import '../theme.dart';
@@ -40,10 +40,8 @@ abstract final class FloatingNavMetrics {
   static const double shadowRoom = 10;
 
   /// 胶囊底外边距：max(设计边距, 系统手势条 inset)。
-  static double bottomMargin(BuildContext context) => math.max(
-        marginBottom,
-        MediaQuery.viewPaddingOf(context).bottom,
-      );
+  static double bottomMargin(BuildContext context) =>
+      math.max(marginBottom, MediaQuery.viewPaddingOf(context).bottom);
 
   /// 按 FloatingBarSpec.metrics 算胶囊宽：优先 itemFloor×n+inner×2，放不下再压缩。
   static double capsuleWidth(double availableWidth, int tabCount) {
@@ -210,12 +208,12 @@ class PlatformNavigation extends StatelessWidget {
     }
     return Theme(
       data: Theme.of(context).copyWith(
-        navigationBarTheme: Theme.of(context).navigationBarTheme.copyWith(
-          backgroundColor: Colors.transparent,
-        ),
+        navigationBarTheme: Theme.of(context).navigationBarTheme
+            .copyWith(backgroundColor: Colors.transparent),
       ),
       child: GlassSurface(
         edge: GlassEdge.top,
+        sigma: 0,
         child: NavigationBar(
           selectedIndex: selectedIndex,
           onDestinationSelected: onSelected,
@@ -263,6 +261,11 @@ class _FloatingNavDockState extends State<_FloatingNavDock>
       vsync: this,
       value: widget.selectedIndex.toDouble(),
     );
+    PerformanceGovernor.instance.addListener(_governorChanged);
+  }
+
+  void _governorChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
@@ -275,13 +278,12 @@ class _FloatingNavDockState extends State<_FloatingNavDock>
       return;
     }
     final velocity = _lens.isAnimating ? _lens.velocity : 0.0;
-    _lens.animateWith(
-      SpringSimulation(_spring, _lens.value, target, velocity),
-    );
+    _lens.animateWith(SpringSimulation(_spring, _lens.value, target, velocity));
   }
 
   @override
   void dispose() {
+    PerformanceGovernor.instance.removeListener(_governorChanged);
     _lens.dispose();
     super.dispose();
   }
@@ -291,7 +293,10 @@ class _FloatingNavDockState extends State<_FloatingNavDock>
     return ListenableBuilder(
       listenable: AppSettings.instance.watch(const {'liquidNavGlass'}),
       builder: (context, _) {
-        final liquid = AppSettings.instance.liquidNavGlass;
+        final liquid =
+            AppSettings.instance.liquidNavGlass &&
+            !PerformanceGovernor.instance.reducedEffects &&
+            !MediaQuery.disableAnimationsOf(context);
         final dark = Theme.of(context).brightness == Brightness.dark;
         final bottomMargin = FloatingNavMetrics.bottomMargin(context);
         // 胶囊悬空；其下到物理底边铺半透明毛玻璃，不再露出实心 surface 垫脚。
@@ -306,10 +311,7 @@ class _FloatingNavDockState extends State<_FloatingNavDock>
                   outer.maxWidth,
                   n,
                 );
-                final side = math.max(
-                  0.0,
-                  (outer.maxWidth - width) / 2,
-                );
+                final side = math.max(0.0, (outer.maxWidth - width) / 2);
                 return Padding(
                   padding: EdgeInsets.fromLTRB(side, 0, side, 0),
                   child: Material(
@@ -320,73 +322,72 @@ class _FloatingNavDockState extends State<_FloatingNavDock>
                       child: LayoutBuilder(
                         builder: (context, constraints) {
                           final cell = constraints.maxWidth / n;
-                          // 三层并列：底栏玻璃 / 滑动透镜 / 图标。透镜不放进玻璃 ClipPath，
-                          // 避免上沿高光与阴影被裁、动画被重建吃掉。
-                          return AnimatedBuilder(
-                            animation: _lens,
-                            builder: (context, _) {
-                              final idx = _lens.value.clamp(
-                                0.0,
-                                (n - 1).toDouble(),
-                              );
-                              // 对齐 HolyLiquidCapsule：surfaceContainer@0.4；深色压低折射/高光，避免灰白发亮。
-                              final scheme = context.colors;
-                              final chrome = liquid
-                                  ? LiquidGlassSurface(
-                                      shape: _shape,
-                                      fillOpacity: 0.40,
-                                      tint: scheme.surfaceContainer,
-                                      sigma: 4,
-                                      refract: dark ? 0.28 : 0.55,
-                                      rim: dark ? 0.18 : 0.42,
-                                      sheen: dark ? 0.08 : 0.40,
-                                      rimAlpha: dark ? 0.12 : 0.42,
-                                      child: const SizedBox.expand(),
-                                    )
-                                  : GlassSurface(
-                                      shape: _shape,
-                                      opacity: 0.40,
-                                      color: scheme.surfaceContainer,
-                                      sigma: 16,
-                                      child: const SizedBox.expand(),
-                                    );
-                              return Stack(
-                                clipBehavior: Clip.none,
-                                children: [
-                                  Positioned.fill(child: chrome),
-                                  Positioned(
+                          // 三层并列：底栏表面 / 滑动透镜 / 图标。透镜不放进玻璃 ClipPath，
+                          // 避免上沿高光与阴影被裁；只有透镜位置随弹簧变化，底栏与图标不重建。
+                          final scheme = context.colors;
+                          final chrome = liquid
+                              ? LiquidGlassSurface(
+                                  shape: _shape,
+                                  fillOpacity: 0.40,
+                                  tint: scheme.surfaceContainer,
+                                  sigma: 4,
+                                  refract: dark ? 0.28 : 0.55,
+                                  rim: dark ? 0.18 : 0.42,
+                                  sheen: dark ? 0.08 : 0.40,
+                                  rimAlpha: dark ? 0.12 : 0.42,
+                                  child: const SizedBox.expand(),
+                                )
+                              : GlassSurface(
+                                  shape: _shape,
+                                  opacity: dark ? 0.88 : 0.92,
+                                  color: scheme.surfaceContainer,
+                                  sigma: 0,
+                                  shadow: false,
+                                  child: const SizedBox.expand(),
+                                );
+                          return Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Positioned.fill(child: chrome),
+                              AnimatedBuilder(
+                                animation: _lens,
+                                child: _SelectedNavLens(liquid: liquid),
+                                builder: (context, child) {
+                                  final idx = _lens.value.clamp(
+                                    0.0,
+                                    (n - 1).toDouble(),
+                                  );
+                                  return Positioned(
                                     left: idx * cell + _pad,
                                     top: _pad,
                                     width: cell - _pad * 2,
                                     height: FloatingNavMetrics.pillHeight,
-                                    child: _SelectedNavLens(liquid: liquid),
-                                  ),
-                                  Row(
-                                    children: [
-                                      for (var i = 0;
-                                          i < widget.destinations.length;
-                                          i++)
-                                        Expanded(
-                                          child: _DockItem(
-                                            destination:
-                                                widget.destinations[i],
-                                            selected:
-                                                widget.selectedIndex == i,
-                                            onTap: () {
-                                              if (i !=
-                                                  widget.selectedIndex) {
-                                                HapticFeedback
-                                                    .selectionClick();
-                                              }
-                                              widget.onSelected(i);
-                                            },
-                                          ),
-                                        ),
-                                    ],
-                                  ),
+                                    child: child!,
+                                  );
+                                },
+                              ),
+                              Row(
+                                children: [
+                                  for (
+                                    var i = 0;
+                                    i < widget.destinations.length;
+                                    i++
+                                  )
+                                    Expanded(
+                                      child: _DockItem(
+                                        destination: widget.destinations[i],
+                                        selected: widget.selectedIndex == i,
+                                        onTap: () {
+                                          if (i != widget.selectedIndex) {
+                                            HapticFeedback.selectionClick();
+                                          }
+                                          widget.onSelected(i);
+                                        },
+                                      ),
+                                    ),
                                 ],
-                              );
-                            },
+                              ),
+                            ],
                           );
                         },
                       ),
@@ -457,11 +458,6 @@ class _SelectedNavLens extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (liquid)
-              BackdropFilter(
-                filter: ui.ImageFilter.blur(sigmaX: 4, sigmaY: 4),
-                child: const ColoredBox(color: Colors.transparent),
-              ),
             ColoredBox(color: fill),
             DecoratedBox(decoration: BoxDecoration(gradient: sheen)),
           ],
@@ -543,161 +539,148 @@ class AdaptiveNavigationScaffold extends StatelessWidget {
   final Widget body;
 
   @override
-  Widget build(BuildContext context) =>
-      ValueListenableBuilder<SystemBarRegion?>(
-        valueListenable: PlatformBridge.barRegion,
-        child: body,
-        builder: (context, reported, child) {
-          final ios = Theme.of(context).platform == TargetPlatform.iOS;
-          final size = MediaQuery.sizeOf(context);
-          final region =
-              ios &&
-                  reported?.window == size &&
-                  MediaQuery.viewInsetsOf(context).bottom == 0
-              ? reported
-              : null;
-          final sidebar =
-              region == null && PlatformNavigation.usesSidebar(context);
-          final phoneDock = region == null && !sidebar;
-          final navigation = PlatformNavigation(
-            destinations: destinations,
-            selectedIndex: selectedIndex,
-            onSelected: onSelected,
-            wide: PlatformNavigation.expandedSidebar(context),
-            floating: phoneDock,
-          );
-          final rect = region?.bounds;
-          final safe = MediaQuery.paddingOf(context);
-          final left = region?.left == true;
-          final reserved = rect == null
-              ? 0.0
-              : left
-              ? rect.right
-              : size.width - rect.left;
-          final inset = EdgeInsets.only(
-            left: ios
-                ? (left ? reserved.clamp(safe.left, size.width) : safe.left)
-                : 0,
-            right: ios
-                ? (region != null && !left
-                      ? reserved.clamp(safe.right, size.width)
-                      : safe.right)
-                : 0,
-          );
-          return ValueListenableBuilder<int>(
-            valueListenable: Immersive.depth,
-            child: child,
-            builder: (context, immersiveDepth, pages) {
-              final hideDock = immersiveDepth > 0;
-              // 真悬浮：页面铺满（不缩矮），把 dock 高度写进 MediaQuery.padding.bottom，
-              // 列表用 DockAwareBottomSpacer / contentPadding 自行垫高。
-              // 禁止再用物理 Padding 缩正文——那会在胶囊周围露出 Scaffold 实心底板。
-              final dockReserve = phoneDock && !hideDock
-                  ? FloatingNavMetrics.reserve(context)
-                  : 0.0;
-              final mq = MediaQuery.of(context);
-              final insetPages = dockReserve > 0
-                  ? MediaQuery(
-                      data: mq.copyWith(
-                        padding: mq.padding.copyWith(
-                          bottom: mq.padding.bottom + dockReserve,
-                        ),
-                      ),
-                      child: pages!,
-                    )
-                  : pages!;
-              final scheme = Theme.of(context).colorScheme;
-
-              final pagesLayer = Padding(
-                padding: inset,
-                child: MediaQuery.removePadding(
-                  context: context,
-                  removeLeft: ios,
-                  removeRight: ios,
-                  child: Row(
-                    children: [
-                      if (sidebar) ...[
-                        SafeArea(right: false, child: navigation),
-                        const VerticalDivider(width: 1, thickness: .8),
-                      ],
-                      Expanded(
-                        key: const ValueKey('pages'),
-                        child: insetPages,
-                      ),
-                    ],
-                  ),
-                ),
-              );
-              return Scaffold(
-                // 悬浮底栏：Scaffold 不涂实心底，避免胶囊下露出一块不透的垫脚。
-                backgroundColor: phoneDock ? Colors.transparent : scheme.surface,
-                extendBody: phoneDock,
-                // 悬浮胶囊用 Stack 叠，不再占 Scaffold.bottomNavigationBar 实心条。
-                bottomNavigationBar: null,
-                body: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: phoneDock
-                          ? pagesLayer
-                          : ColoredBox(
-                              color: scheme.surface,
-                              child: pagesLayer,
-                            ),
+  Widget build(
+    BuildContext context,
+  ) => ValueListenableBuilder<SystemBarRegion?>(
+    valueListenable: PlatformBridge.barRegion,
+    child: body,
+    builder: (context, reported, child) {
+      final ios = Theme.of(context).platform == TargetPlatform.iOS;
+      final size = MediaQuery.sizeOf(context);
+      final region =
+          ios &&
+              reported?.window == size &&
+              MediaQuery.viewInsetsOf(context).bottom == 0
+          ? reported
+          : null;
+      final sidebar = region == null && PlatformNavigation.usesSidebar(context);
+      final phoneDock = region == null && !sidebar;
+      final navigation = PlatformNavigation(
+        destinations: destinations,
+        selectedIndex: selectedIndex,
+        onSelected: onSelected,
+        wide: PlatformNavigation.expandedSidebar(context),
+        floating: phoneDock,
+      );
+      final rect = region?.bounds;
+      final safe = MediaQuery.paddingOf(context);
+      final left = region?.left == true;
+      final reserved = rect == null
+          ? 0.0
+          : left
+          ? rect.right
+          : size.width - rect.left;
+      final inset = EdgeInsets.only(
+        left: ios
+            ? (left ? reserved.clamp(safe.left, size.width) : safe.left)
+            : 0,
+        right: ios
+            ? (region != null && !left
+                  ? reserved.clamp(safe.right, size.width)
+                  : safe.right)
+            : 0,
+      );
+      return ValueListenableBuilder<int>(
+        valueListenable: Immersive.depth,
+        child: child,
+        builder: (context, immersiveDepth, pages) {
+          final hideDock = immersiveDepth > 0;
+          // 真悬浮：页面铺满（不缩矮），把 dock 高度写进 MediaQuery.padding.bottom，
+          // 列表用 DockAwareBottomSpacer / contentPadding 自行垫高。
+          // 禁止再用物理 Padding 缩正文——那会在胶囊周围露出 Scaffold 实心底板。
+          final dockReserve = phoneDock && !hideDock
+              ? FloatingNavMetrics.reserve(context)
+              : 0.0;
+          final mq = MediaQuery.of(context);
+          final insetPages = dockReserve > 0
+              ? MediaQuery(
+                  data: mq.copyWith(
+                    padding: mq.padding.copyWith(
+                      bottom: mq.padding.bottom + dockReserve,
                     ),
-                    if (phoneDock && !hideDock)
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        child: navigation,
-                      ),
-                    if (rect != null)
-                      Positioned.fromRect(
-                        rect: rect,
-                        child: Align(
-                          alignment: Alignment.bottomCenter,
-                          child: Material(
-                            color: Colors.transparent,
-                            shape: const StadiumBorder(),
-                            clipBehavior: Clip.antiAlias,
-                            child: GlassSurface(
-                              opacity:
-                                  Theme.of(context).brightness ==
-                                      Brightness.dark
-                                  ? 0.78
-                                  : 0.84,
-                              child: SingleChildScrollView(
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    for (var i = 0;
-                                        i < destinations.length;
-                                        i++)
-                                      Semantics(
-                                        selected: selectedIndex == i,
-                                        child: IconButton(
-                                          tooltip:
-                                              destinations[i].tooltip ??
-                                              destinations[i].label,
-                                          onPressed: () => onSelected(i),
-                                          isSelected: selectedIndex == i,
-                                          selectedIcon:
-                                              destinations[i].selectedIcon,
-                                          icon: destinations[i].icon,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
+                  ),
+                  child: pages!,
+                )
+              : pages!;
+          final scheme = Theme.of(context).colorScheme;
+
+          final pagesLayer = Padding(
+            padding: inset,
+            child: MediaQuery.removePadding(
+              context: context,
+              removeLeft: ios,
+              removeRight: ios,
+              child: Row(
+                children: [
+                  if (sidebar) ...[
+                    SafeArea(right: false, child: navigation),
+                    const VerticalDivider(width: 1, thickness: .8),
+                  ],
+                  Expanded(key: const ValueKey('pages'), child: insetPages),
+                ],
+              ),
+            ),
+          );
+          return Scaffold(
+            // 悬浮底栏：Scaffold 不涂实心底，避免胶囊下露出一块不透的垫脚。
+            backgroundColor: phoneDock ? Colors.transparent : scheme.surface,
+            extendBody: phoneDock,
+            // 悬浮胶囊用 Stack 叠，不再占 Scaffold.bottomNavigationBar 实心条。
+            bottomNavigationBar: null,
+            body: Stack(
+              children: [
+                Positioned.fill(
+                  child: phoneDock
+                      ? pagesLayer
+                      : ColoredBox(color: scheme.surface, child: pagesLayer),
+                ),
+                if (phoneDock && !hideDock)
+                  Positioned(left: 0, right: 0, bottom: 0, child: navigation),
+                if (rect != null)
+                  Positioned.fromRect(
+                    rect: rect,
+                    child: Align(
+                      alignment: Alignment.bottomCenter,
+                      child: Material(
+                        color: Colors.transparent,
+                        shape: const StadiumBorder(),
+                        clipBehavior: Clip.antiAlias,
+                        child: GlassSurface(
+                          sigma: 0,
+                          opacity:
+                              Theme.of(context).brightness == Brightness.dark
+                              ? 0.78
+                              : 0.84,
+                          child: SingleChildScrollView(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                for (var i = 0; i < destinations.length; i++)
+                                  Semantics(
+                                    selected: selectedIndex == i,
+                                    child: IconButton(
+                                      tooltip:
+                                          destinations[i].tooltip ??
+                                          destinations[i].label,
+                                      onPressed: () => onSelected(i),
+                                      isSelected: selectedIndex == i,
+                                      selectedIcon:
+                                          destinations[i].selectedIcon,
+                                      icon: destinations[i].icon,
+                                    ),
+                                  ),
+                              ],
                             ),
                           ),
                         ),
                       ),
-                  ],
-                ),
-              );
-            },
+                    ),
+                  ),
+              ],
+            ),
           );
         },
       );
+    },
+  );
 }

@@ -344,12 +344,21 @@ class VideoSession extends ChangeNotifier {
       _requestedPosition = at;
       if (wantsPlayback != null) _wantsPlayback = wantsPlayback;
       _update();
-      try {
+      // 释放旧播放器/媒体会话与获取新集播放地址并行，缩短切集和首播等待；
+      // 真正创建新播放器前仍等待释放完成，避免解码器/端口冲突。
+      // 先快照此前的释放链，不能在新释放任务内部 await 包含自身的 PlaybackRelease.ready，
+      // 否则首播/切集时会形成 Future 自等待死锁。
+      final priorRelease = PlaybackRelease.ready;
+      final releasing = () async {
         await preparing?.close();
         await (old?.dispose() ?? Future<void>.value()).whenComplete(
           () async => oldMedia?.close(),
         );
-        await PlaybackRelease.ready;
+        await priorRelease;
+      }();
+      PendingDisposals.instance.add(releasing);
+      PlaybackRelease.track(releasing);
+      try {
         if (!_active || request.isCancelled || openRequest != _request) return;
         final local = await DownloadManager.instance.localVideo(
           work.source,
@@ -359,6 +368,10 @@ class VideoSession extends ChangeNotifier {
         if (!_active || request.isCancelled || openRequest != _request) return;
         final playbackFile = localFile ?? local;
         if (playbackFile != null) {
+          await releasing;
+          if (!_active || request.isCancelled || openRequest != _request) {
+            return;
+          }
           offline = true;
           if (!supported) {
             current = VideoSource({
@@ -405,7 +418,10 @@ class VideoSession extends ChangeNotifier {
           );
           return;
         }
-        if (downloadedOnly) throw SourceError('NOT_FOUND', '本地文件已被删除');
+        if (downloadedOnly) {
+          await releasing;
+          throw SourceError('NOT_FOUND', '本地文件已被删除');
+        }
         final loaded = initialSources != null
             ? await SourceManager.instance.resolveVideoSources(
                 work.source,
@@ -418,6 +434,8 @@ class VideoSession extends ChangeNotifier {
                 episodeId: next.id,
                 cancelToken: request,
               );
+        if (!_active || request.isCancelled || openRequest != _request) return;
+        await releasing;
         if (!_active || request.isCancelled || openRequest != _request) return;
         sources = loaded;
         if (loaded.isEmpty) {

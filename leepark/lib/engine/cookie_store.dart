@@ -28,7 +28,10 @@ class CookieStore {
   final Map<String, PersistCookieJar> _jars = {};
   final Map<String, Set<Uri>> _browserUris = {};
   final Map<String, int> _generations = {};
+  final Map<String, int> _revisions = {};
   final Map<String, Future<void>> _operations = {};
+  final Map<String, ({int revision, Map<String, String> snapshot})>
+  _snapshotCache = {};
   final _browserSessions = <Future<void> Function(String)>{};
 
   /// 权限来自已安装源，不能采用调用脚本提供的域名列表。
@@ -53,9 +56,19 @@ class CookieStore {
   int generation(String partition) =>
       _generations[partition.isEmpty ? appPartition : partition] ?? 0;
 
+  /// 分区 Cookie 内容版本；每次写入/清除递增，供缓存键做轻量身份摘要。
+  int revision(String partition) =>
+      _revisions[partition.isEmpty ? appPartition : partition] ?? 0;
+
+  void _bumpRevision(String partition) {
+    final name = partition.isEmpty ? appPartition : partition;
+    _revisions[name] = revision(name) + 1;
+  }
+
   void _invalidateSession(String partition) {
     final name = partition.isEmpty ? appPartition : partition;
     _generations[name] = generation(name) + 1;
+    _revisions[name] = revision(name) + 1;
   }
 
   Directory get _root => Directory(p.join(AppPaths.data.path, 'cookie_jars'));
@@ -64,7 +77,9 @@ class CookieStore {
     _jars.clear();
     _browserUris.clear();
     _generations.clear();
+    _revisions.clear();
     _operations.clear();
+    _snapshotCache.clear();
     await _root.create(recursive: true);
   }
 
@@ -160,6 +175,7 @@ class CookieStore {
       if (acceptedGeneration != generation(partition)) return;
       if (cookies.isNotEmpty) {
         await jar(partition).saveFromResponse(uri, cookies);
+        _bumpRevision(partition);
       }
     });
   }
@@ -204,6 +220,7 @@ class CookieStore {
       }).toList();
       if (cookies.isNotEmpty) {
         await jar(partition).saveFromResponse(uri, cookies);
+        _bumpRevision(partition);
       }
       if (mirror) {
         trackBrowserUri(uri, partition);
@@ -235,6 +252,7 @@ class CookieStore {
         }
       }
       await jar(partition).delete(uri, true);
+      _bumpRevision(partition);
     });
   }
 
@@ -278,6 +296,7 @@ class CookieStore {
     final j = _jars.remove(name) ?? jar(name);
     _jars.remove(name);
     await j.deleteAll();
+    _bumpRevision(partition);
   }
 
   Future<void> _clearBrowserCookies(
@@ -410,6 +429,19 @@ class CookieStore {
     return snapshot;
   }
 
+  /// 按分区 revision 复用磁盘快照，避免每个浏览器请求都递归读取 Cookie 目录。
+  Future<Map<String, String>> _cachedSnapshot(String key) async {
+    final name = key.isEmpty ? appPartition : key;
+    final currentRevision = revision(name);
+    final cached = _snapshotCache[name];
+    if (cached != null && cached.revision == currentRevision) {
+      return cached.snapshot;
+    }
+    final snapshot = await _snapshotPartition(name);
+    _snapshotCache[name] = (revision: currentRevision, snapshot: snapshot);
+    return snapshot;
+  }
+
   static void validateSnapshot(Object? snapshot, {List<String>? domains}) =>
       validateCookieSnapshot(snapshot, domains: domains);
 
@@ -460,6 +492,7 @@ class CookieStore {
         await file.parent.create(recursive: true);
         await writeFileAtomic(file, utf8.encode(entry.value));
       }
+      _bumpRevision(key);
     });
   }
 
@@ -574,10 +607,14 @@ class CookieStore {
   Future<void> _restoreToWebView(Uri uri, String partition) async {
     trackBrowserUri(uri, partition);
     if (!_webViewSupported) return;
+    final cookies = await _forRequest(uri, partition);
+    if (cookies.isEmpty) return;
     final manager = wv.CookieManager.instance();
     final current = await manager.getCookies(url: wv.WebUri(uri.toString()));
-    final cookies = await _forRequest(uri, partition);
-    final stored = _snapshotCookies(await _snapshotPartition(partition));
+    // 仅当需要按 Max-Age 还原到期时间时才读取磁盘快照；普通过期时间无需扫描目录。
+    final stored = cookies.any((cookie) => cookie.maxAge != null)
+        ? _snapshotCookies(await _cachedSnapshot(partition))
+        : const <String, ({String host, SerializableCookie value})>{};
     for (final cookie in cookies) {
       if (current.any((c) => _browserCookieMatches(c, cookie, uri))) {
         continue;
@@ -651,7 +688,7 @@ class CookieStore {
       }
       final removed = <Cookie>[];
       final previous = await _forRequest(uri, partition);
-      final stored = _snapshotCookies(await _snapshotPartition(partition));
+      Map<String, ({String host, SerializableCookie value})>? stored;
       final imported = <Cookie>[];
       for (final c in allowed) {
         final candidates = previous
@@ -671,6 +708,7 @@ class CookieStore {
             ? old?.expires
             : null;
         if (metadataMissing && old?.maxAge != null) {
+          stored ??= _snapshotCookies(await _cachedSnapshot(partition));
           final saved = stored.values
               .where(
                 (entry) =>
@@ -713,7 +751,32 @@ class CookieStore {
           );
         }
       }
-      await jar(partition).saveFromResponse(uri, [...removed, ...imported]);
+      bool sameCookie(Cookie a, Cookie b) {
+        if (a.name != b.name ||
+            a.value != b.value ||
+            (a.domain ?? '') != (b.domain ?? '') ||
+            (a.path ?? '/') != (b.path ?? '/') ||
+            a.secure != b.secure ||
+            a.httpOnly != b.httpOnly) {
+          return false;
+        }
+        final aExpires = a.expires?.millisecondsSinceEpoch;
+        final bExpires = b.expires?.millisecondsSinceEpoch;
+        if (aExpires == null || bExpires == null) {
+          return aExpires == null && bExpires == null;
+        }
+        return (aExpires - bExpires).abs() <= 1000;
+      }
+
+      final unchanged =
+          removed.isEmpty &&
+          imported.every(
+            (cookie) => previous.any((old) => sameCookie(old, cookie)),
+          );
+      if (!unchanged) {
+        await jar(partition).saveFromResponse(uri, [...removed, ...imported]);
+        _bumpRevision(partition);
+      }
     });
     return values;
   }

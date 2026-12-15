@@ -447,30 +447,43 @@ class _ArticleImage extends StatefulWidget {
 class _ArticleImageState extends State<_ArticleImage> {
   int _attempt = 0;
   @override
-  Widget build(BuildContext context) => ClipRRect(
-    borderRadius: Radii.small,
-    child: Image(
-      key: ValueKey(_attempt),
-      image: ParkImage.url(widget.source, widget.url),
-      fit: BoxFit.contain,
-      loadingBuilder: (context, child, progress) => progress == null
-          ? child
-          : const SizedBox(height: 180, child: LoadingIndicator()),
-      errorBuilder: (context, error, stack) => SelectionContainer.disabled(
-        child: SizedBox(
-          height: 180,
-          child: Center(
-            child: OutlinedButton.icon(
-              icon: const Icon(Icons.refresh_rounded),
-              label: Text(tr('重试')),
-              onPressed: () async {
-                await ParkImage.url(widget.source, widget.url).evict();
-                if (mounted) setState(() => _attempt++);
-              },
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final dpr = MediaQuery.devicePixelRatioOf(context);
+      ImageProvider provider = ParkImage.url(widget.source, widget.url);
+      if (constraints.maxWidth.isFinite && constraints.maxWidth > 0) {
+        provider = ResizeImage(
+          provider,
+          width: (constraints.maxWidth * dpr).round(),
+          policy: ResizeImagePolicy.fit,
+        );
+      }
+      return ClipRRect(
+        borderRadius: Radii.small,
+        child: Image(
+          key: ValueKey(_attempt),
+          image: provider,
+          fit: BoxFit.contain,
+          loadingBuilder: (context, child, progress) => progress == null
+              ? child
+              : const SizedBox(height: 180, child: LoadingIndicator()),
+          errorBuilder: (context, error, stack) => SelectionContainer.disabled(
+            child: SizedBox(
+              height: 180,
+              child: Center(
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: Text(tr('重试')),
+                  onPressed: () async {
+                    await ParkImage.url(widget.source, widget.url).evict();
+                    if (mounted) setState(() => _attempt++);
+                  },
+                ),
+              ),
             ),
           ),
         ),
-      ),
-    ),
+      );
+    },
   );
 }

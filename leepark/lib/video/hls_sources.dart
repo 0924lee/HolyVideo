@@ -17,59 +17,117 @@ class HlsSources {
     CancelToken? cancelToken,
   }) async {
     try {
+      if (sources.isEmpty) return sources;
+      // 同名同清晰度的多条地址是镜像，只需解析一次；不同线路并行拉取清单。
+      final firstByLine = <String, int>{};
+      for (var i = 0; i < sources.length; i++) {
+        final source = sources[i];
+        if (source.format != 'hls') continue;
+        firstByLine.putIfAbsent('${source.label}|${source.quality}', () => i);
+      }
+      final byLine = <String, List<VideoSource>>{};
+      final errors = <String, Object>{};
+      await Future.wait(
+        firstByLine.entries.map((entry) async {
+          final line = entry.key;
+          final source = sources[entry.value];
+          try {
+            final resolved = await _resolveOne(source, cancelToken);
+            if (cancelToken?.cancelError != null) return;
+            byLine[line] = resolved;
+          } catch (error) {
+            if (cancelToken?.cancelError != null) rethrow;
+            errors[line] = error;
+          }
+        }),
+      );
+      if (cancelToken?.cancelError case final error?) throw error;
       final resolved = <VideoSource>[];
+      Object? failure;
+      final emitted = <String>{};
       for (final source in sources) {
         if (source.format != 'hls') {
           resolved.add(source);
           continue;
         }
-        final url = Uri.parse(source.url);
-        transport.validate(url);
-        final response = await transport.fetch(
-          url,
-          maxBytes: 2 * 1024 * 1024,
-          cancelToken: cancelToken,
-        );
-        final variants = _variants(
-          utf8.decode(
-            unwrapRouHlsIfWrapped(response.bytes, maxBytes: 2 * 1024 * 1024),
-          ),
-          response.url,
-        );
-        if (variants.isEmpty) {
-          resolved.add(source);
-          continue;
+        final line = '${source.label}|${source.quality}';
+        if (!emitted.add(line)) continue;
+        final variants = byLine[line];
+        if (variants != null) {
+          resolved.addAll(variants);
+        } else {
+          failure ??= errors[line];
         }
-        for (final variant in variants) {
-          authorizeMediaResource(transport, Uri.parse(variant.url));
-          if (variant.audio case final audio?) {
-            authorizeMediaResource(transport, audio.playlist);
-          }
-        }
-        final preferred = variants.firstWhere(
-          (s) => s.quality <= source.quality,
-          orElse: () => variants.first,
-        );
-        resolved.addAll(
-          variants.map(
-            (variant) => VideoSource({
-              'url': variant.url,
-              'quality': variant.quality,
-              'label': variant.label,
-              'format': 'hls',
-              'headers': source.headers,
-              if (source.fallbackHosts.isNotEmpty)
-                'fallbackHosts': source.fallbackHosts,
-              'preferred': source.preferred && identical(variant, preferred),
-            }, audio: variant.audio),
-          ),
-        );
       }
-      if (cancelToken?.cancelError case final error?) throw error;
+      if (resolved.isEmpty && failure != null) throw failure;
       return resolved;
     } finally {
       await transport.close();
     }
+  }
+
+  Future<List<VideoSource>> _resolveOne(
+    VideoSource source,
+    CancelToken? cancelToken,
+  ) async {
+    final url = Uri.parse(source.url);
+    transport.validate(url);
+    final response = await transport.fetch(
+      url,
+      maxBytes: 2 * 1024 * 1024,
+      cancelToken: cancelToken,
+    );
+    final wrapped = isRouHlsWrapped(response.bytes);
+    final text = utf8.decode(
+      unwrapRouHlsIfWrapped(response.bytes, maxBytes: 2 * 1024 * 1024),
+    );
+    final variants = _variants(text, response.url);
+    if (variants.isEmpty) {
+      // 本身就是媒体清单：把已取到的正文附带进播放源，避免打开播放时重复请求。
+      if (!wrapped &&
+          source.hls == null &&
+          transport.policy.mode == 'native' &&
+          text.trimLeft().startsWith('#EXTM3U')) {
+        return [
+          VideoSource({
+            'url': source.url,
+            'quality': source.quality,
+            'label': source.sourceLabel,
+            'format': 'hls',
+            'headers': source.headers,
+            'preferred': source.preferred,
+            if (source.fallbackHosts.isNotEmpty)
+              'fallbackHosts': source.fallbackHosts,
+            'hls': {'manifest': text, 'keys': const <String, String>{}},
+          }, audio: source.audio),
+        ];
+      }
+      return [source];
+    }
+    for (final variant in variants) {
+      authorizeMediaResource(transport, Uri.parse(variant.url));
+      if (variant.audio case final audio?) {
+        authorizeMediaResource(transport, audio.playlist);
+      }
+    }
+    final preferred = variants.firstWhere(
+      (s) => s.quality <= source.quality,
+      orElse: () => variants.first,
+    );
+    return variants
+        .map(
+          (variant) => VideoSource({
+            'url': variant.url,
+            'quality': variant.quality,
+            'label': variant.label,
+            'format': 'hls',
+            'headers': source.headers,
+            if (source.fallbackHosts.isNotEmpty)
+              'fallbackHosts': source.fallbackHosts,
+            'preferred': source.preferred && identical(variant, preferred),
+          }, audio: variant.audio),
+        )
+        .toList();
   }
 
   List<VideoSource> _variants(String text, Uri base) {

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
@@ -8,6 +10,7 @@ import 'package:path/path.dart' as p;
 import '../core/app_log.dart';
 import '../core/async_tasks.dart';
 import '../core/models.dart';
+import '../core/work_scheduler.dart';
 import '../core/storage.dart';
 
 class HomeCacheResult {
@@ -36,6 +39,8 @@ class HomeCache {
   final DateTime Function() _clock;
   final int budget;
   final _disk = SerialExecutor();
+  DateTime? _lastTrim;
+  int _approxBytes = 0;
   final _pending = <String, Future<HomeCacheResult>>{};
   final _refreshes = <String, int>{};
   int _requestSequence = 0;
@@ -117,30 +122,22 @@ class HomeCache {
         : Directory(p.join(directory.path, source));
     final file = File(p.join(root.path, '$key.json'));
     final cached = await _disk.run(() async {
+      final path = file.path;
+      final nowMs = _clock().millisecondsSinceEpoch;
+      Map<String, dynamic>? entry;
       try {
-        if (!await file.exists()) return null;
-        if (await file.length() > budget) {
-          await file.delete();
-          return null;
-        }
-        final entry = jsonDecode(await file.readAsString());
-        if (entry is! Map ||
-            entry['written'] is! int ||
-            entry['written'] < -8640000000000000 ||
-            entry['written'] > 8640000000000000 ||
-            entry['data'] is! Map) {
-          return null;
-        }
-        await file.setLastModified(_clock());
-        return (
-          written: DateTime.fromMillisecondsSinceEpoch(entry['written']),
-          data: (entry['data'] as Map).cast<String, dynamic>(),
-        );
-      } on FileSystemException {
-        return null;
-      } on FormatException {
-        return null;
+        entry = await Isolate.run(() => _readCacheEntry(path, budget, nowMs));
+      } catch (_) {
+        entry = await _readCacheEntry(path, budget, nowMs);
       }
+      if (entry == null) return null;
+      final written = entry['written'];
+      final data = entry['data'];
+      if (written is! int || data is! Map) return null;
+      return (
+        written: DateTime.fromMillisecondsSinceEpoch(written),
+        data: data.cast<String, dynamic>(),
+      );
     });
     if (cached != null && current()) {
       AppLog.debug({
@@ -195,13 +192,20 @@ class HomeCache {
       rethrow;
     }
     if (shouldCache?.call(data) == false) return HomeCacheResult(data);
-    final bytes = utf8.encode(
-      jsonEncode({
-        'written': _clock().millisecondsSinceEpoch,
-        'data': serialize?.call(data) ?? data,
-      }),
-    );
+    final entry = <String, dynamic>{
+      'written': _clock().millisecondsSinceEpoch,
+      'data': serialize?.call(data) ?? data,
+    };
+    Uint8List bytes;
+    try {
+      bytes = await Isolate.run(
+        () => Uint8List.fromList(utf8.encode(jsonEncode(entry))),
+      );
+    } catch (_) {
+      bytes = Uint8List.fromList(utf8.encode(jsonEncode(entry)));
+    }
     // 缓存写入失败不得使已成功的主页网络读取失败。
+    var trimDue = false;
     try {
       await _disk.run(() async {
         if (!current() ||
@@ -214,11 +218,30 @@ class HomeCache {
           file,
           bytes,
           canCommit: () => current() && (_refreshes[key] ?? 0) == sequence,
+          flush: false,
         );
-        await _trim(directory);
+        _approxBytes += bytes.length;
+        // 只有估算容量超过预算或隔一段时间才扫描目录，且只在后台空闲时做。
+        final now = _clock();
+        _lastTrim ??= now;
+        if (_approxBytes > budget ||
+            now.difference(_lastTrim!) >= const Duration(minutes: 3)) {
+          _lastTrim = now;
+          _approxBytes = 0;
+          trimDue = true;
+        }
       });
     } on FileSystemException {
       /* 可重建缓存，保留网络结果。 */
+    }
+    if (trimDue) {
+      WorkScheduler.instance.scheduleBackground('home-cache-trim', () async {
+        try {
+          await _disk.run(() => _trim(directory));
+        } on FileSystemException {
+          /* 可重建缓存，下次再清理。 */
+        }
+      });
     }
     return HomeCacheResult(data);
   }
@@ -271,5 +294,37 @@ class HomeCache {
     return _disk.run(() async {
       if (await root.exists()) await root.delete(recursive: true);
     });
+  }
+}
+
+Future<Map<String, dynamic>?> _readCacheEntry(
+  String path,
+  int budget,
+  int nowMs,
+) async {
+  final file = File(path);
+  try {
+    if (!await file.exists()) return null;
+    if (await file.length() > budget) {
+      await file.delete();
+      return null;
+    }
+    final entry = jsonDecode(await file.readAsString());
+    if (entry is! Map ||
+        entry['written'] is! int ||
+        entry['written'] < -8640000000000000 ||
+        entry['written'] > 8640000000000000 ||
+        entry['data'] is! Map) {
+      return null;
+    }
+    await file.setLastModified(DateTime.fromMillisecondsSinceEpoch(nowMs));
+    return {
+      'written': entry['written'] as int,
+      'data': (entry['data'] as Map).cast<String, dynamic>(),
+    };
+  } on FileSystemException {
+    return null;
+  } on FormatException {
+    return null;
   }
 }

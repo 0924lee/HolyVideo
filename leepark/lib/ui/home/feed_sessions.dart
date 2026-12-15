@@ -43,6 +43,12 @@ class FeedSessions {
     return value;
   }
 
+  static final _manifestDigests = Expando<String>('feed-manifest-digest');
+
+  /// Manifest 对象在源配置变化时才替换；同一对象只做一次规范化和编码。
+  static String _manifestDigest(SourceManifest manifest) =>
+      _manifestDigests[manifest] ??= jsonEncode(_canonical(manifest.json));
+
   _FeedEntry? _entry(String key, {bool refresh = false}) {
     if (AppSettings.instance.dataSaver ||
         sources[key]?.enabled == false ||
@@ -60,7 +66,7 @@ class FeedSessions {
     final options = feed?.defaultOptions() ?? const <String, Object?>{};
     final identity = jsonEncode(
       _canonical([
-        manifest.json,
+        _manifestDigest(manifest),
         sources[key]?.sha256,
         sources.settingsOf(key),
         AppSettings.instance.proxy,

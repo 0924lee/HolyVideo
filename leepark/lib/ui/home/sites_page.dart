@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/localization.dart';
@@ -11,19 +13,41 @@ import '../settings/source_settings_page.dart';
 import '../source/source_page.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import 'discovery_catalog.dart';
 
-/// Every enabled site, grouped by category, as a hairline list. Sites are a secondary entry:
-/// the home page leads with content.
-class SitesPage extends StatelessWidget {
+enum _SitesFilter { all, content, catalog, tools }
+
+/// Every enabled site, grouped by category. Includes content sources as well as
+/// metadata/ranking and tool sources so the discovery page can reach all 101 sources.
+class SitesPage extends StatefulWidget {
   const SitesPage({super.key, this.sourceManager});
   final SourceManager? sourceManager;
 
   @override
+  State<SitesPage> createState() => _SitesPageState();
+}
+
+class _SitesPageState extends State<SitesPage> {
+  final _search = TextEditingController();
+  Timer? _searchTimer;
+  String _query = '';
+  _SitesFilter _filter = _SitesFilter.all;
+
+  SourceManager get _sources => widget.sourceManager ?? SourceManager.instance;
+
+  @override
+  void dispose() {
+    _searchTimer?.cancel();
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final sm = sourceManager ?? SourceManager.instance;
+    final sm = _sources;
     return Scaffold(
       appBar: AppBar(
-        title: Text(tr('站点')),
+        title: Text(tr('全部站点')),
         actions: [
           ToolbarButton(
             onPressed: () => Nav.push(context, const SourceManagePage()),
@@ -37,15 +61,27 @@ class SitesPage extends StatelessWidget {
           AppSettings.instance.watch(const {'domainOrder'}),
         ]),
         builder: (context, _) {
-          final sources = sm.displayEnabled
-              .where(
-                (source) =>
-                    !source.manifest!.metadataOnly &&
-                    !source.manifest!.rankingOnly &&
-                    !source.manifest!.reverseSearchOnly,
-              )
-              .toList();
-          if (sources.isEmpty) {
+          if (sm.initializationError != null) {
+            return EmptyState(
+              icon: Icons.error_outline_rounded,
+              title: tr('站点加载失败'),
+              actions: [
+                FilledButton(
+                  onPressed: () async {
+                    try {
+                      await sm.init();
+                    } catch (_) {}
+                  },
+                  child: SelectionContainer.disabled(child: Text(tr('重试'))),
+                ),
+              ],
+            );
+          }
+          if (!sm.loaded) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          final all = sm.enabled;
+          if (all.isEmpty) {
             return EmptyState(
               icon: Icons.extension_off_outlined,
               title: tr('还没有启用的站点'),
@@ -58,37 +94,164 @@ class SitesPage extends StatelessWidget {
               ],
             );
           }
-          return ListView(
-            padding: const EdgeInsets.only(bottom: Gap.xl),
-            children: [
-              for (final category in AppSettings.instance.domainOrder)
-                if (sources.any((s) => s.manifest!.category == category))
-                  Column(
+          final content = all
+              .where(
+                (source) =>
+                    !isDiscoveryCatalogSource(source.manifest!) &&
+                    !isDiscoveryToolSource(source.manifest!),
+              )
+              .toList(growable: false);
+          final catalog = all
+              .where((source) => isDiscoveryCatalogSource(source.manifest!))
+              .toList(growable: false);
+          final tools = all
+              .where((source) => isDiscoveryToolSource(source.manifest!))
+              .toList(growable: false);
+          final needle = _query.trim().toLowerCase();
+          bool matches(InstalledSource source) {
+            if (_filter == _SitesFilter.content && !content.contains(source)) {
+              return false;
+            }
+            if (_filter == _SitesFilter.catalog && !catalog.contains(source)) {
+              return false;
+            }
+            if (_filter == _SitesFilter.tools && !tools.contains(source)) {
+              return false;
+            }
+            if (needle.isEmpty) return true;
+            final manifest = source.manifest!;
+            return manifest.name.toLowerCase().contains(needle) ||
+                manifest.description.toLowerCase().contains(needle) ||
+                source.key.toLowerCase().contains(needle);
+          }
+
+          final visible = all.where(matches).toList(growable: false);
+          return ReadableWidth(
+            child: ListView(
+              padding: EdgeInsets.only(
+                top: Gap.s,
+                bottom: Gap.xl + MediaQuery.paddingOf(context).bottom,
+              ),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: Gap.page),
+                  child: ParkSearchField(
+                    controller: _search,
+                    hint: tr('搜索站点'),
+                    onChanged: (value) {
+                      _searchTimer?.cancel();
+                      if (value.trim().isEmpty) {
+                        setState(() => _query = '');
+                        return;
+                      }
+                      _searchTimer = Timer(
+                        const Duration(milliseconds: 120),
+                        () {
+                          if (mounted) setState(() => _query = value);
+                        },
+                      );
+                    },
+                    trailing: _query.isEmpty
+                        ? const []
+                        : [
+                            IconButton(
+                              tooltip: tr('清空'),
+                              onPressed: () {
+                                _searchTimer?.cancel();
+                                _search.clear();
+                                setState(() => _query = '');
+                              },
+                              icon: const Icon(Icons.close_rounded),
+                            ),
+                          ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    Gap.page,
+                    Gap.m,
+                    Gap.page,
+                    0,
+                  ),
+                  child: Wrap(
+                    spacing: Gap.s,
+                    runSpacing: Gap.s,
                     children: [
-                      SectionHeader(
-                        category.label,
-                        titleStyle: ParkText.serif(
-                          context.text.titleLarge?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        emphasizeTrailing: false,
-                        trailing: DomainEntryButton(
-                          onPressed: () => DiscoveryNavigation.of(context)!
-                              .onSelect(DiscoveryDestination.domain(category)),
-                        ),
+                      SelectionChip(
+                        label: tr('全部'),
+                        selected: _filter == _SitesFilter.all,
+                        onSelected: (_) =>
+                            setState(() => _filter = _SitesFilter.all),
                       ),
-                      RowGroup(
-                        children: [
-                          for (final s in sources.where(
-                            (s) => s.manifest!.category == category,
-                          ))
-                            SiteRow(source: s),
-                        ],
-                      ),
+                      if (content.isNotEmpty)
+                        SelectionChip(
+                          label: tr('内容来源'),
+                          selected: _filter == _SitesFilter.content,
+                          onSelected: (_) =>
+                              setState(() => _filter = _SitesFilter.content),
+                        ),
+                      if (catalog.isNotEmpty)
+                        SelectionChip(
+                          label: tr('资料与排行'),
+                          selected: _filter == _SitesFilter.catalog,
+                          onSelected: (_) =>
+                              setState(() => _filter = _SitesFilter.catalog),
+                        ),
+                      if (tools.isNotEmpty)
+                        SelectionChip(
+                          label: tr('工具'),
+                          selected: _filter == _SitesFilter.tools,
+                          onSelected: (_) =>
+                              setState(() => _filter = _SitesFilter.tools),
+                        ),
                     ],
                   ),
-            ],
+                ),
+                if (visible.isEmpty)
+                  EmptyState(
+                    icon: Icons.search_off_rounded,
+                    title: tr('这里什么都没有'),
+                    compact: true,
+                  )
+                else
+                  for (final category in AppSettings.instance.domainOrder)
+                    if (visible.any(
+                      (source) => source.manifest!.category == category,
+                    ))
+                      Column(
+                        children: [
+                          SectionHeader(
+                            category.label,
+                            titleStyle: ParkText.serif(
+                              context.text.titleLarge?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            emphasizeTrailing: false,
+                            trailing: DiscoveryNavigation.of(context) == null
+                                ? null
+                                : DomainEntryButton(
+                                    onPressed: () =>
+                                        DiscoveryNavigation.of(
+                                          context,
+                                        )!.onSelect(
+                                          DiscoveryDestination.domain(category),
+                                        ),
+                                  ),
+                          ),
+                          RowGroup(
+                            children: [
+                              for (final source in visible.where(
+                                (source) =>
+                                    source.manifest!.category == category,
+                              ))
+                                SiteRow(source: source),
+                            ],
+                          ),
+                        ],
+                      ),
+              ],
+            ),
           );
         },
       ),

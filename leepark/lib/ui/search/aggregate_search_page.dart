@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/content_scope.dart';
@@ -99,7 +101,18 @@ class _AggregateSearchPageState extends State<AggregateSearchPage> {
   });
 
   void _textChanged() {
-    _changed();
+    // 输入框自身负责文本；页面主体只在文本清空、匹配已提交词或 debounce 后刷新。
+    final next = _text.text.trim();
+    _typedTimer?.cancel();
+    if (next.isEmpty || next == _submitted) {
+      if (_typed.value != next) _typed.value = next;
+    } else {
+      _typedTimer = Timer(const Duration(milliseconds: 120), () {
+        if (!mounted) return;
+        final value = _text.text.trim();
+        if (_typed.value != value) _typed.value = value;
+      });
+    }
     if (_focus.hasFocus && _text.value.composing.isCollapsed) {
       _suggestions.update(_text.text);
     } else {
@@ -118,6 +131,8 @@ class _AggregateSearchPageState extends State<AggregateSearchPage> {
   bool _awaitingSources = false;
   bool _showBlocked = false, _hidePreviews = false;
   final _multiSearches = <String, MultiKeywordSearch>{};
+  final _typed = ValueNotifier<String>('');
+  Timer? _typedTimer;
 
   @override
   void initState() {
@@ -170,6 +185,8 @@ class _AggregateSearchPageState extends State<AggregateSearchPage> {
 
   @override
   void dispose() {
+    _typedTimer?.cancel();
+    _typed.dispose();
     _suggestions.dispose();
     _translation.dispose();
     _sources.removeListener(_sourcesChanged);
@@ -211,6 +228,8 @@ class _AggregateSearchPageState extends State<AggregateSearchPage> {
     final k = keyword.trim();
     if (k.isEmpty) return;
     _text.text = k;
+    _typedTimer?.cancel();
+    if (_typed.value != k) _typed.value = k;
     _suggestions.clear();
     AppSettings.instance.addSearchHistory(k, scope: _range);
     _focus.unfocus();
@@ -331,7 +350,6 @@ class _AggregateSearchPageState extends State<AggregateSearchPage> {
 
   @override
   Widget build(BuildContext context) {
-    final typed = _text.text.trim();
     return TranslationPage(
       child: Builder(
         builder: (context) => Scaffold(
@@ -343,30 +361,39 @@ class _AggregateSearchPageState extends State<AggregateSearchPage> {
               hint: tr(widget.metadataOnly ? '搜索作品资料' : '作品、标签、链接或编号'),
               onSubmitted: _submit,
               trailing: [
-                IconButton(
-                  icon: Icon(
-                    typed.isEmpty
-                        ? Icons.content_paste_rounded
-                        : Icons.close_rounded,
-                  ),
-                  tooltip: tr(typed.isEmpty ? '粘贴' : '清空'),
-                  onPressed: () => typed.isEmpty ? _paste() : _text.clear(),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _text,
+                  builder: (context, value, _) {
+                    final empty = value.text.trim().isEmpty;
+                    return IconButton(
+                      icon: Icon(
+                        empty
+                            ? Icons.content_paste_rounded
+                            : Icons.close_rounded,
+                      ),
+                      tooltip: tr(empty ? '粘贴' : '清空'),
+                      onPressed: empty ? _paste : _text.clear,
+                    );
+                  },
                 ),
               ],
             ),
             actions: [
               const TranslationControls(),
-              IconButton(
-                tooltip: tr('多语言搜索'),
-                onPressed: typed.isEmpty || _translation.busy
-                    ? null
-                    : _submitMulti,
-                icon: _translation.busy
-                    ? const SizedBox.square(
-                        dimension: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.g_translate_rounded),
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _text,
+                builder: (context, value, _) => IconButton(
+                  tooltip: tr('多语言搜索'),
+                  onPressed: value.text.trim().isEmpty || _translation.busy
+                      ? null
+                      : _submitMulti,
+                  icon: _translation.busy
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.g_translate_rounded),
+                ),
               ),
             ],
           ),
@@ -380,9 +407,10 @@ class _AggregateSearchPageState extends State<AggregateSearchPage> {
                 'domainOrder',
                 'searchHistories',
               }),
-              _results,
+              _typed,
             ]),
             builder: (context, _) {
+              final typed = _typed.value;
               final submittedKeys = _submittedSources.map((s) => s.key).toSet();
               final resultSources = _sources.displayAll
                   .where((s) => submittedKeys.contains(s.key))
@@ -565,6 +593,7 @@ class _AggregateSearchPageState extends State<AggregateSearchPage> {
                             ))
                               if (_sources.manifest(s.key) != null)
                                 SourceResultsRow(
+                                  resultListenable: _results.resultOf(s.key),
                                   source: s.key,
                                   showBlocked: _showBlocked,
                                   hidePreviews: _hidePreviews,

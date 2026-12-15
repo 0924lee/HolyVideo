@@ -19,7 +19,9 @@ MediaTransport createMediaTransport(
     throw SourceError('CONFIG', '媒体数据无效');
   }
   final MediaTransport inner = policy.mode == 'browser'
-      ? BrowserMedia(policy, headers: headers)
+      // 浏览器媒体一次只建一个隐藏页，但允许并行拉取多个 HLS 清单/分片，
+      // 避免播放器并发 Range 请求在 Dart 侧被串行化。
+      ? BrowserMedia(policy, headers: headers, concurrentRequests: true)
       : NativeMedia(policy, headers: headers);
   final transport = RetryingMedia(
     inner,

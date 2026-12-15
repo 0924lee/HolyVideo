@@ -433,8 +433,8 @@ class AppSettings extends ChangeNotifier {
   bool get blurCovers => _get('blurCovers', false);
   set blurCovers(bool v) => _set('blurCovers', v);
 
-  /// 悬浮底栏使用二档液态玻璃；关闭时回落一档毛玻璃。
-  bool get liquidNavGlass => _get('liquidNavGlass', true);
+  /// 悬浮底栏默认使用轻量半透明表面；液态玻璃改为可选的第二档效果。
+  bool get liquidNavGlass => _get('liquidNavGlass', false);
   set liquidNavGlass(bool v) => _set('liquidNavGlass', v);
 
   bool get secureScreen => _get('secureScreen', false);
@@ -1036,7 +1036,7 @@ class AppSettings extends ChangeNotifier {
   bool get onboarded => _get('onboarded', false);
   set onboarded(bool v) => _set('onboarded', v);
 
-  /// Categories with a shelf on the home page; empty shows every category.
+  /// Categories pinned to the front of the discovery grid; empty keeps domain order.
   List<SourceCategory> get homeCategories {
     final raw = _v['homeCategories'];
     if (raw is! List) return const [];

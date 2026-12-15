@@ -401,7 +401,7 @@ class _DetailPageState extends State<DetailPage> with RouteAware {
           body: ListenableBuilder(
             listenable: Listenable.merge([
               Library.instance.work(_uid),
-              DownloadManager.instance,
+              DownloadManager.instance.structure,
               TagBlocklist.changes,
             ]),
             builder: (context, _) {

@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
@@ -30,6 +31,7 @@ import '../nav.dart';
 import '../settings/settings_sections.dart';
 import '../theme.dart';
 import '../video/adaptive_video_progress.dart';
+import '../widgets/common.dart' show CoverDecodeProvider;
 import '../widgets/content_translation.dart';
 import '../widgets/cover_tile.dart';
 import '../widgets/error_view.dart';
@@ -89,6 +91,7 @@ class _ShortVideoPageState extends State<ShortVideoPage>
     unawaited(_refresh());
   }
 
+  bool _playbackScheduled = false;
   bool _resolving = false;
   bool _showInfo = true;
   bool _showBlocked = false;
@@ -406,7 +409,13 @@ class _ShortVideoPageState extends State<ShortVideoPage>
   }
 
   void _changed() {
-    if (mounted) setState(() {});
+    if (!mounted || _playbackScheduled) return;
+    // 预加载/命令状态可能同帧多次通知；合并到下一帧的 transient 回调统一重建一次。
+    _playbackScheduled = true;
+    SchedulerBinding.instance.scheduleFrameCallback((_) {
+      _playbackScheduled = false;
+      if (mounted) setState(() {});
+    });
   }
 
   void _limitsChanged() {
@@ -586,12 +595,18 @@ class _ShortVideoPageState extends State<ShortVideoPage>
   Widget _video(WorkItem item, bool active) {
     final player = active ? _player(item) : null, c = player?.controller;
     final error = active ? _playback.error(item.uid) : null;
+    final screen = MediaQuery.sizeOf(context);
+    final ratio = MediaQuery.devicePixelRatioOf(context);
     return Stack(
       fit: StackFit.expand,
       children: [
         if (item.cover.isNotEmpty)
           Image(
-            image: ParkImage.url(widget.source, item.cover),
+            image: CoverDecodeProvider(
+              ParkImage.url(widget.source, item.cover),
+              Size(screen.width * ratio, screen.height * ratio),
+              BoxFit.contain,
+            ),
             fit: BoxFit.contain,
             errorBuilder: (_, _, _) => const SizedBox.shrink(),
           ),

@@ -105,13 +105,10 @@ List<Widget> appearanceSettings(BuildContext context, AppSettings s) {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            tr('液态玻璃底栏'),
-                            style: context.text.bodyLarge,
-                          ),
+                          Text(tr('液态玻璃底栏'), style: context.text.bodyLarge),
                           const SizedBox(height: 2),
                           Text(
-                            tr('开启为二档液态折射，关闭回落毛玻璃'),
+                            tr('开启为二档液态折射，关闭使用轻量半透明表面'),
                             style: context.text.bodyMedium?.copyWith(
                               color: context.colors.onSurfaceVariant,
                             ),
@@ -234,7 +231,7 @@ Future<void> _editHomeCategories(BuildContext context, AppSettings s) =>
                   Text(tr('发现页的分类'), style: ctx.text.titleLarge),
                   const SizedBox(height: Gap.xs),
                   Text(
-                    tr('发现页会为这些分类放上书架。所有分类仍可在发现页顶部切换。'),
+                    tr('选中的分类会排在分类宫格前面，其余分类仍会显示。'),
                     style: ctx.text.bodyMedium?.copyWith(
                       color: ctx.colors.onSurfaceVariant,
                     ),
@@ -282,14 +279,16 @@ Future<void> _pickRefreshRate(BuildContext context, AppSettings s) async {
   if (v != null) s.refreshRate = v;
 }
 
-Future<void> _pickRefreshFrameStrategy(BuildContext context, AppSettings s) async {
+Future<void> _pickRefreshFrameStrategy(
+  BuildContext context,
+  AppSettings s,
+) async {
   final v = await chooseSetting<String>(context, tr('刷新策略（试验）'), {
     'fixed': tr('固定高刷（默认，FIXED_SOURCE）'),
     'atLeast': tr('宽松（AT_LEAST，停滑可能掉到 60Hz）'),
   }, s.refreshFrameStrategy);
   if (v != null) s.refreshFrameStrategy = v;
 }
-
 
 class _AccentPreview extends StatelessWidget {
   const _AccentPreview({required this.label});

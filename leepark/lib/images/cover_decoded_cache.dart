@@ -8,11 +8,13 @@ class CoverDecodedCache {
   static bool _configured = false;
 
   /// 同时钉住的封面上限；超出按最久未触碰淘汰。
-  /// 1.7.168：在 166 基线上继续放大钉扎（独立进程 LMK 风险更高）。
-  static const int maxPins = 2400;
+  /// 内存策略按报告收敛，避免长列表浏览后常驻过多解码图。
+  static const int maxPins = 400;
 
   static final Map<Object, _Pin> _pins = <Object, _Pin>{};
   static int _clock = 0;
+
+  static bool isPinned(Object provider) => _pins.containsKey(provider);
 
   @visibleForTesting
   static int get debugPinCount => _pins.length;
@@ -35,9 +37,9 @@ class CoverDecodedCache {
     if (_configured) return;
     _configured = true;
     final cache = PaintingBinding.instance.imageCache;
-    // 1.7.168：吃内存换跟手 — 约 3GB / 10000 张已解码图（相对 166 再翻倍）。
-    if (cache.maximumSize < 10000) cache.maximumSize = 10000;
-    const targetBytes = 3072 * 1024 * 1024; // 3 GiB
+    // 收敛到 2000 张 / 256 MiB；超出按 ImageCache LRU 淘汰，降低 GC 与 LMK 风险。
+    if (cache.maximumSize < 2000) cache.maximumSize = 2000;
+    const targetBytes = 256 * 1024 * 1024; // 256 MiB
     if (cache.maximumSizeBytes < targetBytes) {
       cache.maximumSizeBytes = targetBytes;
     }
@@ -50,6 +52,9 @@ class CoverDecodedCache {
     final existing = _pins[key];
     if (existing != null) {
       existing.touch(++_clock);
+      // Map 保持插入顺序，移到末尾即 LRU。
+      _pins.remove(key);
+      _pins[key] = existing;
       return;
     }
     final stream = provider.resolve(configuration);
@@ -75,12 +80,9 @@ class CoverDecodedCache {
   }
 
   static void _trim() {
-    if (_pins.length <= maxPins) return;
-    final ordered = _pins.entries.toList()
-      ..sort((a, b) => a.value.touched.compareTo(b.value.touched));
-    final overflow = _pins.length - maxPins;
-    for (var i = 0; i < overflow; i++) {
-      _pins.remove(ordered[i].key)?.dispose();
+    while (_pins.length > maxPins) {
+      final oldest = _pins.keys.first;
+      _pins.remove(oldest)?.dispose();
     }
   }
 }

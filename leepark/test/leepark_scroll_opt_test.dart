@@ -9,6 +9,7 @@ import 'package:Lee_park/core/models.dart';
 import 'package:Lee_park/images/cover_decoded_cache.dart';
 import 'package:Lee_park/images/cover_retention.dart';
 import 'package:Lee_park/images/image_tasks.dart';
+import 'package:Lee_park/ui/widgets/image_scroll_binder.dart';
 import 'package:Lee_park/ui/widgets/paged_grid.dart';
 
 WorkItem _item(String id) =>
@@ -197,12 +198,13 @@ void main() {
     controller.dispose();
   });
 
-  
   test('CoverRevealGate allows scroll-disk claims with budget', () {
+    CoverRevealGate.debugReset();
     ImageScrollPressure.enter();
     expect(CoverRevealGate.tryClaim(), isFalse);
-    expect(CoverRevealGate.tryClaim(allowWhileScrolling: true), isTrue);
-    expect(CoverRevealGate.tryClaim(allowWhileScrolling: true), isTrue);
+    for (var i = 0; i < CoverRevealGate.perFrame; i++) {
+      expect(CoverRevealGate.tryClaim(allowWhileScrolling: true), isTrue);
+    }
     expect(CoverRevealGate.tryClaim(allowWhileScrolling: true), isFalse);
     ImageScrollPressure.leave();
   });
@@ -216,8 +218,9 @@ void main() {
 
   test('CoverRevealGate budgets claims per frame', () async {
     CoverRevealGate.debugReset();
-    expect(CoverRevealGate.tryClaim(), isTrue);
-    expect(CoverRevealGate.tryClaim(), isTrue);
+    for (var i = 0; i < CoverRevealGate.perFrame; i++) {
+      expect(CoverRevealGate.tryClaim(), isTrue);
+    }
     expect(CoverRevealGate.tryClaim(), isFalse);
     expect(CoverRevealGate.debugClaimedThisFrame, CoverRevealGate.perFrame);
 
@@ -337,7 +340,10 @@ void main() {
     ImageScrollPressure.useSchedulerPerformanceMode = false;
 
     ImageScrollPressure.enter();
-    expect(ImageScrollPressure.debugPerformanceMode, DartPerformanceMode.latency);
+    expect(
+      ImageScrollPressure.debugPerformanceMode,
+      DartPerformanceMode.latency,
+    );
     expect(modes, [DartPerformanceMode.latency]);
     ImageScrollPressure.enter();
     expect(modes, [DartPerformanceMode.latency]); // nested: no second request
@@ -345,7 +351,10 @@ void main() {
     expect(ImageScrollPressure.active, isTrue);
     expect(modes, [DartPerformanceMode.latency]);
     ImageScrollPressure.leave();
-    expect(ImageScrollPressure.debugPerformanceMode, DartPerformanceMode.balanced);
+    expect(
+      ImageScrollPressure.debugPerformanceMode,
+      DartPerformanceMode.balanced,
+    );
     expect(modes, [DartPerformanceMode.latency, DartPerformanceMode.balanced]);
   });
 
@@ -355,9 +364,16 @@ void main() {
     expect(tile.contains('_hovered'), isFalse);
     expect(tile.contains('CoverHero('), isTrue);
     // 滑动中不再拆掉/挂回 Hero，避免封面子树闪烁。
-    expect(tile.contains('if (ImageScrollPressure.active) return cover;'), isFalse);
-    expect(tile.contains('tag: _coverHeroTag'), isTrue);
-    expect(tile.contains('ListenableBuilder(') && tile.contains('ImageScrollPressure.listenable'), isFalse);
+    expect(
+      tile.contains('if (ImageScrollPressure.active) return cover;'),
+      isFalse,
+    );
+    expect(tile.contains('tag: coverHeroTag'), isTrue);
+    expect(
+      tile.contains('ListenableBuilder(') &&
+          tile.contains('ImageScrollPressure.listenable'),
+      isFalse,
+    );
   });
 
   test('cover image uses single-layer rounded container', () {
@@ -373,7 +389,9 @@ void main() {
     expect(common.contains('不清 ImageCache'), isTrue);
     expect(common.contains('unawaited(provider.evict())'), isFalse);
     expect(
-      common.contains('unawaited(ParkImage.url(widget.source, widget.url).evict())'),
+      common.contains(
+        'unawaited(ParkImage.url(widget.source, widget.url).evict())',
+      ),
       isFalse,
     );
   });
@@ -409,10 +427,7 @@ void main() {
   test('evictDecodedCovers skips protected visible or adjacent urls', () async {
     final calls = <String>[];
     final count = await evictDecodedCovers(
-      [
-        (source: 's', url: 'keep.jpg'),
-        (source: 's', url: 'drop.jpg'),
-      ],
+      [(source: 's', url: 'keep.jpg'), (source: 's', url: 'drop.jpg')],
       evict: (source, url) async {
         calls.add(url);
         return true;
@@ -440,7 +455,6 @@ void main() {
     expect(recycled, 1);
   });
 
-
   test('cover image pins decoded cache and uses RepaintBoundary', () {
     final common = File('lib/ui/widgets/common.dart').readAsStringSync();
     expect(common.contains('CoverDecodedCache.pin'), isTrue);
@@ -457,10 +471,11 @@ void main() {
   test('main configures CoverDecodedCache image limits', () {
     final main = File('lib/main.dart').readAsStringSync();
     expect(main.contains('CoverDecodedCache.ensureConfigured()'), isTrue);
-    final cache = File('lib/images/cover_decoded_cache.dart').readAsStringSync();
+    final cache = File('lib/images/cover_decoded_cache.dart')
+        .readAsStringSync();
     expect(cache.contains('maximumSizeBytes'), isTrue);
     expect(cache.contains('keepAlive()'), isTrue);
-    expect(cache.contains('maxPins = 2400'), isTrue);
+    expect(cache.contains('maxPins = 400'), isTrue);
   });
 
   test('CoverDecodedCache.ensureConfigured raises ImageCache limits', () {
@@ -470,8 +485,11 @@ void main() {
     CoverDecodedCache.ensureConfigured();
     expect(CoverDecodedCache.debugConfigured, isTrue);
     final imageCache = PaintingBinding.instance.imageCache;
-    expect(imageCache.maximumSize, greaterThanOrEqualTo(10000));
-    expect(imageCache.maximumSizeBytes, greaterThanOrEqualTo(3072 * 1024 * 1024));
+    expect(imageCache.maximumSize, greaterThanOrEqualTo(2000));
+    expect(
+      imageCache.maximumSizeBytes,
+      greaterThanOrEqualTo(256 * 1024 * 1024),
+    );
   });
 
   test('CoverImage sync memory hit and scroll disk gate', () {
@@ -484,8 +502,8 @@ void main() {
   });
 
   test('ContentTranslation skips OnVisible when translation idle', () {
-    final source =
-        File('lib/ui/widgets/content_translation.dart').readAsStringSync();
+    final source = File('lib/ui/widgets/content_translation.dart')
+        .readAsStringSync();
     expect(source.contains('needsRemoteMt'), isTrue);
     expect(source.contains('needsTagGuide'), isTrue);
     expect(source.contains('if (!needsRemoteMt && !needsTagGuide)'), isTrue);
@@ -496,7 +514,7 @@ void main() {
     expect(store.contains('existsOnDisk'), isTrue);
     expect(store.contains('_shardCount = 16'), isTrue);
     expect(store.contains('fileFor(cacheKey, partition: partition)'), isTrue);
-    expect(store.contains('await Isolate.run'), isFalse);
+    expect(store.contains('await Isolate.run'), isTrue);
     expect(store.contains('return Isolate.run'), isFalse);
     expect(store.contains('readAsBytes()'), isTrue);
     expect(store.contains('_ImageStoreRwLock'), isTrue);
@@ -508,17 +526,17 @@ void main() {
   });
 
   test('SubscriptionPostsPage caches visible posts and lazy-builds', () {
-    final source =
-        File('lib/ui/subscriptions/subscription_posts_page.dart').readAsStringSync();
+    final source = File('lib/ui/subscriptions/subscription_posts_page.dart')
+        .readAsStringSync();
     expect(source.contains('_visiblePosts'), isTrue);
     expect(source.contains('_rebuildVisiblePosts'), isTrue);
     expect(source.contains('ListView.builder'), isTrue);
     expect(source.contains('posts.where(_isVisible).toList()'), isFalse);
     expect(source.contains('_SubscriptionPostMediaStrip'), isTrue);
     expect(source.contains("static const _foldAt = 9"), isTrue);
-    final tile = source.split('class SubscriptionMediaTile')[1].split(
-      'class SubscriptionGalleryPage',
-    )[0];
+    final tile = source
+        .split('class SubscriptionMediaTile')[1]
+        .split('class SubscriptionGalleryPage')[0];
     expect(tile.contains('CoverImage('), isTrue);
     expect(tile.contains('ParkImage.url(source, media.preview)'), isFalse);
     expect(tile.contains('fit: BoxFit.cover'), isTrue);
@@ -531,15 +549,15 @@ void main() {
     expect(common.contains('clipBehavior: Clip.antiAlias'), isTrue);
     expect(common.contains('RepaintBoundary('), isTrue);
     expect(common.contains('CoverDecodedCache.pin'), isTrue);
-    final sub =
-        File('lib/ui/subscriptions/subscription_posts_page.dart').readAsStringSync();
+    final sub = File('lib/ui/subscriptions/subscription_posts_page.dart')
+        .readAsStringSync();
     expect(sub.contains('fit: BoxFit.cover,'), isTrue);
     expect(sub.contains('fit: BoxFit.contain,'), isTrue);
-    final meta =
-        File('lib/ui/metadata/metadata_sections.dart').readAsStringSync();
-    final gallery = meta.split('class _MetadataImagePageState')[1].split(
-      'class MetadataMagnets',
-    )[0];
+    final meta = File('lib/ui/metadata/metadata_sections.dart')
+        .readAsStringSync();
+    final gallery = meta
+        .split('class _MetadataImagePageState')[1]
+        .split('class MetadataMagnets')[0];
     expect(gallery.contains('fit: BoxFit.contain,'), isTrue);
   });
 
@@ -554,8 +572,172 @@ void main() {
       ),
       isFalse,
     );
-    expect(source.contains('final aspect = gridAspectFor(c.items, kind);'), isFalse);
+    expect(
+      source.contains('final aspect = gridAspectFor(c.items, kind);'),
+      isFalse,
+    );
     expect(source.contains('c.aspectRatioFor(kind)'), isTrue);
+  });
+
+  test(
+    'ImageScrollPressure dedupes scroll tokens and prunes disposed ones',
+    () {
+      final token = Object();
+      final other = Object();
+      var alive = true;
+      ImageScrollPressure.beginScroll(token, () => alive);
+      // 根级与子级 binder 收到同一条通知只计一次。
+      ImageScrollPressure.beginScroll(token, () => alive);
+      expect(ImageScrollPressure.active, isTrue);
+      ImageScrollPressure.endScroll(token);
+      expect(ImageScrollPressure.active, isFalse);
+      ImageScrollPressure.endScroll(token);
+      expect(ImageScrollPressure.active, isFalse);
+
+      // 滚动组件被销毁、结束通知丢失时，下一次通知会清理残留计数。
+      ImageScrollPressure.beginScroll(other, () => alive);
+      expect(ImageScrollPressure.active, isTrue);
+      alive = false;
+      ImageScrollPressure.keepAlive();
+      expect(ImageScrollPressure.active, isFalse);
+
+      alive = true;
+      ImageScrollPressure.beginScroll(other, () => alive);
+      ImageScrollPressure.enter();
+      ImageScrollPressure.reset(immediate: true);
+      expect(ImageScrollPressure.active, isFalse);
+    },
+  );
+
+  testWidgets('paged grid auto-loads despite stale global scroll pressure', (
+    tester,
+  ) async {
+    ImageScrollPressure.debugReset();
+    ImageScrollPressure.enter(); // 模拟上一页残留的忙碌计数
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var calls = 0;
+    final controller = PagedController((page, cursor) async {
+      calls++;
+      return _page(
+        [for (var i = 0; i < 24; i++) 'p$page-$i'],
+        page: page,
+        hasNext: page < 4,
+      );
+    }, source: 's');
+    addTearDown(controller.dispose);
+    await controller.refresh();
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) =>
+            ImageScrollBinder(allDepths: true, child: child!),
+        home: Scaffold(
+          body: ImageScrollBinder(
+            child: CustomScrollView(
+              slivers: [
+                PagedSliverGrid(controller: controller, kind: MediaKind.video),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.fling(
+      find.byType(CustomScrollView),
+      const Offset(0, -4000),
+      2000,
+    );
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(calls, greaterThanOrEqualTo(2));
+    expect(ImageScrollPressure.active, isTrue); // 全局残留仍在，但不影响翻页
+    ImageScrollPressure.debugReset();
+  });
+
+  testWidgets('paged grid preloads next page shortly before the end', (
+    tester,
+  ) async {
+    ImageScrollPressure.debugReset();
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var calls = 0;
+    final controller = PagedController((page, cursor) async {
+      calls++;
+      return _page(
+        [for (var i = 0; i < 48; i++) 'p$page-$i'],
+        page: page,
+        hasNext: page < 4,
+      );
+    }, source: 's');
+    addTearDown(controller.dispose);
+    await controller.refresh();
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CustomScrollView(
+            controller: scroll,
+            slivers: [
+              PagedSliverGrid(controller: controller, kind: MediaKind.video),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    // 停在底部之前一段距离，OnVisible 的纵向预加载范围应提前触发翻页。
+    final target = scroll.position.maxScrollExtent - 300;
+    scroll.jumpTo(target < 0 ? 0 : target);
+    await tester.pump();
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(calls, greaterThanOrEqualTo(2));
+    ImageScrollPressure.debugReset();
+  });
+
+  testWidgets('root and nested scroll binders keep pressure balanced', (
+    tester,
+  ) async {
+    ImageScrollPressure.debugReset();
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) =>
+            ImageScrollBinder(allDepths: true, child: child!),
+        home: Scaffold(
+          body: ImageScrollBinder(
+            child: ListView.builder(
+              itemCount: 50,
+              itemBuilder: (_, i) => SizedBox(height: 80, child: Text('$i')),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(ImageScrollPressure.active, isFalse);
+    final gesture = await tester.startGesture(const Offset(200, 500));
+    await gesture.moveBy(const Offset(0, -160));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(ImageScrollPressure.active, isTrue);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(ImageScrollPressure.active, isFalse);
+    ImageScrollPressure.debugReset();
   });
 
   test('1.7.166 pipeline binder root and decrypt pool', () {
@@ -568,7 +750,8 @@ void main() {
     expect(decrypt.contains('leepark-decrypt-'), isTrue);
     expect(decrypt.contains('await Isolate.run'), isFalse);
     expect(decrypt.contains('Isolate.spawn'), isTrue);
-    final binder = File('lib/ui/widgets/image_scroll_binder.dart').readAsStringSync();
+    final binder = File('lib/ui/widgets/image_scroll_binder.dart')
+        .readAsStringSync();
     expect(binder.contains('allDepths'), isTrue);
     final common = File('lib/ui/widgets/common.dart').readAsStringSync();
     expect(common.contains('不再 unpin'), isTrue);
@@ -582,5 +765,3 @@ void main() {
     expect(thumbs.contains('GridView.builder'), isFalse);
   });
 }
-
-

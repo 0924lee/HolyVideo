@@ -6,48 +6,77 @@ const _accountTtl = Duration(minutes: 10);
 
 /// Reads manifests, starts runtimes on first use, releases idle ones and routes every call.
 mixin _RuntimePool on _SourceRegistry {
+  /// WebView 创建/初始化一次只允许一个，避免首屏多货架同时拉起多个渲染进程造成主线程尖刺。
+  final _runtimeStartGate = SerialExecutor();
+
+  int get _runtimeLimit {
+    if (Platform.isAndroid || Platform.isIOS) return 3;
+    return _maxRuntimes;
+  }
+
   /// Reads a source's manifest without starting it: from the cache when the script and runtime
   /// are unchanged, otherwise by evaluating the script in a sandbox. Any running runtime for the
   /// key is discarded. [waitForInit] (installation) starts the runtime and waits for its `init`.
   @override
   Future<void> _load(InstalledSource s, {bool waitForInit = false}) async {
     try {
-      final code = decodeSourceScript(await _scriptFile(s.key).readAsBytes());
+      final scriptFile = _scriptFile(s.key);
       if (loader != null) {
+        final code = decodeSourceScript(await scriptFile.readAsBytes());
         s.manifest = await loader!(s.key, code, await _loadState(s.key));
       } else {
         _activations.remove(s.key)?.ignore();
         await JsEngine.instance.disposeRuntime(s.key);
-        final hash = sha256Hex(code);
         final runtimeHash = await JsEngine.instance.runtimeHash();
+        final stat = await scriptFile.stat();
+        final mtimeMs = stat.modified.millisecondsSinceEpoch;
         final cached = _manifestCache[s.key];
-        if (waitForInit && s.enabled) {
-          final activation = _start(s, code, waitForInit: true);
-          _activations[s.key] = activation;
-          await activation;
-        } else if (cached is Map &&
-            cached['sha256'] == hash &&
+        // 脚本文件 mtime/size 与缓存一致时无需每次启动重读并哈希整份脚本。
+        final cachedHit =
+            !waitForInit &&
+            cached is Map &&
             cached['runtime'] == runtimeHash &&
-            cached['manifest'] is Map) {
+            cached['mtimeMs'] == mtimeMs &&
+            cached['size'] == stat.size &&
+            cached['sha256'] is String &&
+            cached['manifest'] is Map;
+        if (cachedHit) {
           s.manifest = SourceManifest(
             (cached['manifest'] as Map).cast<String, dynamic>(),
           );
         } else {
-          final info = await JsEngine.instance.probe(code);
-          if (info.key != s.key) {
-            throw SourceError(
-              'CONFIG',
-              '脚本注册的标识（{script}）与安装记录（{installed}）不一致',
-              params: {'script': info.key, 'installed': s.key},
+          final code = decodeSourceScript(await scriptFile.readAsBytes());
+          final hash = sha256Hex(code);
+          if (waitForInit && s.enabled) {
+            final activation = _runtimeStartGate.run(
+              () => _start(s, code, waitForInit: true),
             );
+            _activations[s.key] = activation;
+            await activation;
+          } else if (cached is Map &&
+              cached['sha256'] == hash &&
+              cached['runtime'] == runtimeHash &&
+              cached['manifest'] is Map) {
+            s.manifest = SourceManifest(
+              (cached['manifest'] as Map).cast<String, dynamic>(),
+            );
+          } else {
+            final info = await JsEngine.instance.probe(code);
+            if (info.key != s.key) {
+              throw SourceError(
+                'CONFIG',
+                '脚本注册的标识（{script}）与安装记录（{installed}）不一致',
+                params: {'script': info.key, 'installed': s.key},
+              );
+            }
+            s.manifest = SourceManifest(info.manifest);
           }
-          s.manifest = SourceManifest(info.manifest);
+          _cacheManifest(s, hash: hash, runtime: runtimeHash, stat: stat);
         }
         SourceCompatibility.validate(
           s.manifest!.json,
           await SourceCompatibility.currentVersion(),
         );
-        _cacheManifest(s, hash: hash, runtime: runtimeHash);
         final account = cached is Map ? cached['account'] : null;
         if (s.account == null && account is Map) {
           s.accountListenable.value = AccountStatus(
@@ -69,12 +98,21 @@ mixin _RuntimePool on _SourceRegistry {
   }
 
   @override
-  void _cacheManifest(InstalledSource s, {String? hash, String? runtime}) {
+  void _cacheManifest(
+    InstalledSource s, {
+    String? hash,
+    String? runtime,
+    FileStat? stat,
+  }) {
     final entry = {
       ...?(_manifestCache[s.key] as Map?)?.cast<String, dynamic>(),
     };
     if (hash != null) entry['sha256'] = hash;
     if (runtime != null) entry['runtime'] = runtime;
+    if (stat != null) {
+      entry['mtimeMs'] = stat.modified.millisecondsSinceEpoch;
+      entry['size'] = stat.size;
+    }
     if (s.manifest != null) entry['manifest'] = s.manifest!.json;
     final account = s.account;
     if (account != null) {
@@ -127,16 +165,15 @@ mixin _RuntimePool on _SourceRegistry {
     if (running != null) return running;
     final s = _sources[key];
     if (s == null) return Future.error(SourceError('CONFIG', '站点未安装'));
+    if (_activations.length >= _runtimeLimit) {
+      _trimRuntimes(forNew: true);
+    }
     late final Future<void> activation;
     activation = () async {
       final code = decodeSourceScript(await _scriptFile(key).readAsBytes());
-      await _start(s, code);
-      if (_backgroundKeys == null &&
-          s.manifest?.can('status') == true &&
-          s.manifest?.account?.required != true) {
-        // First use after launch: refresh the account once the runtime is up.
-        refreshAccount(key).ignore();
-      }
+      await _runtimeStartGate.run(() => _start(s, code));
+      // 可选账号状态改为进入登录/站点设置时按需刷新，避免首次打开内容时
+      // 为展示“已登录”额外串行阻塞多个浏览器请求。
     }();
     _activations[key] = activation;
     activation.catchError((Object _) {
@@ -159,7 +196,7 @@ mixin _RuntimePool on _SourceRegistry {
   /// Releases runtimes that have been idle for a while, and the least recently used ones beyond
   /// [_maxRuntimes]. A runtime with calls in flight, or one retained by a visible source page,
   /// is never released.
-  void _trimRuntimes({DateTime? now}) {
+  void _trimRuntimes({DateTime? now, bool forNew = false}) {
     now ??= DateTime.now();
     bool idle(String key) =>
         !_changingSources.contains(key) &&
@@ -171,12 +208,11 @@ mixin _RuntimePool on _SourceRegistry {
           _lastUsed[b] ?? DateTime(0),
         ),
       );
-    var excess = _activations.length - _maxRuntimes;
+    var excess = _activations.length - _runtimeLimit + (forNew ? 1 : 0);
     for (final key in running) {
       final last = _lastUsed[key] ?? DateTime(0);
       final stale = now.difference(last) > _runtimeIdle;
-      final over =
-          excess > 0 && now.difference(last) > const Duration(seconds: 20);
+      final over = excess > 0;
       if (!stale && !over) continue;
       excess--;
       // Removing the activation synchronously means a call that starts now builds a new runtime.
@@ -319,15 +355,6 @@ mixin _RuntimePool on _SourceRegistry {
       await cancellation?.cancel();
       if (isRead) _readRequests[key]?.remove(readToken);
       _lastUsed[key] = DateTime.now();
-      final checked = _accountCheckedAt[key];
-      if (readToken?.isCancelled != true &&
-          _backgroundKeys == null &&
-          !method.startsWith('account.') &&
-          manifest(key)?.can('status') == true &&
-          (checked == null ||
-              DateTime.now().difference(checked) > _accountTtl)) {
-        refreshAccount(key).ignore();
-      }
     }
   }
 }
