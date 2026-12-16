@@ -14,6 +14,9 @@ import com.holyvideo.app.data.PlaybackSelection
 import com.holyvideo.app.data.SettingLatch
 import com.holyvideo.app.data.SettingsStore
 import com.holyvideo.app.player.PlaybackDebug
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -24,6 +27,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class FeedUi(
     val loading: Boolean = true,
@@ -40,6 +44,7 @@ data class FeedUi(
     val player: PlayerSettings = PlayerSettings(),
     val playerReady: Boolean = false,
     val emptyHint: String = "",
+    val clipSignature: String = "",
 )
 
 class FeedViewModel(app: Application) : AndroidViewModel(app) {
@@ -233,7 +238,15 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         if (_ui.value.clips.isEmpty()) {
             _ui.update { it.copy(loading = true) }
         }
-        val clips = repository.clips(catalogId, account)
+        val (clips, accounts, title) = coroutineScope {
+            val clipsJob = async { repository.clips(catalogId, account) }
+            val accountsJob = async { repository.accounts(catalogId) }
+            val titleJob = async { repository.describe(catalogId) }
+            Triple(clipsJob.await(), accountsJob.await(), titleJob.await())
+        }
+        val signature = withContext(Dispatchers.Default) {
+            clips.joinToString("|") { "${it.catalogId}:${it.itemKey}:${it.mp4Url}" }
+        }
         val key = "$catalogId|$account"
         val anchor = if (key != lastKey) {
             lastKey = key
@@ -249,15 +262,16 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update {
             it.copy(
                 loading = false,
-                title = repository.describe(catalogId),
+                title = title,
                 accountLabel = account.ifBlank { "全部账号" },
                 catalogId = catalogId,
                 account = account,
-                accounts = repository.accounts(catalogId),
+                accounts = accounts,
                 clips = clips,
                 anchorIndex = anchor,
                 selectionKey = key,
                 emptyHint = hint,
+                clipSignature = signature,
             )
         }
     }

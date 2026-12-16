@@ -7,24 +7,29 @@ import io.github.nihildigit.pikpak.FileKind
 import io.github.nihildigit.pikpak.FileStat
 import io.github.nihildigit.pikpak.MediaVariant
 import io.github.nihildigit.pikpak.PikPakClient
-import io.github.nihildigit.pikpak.PikPakFileCache
-import io.github.nihildigit.pikpak.PikPakFileHandle
 import io.github.nihildigit.pikpak.PikPakStreamReader
+import io.github.nihildigit.pikpak.RangeAttempt
 import io.github.nihildigit.pikpak.StreamRole
+import io.github.nihildigit.pikpak.batchGetFileDetails
+import io.github.nihildigit.pikpak.fetchHighAvailabilityConfig
 import io.github.nihildigit.pikpak.fileHandle
 import io.github.nihildigit.pikpak.getFile
-import com.holyvideo.app.player.PlaybackDebug
 import io.github.nihildigit.pikpak.listFilesPaged
+import com.holyvideo.app.player.PlaybackDebug
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 class PikPakBusyException : Exception("正在登录")
 
@@ -33,7 +38,9 @@ data class PikPakFolder(val id: String, val name: String)
 data class PikPakWarm(
     val ref: PikPakRef,
     val mediaId: String?,
-    val bytes: Long,
+    val bytes: Long = 0L,
+    val tier: PikPakWarmTier = PikPakWarmTier.FULL,
+    val ahead: Boolean? = null,
 )
 
 /**
@@ -41,7 +48,8 @@ data class PikPakWarm(
  * cache is the same cache ExoPlayer reads. Signed CDN URLs stay inside the SDK.
  */
 class PikPakHub private constructor(context: Context) {
-    private val secrets = PikPakCredentialStore(context.applicationContext)
+    private val appContext = context.applicationContext
+    private val secrets = PikPakCredentialStore(appContext)
     private val store = secrets.sessionStore()
     private val gate = PikPakLoginGate()
     private val mutex = Mutex()
@@ -57,18 +65,21 @@ class PikPakHub private constructor(context: Context) {
         requireClient().getFile(fileId).also { rememberQualities(fileId, it) }
     }
     private val thumbs = PikPakThumbBatch(scope)
+    private val metadata = PikPakMetadataStore(
+        File(appContext.noBackupFilesDir, "pikpak_playback_metadata.json"),
+        scope,
+    )
+    private val blockStore = PikPakBlockStore(
+        File(appContext.noBackupFilesDir, "pikpak_playback_cache"),
+    )
 
     /** Access order, so the slot read last is the last to close. Guarded by itself. */
-    private val caches = LinkedHashMap<String, Opened>(8, 0.75f, true)
-    private val opening = SingleFlight<String, Opened>(scope)
-
+    private val sessions = LinkedHashMap<String, PikPakSession>(8, 0.75f, true)
+    private val opening = SingleFlight<String, PikPakSession>(scope)
+    private val warmLock = Any()
+    private val warmSlots = LinkedHashMap<String, WarmSlot>()
     @Volatile
-    private var playingKey: String? = null
-
-    @Volatile
-    private var currentKey: String? = null
-    private var warmJob: Job? = null
-    private val warmTasks = mutableListOf<Deferred<Unit>>()
+    private var activeKey: String? = null
 
     fun hasSavedSession(): Boolean = secrets.hasSession()
 
@@ -85,8 +96,13 @@ class PikPakHub private constructor(context: Context) {
                 client?.login()
                 accountName = name
                 restoredFor = name
+                runCatching { metadata.ensureLoaded() }
+                runCatching { client?.setTransportMemoryBudgetBytes(256L * 1024 * 1024) }
+                scope.launch {
+                    runCatching { client?.fetchHighAvailabilityConfig() }
+                }
                 name
-            } catch (error: kotlinx.coroutines.CancellationException) {
+            } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
                 null
@@ -96,9 +112,11 @@ class PikPakHub private constructor(context: Context) {
 
     suspend fun login(account: String, password: String, remember: Boolean): String {
         val name = account.trim()
-        if (name.isBlank() || password.isBlank()) throw IllegalArgumentException("账号和密码都要填。")
+        if (name.isBlank() || password.isBlank()) throw IllegalArgumentException("账号和密码都要填")
         if (!gate.tryStart()) throw PikPakBusyException()
         try {
+            cancelWarm()
+            closeSessions()
             closeClient()
             val signing = clientFor(name, password)
             try {
@@ -116,6 +134,9 @@ class PikPakHub private constructor(context: Context) {
                     client?.login()
                 }
                 restoredFor = name
+                runCatching { metadata.ensureLoaded() }
+                runCatching { client?.setTransportMemoryBudgetBytes(256L * 1024 * 1024) }
+                scope.launch { runCatching { client?.fetchHighAvailabilityConfig() } }
                 return session.sub.ifBlank { name }
             } catch (error: Throwable) {
                 if (client != null && client !== signing) closeClient()
@@ -133,28 +154,36 @@ class PikPakHub private constructor(context: Context) {
     suspend fun logout() {
         val name = accountName.ifBlank { secrets.lastAccount() }
         cancelWarm()
-        closeCaches()
+        closeSessions()
         forgetLookups()
         if (name.isNotBlank()) store.clear(name)
         secrets.clearLastAccount()
         closeClient()
         accountName = ""
+        withContext(Dispatchers.IO) {
+            runCatching { blockStore.clear() }
+            metadata.clear()
+        }
     }
 
     suspend fun forget() {
         cancelWarm()
-        closeCaches()
+        closeSessions()
         forgetLookups()
         closeClient()
         secrets.forgetAll()
         accountName = ""
+        withContext(Dispatchers.IO) {
+            runCatching { blockStore.clear() }
+            metadata.clear()
+        }
     }
 
     suspend fun listFolders(
         parentId: String,
         onPage: (shown: List<PikPakFolder>, more: Boolean) -> Unit = { _, _ -> },
     ): List<PikPakFolder> {
-        val current = requireClient()
+        val current = ensureClient()
         val folderOnly = mapOf(FileFilter.kind(FileKind.FOLDER))
         return PikPakFolderPages.collect(
             load = { token ->
@@ -174,7 +203,7 @@ class PikPakHub private constructor(context: Context) {
         shouldContinue: () -> Boolean,
         folderPath: String = title,
     ): PikPakCollectResult {
-        val current = requireClient()
+        val current = ensureClient()
         val session = current.login()
         val accountId = session.sub.ifBlank { accountName }
         scan("start")
@@ -195,7 +224,7 @@ class PikPakHub private constructor(context: Context) {
                 },
                 shouldContinue = shouldContinue,
             )
-        } catch (error: kotlinx.coroutines.CancellationException) {
+        } catch (error: CancellationException) {
             scan("cancel", "reason" to "scope")
             throw error
         } catch (error: Exception) {
@@ -237,67 +266,338 @@ class PikPakHub private constructor(context: Context) {
 
     fun cachedQualities(fileId: String): List<PikPakQuality> = qualities[fileId].orEmpty()
 
-    suspend fun openReader(gcid: String, fileId: String, mediaId: String?): PikPakStreamReader {
-        playingKey = PikPakSlots.key(gcid, mediaId)
-        val opened = cacheFor(gcid, fileId, mediaId)
-        return opened.cache.openStream(StreamRole.FOREGROUND)
+    /** Returns the shared session for one content variant, opening it if needed. */
+    internal suspend fun sessionFor(
+        gcid: String,
+        fileId: String,
+        mediaId: String?,
+        pin: Boolean = false,
+    ): PikPakSession {
+        val key = PikPakSlots.key(gcid, mediaId)
+        synchronized(sessions) { sessions[key] }?.let { existing ->
+            if (pin) existing.markPinned(true)
+            if (activeKey == key && !existing.active) existing.activate()
+            return existing
+        }
+        val session = opening.join(key) {
+            synchronized(sessions) { sessions[key] }?.let { existing ->
+                if (pin) existing.markPinned(true)
+                if (activeKey == key && !existing.active) existing.activate()
+                return@join existing
+            }
+            val current = ensureClient()
+            metadata.ensureLoaded()
+            val detail = details.get(fileId)
+            val knownSize = metadata.knownStreamSize(gcid, mediaId)
+                ?: current.knownStreamSize(gcid, mediaId?.takeIf { it.isNotBlank() } ?: "origin")
+            val handle = current.fileHandle(
+                detail = detail,
+                mediaId = mediaId,
+                streamSize = knownSize,
+                onRangeAttempt = ::logRangeAttempt,
+            )
+            val cache = try {
+                handle.openCache(blockStore = blockStore)
+            } catch (error: Throwable) {
+                handle.close()
+                throw error
+            }
+            val demand = current.openTransferDemand(
+                io.github.nihildigit.pikpak.ConsumerIntent(
+                    epoch = 0L,
+                    service = io.github.nihildigit.pikpak.ServiceIntent.PREFETCH,
+                    bufferBudget = PikPakSession.PREFETCH_BUDGET,
+                ),
+            )
+            val variant = detail.medias.firstOrNull { if (mediaId == null) it.isOrigin else it.mediaId == mediaId }
+            val video = variant?.video
+            val bitRate = video?.bitRate?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt() ?: 0
+            val created = PikPakSession(
+                gcid = gcid,
+                fileId = fileId,
+                mediaId = mediaId,
+                handle = handle,
+                cache = cache,
+                demand = demand,
+                bitRate = bitRate,
+            )
+            metadata.remember(
+                gcid = gcid,
+                fileId = fileId,
+                mediaId = mediaId,
+                size = cache.size,
+                width = video?.width ?: 0,
+                height = video?.height ?: 0,
+                bitRate = bitRate,
+                durationMs = (detail.params["duration"]?.toLongOrNull() ?: video?.duration ?: 0L)
+                    .let { if (it > 0L && it < 100_000L) it * 1000L else it },
+            )
+            metadata.rememberStreamSize(gcid, mediaId, cache.size)
+            if (pin) created.markPinned(true)
+            if (activeKey == key) {
+                created.activate()
+            } else {
+                created.prefetchIntent()
+            }
+            val closing = synchronized(sessions) {
+                sessions[key] = created
+                val keep = sessions.values
+                    .filter { it.active || it.pinned || it.activeReaders > 0 }
+                    .map { it.key }
+                    .toSet() + key
+                PikPakSlots.victims(sessions.keys.toList(), keep, max = PikPakSlots.SESSION_MAX)
+                    .mapNotNull { sessions.remove(it) }
+            }
+            closing.forEach { item -> item.close() }
+            created
+        }
+        if (pin) session.markPinned(true)
+        if (activeKey == key && !session.active) session.activate()
+        return session
+    }
+
+    private fun logRangeAttempt(attempt: RangeAttempt) {
+        val outcome = attempt.outcome.toString()
+        val reason = attempt.endReason?.toString().orEmpty()
+        val ttfbMs = attempt.timeToFirstByte?.inWholeMilliseconds ?: 0L
+        val slow = ttfbMs >= 1_500L
+        val fault = outcome != "Complete" && outcome != "Cancelled" && reason != "Withdrawn" &&
+            reason != "Preempted" && reason != "BoundaryStop" && reason != "OptimizedReplacement"
+        if (!slow && !fault) return
+        PlaybackDebug.note(
+            "pp-range",
+            "outcome" to outcome,
+            "reason" to reason,
+            "start" to attempt.start.toString(),
+            "delivered" to attempt.delivered.toString(),
+            "ttfb" to ttfbMs.toString(),
+            "priority" to attempt.priority.toString(),
+            "retries" to attempt.retries.toString(),
+        )
     }
 
     /**
-     * Opens the playing item's handle first (the player shares it), then the
-     * neighbors' handles and a head prefetch. Called right after the player is
-     * handed the playing item, so the next item is ready before the swipe.
+     * Diffs the warm window instead of cancelling every prefetch on each page.
+     * Each slot keeps its own TransferDemand and prefetch tasks.
      */
-    fun warm(current: PikPakWarm?, items: List<PikPakWarm>) {
-        cancelWarm()
-        currentKey = current?.let { PikPakSlots.key(it.ref.gcid, it.mediaId) }
-        if (items.isEmpty()) return
-        warmJob = scope.launch {
-            if (current != null) {
-                try {
-                    cacheFor(current.ref.gcid, current.ref.fileId, current.mediaId)
-                } catch (error: kotlinx.coroutines.CancellationException) {
-                    throw error
-                } catch (_: Exception) {
+    fun warmWindow(current: PikPakWarm?, items: List<PikPakWarm>) {
+        val desired = LinkedHashMap<String, PikPakWarm>()
+        current?.let { desired[PikPakSlots.key(it.ref.gcid, it.mediaId)] = it.copy(tier = PikPakWarmTier.FULL) }
+        items.forEach { item -> desired[PikPakSlots.key(item.ref.gcid, item.mediaId)] = item }
+        val removed = ArrayList<WarmSlot>()
+        val added = ArrayList<WarmSlot>()
+        synchronized(warmLock) {
+            val iterator = warmSlots.entries.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                val want = desired[entry.key]
+                val existing = entry.value
+                if (want == null || existing.tier != want.tier || existing.mediaId != want.mediaId ||
+                    existing.ref.fileId != want.ref.fileId
+                ) {
+                    removed += existing
+                    iterator.remove()
+                } else {
+                    desired.remove(entry.key)
                 }
             }
-            for (item in items) {
+            for ((key, want) in desired) {
+                val slot = WarmSlot(key, want.ref, want.mediaId, want.tier, want.ahead)
+                warmSlots[key] = slot
+                added += slot
+            }
+        }
+        removed.forEach { cancelSlot(it) }
+        if (added.isEmpty()) return
+        val batch = scope.async {
+            runCatching { prefetchDetails(added.map { it.ref.fileId }) }
+        }
+        added.forEach { slot ->
+            val job = scope.launch {
+                if (!synchronized(warmLock) { warmSlots[slot.key] === slot }) return@launch
+                runCatching { batch.await() }
                 if (!isActive) return@launch
-                val opened = try {
-                    cacheFor(item.ref.gcid, item.ref.fileId, item.mediaId)
-                } catch (error: kotlinx.coroutines.CancellationException) {
+                val session = try {
+                    sessionFor(slot.ref.gcid, slot.ref.fileId, slot.mediaId, pin = true)
+                } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
                     PlaybackDebug.note("pp-warm", "skip" to "open", "type" to scanDetail(error))
-                    continue
+                    return@launch
                 }
-                val bytes = PikPakWarmPlan.headBytes(item.bytes, opened.cache.size)
-                if (bytes == null) {
+                val stillCurrent = synchronized(warmLock) { warmSlots[slot.key] === slot }
+                if (!stillCurrent) return@launch
+                slot.session = session
+                session.markPinned(true)
+                val size = session.size
+                if (size <= 0L) {
                     PlaybackDebug.note("pp-warm", "skip" to "size-0")
-                    continue
+                    return@launch
                 }
-                val task = opened.cache.prefetch(listOf(0L until bytes), StreamRole.BACKGROUND)
-                synchronized(warmTasks) { warmTasks += task }
+                val transcode = slot.mediaId != null
+                if (session.active) {
+                    // A playing item already has a demand; only prioritize its trailing index while waiting.
+                    if (session.state == PikPakSessionState.WAITING) {
+                        PikPakWarmPlan.tailRange(size, transcode, slot.tier)?.let { tail ->
+                            addTask(
+                                slot,
+                                session.cache.prefetch(
+                                    listOf(tail),
+                                    StreamRole.FOREGROUND,
+                                    PikPakStreamReader.INDEX_PRIORITY,
+                                ),
+                            )
+                        }
+                    }
+                    return@launch
+                }
+                session.prefetchIntent()
+                val head = PikPakWarmPlan.headRange(size, transcode, slot.tier)
+                val tail = PikPakWarmPlan.tailRange(size, transcode, slot.tier)
+                if (head != null) {
+                    addTask(slot, session.cache.prefetch(listOf(head), owner = session.demand))
+                }
+                if (tail != null && (head == null || tail.first > head.last)) {
+                    addTask(
+                        slot,
+                        session.cache.prefetch(
+                            listOf(tail),
+                            StreamRole.FOREGROUND,
+                            PikPakStreamReader.INDEX_PRIORITY,
+                        ),
+                    )
+                }
             }
+            val stillCurrentJob = synchronized(warmLock) {
+                if (warmSlots[slot.key] === slot) {
+                    slot.job = job
+                    true
+                } else {
+                    false
+                }
+            }
+            if (!stillCurrentJob) job.cancel()
         }
     }
 
+    /** Legacy entry point used by older call sites. */
+    fun warm(current: PikPakWarm?, items: List<PikPakWarm>) {
+        warmWindow(current, items)
+    }
+
+    private fun addTask(slot: WarmSlot, task: Deferred<Unit>) {
+        synchronized(slot.tasks) { slot.tasks += task }
+    }
+
     fun cancelWarm() {
-        warmJob?.cancel()
-        warmJob = null
-        val tasks = synchronized(warmTasks) {
-            val copy = warmTasks.toList()
-            warmTasks.clear()
+        val slots = synchronized(warmLock) {
+            val copy = warmSlots.values.toList()
+            warmSlots.clear()
             copy
         }
-        tasks.forEach { it.cancel() }
+        slots.forEach { cancelSlot(it) }
+    }
+
+    private fun cancelSlot(slot: WarmSlot) {
+        slot.job?.cancel()
+        slot.job = null
+        val tasks = synchronized(slot.tasks) {
+            val copy = slot.tasks.toList()
+            slot.tasks.clear()
+            copy
+        }
+        tasks.forEach { runCatching { it.cancel() } }
+        slot.session?.markPinned(false)
+    }
+
+    /** Promote an existing session immediately when its page becomes the target. */
+    fun prioritize(gcid: String, fileId: String, mediaId: String?): Boolean {
+        val key = PikPakSlots.key(gcid, mediaId)
+        val existing = synchronized(sessions) { sessions[key] } ?: return false
+        if (existing.fileId != fileId) return false
+        activeKey = key
+        val others = synchronized(sessions) { sessions.values.filter { it.key != key } }
+        others.forEach { it.deactivate() }
+        existing.activate()
+        return true
+    }
+
+    fun activate(url: String) {
+        val parsed = PikPakPlayback.parse(url) ?: return
+        val key = PikPakSlots.key(parsed.first, parsed.third)
+        activeKey = key
+        val existing = synchronized(sessions) { sessions[key] }
+        val others = synchronized(sessions) { sessions.values.filter { it.key != key } }
+        others.forEach { it.deactivate() }
+        existing?.activate()
+    }
+
+    fun deactivateAll() {
+        activeKey = null
+        val all = synchronized(sessions) { sessions.values.toList() }
+        all.forEach { it.deactivate() }
+    }
+
+    fun pauseActive() {
+        sessionForUrlKey(activeKey)?.paused()
+    }
+
+    fun markWaiting(url: String) {
+        sessionForUrl(url)?.waiting()
+    }
+
+    fun markPlaying(url: String) {
+        sessionForUrl(url)?.playing()
+    }
+
+    fun markPaused(url: String) {
+        sessionForUrl(url)?.paused()
+    }
+
+    fun reportBuffer(url: String, positionMs: Long, bufferedMs: Long, durationMs: Long) {
+        sessionForUrl(url)?.reportBuffer(positionMs, bufferedMs, durationMs)
+    }
+
+    private fun sessionForUrl(url: String): PikPakSession? {
+        val parsed = PikPakPlayback.parse(url) ?: return null
+        return sessionForUrlKey(PikPakSlots.key(parsed.first, parsed.third))
+    }
+
+    private fun sessionForUrlKey(key: String?): PikPakSession? {
+        if (key.isNullOrBlank()) return null
+        return synchronized(sessions) { sessions[key] }
+    }
+
+    private suspend fun prefetchDetails(fileIds: List<String>) {
+        val ids = fileIds.filter { it.isNotBlank() }.distinct()
+        if (ids.isEmpty()) return
+        val current = ensureClient()
+        for (chunk in ids.chunked(100)) {
+            val loaded = current.batchGetFileDetails(chunk, usage = "PLAY")
+            loaded.forEach { detail ->
+                val id = detail.id
+                if (id.isNotBlank()) {
+                    details.put(id, detail)
+                    rememberQualities(id, detail)
+                }
+            }
+        }
     }
 
     /** One listing of the parent folder answers every expired cover in it. */
     suspend fun refreshThumbnail(mediaKey: String): String {
         val ref = PikPakRef.parse(mediaKey) ?: return ""
-        val current = client ?: return ""
+        val current = try {
+            ensureClient()
+        } catch (_: Exception) {
+            return ""
+        }
         return thumbs.link(ref.folderId, ref.fileId) { folderId -> folderThumbs(current, folderId) }
+    }
+
+    fun cachedThumbnail(mediaKey: String): String {
+        val ref = PikPakRef.parse(mediaKey) ?: return ""
+        return thumbs.cached(ref.folderId, ref.fileId)
     }
 
     private suspend fun folderThumbs(current: PikPakClient, folderId: String): Map<String, String> {
@@ -347,38 +647,6 @@ class PikPakHub private constructor(context: Context) {
         PlaybackDebug.note("pp-scan", "step" to step, *fields)
     }
 
-    /**
-     * No lock is held across the network: a neighbor's detail request and
-     * length probe cannot make the playing item's first read wait.
-     */
-    private suspend fun cacheFor(gcid: String, fileId: String, mediaId: String?): Opened {
-        val key = PikPakSlots.key(gcid, mediaId)
-        synchronized(caches) { caches[key] }?.let { return it }
-        return opening.join(key) {
-            synchronized(caches) { caches[key] }?.let { return@join it }
-            val current = requireClient()
-            val detail = details.get(fileId)
-            val handle = current.fileHandle(detail, mediaId = mediaId)
-            val cache = try {
-                handle.openCache()
-            } catch (error: Throwable) {
-                handle.close()
-                throw error
-            }
-            val opened = Opened(handle, cache)
-            val closing = synchronized(caches) {
-                caches[key] = opened
-                val keep = setOfNotNull(key, playingKey, currentKey)
-                PikPakSlots.victims(caches.keys.toList(), keep).mapNotNull { caches.remove(it) }
-            }
-            closing.forEach { old ->
-                old.cache.close()
-                old.handle.close()
-            }
-            opened
-        }
-    }
-
     private fun rememberQualities(fileId: String, detail: FileDetail) {
         val drafts = detail.medias.mapNotNull { variant -> draftOf(variant) }
         qualities[fileId] = PikPakQualities.fromDrafts(drafts).ifEmpty {
@@ -390,6 +658,12 @@ class PikPakHub private constructor(context: Context) {
         details.clear()
         thumbs.clear()
         qualities.clear()
+    }
+
+    private suspend fun ensureClient(): PikPakClient {
+        client?.let { return it }
+        restore()
+        return client ?: throw IllegalStateException("请先登录网盘")
     }
 
     private suspend fun open(account: String) {
@@ -408,25 +682,22 @@ class PikPakHub private constructor(context: Context) {
             passwordSupplier = saved?.let { value -> { value } },
             sessionStore = store,
             explicitDeviceId = secrets.deviceId(account),
+            transportMemoryBudgetBytes = 256L * 1024 * 1024,
         )
     }
 
     private fun requireClient(): PikPakClient {
-        return client ?: throw IllegalStateException("请先登录网盘。")
+        return client ?: throw IllegalStateException("请先登录网盘")
     }
 
-    private fun closeCaches() {
-        val closing = synchronized(caches) {
-            val all = caches.values.toList()
-            caches.clear()
+    private fun closeSessions() {
+        val closing = synchronized(sessions) {
+            val all = sessions.values.toList()
+            sessions.clear()
             all
         }
-        playingKey = null
-        currentKey = null
-        closing.forEach { opened ->
-            opened.cache.close()
-            opened.handle.close()
-        }
+        activeKey = null
+        closing.forEach { session -> session.close() }
     }
 
     private fun closeClient() {
@@ -435,7 +706,17 @@ class PikPakHub private constructor(context: Context) {
         client = null
     }
 
-    private data class Opened(val handle: PikPakFileHandle, val cache: PikPakFileCache)
+    private class WarmSlot(
+        val key: String,
+        val ref: PikPakRef,
+        val mediaId: String?,
+        val tier: PikPakWarmTier,
+        val ahead: Boolean?,
+    ) {
+        var job: Job? = null
+        var session: PikPakSession? = null
+        val tasks = ArrayList<Deferred<Unit>>()
+    }
 
     companion object {
         @Volatile

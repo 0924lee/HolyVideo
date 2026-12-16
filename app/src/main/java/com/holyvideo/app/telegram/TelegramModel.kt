@@ -203,8 +203,11 @@ object TelegramPlayback {
     const val PLAY_AHEAD = 8L * 1024L * 1024L
     const val NEIGHBOR_READY = 1L * 1024L * 1024L
     const val NEIGHBOR_PREFIX = 8L * 1024L * 1024L
+    const val NEIGHBOR_BEHIND_PREFIX = 8L * 1024L * 1024L
     const val PRIORITY_CURRENT = 32
     const val PRIORITY_YIELD = 12
+    /** Below all normal neighbor priorities; used while the visible stream is low on buffer. */
+    const val THROTTLED_NEIGHBOR_PRIORITY = 3
     private const val SCHEME = "holyvideo-tg"
 
     fun streamUrl(fileId: Int): String = "$SCHEME://$fileId"
@@ -282,12 +285,18 @@ object TelegramPlayback {
     /** 0 means TDLib keeps downloading. Neighbors stop after a short prefix. */
     fun downloadLimit(slot: TelegramSlot, expected: Long): Long = when (slot) {
         TelegramSlot.Current -> 0L
-        TelegramSlot.Next, TelegramSlot.Previous, TelegramSlot.Ahead -> neighborLimit(expected)
+        TelegramSlot.Next -> neighborLimit(expected)
+        TelegramSlot.Previous, TelegramSlot.Ahead -> behindLimit(expected)
     }
 
     fun neighborLimit(expected: Long): Long {
         if (expected <= 0L) return NEIGHBOR_PREFIX
         return minOf(NEIGHBOR_PREFIX, expected)
+    }
+
+    fun behindLimit(expected: Long): Long {
+        if (expected <= 0L) return NEIGHBOR_BEHIND_PREFIX
+        return minOf(NEIGHBOR_BEHIND_PREFIX, expected)
     }
 
     fun startPrefix(expected: Long): Long {

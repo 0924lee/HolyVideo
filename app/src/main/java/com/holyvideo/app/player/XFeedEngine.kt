@@ -17,6 +17,12 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultAllocator
+import com.holyvideo.app.pikpak.PikPakHub
+import com.holyvideo.app.pikpak.PikPakPlayback
+import com.holyvideo.app.pikpak.PikPakStreamSource
+import com.holyvideo.app.telegram.TelegramClient
+import com.holyvideo.app.telegram.TelegramPlayback
+import com.holyvideo.app.telegram.TelegramStreamSource
 import tv.danmaku.ijk.media.exo2.ExoSourceManager
 
 internal interface XPlaybackListener {
@@ -56,6 +62,7 @@ internal interface XBoundPlayback {
     fun isEnded(): Boolean
     fun isBuffering(): Boolean
     fun hasRenderedFrame(): Boolean
+    fun bufferedPosition(): Long = 0L
 }
 
 /**
@@ -63,9 +70,12 @@ internal interface XBoundPlayback {
  * or replaces the media item. Telegram does not use this class.
  */
 @OptIn(UnstableApi::class)
-internal class XFeedEngine(context: Context) : XEngine {
+internal class XFeedEngine(
+    context: Context,
+    slotCount: Int = XPlaybackDirector.SLOT_COUNT,
+) : XEngine {
     private val appContext = context.applicationContext
-    private val runtimes = Array(XPlaybackDirector.SLOT_COUNT) { Runtime(it) }
+    private val runtimes = Array(slotCount.coerceAtLeast(1)) { Runtime(it) }
     private var holdingCache = false
     private var cacheAcquired = false
     var releaseOnFocusLoss: Boolean = true
@@ -73,19 +83,28 @@ internal class XFeedEngine(context: Context) : XEngine {
     var onFailed: ((slot: Int, generation: Int) -> Unit)? = null
 
     override fun prepare(slot: Int, url: String, generation: Int): Boolean {
-        if (!XPlaybackDirector.isPublicHttp(url)) return false
+        if (!XPlaybackDirector.isWarmMedia(url)) return false
         val runtime = runtimes.getOrNull(slot) ?: return false
         val player = ensure(slot) ?: return false
         return try {
             runtime.generation = generation
             runtime.url = url
             runtime.mediaReady = true
+            runtime.visible = false
             runtime.gate.clear()
             runtime.loadControl.hold = false
             player.volume = 0f
             player.playWhenReady = false
             if (runtime.wrapper == null) player.setVideoSurface(runtime.dummySurface)
-            player.setMediaItem(MediaItem.fromUri(url))
+            when {
+                PikPakPlayback.isStreamUrl(url) -> {
+                    player.setMediaSource(PikPakStreamSource.mediaSource(appContext, url))
+                }
+                TelegramPlayback.isStreamUrl(url) -> {
+                    player.setMediaSource(TelegramStreamSource.mediaSource(url))
+                }
+                else -> player.setMediaItem(MediaItem.fromUri(url))
+            }
             player.prepare()
             player.volume = 0f
             player.playWhenReady = false
@@ -101,8 +120,18 @@ internal class XFeedEngine(context: Context) : XEngine {
         val player = runtime.player ?: return false
         val record = SlotRecord(runtime.url, runtime.generation, runtime.mediaReady)
         if (!XPromotion.allow(record, generation)) return false
+        val url = runtime.url ?: return false
+        val pikpak = PikPakPlayback.isStreamUrl(url)
+        val telegram = TelegramPlayback.isStreamUrl(url)
         val media = player.currentMediaItem?.localConfiguration?.uri?.toString()
-        if (media != runtime.url || player.playerError != null) return false
+        if (player.playerError != null || (!pikpak && !telegram && media != url)) return false
+        runtime.visible = true
+        if (pikpak) {
+            val hub = PikPakHub.get(appContext)
+            hub.activate(url)
+        } else if (telegram) {
+            TelegramClient.get(appContext).warmActivate(url)
+        }
         val loud = if (play && volume > 0f) volume else 0f
         player.setAudioAttributes(audioAttributes(), play && volume > 0f && releaseOnFocusLoss)
         player.volume = loud
@@ -111,13 +140,27 @@ internal class XFeedEngine(context: Context) : XEngine {
     }
 
     override fun silence(slot: Int) {
-        val player = runtimes.getOrNull(slot)?.player ?: return
+        val runtime = runtimes.getOrNull(slot) ?: return
+        val player = runtime.player ?: return
+        val wasVisible = runtime.visible
+        runtime.visible = false
         player.playWhenReady = false
         player.volume = 0f
+        val url = runtime.url
+        if (url != null && PikPakPlayback.isStreamUrl(url)) {
+            PikPakHub.get(appContext).markPaused(url)
+        } else if (wasVisible && url != null && TelegramPlayback.isStreamUrl(url)) {
+            TelegramClient.get(appContext).warmPaused(url)
+        }
     }
 
     override fun hold(slot: Int, hold: Boolean) {
-        runtimes.getOrNull(slot)?.loadControl?.hold = hold
+        val runtime = runtimes.getOrNull(slot) ?: return
+        val url = runtime.url ?: return
+        // Hold is the HTTP neighbor preloader's gate. Stream-backed warm
+        // players (PikPak/Telegram) buffer from their own TDLib/cache source
+        // and must keep filling while prepared off screen.
+        runtime.loadControl.hold = hold && XPlaybackDirector.isPublicHttp(url)
     }
 
     override fun stop(slot: Int) {
@@ -125,6 +168,7 @@ internal class XFeedEngine(context: Context) : XEngine {
         runtime.generation = -1
         runtime.url = null
         runtime.mediaReady = false
+        runtime.visible = false
         runtime.gate.clear()
         runtime.loadControl.hold = false
         val player = runtime.player ?: return
@@ -229,16 +273,42 @@ internal class XFeedEngine(context: Context) : XEngine {
         var generation: Int = -1
         var url: String? = null
         var mediaReady: Boolean = false
+        var visible: Boolean = false
         val gate = XUiGate()
         val callbacks = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 val generationNow = generation
                 if (generationNow < 0) return
                 if (playbackState == Player.STATE_READY) onPrepared?.invoke(id, generationNow)
+                val currentUrl = url
+                if (visible && currentUrl != null) {
+                    val playWhenReady = player?.playWhenReady == true
+                    if (PikPakPlayback.isStreamUrl(currentUrl)) {
+                        val hub = PikPakHub.get(appContext)
+                        when (playbackState) {
+                            Player.STATE_BUFFERING -> hub.markWaiting(currentUrl)
+                            Player.STATE_READY -> if (playWhenReady) hub.markPlaying(currentUrl) else hub.markWaiting(currentUrl)
+                        }
+                    } else if (TelegramPlayback.isStreamUrl(currentUrl)) {
+                        val client = TelegramClient.get(appContext)
+                        when (playbackState) {
+                            Player.STATE_BUFFERING -> client.warmWaiting(currentUrl)
+                            Player.STATE_READY -> if (playWhenReady) client.warmPlaying(currentUrl) else client.warmWaiting(currentUrl)
+                        }
+                    }
+                }
                 gate.onPlayback(phase(playbackState), player?.playWhenReady == true)
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                val currentUrl = url
+                if (visible && playWhenReady && currentUrl != null) {
+                    if (PikPakPlayback.isStreamUrl(currentUrl)) {
+                        PikPakHub.get(appContext).markPlaying(currentUrl)
+                    } else if (TelegramPlayback.isStreamUrl(currentUrl)) {
+                        TelegramClient.get(appContext).warmPlaying(currentUrl)
+                    }
+                }
                 gate.onPlayWhenReady(
                     playWhenReady,
                     phase(player?.playbackState ?: Player.STATE_IDLE),
@@ -247,7 +317,10 @@ internal class XFeedEngine(context: Context) : XEngine {
             }
 
             override fun onRenderedFirstFrame() {
-                gate.onRenderedFirstFrame()
+                // A warm player renders its first frame to the dummy surface
+                // before promotion. Only a frame on a bound holder surface is
+                // the visible handoff, otherwise the cover hides one frame early.
+                if (this@Runtime.wrapper != null) gate.onRenderedFirstFrame()
             }
 
             @Suppress("DEPRECATION")
@@ -282,6 +355,7 @@ internal class XFeedEngine(context: Context) : XEngine {
             runtime.wrapper?.release()
             runtime.wrapper = surface
             val player = runtime.player
+            runtime.gate.resetRendered()
             player?.setVideoSurface(surface)
             runtime.gate.attach(
                 listener,
@@ -297,15 +371,47 @@ internal class XFeedEngine(context: Context) : XEngine {
             runtime.player?.clearVideoSurface()
             runtime.wrapper?.release()
             runtime.wrapper = null
+            runtime.gate.resetRendered()
             val dummy = runtime.dummySurface
             if (dummy != null && runtime.mediaReady) runtime.player?.setVideoSurface(dummy)
         }
 
         override fun setSound(play: Boolean, volume: Float) {
-            val player = runtime()?.player ?: return
+            val active = runtime() ?: return
+            val player = active.player ?: return
             val loud = if (play && volume > 0f) volume else 0f
             player.volume = loud
             player.playWhenReady = play
+            val url = active.url
+            if (url == null) return
+            when {
+                PikPakPlayback.isStreamUrl(url) -> {
+                    val hub = PikPakHub.get(appContext)
+                    if (play) {
+                        hub.activate(url)
+                        if (player.playbackState == Player.STATE_READY) {
+                            hub.markPlaying(url)
+                        } else {
+                            hub.markWaiting(url)
+                        }
+                    } else {
+                        hub.markPaused(url)
+                    }
+                }
+                TelegramPlayback.isStreamUrl(url) -> {
+                    val client = TelegramClient.get(appContext)
+                    if (play) {
+                        client.warmActivate(url)
+                        if (player.playbackState == Player.STATE_READY) {
+                            client.warmPlaying(url)
+                        } else {
+                            client.warmWaiting(url)
+                        }
+                    } else {
+                        client.warmPaused(url)
+                    }
+                }
+            }
         }
 
         override fun pause() {
@@ -314,7 +420,7 @@ internal class XFeedEngine(context: Context) : XEngine {
 
         override fun resume() {
             val player = runtime()?.player ?: return
-            player.playWhenReady = true
+            setSound(play = true, volume = if (player.volume > 0f) player.volume else 1f)
         }
 
         override fun seekTo(ms: Long) {
@@ -351,6 +457,8 @@ internal class XFeedEngine(context: Context) : XEngine {
         override fun isBuffering(): Boolean = runtime()?.player?.playbackState == Player.STATE_BUFFERING
 
         override fun hasRenderedFrame(): Boolean = runtime()?.gate?.rendered == true
+
+        override fun bufferedPosition(): Long = runtime()?.player?.bufferedPosition ?: 0L
     }
 
     private fun phase(playbackState: Int): XPlayPhase {
@@ -391,11 +499,11 @@ private class GatedLoadControl : DefaultLoadControl(
     }
 
     private companion object {
-        const val MIN_BUFFER_MS = 1_200
-        const val MAX_BUFFER_MS = 2_500
-        // Warm promote should be allowed to start once ~0.5s of media is buffered.
-        const val PLAYBACK_MS = 500
-        const val REBUFFER_MS = 1_000
-        const val TARGET_BYTES = 3 * 1024 * 1024
+        const val MIN_BUFFER_MS = 1_500
+        const val MAX_BUFFER_MS = 10_000
+        // Pre-warmed slots should start as soon as a small first GOP is ready.
+        const val PLAYBACK_MS = 250
+        const val REBUFFER_MS = 800
+        const val TARGET_BYTES = 16 * 1024 * 1024
     }
 }

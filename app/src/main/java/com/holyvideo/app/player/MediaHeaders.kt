@@ -42,12 +42,11 @@ object TwimgHttpFactory : ExoMediaSourceInterceptListener {
         cacheDir: File?,
     ): MediaSource? {
         val url = dataSource ?: return null
-        val item = MediaItem.fromUri(Uri.parse(url))
         if (PikPakPlayback.isStreamUrl(url)) {
             val context = PikPakStreamSource.appContext ?: return null
-            return ProgressiveMediaSource.Factory(PikPakStreamSource.Factory(context), DefaultExtractorsFactory())
-                .createMediaSource(item)
+            return PikPakStreamSource.mediaSource(context, url)
         }
+        val item = MediaItem.fromUri(Uri.parse(url))
         if (!TelegramPlayback.isStreamUrl(url)) return null
         return ProgressiveMediaSource.Factory(TelegramStreamSource.Factory(), DefaultExtractorsFactory())
             .createMediaSource(item)

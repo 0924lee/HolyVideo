@@ -88,6 +88,85 @@ class PikPakPlaybackPlanTest {
     }
 
     @Test
+    fun warmPlanPrefetchesHeadAndTailForOriginals() {
+        val size = 60L * 1024 * 1024
+        val ranges = PikPakWarmPlan.ranges(size, transcode = false, tier = PikPakWarmTier.FULL)
+        assertEquals(2, ranges.size)
+        assertEquals(0L, ranges[0].first)
+        assertEquals(8L * 1024 * 1024, ranges[0].last + 1)
+        assertEquals(size - 512 * 1024, ranges[1].first)
+        assertEquals(size - 1, ranges[1].last)
+        val transcode = PikPakWarmPlan.ranges(size, transcode = true, tier = PikPakWarmTier.NEAR)
+        assertEquals(listOf(0L until 2L * 1024 * 1024), transcode)
+        val small = PikPakWarmPlan.ranges(1024, transcode = false, tier = PikPakWarmTier.FULL)
+        assertEquals(listOf(0L until 1024), small)
+    }
+
+    @Test
+    fun onlyRepositionAdvancesPikPakSeekEpoch() {
+        assertFalse(PikPakSeekPlan.advancesEpoch(-1L, 0L))
+        assertFalse(PikPakSeekPlan.advancesEpoch(0L, 0L))
+        assertTrue(PikPakSeekPlan.advancesEpoch(0L, 256L * 1024L))
+        assertFalse(PikPakSeekPlan.advancesEpoch(1024L, 1024L))
+        assertFalse(PikPakSeekPlan.advancesEpoch(0L, 256L * 1024L, establishedPlayback = false))
+    }
+
+    @Test
+    fun seekEpochIsPublishedBeforeTheRangeTicketOpens() {
+        val source = sequenceOf("src/main/java", "app/src/main/java")
+            .map { File(it, "com/holyvideo/app/pikpak/PikPakStreamSource.kt") }
+            .first { it.isFile }
+            .readText()
+        val open = source.substringAfter("override fun open(dataSpec: DataSpec): Long")
+            .substringBefore("override fun read(")
+        val epochAt = open.indexOf("active.onRangeOpen(position)")
+        val ticketAt = open.indexOf("active.cache.beginRead(")
+        assertTrue(epochAt >= 0)
+        assertTrue(ticketAt > epochAt)
+    }
+
+    @Test
+    fun blockStorePersistsBlocksAcrossInstances() = runBlocking {
+        val directory = File(System.getProperty("java.io.tmpdir"), "leepark-pp-block-${System.nanoTime()}")
+        try {
+            val store = PikPakBlockStore(directory)
+            val bytes = ByteArray(64) { it.toByte() }
+            store.write("GCID/origin", 256L * 1024, bytes)
+            assertEquals(bytes.toList(), store.read("GCID/origin", 256L * 1024, bytes.size)?.toList())
+            assertNull(store.read("GCID/origin", 0L, bytes.size))
+            val reopened = PikPakBlockStore(directory)
+            assertEquals(bytes.toList(), reopened.read("GCID/origin", 256L * 1024, bytes.size)?.toList())
+            reopened.clear()
+            assertNull(reopened.read("GCID/origin", 256L * 1024, bytes.size))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun metadataPersistsKnownStreamSize() = runBlocking {
+        val file = File(System.getProperty("java.io.tmpdir"), "leepark-pp-meta-${System.nanoTime()}.json")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val first = PikPakMetadataStore(file, scope)
+            first.ensureLoaded()
+            first.remember("abc", "file-1", "m720", 4096L, 1280, 720, 900_000, 12_000L)
+            first.rememberStreamSize("abc", "m720", 8192L)
+            first.flush()
+            val second = PikPakMetadataStore(file, scope)
+            second.ensureLoaded()
+            assertEquals(8192L, second.knownStreamSize("abc", "m720"))
+            val meta = second.meta("abc", "m720")
+            assertEquals("file-1", meta?.fileId)
+            assertEquals(1280, meta?.width)
+            assertEquals(720, meta?.height)
+        } finally {
+            file.delete()
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun visibleCoversOfOneFolderShareOneListing() = runBlocking {
         val loads = AtomicInteger()
         var now = 0L

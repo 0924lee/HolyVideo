@@ -18,6 +18,7 @@ import com.Leepark.Lee_park.NativeCrashLog
 import com.holyvideo.app.park.ParkWebWindow
 import com.holyvideo.app.player.PlaybackDebug
 import com.holyvideo.app.player.TwimgHttpFactory
+import com.holyvideo.app.telegram.TelegramClient
 import com.holyvideo.app.cms.CmsDiskRangeCache
 import com.holyvideo.app.plugin.PluginCoverBridge
 import com.holyvideo.app.plugin.RustlsPluginWire
@@ -78,6 +79,7 @@ class HolyVideoApp : Application() {
         PluginCoverBridge.bind(RustlsPluginWire(), repository.plugins::coverSpec, nextOrigin = repository.plugins::siteOrigin)
         preloader = NeighborPreloader(this)
         repository.start()
+        TelegramClient.get(this).prewarm()
     }
 
     private fun savedCacheBytes(): Long {

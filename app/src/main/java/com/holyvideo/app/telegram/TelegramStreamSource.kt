@@ -3,10 +3,14 @@ package com.holyvideo.app.telegram
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.extractor.DefaultExtractorsFactory
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -98,11 +102,19 @@ class TelegramStreamSource : BaseDataSource(false) {
         override fun createDataSource(): DataSource = TelegramStreamSource()
     }
 
-    private companion object {
+    companion object {
         const val OPEN_WAIT_MS = 20_000L
         const val READ_WAIT_MS = 15_000L
         const val HEAD_WAIT_MS = 3_000L
         const val STARTED_MAX = 256
+
+        @OptIn(UnstableApi::class)
+        fun mediaSource(url: String): MediaSource {
+            return ProgressiveMediaSource.Factory(
+                Factory(),
+                DefaultExtractorsFactory(),
+            ).createMediaSource(MediaItem.fromUri(url))
+        }
 
         /** Files this process has read from byte 0, so the player has seen their header. */
         private val started: MutableSet<Int> = ConcurrentHashMap.newKeySet()

@@ -36,11 +36,14 @@ internal class HttpNeighborPrefetch(
         prefetch: Boolean,
     ) {
         if (!httpClip) {
-            clearArmed()
-            cancelFetch()
+            val changed = arm(clipKey, "", neighbors, prefetch)
+            if (changed) cancelFetch()
             if (prefetch) {
                 val http = httpOnly(neighbors)
-                if (http.isNotEmpty()) start(http)
+                if (http.isNotEmpty()) {
+                    val ready = take(clipKey)
+                    if (ready != null) start(ready)
+                }
             }
             return
         }

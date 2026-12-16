@@ -1,5 +1,8 @@
 package com.holyvideo.app.player
 
+import com.holyvideo.app.pikpak.PikPakPlayback
+import com.holyvideo.app.telegram.TelegramPlayback
+
 /**
  * At most two X http(s) players: the one on screen, and the next one being prepared.
  * [XEngine.promote] must keep the same player and the same media. A miss is a
@@ -48,7 +51,7 @@ internal object XPromotion {
         return record.mediaReady &&
             record.generation > 0 &&
             record.generation == requestedGeneration &&
-            XPlaybackDirector.isPublicHttp(url)
+            XPlaybackDirector.isWarmMedia(url)
     }
 }
 
@@ -81,20 +84,40 @@ internal class XPlaybackDirector(
      * prefetcher still owns that URL.
      */
     fun offer(currentIsHttp: Boolean, nextUrl: String?): XOffer {
-        if (!enabled || !currentIsHttp || nextUrl == null || !isPublicHttp(nextUrl)) return XOffer.SKIP
-        val existing = slots.firstOrNull { it.url == nextUrl && it.phase != Phase.EMPTY && it.phase != Phase.VISIBLE }
+        if (!enabled || !currentIsHttp || nextUrl == null || !isWarmMedia(nextUrl)) return XOffer.SKIP
+        return offerInternal(nextUrl, preferEmpty = false)
+    }
+
+    /** Offers any warm-capable URL (public HTTP or a PikPak stream address). */
+    fun offerUrl(url: String?): XOffer {
+        if (!enabled || url == null || !isWarmMedia(url)) return XOffer.SKIP
+        return offerInternal(url, preferEmpty = true)
+    }
+
+    private fun offerInternal(url: String, preferEmpty: Boolean): XOffer {
+        val existing = slots.firstOrNull {
+            it.url == url && it.phase != Phase.EMPTY && (preferEmpty || it.phase != Phase.VISIBLE)
+        }
         if (existing != null) return XOffer.ALREADY
-        val free = slots.firstOrNull { it.phase != Phase.VISIBLE } ?: return XOffer.SKIP
-        if (free.url != null) engine.stop(free.id)
-        free.generation += 1
-        free.url = nextUrl
-        free.phase = Phase.PREPARING
-        free.ready = false
-        free.audible = false
-        engine.hold(free.id, false)
-        val started = engine.prepare(free.id, nextUrl, free.generation)
+        val expected = if (preferEmpty) {
+            slots.firstOrNull { it.phase == Phase.EMPTY }
+                ?: slots.firstOrNull { it.phase != Phase.VISIBLE }
+        } else {
+            slots.firstOrNull { it.phase != Phase.VISIBLE }
+        } ?: return XOffer.SKIP
+        if (expected.phase != Phase.EMPTY) {
+            engine.stop(expected.id)
+            clear(expected)
+        }
+        expected.generation += 1
+        expected.url = url
+        expected.phase = Phase.PREPARING
+        expected.ready = false
+        expected.audible = false
+        engine.hold(expected.id, false)
+        val started = engine.prepare(expected.id, url, expected.generation)
         if (!started) {
-            clear(free)
+            clear(expected)
             return XOffer.SKIP
         }
         return XOffer.PREPARE
@@ -116,14 +139,22 @@ internal class XPlaybackDirector(
 
     /**
      * Hands the already prepared player for [url] to the screen.
-     * Any other slot is stopped first so only this one can be audible.
+     * Kept warm URLs stay silent and prepared; every other slot is stopped.
      */
-    fun claim(url: String, play: Boolean, volume: Float): XClaim {
+    fun claim(url: String, play: Boolean, volume: Float): XClaim =
+        claim(url, play, volume, emptySet())
+
+    fun claim(
+        url: String,
+        play: Boolean,
+        volume: Float,
+        keepUrls: Set<String>,
+    ): XClaim {
         if (!enabled) {
             stopAll()
             return XClaim.Fallback("disabled")
         }
-        if (!isPublicHttp(url)) {
+        if (!isWarmMedia(url)) {
             stopAll()
             return XClaim.Fallback("not-http")
         }
@@ -134,10 +165,16 @@ internal class XPlaybackDirector(
         }
         slots.filter { it !== slot && it.phase != Phase.EMPTY }.forEach { other ->
             other.audible = false
-            engine.stop(other.id)
-            clear(other)
+            if (other.url in keepUrls && other.phase != Phase.EMPTY) {
+                engine.silence(other.id)
+                if (other.phase == Phase.VISIBLE) other.phase = Phase.PREPARED
+            } else {
+                engine.stop(other.id)
+                clear(other)
+            }
         }
         val ready = slot.ready
+        engine.hold(slot.id, false)
         val promoted = engine.promote(slot.id, slot.generation, play, volume)
         if (!promoted) {
             engine.stop(slot.id)
@@ -247,5 +284,8 @@ internal class XPlaybackDirector(
             if (host.isEmpty() || '@' in host) return false
             return true
         }
+
+        fun isWarmMedia(url: String): Boolean =
+            isPublicHttp(url) || PikPakPlayback.isStreamUrl(url) || TelegramPlayback.isStreamUrl(url)
     }
 }

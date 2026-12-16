@@ -36,10 +36,10 @@ object TelegramImport {
     fun floodStop(kept: Int): String = "Telegram 要求等待更久，停在 $kept 条。可以再试。没有改目录。"
 }
 
-/** Cover stays up for a Telegram stream until a real frame size is known. */
+/** Cover stays up until a real rendered frame is known, for every player path. */
 object TelegramSurface {
     fun hideCover(stream: Boolean, keepCover: Boolean, rendered: Boolean): Boolean {
-        if (!stream || !keepCover) return true
+        if (!keepCover) return true
         return rendered
     }
 
