@@ -100,12 +100,35 @@ String _addressRange(InternetAddress address) {
 
 final _reportedRanges = <String>{};
 
+/// 已验证公网地址的短 TTL 缓存；返回前仍过滤一次，保持 fake-ip/VPN 与
+/// “拒绝内网/保留地址”的安全语义。
+final _addressCache =
+    <String, ({List<InternetAddress> addresses, DateTime expires})>{};
+const _addressCacheTtl = Duration(seconds: 90);
+
+void debugClearPublicMediaAddressCache() => _addressCache.clear();
+
+void _invalidatePublicMediaAddress(String host) => _addressCache.remove(host);
+
 /// 只连接公网地址。解析结果混有内网或保留地址时（如代理应用在虚拟地址之外
 /// 另给出 IPv6 本地地址），丢弃这些记录并使用其余公网地址；全部不可用才拒绝。
 Future<List<InternetAddress>> publicMediaAddresses(String host) async {
+  final now = DateTime.now();
+  final cached = _addressCache[host];
+  if (cached != null && now.isBefore(cached.expires)) {
+    return filterPublicMediaAddresses(host, cached.addresses);
+  }
   final addresses = await InternetAddress.lookup(host)
       .timeout(const Duration(seconds: 15));
-  return filterPublicMediaAddresses(host, addresses);
+  final filtered = filterPublicMediaAddresses(host, addresses);
+  _addressCache[host] = (
+    addresses: List<InternetAddress>.unmodifiable(filtered),
+    expires: now.add(_addressCacheTtl),
+  );
+  if (_addressCache.length > 256) {
+    _addressCache.remove(_addressCache.keys.first);
+  }
+  return filtered;
 }
 
 List<InternetAddress> filterPublicMediaAddresses(
@@ -204,7 +227,10 @@ Future<ConnectionTask<Socket>> connectPublicMediaSocket(Uri uri) async {
         }
       } catch (error) {
         lastError = error;
-        if (cancelled || isLast) rethrow;
+        if (cancelled || isLast) {
+          if (!cancelled) _invalidatePublicMediaAddress(uri.host);
+          rethrow;
+        }
       }
     }
     throw lastError ?? const SocketException('No public media address');

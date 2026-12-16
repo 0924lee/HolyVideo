@@ -27,6 +27,7 @@ class CookieStore {
 
   final Map<String, PersistCookieJar> _jars = {};
   final Map<String, Set<Uri>> _browserUris = {};
+  final Map<String, ({int revision, int at})> _webViewSyncedRevision = {};
   final Map<String, int> _generations = {};
   final Map<String, int> _revisions = {};
   final Map<String, Future<void>> _operations = {};
@@ -76,6 +77,7 @@ class CookieStore {
   Future<void> init() async {
     _jars.clear();
     _browserUris.clear();
+    _webViewSyncedRevision.clear();
     _generations.clear();
     _revisions.clear();
     _operations.clear();
@@ -236,6 +238,9 @@ class CookieStore {
     bool mirror = true,
   }) async {
     _invalidateSession(partition);
+    _webViewSyncedRevision.removeWhere(
+      (key, _) => key.startsWith('$partition|'),
+    );
     await _serialize(partition, () async {
       if (mirror && _webViewSupported) {
         try {
@@ -259,6 +264,9 @@ class CookieStore {
   /// Removes every cookie of a partition (source uninstalled or "clear cookies" in storage settings).
   Future<void> clearPartition(String partition) {
     _invalidateSession(partition);
+    _webViewSyncedRevision.removeWhere(
+      (key, _) => key.startsWith('$partition|'),
+    );
     return _serialize(partition, () => _clearPartition(partition));
   }
 
@@ -453,6 +461,7 @@ class CookieStore {
     Map<String, String>? browserSnapshot,
   }) async {
     _invalidateSession(key);
+    _webViewSyncedRevision.removeWhere((name, _) => name.startsWith('$key|'));
     await _serialize(key, () async {
       final directory = _partitionDirectory(key);
       for (final path in snapshot.keys) {
@@ -600,9 +609,23 @@ class CookieStore {
       if (acceptedGeneration != generation(partition)) {
         throw SourceError('CANCELLED', '浏览器会话已关闭');
       }
+      final syncedKey = _webViewSyncKey(partition, uri);
+      final synced = _webViewSyncedRevision[syncedKey];
+      if (synced != null &&
+          synced.revision == revision(partition) &&
+          DateTime.now().millisecondsSinceEpoch - synced.at < 120000) {
+        return;
+      }
       await _restoreToWebView(uri, partition);
+      _webViewSyncedRevision[syncedKey] = (
+        revision: revision(partition),
+        at: DateTime.now().millisecondsSinceEpoch,
+      );
     });
   }
+
+  static String _webViewSyncKey(String partition, Uri uri) =>
+      '$partition|${uri.scheme}://${uri.host}:${uri.port}${uri.path}';
 
   Future<void> _restoreToWebView(Uri uri, String partition) async {
     trackBrowserUri(uri, partition);
@@ -777,6 +800,10 @@ class CookieStore {
         await jar(partition).saveFromResponse(uri, [...removed, ...imported]);
         _bumpRevision(partition);
       }
+      _webViewSyncedRevision[_webViewSyncKey(partition, uri)] = (
+        revision: revision(partition),
+        at: DateTime.now().millisecondsSinceEpoch,
+      );
     });
     return values;
   }

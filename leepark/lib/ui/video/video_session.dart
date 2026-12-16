@@ -12,6 +12,7 @@ import '../../core/models.dart';
 import '../../core/platform_capabilities.dart';
 import '../../core/timed_subtitles.dart';
 import '../../core/voice.dart';
+import '../../engine/cancellation.dart';
 import '../../engine/desktop_shutdown.dart';
 import '../../engine/source_manager.dart';
 import '../../images/image_store.dart';
@@ -132,6 +133,7 @@ class VideoSession extends ChangeNotifier {
   Chapter? preloadedEpisode;
   CancelToken? _preloadCancel;
   Future<PreparedVideo>? _preloaded;
+  Future<void>? _libraryReady;
   PreparedVideo? nextPreview;
   Future<void> _preloadClosing = Future.value();
   final _retainedEpisodes =
@@ -163,15 +165,24 @@ class VideoSession extends ChangeNotifier {
     final request = ++_request;
     try {
       if (!isLive && recordHistory) {
-        await Library.instance.loadChapters(work.uid);
-        if (!_active || request != _request) return;
-        if (work.hasVideoEpisodes) {
-          await Library.instance.syncChapters(
-            work.toItem(),
-            episodes,
-            complete: work.chaptersComplete,
-          );
-        }
+        // 章节同步/恢复历史在后台与首集播放地址解析并行，只在真正恢复
+        // 进度前等待，避免把本地数据库排队算进视频首帧延迟。
+        final ready = _libraryReady = () async {
+          try {
+            await Library.instance.loadChapters(work.uid);
+            if (!_active) return;
+            if (work.hasVideoEpisodes) {
+              await Library.instance.syncChapters(
+                work.toItem(),
+                episodes,
+                complete: work.chaptersComplete,
+              );
+            }
+          } catch (error) {
+            AppLog.error(error, event: 'chapter_sync', site: work.source);
+          }
+        }();
+        ready.ignore();
       }
       if (!_active || request != _request) return;
       await selectEpisode(episode);
@@ -566,6 +577,18 @@ class VideoSession extends ChangeNotifier {
           await _releasePlayer(c, media);
           return;
         }
+        final library = _libraryReady;
+        if (library != null) {
+          try {
+            await awaitCancelled(library, cancellation);
+          } catch (_) {
+            // 历史库读取失败不阻止播放，只失去续播位置。
+          }
+          if (!_active || request != _request || cancellation.isCancelled) {
+            await _releasePlayer(c, media);
+            return;
+          }
+        }
         final resume = isLive ? null : (at ?? _resumePoint(c.value.duration));
         if (resume != null) await c.seekTo(resume);
         await c.setPlaybackSpeed(speed);
@@ -604,6 +627,7 @@ class VideoSession extends ChangeNotifier {
       await syncPlayback();
       if (!_active || request != _request) return;
       if (!isLive) _startSaving();
+      _prefetchNextEpisodeSources();
       onStarted?.call();
     }());
     _playerOpening = pending;
@@ -618,6 +642,32 @@ class VideoSession extends ChangeNotifier {
       ),
     );
     return pending;
+  }
+
+  /// 普通多集点播在播放稳定后后台解析下一集地址；它只缓存签名源列表，
+  /// 不占用第二解码器，切集时仍由当前会话创建播放器。
+  void _prefetchNextEpisodeSources() {
+    if (scrollEpisodes ||
+        !supported ||
+        downloadedOnly ||
+        localFile != null ||
+        _preloaded != null) {
+      return;
+    }
+    if (episodeIndex < 0 || episodeIndex + 1 >= episodes.length) return;
+    final manifest = SourceManager.instance.manifest(work.source);
+    if (manifest == null ||
+        manifest.isLive ||
+        manifest.opensExternally ||
+        manifest.usesWebVideo) {
+      return;
+    }
+    final next = episodes[episodeIndex + 1];
+    SourceManager.instance.prefetchVideos(
+      work.source,
+      work.id,
+      episodeId: next.id,
+    );
   }
 
   void _startSaving() {

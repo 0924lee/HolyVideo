@@ -10,9 +10,12 @@ import '../../core/localization.dart';
 import '../../core/models.dart';
 import '../../core/tag_blocklist.dart';
 import '../../core/voice.dart';
+import '../../core/work_scheduler.dart';
 import '../../engine/desktop_shutdown.dart';
 import '../../engine/home_cache.dart';
 import '../../engine/source_manager.dart';
+import '../../images/image_tasks.dart';
+import '../../images/park_image.dart';
 import '../../library/downloads.dart';
 import '../../library/library.dart';
 import '../comments/comments_page.dart';
@@ -73,6 +76,8 @@ class _DetailPageState extends State<DetailPage> with RouteAware {
   StreamSubscription<String>? _authentication;
   PageRoute<dynamic>? _route;
   bool _refreshOnReturn = false;
+  CancelToken? _prefetchCancel;
+  String? _prefetchIdentity;
   SourceManager get _manager => widget.sourceManager ?? SourceManager.instance;
 
   SourceManifest? get _m => _manager.manifest(widget.source);
@@ -154,6 +159,90 @@ class _DetailPageState extends State<DetailPage> with RouteAware {
     }
   }
 
+  /// 详情打开后空闲预解析首集播放地址或下一章内容，打开播放器/阅读器时
+  /// 直接命中缓存或与后台请求合并，减少首帧等待。
+  void _schedulePrefetch(WorkDetail d) {
+    if (_opensExternally || _webVideo || _isGame || _onlineGame || _isLive) {
+      return;
+    }
+    final history = Library.instance.historyOf(d.uid);
+    final chapter = d.chapterToOpen(history?.chapterId);
+    final chapterId = chapter?.id ?? d.singleChapterId;
+    final identity =
+        '${d.uid}:${_isVideo
+            ? 'v'
+            : _kind == DetailKind.novel
+            ? 'n'
+            : 'c'}:${chapterId ?? ''}';
+    if (_prefetchIdentity == identity && _prefetchCancel?.isCancelled != true) {
+      return;
+    }
+    _prefetchIdentity = identity;
+    _prefetchCancel?.cancel('detail prefetch replaced');
+    final token = _prefetchCancel = CancelToken();
+    final taskKey = 'detail-prefetch:${d.uid}';
+    WorkScheduler.instance.cancelBackground(taskKey);
+    WorkScheduler.instance.scheduleBackground(taskKey, () async {
+      if (token.isCancelled || !mounted) return;
+      if (_isVideo) {
+        if (d.hasVideoEpisodes) {
+          final episodes = d.videoEpisodes;
+          final selected = episodes.firstWhere(
+            (episode) => episode.id == history?.chapterId,
+            orElse: () => episodes.first,
+          );
+          _manager.prefetchVideos(d.source, d.id, episodeId: selected.id);
+        } else {
+          _manager.prefetchVideos(d.source, d.id);
+        }
+        return;
+      }
+      if (d.hasNoChapters) return;
+      if (_kind == DetailKind.novel) {
+        try {
+          await _manager.textChapter(
+            d.source,
+            d.id,
+            chapterId == '_' ? null : chapterId,
+            cancelToken: token,
+          );
+        } catch (_) {
+          // 预取失败由阅读器打开时正常重试。
+        }
+        return;
+      }
+      try {
+        final images = await _manager.chapter(
+          d.source,
+          d.id,
+          chapterId,
+          cancelToken: token,
+        );
+        if (!identical(_manager, SourceManager.instance)) return;
+        for (var i = 0; i < images.pages.length && i < 3; i++) {
+          if (token.isCancelled || !mounted) return;
+          final image = ParkImage.page(
+            d.source,
+            d.id,
+            chapterId,
+            i,
+            images.pages[i],
+          );
+          try {
+            await image.loadBytes(
+              priority: ImagePriority.preload,
+              cancelToken: token,
+            );
+          } catch (_) {
+            // 单页封面预取失败不阻塞后续页或页面。
+          }
+        }
+      } catch (_) {
+        // 章节预取失败不影响详情展示。
+      }
+    }, delay: const Duration(milliseconds: 260));
+  }
+
   Future<void> _load() async {
     _request?.cancel('detail reloaded');
     final request = _request = CancelToken();
@@ -190,6 +279,7 @@ class _DetailPageState extends State<DetailPage> with RouteAware {
             setState(() {
               _detail = cached;
             });
+            _schedulePrefetch(cached);
           }
         },
       );
@@ -202,6 +292,7 @@ class _DetailPageState extends State<DetailPage> with RouteAware {
       });
       Library.instance.recordVisit(d.toItem());
       PendingDisposals.instance.add(_syncChapters(d));
+      _schedulePrefetch(d);
     } catch (e) {
       if (!mounted || request.isCancelled || !identical(_request, request)) {
         return;
@@ -234,6 +325,8 @@ class _DetailPageState extends State<DetailPage> with RouteAware {
     Nav.routeObserver.unsubscribe(this);
     _authentication?.cancel();
     _request?.cancel('detail page closed');
+    _prefetchCancel?.cancel('detail page closed');
+    WorkScheduler.instance.cancelBackground('detail-prefetch:$_uid');
     super.dispose();
   }
 
@@ -451,8 +544,6 @@ class _DetailPageState extends State<DetailPage> with RouteAware {
                     manifest: _m,
                     coverHeroTag: widget.coverHeroTag,
                     overview: [
-                      if (_refreshing && _detail != null)
-                        const LoadingIndicator(),
                       if (_error != null)
                         SourceErrorView(
                           error: _error!,
@@ -479,7 +570,7 @@ class _DetailPageState extends State<DetailPage> with RouteAware {
                       ),
                       if (_detail != null)
                         ..._overview(context, _detail!)
-                      else if (_error == null)
+                      else if (_error == null && widget.preview == null)
                         DetailBodySkeleton(source: widget.source),
                     ],
                     body: [

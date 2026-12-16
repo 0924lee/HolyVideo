@@ -128,6 +128,10 @@ abstract class _SourceRegistry extends ChangeNotifier {
   final _accountCheckedAt = <String, DateTime>{};
   final _accountRefreshes = <String, Future<void>>{};
   final _accountEpochs = <String, int>{};
+  final _videoSources =
+      <String, ({String source, List<VideoSource> sources, DateTime at})>{};
+  final _videoLoads = <String, Future<List<VideoSource>>>{};
+  final _latencyEma = <String, double>{};
   Timer? _trimTimer;
 
   /// Keys whose manifests were loaded, replaced or removed.
@@ -140,6 +144,7 @@ abstract class _SourceRegistry extends ChangeNotifier {
   void authenticationChanged(String key, {bool initial = false}) {
     if (!initial) {
       _displayOrder?.invalidate(key);
+      _invalidateVolatileSourceCaches(key);
       unawaited(
         HomeCache.instance
             .clearSource(key)
@@ -159,6 +164,30 @@ abstract class _SourceRegistry extends ChangeNotifier {
         loggedIn: accountListenable(key)?.value?.loggedIn == true,
       ) ??
       0;
+
+  /// 轻量 Cookie 身份摘要：只读取同步版本号，不触碰 Cookie 文件。
+  String _cacheCookieIdentity(String key) =>
+      '${CookieStore.instance.generation(key)}:${CookieStore.instance.revision(key)}';
+
+  /// 最近一次调用耗时的指数滑动均值；仅用于排序/诊断，不参与权限判断。
+  int? sourceLatencyMs(String key) => _latencyEma[key]?.round();
+
+  void _recordLatency(String key, int elapsedMs) {
+    final previous = _latencyEma[key];
+    final next = previous == null
+        ? elapsedMs.toDouble()
+        : previous * 0.7 + elapsedMs * 0.3;
+    _latencyEma[key] = next;
+    if (_latencyEma.length > 256) {
+      _latencyEma.remove(_latencyEma.keys.first);
+    }
+  }
+
+  /// 设置变更后，签名播放地址等内存预取必须立即失效。
+  void _invalidateVolatileSourceCaches(String key) {
+    _videoSources.removeWhere((_, entry) => entry.source == key);
+  }
+
   final Map<String, InstalledSource> _sources = {};
   final Set<String> _removedOfficial = {};
   final Map<String, Map<String, dynamic>> _state = {}; // key → {settings, data}

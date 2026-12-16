@@ -22,8 +22,8 @@ android {
         applicationId = "com.holyvideo.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 273
-        versionName = "1.7.248"
+        versionCode = 274
+        versionName = "1.7.249"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         // Three Flutter engines make a universal APK about 575MB. This package
@@ -175,6 +175,11 @@ dependencies {
     // MIT SDK. Do not replace this with the AGPL piko application.
     implementation(libs.pikpak)
     implementation(libs.ktor.okhttp)
+    // HTTP/2 + brotli/zstd for LeePark's source/image requests. The version is
+    // shared with Ktor/Coil's OkHttp client to keep one connection stack.
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    implementation("com.squareup.okhttp3:okhttp-brotli:5.5.1")
+    implementation("com.squareup.okhttp3:okhttp-zstd:5.5.1")
     implementation(libs.jsoup)
     testImplementation(libs.junit)
     testImplementation("org.robolectric:robolectric:4.14.1")

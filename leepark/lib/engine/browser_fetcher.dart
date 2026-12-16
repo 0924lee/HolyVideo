@@ -7,7 +7,6 @@ import 'package:flutter/widgets.dart' show Size;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../core/app_log.dart';
-import '../core/async_tasks.dart';
 import '../core/models.dart';
 import '../core/settings.dart';
 import 'age_confirmation.dart';
@@ -157,9 +156,64 @@ class _OriginPage {
   String? _readyHtml;
   int _readyHtmlGeneration = -1;
   Uri? _readyHtmlUri;
-  final _requestQueue = SerialExecutor();
+  int _activeReads = 0;
+  int _waitingWriters = 0;
+  bool _writing = false;
+  final _readQueue = <Completer<void>>[];
+  final _writeQueue = <Completer<void>>[];
   CancelToken _session = CancelToken();
   bool _retired = false;
+
+  void _drainAccess() {
+    if (_writing) return;
+    if (_waitingWriters > 0) {
+      if (_activeReads == 0 && _writeQueue.isNotEmpty) {
+        final gate = _writeQueue.removeAt(0);
+        if (!gate.isCompleted) gate.complete();
+      }
+      return;
+    }
+    var slots = 3 - _activeReads;
+    while (slots > 0 && _readQueue.isNotEmpty) {
+      final gate = _readQueue.removeAt(0);
+      if (!gate.isCompleted) {
+        gate.complete();
+        slots--;
+      }
+    }
+  }
+
+  Future<T> _runRead<T>(Future<T> Function() action) async {
+    while (_writing || _activeReads >= 3 || _waitingWriters > 0) {
+      final gate = Completer<void>();
+      _readQueue.add(gate);
+      await gate.future;
+    }
+    _activeReads++;
+    try {
+      return await action();
+    } finally {
+      _activeReads--;
+      _drainAccess();
+    }
+  }
+
+  Future<T> _runWrite<T>(Future<T> Function() action) async {
+    _waitingWriters++;
+    while (_writing || _activeReads > 0) {
+      final gate = Completer<void>();
+      _writeQueue.add(gate);
+      await gate.future;
+    }
+    _waitingWriters--;
+    _writing = true;
+    try {
+      return await action();
+    } finally {
+      _writing = false;
+      _drainAccess();
+    }
+  }
 
   void _checkActive() {
     if (_retired) throw SourceError('CANCELLED', '浏览器会话已关闭');
@@ -462,31 +516,35 @@ class _OriginPage {
               }
             }
             if (html.length > 200) {
-              // 普通页面短暂稳定即可交付；验证/年龄门仍由上面的分支继续等待。
-              stableSince ??= RequestLifecycle.instance.foregroundNow;
-              if (RequestLifecycle.instance.foregroundNow.difference(
-                    stableSince!,
-                  ) <
-                  const Duration(milliseconds: 150)) {
-                stableTimer?.cancel();
-                final expectedGeneration = generation;
-                final expectedDocument = document;
-                stableTimer = Timer(const Duration(milliseconds: 160), () {
-                  if (!identical(_ready, ready) ||
-                      expectedGeneration != _documentGeneration ||
-                      expectedDocument != _documentUri) {
-                    return;
-                  }
-                  unawaited(
-                    inspect(
-                      c,
-                      expectedDocument == null
-                          ? null
-                          : WebUri(expectedDocument.toString()),
-                    ),
-                  );
-                });
-                return;
+              // 只有确认页/年龄门需要等待页面二次稳定；普通同源文档
+              // onLoadStop 已代表文档完成，直接交付，省掉 ~310ms 固定等待。
+              final strictGate = confirmation != null || _ageGateSeen;
+              if (strictGate) {
+                stableSince ??= RequestLifecycle.instance.foregroundNow;
+                if (RequestLifecycle.instance.foregroundNow.difference(
+                      stableSince!,
+                    ) <
+                    const Duration(milliseconds: 150)) {
+                  stableTimer?.cancel();
+                  final expectedGeneration = generation;
+                  final expectedDocument = document;
+                  stableTimer = Timer(const Duration(milliseconds: 160), () {
+                    if (!identical(_ready, ready) ||
+                        expectedGeneration != _documentGeneration ||
+                        expectedDocument != _documentUri) {
+                      return;
+                    }
+                    unawaited(
+                      inspect(
+                        c,
+                        expectedDocument == null
+                            ? null
+                            : WebUri(expectedDocument.toString()),
+                      ),
+                    );
+                  });
+                  return;
+                }
               }
               // 缓存本次检查到的 HTML，随后的 readDocument 无需再读一遍完整 DOM。
               _readyHtml = html;
@@ -602,10 +660,10 @@ class _OriginPage {
     Map<String, dynamic> request, {
     CancelToken? cancelToken,
   }) {
-    final operation = _requestQueue.run(
-      () => _fetchWithRecovery(request, cancelToken),
-    );
-    return operation;
+    final read = _isRead(request);
+    Future<Map<String, Object?>> operation() =>
+        _fetchWithRecovery(request, cancelToken);
+    return read ? _runRead(operation) : _runWrite(operation);
   }
 
   Future<Map<String, Object?>> _fetchWithRecovery(

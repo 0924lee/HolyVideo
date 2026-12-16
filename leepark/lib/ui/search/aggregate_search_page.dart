@@ -270,6 +270,20 @@ class _AggregateSearchPageState extends State<AggregateSearchPage> {
     final sources = _targets;
     final manifests = {for (final s in sources) s.key: s.manifest!};
     setState(() => _submittedSources = sources);
+    int priorityOf(String source) {
+      final manifest = manifests[source]!;
+      final mode = manifest.network['mode']?.toString() ?? 'native';
+      var score = mode == 'browser'
+          ? 200
+          : mode == 'auto'
+          ? 100
+          : 0;
+      if (_sources.isRuntimeRunning(source)) score -= 35;
+      final latency = _sources.sourceLatencyMs(source);
+      if (latency != null) score += (latency ~/ 40).clamp(0, 120);
+      return score;
+    }
+
     _results.start(manifests.keys, (source, token) {
       final filters = manifests[source]!.defaultFilters();
       if (multi != null && multi.all.length > 1) {
@@ -288,7 +302,7 @@ class _AggregateSearchPageState extends State<AggregateSearchPage> {
         filters: filters,
         cancelToken: token,
       );
-    });
+    }, priorityOf: priorityOf);
   }
 
   Future<void> _submitMulti() async {
