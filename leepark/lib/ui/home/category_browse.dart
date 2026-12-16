@@ -7,7 +7,11 @@ import 'package:flutter/material.dart';
 import '../../core/localization.dart';
 import '../../core/models.dart';
 import '../../core/settings.dart';
+import '../../core/work_scheduler.dart';
 import '../../engine/source_manager.dart';
+import '../../images/cover_prefetch.dart';
+import '../../images/image_store.dart';
+import '../../images/image_tasks.dart';
 import '../kit/adaptive_sheet.dart';
 import '../nav.dart';
 import '../settings/source_manage_page.dart';
@@ -50,6 +54,8 @@ class _CategoryBrowseBodyState extends State<CategoryBrowseBody> {
   });
   late Listenable _changes;
   String? _selectedKey;
+  String? _prefetchScheduledKey;
+  String? _activePrefetchKey;
 
   SourceManager get _sources => widget.sourceManager ?? SourceManager.instance;
 
@@ -75,8 +81,107 @@ class _CategoryBrowseBodyState extends State<CategoryBrowseBody> {
 
   void _selectSource(String key) {
     if (key == _selectedKey) return;
-    setState(() => _selectedKey = key);
+    // Start the runtime on press instead of waiting for the new feed's
+    // initState, so bootstrap overlaps the chip switch animation.
+    unawaited(_sources.prewarmSource(key));
+    setState(() {
+      _selectedKey = key;
+      _prefetchScheduledKey = null;
+    });
     widget.onSourceChanged?.call(key);
+  }
+
+  String _prefetchKey(String key) => 'category-neighbor-prefetch:$key';
+
+  void _cancelNeighborPrefetch() {
+    final active = _activePrefetchKey;
+    if (active != null) {
+      WorkScheduler.instance.cancelBackground(active);
+      _activePrefetchKey = null;
+    }
+  }
+
+  void _maybePrefetchNeighbors(
+    String selectedKey,
+    List<InstalledSource> content,
+  ) {
+    if (_prefetchScheduledKey == selectedKey) return;
+    _prefetchScheduledKey = selectedKey;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _scheduleNeighborPrefetch(selectedKey, content);
+    });
+  }
+
+  void _scheduleNeighborPrefetch(
+    String selectedKey,
+    List<InstalledSource> content,
+  ) {
+    if (AppSettings.instance.dataSaver || content.length < 2) return;
+    final index = content.indexWhere((source) => source.key == selectedKey);
+    if (index < 0) return;
+    _cancelNeighborPrefetch();
+    final taskKey = _prefetchKey(selectedKey);
+    _activePrefetchKey = taskKey;
+    WorkScheduler.instance.cancelBackground(taskKey);
+    WorkScheduler.instance.scheduleBackground(taskKey, () async {
+      if (!mounted || _selectedKey != selectedKey) return;
+      for (final offset in const [-1, 1]) {
+        final next = index + offset;
+        if (next < 0 || next >= content.length) continue;
+        if (!mounted || _selectedKey != selectedKey) return;
+        final source = content[next];
+        final manifest = _sources.manifest(source.key);
+        if (manifest == null || manifest.feeds.isEmpty) continue;
+        final feed =
+            manifest.feeds[_sources
+                .entryFeedIndex(source.key)
+                .clamp(0, manifest.feeds.length - 1)];
+        await _sources.prewarmSource(source.key);
+        if (!mounted || _selectedKey != selectedKey) return;
+        try {
+          final page = await _sources.feed(
+            source.key,
+            feed.key,
+            options: feed.defaultOptions(),
+            background: true,
+          );
+          if (!mounted || _selectedKey != selectedKey) return;
+          var warmed = 0;
+          for (final item in page.items) {
+            if (warmed >= 4) break;
+            final url = item.cover;
+            if (url.isEmpty) continue;
+            warmed++;
+            unawaited(
+              ImageStore.instance
+                  .load(
+                    url: url,
+                    partition: item.source,
+                    priority: ImagePriority.preload,
+                    manifest: _sources.manifest(item.source),
+                  )
+                  .then((_) {}, onError: (_) {}),
+            );
+            if (warmed <= 2 && mounted) {
+              final size = MediaQuery.sizeOf(context);
+              final tile = Size(size.width / 3, size.width / 3 / 0.7);
+              unawaited(
+                CoverPrefetch.warm(
+                  context,
+                  source: item.source,
+                  url: url,
+                  logicalSize: tile,
+                ),
+              );
+            }
+          }
+        } catch (_) {
+          // 预取失败时切过去仍走正常加载。
+        }
+      }
+      if (identical(_activePrefetchKey, taskKey)) _activePrefetchKey = null;
+    }, delay: const Duration(milliseconds: 900));
   }
 
   Future<void> _openAllSources(BuildContext context) async {
@@ -141,6 +246,7 @@ class _CategoryBrowseBodyState extends State<CategoryBrowseBody> {
         final selected = content.firstWhere(
           (source) => source.key == selectedKey,
         );
+        _maybePrefetchNeighbors(selectedKey, content);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -158,6 +264,12 @@ class _CategoryBrowseBodyState extends State<CategoryBrowseBody> {
         );
       },
     );
+  }
+
+  @override
+  void dispose() {
+    _cancelNeighborPrefetch();
+    super.dispose();
   }
 
   Widget _selectedContent(BuildContext context, InstalledSource source) {

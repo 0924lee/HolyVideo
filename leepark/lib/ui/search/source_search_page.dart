@@ -124,10 +124,18 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
     final next = jsonEncode(_sources.settingsOf(widget.sourceKey));
     if (next == _configuration) return;
     _configuration = next;
-    if (_started) unawaited(_controller.refresh());
+    if (_started) {
+      _forceRefresh = true;
+      unawaited(
+        _controller.refresh(retainItems: true).whenComplete(() {
+          _forceRefresh = false;
+        }),
+      );
+    }
   }
 
   bool _started = false;
+  bool _forceRefresh = false;
   WorkPage? _initialPage;
   late final _suggestions = SearchSuggestions(
     (keyword, token, _) => _sources.searchSuggestions(
@@ -265,6 +273,8 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
       cursor: cursor,
       filters: _submittedFilters,
       common: _submittedCommon,
+      refresh: _forceRefresh,
+      onCached: page == 1 ? _controller.cachedReceiver() : null,
     );
   }
 
@@ -322,7 +332,12 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
             sourceManager: _sources,
           );
     setState(() => _started = true);
-    await _controller.refresh();
+    _forceRefresh = true;
+    try {
+      await _controller.refresh(retainItems: true);
+    } finally {
+      _forceRefresh = false;
+    }
   }
 
   /// Translates the keyword into the configured languages and searches all of them at once.
@@ -604,45 +619,45 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
                               _controller.refresh(retainItems: true),
                           child: ImageScrollBinder(
                             child: CustomScrollView(
-                            physics: const AlwaysScrollableScrollPhysics(),
-                            keyboardDismissBehavior:
-                                ScrollViewKeyboardDismissBehavior.onDrag,
-                            slivers: [
-                              if (_m.category == SourceCategory.asmr)
-                                SliverToBoxAdapter(
-                                  child: VoiceWorkFilters(
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              keyboardDismissBehavior:
+                                  ScrollViewKeyboardDismissBehavior.onDrag,
+                              slivers: [
+                                if (_m.category == SourceCategory.asmr)
+                                  SliverToBoxAdapter(
+                                    child: VoiceWorkFilters(
+                                      controller: _controller,
+                                    ),
+                                  ),
+                                if (_multi != null)
+                                  SliverToBoxAdapter(
+                                    child: TranslationsBar(
+                                      keyword: _multi!,
+                                      onPick: (k) {
+                                        _text.text = k;
+                                        _search();
+                                      },
+                                    ),
+                                  ),
+                                if (_activeFilters > 0)
+                                  SliverToBoxAdapter(
+                                    child: _ActiveFilters(
+                                      manifest: _m,
+                                      values: _filters,
+                                      commonValues: _commonFilters,
+                                      dateRange: _controller.dateRange,
+                                      onTap: _openFilters,
+                                    ),
+                                  ),
+                                PostVideoContext(
+                                  scope: _postScope,
+                                  child: PagedSliverGrid(
                                     controller: _controller,
+                                    kind: _m.kind,
                                   ),
                                 ),
-                              if (_multi != null)
-                                SliverToBoxAdapter(
-                                  child: TranslationsBar(
-                                    keyword: _multi!,
-                                    onPick: (k) {
-                                      _text.text = k;
-                                      _search();
-                                    },
-                                  ),
-                                ),
-                              if (_activeFilters > 0)
-                                SliverToBoxAdapter(
-                                  child: _ActiveFilters(
-                                    manifest: _m,
-                                    values: _filters,
-                                    commonValues: _commonFilters,
-                                    dateRange: _controller.dateRange,
-                                    onTap: _openFilters,
-                                  ),
-                                ),
-                              PostVideoContext(
-                                scope: _postScope,
-                                child: PagedSliverGrid(
-                                  controller: _controller,
-                                  kind: _m.kind,
-                                ),
-                              ),
-                            ],
-                          ),
+                              ],
+                            ),
                           ),
                         ),
                 ),

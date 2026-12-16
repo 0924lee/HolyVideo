@@ -245,11 +245,14 @@ class _NovelReaderPageState extends _NovelReaderBase
     _saveTimer?.cancel();
     _setAuto(false);
     setState(() {
-      _body = null;
-      _loadedKey = null;
+      // 保留上一章内容直到新正文到达，避免翻章时整屏 Loading；
+      // 真正首次进入且缓存为空时才显示占位。
+      if (_body == null) {
+        _loadedKey = null;
+        _offset = offset;
+      }
       _error = null;
       _selected = '';
-      _offset = offset;
     });
     try {
       var body = await DownloadManager.instance.localTextChapter(
@@ -272,7 +275,7 @@ class _NovelReaderPageState extends _NovelReaderBase
       _text = body.paragraphs.join('\n\n');
       _textDirection = novelTextDirection(_text);
       _cache[key] = body;
-      while (_cache.length > 3) {
+      while (_cache.length > 6) {
         _cache.remove(_cache.keys.first);
       }
       _segments = novelSegments(_text);
@@ -295,29 +298,32 @@ class _NovelReaderPageState extends _NovelReaderBase
   }
 
   Future<void> _prefetch(int generation, CancelToken request) async {
-    if (_chapterIndex + 1 >= _chapters.length) return;
-    final next = _chapters[_chapterIndex + 1].id;
-    if (_cache.containsKey(next)) return;
-    try {
-      var body = await DownloadManager.instance.localTextChapter(
-        widget.work.source,
-        widget.work.id,
-        next,
-      );
-      if (body == null && widget.downloadedOnly) return;
-      body ??= await SourceManager.instance.textChapter(
-        widget.work.source,
-        widget.work.id,
-        next == '_' ? null : next,
-        cancelToken: request,
-      );
-      if (!mounted || generation != _generation) return;
-      _cache[next] = body;
-      while (_cache.length > 3) {
-        _cache.remove(_cache.keys.first);
+    for (var ahead = 1; ahead <= 2; ahead++) {
+      final index = _chapterIndex + ahead;
+      if (index >= _chapters.length) return;
+      final next = _chapters[index].id;
+      if (_cache.containsKey(next)) continue;
+      try {
+        var body = await DownloadManager.instance.localTextChapter(
+          widget.work.source,
+          widget.work.id,
+          next,
+        );
+        if (body == null && widget.downloadedOnly) continue;
+        body ??= await SourceManager.instance.textChapter(
+          widget.work.source,
+          widget.work.id,
+          next == '_' ? null : next,
+          cancelToken: request,
+        );
+        if (!mounted || generation != _generation) return;
+        _cache[next] = body;
+        while (_cache.length > 6) {
+          _cache.remove(_cache.keys.first);
+        }
+      } catch (_) {
+        /* 预取失败由用户打开章节时的正常重试界面处理。 */
       }
-    } catch (_) {
-      /* 预取失败由用户打开章节时的正常重试界面处理。 */
     }
   }
 

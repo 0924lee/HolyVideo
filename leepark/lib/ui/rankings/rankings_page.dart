@@ -455,13 +455,14 @@ class _RankingsPageState extends State<RankingsPage> {
               final existing = _sessions.containsKey(sessionKey);
               final controller = _sessions.putIfAbsent(sessionKey, () {
                 final result = RankingController(
-                  (page, cursor, offset) => _manager.ranking(
+                  (page, cursor, offset, onCached) => _manager.ranking(
                     entry.source.key,
                     entry.board.key,
                     page: page,
                     cursor: cursor,
                     offset: offset,
                     options: options,
+                    onCached: onCached,
                   ),
                 );
                 result.showBlocked = _showBlocked;
@@ -619,14 +620,6 @@ class _RankingListState extends State<_RankingList> {
               child: EmptyState(
                 icon: Icons.leaderboard_outlined,
                 title: tr('暂无可用排行榜'),
-              ),
-            )
-          else if (widget.controller.loading &&
-              widget.controller.items.isNotEmpty)
-            const SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.all(Gap.l),
-                child: Center(child: CircularProgressIndicator()),
               ),
             ),
           if (widget.controller.hasNext &&

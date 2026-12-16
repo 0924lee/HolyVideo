@@ -48,6 +48,7 @@ mixin _SourceState on _SourceRegistry {
         if (_activations.containsKey(key)) {
           await JsEngine.instance.updateSettings(key, settings);
         }
+        _invalidateVolatileSourceCaches(key);
         notifyListeners();
       }, key: key);
 

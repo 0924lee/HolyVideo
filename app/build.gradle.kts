@@ -22,8 +22,8 @@ android {
         applicationId = "com.holyvideo.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 273
-        versionName = "1.7.248"
+        versionCode = 276
+        versionName = "1.7.251"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         // Three Flutter engines make a universal APK about 575MB. This package
@@ -175,6 +175,12 @@ dependencies {
     // MIT SDK. Do not replace this with the AGPL piko application.
     implementation(libs.pikpak)
     implementation(libs.ktor.okhttp)
+    // HTTP/2 + brotli for LeePark's source/image requests. Do not add
+    // okhttp-zstd: its zstd-kmp JNI looks up ZstdCompressor/ZstdDecompressor by
+    // name, which R8 removes without consumer keep rules and then aborts the
+    // process on the first zstd response. Brotli/gzip are pure Java.
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    implementation("com.squareup.okhttp3:okhttp-brotli:5.5.1")
     implementation(libs.jsoup)
     testImplementation(libs.junit)
     testImplementation("org.robolectric:robolectric:4.14.1")

@@ -96,7 +96,7 @@ class CommentsPage extends StatefulWidget {
 class _CommentsPageState extends State<CommentsPage> {
   SourceManager get manager => widget.manager ?? SourceManager.instance;
   late final controller = CommentsController(
-    (page, cursor, sort, token) => manager.comments(
+    (page, cursor, sort, token, onCached) => manager.comments(
       widget.source,
       widget.workId,
       page: page,
@@ -105,6 +105,7 @@ class _CommentsPageState extends State<CommentsPage> {
       parentId: widget.parentId,
       context: widget.requestContext,
       cancelToken: token,
+      onCached: onCached,
     ),
     initial: widget.initial,
   );
@@ -233,6 +234,8 @@ class _CommentsPageState extends State<CommentsPage> {
                   );
                 }
                 if (c.loading) {
+                  // 已有评论时翻页/刷新保持静默，旧内容原地保留。
+                  if (c.items.isNotEmpty) return const SizedBox(height: 24);
                   return const Padding(
                     padding: EdgeInsets.all(Gap.page),
                     child: Center(child: CircularProgressIndicator()),

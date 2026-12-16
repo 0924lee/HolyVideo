@@ -158,7 +158,7 @@ class SourceRuntime {
   });
   async function call(name, payload) {
     await ready;
-    const r = JSON.parse(await window.flutter_inappwebview.callHandler(name, payload));
+    const r = await window.flutter_inappwebview.callHandler(name, payload);
     if (r && r.__error) throw r.__error;
     return r ? r.__value : null;
   }
@@ -219,16 +219,17 @@ class SourceRuntime {
         initialDocumentPending = false;
         if (ready.isCompleted) return;
         try {
-          await _bounded(
-            c.evaluateJavascript(source: _bootstrap),
-            const Duration(seconds: 30),
-            'CONFIG',
-            '站点启动超时',
-          );
+          // 桥接 bootstrap 与 runtime 合并为一次 WebView 往返，少一次异步
+          // evaluateJavascript 等待；返回类型同时改用结构化值，省掉
+          // JSON.stringify + JS JSON.parse 的双层序列化。
           final res = await _bounded(
             c.callAsyncJavaScript(
-              functionBody: '(0, eval)(code); return typeof Park.invoke;',
-              arguments: {'code': runtime},
+              functionBody: '''
+                (0, eval)(bootstrap);
+                (0, eval)(code);
+                return typeof Park.invoke;
+              ''',
+              arguments: {'bootstrap': _bootstrap, 'code': runtime},
             ),
             const Duration(seconds: 30),
             'CONFIG',
@@ -352,7 +353,7 @@ class SourceRuntime {
   }
 
   void _registerHandlers(InAppWebViewController c) {
-    Future<String> guard(Future<Object?> Function() body) async {
+    Future<Object?> guard(Future<Object?> Function() body) async {
       final finished = Completer<void>();
       _bridgeCalls.add(finished.future);
       try {
@@ -361,9 +362,12 @@ class SourceRuntime {
           throw SourceError('CANCELLED', '应用正在关闭');
         }
         if (sandboxed) throw SourceError('CONFIG', '安装前预览时不允许访问网络与存储');
-        return jsonEncode({'__value': await body()});
+        // 直接返回结构化值：插件只编码一次 JSON，原生桥把它作为 JS
+        // 对象字面量注入 resolve()，JS 不再需要 JSON.parse。外层仍保留
+        // __value/__error 包装供 _bootstrap 统一解包与抛错。
+        return {'__value': await body()};
       } on SourceError catch (e) {
-        return jsonEncode({
+        return {
           '__error': {
             'code': e.code,
             'message': e.rawMessage,
@@ -374,11 +378,11 @@ class SourceRuntime {
             'url': e.url,
             'diagnostics': e.diagnostics,
           },
-        });
+        };
       } catch (e) {
-        return jsonEncode({
+        return {
           '__error': {'code': 'NETWORK', 'message': e.toString()},
-        });
+        };
       } finally {
         _bridgeCalls.remove(finished.future);
         finished.complete();

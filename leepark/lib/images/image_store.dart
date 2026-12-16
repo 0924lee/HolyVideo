@@ -42,6 +42,47 @@ class ImageStore {
 
   /// 原生请求失败、浏览器请求成功过的站点图片主机，后续先走浏览器。
   final _browserRoutes = <String>{};
+  final _routeStore = JsonStore('image_browser_routes.json');
+  bool _routesLoaded = false;
+  Future<void>? _loadingRoutes;
+  static const _routeLifetime = Duration(days: 14);
+
+  Future<void> _ensureRoutesLoaded() {
+    if (_routesLoaded) return Future.value();
+    return _loadingRoutes ??= () async {
+      try {
+        final raw = await _routeStore.load();
+        final now = DateTime.now().millisecondsSinceEpoch;
+        if (raw is Map) {
+          raw.forEach((key, value) {
+            final at = value is num ? value.toInt() : 0;
+            if (key is String &&
+                key.length <= 512 &&
+                key.contains('|') &&
+                now - at < _routeLifetime.inMilliseconds) {
+              _browserRoutes.add(key);
+            }
+          });
+        }
+      } catch (_) {
+        // 路由偏好可重建，读取失败时按原生优先。
+      } finally {
+        _routesLoaded = true;
+        _loadingRoutes = null;
+      }
+    }();
+  }
+
+  void _setBrowserRoute(String route, bool browserFirst) {
+    if (browserFirst) {
+      _browserRoutes.add(route);
+    } else {
+      _browserRoutes.remove(route);
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _routeStore.save({for (final item in _browserRoutes) item: now});
+  }
+
   static const int _shardCount = 16;
   final List<SerialExecutor> _diskShards = List<SerialExecutor>.generate(
     _shardCount,
@@ -321,6 +362,7 @@ class ImageStore {
     bool Function() isCurrent,
   ) async {
     Object? lastError;
+    await _ensureRoutesLoaded();
     for (final url in urls) {
       for (var attempt = 0; attempt < 2; attempt++) {
         _checkCancelled(token);
@@ -432,9 +474,9 @@ class ImageStore {
                 throw first.status == 404 ? first : second;
               }
               if (browserFirst) {
-                _browserRoutes.remove(route);
+                _setBrowserRoute(route, false);
               } else {
-                _browserRoutes.add(route);
+                _setBrowserRoute(route, true);
               }
               return fallback;
             } finally {

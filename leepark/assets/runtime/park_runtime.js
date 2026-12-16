@@ -178,6 +178,24 @@
 
   function createHttp(source, invocation) {
     const defaults = source.network || {};
+    const browserPreferred = source.__parkBrowserPreferred ||= new Map();
+    const preferredTtl = 5 * 60 * 1000;
+    function isBrowserPreferred(origin) {
+      if (!origin) return false;
+      const until = browserPreferred.get(origin);
+      if (!until) return false;
+      if (Date.now() >= until) {
+        browserPreferred.delete(origin);
+        return false;
+      }
+      return true;
+    }
+    function markBrowserPreferred(origin) {
+      if (origin) browserPreferred.set(origin, Date.now() + preferredTtl);
+    }
+    function clearBrowserPreferred(origin) {
+      if (origin) browserPreferred.delete(origin);
+    }
 
     function canBrowserFallback(request) {
       const method = String(request.method || 'GET').toUpperCase();
@@ -254,26 +272,57 @@
       o.source = source.key;
       if (invocation !== undefined) o.invocation = invocation;
       let res;
-      let fallbackAttempted = false;
-      try {
-        const nativeRequest = {...o, mode: o.mode === 'auto' ? 'native' : o.mode};
+      let usedBrowser = false;
+      const autoCanBrowser = o.mode === 'auto' && canBrowserFallback(o);
+      const originKey = o.origin || url.site(source, o.url)?.origin || '';
+      const nativeRequest = {...o, mode: o.mode === 'auto' ? 'native' : o.mode};
+      if (autoCanBrowser && isBrowserPreferred(originKey)) {
+        // 同一源/同源在前一轮请求中已被强制走浏览器通道：在短 TTL 内直接
+        // 复用浏览器会话，避免每次先发一轮必然 403 的 native 往返。
         try {
-          res = await native().request(nativeRequest);
-          if (shouldBrowserFallback(res) && canBrowserFallback(o)) {
-            fallbackAttempted = true;
-            res = await native().request({...o, mode: 'browser'});
+          res = await native().request({...o, mode: 'browser'});
+          usedBrowser = true;
+          if (shouldBrowserFallback(res)) {
+            usedBrowser = false;
+            clearBrowserPreferred(originKey);
+            res = await native().request(nativeRequest);
+          }
+        } catch (_) {
+          usedBrowser = false;
+          clearBrowserPreferred(originKey);
+          try {
+            res = await native().request(nativeRequest);
+          } catch (nativeError) {
+            rethrowNative(nativeError);
+          }
+        }
+      } else {
+        let fallbackAttempted = false;
+        try {
+          try {
+            res = await native().request(nativeRequest);
+            if (shouldBrowserFallback(res) && canBrowserFallback(o)) {
+              fallbackAttempted = true;
+              res = await native().request({...o, mode: 'browser'});
+              usedBrowser = true;
+            }
+          } catch (err) {
+            rethrowNative(err);
           }
         } catch (err) {
-          rethrowNative(err);
+          if (fallbackAttempted) throw err;
+          if (!shouldRetryInBrowser(err, o)) throw err;
+          try {
+            fallbackAttempted = true;
+            res = await native().request({...o, mode: 'browser'});
+            usedBrowser = true;
+          } catch (fallbackError) {
+            rethrowNative(fallbackError);
+          }
         }
-      } catch (err) {
-        if (fallbackAttempted) throw err;
-        if (!shouldRetryInBrowser(err, o)) throw err;
-        try {
-          fallbackAttempted = true;
-          res = await native().request({...o, mode: 'browser'});
-        } catch (fallbackError) {
-          rethrowNative(fallbackError);
+        if (autoCanBrowser) {
+          if (usedBrowser) markBrowserPreferred(originKey);
+          else clearBrowserPreferred(originKey);
         }
       }
       res.headers = res.headers || {};
