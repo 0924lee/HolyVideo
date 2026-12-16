@@ -4,6 +4,7 @@ import 'package:video_player/video_player.dart';
 
 import '../../core/localization.dart';
 import '../../core/settings.dart';
+import '../kit/tokens.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/error_view.dart';
@@ -257,7 +258,7 @@ class VideoStage extends StatelessWidget {
       );
     }
     if (c == null || !c.value.isInitialized) {
-      return const Center(child: LoadingIndicator(color: Colors.white70));
+      return _VideoLoadingPoster(session: session);
     }
     final showControls =
         controlsVisible || (!session.isLive && c.value.isCompleted);
@@ -321,7 +322,13 @@ class VideoStage extends StatelessWidget {
             child: AnimatedBuilder(
               animation: session.playerUpdates,
               builder: (context, _) => c.value.isBuffering
-                  ? const Center(child: LoadingIndicator(color: Colors.white70))
+                  ? const Align(
+                      alignment: Alignment.topCenter,
+                      child: SizedBox(
+                        width: 120,
+                        child: LinearProgressIndicator(minHeight: 2),
+                      ),
+                    )
                   : const SizedBox.shrink(),
             ),
           ),
@@ -355,10 +362,51 @@ class VideoStage extends StatelessWidget {
                     aspectRatio: preview.controller.value.aspectRatio,
                     child: VideoPlayer(preview.controller),
                   )
-                : const LoadingIndicator(color: Colors.white70),
+                : _VideoLoadingPoster(session: session),
           ),
         );
       },
+    );
+  }
+}
+
+/// 首帧到达前使用作品封面/深色渐变占位，不再显示黑底转圈。
+class _VideoLoadingPoster extends StatelessWidget {
+  const _VideoLoadingPoster({required this.session});
+
+  final VideoSession session;
+
+  @override
+  Widget build(BuildContext context) {
+    final work = session.work;
+    final cover = work.cover;
+    if (cover.isEmpty) {
+      return const ColoredBox(color: Colors.black);
+    }
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Opacity(
+          opacity: 0.82,
+          child: CoverImage(
+            source: work.source,
+            url: cover,
+            fit: BoxFit.cover,
+            radius: 0,
+            mediaKind: work.mediaKind,
+            title: work.title,
+          ),
+        ),
+        const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Scrims.faint, Scrims.strong],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

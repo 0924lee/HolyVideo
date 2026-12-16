@@ -3,12 +3,14 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/comments.dart';
 import '../../core/models.dart';
+import '../../engine/home_cache.dart';
 
 typedef CommentsLoader = Future<CommentPage> Function(
   int page,
   String? cursor,
   String sort,
   CancelToken token,
+  void Function(CommentPage)? onCached,
 );
 
 class CommentsController extends ChangeNotifier {
@@ -69,19 +71,28 @@ class CommentsController extends ChangeNotifier {
   final _cursors = <String>{};
   CancelToken? _token;
   bool _disposed = false;
+  bool _hasPreview = false;
 
-  Future<void> refresh({String? order}) async {
+  Future<void> refresh({String? order, bool retainItems = true}) async {
     _generation++;
     _token?.cancel();
     sort = order ?? sort;
+    final retain = retainItems && items.isNotEmpty;
     _page = 0;
     _cursor = null;
     _cursors.clear();
-    items.clear();
-    _threadsCache = null;
-    total = null;
+    if (!retain) {
+      items.clear();
+      _threadsCache = null;
+      total = null;
+      _hasPreview = false;
+    } else {
+      _hasPreview = true;
+    }
     hasNext = true;
     loading = false;
+    error = null;
+    notifyListeners();
     await load();
   }
 
@@ -93,13 +104,31 @@ class CommentsController extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
-      final result = await loader(_page + 1, _cursor, sort, token);
+      final result = await loader(_page + 1, _cursor, sort, token, (cached) {
+        if (_disposed || generation != _generation || token.isCancelled) {
+          return;
+        }
+        if (_page != 0 || _hasPreview && items.isNotEmpty) return;
+        _hasPreview = true;
+        _threadsCache = null;
+        items
+          ..clear()
+          ..addAll(cached.items);
+        if (cached.sorts.isNotEmpty) sorts = cached.sorts;
+        total = cached.total ?? total;
+        notifyListeners();
+      });
       if (_disposed || generation != _generation || token.isCancelled) return;
       if (result.reset) {
         items.clear();
         _threadsCache = null;
         _cursors.clear();
         _cursor = null;
+      }
+      if (_hasPreview) {
+        items.clear();
+        _threadsCache = null;
+        _hasPreview = false;
       }
       final seen = items.map((e) => e.id).toSet();
       final fresh = result.items.where((e) => seen.add(e.id)).toList();
@@ -118,6 +147,11 @@ class CommentsController extends ChangeNotifier {
       }
     } catch (e) {
       if (_disposed || generation != _generation || token.isCancelled) return;
+      if (HomeCache.invalidatesContent(e)) {
+        _hasPreview = false;
+        items.clear();
+        _threadsCache = null;
+      }
       error = e;
     } finally {
       if (!_disposed && generation == _generation) {

@@ -185,9 +185,27 @@ class HlsPlayback implements Playback {
   Future<void> _warmFirstSegment() async {
     try {
       if (_closed || _routes.isEmpty) return;
-      await _resource(_routes.keys.first);
+      final first = _routes.keys.first;
+      await _resource(first);
+      _prefetchFollowing(first);
     } catch (_) {
       // 预取失败不影响播放。
+    }
+  }
+
+  /// 当前分片就绪后顺带预取下一条，避免播放到边界才现等一个 RTT；
+  /// 只在点播且未使用按需窗口/内存已满时发起，_pending 保证不重复下载。
+  void _prefetchFollowing(String path) {
+    if (_closed || live || _windows != null) return;
+    final keys = _routes.keys.toList(growable: false);
+    final index = keys.indexOf(path);
+    if (index < 0) return;
+    for (var offset = 1; offset <= 1; offset++) {
+      final nextIndex = index + offset;
+      if (nextIndex >= keys.length) break;
+      final next = keys[nextIndex];
+      if (_cache.containsKey(next) || _pending.containsKey(next)) continue;
+      unawaited(_resource(next).then<void>((_) {}, onError: (Object _) {}));
     }
   }
 
@@ -553,6 +571,7 @@ class HlsPlayback implements Playback {
         response.statusCode = HttpStatus.methodNotAllowed;
       } else {
         final bytes = await _resource(path);
+        _prefetchFollowing(path);
         response.headers.contentType = ContentType.parse(
           path.endsWith('.m3u8')
               ? 'application/vnd.apple.mpegurl'

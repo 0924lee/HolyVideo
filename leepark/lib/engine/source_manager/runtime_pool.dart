@@ -224,6 +224,32 @@ mixin _RuntimePool on _SourceRegistry {
   /// Number of runtimes currently started (diagnostics and tests).
   int get runningRuntimes => _activations.length;
 
+  /// Whether the source runtime is already started or starting.
+  bool isRuntimeRunning(String key) => _activations.containsKey(key);
+
+  /// Starts a source runtime while the UI is idle or before its chip is tapped,
+  /// so the first script call no longer pays WebView creation.
+  Future<void> prewarmSource(String key) async {
+    if (loader != null || key.isEmpty || !loaded) return;
+    final source = _sources[key];
+    if (source == null ||
+        !source.enabled ||
+        source.manifest == null ||
+        _activations.containsKey(key)) {
+      if (_activations.containsKey(key)) {
+        try {
+          await _activations[key];
+        } catch (_) {}
+      }
+      return;
+    }
+    try {
+      await _ensureRuntime(key);
+    } catch (_) {
+      // Prewarm failures are retried by the real request.
+    }
+  }
+
   /// 源首页仍可见时保留引擎；切走后再允许空闲回收。
   void retainRuntime(String key) {
     if (key.isEmpty) return;
@@ -349,6 +375,7 @@ mixin _RuntimePool on _SourceRegistry {
       if (copy == null) rethrow;
       throw worded;
     } finally {
+      _recordLatency(key, watch.elapsedMilliseconds);
       _activeCalls.remove(finished.future);
       _activeBySource[key]?.remove(finished.future);
       finished.complete();

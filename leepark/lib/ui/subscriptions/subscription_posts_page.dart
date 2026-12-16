@@ -164,13 +164,15 @@ class _SubscriptionPostsPageState extends State<SubscriptionPostsPage> {
 
   Future<void> _load({bool refresh = false}) async {
     if (!refresh && (loading || !hasNext)) return;
+    final replace = refresh || widget.initialPostId != null;
     if (refresh) {
       generation++;
       request?.cancel();
       cursor = null;
       hasNext = true;
-      posts.clear();
-      _visiblePosts = const [];
+      if (posts.isEmpty) {
+        _visiblePosts = const [];
+      }
       _cursors.clear();
       _emptyPages = 0;
     }
@@ -197,12 +199,26 @@ class _SubscriptionPostsPageState extends State<SubscriptionPostsPage> {
         widget.entry.target,
         cursor: cursor,
         cancelToken: token,
+        onCached: cursor == null
+            ? (cached) {
+                if (!mounted ||
+                    current != generation ||
+                    posts.isNotEmpty ||
+                    cached.items.isEmpty) {
+                  return;
+                }
+                setState(() {
+                  posts.addAll(cached.items);
+                  _rebuildVisiblePosts();
+                });
+              }
+            : null,
       );
       if (!mounted || current != generation) return;
       void apply() {
         if (!mounted || current != generation) return;
         setState(() {
-          if (widget.initialPostId != null) posts.clear();
+          if (replace) posts.clear();
           final ids = posts.map((p) => p.id).toSet();
           final added = p.items.where((p) => ids.add(p.id)).toList();
           posts.addAll(added);
@@ -298,7 +314,7 @@ class _SubscriptionPostsPageState extends State<SubscriptionPostsPage> {
         tr('无需登录即可保存订阅；媒体访问取决于原站权限。');
     // header(hint+gap+filters) + posts + optional footers
     final showEmpty = visible.isEmpty && !loading && error == null;
-    final showLoading = loading;
+    final showLoading = loading && visible.isEmpty;
     final showMore = !loading && hasNext && error == null;
     final showError = error != null;
     final footerCount =

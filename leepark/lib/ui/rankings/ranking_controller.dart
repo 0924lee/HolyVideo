@@ -2,11 +2,13 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/models.dart';
 import '../../core/tag_blocklist.dart';
+import '../../engine/home_cache.dart';
 
 typedef RankingLoader = Future<RankingPage> Function(
   int page,
   String? cursor,
   int offset,
+  void Function(RankingPage)? onCached,
 );
 
 /// 每个榜单与选项组合持有一个会话；刷新与销毁后的响应不能覆盖当前结果。
@@ -54,13 +56,20 @@ class RankingController extends ChangeNotifier {
   int _generation = 0;
   String? _cursor;
   bool _disposed = false;
+  bool _hasPreview = false;
 
-  Future<void> refresh() async {
+  Future<void> refresh({bool retainItems = true}) async {
     if (_disposed) return;
+    final retain = retainItems && _loaded.isNotEmpty;
     _generation++;
-    items.clear();
-    _loaded.clear();
-    _seen.clear();
+    if (!retain) {
+      items.clear();
+      _loaded.clear();
+      _seen.clear();
+      _hasPreview = false;
+    } else {
+      _hasPreview = true;
+    }
     _cursors.clear();
     _emptyPages = 0;
     _restartRequired = false;
@@ -70,7 +79,16 @@ class RankingController extends ChangeNotifier {
     error = null;
     loading = false;
     hasNext = true;
+    notifyListeners();
     await loadMore();
+  }
+
+  void _showPreview(RankingPage page) {
+    if (_disposed || _page != 0 || _loaded.isNotEmpty) return;
+    _hasPreview = true;
+    _loaded.addAll(page.items);
+    _seen.addAll(page.items.map((item) => item.uid));
+    _applyFilters();
   }
 
   Future<void> loadMore() async {
@@ -80,8 +98,17 @@ class RankingController extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
-      final result = await load(_page + 1, _cursor, _offset);
+      final result = await load(_page + 1, _cursor, _offset, (cached) {
+        if (_disposed || generation != _generation) return;
+        _showPreview(cached);
+      });
       if (_disposed || generation != _generation) return;
+      if (_hasPreview) {
+        _loaded.clear();
+        items.clear();
+        _seen.clear();
+        _hasPreview = false;
+      }
       final previousLength = items.length;
       for (final item in result.items) {
         if (_seen.add(item.uid)) {
@@ -101,6 +128,12 @@ class RankingController extends ChangeNotifier {
       }
     } catch (failure) {
       if (_disposed || generation != _generation) return;
+      if (HomeCache.invalidatesContent(failure)) {
+        _hasPreview = false;
+        _loaded.clear();
+        items.clear();
+        _seen.clear();
+      }
       error = failure;
     } finally {
       if (!_disposed && generation == _generation) {

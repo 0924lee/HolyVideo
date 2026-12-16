@@ -44,10 +44,14 @@ class AggregateSearchController extends ChangeNotifier {
     }
   }
 
-  void start(Iterable<String> sources, AggregateLoader loader) {
+  void start(
+    Iterable<String> sources,
+    AggregateLoader loader, {
+    int Function(String source)? priorityOf,
+  }) {
     if (_disposed) return;
     reset();
-    final run = _SearchRun(loader, sources.toSet());
+    final run = _SearchRun(loader, sources.toSet(), priorityOf: priorityOf);
     _run = run;
     for (final source in run.queue) {
       results[source] = AggregateResult();
@@ -122,7 +126,27 @@ class AggregateSearchController extends ChangeNotifier {
 }
 
 class _SearchRun {
-  _SearchRun(this.loader, Iterable<String> sources) : queue = Queue.of(sources);
+  _SearchRun(
+    this.loader,
+    Iterable<String> sources, {
+    int Function(String source)? priorityOf,
+  }) : queue = Queue.of(_ordered(sources, priorityOf));
+
+  static List<String> _ordered(
+    Iterable<String> sources,
+    int Function(String source)? priorityOf,
+  ) {
+    final list = sources.toList();
+    if (priorityOf == null || list.length < 2) return list;
+    final index = {for (var i = 0; i < list.length; i++) list[i]: i};
+    list.sort((a, b) {
+      final diff = priorityOf(a).compareTo(priorityOf(b));
+      if (diff != 0) return diff;
+      return index[a]!.compareTo(index[b]!);
+    });
+    return list;
+  }
+
   final AggregateLoader loader;
   final Queue<String> queue;
   final token = CancelToken();
