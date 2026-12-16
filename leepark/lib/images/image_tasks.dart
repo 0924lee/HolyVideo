@@ -189,7 +189,7 @@ class _PressureNotifier extends ChangeNotifier {
 /// 停稳后按帧放行封面解码，避免一帧内整页同时 decode / 上传。
 /// 滑动中仅允许「磁盘命中」类 waiter 走 perFrame 配额，网络/解密仍等停手。
 class CoverRevealGate {
-  static const int perFrame = 4;
+  static const int perFrame = 8;
   static int _claimed = 0;
   static bool _frameArmed = false;
   static final List<VoidCallback> _waiters = <VoidCallback>[];

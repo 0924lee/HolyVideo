@@ -50,6 +50,7 @@ import io.flutter.plugin.common.MethodChannel
  */
 class MainActivity : FlutterFragmentActivity() {
     private var channel: MethodChannel? = null
+    private var leeParkHttp: LeeParkHttp? = null
     private var mediaRemuxer: MediaRemuxer? = null
     private var interceptVolume = false
     private var launchPayload: String? = null
@@ -477,6 +478,8 @@ class MainActivity : FlutterFragmentActivity() {
         flutterAlignedHz = -1f
         applyRefreshRate()
         super.configureFlutterEngine(flutterEngine)
+        leeParkHttp?.dispose()
+        leeParkHttp = LeeParkHttp(flutterEngine.dartExecutor.binaryMessenger)
         downloadsChannel = DownloadService.attach(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         mediaRemuxer?.shutdown()
         mediaRemuxer = MediaRemuxer(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
@@ -696,6 +699,8 @@ class MainActivity : FlutterFragmentActivity() {
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         engineReady = false
         flutterAlignedHz = -1f
+        leeParkHttp?.dispose()
+        leeParkHttp = null
         DownloadService.detach(downloadsChannel)
         downloadsChannel = null
         if (SubscriptionJob.foreground === channel) SubscriptionJob.foreground = null

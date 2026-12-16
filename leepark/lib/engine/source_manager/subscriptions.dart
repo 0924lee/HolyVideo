@@ -122,18 +122,49 @@ mixin _SubscriptionApi on _SourceRegistry {
     String key,
     String target, {
     String? cursor,
+    bool refresh = false,
     CancelToken? cancelToken,
+    void Function(SubscriptionPage)? onCached,
   }) async {
-    final result = SubscriptionPage(
-      (await _call(key, 'subscription.posts', [
+    await ready;
+    await _requireAccount(key, cancelToken: cancelToken);
+    final source = manifest(key);
+    SubscriptionPage apply(Map<String, dynamic> data) {
+      final page = SubscriptionPage(data);
+      for (final post in page.items) {
+        post.json['downloadScope'] = {'target': target};
+      }
+      return page;
+    }
+
+    final result = await HomeCache.instance.request(
+      [
+        'subscriptionPosts',
+        key,
+        source?.version,
+        _cacheCookieIdentity(key),
+        _accountEpochs[key],
+        settingsOf(key),
+        _state[key]?['data'],
+        AppSettings.instance.proxy,
+        target,
+        cursor,
+      ],
+      () async => (await _call(key, 'subscription.posts', [
         target,
         {'cursor': cursor},
-      ], cancelToken: cancelToken)) as Map,
+      ], cancelToken: cancelToken) as Map).cast<String, dynamic>(),
+      refresh: refresh,
+      source: key,
+      onCached: onCached == null
+          ? null
+          : (data) {
+              if (cancelToken?.isCancelled != true) {
+                onCached(apply(data));
+              }
+            },
     );
-    for (final post in result.items) {
-      post.json['downloadScope'] = {'target': target};
-    }
-    return result;
+    return apply(result.data);
   }
 
   Future<WorkPage> subscriptionAlbum(
@@ -141,17 +172,56 @@ mixin _SubscriptionApi on _SourceRegistry {
     Map<String, Object?> scope, {
     int page = 1,
     String? cursor,
+    bool refresh = false,
     CancelToken? cancelToken,
+    void Function(WorkPage)? onCached,
   }) async {
-    final result = await _call(key, 'subscription.media', [
-      scope,
-      {'page': page, 'cursor': cursor},
-    ], cancelToken: cancelToken);
-    final parsed = parseAlbumPage(result, key, page);
-    for (final item in parsed.items) {
-      item.json['downloadScope'] = Map<String, Object?>.from(scope);
+    await ready;
+    await _requireAccount(key, cancelToken: cancelToken);
+    final source = manifest(key);
+    WorkPage apply(Map<String, dynamic> data) {
+      final parsed = parseAlbumPage(data, key, page);
+      for (final item in parsed.items) {
+        item.json['downloadScope'] = Map<String, Object?>.from(scope);
+      }
+      return parsed;
     }
-    return parsed;
+
+    final result = await HomeCache.instance.request(
+      [
+        'subscriptionAlbum',
+        key,
+        source?.version,
+        _cacheCookieIdentity(key),
+        _accountEpochs[key],
+        settingsOf(key),
+        _state[key]?['data'],
+        AppSettings.instance.proxy,
+        scope,
+        page,
+        cursor,
+      ],
+      () async {
+        final raw = await _call(key, 'subscription.media', [
+          scope,
+          {'page': page, 'cursor': cursor},
+        ], cancelToken: cancelToken);
+        if (raw is! Map) throw SourceError('PARSE', '相册数据无效');
+        // Validate before writing to disk.
+        final parsed = parseAlbumPage(raw, key, page);
+        return {...raw.cast<String, dynamic>(), 'page': parsed.page};
+      },
+      refresh: refresh,
+      source: key,
+      onCached: onCached == null
+          ? null
+          : (data) {
+              if (cancelToken?.isCancelled != true) {
+                onCached(apply(data));
+              }
+            },
+    );
+    return apply(result.data);
   }
 
   /// 没有独立详情的帖子从原浏览范围重新定位，任务不保存临时媒体地址。

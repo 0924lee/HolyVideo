@@ -285,7 +285,7 @@ class PagedController extends ChangeNotifier {
     onContentDeferred = () => scheduleIdle(tryApplyDeferred);
   }
 
-  Future<void> refresh({bool retainItems = false}) async {
+  Future<void> refresh({bool retainItems = true}) async {
     if (_disposed) return;
     final retain = retainItems && (_loaded.isNotEmpty || _rawSections != null);
     _generation++;
@@ -800,6 +800,10 @@ class PagedSliverGrid extends StatelessWidget {
       );
     }
     if (c.loading) {
+      // 已有内容时刷新/翻页保持静默，避免底部转圈随机打断阅读。
+      if (c.items.isNotEmpty || c.sections != null) {
+        return const SizedBox(height: 24);
+      }
       return Padding(
         padding: const EdgeInsets.all(20),
         child: Column(

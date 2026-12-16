@@ -114,6 +114,11 @@ class HlsSources {
       (s) => s.quality <= source.quality,
       orElse: () => variants.first,
     );
+    // 预取默认清晰度的媒体清单：解析阶段完成后即可直接交给本地播放器，
+    // 不再在 open() 时再付一次 CDN RTT；直播/重定向清单保持原路径。
+    final preferredManifest = transport.policy.mode == 'native'
+        ? await _prefetchMediaPlaylist(preferred.url, cancelToken)
+        : null;
     return variants
         .map(
           (variant) => VideoSource({
@@ -125,9 +130,45 @@ class HlsSources {
             if (source.fallbackHosts.isNotEmpty)
               'fallbackHosts': source.fallbackHosts,
             'preferred': source.preferred && identical(variant, preferred),
+            if (preferredManifest != null && identical(variant, preferred))
+              'hls': {
+                'manifest': preferredManifest,
+                'keys': const <String, String>{},
+              },
           }, audio: variant.audio),
         )
         .toList();
+  }
+
+  Future<String?> _prefetchMediaPlaylist(
+    String url,
+    CancelToken? cancelToken,
+  ) async {
+    try {
+      final uri = Uri.parse(url);
+      authorizeMediaResource(transport, uri);
+      final response = await transport.fetch(
+        uri,
+        maxBytes: 2 * 1024 * 1024,
+        cancelToken: cancelToken,
+      );
+      // 重定向后的相对分段地址会以最终地址为基准；此时交给正常打开路径。
+      if (response.url != uri) return null;
+      final bytes = unwrapRouHlsIfWrapped(
+        response.bytes,
+        maxBytes: 2 * 1024 * 1024,
+      );
+      final text = utf8.decode(bytes);
+      final lines = hlsLines(text);
+      if (!lines.contains('#EXT-X-ENDLIST')) return null;
+      if (lines.any((line) => line.startsWith('#EXT-X-STREAM-INF:'))) {
+        return null;
+      }
+      return text;
+    } catch (_) {
+      // 预取失败时 open() 仍会按原路径请求。
+      return null;
+    }
   }
 
   List<VideoSource> _variants(String text, Uri base) {

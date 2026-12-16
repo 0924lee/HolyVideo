@@ -9,24 +9,58 @@ mixin _SourceComments on _SourceRegistry {
     String? parentId,
     String sort = 'default',
     Map<String, dynamic> context = const {},
+    bool refresh = false,
     CancelToken? cancelToken,
+    void Function(CommentPage)? onCached,
   }) async {
     if (manifest(key)?.can('comments') != true) {
       throw SourceError('UNSUPPORTED', '此内容暂不支持评论');
     }
     await _requireAccount(key, cancelToken: cancelToken);
-    final result = await _call(key, 'comments', [
-      id,
-      {
-        'page': page,
-        'cursor': cursor,
-        'parentId': parentId,
-        'sort': sort,
-        'context': context,
+    final source = manifest(key);
+    final result = await HomeCache.instance.request(
+      [
+        'comments',
+        key,
+        source?.version,
+        _cacheCookieIdentity(key),
+        _accountEpochs[key],
+        settingsOf(key),
+        _state[key]?['data'],
+        AppSettings.instance.proxy,
+        id,
+        page,
+        cursor,
+        parentId,
+        sort,
+        context,
+      ],
+      () async {
+        final raw = await _call(key, 'comments', [
+          id,
+          {
+            'page': page,
+            'cursor': cursor,
+            'parentId': parentId,
+            'sort': sort,
+            'context': context,
+          },
+        ], cancelToken: cancelToken);
+        if (raw is! Map) throw SourceError('PARSE', '评论数据无效');
+        CommentPage.fromJson(raw.cast<String, dynamic>());
+        return raw.cast<String, dynamic>();
       },
-    ], cancelToken: cancelToken);
-    if (result is! Map) throw SourceError('PARSE', '评论数据无效');
-    return CommentPage.fromJson(result.cast<String, dynamic>());
+      refresh: refresh,
+      source: key,
+      onCached: onCached == null
+          ? null
+          : (data) {
+              if (cancelToken?.isCancelled != true) {
+                onCached(CommentPage.fromJson(data));
+              }
+            },
+    );
+    return CommentPage.fromJson(result.data);
   }
 
   Future<ContentLink> resolveContentLink(

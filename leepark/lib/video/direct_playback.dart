@@ -68,6 +68,8 @@ class DirectPlayback implements Playback {
   bool _opened = false;
   bool _closed = false;
   Future<void>? _closing;
+  Future<void>? _prefetch;
+  static const _prefetchBytes = 512 * 1024;
 
   /// 静态白名单之外，`scope: 'session'` 只放行本次接口返回的地址及其重定向。
   void _validate(Uri url) => policy.validate(url);
@@ -92,10 +94,62 @@ class DirectPlayback implements Playback {
       }
       _server = server;
       server.listen((request) => unawaited(_serve(request)));
+      if (!customClient && cache != null && !_closed) {
+        _prefetch = _prefetchFirstRange();
+      }
       return Uri.parse('http://127.0.0.1:${server.port}/$_token/video.mp4');
     } catch (_) {
       await close();
       rethrow;
+    }
+  }
+
+  /// 播放器初始化期间并行拉取文件头部区间写入会话缓存；播放器第一次 Range
+  /// 请求到达时可直接命中，起播不再先从零建立上游连接。
+  Future<void> _prefetchFirstRange() async {
+    final cache = _cache;
+    if (cache == null || _closed) return;
+    final active = <HttpClientRequest>{};
+    try {
+      final (request, response) = await _open(
+        'GET',
+        'bytes=0-${_prefetchBytes - 1}',
+        () => _closed,
+        active.add,
+      );
+      try {
+        if (_closed) return;
+        final position = _position(response);
+        if (position == null) return;
+        cache.length ??= position.$2;
+        cache.contentType ??= response.headers.value('content-type');
+        if (position.$1 != 0) return;
+        final builder = BytesBuilder(copy: false);
+        var total = 0;
+        await for (final chunk in response.timeout(
+          const Duration(seconds: 8),
+        )) {
+          if (_closed) break;
+          final remaining = _prefetchBytes - total;
+          if (remaining <= 0) break;
+          final take = min(chunk.length, remaining);
+          if (take == chunk.length) {
+            builder.add(chunk);
+          } else if (chunk is Uint8List) {
+            builder.add(Uint8List.sublistView(chunk, 0, take));
+          } else {
+            builder.add(chunk.sublist(0, take));
+          }
+          total += take;
+          if (take < chunk.length) break;
+        }
+        final bytes = builder.takeBytes();
+        if (bytes.isNotEmpty && !_closed) await cache.store(0, bytes);
+      } finally {
+        _release(request);
+      }
+    } catch (_) {
+      // 预取只是加速；失败时首次播放请求按原路径访问上游。
     }
   }
 
@@ -269,6 +323,17 @@ class DirectPlayback implements Playback {
         return;
       }
       final cache = _cache;
+      final pendingPrefetch = _prefetch;
+      if (pendingPrefetch != null &&
+          !customClient &&
+          (range == null || range.startsWith('bytes=0-'))) {
+        try {
+          await pendingPrefetch.timeout(const Duration(seconds: 2));
+        } catch (_) {
+          // 预取超时/失败不影响正常流式上游请求。
+        }
+        if (_closed) return;
+      }
       final length = cache?.length;
       if (cache != null && length != null && incoming.method == 'GET') {
         final bounds = _bounds(range, length);

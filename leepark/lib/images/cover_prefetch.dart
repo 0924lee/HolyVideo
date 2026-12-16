@@ -13,9 +13,9 @@ class CoverPrefetch {
   CoverPrefetch._();
 
   /// 前方预解码屏数（按「一屏约 [perScreen] 张」估算）。
-  static const screensAhead = 1;
+  static const screensAhead = 2;
   static const perScreen = 8;
-  static const _maxConcurrent = 3;
+  static const _maxConcurrent = 4;
   static int _active = 0;
   static final List<Completer<void>> _waiters = <Completer<void>>[];
 

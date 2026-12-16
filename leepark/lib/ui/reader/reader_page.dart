@@ -219,10 +219,13 @@ class _ReaderPageState extends _ReaderBase
     _positionStorage = PageStorageBucket();
     _positions.itemPositions.addListener(_onScroll);
     setState(() {
-      _pages = null;
-      _page = startPage;
+      // 切章时保留上一章画面直到新章节就绪，避免整屏转圈/黑屏；
+      // 缓存命中的情况下通常一帧内就被新章节替换。
+      if (_pages == null) {
+        _page = startPage;
+        _aspects.clear();
+      }
       _error = null;
-      _aspects.clear();
     });
     try {
       var pages = await DownloadManager.instance.localChapter(
@@ -246,6 +249,7 @@ class _ReaderPageState extends _ReaderBase
       if (!mounted || generation != _loadGeneration) return;
       _offline = offline;
       _loadedChapterId = chapterId;
+      _aspects.clear();
       for (var i = 0; i < pages.length; i++) {
         final a = pages[i].aspect;
         if (a != null) _aspects[i] = a;

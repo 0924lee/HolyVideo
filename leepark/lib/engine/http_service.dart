@@ -11,10 +11,12 @@ import '../core/models.dart';
 import '../core/settings.dart';
 import 'age_confirmation.dart';
 import 'browser_fetcher.dart';
+import 'browser_media.dart';
 import 'cancellation.dart';
 import 'challenge.dart';
 import 'cookie_store.dart';
 import 'domains.dart';
+import 'native_http_adapter.dart';
 import 'network_client.dart';
 import 'request_lifecycle.dart';
 import 'request_retry.dart';
@@ -60,6 +62,7 @@ class HttpService {
         _proxy = AppSettings.instance.proxy;
         _dio.close();
         _dio = _build();
+        unawaited(BrowserMedia.clearPool().catchError((Object _) {}));
       }
     });
   }
@@ -74,13 +77,17 @@ class HttpService {
         responseType: ResponseType.bytes,
       ),
     );
-    dio.httpClientAdapter = IOHttpClientAdapter(
+    final io = IOHttpClientAdapter(
       createHttpClient: () => createHttpClient(
         proxy: _proxy,
         target: target,
         connectAddress: connectAddress,
       ),
     );
+    dio.httpClientAdapter =
+        target == null && connectAddress == null && Platform.isAndroid
+        ? NativeHttpAdapter(fallback: io, proxy: () => _proxy)
+        : io;
     return dio;
   }
 

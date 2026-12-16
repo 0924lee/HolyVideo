@@ -509,13 +509,44 @@ mixin _SourceApi on _SourceRegistry {
     int offset = 0,
     String? cursor,
     Map<String, Object?> options = const {},
+    bool refresh = false,
     CancelToken? cancelToken,
+    void Function(RankingPage)? onCached,
   }) async {
-    final result = await _call(key, 'ranking', [
-      board,
-      {'page': page, 'offset': offset, 'cursor': cursor, 'options': options},
-    ], cancelToken: cancelToken);
-    return RankingPage.fromJson((result as Map).cast<String, dynamic>(), key);
+    await ready;
+    await _requireAccount(key, cancelToken: cancelToken);
+    final source = manifest(key);
+    final result = await HomeCache.instance.request(
+      [
+        'ranking',
+        key,
+        source?.version,
+        _cacheCookieIdentity(key),
+        _accountEpochs[key],
+        settingsOf(key),
+        _state[key]?['data'],
+        AppSettings.instance.proxy,
+        board,
+        page,
+        offset,
+        cursor,
+        options,
+      ],
+      () async => (await _call(key, 'ranking', [
+        board,
+        {'page': page, 'offset': offset, 'cursor': cursor, 'options': options},
+      ], cancelToken: cancelToken) as Map).cast<String, dynamic>(),
+      refresh: refresh,
+      source: key,
+      onCached: onCached == null
+          ? null
+          : (data) {
+              if (cancelToken?.isCancelled != true) {
+                onCached(RankingPage.fromJson(data, key));
+              }
+            },
+    );
+    return RankingPage.fromJson(result.data, key);
   }
 
   Future<WorkPage> feed(
@@ -621,30 +652,69 @@ mixin _SourceApi on _SourceRegistry {
     String? cursor,
     Map<String, Object?> filters = const {},
     Map<String, Object?> common = const {},
+    bool refresh = false,
     CancelToken? cancelToken,
+    void Function(WorkPage)? onCached,
   }) async {
+    await ready;
+    await _requireAccount(key, cancelToken: cancelToken);
     final normalizedCommon = _normalizeCommonFilters(
       manifest(key)?.searchCommonFilters ?? const [],
       common,
     );
-    final res = await _call(key, 'search', [
-      {
+    final source = manifest(key);
+    final downloadScope = <String, Object?>{
+      'search': {
         'keyword': keyword,
-        'page': page,
-        'cursor': cursor,
         'filters': filters,
         'common': normalizedCommon,
       },
-    ], cancelToken: cancelToken);
-    return _downloadScopedPage(
-      WorkPage.fromJson((res as Map).cast<String, dynamic>(), key),
-      {
-        'search': {
+    };
+    final result = await HomeCache.instance.request(
+      [
+        'search',
+        key,
+        source?.version,
+        _cacheCookieIdentity(key),
+        _accountEpochs[key],
+        settingsOf(key),
+        _state[key]?['data'],
+        AppSettings.instance.proxy,
+        keyword,
+        page,
+        cursor,
+        filters,
+        normalizedCommon,
+      ],
+      () async => (await _call(key, 'search', [
+        {
           'keyword': keyword,
+          'page': page,
+          'cursor': cursor,
           'filters': filters,
           'common': normalizedCommon,
         },
-      },
+      ], cancelToken: cancelToken) as Map).cast<String, dynamic>(),
+      refresh: refresh,
+      source: key,
+      shouldCache: HomeMetadata.cacheable,
+      serialize: HomeMetadata.serialize,
+      onCached: onCached == null
+          ? null
+          : (data) {
+              if (cancelToken?.isCancelled != true) {
+                onCached(
+                  _downloadScopedPage(
+                    WorkPage.fromJson(data, key),
+                    downloadScope,
+                  ),
+                );
+              }
+            },
+    );
+    return _downloadScopedPage(
+      WorkPage.fromJson({...result.data, '_staleCache': result.stale}, key),
+      downloadScope,
     );
   }
 
@@ -812,26 +882,86 @@ mixin _SourceApi on _SourceRegistry {
     String key,
     String id,
     String? chapterId, {
+    bool refresh = false,
     CancelToken? cancelToken,
+    void Function(ChapterImages)? onCached,
   }) async {
-    final res = await _call(key, 'chapter', [
-      id,
-      chapterId,
-    ], cancelToken: cancelToken);
-    return ChapterImages.fromJson((res as Map).cast<String, dynamic>());
+    await ready;
+    await _requireAccount(key, cancelToken: cancelToken);
+    final source = manifest(key);
+    final result = await HomeCache.instance.request(
+      [
+        'chapter',
+        key,
+        source?.version,
+        _cacheCookieIdentity(key),
+        _accountEpochs[key],
+        settingsOf(key),
+        _state[key]?['data'],
+        AppSettings.instance.proxy,
+        id,
+        chapterId,
+      ],
+      () async => (await _call(key, 'chapter', [
+        id,
+        chapterId,
+      ], cancelToken: cancelToken) as Map).cast<String, dynamic>(),
+      refresh: refresh,
+      source: key,
+      onCached: onCached == null
+          ? null
+          : (data) {
+              if (cancelToken?.isCancelled != true) {
+                onCached(ChapterImages.fromJson(data));
+              }
+            },
+    );
+    return ChapterImages.fromJson(result.data);
   }
 
   Future<TextChapter> textChapter(
     String key,
     String id,
     String? chapterId, {
+    bool refresh = false,
     CancelToken? cancelToken,
+    void Function(TextChapter)? onCached,
   }) async {
-    final res = await _call(key, 'textChapter', [
-      id,
-      chapterId,
-    ], cancelToken: cancelToken);
-    return TextChapter.fromJson((res as Map).cast<String, dynamic>());
+    await ready;
+    await _requireAccount(key, cancelToken: cancelToken);
+    final source = manifest(key);
+    final result = await HomeCache.instance.request(
+      [
+        'textChapter',
+        key,
+        source?.version,
+        _cacheCookieIdentity(key),
+        _accountEpochs[key],
+        settingsOf(key),
+        _state[key]?['data'],
+        AppSettings.instance.proxy,
+        id,
+        chapterId,
+      ],
+      () async {
+        final raw = (await _call(key, 'textChapter', [
+          id,
+          chapterId,
+        ], cancelToken: cancelToken) as Map).cast<String, dynamic>();
+        return TextChapter.fromJson(raw).toJson();
+      },
+      refresh: refresh,
+      source: key,
+      onCached: onCached == null
+          ? null
+          : (data) {
+              if (cancelToken?.isCancelled != true) {
+                final body = TextChapter.fromJson(data);
+                onCached(body);
+              }
+            },
+    );
+    return TextChapter.fromJson(result.data);
   }
 
   Future<PageImage> resolveImage(
@@ -945,6 +1075,49 @@ mixin _SourceApi on _SourceRegistry {
     return (url: url, format: result['format'] as String);
   }
 
+  String _videoCacheKey(String key, String id, String? episodeId) => sha256Hex(
+    jsonEncode([
+      key,
+      manifest(key)?.version,
+      _cacheCookieIdentity(key),
+      _accountEpochs[key],
+      settingsOf(key),
+      _state[key]?['data'],
+      AppSettings.instance.proxy,
+      id,
+      episodeId ?? '_',
+    ]),
+  );
+
+  Future<List<VideoSource>> _fetchVideoSources(
+    String key,
+    String id, {
+    String? episodeId,
+  }) async {
+    // 播放签名的有效期和会话绑定由原站决定；元数据缓存不能授权播放。
+    final result = await _call(key, 'videos', [id, episodeId ?? '_']);
+    final sources = (result as List)
+        .whereType<Map>()
+        .map((e) => VideoSource(e.cast<String, dynamic>()))
+        .toList();
+    if (sources.isEmpty) {
+      throw SourceError('UNSUPPORTED', '此影片暂无可用播放地址');
+    }
+    return resolveVideoSources(key, sources);
+  }
+
+  void _trimVideoSources() {
+    final now = DateTime.now();
+    _videoSources.removeWhere(
+      (_, entry) => now.difference(entry.at) > const Duration(seconds: 90),
+    );
+    while (_videoSources.length > 24) {
+      _videoSources.remove(_videoSources.keys.first);
+    }
+  }
+
+  /// 解析当前集播放地址；短期内存缓存仅保存签名地址，不落盘，账号/设置/
+  /// Cookie/代理变化会改变键，登录态切换会主动丢弃。
   Future<List<VideoSource>> videos(
     String key,
     String id, {
@@ -953,19 +1126,83 @@ mixin _SourceApi on _SourceRegistry {
   }) async {
     await ready;
     await _requireAccount(key, cancelToken: cancelToken);
-    // 播放签名的有效期和会话绑定由原站决定；元数据缓存不能授权播放。
-    final result = await _call(key, 'videos', [
-      id,
-      episodeId ?? '_',
-    ], cancelToken: cancelToken);
-    final sources = (result as List)
-        .whereType<Map>()
-        .map((e) => VideoSource(e.cast<String, dynamic>()))
-        .toList();
-    if (sources.isEmpty) {
-      throw SourceError('UNSUPPORTED', '此影片暂无可用播放地址');
+    final cacheKey = _videoCacheKey(key, id, episodeId);
+    final cached = _videoSources[cacheKey];
+    if (cached != null) {
+      if (DateTime.now().difference(cached.at) < const Duration(seconds: 90)) {
+        return cached.sources;
+      }
+      _videoSources.remove(cacheKey);
     }
-    return resolveVideoSources(key, sources, cancelToken: cancelToken);
+    var pending = _videoLoads[cacheKey];
+    if (pending == null) {
+      late final Future<List<VideoSource>> created;
+      created = () async {
+        try {
+          final loaded = await _fetchVideoSources(
+            key,
+            id,
+            episodeId: episodeId,
+          );
+          _videoSources[cacheKey] = (
+            source: key,
+            sources: loaded,
+            at: DateTime.now(),
+          );
+          _trimVideoSources();
+          return loaded;
+        } finally {
+          if (identical(_videoLoads[cacheKey], created)) {
+            // ignore: unawaited_futures
+            _videoLoads.remove(cacheKey);
+          }
+        }
+      }();
+      _videoLoads[cacheKey] = created;
+      pending = created;
+      // 预取失败只影响预取，正常打开时会重试。
+      pending.ignore();
+    }
+    return awaitCancelled(pending, cancelToken);
+  }
+
+  /// 详情页打开/当前集播放时在后台预解析下一集，失败静默。
+  void prefetchVideos(String key, String id, {String? episodeId}) {
+    final source = manifest(key);
+    if (loader != null ||
+        source == null ||
+        source.isLive ||
+        source.opensExternally ||
+        source.usesWebVideo) {
+      return;
+    }
+    final cacheKey = _videoCacheKey(key, id, episodeId);
+    final cached = _videoSources[cacheKey];
+    if (cached != null &&
+        DateTime.now().difference(cached.at) < const Duration(seconds: 90)) {
+      return;
+    }
+    if (_videoLoads.containsKey(cacheKey)) return;
+    late final Future<List<VideoSource>> created;
+    created = () async {
+      try {
+        final loaded = await _fetchVideoSources(key, id, episodeId: episodeId);
+        _videoSources[cacheKey] = (
+          source: key,
+          sources: loaded,
+          at: DateTime.now(),
+        );
+        _trimVideoSources();
+        return loaded;
+      } finally {
+        if (identical(_videoLoads[cacheKey], created)) {
+          // ignore: unawaited_futures
+          _videoLoads.remove(cacheKey);
+        }
+      }
+    }();
+    _videoLoads[cacheKey] = created;
+    created.ignore();
   }
 
   /// 普通作品与订阅附件共用地址校验和 HLS 清晰度解析。
