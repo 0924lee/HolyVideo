@@ -268,7 +268,7 @@ class ComposeHostTest {
         assertTrue(catalog.contains("datastore = \"1.3.0\""))
         assertTrue(catalog.contains("security = \"1.1.0\"\n"))
         assertFalse(catalog.contains("1.1.0-alpha06"))
-        assertTrue(catalog.contains("pikpak = \"3.1.0\""))
+        assertTrue(catalog.contains("pikpak = \"3.2.0\""))
         assertTrue(catalog.contains("activity = \"1.13.0\""))
         assertTrue(catalog.contains("activityCompose = \"1.13.0\""))
         assertTrue(catalog.contains("material = \"1.14.0\""))
