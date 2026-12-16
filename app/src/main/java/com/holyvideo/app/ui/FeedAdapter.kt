@@ -89,6 +89,10 @@ class FeedAdapter(
     var onHttpPlaying: ((String) -> Unit)? = null
     var onHttpFailed: ((String) -> Unit)? = null
     var onHttpStalled: ((String) -> Unit)? = null
+    var onWarmPlaying: ((ClipEntity, String) -> Unit)? = null
+    var onWarmFailed: ((ClipEntity, String) -> Unit)? = null
+    var onWarmStalled: ((ClipEntity, String) -> Unit)? = null
+    var onWarmProgress: ((String, Long, Long, Long) -> Unit)? = null
     var onClipEnded: ((ClipEntity) -> Unit)? = null
     internal var xFeed: XFeedEngine? = null
     var onXReleased: ((Int) -> Unit)? = null
@@ -99,10 +103,10 @@ class FeedAdapter(
     var pikpakQualities: ((String) -> List<com.holyvideo.app.pikpak.PikPakQuality>)? = null
     var showDebugTrace: Boolean = false
 
-    fun submit(clips: List<ClipEntity>) {
+    fun submit(clips: List<ClipEntity>, knownSignature: String? = null) {
         items.clear()
         items.addAll(clips)
-        signature = clips.joinToString("|") { "${it.catalogId}:${it.itemKey}:${it.mp4Url}" }
+        signature = knownSignature ?: clips.joinToString("|") { "${it.catalogId}:${it.itemKey}:${it.mp4Url}" }
         notifyDataSetChanged()
     }
 
@@ -146,6 +150,9 @@ class FeedAdapter(
         private var xBound: XBoundPlayback? = null
         private var sawXPlay = false
         private var sawXFrame = false
+        private var holdCoverForFirstFrame = false
+        private var coverFramePresented = false
+        private var revealToken = -1
         private val adoptBufferDelay = Runnable {
             if (xBound == null || sawXFrame || sawXPlay) return@Runnable
             if (binding.cover.visibility == View.VISIBLE) return@Runnable
@@ -162,7 +169,13 @@ class FeedAdapter(
                 val bound = xBound ?: return
                 applyXBuffer()
                 val duration = bound.duration().takeIf { it > 0L } ?: activeDuration()
-                syncProgress(bound.position(), duration)
+                val position = bound.position()
+                syncProgress(position, duration)
+                startedUrl?.let { url ->
+                    if (PikPakPlayback.isStreamUrl(url) || TelegramPlayback.isStreamUrl(url)) {
+                        onWarmProgress?.invoke(url, position, bound.bufferedPosition(), duration)
+                    }
+                }
                 binding.root.postDelayed(this, 200)
             }
         }
@@ -289,7 +302,11 @@ class FeedAdapter(
             wantsPause = false
             telegramFullTried = false
             sawFrame = false
+            sawXFrame = false
             keepCover = false
+            holdCoverForFirstFrame = false
+            coverFramePresented = false
+            revealToken = -1
             pendingSeekMs = -1L
             lastPositionMs = 0L
             reportedW = 0
@@ -310,19 +327,27 @@ class FeedAdapter(
             binding.sensitive.visibility = if (item.possiblySensitive) View.VISIBLE else View.GONE
             val hasPost = item.postUrl.isNotBlank()
             binding.statusOpen.visibility = if (hasPost) View.VISIBLE else View.GONE
-            showCover(item.previewImageUrl)
+            val cachedPikPakCover = if (item.mediaType == "pikpak" && item.mediaKey.isNotBlank() &&
+                com.holyvideo.app.pikpak.PikPakLinks.expired(item.previewImageUrl)
+            ) {
+                previewOf?.invoke(item.mediaKey).orEmpty()
+            } else {
+                ""
+            }
+            showCover(cachedPikPakCover.ifBlank { item.previewImageUrl })
             if (item.mediaType == "telegram" && item.previewImageUrl.isBlank() && item.mediaKey.isNotBlank()) {
                 previewOf?.invoke(item.mediaKey)?.let { showCover(it) }
                 requestPreview?.invoke(item.mediaKey) { path ->
                     if (clip?.itemKey != item.itemKey) return@invoke
-                    val reveal = TelegramSurface.showIncoming(binding.cover, sawFrame)
+                    val reveal = TelegramSurface.showIncoming(binding.cover, sawFrame || sawXFrame)
                     if (reveal) keepCover = true
                     showCover(path, reveal)
                     if (reveal && binding.statusTitle.text == "正在缓冲") hideStatus()
                 }
             }
             if (item.mediaType == "pikpak" && item.mediaKey.isNotBlank() &&
-                com.holyvideo.app.pikpak.PikPakLinks.expired(item.previewImageUrl)
+                cachedPikPakCover.isBlank() &&
+                (item.previewImageUrl.isBlank() || com.holyvideo.app.pikpak.PikPakLinks.expired(item.previewImageUrl))
             ) {
                 requestPreview?.invoke(item.mediaKey) { path ->
                     if (clip?.itemKey != item.itemKey || path.isBlank()) return@invoke
@@ -384,12 +409,18 @@ class FeedAdapter(
             val item = clip ?: return false
             val bound = engine.bind(slot, generation)
             if (!bound.matches(url)) return false
+            val pikpak = PikPakPlayback.isStreamUrl(url)
+            val telegram = TelegramPlayback.isStreamUrl(url)
+            val warmStream = pikpak || telegram
             session++
             val token = session
             startedUrl = url
             wantsPause = stayPaused
             sawXPlay = false
             sawXFrame = false
+            holdCoverForFirstFrame = true
+            coverFramePresented = false
+            revealToken = -1
             xBound = bound
             if (seekMs > 0L) lastPositionMs = seekMs
             binding.xSurface.visibility = View.VISIBLE
@@ -408,10 +439,25 @@ class FeedAdapter(
             bound.setSpeed(playbackSpeed)
             if (seekMs > 0L) bound.seekTo(seekMs)
             bound.setSound(play = !stayPaused, volume = if (mutedNow || stayPaused) 0f else 1f)
+            fun markRenderedFrame() {
+                if (token != session || xBound !== bound || sawXFrame) return
+                sawXFrame = true
+                val where = when {
+                    telegram -> "telegram"
+                    pikpak -> "pikpak"
+                    else -> "x"
+                }
+                scheduleFrameReveal(item, "rendering-start", where) {
+                    if (telegram) TelegramTapTrace.mark("frame")
+                }
+                applyXBuffer()
+            }
             val listener = object : XPlaybackListener {
                 override fun onPlayingState() {
                     if (token != session || xBound !== bound) return
-                    binding.cover.visibility = View.GONE
+                    if (!holdCoverForFirstFrame) {
+                        binding.cover.visibility = View.GONE
+                    }
                     hideStatus()
                     if (wantsPause) {
                         bound.pause()
@@ -423,6 +469,7 @@ class FeedAdapter(
                     if (!sawXPlay) {
                         sawXPlay = true
                         onUserPaused(false)
+                        if (warmStream) onWarmPlaying?.invoke(item, url)
                         onHttpPlaying?.invoke(item.itemKey)
                     }
                     applyXBuffer()
@@ -430,7 +477,9 @@ class FeedAdapter(
 
                 override fun onReadyPaused() {
                     if (token != session || xBound !== bound) return
-                    binding.cover.visibility = View.GONE
+                    if (!holdCoverForFirstFrame) {
+                        binding.cover.visibility = View.GONE
+                    }
                     binding.pauseIcon.visibility = View.VISIBLE
                     hideStatus()
                     applyXBuffer()
@@ -440,16 +489,14 @@ class FeedAdapter(
                     if (token != session || xBound !== bound) return
                     applyXBuffer()
                     if (sawXPlay && binding.buffering.visibility == View.VISIBLE) {
+                        if (warmStream) onWarmStalled?.invoke(item, url)
                         onHttpStalled?.invoke(item.itemKey)
                     }
                 }
 
                 override fun onRenderedFrame() {
                     if (token != session || xBound !== bound) return
-                    sawXFrame = true
-                    PlaybackDebug.note("rendered-frame", "clip" to item.itemKey)
-                    binding.cover.visibility = View.GONE
-                    applyXBuffer()
+                    markRenderedFrame()
                 }
 
                 override fun onVideoSize(width: Int, height: Int, rotation: Int) {
@@ -463,16 +510,25 @@ class FeedAdapter(
 
                 override fun onError() {
                     if (token != session || xBound !== bound) return
-                    onHttpFailed?.invoke(item.itemKey)
+                    if (warmStream) onWarmFailed?.invoke(item, url) else onHttpFailed?.invoke(item.itemKey)
                     abandonX("error")
                     binding.buffering.visibility = View.GONE
                     binding.cover.visibility = View.VISIBLE
-                    showStatus(
-                        title = "没能播出来",
-                        body = "直链可能过期、被拒绝，或暂时连不上。可以重试，也可以打开原帖。",
-                        retry = true,
-                        rematch = false,
-                    )
+                    if (warmStream) {
+                        showStatus(
+                            title = "没能播出来",
+                            body = if (telegram) "这一条没有播出来。可以重试" else "这一条没有从网盘播出来。可以重试",
+                            retry = true,
+                            rematch = false,
+                        )
+                    } else {
+                        showStatus(
+                            title = "没能播出来",
+                            body = "直链可能过期、被拒绝，或暂时连不上。可以重试，也可以打开原帖。",
+                            retry = true,
+                            rematch = false,
+                        )
+                    }
                 }
 
                 override fun onEnded() {
@@ -506,7 +562,10 @@ class FeedAdapter(
                     return true
                 }
 
-                override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+                override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
+                    if (token != session || xBound !== bound) return
+                    markRenderedFrame()
+                }
             }
             val texture = binding.xSurface.surfaceTexture
             if (binding.xSurface.isAvailable && texture != null) {
@@ -893,12 +952,17 @@ class FeedAdapter(
                 tracking = false
                 onScrubbing(false)
             }
-            abandonX(null)
+            // Keep the director slot alive for a neighboring page; the engine only
+            // detaches this holder's Surface. Non-kept slots are stopped by claim().
+            abandonX(null, detachOnly = true)
             session++
             startedUrl = null
             wantsPause = false
             telegramFullTried = false
             sawFrame = false
+            sawXFrame = false
+            coverFramePresented = false
+            revealToken = -1
             boosting = false
             binding.speedBoost.visibility = View.GONE
             binding.player.onFrameKnown = null
@@ -941,18 +1005,14 @@ class FeedAdapter(
             val telegramStream = TelegramPlayback.isStreamUrl(url)
             val pikpakStream = PikPakPlayback.isStreamUrl(url)
             val stream = telegramStream || pikpakStream
+            holdCoverForFirstFrame = false
+            coverFramePresented = false
+            revealToken = -1
             binding.player.onFrameKnown = { width, height, rotation ->
                 if (token == session && width > 0 && height > 0) {
                     if (telegramStream) {
                         TelegramTapTrace.mark("size")
                         TelegramTapTrace.detail("dim", "${width}x$height")
-                        noteRendered(item, "video-size")
-                    } else {
-                        sawFrame = true
-                        if (pikpakStream) {
-                            binding.cover.visibility = View.GONE
-                            binding.buffering.visibility = View.GONE
-                        }
                     }
                     val changed = width != reportedW || height != reportedH || rotation != reportedRot
                     if (changed) {
@@ -963,19 +1023,28 @@ class FeedAdapter(
                     }
                 }
             }
-            binding.player.onRendered = {
-                if (token == session && telegramStream) {
-                    TelegramTapTrace.mark("frame")
-                    TelegramTapTrace.takeReport("frame")?.let { PlaybackDebug.note("tg-trace", *it.toTypedArray()) }
-                    noteRendered(item, "rendering-start")
-                    showTapTrace()
+            binding.player.onRendered = rendered@{
+                if (token != session || sawFrame) return@rendered
+                val where = when {
+                    telegramStream -> "telegram"
+                    pikpakStream -> "pikpak"
+                    else -> "gsy"
+                }
+                scheduleFrameReveal(item, "rendering-start", where) {
+                    if (telegramStream) {
+                        TelegramTapTrace.mark("frame")
+                        TelegramTapTrace.takeReport("frame")?.let { PlaybackDebug.note("tg-trace", *it.toTypedArray()) }
+                        showTapTrace()
+                    }
                 }
             }
             if (telegramStream) showTapTrace() else hideStatus()
             val cover = item.previewImageUrl.ifBlank { previewOf?.invoke(item.mediaKey).orEmpty() }
-            keepCover = stream && cover.isNotBlank()
+            // Any available cover stays above the surface until the first real
+            // rendered frame, so switching clips cannot flash black or an old frame.
+            keepCover = cover.isNotBlank()
             showCover(cover)
-            // Cover-backed streams should not flash a full-screen spinner over the still.
+            // Cover-backed clips should not flash a spinner over the still.
             binding.buffering.visibility = if (keepCover) View.GONE else View.VISIBLE
             binding.seek.isEnabled = true
             if (seekMs > 0L) {
@@ -998,17 +1067,14 @@ class FeedAdapter(
                     GSYVideoView.CURRENT_STATE_PLAYING_BUFFERING_START,
                     -> {
                         val showSpinner = when {
-                            // First open with a cover: still is enough; wait for the frame.
-                            stream && keepCover && !sawFrame &&
-                                state == GSYVideoView.CURRENT_STATE_PREPAREING -> false
+                            // A cover stays up until the first rendered frame; wait quietly.
+                            keepCover && !sawFrame -> false
                             // Real rebuffer after a frame, or no cover at all.
                             else -> true
                         }
                         binding.buffering.visibility = if (showSpinner) View.VISIBLE else View.GONE
-                        if (state == GSYVideoView.CURRENT_STATE_PLAYING_BUFFERING_START &&
-                            !stream &&
-                            url.startsWith("http")
-                        ) {
+                        if (state == GSYVideoView.CURRENT_STATE_PLAYING_BUFFERING_START) {
+                            if (stream) startedUrl?.let { onWarmStalled?.invoke(item, it) }
                             onHttpStalled?.invoke(item.itemKey)
                         }
                         if (stream && !sawFrame && !keepCover) {
@@ -1020,7 +1086,6 @@ class FeedAdapter(
                         flushPendingSeekIfNeeded()
                         val hideCover = TelegramSurface.hideCover(stream, keepCover, sawFrame)
                         if (hideCover) {
-                            if (!stream) sawFrame = true
                             binding.cover.visibility = View.GONE
                         } else {
                             PlaybackDebug.note(
@@ -1043,7 +1108,8 @@ class FeedAdapter(
                         }
                         binding.pauseIcon.visibility = View.GONE
                         onUserPaused(false)
-                        if (!stream && url.startsWith("http")) onHttpPlaying?.invoke(item.itemKey)
+                        if (stream) startedUrl?.let { onWarmPlaying?.invoke(item, it) }
+                        onHttpPlaying?.invoke(item.itemKey)
                     }
 
                     GSYVideoView.CURRENT_STATE_PAUSE -> {
@@ -1057,7 +1123,7 @@ class FeedAdapter(
                     }
 
                     GSYVideoView.CURRENT_STATE_ERROR -> {
-                        if (!stream && url.startsWith("http")) onHttpFailed?.invoke(item.itemKey)
+                        onHttpFailed?.invoke(item.itemKey)
                         onFailed(token)
                     }
                 }
@@ -1366,21 +1432,30 @@ class FeedAdapter(
                 binding.root.removeCallbacks(adoptBufferDelay)
             }
             binding.buffering.visibility = if (show) View.VISIBLE else View.GONE
-            if (!show && (bound.isPlaying() || bound.hasRenderedFrame() || sawXFrame)) {
+            val hideCover = if (holdCoverForFirstFrame) {
+                coverFramePresented
+            } else {
+                bound.isPlaying() || bound.hasRenderedFrame() || sawXFrame
+            }
+            if (!show && hideCover) {
                 binding.cover.visibility = View.GONE
             }
         }
 
-        private fun abandonX(reason: String?) {
+        private fun abandonX(reason: String?, detachOnly: Boolean = false) {
             val bound = xBound ?: return
             xBound = null
             sawXPlay = false
+            holdCoverForFirstFrame = false
+            coverFramePresented = false
+            revealToken = -1
             binding.root.removeCallbacks(xPoll)
             binding.root.removeCallbacks(adoptBufferDelay)
             binding.xSurface.surfaceTextureListener = null
             // INVISIBLE keeps the TextureView Surface alive across page leave.
             binding.xSurface.visibility = View.INVISIBLE
             bound.detach()
+            if (detachOnly) return
             if (reason == null) onXReleased?.invoke(bound.slot) else onXFallback?.invoke(bound.slot, reason)
         }
 
@@ -1472,16 +1547,41 @@ class FeedAdapter(
             binding.tapTrace.visibility = if (DebugOverlay.visible(showDebugTrace, line)) View.VISIBLE else View.GONE
         }
 
-        private fun noteRendered(item: ClipEntity, signal: String) {
+        private fun scheduleFrameReveal(
+            item: ClipEntity,
+            signal: String,
+            where: String,
+            onFirstFrame: (() -> Unit)? = null,
+        ) {
+            val token = session
+            if (sawFrame || revealToken == token) return
+            revealToken = token
+            // Let the TextureView/SurfaceFrame present the new buffer for a
+            // full frame before removing the cover. Hiding in the frame-source
+            // callback itself can expose one blank compositor frame.
+            binding.root.postOnAnimation {
+                if (token != session || sawFrame) return@postOnAnimation
+                binding.root.postOnAnimation {
+                    if (token != session || sawFrame) return@postOnAnimation
+                    revealToken = -1
+                    coverFramePresented = true
+                    onFirstFrame?.invoke()
+                    noteRendered(item, signal, where)
+                }
+            }
+        }
+
+        private fun noteRendered(item: ClipEntity, signal: String, where: String = "telegram") {
             if (sawFrame) return
             sawFrame = true
+            coverFramePresented = true
             if (TelegramSurface.hideCover(stream = true, keepCover = keepCover, rendered = true)) {
                 binding.cover.visibility = View.GONE
             }
             binding.buffering.visibility = View.GONE
             PlaybackDebug.note(
                 "rendered-frame",
-                "where" to "telegram",
+                "where" to where,
                 "signal" to signal,
                 "clip" to item.itemKey,
             )

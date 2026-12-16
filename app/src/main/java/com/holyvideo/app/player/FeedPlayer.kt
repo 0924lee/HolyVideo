@@ -122,6 +122,21 @@ class FeedPlayer @JvmOverloads constructor(
         if (what == RENDERING_START) onRendered?.invoke()
     }
 
+    /**
+     * Exo2 in GSY does not forward Media3's onRenderedFirstFrame through
+     * onInfo. Its TextureView still reports every displayed frame here; the
+     * first update is the real handoff point from the cover to video.
+     */
+    override fun onSurfaceUpdated(surface: android.view.Surface?) {
+        super.onSurfaceUpdated(surface)
+        if (currentState != CURRENT_STATE_NORMAL &&
+            currentState != CURRENT_STATE_ERROR &&
+            currentState != CURRENT_STATE_AUTO_COMPLETE
+        ) {
+            onRendered?.invoke()
+        }
+    }
+
     private fun publishFrame() {
         val width = currentVideoWidth
         val height = currentVideoHeight

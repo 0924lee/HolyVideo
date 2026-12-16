@@ -3,6 +3,7 @@ package com.holyvideo.app.telegram
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -192,6 +193,46 @@ class TelegramThumbPlanTest {
         val current = gate.offer("other", true).started.single()
         assertEquals(current.generation, gate.generationOf("other"))
         assertNotEquals(stale.generation, gate.generationOf("cell"))
+    }
+
+    @Test
+    fun scanIndexesLargestThumbAndRespectsStillMarker() {
+        val root = tempDir()
+        try {
+            val mini = File(root, "_1005_7.jpg").apply { writeBytes(ByteArray(100)) }
+            val still = File(root, "_1005_8.png").apply { writeBytes(ByteArray(4096)) }
+            File(root, "_1005_8.still").writeBytes(byteArrayOf(1))
+            File(root, "_1005_9.jpg.part").writeBytes(ByteArray(4096))
+            val scanned = TelegramThumbs.scan(root)
+            assertEquals(ThumbStage.MINI, scanned["_1005_7"]?.stage)
+            assertEquals(still.absolutePath, scanned["_1005_8"]?.path)
+            assertEquals(ThumbStage.STILL, scanned["_1005_8"]?.stage)
+            assertNull(scanned["_1005_9"])
+            assertNull(scanned["_1005_9.jpg"])
+            assertTrue(mini.exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rootMigrationMovesThumbnailsIntoDurableStorage() {
+        val base = tempDir()
+        val oldRoot = File(base, "cache/telegram-thumbs")
+        val newRoot = File(base, "nobackup/telegram-thumbs")
+        try {
+            val file = File(oldRoot, "123/100_1.jpg").apply {
+                parentFile?.mkdirs()
+                writeBytes(ByteArray(100) { it.toByte() })
+            }
+            TelegramThumbs.migrateRoot(oldRoot, newRoot)
+            val moved = File(newRoot, "123/100_1.jpg")
+            assertTrue(moved.isFile)
+            assertFalse(file.exists())
+            assertEquals(ThumbStage.MINI, TelegramThumbs.stage(File(newRoot, "123"), "100:1"))
+        } finally {
+            base.deleteRecursively()
+        }
     }
 
     private fun tempDir(): File = java.nio.file.Files.createTempDirectory("tg-thumbs").toFile().apply {

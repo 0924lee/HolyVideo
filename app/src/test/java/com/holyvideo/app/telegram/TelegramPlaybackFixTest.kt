@@ -77,6 +77,16 @@ class TelegramPlaybackFixTest {
         ))
     }
 
+    @Test
+    fun prefetchesBorrowABiggerWindowForTheNextItemOnly() {
+        val size = 60_000_000L
+        assertEquals(TelegramPlayback.NEIGHBOR_PREFIX, TelegramPlayback.downloadLimit(TelegramSlot.Next, size))
+        assertEquals(TelegramPlayback.NEIGHBOR_BEHIND_PREFIX, TelegramPlayback.downloadLimit(TelegramSlot.Previous, size))
+        assertEquals(TelegramPlayback.NEIGHBOR_BEHIND_PREFIX, TelegramPlayback.downloadLimit(TelegramSlot.Ahead, size))
+        assertEquals(0L, TelegramPlayback.downloadLimit(TelegramSlot.Current, size))
+        assertEquals(1_000_000L, TelegramPlayback.downloadLimit(TelegramSlot.Previous, 1_000_000L))
+    }
+
     private fun sample(): TelegramVideoMessage = TelegramVideoMessage(
         chatId = -1005L,
         messageId = 42L,

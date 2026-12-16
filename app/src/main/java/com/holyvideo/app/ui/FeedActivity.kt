@@ -45,6 +45,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
+import coil3.SingletonImageLoader
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.shuyu.gsyvideoplayer.GSYVideoManager
 import com.holyvideo.app.HolyVideoApp
@@ -91,6 +94,7 @@ import com.holyvideo.app.data.ClipEntity
 import com.holyvideo.app.data.playbackSelection
 import com.holyvideo.app.data.playbackUrl
 import com.holyvideo.app.player.DebugExportInfo
+import com.holyvideo.app.player.FeedWarmPlan
 import com.holyvideo.app.player.HttpNeighborPrefetch
 import com.holyvideo.app.player.MediaHeaders
 import com.holyvideo.app.player.NeighborTarget
@@ -99,14 +103,25 @@ import com.holyvideo.app.player.XClaim
 import com.holyvideo.app.player.XFeedEngine
 import com.holyvideo.app.player.XOffer
 import com.holyvideo.app.player.XPlaybackDirector
+import com.holyvideo.app.pikpak.PikPakHub
+import com.holyvideo.app.pikpak.PikPakLinks
+import com.holyvideo.app.pikpak.PikPakPlayback
+import com.holyvideo.app.pikpak.PikPakQualities
+import com.holyvideo.app.pikpak.PikPakRef
+import com.holyvideo.app.pikpak.PikPakWarm
+import com.holyvideo.app.pikpak.PikPakWarmTier
 import com.holyvideo.app.telegram.TelegramClient
 import com.holyvideo.app.telegram.TelegramException
 import com.holyvideo.app.telegram.TelegramPlayback
+import com.holyvideo.app.telegram.TelegramQualities
 import com.holyvideo.app.telegram.TelegramTapTrace
+import com.holyvideo.app.telegram.TelegramThumbPlan
+import java.io.File
 import kotlin.jvm.JvmName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.holyvideo.app.data.playbackVariants
@@ -157,7 +172,10 @@ class FeedActivity : AppCompatActivity() {
     /** 邻条预取被停掉后，回到播放页要再铺一次。 */
     private var neighborsNeedWarm = false
     /** 当前正在播的 Telegram 条目。暂停时只停邻条下载，回来再铺回去。 */
+    @Volatile
     private var telegramCurrentKey = ""
+    private var playlistWarmJob: Job? = null
+    private var telegramPreload: Job? = null
     private var keyboardOpen = false
     private var barHeightPx = 0
     private var systemBottom = 0
@@ -183,9 +201,9 @@ class FeedActivity : AppCompatActivity() {
     private var playerApplied = false
     private val preloaderLazy = lazy { (application as HolyVideoApp).preloader }
     private val preloader by preloaderLazy
-    private val xEngineLazy = lazy { XFeedEngine(applicationContext) }
+    private val xEngineLazy = lazy { XFeedEngine(applicationContext, WARM_PLAYER_SLOTS) }
     private val xEngine by xEngineLazy
-    private val xPlaybackLazy = lazy { XPlaybackDirector(xEngine) }
+    private val xPlaybackLazy = lazy { XPlaybackDirector(xEngine, slotCount = WARM_PLAYER_SLOTS) }
     private val xPlayback by xPlaybackLazy
     private var warmCurrentHttp = false
     private val httpNeighbors by lazy {
@@ -217,12 +235,20 @@ class FeedActivity : AppCompatActivity() {
         )
     }
     private var telegramJob: Job? = null
-    private var telegramPreload: Job? = null
+    private val telegramPreloadJobs = LinkedHashMap<String, Job>()
+    private val telegramPreloadDone = HashSet<String>()
+    @Volatile
+    private var telegramWarmGeneration: Int = 0
     private var telegramBooted = false
     private var pikpakJob: Job? = null
     private var pikpakBooted = false
     private var pikpakWarmKey: String = ""
+    private var pikpakCoverKey: String = ""
+    private var feedDirection: Int = 1
+    private var lastSelectedPosition: Int = -1
+    private var pendingSettledPlay: Int = -1
     private var resolvingKey: String? = null
+    private val pikpakFallbackTried = mutableSetOf<String>()
     private var warmKey: String = ""
 
     private val adapter by lazy {
@@ -345,18 +371,27 @@ class FeedActivity : AppCompatActivity() {
         adapter.onTelegram = { clip, seek, paused -> resolveTelegram(clip, seek, paused, strict = false) }
         adapter.onTelegramFull = { clip, seek, paused -> resolveTelegram(clip, seek, paused, strict = true) }
         adapter.onPikPak = { clip, seek, paused -> resolvePikPak(clip, seek, paused) }
-        adapter.previewOf = { key -> TelegramClient.get(this).cachedPreview(key) }
+        adapter.previewOf = { key ->
+            if (PikPakRef.parse(key) != null) {
+                PikPakHub.get(this).cachedThumbnail(key)
+            } else {
+                TelegramClient.get(this).cachedPreview(key)
+            }
+        }
         adapter.requestPreview = { key, onReady ->
-            if (com.holyvideo.app.pikpak.PikPakRef.parse(key) != null) {
+            if (PikPakRef.parse(key) != null) {
                 lifecycleScope.launch {
                     val path = runCatching {
-                        com.holyvideo.app.pikpak.PikPakHub.get(this@FeedActivity).refreshThumbnail(key)
+                        PikPakHub.get(this@FeedActivity).refreshThumbnail(key)
                     }.getOrDefault("")
                     if (!isFinishing && path.isNotBlank()) runOnUiThread { onReady(path) }
                 }
             } else {
                 TelegramClient.get(this).requestPreview(key) { path ->
-                    if (!isFinishing) runOnUiThread { onReady(path) }
+                    if (!isFinishing) {
+                        prefetchTelegramCover(path, 360)
+                        runOnUiThread { onReady(path) }
+                    }
                 }
             }
         }
@@ -402,6 +437,77 @@ class FeedActivity : AppCompatActivity() {
             if (!isFinishing) {
                 PlaybackDebug.note("buffering", "clip" to itemKey)
                 httpNeighbors.onPlaybackStalled(itemKey)
+            }
+        }
+        adapter.onWarmPlaying = { clip, url ->
+            if (!isFinishing) {
+                PlaybackDebug.note("pp-playing", "clip" to clip.itemKey)
+                if (TelegramPlayback.isStreamUrl(url)) {
+                    TelegramClient.get(this).warmActivate(url)
+                } else {
+                    PikPakHub.get(this).markPlaying(url)
+                }
+            }
+        }
+        adapter.onWarmFailed = { clip, failedUrl ->
+            if (!isFinishing) {
+                val telegram = TelegramPlayback.isStreamUrl(failedUrl)
+                PlaybackDebug.note(
+                    "error",
+                    "where" to if (telegram) "tg-playback" else "pp-playback",
+                    "clip" to clip.itemKey,
+                )
+                if (telegram) {
+                    binding.root.post {
+                        if (isFinishing || model.ui.value.clips.getOrNull(binding.pager.currentItem)?.itemKey != clip.itemKey) {
+                            return@post
+                        }
+                        resolveTelegram(clip, 0L, false, strict = false)
+                    }
+                } else {
+                    val fallback = pikpakFallbackUrl(clip, adapter.qualityTier)
+                    val attemptKey = "${clip.itemKey}|$failedUrl"
+                    if (fallback != null && failedUrl != fallback &&
+                        pikpakFallbackTried.add(attemptKey) && pikpakFallbackTried.size <= 64
+                    ) {
+                        PlaybackDebug.note("pp-fallback", "clip" to clip.itemKey, "track" to "warm")
+                        binding.pager.post {
+                            if (isFinishing || !stillPikPak(clip)) return@post
+                            val holder = visibleHolders().firstOrNull { it.boundClip()?.itemKey == clip.itemKey }
+                            PikPakHub.get(this).activate(fallback)
+                            holder?.playFile(fallback, 0L, false)
+                        }
+                    }
+                }
+            }
+        }
+        adapter.onWarmStalled = { clip, url ->
+            if (!isFinishing) {
+                PlaybackDebug.note("buffering", "clip" to clip.itemKey)
+                httpNeighbors.onPlaybackStalled(clip.itemKey)
+                if (TelegramPlayback.isStreamUrl(url)) {
+                    TelegramClient.get(this).warmWaiting(url)
+                } else {
+                    PikPakHub.get(this).markWaiting(url)
+                }
+            }
+        }
+        adapter.onWarmProgress = { url, positionMs, bufferedMs, durationMs ->
+            if (!isFinishing) {
+                if (TelegramPlayback.isStreamUrl(url)) {
+                    TelegramClient.get(this).reportWarmBuffer(url, positionMs, bufferedMs, durationMs)
+                } else {
+                    PikPakHub.get(this).reportBuffer(url, positionMs, bufferedMs, durationMs)
+                }
+                val currentKey = model.ui.value.clips.getOrNull(binding.pager.currentItem)?.itemKey
+                if (currentKey != null && model.ui.value.player.prefetch) {
+                    val ahead = (bufferedMs - positionMs).coerceAtLeast(0L)
+                    if (ahead < 2_000L) {
+                        httpNeighbors.onPlaybackStalled(currentKey)
+                    } else if (ahead >= 5_000L) {
+                        httpNeighbors.onEffectivePlaying(currentKey)
+                    }
+                }
             }
         }
         onBackPressedDispatcher.addCallback(this, backToPortrait)
@@ -459,6 +565,10 @@ class FeedActivity : AppCompatActivity() {
         binding.pager.adapter = adapter
         binding.pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) {
+                if (lastSelectedPosition >= 0 && position != lastSelectedPosition) {
+                    feedDirection = if (position > lastSelectedPosition) 1 else -1
+                }
+                lastSelectedPosition = position
                 if (place.tab != MainTab.Play) {
                     renderCounter(position)
                     model.saveIndex(position)
@@ -468,12 +578,21 @@ class FeedActivity : AppCompatActivity() {
                 touchChrome()
                 renderCounter(position)
                 model.saveIndex(position)
-                binding.pager.post { playPosition(position) }
+                prioritizePikPakSelection(position)
+                prioritizeTelegramSelection(position)
+                if (binding.pager.scrollState == ViewPager2.SCROLL_STATE_IDLE) {
+                    pendingSettledPlay = -1
+                    binding.pager.post { playPosition(position) }
+                } else {
+                    pendingSettledPlay = position
+                }
             }
 
             override fun onPageScrollStateChanged(state: Int) {
                 if (state == ViewPager2.SCROLL_STATE_IDLE && place.tab == MainTab.Play) {
-                    binding.pager.post { playPosition(binding.pager.currentItem) }
+                    val target = pendingSettledPlay
+                    pendingSettledPlay = -1
+                    binding.pager.post { playPosition(if (target >= 0) target else binding.pager.currentItem) }
                 }
             }
         })
@@ -589,12 +708,17 @@ class FeedActivity : AppCompatActivity() {
         appliedTier = state.qualityTier
         adapter.qualityTier = state.qualityTier
         GSYVideoManager.instance().setNeedMute(state.muted)
-        val signature = state.clips.joinToString("|") { "${it.catalogId}:${it.itemKey}:${it.mp4Url}" }
+        val signature = state.clipSignature
         val listChanged = signature != adapter.signature
         val keep = binding.pager.currentItem
-        if (listChanged) adapter.submit(state.clips)
+        if (listChanged) adapter.submit(state.clips, signature)
         if (!state.playerReady) {
-            renderCounter(binding.pager.currentItem)
+            val pending = binding.pager.currentItem
+            val pendingClip = state.clips.getOrNull(pending)
+            if (pendingClip != null && place.tab == MainTab.Play) {
+                warmAround(pending, pendingClip, state.player.prefetch)
+            }
+            renderCounter(pending)
             return
         }
         if (state.selectionKey != appliedKey && state.clips.isNotEmpty()) {
@@ -674,7 +798,7 @@ class FeedActivity : AppCompatActivity() {
             restoreSeek = restoreSeekMs >= 0L,
         )
         if (keepTelegram) {
-            warmTelegram(position, clip, state.player.prefetch)
+            warmAround(position, clip, state.player.prefetch)
             return
         }
         val keepPikPak = clip.mediaType == "pikpak" && com.holyvideo.app.pikpak.PikPakPlayback.keep(
@@ -684,13 +808,18 @@ class FeedActivity : AppCompatActivity() {
             restoreSeek = restoreSeekMs >= 0L,
         )
         if (keepPikPak) {
-            warmPikPak(position, clip, state.player.prefetch)
+            warmAround(position, clip, state.player.prefetch)
             return
         }
         if (clip.mediaType != "telegram") telegramJob?.cancel()
         if (clip.mediaType != "pikpak") pikpakJob?.cancel()
+        if (clip.mediaType == "telegram") {
+            TelegramClient.get(this).bumpPlayback()
+            telegramJob?.cancel()
+            telegramJob = null
+        }
         if (clip.mp4Url.startsWith("http") && current.isActiveItem(clip.itemKey) && restoreSeekMs < 0L) {
-            warmTelegram(position, clip, state.player.prefetch)
+            warmAround(position, clip, state.player.prefetch)
             current.renderMute(muted)
             current.updatePresentation()
             playersReleased = false
@@ -712,13 +841,51 @@ class FeedActivity : AppCompatActivity() {
             holder.idle()
         }
         val http = clip.mp4Url.startsWith("http")
+        val pikpak = clip.mediaType == "pikpak"
+        val pikpakUrl = if (pikpak) pikpakWarmUrl(clip, adapter.qualityTier) else null
+        val telegram = clip.mediaType == "telegram" && !http
+        val telegramUrl = if (telegram) telegramWarmUrl(clip, adapter.qualityTier) else null
+        val warmMedia = http || pikpakUrl != null || telegramUrl != null
         warmCurrentHttp = http
-        val playbackUrl = if (http) clip.playbackUrl(adapter.qualityTier) else ""
+        val playbackUrl = when {
+            http -> clip.playbackUrl(adapter.qualityTier)
+            pikpakUrl != null -> pikpakUrl
+            telegramUrl != null -> telegramUrl
+            else -> ""
+        }
         val resume = if (seek >= 0L) seek else model.resumeMs(clip)
         val stayPaused = if (seek >= 0L) paused else !state.player.autoplay
         var promoted = false
-        if (http && xPlayback.enabled && !state.player.confirmMobileData) {
-            when (val claim = xPlayback.claim(playbackUrl, play = !stayPaused, volume = if (muted || stayPaused) 0f else 1f)) {
+        if (warmMedia && xPlayback.enabled && !state.player.confirmMobileData) {
+            val hub = if (pikpak) PikPakHub.get(this) else null
+            if (pikpak && pikpakUrl != null) {
+                hub?.activate(pikpakUrl)
+                if (xPlayback.slotFor(pikpakUrl) < 0) {
+                    val offer = xPlayback.offerUrl(pikpakUrl)
+                    PlaybackDebug.note(
+                        "pp-prepare-current",
+                        "clip" to clip.itemKey,
+                        "offer" to offer.name,
+                    )
+                }
+            }
+            if (telegramUrl != null) {
+                if (xPlayback.slotFor(telegramUrl) < 0) {
+                    val offer = xPlayback.offerUrl(telegramUrl)
+                    PlaybackDebug.note(
+                        "tg-prepare-current",
+                        "clip" to clip.itemKey,
+                        "offer" to offer.name,
+                    )
+                }
+            }
+            val keepUrls = warmKeepUrls(state.clips, position, adapter.qualityTier)
+            when (val claim = xPlayback.claim(
+                playbackUrl,
+                play = !stayPaused,
+                volume = if (muted || stayPaused) 0f else 1f,
+                keepUrls = keepUrls,
+            )) {
                 is XClaim.Promote -> {
                     GSYVideoManager.releaseAllVideos()
                     promoted = current.adoptPromoted(
@@ -730,6 +897,16 @@ class FeedActivity : AppCompatActivity() {
                         stayPaused = stayPaused,
                     )
                     if (promoted) {
+                        if (telegramUrl != null) {
+                            resolvingKey = null
+                            TelegramTapTrace.begin()
+                            TelegramTapTrace.mark("ready")
+                            TelegramTapTrace.mark("message")
+                            TelegramTapTrace.mark("request")
+                            TelegramTapTrace.mark("byte")
+                            TelegramTapTrace.detail("path", "warm")
+                            traceStart(telegramUrl)
+                        }
                         PlaybackDebug.note(
                             "slot-promotion",
                             "clip" to clip.itemKey,
@@ -737,6 +914,11 @@ class FeedActivity : AppCompatActivity() {
                             "url" to playbackUrl,
                             "reprepare" to "false",
                             "ready" to claim.ready.toString(),
+                            "kind" to when {
+                                pikpak -> "pikpak"
+                                telegram -> "telegram"
+                                else -> "x"
+                            },
                         )
                     } else {
                         xPlayback.onSlotStopped(claim.slot)
@@ -753,16 +935,22 @@ class FeedActivity : AppCompatActivity() {
                     "reason" to claim.reason,
                     "clip" to clip.itemKey,
                     "url" to playbackUrl,
+                    "kind" to when {
+                        pikpak -> "pikpak"
+                        telegram -> "telegram"
+                        else -> "x"
+                    },
                 )
             }
-        } else if (http && xPlayback.enabled) {
+        } else if (warmMedia && xPlayback.enabled) {
             xPlayback.stopAll()
             PlaybackDebug.note("slot-fallback", "reason" to "mobile-confirm", "clip" to clip.itemKey)
-        } else if (!http) {
-            if (xPlayback.cancelWarm()) PlaybackDebug.note("slot-release", "reason" to "not-x")
+        } else if (!warmMedia) {
+            xPlayback.stopAll()
+            PlaybackDebug.note("slot-release", "reason" to "not-x")
         }
         if (!promoted) {
-            if (!http) {
+            if (!warmMedia) {
                 PlaybackDebug.note("telegram-swipe", "clip" to clip.itemKey)
                 PlaybackDebug.note(
                     "surface",
@@ -774,46 +962,77 @@ class FeedActivity : AppCompatActivity() {
             PlaybackDebug.note(
                 "prepare",
                 "clip" to clip.itemKey,
-                "kind" to if (http) "x" else clip.mediaType,
+                "kind" to when {
+                    pikpak -> "pikpak-gsy"
+                    http -> "x"
+                    else -> clip.mediaType
+                },
                 "quality" to adapter.qualityTier.encode(),
             )
             GSYVideoManager.releaseAllVideos()
+            if (pikpakUrl != null) PikPakHub.get(this).activate(pikpakUrl)
             if (resume > 0L || stayPaused) {
                 current.play(muted, seekMs = resume.coerceAtLeast(0L), stayPaused = stayPaused)
             } else {
                 current.play(muted)
             }
         }
-        warmTelegram(position, clip, state.player.prefetch)
-        warmPikPak(position, clip, state.player.prefetch)
-        httpNeighbors.prepare(
-            clipKey = clip.itemKey,
-            httpClip = http,
-            playbackUrl = if (http) clip.playbackUrl(adapter.qualityTier) else "",
-            neighbors = neighborTargets(state.clips, position, adapter.qualityTier),
-            prefetch = state.player.prefetch,
-        )
-        // Start the next X ExoPlayer warm immediately. Byte prefetch still waits for
-        // onEffectivePlaying so the current clip keeps the HTTP budget; the warm slot
-        // uses its own player and can finish prepare before the next swipe.
-        if (http && xPlayback.enabled && state.player.prefetch && state.player.xWarm) {
-            val next = state.clips.getOrNull(position + 1)
-            if (next != null && next.mp4Url.startsWith("http")) {
-                val nextUrl = next.playbackUrl(adapter.qualityTier)
-                when (val offer = xPlayback.offer(currentIsHttp = true, nextUrl = nextUrl)) {
-                    XOffer.PREPARE -> PlaybackDebug.note("x-prepare-early", "url" to nextUrl)
-                    XOffer.ALREADY -> PlaybackDebug.note("x-prepare-early", "url" to nextUrl, "kept" to "true")
+        warmAround(position, clip, state.player.prefetch)
+        // Warm the previous/next slots in both directions. Byte prefetch covers
+        // farther neighbors while these three players stay ready to promote.
+        val warmEngineEnabled = warmMedia && xPlayback.enabled && state.player.prefetch &&
+            (!http || state.player.xWarm)
+        if (warmEngineEnabled) {
+            val tier = adapter.qualityTier
+            listOf(1, -1).forEach { offset ->
+                val neighbor = state.clips.getOrNull(position + offset) ?: return@forEach
+                val url = warmUrlFor(neighbor, tier) ?: return@forEach
+                if (url == playbackUrl) return@forEach
+                val isPikPak = neighbor.mediaType == "pikpak"
+                val isTelegram = neighbor.mediaType == "telegram"
+                when (val offer = xPlayback.offerUrl(url)) {
+                    XOffer.PREPARE -> PlaybackDebug.note(
+                        when {
+                            isPikPak -> "pp-prepare-neighbor"
+                            isTelegram -> "tg-prepare-neighbor"
+                            else -> "x-prepare-early"
+                        },
+                        "url" to url,
+                    )
+                    XOffer.ALREADY -> PlaybackDebug.note(
+                        when {
+                            isPikPak -> "pp-prepare-neighbor"
+                            isTelegram -> "tg-prepare-neighbor"
+                            else -> "x-prepare-early"
+                        },
+                        "url" to url,
+                        "kept" to "true",
+                    )
                     XOffer.SKIP -> Unit
                 }
             }
         }
     }
 
-    private fun neighborTargets(clips: List<ClipEntity>, position: Int, tier: QualityTier): List<NeighborTarget> {
-        return listOfNotNull(
-            clips.getOrNull(position + 1)?.let { neighborTarget(it, tier, ahead = true) },
-            clips.getOrNull(position - 1)?.let { neighborTarget(it, tier, ahead = false) },
+    private fun warmAround(position: Int, clip: ClipEntity, prefetch: Boolean) {
+        warmTelegram(position, clip, prefetch)
+        warmPikPak(position, clip, prefetch)
+        val http = clip.mp4Url.startsWith("http")
+        httpNeighbors.prepare(
+            clipKey = clip.itemKey,
+            httpClip = http,
+            playbackUrl = if (http) clip.playbackUrl(adapter.qualityTier) else "",
+            neighbors = neighborTargets(model.ui.value.clips, position, adapter.qualityTier),
+            prefetch = prefetch,
         )
+    }
+
+    private fun neighborTargets(clips: List<ClipEntity>, position: Int, tier: QualityTier): List<NeighborTarget> {
+        val dir = if (feedDirection >= 0) 1 else -1
+        return FeedWarmPlan.neighborhood(position, clips.size, dir, radius = 2).mapNotNull { index ->
+            val clip = clips.getOrNull(index) ?: return@mapNotNull null
+            neighborTarget(clip, tier, ahead = (index - position) * dir > 0)
+        }
     }
 
     private fun neighborTarget(clip: ClipEntity, tier: QualityTier, ahead: Boolean): NeighborTarget {
@@ -823,70 +1042,354 @@ class FeedActivity : AppCompatActivity() {
         return NeighborTarget(url, rate, ahead)
     }
 
+    private fun cancelTelegramPreloads() {
+        telegramWarmGeneration++
+        telegramPreload?.cancel()
+        telegramPreload = null
+        val jobs = synchronized(telegramPreloadJobs) {
+            val copy = telegramPreloadJobs.values.toList()
+            telegramPreloadJobs.clear()
+            telegramPreloadDone.clear()
+            copy
+        }
+        jobs.forEach { runCatching { it.cancel() } }
+    }
+
+    private fun prefetchTelegramCover(path: String, size: Int) {
+        if (path.isBlank()) return
+        val file = when {
+            path.startsWith("/") -> File(path)
+            path.startsWith("file://") -> File(path.removePrefix("file://"))
+            else -> null
+        } ?: return
+        val key = TelegramThumbPlan.coilKey(file)
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+                SingletonImageLoader.get(applicationContext).execute(
+                    ImageRequest.Builder(applicationContext)
+                        .data(file)
+                        .size(size)
+                        .memoryCacheKey(key)
+                        .diskCachePolicy(CachePolicy.DISABLED)
+                        .build(),
+                )
+            }
+        }
+    }
+
+    private fun telegramWarmUrl(clip: ClipEntity, tier: QualityTier): String? {
+        if (clip.mediaType != "telegram" || clip.mp4Url.startsWith("http")) return null
+        val chosen = TelegramQualities.select(TelegramClient.get(this).qualities(clip.mediaKey), tier) ?: return null
+        if (chosen.fileId <= 0) return null
+        return TelegramPlayback.streamUrl(chosen.fileId)
+    }
+
+    private fun telegramNeighborKeys(clips: List<ClipEntity>, position: Int): List<String> {
+        val currentKey = clips.getOrNull(position)
+            ?.takeIf { it.mediaType == "telegram" && !it.mp4Url.startsWith("http") }
+            ?.mediaKey
+        val dir = if (feedDirection >= 0) 1 else -1
+        return FeedWarmPlan.neighborhood(position, clips.size, dir, radius = 2)
+            .mapNotNull { index ->
+                val clip = clips.getOrNull(index) ?: return@mapNotNull null
+                clip.takeIf {
+                    it.mediaType == "telegram" && !it.mp4Url.startsWith("http") && it.mediaKey.isNotBlank()
+                }?.mediaKey
+            }
+            .filter { it != currentKey }
+            .distinct()
+            .take(2)
+    }
+
+    private fun telegramWindow(position: Int, clips: List<ClipEntity>, prefetch: Boolean): List<String?> {
+        val current = clips.getOrNull(position)
+            ?.takeIf { it.mediaType == "telegram" && !it.mp4Url.startsWith("http") && it.mediaKey.isNotBlank() }
+            ?.mediaKey
+        if (!prefetch) return listOf(current, null, null, null)
+        val dir = if (feedDirection >= 0) 1 else -1
+        val found = FeedWarmPlan.neighborhood(position, clips.size, dir, radius = 3)
+            .mapNotNull { index ->
+                val clip = clips.getOrNull(index) ?: return@mapNotNull null
+                if (clip.mediaType != "telegram" || clip.mp4Url.startsWith("http") || clip.mediaKey.isBlank()) {
+                    return@mapNotNull null
+                }
+                index to clip.mediaKey
+            }
+            .distinctBy { it.second }
+        val forward = found.filter { (it.first - position) * dir > 0 }.map { it.second }
+        val backward = found.filter { (it.first - position) * dir < 0 }.map { it.second }
+        val next = forward.firstOrNull() ?: backward.firstOrNull()
+        val previous = backward.firstOrNull()?.takeIf { it != next } ?: forward.drop(1).firstOrNull()
+        val ahead = (forward.drop(1) + backward).firstOrNull { it != next && it != previous }
+        return listOf(current, next, previous, ahead)
+    }
+
+    private fun offerTelegramWarmSlot(key: String, url: String) {
+        if (url.isBlank()) return
+        runOnUiThread {
+            if (isFinishing || place.tab != MainTab.Play) return@runOnUiThread
+            val state = model.ui.value
+            if (!xPlayback.enabled || state.player.confirmMobileData || !state.player.prefetch) return@runOnUiThread
+            val nowPosition = binding.pager.currentItem
+            if (key !in telegramNeighborKeys(state.clips, nowPosition)) return@runOnUiThread
+            when (val offer = xPlayback.offerUrl(url)) {
+                XOffer.PREPARE -> PlaybackDebug.note("tg-prepare-neighbor", "url" to url, "key" to key)
+                XOffer.ALREADY -> PlaybackDebug.note("tg-prepare-neighbor", "url" to url, "key" to key, "kept" to "true")
+                XOffer.SKIP -> Unit
+            }
+        }
+    }
+
     private fun warmTelegram(position: Int, clip: ClipEntity, prefetch: Boolean) {
         val client = TelegramClient.get(this)
-        if (clip.mediaType != "telegram") {
-            if (warmKey.isNotEmpty() || telegramCurrentKey.isNotEmpty()) {
-                warmKey = ""
-                telegramCurrentKey = ""
-                client.setPlaybackWindow(null, null, null, null)
-                telegramPreload?.cancel()
-            }
-            return
-        }
-        telegramCurrentKey = clip.mediaKey
         val clips = model.ui.value.clips
-        val next = if (prefetch) clips.getOrNull(position + 1)?.takeIf { it.mediaType == "telegram" }?.mediaKey else null
-        val previous = if (prefetch) clips.getOrNull(position - 1)?.takeIf { it.mediaType == "telegram" }?.mediaKey else null
-        val ahead = if (prefetch) clips.getOrNull(position + 2)?.takeIf { it.mediaType == "telegram" }?.mediaKey else null
+        val window = telegramWindow(position, clips, prefetch)
+        val currentKey = window[0]?.takeIf { it.isNotBlank() }
+        val next = window[1]?.takeIf { it.isNotBlank() }
+        val previous = window[2]?.takeIf { it.isNotBlank() }
+        val ahead = window[3]?.takeIf { it.isNotBlank() }
         val tier = model.ui.value.qualityTier
-        val signature = listOf(tier.encode(), clip.mediaKey, next.orEmpty(), previous.orEmpty(), ahead.orEmpty()).joinToString("|")
+        val signature = listOf(
+            tier.encode(),
+            currentKey.orEmpty(),
+            next.orEmpty(),
+            previous.orEmpty(),
+            ahead.orEmpty(),
+            feedDirection.toString(),
+            prefetch.toString(),
+        ).joinToString("|")
+        val tierKey = tier.encode()
+        val desired = if (prefetch) {
+            listOfNotNull(next, previous, ahead).distinct().filter { it != currentKey }
+        } else {
+            emptyList()
+        }
         if (signature == warmKey) return
         warmKey = signature
-        client.setPlaybackWindow(clip.mediaKey, next, previous, ahead)
-        client.pinPreviews(listOfNotNull(clip.mediaKey, next, previous))
-        listOfNotNull(clip.mediaKey, next, previous).forEach { key -> client.requestPreview(key) { } }
-        telegramPreload?.cancel()
-        if (next == null && previous == null && ahead == null) return
-        telegramPreload = lifecycleScope.launch {
-            listOfNotNull(next, ahead, previous).forEach { key ->
-                launch { runCatching { client.preload(key, tier) } }
+        telegramCurrentKey = currentKey.orEmpty()
+        if (currentKey == null && next == null && previous == null && ahead == null) {
+            cancelTelegramPreloads()
+            client.setPlaybackWindow(null, null, null, null)
+            client.pinPreviews(emptyList())
+            return
+        }
+        client.setPlaybackWindow(currentKey, next, previous, ahead)
+        reconcileTelegramPreloads(client, desired, tier)
+        val qualityKeys = listOfNotNull(currentKey, next, previous, ahead).distinct()
+        val snapshotClips = clips.toList()
+        val keyToClip = qualityKeys.mapNotNull { key ->
+            snapshotClips.firstOrNull { it.mediaKey == key }?.let { key to it }
+        }.toMap()
+        client.ensureQualities(qualityKeys) { key ->
+            if (keyToClip[key] == null) return@ensureQualities
+            val chosen = TelegramQualities.select(client.qualities(key), tier) ?: return@ensureQualities
+            client.noteMediaFile(key, chosen.fileId)
+            if (key != currentKey) offerTelegramWarmSlot(key, TelegramPlayback.streamUrl(chosen.fileId))
+        }
+        val coverKeys = if (prefetch) listOfNotNull(currentKey, next, previous) else listOfNotNull(currentKey)
+        client.pinPreviews(coverKeys)
+        coverKeys.forEach { key ->
+            client.requestPreview(key) { path -> prefetchTelegramCover(path, 360) }
+        }
+    }
+
+    private fun reconcileTelegramPreloads(client: TelegramClient, desired: List<String>, tier: QualityTier) {
+        val tierKey = tier.encode()
+        val desiredIds = desired.map { "$it|$tierKey" }.toSet()
+        synchronized(telegramPreloadJobs) {
+            val iterator = telegramPreloadJobs.entries.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                if (entry.key !in desiredIds) {
+                    entry.value.cancel()
+                    iterator.remove()
+                }
+            }
+        }
+        desired.forEach { key ->
+            val id = "$key|$tierKey"
+            val activeOrDone = synchronized(telegramPreloadJobs) {
+                id in telegramPreloadDone || telegramPreloadJobs[id]?.isActive == true
+            }
+            if (!activeOrDone) {
+                val job = lifecycleScope.launch {
+                    val result = runCatching {
+                        client.preload(key, tier) { url -> offerTelegramWarmSlot(key, url) }
+                    }
+                    if (result.isSuccess) {
+                        synchronized(telegramPreloadJobs) {
+                            if (telegramPreloadDone.size >= 256) telegramPreloadDone.clear()
+                            telegramPreloadDone += id
+                        }
+                    }
+                }
+                synchronized(telegramPreloadJobs) { telegramPreloadJobs[id] = job }
+                job.invokeOnCompletion {
+                    synchronized(telegramPreloadJobs) {
+                        if (telegramPreloadJobs[id] === job) telegramPreloadJobs.remove(id)
+                    }
+                }
             }
         }
     }
 
     private fun warmPikPak(position: Int, clip: ClipEntity, prefetch: Boolean, force: Boolean = false) {
-        val hub = com.holyvideo.app.pikpak.PikPakHub.get(this)
-        if (clip.mediaType != "pikpak" || !prefetch) {
+        val hub = PikPakHub.get(this)
+        if (!prefetch) {
             if (pikpakWarmKey.isNotEmpty()) {
                 pikpakWarmKey = ""
+                pikpakCoverKey = ""
                 hub.cancelWarm()
             }
             return
         }
         val clips = model.ui.value.clips
         val tier = model.ui.value.qualityTier
-        val neighbors = listOf(
-            clips.getOrNull(position + 1) to (3L * 1024L * 1024L),
-            clips.getOrNull(position - 1) to (1L * 1024L * 1024L),
-        )
-        val warm = neighbors.mapNotNull { (neighbor, bytes) ->
-            if (neighbor == null || neighbor.mediaType != "pikpak") return@mapNotNull null
-            val ref = com.holyvideo.app.pikpak.PikPakRef.parse(neighbor.mediaKey) ?: return@mapNotNull null
-            val media = com.holyvideo.app.pikpak.PikPakQualities.select(pikpakOptions(neighbor.mediaKey), tier)?.mediaId
-                ?: ref.mediaId
-            com.holyvideo.app.pikpak.PikPakWarm(ref, media, bytes)
+        val dir = if (feedDirection >= 0) 1 else -1
+        fun warmFor(item: ClipEntity?, wantedTier: PikPakWarmTier, ahead: Boolean? = null): PikPakWarm? {
+            if (item == null || item.mediaType != "pikpak") return null
+            val ref = PikPakRef.parse(item.mediaKey) ?: return null
+            val media = PikPakQualities.select(pikpakOptions(item.mediaKey), tier)?.mediaId ?: ref.mediaId
+            return PikPakWarm(ref, media, tier = wantedTier, ahead = ahead)
         }
-        val playing = com.holyvideo.app.pikpak.PikPakRef.parse(clip.mediaKey)?.let { ref ->
-            val media = com.holyvideo.app.pikpak.PikPakQualities.select(pikpakOptions(clip.mediaKey), tier)?.mediaId
-                ?: ref.mediaId
-            com.holyvideo.app.pikpak.PikPakWarm(ref, media, 0L)
+        val currentClip = clips.getOrNull(position)
+        val current = warmFor(currentClip, PikPakWarmTier.FULL)
+        val items = ArrayList<PikPakWarm>()
+        val seen = HashSet<String>()
+        current?.let { seen += it.ref.mediaKey() }
+        for (index in FeedWarmPlan.neighborhood(position, clips.size, dir, radius = 4)) {
+            val item = clips.getOrNull(index) ?: continue
+            val distance = FeedWarmPlan.radius(index - position)
+            val wanted = when (distance) {
+                1 -> PikPakWarmTier.FULL
+                2 -> PikPakWarmTier.NEAR
+                else -> PikPakWarmTier.FAR
+            }
+            val warm = warmFor(item, wanted, ahead = (index - position) * dir > 0) ?: continue
+            if (!seen.add(warm.ref.mediaKey())) continue
+            if (items.size < 9) items += warm
         }
-        val signature = listOf(tier.encode(), clip.mediaKey) + warm.map { it.ref.mediaKey() + ":" + it.mediaId.orEmpty() }
-        val key = signature.joinToString("|")
+        // Dual-track: warm the fast-start transcode head beside the selected
+        // variant so an error/unready primary can fall back without a cold fetch.
+        fun fallbackFor(item: ClipEntity?, wanted: PikPakWarmTier): PikPakWarm? {
+            if (item == null || item.mediaType != "pikpak") return null
+            val ref = PikPakRef.parse(item.mediaKey) ?: return null
+            val media = pikpakFallbackMedia(item, tier) ?: return null
+            if (media == (PikPakQualities.select(pikpakOptions(item.mediaKey), tier)?.mediaId ?: ref.mediaId)) {
+                return null
+            }
+            return PikPakWarm(ref, media, tier = wanted, ahead = null)
+        }
+        listOfNotNull(
+            fallbackFor(currentClip, PikPakWarmTier.NEAR),
+            fallbackFor(clips.getOrNull(position + dir), PikPakWarmTier.FAR),
+            fallbackFor(clips.getOrNull(position - dir), PikPakWarmTier.FAR),
+        ).forEach { fallback ->
+            if (seen.add(fallback.ref.mediaKey() + "|" + fallback.mediaId.orEmpty())) items += fallback
+        }
+        val key = buildString {
+            append(tier.encode()).append('|').append(current?.ref?.mediaKey().orEmpty()).append('|').append(feedDirection)
+            items.forEach {
+                append('|').append(it.ref.mediaKey()).append(':').append(it.mediaId.orEmpty())
+                    .append(':').append(it.tier.name)
+            }
+        }
         if (key == pikpakWarmKey && !force) return
         pikpakWarmKey = key
-        hub.warm(playing, warm)
+        hub.warmWindow(current, items)
+        val coverKey = buildString {
+            append(position).append('|')
+            for (offset in -2..2) {
+                val item = clips.getOrNull(position + offset)
+                append(item?.itemKey.orEmpty()).append(':').append(item?.mediaKey.orEmpty()).append(';')
+            }
+        }
+        if (coverKey != pikpakCoverKey) {
+            pikpakCoverKey = coverKey
+            val snapshot = clips.toList()
+            lifecycleScope.launch {
+                for (offset in listOf(0, 1, -1, 2, -2)) {
+                    val item = snapshot.getOrNull(position + offset) ?: continue
+                    if (item.mediaType != "pikpak" || item.mediaKey.isBlank()) continue
+                    val link = if (item.previewImageUrl.isNotBlank() && !PikPakLinks.expired(item.previewImageUrl)) {
+                        item.previewImageUrl
+                    } else {
+                        runCatching { hub.refreshThumbnail(item.mediaKey) }.getOrDefault("")
+                    }
+                    if (link.isNotBlank()) {
+                        runCatching {
+                            SingletonImageLoader.get(applicationContext).execute(
+                                ImageRequest.Builder(applicationContext).data(link).build(),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun pikpakFallbackMedia(clip: ClipEntity, tier: QualityTier): String? {
+        val ref = PikPakRef.parse(clip.mediaKey) ?: return null
+        val selected = PikPakQualities.select(pikpakOptions(clip.mediaKey), tier)?.mediaId ?: ref.mediaId
+        val options = pikpakOptions(clip.mediaKey)
+            .filter { !it.original && !it.mediaId.isNullOrBlank() && it.mediaId != selected }
+        if (options.isEmpty()) return null
+        val chosen = options.firstOrNull { it.shortSide in 650..800 }
+            ?: options.firstOrNull { it.shortSide in 430..560 }
+            ?: options.minByOrNull { it.shortSide.takeIf { side -> side > 0 } ?: Int.MAX_VALUE }
+        return chosen?.mediaId
+    }
+
+    private fun pikpakFallbackUrl(clip: ClipEntity, tier: QualityTier): String? {
+        if (clip.mediaType != "pikpak") return null
+        val ref = PikPakRef.parse(clip.mediaKey) ?: return null
+        val media = pikpakFallbackMedia(clip, tier) ?: return null
+        return PikPakPlayback.streamUrl(ref.gcid, ref.fileId, media)
+    }
+
+    private fun pikpakWarmUrl(clip: ClipEntity, tier: QualityTier): String? {
+        if (clip.mediaType != "pikpak") return null
+        val ref = PikPakRef.parse(clip.mediaKey) ?: return null
+        val media = PikPakQualities.select(pikpakOptions(clip.mediaKey), tier)?.mediaId ?: ref.mediaId
+        return PikPakPlayback.streamUrl(ref.gcid, ref.fileId, media)
+    }
+
+    private fun warmUrlFor(clip: ClipEntity?, tier: QualityTier): String? {
+        if (clip == null) return null
+        if (clip.mediaType == "pikpak") return pikpakWarmUrl(clip, tier)
+        if (clip.mediaType == "telegram" && !clip.mp4Url.startsWith("http")) {
+            return telegramWarmUrl(clip, tier)
+        }
+        if (clip.mp4Url.startsWith("http")) {
+            return clip.playbackUrl(tier).takeIf { XPlaybackDirector.isWarmMedia(it) }
+        }
+        return null
+    }
+
+    private fun warmKeepUrls(clips: List<ClipEntity>, position: Int, tier: QualityTier): Set<String> {
+        return listOfNotNull(
+            warmUrlFor(clips.getOrNull(position - 1), tier),
+            warmUrlFor(clips.getOrNull(position + 1), tier),
+        ).toSet()
+    }
+
+    private fun prioritizeTelegramSelection(position: Int) {
+        val clip = model.ui.value.clips.getOrNull(position) ?: return
+        if (clip.mediaType != "telegram" || clip.mp4Url.startsWith("http")) return
+        val chosen = TelegramQualities.select(
+            TelegramClient.get(this).qualities(clip.mediaKey),
+            model.ui.value.qualityTier,
+        ) ?: return
+        if (chosen.fileId <= 0) return
+        TelegramClient.get(this).prioritizeSelection(clip.mediaKey, chosen.fileId)
+    }
+
+    private fun prioritizePikPakSelection(position: Int) {
+        val clip = model.ui.value.clips.getOrNull(position) ?: return
+        if (clip.mediaType != "pikpak") return
+        val ref = PikPakRef.parse(clip.mediaKey) ?: return
+        val media = PikPakQualities.select(pikpakOptions(clip.mediaKey), model.ui.value.qualityTier)?.mediaId ?: ref.mediaId
+        PikPakHub.get(this).prioritize(ref.gcid, ref.fileId, media)
     }
 
     private fun pikpakOptions(mediaKey: String): List<com.holyvideo.app.pikpak.PikPakQuality> {
@@ -927,6 +1430,7 @@ class FeedActivity : AppCompatActivity() {
         val firstUrl = com.holyvideo.app.pikpak.PikPakPlayback.streamUrl(ref.gcid, ref.fileId, firstMedia)
         val ready = hub.account().isNotBlank()
         if (ready) {
+            hub.activate(firstUrl)
             holder?.playFile(firstUrl, seekMs.coerceAtLeast(0L), stayPaused)
         } else {
             holder?.showBufferNote("正在连接网盘")
@@ -943,6 +1447,7 @@ class FeedActivity : AppCompatActivity() {
                         return@launch
                     }
                     if (!stillPikPak(clip)) return@launch
+                    hub.activate(firstUrl)
                     visibleHolders().firstOrNull { it.boundClip()?.itemKey == clip.itemKey }
                         ?.playFile(firstUrl, seekMs.coerceAtLeast(0L), stayPaused)
                     warmPikPak(binding.pager.currentItem, clip, model.ui.value.player.prefetch, force = true)
@@ -1064,15 +1569,38 @@ class FeedActivity : AppCompatActivity() {
             currentIndex = binding.pager.currentItem,
             onJump = ::jumpTo,
             onDismiss = {
+                playlistWarmJob?.cancel()
+                playlistWarmJob = null
                 client.focusPreviews(emptyList(), emptyList())
                 endMenu()
             },
             requestPreview = { key, onReady ->
                 client.requestPreview(key) { path ->
-                    if (!isFinishing) runOnUiThread { onReady(path) }
+                    if (!isFinishing) {
+                        prefetchTelegramCover(path, 360)
+                        runOnUiThread { onReady(path) }
+                    }
                 }
             },
-            onPreviewFocus = { visible, nearby -> client.focusPreviews(visible, nearby) },
+            onPreviewFocus = { visible, nearby ->
+                client.focusPreviews(visible, nearby)
+                val keys = (visible + nearby).distinct()
+                keys.forEach { key ->
+                    client.cachedPreview(key)?.let { path -> prefetchTelegramCover(path, 360) }
+                }
+                playlistWarmJob?.cancel()
+                playlistWarmJob = lifecycleScope.launch {
+                    repeat(3) { attempt ->
+                        if (isFinishing) return@launch
+                        if (attempt > 0) {
+                            delay(120)
+                            keys.forEach { key ->
+                                client.cachedPreview(key)?.let { path -> prefetchTelegramCover(path, 360) }
+                            }
+                        }
+                    }
+                }
+            },
         )
     }
 
@@ -1186,7 +1714,10 @@ class FeedActivity : AppCompatActivity() {
         httpNeighbors.onHostStart()
         val position = binding.pager.currentItem
         val clip = model.ui.value.clips.getOrNull(position)
-        if (clip != null && visibleHolders().any { it.bindingAdapterPosition == position && it.playingHttpItemKey() == clip.itemKey }) {
+        if (clip != null && model.ui.value.player.prefetch && visibleHolders().any {
+                it.bindingAdapterPosition == position && it.isActiveItem(clip.itemKey)
+            }
+        ) {
             httpNeighbors.onEffectivePlaying(clip.itemKey)
         }
     }
@@ -1860,6 +2391,7 @@ class FeedActivity : AppCompatActivity() {
             stillPlaying = http && holder?.playingHttpItemKey() == clip.itemKey,
         )
         if (!enabled) xPlayback.cancelWarm()
+        warmAround(position, clip, enabled)
     }
 
     private fun applyOrientationUi() {
@@ -2003,7 +2535,13 @@ class FeedActivity : AppCompatActivity() {
         }
         val position = binding.pager.currentItem
         val clip = model.ui.value.clips.getOrNull(position)
-        if (clip != null && visibleHolders().any { it.bindingAdapterPosition == position && it.playingHttpItemKey() == clip.itemKey }) {
+        if (clip != null && clip.mediaType == "pikpak" && !userPaused) {
+            pikpakWarmUrl(clip, adapter.qualityTier)?.let { PikPakHub.get(this).activate(it) }
+        }
+        if (clip != null && model.ui.value.player.prefetch && visibleHolders().any {
+                it.bindingAdapterPosition == position && it.isActiveItem(clip.itemKey)
+            }
+        ) {
             httpNeighbors.onEffectivePlaying(clip.itemKey)
         }
         model.refresh()
@@ -2027,15 +2565,16 @@ class FeedActivity : AppCompatActivity() {
         neighborsNeedWarm = true
         httpNeighbors.onHostStop()
         telegramPreload?.cancel()
-        telegramPreload = null
+        cancelTelegramPreloads()
         if (telegramCurrentKey.isNotEmpty()) {
             TelegramClient.get(this).setPlaybackWindow(telegramCurrentKey, null, null, null)
             warmKey = ""
         }
         if (pikpakWarmKey.isNotEmpty()) {
             pikpakWarmKey = ""
-            runCatching { com.holyvideo.app.pikpak.PikPakHub.get(this).cancelWarm() }
+            runCatching { PikPakHub.get(this).cancelWarm() }
         }
+        if (pikpakBooted) runCatching { PikPakHub.get(this).pauseActive() }
     }
 
     /** 回到播放页时恢复邻条预取。人不在播放页就保持停住，等切回播放再铺。 */
@@ -2058,6 +2597,15 @@ class FeedActivity : AppCompatActivity() {
         pikpakWarmKey = ""
         warmTelegram(position, clip, state.player.prefetch)
         warmPikPak(position, clip, state.player.prefetch)
+        val http = clip.mp4Url.startsWith("http")
+        httpNeighbors.prepare(
+            clipKey = clip.itemKey,
+            httpClip = http,
+            playbackUrl = if (http) clip.playbackUrl(adapter.qualityTier) else "",
+            neighbors = neighborTargets(state.clips, position, adapter.qualityTier),
+            prefetch = state.player.prefetch,
+        )
+        if (state.player.prefetch) httpNeighbors.onEffectivePlaying(clip.itemKey)
     }
 
     override fun onStop() {
@@ -2095,8 +2643,10 @@ class FeedActivity : AppCompatActivity() {
         }
         if (hadPikpakWarm) {
             pikpakWarmKey = ""
-            runCatching { com.holyvideo.app.pikpak.PikPakHub.get(this).cancelWarm() }
+            runCatching { PikPakHub.get(this).cancelWarm() }
         }
+        runCatching { PikPakHub.get(this).deactivateAll() }
+        cancelTelegramPreloads()
         playersReleased = true
         PlaybackDebug.note("players", "action" to "release", "reason" to "background")
     }
@@ -2115,7 +2665,8 @@ class FeedActivity : AppCompatActivity() {
         httpNeighbors.onExit()
         PlaybackDebug.note("slot-release", "reason" to "destroy")
         PlaybackDebug.log.flush()
-        xPlayback.release()
+        if (xPlaybackLazy.isInitialized()) runCatching { xPlayback.release() }
+        if (pikpakBooted) runCatching { PikPakHub.get(this).deactivateAll() }
         GSYVideoManager.releaseAllVideos()
         super.onDestroy()
     }
@@ -2150,6 +2701,7 @@ class FeedActivity : AppCompatActivity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val WARM_PLAYER_SLOTS = 3
         private const val SPLASH_HOLD_MS = 1_000L
         private const val STATE_POSITION = "playback_position"
         private const val STATE_PAUSED = "playback_paused"

@@ -47,6 +47,11 @@ internal class XUiGate {
         listener?.onRenderedFrame()
     }
 
+    /** A new output surface must render its own frame before it is considered visible. */
+    fun resetRendered() {
+        rendered = false
+    }
+
     fun onPlayback(phase: XPlayPhase, playWhenReady: Boolean) {
         val current = listener ?: return
         deliver(current, phase, playWhenReady)

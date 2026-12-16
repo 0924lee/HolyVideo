@@ -68,6 +68,19 @@ class XBufferIndicatorTest {
         )
     }
 
+    @Test
+    fun resetRenderedRequiresAFrameOnTheNewSurface() {
+        val gate = XUiGate()
+        gate.onRenderedFirstFrame()
+        gate.resetRendered()
+        val ui = RecordingListener()
+        gate.attach(ui, XPlayPhase.READY, playWhenReady = true)
+        assertEquals(0, ui.rendered)
+        assertEquals(1, ui.playing)
+        gate.onRenderedFirstFrame()
+        assertEquals(1, ui.rendered)
+    }
+
     private class RecordingListener : XPlaybackListener {
         var playing = 0
         var paused = 0

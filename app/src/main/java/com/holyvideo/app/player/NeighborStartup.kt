@@ -14,8 +14,8 @@ package com.holyvideo.app.player
  */
 internal object NeighborStartup {
     const val FLOOR_BYTES = 768L * 1024L
-    const val AHEAD_CAP_BYTES = 3L * 1024L * 1024L
-    const val BEHIND_CAP_BYTES = 1L * 1024L * 1024L
+    const val AHEAD_CAP_BYTES = 8L * 1024L * 1024L
+    const val BEHIND_CAP_BYTES = 3L * 1024L * 1024L
 
     /** Media3 DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS in 1.10.1. */
     const val PLAYER_START_MS = 1_000L
@@ -24,10 +24,10 @@ internal object NeighborStartup {
      * Next item. Media3's short-video sample loads 3000ms ahead; this is a little
      * shorter and then capped in bytes.
      */
-    const val AHEAD_MS = 2_500L
+    const val AHEAD_MS = 4_000L
 
     /** Previous item. The same sample loads 1000ms behind. */
-    const val BEHIND_MS = 1_000L
+    const val BEHIND_MS = 1_500L
 
     fun bytes(bitRate: Int, ahead: Boolean): Long {
         val cap = if (ahead) AHEAD_CAP_BYTES else BEHIND_CAP_BYTES

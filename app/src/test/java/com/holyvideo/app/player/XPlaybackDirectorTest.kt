@@ -1,5 +1,7 @@
 package com.holyvideo.app.player
 
+import com.holyvideo.app.pikpak.PikPakPlayback
+import com.holyvideo.app.telegram.TelegramPlayback
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -102,20 +104,18 @@ class XPlaybackDirectorTest {
     }
 
     @Test
-    fun telegramNeverEntersThePool() {
+    fun telegramStreamsEnterTheWarmPoolLikeOtherMedia() {
         val engine = FakeEngine()
         val director = XPlaybackDirector(engine)
-        val http = "https://cdn.example/next.mp4"
-        assertEquals(XOffer.SKIP, director.offer(currentIsHttp = false, nextUrl = http))
-        assertEquals(XOffer.SKIP, director.offer(true, "holyvideo-tg://12"))
-        assertFalse(XPlaybackDirector.isPublicHttp("holyvideo-tg://12"))
+        val url = TelegramPlayback.streamUrl(12)
+        assertTrue(XPlaybackDirector.isWarmMedia(url))
+        assertEquals(XOffer.PREPARE, director.offer(true, url))
+        val claim = director.claim(url, play = true, volume = 1f)
+        assertTrue(claim is XClaim.Promote)
+        assertEquals(1, engine.promotes)
+        assertEquals(0, engine.audibleCountExcept((claim as XClaim.Promote).slot))
+        assertFalse(XPlaybackDirector.isPublicHttp(url))
         assertFalse(XPlaybackDirector.isPublicHttp("https://user:pass@cdn.example/a.mp4"))
-        val claim = director.claim("holyvideo-tg://12", play = true, volume = 1f)
-        assertTrue(claim is XClaim.Fallback)
-        assertEquals("not-http", (claim as XClaim.Fallback).reason)
-        assertEquals(0, engine.prepares)
-        assertEquals(0, engine.promotes)
-        assertEquals(0, director.audibleCount())
     }
 
     @Test
@@ -176,7 +176,29 @@ class XPlaybackDirectorTest {
         assertEquals(1, engine.promotes)
     }
 
-    private class FakeEngine : XEngine {
+    @Test
+    fun pikPakWarmSlotsPromoteWithoutDroppingNeighbors() {
+        val engine = FakeEngine(3)
+        val director = XPlaybackDirector(engine, slotCount = 3)
+        val first = PikPakPlayback.streamUrl("AAA", "file-a", null)
+        val second = PikPakPlayback.streamUrl("BBB", "file-b", "m720")
+        val third = PikPakPlayback.streamUrl("CCC", "file-c", "m720")
+        assertEquals(XOffer.PREPARE, director.offerUrl(first))
+        director.onPrepared(director.slotFor(first), director.generationFor(first))
+        assertTrue(director.claim(first, play = true, volume = 1f) is XClaim.Promote)
+        assertEquals(XOffer.PREPARE, director.offerUrl(second))
+        assertEquals(XOffer.PREPARE, director.offerUrl(third))
+        director.onPrepared(director.slotFor(second), director.generationFor(second))
+        director.onPrepared(director.slotFor(third), director.generationFor(third))
+        val prepares = engine.prepares
+        assertTrue(director.claim(second, play = true, volume = 1f, keepUrls = setOf(first, third)) is XClaim.Promote)
+        assertEquals(prepares, engine.prepares)
+        assertTrue(director.ready(first))
+        assertTrue(director.ready(third))
+        assertEquals(1, director.audibleCount())
+    }
+
+    private class FakeEngine(private val slotCount: Int = XPlaybackDirector.SLOT_COUNT) : XEngine {
         private class PlayerSlot {
             var url: String? = null
             var generation: Int = -1
@@ -185,13 +207,13 @@ class XPlaybackDirectorTest {
             var prepares: Int = 0
         }
 
-        private val slots = Array(XPlaybackDirector.SLOT_COUNT) { PlayerSlot() }
+        private val slots = Array(slotCount) { PlayerSlot() }
         var prepares: Int = 0
         var promotes: Int = 0
         var rejectPromote: Boolean = false
 
         override fun prepare(slot: Int, url: String, generation: Int): Boolean {
-            if (!XPlaybackDirector.isPublicHttp(url)) return false
+            if (!XPlaybackDirector.isWarmMedia(url)) return false
             val item = slots[slot]
             item.url = url
             item.generation = generation

@@ -57,6 +57,13 @@ class PikPakDetailCache<V : Any>(
         }
     }
 
+    fun put(fileId: String, value: V) {
+        recent[fileId] = Entry(value, now())
+        trim()
+    }
+
+    fun cached(fileId: String): V? = fresh(fileId)
+
     fun clear() {
         recent.clear()
     }
@@ -84,8 +91,11 @@ class PikPakDetailCache<V : Any>(
 }
 
 /** Open SDK handles, one per gcid and variant. */
+enum class PikPakWarmTier { FULL, NEAR, FAR }
+
 object PikPakSlots {
     const val MAX = 4
+    const val SESSION_MAX = 16
 
     fun key(gcid: String, mediaId: String?): String = gcid.lowercase() + "|" + (mediaId ?: PikPakRef.ORIGIN)
 
@@ -119,6 +129,39 @@ object PikPakWarmPlan {
         if (size <= 0L || want <= 0L) return null
         return want.coerceAtMost(size)
     }
+
+    fun headRange(size: Long, transcode: Boolean, tier: PikPakWarmTier): LongRange? {
+        if (size <= 0L) return null
+        val wanted = when (tier) {
+            PikPakWarmTier.FULL -> if (transcode) 4L * 1024 * 1024 else 8L * 1024 * 1024
+            PikPakWarmTier.NEAR -> 2L * 1024 * 1024
+            PikPakWarmTier.FAR -> 512L * 1024
+        }
+        val tail = 512L * 1024
+        if (!transcode && size <= wanted + tail) return 0L until size
+        return 0L until minOf(size, wanted)
+    }
+
+    fun tailRange(size: Long, transcode: Boolean, tier: PikPakWarmTier): LongRange? {
+        if (size <= 0L || transcode) return null
+        val wanted = when (tier) {
+            PikPakWarmTier.FULL -> 8L * 1024 * 1024
+            PikPakWarmTier.NEAR -> 2L * 1024 * 1024
+            PikPakWarmTier.FAR -> 512L * 1024
+        }
+        val tail = 512L * 1024
+        if (size <= wanted + tail) return null
+        return (size - tail) until size
+    }
+
+    /** Head and trailing-index windows staged according to warm tier. */
+    fun ranges(size: Long, transcode: Boolean, tier: PikPakWarmTier): List<LongRange> {
+        if (size <= 0L) return emptyList()
+        val out = ArrayList<LongRange>(2)
+        headRange(size, transcode, tier)?.let { out += it }
+        tailRange(size, transcode, tier)?.let { out += it }
+        return out
+    }
 }
 
 /**
@@ -143,6 +186,11 @@ class PikPakThumbBatch(
             fresh(folderId)?.links ?: load(folderId).also { remember(folderId, it) }
         }
         return usable(links[fileId])
+    }
+
+    fun cached(folderId: String, fileId: String): String {
+        val listing = fresh(folderId) ?: return ""
+        return usable(listing.links[fileId])
     }
 
     fun clear() {

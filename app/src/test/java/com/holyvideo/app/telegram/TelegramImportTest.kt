@@ -44,6 +44,8 @@ class TelegramImportTest {
         assertFalse(TelegramSurface.hideCover(stream = true, keepCover = true, rendered = false))
         assertTrue(TelegramSurface.hideCover(stream = true, keepCover = true, rendered = true))
         assertTrue(TelegramSurface.hideCover(stream = false, keepCover = false, rendered = false))
+        assertFalse(TelegramSurface.hideCover(stream = false, keepCover = true, rendered = false))
+        assertTrue(TelegramSurface.hideCover(stream = false, keepCover = true, rendered = true))
         assertTrue(TelegramSurface.sameCover("/cache/a.jpg", "/cache/a.jpg"))
         assertFalse(TelegramSurface.sameCover("/cache/a.jpg", "/cache/b.jpg"))
         assertFalse(TelegramSurface.sameCover(null, null))
@@ -77,6 +79,11 @@ class TelegramImportTest {
         assertTrue(source.contains("TelegramSurface.showIncoming"))
         assertTrue(source.contains("TelegramSurface.sameCover"))
         assertTrue(source.contains("DebugOverlay.visible"))
+        assertTrue(source.contains("scheduleFrameReveal"))
+        assertTrue(source.contains("postOnAnimation"))
+        assertTrue(source("TelegramClient.kt").contains("onResolved"))
+        assertTrue(source("XFeedEngine.kt").contains("resetRendered"))
+        assertTrue(source("FeedActivity.kt").contains("offerTelegramWarmSlot"))
         assertTrue(source.contains("release-before-prepare") || source("FeedActivity.kt").contains("release-before-prepare"))
     }
 

@@ -15,9 +15,13 @@ package com.holyvideo.app.telegram
 object TelegramThumbPlan {
     /** Same default as Telegram Android's small-file queue, not the large-file queue. */
     const val STILL_SLOTS = 5
+    /** Visible grid cells may use more small-file slots while playback is comfortable. */
+    const val FAST_STILL_SLOTS = 10
     const val MESSAGE_BATCH = 100
-    /** One 529-cell page of still thumbnails is about 21MB at 40KB each. */
-    const val CACHE_BYTES = 32L * 1024L * 1024L
+    /** One coalescing window lets all cells bound in one frame share one GetMessages call. */
+    const val READ_BATCH_MS = 36L
+    /** A few 529-cell pages of still thumbnails, with headroom for fast fling reuse. */
+    const val CACHE_BYTES = 64L * 1024L * 1024L
     /** Keeps one large media page in memory so scrolling back does not refetch it. */
     const val META_CACHE = 800
     const val READ_ATTEMPTS = 2
@@ -54,6 +58,14 @@ object TelegramThumbPlan {
         visible.forEach { if (it.isNotBlank()) seen.add(it) }
         nearby.forEach { if (it.isNotBlank()) seen.add(it) }
         return seen.toList()
+    }
+
+    /**
+     * Visible grid cells can use more still workers when the playing file is
+     * comfortable; keep Android's five-file default while playback is hungry.
+     */
+    fun stillSlots(gridOpen: Boolean, playbackHungry: Boolean): Int {
+        return if (gridOpen && !playbackHungry) FAST_STILL_SLOTS else STILL_SLOTS
     }
 
     fun batches(
@@ -108,11 +120,19 @@ object TelegramThumbPlan {
      * nearby rows. A nearby download already running is stopped only when a
      * visible cell is waiting and every slot is full.
      */
-    class Gate(private val slots: Int = STILL_SLOTS) {
+    class Gate(slots: Int = STILL_SLOTS) {
+        private var limit: Int = slots.coerceAtLeast(1)
         private val running = LinkedHashMap<String, Boolean>()
         private val generation = HashMap<String, Int>()
         private val waitVisible = ArrayDeque<String>()
         private val waitNearby = ArrayDeque<String>()
+
+        fun setSlots(value: Int): Change = synchronized(this) {
+            val next = value.coerceAtLeast(1)
+            if (next == limit) return Change()
+            limit = next
+            rebalance()
+        }
 
         fun generationOf(key: String): Int = synchronized(this) { generation[key] ?: 0 }
 
@@ -133,13 +153,24 @@ object TelegramThumbPlan {
             if (visible) waitVisible.addLast(key) else waitNearby.addLast(key)
         }
 
-        fun focus(visible: Set<String>, nearby: Set<String>): Change = synchronized(this) {
-            val keep = visible + nearby
+        /**
+         * [hold] are keys that just left the visible window but are still
+         * allowed to finish inside the same scroll gesture. They count as
+         * non-visible running work, so a new visible cell may still preempt
+         * them when every slot is occupied.
+         */
+        fun focus(
+            visible: Set<String>,
+            nearby: Set<String>,
+            hold: Set<String> = emptySet(),
+        ): Change = synchronized(this) {
+            val keep = visible + nearby + hold
+            val sortedKeep = keep
             val stop = mutableListOf<String>()
-            (waitVisible + waitNearby).filter { it !in keep }.forEach { bump(it) }
-            waitVisible.removeAll { it !in keep }
-            waitNearby.removeAll { it !in keep }
-            running.keys.filter { it !in keep }.forEach { key ->
+            (waitVisible + waitNearby).filter { it !in sortedKeep }.forEach { bump(it) }
+            waitVisible.removeAll { it !in sortedKeep }
+            waitNearby.removeAll { it !in sortedKeep }
+            running.keys.filter { it !in sortedKeep }.forEach { key ->
                 running.remove(key)
                 bump(key)
                 stop += key
@@ -186,14 +217,14 @@ object TelegramThumbPlan {
 
         private fun rebalance(): Change {
             val stop = mutableListOf<String>()
-            while (waitVisible.isNotEmpty() && running.size >= slots) {
+            while (waitVisible.isNotEmpty() && running.size >= limit) {
                 val victim = running.entries.firstOrNull { !it.value }?.key ?: break
                 running.remove(victim)
                 bump(victim)
                 stop += victim
             }
             val started = mutableListOf<Started>()
-            while (running.size < slots) {
+            while (running.size < limit) {
                 val fromVisible = waitVisible.isNotEmpty()
                 val next = when {
                     fromVisible -> waitVisible.removeFirst()
