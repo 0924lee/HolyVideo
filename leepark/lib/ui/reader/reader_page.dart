@@ -27,6 +27,8 @@ import '../widgets/error_view.dart';
 import '../widgets/platform_share.dart';
 import 'device_session.dart';
 import 'page_preloader.dart';
+import 'reader_filmstrip.dart';
+import 'reader_gallery.dart';
 import 'reader_image.dart';
 import 'reader_input_policy.dart';
 import 'reader_layout.dart';
@@ -366,15 +368,43 @@ class _ReaderPageState extends _ReaderBase
             bottom: _pages != null && _pages!.isNotEmpty
                 ? ValueListenableBuilder<int>(
                     valueListenable: _pageNotifier,
-                    builder: (context, _, _) => ReaderProgress(
-                      value: _page.toDouble(),
-                      max: (_pages!.length - 1).toDouble(),
-                      label: (v) => '${v.round() + 1}',
-                      trailingLabel: '${_pages!.length}',
-                      onSeek: (v) => _jump(v.round()),
-                      onPrevious: _hasPrevChapter ? _prevChapter : null,
-                      onNext: _hasNextChapter ? _nextChapter : null,
-                    ),
+                    builder: (context, _, _) {
+                      final pages = _pages!;
+                      final progress = ReaderProgress(
+                        value: _page.toDouble(),
+                        max: (pages.length - 1).toDouble(),
+                        label: (v) => '${v.round() + 1}',
+                        trailingLabel: '${pages.length}',
+                        onSeek: (v) => _jump(v.round()),
+                        onPrevious: _hasPrevChapter ? _prevChapter : null,
+                        onNext: _hasNextChapter ? _nextChapter : null,
+                      );
+                      if (!_paged || _spreads.isEmpty) return progress;
+                      final spread =
+                          _spreads[spreadIndexOf(
+                            _spreads,
+                            _page.clamp(0, pages.length - 1),
+                          )];
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ReaderFilmstrip(
+                            key: ValueKey(
+                              'filmstrip-$_chapterId-$_loadGeneration-${pages.length}',
+                            ),
+                            count: pages.length,
+                            focusPage: spread.first,
+                            selectedPages: spread.pages.toSet(),
+                            rtl: _rtl,
+                            enabled: _overlay,
+                            providerOf: _provider,
+                            onJump: _jump,
+                          ),
+                          const SizedBox(height: Gap.xs),
+                          progress,
+                        ],
+                      );
+                    },
                   )
                 : null,
             child: Stack(

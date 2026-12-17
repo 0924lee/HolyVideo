@@ -65,6 +65,7 @@ mixin _ReaderViews on _ReaderBase, _ReaderNavigation, _ReaderInput {
 
   Widget _verticalView(List<PageImage> pages) {
     final gap = _settings.readerGap;
+    final showPageNumber = _settings.readerShowPageNumber;
     final generation = _loadGeneration;
     return ReaderZoom(
       controller: _zoom,
@@ -83,9 +84,11 @@ mixin _ReaderViews on _ReaderBase, _ReaderNavigation, _ReaderInput {
           itemCount: pages.length + 1,
           itemBuilder: (context, i) {
             if (i == pages.length) {
-              return ReaderChapterEnd(
-                hasNext: _hasNextChapter,
-                onNext: _nextChapter,
+              return ReaderBreathGalleryTail(
+                child: ReaderChapterEnd(
+                  hasNext: _hasNextChapter,
+                  onNext: _nextChapter,
+                ),
               );
             }
             final image = ReaderImage(
@@ -97,12 +100,13 @@ mixin _ReaderViews on _ReaderBase, _ReaderNavigation, _ReaderInput {
                 if (mounted && generation == _loadGeneration) _aspects[i] = a;
               },
             );
-            return gap > 0
-                ? Padding(
-                    padding: EdgeInsets.only(bottom: gap),
-                    child: image,
-                  )
-                : image;
+            return ReaderBreathGalleryPage(
+              index: i,
+              total: pages.length,
+              gap: gap,
+              showPageNumber: showPageNumber,
+              child: image,
+            );
           },
         ),
       ),

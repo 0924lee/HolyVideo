@@ -606,8 +606,10 @@ class AppSettings extends ChangeNotifier {
   bool get readerAnimate => _get('readerAnimate', true);
   set readerAnimate(bool v) => _set('readerAnimate', v);
 
-  /// Gap between pages in vertical mode, logical pixels.
-  double get readerGap => _getDouble('readerGap', 0);
+  /// Gap between pages in vertical gallery mode, logical pixels.
+  /// Defaults to the 12dp breathing seam; an explicit saved value (including 0)
+  /// is kept as-is so existing users' spacing is not overwritten.
+  double get readerGap => _getDouble('readerGap', 12);
   set readerGap(double v) => _set('readerGap', v);
 
   double get novelFontSize => _getDouble('novelFontSize', 22).clamp(12, 42);
