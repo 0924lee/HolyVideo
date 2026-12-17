@@ -154,29 +154,35 @@ class _SourceManagePageState extends State<SourceManagePage> {
                     ],
                   ),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      Gap.page,
-                      0,
-                      Gap.page,
-                      Gap.m,
-                    ),
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        SelectionChip(
-                          label: tr('全部'),
-                          selected: _category == null,
-                          onSelected: (_) => setState(() => _category = null),
+                    padding: const EdgeInsets.only(bottom: Gap.s),
+                    child: SizedBox(
+                      height: 48,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: Gap.page,
                         ),
-                        for (final category in settings.domainOrder)
+                        children: [
                           SelectionChip(
-                            label: category.label,
-                            selected: _category == category,
+                            label: tr('全部'),
+                            selected: _category == null,
                             onSelected: (_) =>
-                                setState(() => _category = category),
+                                setState(() => _category = null),
                           ),
-                      ],
+                          for (final category in settings.domainOrder)
+                            Padding(
+                              padding: const EdgeInsetsDirectional.only(
+                                start: Gap.s,
+                              ),
+                              child: SelectionChip(
+                                label: category.label,
+                                selected: _category == category,
+                                onSelected: (_) =>
+                                    setState(() => _category = category),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                   Padding(

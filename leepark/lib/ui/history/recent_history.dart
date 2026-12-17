@@ -7,6 +7,7 @@ import '../../core/tag_blocklist.dart';
 import '../../engine/source_manager.dart';
 import '../../library/library.dart';
 import '../../tavern/store.dart';
+import '../kit/glass.dart';
 import '../nav.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
@@ -160,68 +161,77 @@ class _ContinueCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final item = entry.item;
-    return Material(
-      color: context.colors.surfaceContainer,
-      borderRadius: Radii.medium,
-      clipBehavior: Clip.antiAlias,
-      child: ActionInkWell(
-        onLongPress: () => showWorkActions(context, item),
-        onTap: () => entry.position != null || entry.pageCount > 0
-            ? Nav.openChapter(context, item, entry.chapterId, page: entry.page)
-            : Nav.openWork(context, item),
-        child: Padding(
-          padding: const EdgeInsets.all(Gap.s),
-          child: Row(
-            children: [
-              SizedBox(
-                width: _coverWidth,
-                child: ClipRRect(
-                  borderRadius: Radii.small,
-                  child: CoverImage(
-                    url: item.cover,
-                    sourceBlurred: item.json['coverBlurred'] == true,
-                    source: item.source,
-                    title: item.title,
+    return HolyGlassSurface(
+      variant: HolyGlassVariant.card,
+      shape: const RoundedSuperellipseBorder(borderRadius: Radii.medium),
+      fillColor: context.colors.surfaceContainer,
+      clip: true,
+      child: Material(
+        type: MaterialType.transparency,
+        child: ActionInkWell(
+          onLongPress: () => showWorkActions(context, item),
+          onTap: () => entry.position != null || entry.pageCount > 0
+              ? Nav.openChapter(
+                  context,
+                  item,
+                  entry.chapterId,
+                  page: entry.page,
+                )
+              : Nav.openWork(context, item),
+          child: Padding(
+            padding: const EdgeInsets.all(Gap.s),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: _coverWidth,
+                  child: ClipRRect(
+                    borderRadius: Radii.small,
+                    child: CoverImage(
+                      url: item.cover,
+                      sourceBlurred: item.json['coverBlurred'] == true,
+                      source: item.source,
+                      title: item.title,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: Gap.s),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    TranslatedText(
-                      item.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: ParkText.serif(
-                        context.text.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w600,
+                const SizedBox(width: Gap.s),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      TranslatedText(
+                        item.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: ParkText.serif(
+                          context.text.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: Gap.xs),
-                    Text(
-                      '$_sourceName · $_resumeActionLabel',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: context.text.bodySmall?.copyWith(
-                        color: context.colors.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: Gap.s),
-                    if (entry.progress > 0) ...[
-                      LinearProgressIndicator(
-                        value: entry.progress,
-                        minHeight: 3,
-                      ),
                       const SizedBox(height: Gap.xs),
+                      Text(
+                        '$_sourceName · $_resumeActionLabel',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.text.bodySmall?.copyWith(
+                          color: context.colors.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: Gap.s),
+                      if (entry.progress > 0) ...[
+                        LinearProgressIndicator(
+                          value: entry.progress,
+                          minHeight: 3,
+                        ),
+                        const SizedBox(height: Gap.xs),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

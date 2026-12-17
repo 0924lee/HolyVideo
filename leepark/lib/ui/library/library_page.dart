@@ -203,6 +203,14 @@ class _LibraryPageState extends State<LibraryPage> {
   );
 
   PreferredSizeWidget _appBar(BuildContext context) {
+    // 窄屏/大字体下把次要动作收进更多菜单，保证“收藏 · 更新”页签有足够宽度完整显示。
+    final scaledWidth =
+        MediaQuery.sizeOf(context).width /
+        MediaQuery.textScalerOf(context).scale(1);
+    final compact = scaledWidth < 430;
+    final dense = scaledWidth < 330;
+    final android = Theme.of(context).platform == TargetPlatform.android;
+    void openPlaylists() => Nav.push(context, const AuthorPlaylistsPage());
     return PageHeader(
       titleWidget: _searching
           ? TextField(
@@ -219,12 +227,12 @@ class _LibraryPageState extends State<LibraryPage> {
             )
           : ShelfTitle(tr('收藏')),
       actions: [
-        const TranslationControls(),
-        if (Theme.of(context).platform == TargetPlatform.android)
+        if (!compact) const TranslationControls(),
+        if (!compact && android)
           IconButton(
             tooltip: tr('播放列表'),
             icon: const Icon(Icons.playlist_play),
-            onPressed: () => Nav.push(context, const AuthorPlaylistsPage()),
+            onPressed: openPlaylists,
           ),
         IconButton(
           tooltip: _searching ? tr('关闭搜索') : tr('搜索'),
@@ -234,18 +242,19 @@ class _LibraryPageState extends State<LibraryPage> {
             if (!_searching) _query.clear();
           }),
         ),
-        IconButton(
-          tooltip: tr(
-            AppSettings.instance.libraryDisplay == 'grid' ? '切换为列表' : '切换为网格',
+        if (!dense)
+          IconButton(
+            tooltip: tr(
+              AppSettings.instance.libraryDisplay == 'grid' ? '切换为列表' : '切换为网格',
+            ),
+            icon: Icon(
+              AppSettings.instance.libraryDisplay == 'grid'
+                  ? Icons.view_list_rounded
+                  : Icons.grid_view_rounded,
+            ),
+            onPressed: () => AppSettings.instance.libraryDisplay =
+                AppSettings.instance.libraryDisplay == 'grid' ? 'list' : 'grid',
           ),
-          icon: Icon(
-            AppSettings.instance.libraryDisplay == 'grid'
-                ? Icons.view_list_rounded
-                : Icons.grid_view_rounded,
-          ),
-          onPressed: () => AppSettings.instance.libraryDisplay =
-              AppSettings.instance.libraryDisplay == 'grid' ? 'list' : 'grid',
-        ),
         IconButton(
           tooltip: tr('筛选与排序'),
           icon: const Icon(Icons.filter_list_rounded),
@@ -255,6 +264,15 @@ class _LibraryPageState extends State<LibraryPage> {
           tooltip: tr('更多'),
           onSelected: (v) {
             switch (v) {
+              case 'translate':
+                TranslationControls.open(context);
+              case 'playlist':
+                openPlaylists();
+              case 'display':
+                AppSettings.instance.libraryDisplay =
+                    AppSettings.instance.libraryDisplay == 'grid'
+                    ? 'list'
+                    : 'grid';
               case 'updateAll':
                 _update(null);
               case 'update':
@@ -264,6 +282,57 @@ class _LibraryPageState extends State<LibraryPage> {
             }
           },
           itemBuilder: (_) => [
+            if (compact)
+              PopupMenuItem(
+                value: 'translate',
+                child: SelectionContainer.disabled(
+                  child: Row(
+                    children: [
+                      const Icon(Icons.translate_rounded),
+                      const SizedBox(width: Gap.m),
+                      Flexible(child: Text(tr('内容翻译'))),
+                    ],
+                  ),
+                ),
+              ),
+            if (compact && android)
+              PopupMenuItem(
+                value: 'playlist',
+                child: SelectionContainer.disabled(
+                  child: Row(
+                    children: [
+                      const Icon(Icons.playlist_play),
+                      const SizedBox(width: Gap.m),
+                      Flexible(child: Text(tr('播放列表'))),
+                    ],
+                  ),
+                ),
+              ),
+            if (dense)
+              PopupMenuItem(
+                value: 'display',
+                child: SelectionContainer.disabled(
+                  child: Row(
+                    children: [
+                      Icon(
+                        AppSettings.instance.libraryDisplay == 'grid'
+                            ? Icons.view_list_rounded
+                            : Icons.grid_view_rounded,
+                      ),
+                      const SizedBox(width: Gap.m),
+                      Flexible(
+                        child: Text(
+                          tr(
+                            AppSettings.instance.libraryDisplay == 'grid'
+                                ? '切换为列表'
+                                : '切换为网格',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             if (_activeCategory != null)
               PopupMenuItem(
                 value: 'update',

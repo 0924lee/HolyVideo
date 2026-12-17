@@ -27,7 +27,7 @@ class SelectionMenuOption extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: Gap.m),
       decoration: BoxDecoration(
         color: selected ? colors.secondaryContainer : null,
-        borderRadius: Radii.small,
+        borderRadius: Radii.medium,
       ),
       child: DefaultTextStyle.merge(
         style: TextStyle(color: foreground),

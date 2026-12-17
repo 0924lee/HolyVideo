@@ -37,6 +37,21 @@ class DetailSecondaryButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final enabled = onPressed != null;
+    final base = active
+        ? c.secondaryContainer
+        : HolyGlass.fill(
+            context,
+            base:
+                Theme.of(context).chipTheme.backgroundColor ??
+                c.surfaceContainerHigh,
+            variant: HolyGlassVariant.control,
+          );
+    final shape = CircleBorder(
+      side: BorderSide(
+        color: HolyGlass.rimColor(context, strong: active),
+        width: .9,
+      ),
+    );
     return Tooltip(
       message: tooltip,
       child: Semantics(
@@ -51,11 +66,12 @@ class DetailSecondaryButton extends StatelessWidget {
         child: AnimatedContainer(
           duration: Motion.of(context, Motion.short),
           decoration: ShapeDecoration(
-            shape: const CircleBorder(),
-            color: active
-                ? c.secondaryContainer
-                : Theme.of(context).chipTheme.backgroundColor
-                      ?.withValues(alpha: enabled ? 1 : .5),
+            shape: shape,
+            gradient: HolyGlass.sheenGradient(
+              context,
+              base: base,
+              selected: active,
+            ),
           ),
           clipBehavior: Clip.antiAlias,
           child: Material(

@@ -24,8 +24,23 @@ class PlatformBridge {
     if (!Platform.isAndroid) return null;
     try {
       final value = await _channel.invokeMethod<String>('getHostTheme');
-      if (value == 'system' || value == 'light' || value == 'dark') return value;
+      if (value == 'system' || value == 'light' || value == 'dark')
+        return value;
       return null;
+    } on MissingPluginException {
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 读取宿主完整外观快照；旧版宿主没有该方法时返回 null。
+  static Future<Map<String, Object?>?> getHostAppearance() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      return await _channel.invokeMapMethod<String, Object?>(
+        'getHostAppearance',
+      );
     } on MissingPluginException {
       return null;
     } catch (_) {

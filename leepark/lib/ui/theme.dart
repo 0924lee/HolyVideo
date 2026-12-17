@@ -1,25 +1,43 @@
-import 'dart:math' as math;
-
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/localization.dart';
 import '../core/platform_capabilities.dart';
+import 'kit/catalog_wash.dart';
 import 'kit/tokens.dart';
+import 'miuix/miuix.dart';
 
-/// 轻量页面转场：短淡入 + 极轻微上移，只对转场层做透明度和位移，
-/// 不让新旧两张重页面在缩放中持续逐帧重绘。
+typedef _ThemeKey = (
+  Brightness,
+  int,
+  int,
+  int,
+  int,
+  int,
+  int,
+  int,
+  int,
+  int,
+  TargetPlatform,
+  String,
+);
+
+/// Miuix / HolyVideo 页面转场：整页从右侧滑入（RTL 镜像），下层页面轻微左移。
+/// 只用合成层位移，不做整页淡入/缩放重绘；宿主节奏为进入 320ms、退出 260ms。
 class ParkPageTransitionsBuilder extends PageTransitionsBuilder {
   const ParkPageTransitionsBuilder();
 
-  static const _duration = Duration(milliseconds: 210);
+  static const enterDuration = Duration(milliseconds: 320);
+  static const exitDuration = Duration(milliseconds: 260);
+  static const _ease = Cubic(0.22, 1, 0.36, 1);
 
   @override
-  Duration get transitionDuration => _duration;
+  Duration get transitionDuration => enterDuration;
 
   @override
-  Duration get reverseTransitionDuration => _duration;
+  Duration get reverseTransitionDuration => exitDuration;
 
   @override
   Widget buildTransitions<T>(
@@ -30,22 +48,96 @@ class ParkPageTransitionsBuilder extends PageTransitionsBuilder {
     Widget child,
   ) {
     if (MediaQuery.disableAnimationsOf(context)) return child;
-    final curved = CurvedAnimation(
-      parent: animation,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
+    final direction = Directionality.of(context) == TextDirection.rtl
+        ? -1.0
+        : 1.0;
+    final enter = animation.drive(CurveTween(curve: _ease));
+    final leave = secondaryAnimation.drive(
+      CurveTween(curve: Curves.easeOutCubic),
     );
-    return FadeTransition(
-      opacity: curved,
-      child: SlideTransition(
-        position: Tween<Offset>(
-          begin: const Offset(0, 0.018),
-          end: Offset.zero,
-        ).animate(curved),
-        child: child,
-      ),
+    Widget content = child;
+    if (!route.isFirst) {
+      // The page is transparent to the root glass wash; cover the previous
+      // route with a cheap opaque replica only while it is sliding.
+      content = Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: _RouteTransitionBackdrop(animation: animation),
+            ),
+          ),
+          Positioned.fill(child: child),
+        ],
+      );
+    }
+    final primary = SlideTransition(
+      position: Tween<Offset>(
+        begin: Offset(direction, 0),
+        end: Offset.zero,
+      ).animate(enter),
+      child: content,
     );
+    final secondary = SlideTransition(
+      position: Tween<Offset>(
+        begin: Offset.zero,
+        end: Offset(-direction * 0.10, 0),
+      ).animate(leave),
+      child: primary,
+    );
+    return ClipRect(child: secondary);
   }
+}
+
+/// Mounts the wash replica only while the route is entering or leaving.
+class _RouteTransitionBackdrop extends StatefulWidget {
+  const _RouteTransitionBackdrop({required this.animation});
+
+  final Animation<double> animation;
+
+  @override
+  State<_RouteTransitionBackdrop> createState() =>
+      _RouteTransitionBackdropState();
+}
+
+class _RouteTransitionBackdropState extends State<_RouteTransitionBackdrop> {
+  bool get _visible {
+    final status = widget.animation.status;
+    return status == AnimationStatus.forward ||
+        status == AnimationStatus.reverse;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.animation.addStatusListener(_statusChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _RouteTransitionBackdrop oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animation != widget.animation) {
+      oldWidget.animation.removeStatusListener(_statusChanged);
+      widget.animation.addStatusListener(_statusChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.animation.removeStatusListener(_statusChanged);
+    super.dispose();
+  }
+
+  void _statusChanged(AnimationStatus _) {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) => Visibility(
+    visible: _visible,
+    maintainState: false,
+    child: const CatalogWashReplica(),
+  );
 }
 
 /// 桌面只对进入的页面做短淡入，避免移动整张工作区。
@@ -76,11 +168,11 @@ class DesktopPageTransitionsBuilder extends PageTransitionsBuilder {
 /// dark first, one accent reserved for primary actions, progress, unread and selection, hairlines
 /// instead of shadows, and weights no heavier than 600.
 class ParkTheme {
-  /// Default accent: warm terracotta. The dark theme uses a slightly lighter tone.
-  static const defaultAccent = 0xFFC96442;
+  /// Default accent matches host HolyVideo Appearance.ACCENT (#3482FF).
+  static const defaultAccent = 0xFF3482FF;
 
   static Map<int, String> get accents => <int, String>{
-    defaultAccent: tr('陶土'),
+    defaultAccent: tr('星海蓝'),
     0xFFB8862F: tr('琥珀'),
     0xFF5F8A62: tr('青苔'),
     0xFF4F6FB8: tr('靛蓝'),
@@ -88,17 +180,33 @@ class ParkTheme {
     0xFFC25878: tr('樱粉'),
   };
 
-  static final _cache =
-      <(Brightness, int, TargetPlatform, String), ThemeData>{};
+  static final _cache = <_ThemeKey, ThemeData>{};
 
   /// Themes are cached; rebuilding the app never recomputes them.
-  static ThemeData of(Brightness brightness, Color accent) =>
-      _cache.putIfAbsent((
-        brightness,
-        accent.toARGB32(),
-        defaultTargetPlatform,
-        AppLocalizations.localeKey(AppLocalizations.instance.locale),
-      ), () => _build(brightness, accent));
+  static ThemeData of(Brightness brightness, Color accent) {
+    final colors = HolyMiuix.colorsFor(brightness, accent);
+    return fromScheme(brightness, HolyMiuix.materialScheme(colors, brightness));
+  }
+
+  /// Builds or reuses a Material theme for an already resolved Miuix color scheme.
+  /// Used by the Monet controller so Material widgets stay in sync with Miuix.
+  static ThemeData fromScheme(Brightness brightness, ColorScheme scheme) {
+    final key = (
+      brightness,
+      scheme.primary.toARGB32(),
+      scheme.onPrimary.toARGB32(),
+      scheme.surface.toARGB32(),
+      scheme.surfaceContainer.toARGB32(),
+      scheme.onSurface.toARGB32(),
+      scheme.onSurfaceVariant.toARGB32(),
+      scheme.secondaryContainer.toARGB32(),
+      scheme.onSecondaryContainer.toARGB32(),
+      scheme.error.toARGB32(),
+      defaultTargetPlatform,
+      AppLocalizations.localeKey(AppLocalizations.instance.locale),
+    );
+    return _cache.putIfAbsent(key, () => _build(brightness, scheme));
+  }
 
   static SystemUiOverlayStyle overlayStyle(Brightness brightness) {
     final dark = brightness == Brightness.dark;
@@ -117,132 +225,21 @@ class ParkTheme {
   /// Background of the navigation bar and of the strip under the system navigation bar.
   static Color navigationColor(ColorScheme scheme) => scheme.surface;
 
-  static ColorScheme scheme(Brightness brightness, Color accent) {
-    final dark = brightness == Brightness.dark;
-    final ink = dark ? const Color(0xFFECE9E3) : const Color(0xFF1F1E1C);
-    var primary = accent;
-    if (dark) {
-      primary = accent.toARGB32() == defaultAccent
-          ? const Color(0xFFD97757)
-          : _lighten(accent, .08);
-    }
-    // 强调色同时用于表面上的小字号文字，不能只检查实心按钮的前景色。
-    final textSurface = dark
-        ? const Color(0xFF34322E)
-        : const Color(0xFFDCD8D0);
-    for (var i = 0; i < 100 && _contrast(primary, textSurface) < 4.5; i++) {
-      primary = _lighten(primary, dark ? .01 : -.01);
-    }
-    // Labels on filled accent buttons must reach WCAG AA (4.5:1) for any accent.
-    const white = Color(0xFFFFFFFF);
-    const deep = Color(0xFF1A1714);
-    final onPrimary = _contrast(white, primary) >= _contrast(deep, primary)
-        ? white
-        : deep;
-    for (var i = 0; i < 20 && _contrast(onPrimary, primary) < 4.5; i++) {
-      primary = onPrimary == white
-          ? _lighten(primary, -.02)
-          : _lighten(primary, .02);
-    }
-    if (dark) {
-      return ColorScheme(
-        brightness: brightness,
-        primary: primary,
-        onPrimary: onPrimary,
-        primaryContainer: Color.alphaBlend(
-          primary.withValues(alpha: .18),
-          const Color(0xFF11100F),
-        ),
-        onPrimaryContainer: _lighten(primary, .18),
-        secondary: const Color(0xFFBFB9AE),
-        onSecondary: const Color(0xFF1C1B19),
-        secondaryContainer: Color.alphaBlend(
-          primary.withValues(alpha: .16),
-          const Color(0xFF1C1B19),
-        ),
-        onSecondaryContainer: _lighten(primary, .16),
-        tertiary: const Color(0xFFD9D4CA),
-        onTertiary: const Color(0xFF1C1B19),
-        tertiaryContainer: const Color(0xFF2E2C29),
-        onTertiaryContainer: ink,
-        error: const Color(0xFFF08A84),
-        onError: const Color(0xFF2B0B09),
-        errorContainer: const Color(0xFF4A1F1C),
-        onErrorContainer: const Color(0xFFFFDAD6),
-        surface: const Color(0xFF11100F),
-        onSurface: ink,
-        onSurfaceVariant: const Color(0xFFA39E94),
-        surfaceDim: const Color(0xFF0D0C0B),
-        surfaceBright: const Color(0xFF34322E),
-        surfaceContainerLowest: const Color(0xFF0B0A09),
-        surfaceContainerLow: const Color(0xFF181715),
-        surfaceContainer: const Color(0xFF1E1D1A),
-        surfaceContainerHigh: const Color(0xFF272522),
-        surfaceContainerHighest: const Color(0xFF312F2B),
-        outline: const Color(0xFF827C72),
-        outlineVariant: const Color(0xFF34322E),
-        shadow: Colors.black,
-        scrim: Colors.black,
-        inverseSurface: const Color(0xFFECE9E3),
-        onInverseSurface: const Color(0xFF1F1E1C),
-        inversePrimary: accent,
-        surfaceTint: Colors.transparent,
+  static ColorScheme scheme(Brightness brightness, Color accent) =>
+      HolyMiuix.materialScheme(
+        HolyMiuix.colorsFor(brightness, accent),
+        brightness,
       );
-    }
-    return ColorScheme(
-      brightness: brightness,
-      primary: primary,
-      onPrimary: onPrimary,
-      primaryContainer: Color.alphaBlend(
-        primary.withValues(alpha: .12),
-        const Color(0xFFF5F3EF),
-      ),
-      onPrimaryContainer: _lighten(primary, -.16),
-      secondary: const Color(0xFF5E5A53),
-      onSecondary: Colors.white,
-      secondaryContainer: Color.alphaBlend(
-        primary.withValues(alpha: .12),
-        const Color(0xFFF5F3EF),
-      ),
-      onSecondaryContainer: _lighten(primary, -.14),
-      tertiary: const Color(0xFF3A3834),
-      onTertiary: const Color(0xFFFAF9F6),
-      tertiaryContainer: const Color(0xFFE9E6DF),
-      onTertiaryContainer: ink,
-      error: const Color(0xFFB3261E),
-      onError: Colors.white,
-      errorContainer: const Color(0xFFF9DEDC),
-      onErrorContainer: const Color(0xFF410E0B),
-      surface: const Color(0xFFF5F3EF),
-      onSurface: ink,
-      onSurfaceVariant: const Color(0xFF625E57),
-      surfaceDim: const Color(0xFFDCD8D0),
-      surfaceBright: const Color(0xFFFFFFFF),
-      surfaceContainerLowest: const Color(0xFFFFFFFF),
-      surfaceContainerLow: const Color(0xFFEFEDE8),
-      surfaceContainer: const Color(0xFFEAE7E1),
-      surfaceContainerHigh: const Color(0xFFE4E1DA),
-      surfaceContainerHighest: const Color(0xFFDCD8D0),
-      outline: const Color(0xFF827C72),
-      outlineVariant: const Color(0xFFE0DCD4),
-      shadow: Colors.black,
-      scrim: Colors.black,
-      inverseSurface: const Color(0xFF2B2926),
-      onInverseSurface: const Color(0xFFF2EFE9),
-      inversePrimary: const Color(0xFFD97757),
-      surfaceTint: Colors.transparent,
-    );
-  }
 
-  static ThemeData _build(Brightness brightness, Color accent) {
+  static ThemeData _build(Brightness brightness, ColorScheme scheme) {
     final desktop = PlatformCapabilities.desktop;
     final dark = brightness == Brightness.dark;
-    final scheme = ParkTheme.scheme(brightness, accent);
     final base = ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
       brightness: brightness,
-      splashFactory: desktop ? NoSplash.splashFactory : InkRipple.splashFactory,
+      // Miuix 不使用 Material 水波纹；保留轻量按压高亮。
+      splashFactory: NoSplash.splashFactory,
       materialTapTargetSize: desktop
           ? MaterialTapTargetSize.shrinkWrap
           : MaterialTapTargetSize.padded,
@@ -252,32 +249,34 @@ class ParkTheme {
       fontFamilyFallback: null,
     );
     final text = _text(base.textTheme, scheme);
-    final card = dark ? scheme.surfaceContainer : scheme.surfaceContainerLowest;
-    final raised = dark
-        ? scheme.surfaceContainerHigh
-        : scheme.surfaceContainerLowest;
+    final card = scheme.surfaceContainer;
+    // Miuix 对话框、弹层与菜单使用与表面容器同一级的背景色。
+    final raised = scheme.surfaceContainer;
     final tonal = dark
         ? scheme.surfaceContainerHighest
         : scheme.surfaceContainerHigh;
-    final hairline = BorderSide(color: scheme.outlineVariant, width: .8);
-    final OutlinedBorder pill = desktop
-        ? const RoundedRectangleBorder(borderRadius: Radii.tiny)
-        : const StadiumBorder();
+    final hairline = BorderSide(color: scheme.outlineVariant, width: .6);
+    // Miuix 按钮/控件使用 16dp 连续圆角，不再使用桌面直角或胶囊。
+    final OutlinedBorder controlShape = Radii.superellipseMedium;
     final selectedTint = scheme.secondaryContainer;
     final focusRing = BorderSide(color: scheme.primary, width: 2);
     final label = text.labelLarge?.copyWith(fontWeight: FontWeight.w600);
-    final menuShadow = Colors.black.withValues(alpha: dark ? .5 : .16);
+    final menuShadow = Colors.black.withValues(alpha: dark ? .46 : .12);
+    final barrier = scheme.scrim.withValues(alpha: dark ? .58 : .28);
     return base.copyWith(
       textTheme: text,
-      scaffoldBackgroundColor: scheme.surface,
+      // 页面背景由根部 CatalogWashBackground 提供（与宿主一致），Scaffold 保持透明。
+      scaffoldBackgroundColor: Colors.transparent,
       canvasColor: scheme.surface,
       cardColor: card,
       dividerColor: scheme.outlineVariant,
       hoverColor: scheme.onSurface.withValues(alpha: .05),
       focusColor: scheme.onSurface.withValues(alpha: .08),
+      highlightColor: scheme.onSurface.withValues(alpha: .08),
       appBarTheme: AppBarTheme(
         toolbarHeight: desktop ? 48 : null,
-        backgroundColor: desktop ? scheme.surface : Colors.transparent,
+        // 顶栏与页面共用根部 CatalogWash 背景，不另铺不透明条带。
+        backgroundColor: Colors.transparent,
         foregroundColor: scheme.onSurface,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
@@ -285,7 +284,10 @@ class ParkTheme {
         centerTitle: false,
         titleSpacing: Gap.page,
         actionsPadding: const EdgeInsetsDirectional.only(end: Gap.page),
-        titleTextStyle: text.titleLarge?.copyWith(color: scheme.onSurface),
+        titleTextStyle: text.headlineSmall?.copyWith(
+          color: scheme.onSurface,
+          fontWeight: FontWeight.w600,
+        ),
         systemOverlayStyle: overlayStyle(brightness),
       ),
       navigationBarTheme: NavigationBarThemeData(
@@ -293,7 +295,7 @@ class ParkTheme {
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         indicatorColor: selectedTint,
-        indicatorShape: const StadiumBorder(),
+        indicatorShape: Radii.superellipseMedium,
         height: 68,
         iconTheme: WidgetStateProperty.resolveWith(
           (states) => IconThemeData(
@@ -317,11 +319,11 @@ class ParkTheme {
       navigationRailTheme: NavigationRailThemeData(
         backgroundColor: navigationColor(scheme),
         indicatorColor: selectedTint,
-        indicatorShape: const StadiumBorder(),
+        indicatorShape: Radii.superellipseMedium,
         selectedIconTheme: IconThemeData(color: scheme.onSecondaryContainer),
         unselectedIconTheme: IconThemeData(color: scheme.onSurfaceVariant),
         selectedLabelTextStyle: text.labelMedium?.copyWith(
-          color: scheme.onSurface,
+          color: scheme.onSecondaryContainer,
           fontWeight: FontWeight.w600,
         ),
         unselectedLabelTextStyle: text.labelMedium?.copyWith(
@@ -332,13 +334,13 @@ class ParkTheme {
         color: card,
         elevation: 0,
         margin: EdgeInsets.zero,
-        shape: const RoundedSuperellipseBorder(borderRadius: Radii.medium),
+        shape: const MiuixSquircleBorder(cornerRadius: Radii.md),
         clipBehavior: Clip.antiAlias,
       ),
       dividerTheme: DividerThemeData(
         color: scheme.outlineVariant,
-        thickness: .8,
-        space: 1,
+        thickness: .75,
+        space: .75,
       ),
       // 筛选项是胶囊：未选中为浅色填充，选中换成强调色调与强调色文字；两种状态都不画边框，
       // 切换时尺寸不变。
@@ -347,7 +349,7 @@ class ParkTheme {
         selectedColor: selectedTint,
         disabledColor: tonal.withValues(alpha: .5),
         showCheckmark: false,
-        shape: pill,
+        shape: controlShape,
         side: WidgetStateBorderSide.resolveWith(
           (states) => states.contains(WidgetState.focused)
               ? focusRing.copyWith(strokeAlign: BorderSide.strokeAlignInside)
@@ -370,7 +372,11 @@ class ParkTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: tonal,
+        // 宿主 HolyTextField / Miuix TextField 的填充色：secondaryContainer；
+        // 叠加半透明玻璃底，让输入框与宿主页面玻璃层次一致。
+        fillColor: scheme.surfaceContainerHigh.withValues(
+          alpha: dark ? .60 : .74,
+        ),
         hintStyle: text.bodyLarge?.copyWith(color: scheme.onSurfaceVariant),
         border: const OutlineInputBorder(
           borderRadius: Radii.medium,
@@ -399,37 +405,48 @@ class ParkTheme {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          shape: pill,
+          shape: controlShape,
           textStyle: label,
-          minimumSize: Size(64, desktop ? 36 : 48),
+          minimumSize: Size(64, desktop ? 40 : 48),
           padding: const EdgeInsets.symmetric(horizontal: Gap.xl),
         ).copyWith(side: _focusSide(scheme.onSurface)),
       ),
-      // 次级按钮是浅色填充的胶囊，靠底色而不是描边形成边界；键盘焦点加强调色描边。
+      // 次级按钮使用 Miuix secondaryContainer 玻璃填充与 16dp 圆角；
+      // 细白高光边对齐宿主玻璃按钮，键盘焦点依旧换强调色描边。
       outlinedButtonTheme: OutlinedButtonThemeData(
         style:
             OutlinedButton.styleFrom(
               foregroundColor: scheme.onSurface,
-              backgroundColor: tonal,
-              disabledBackgroundColor: tonal.withValues(alpha: .45),
+              backgroundColor: Color.alphaBlend(
+                Colors.white.withValues(alpha: dark ? .07 : .26),
+                scheme.surfaceContainerHigh.withValues(alpha: dark ? .48 : .78),
+              ),
+              disabledBackgroundColor: scheme.surfaceContainerHigh.withValues(
+                alpha: dark ? .26 : .40,
+              ),
               disabledForegroundColor: scheme.onSurface.withValues(alpha: .38),
-              shape: pill,
+              shape: controlShape,
               textStyle: label,
-              minimumSize: Size(48, desktop ? 36 : 48),
+              minimumSize: Size(48, desktop ? 40 : 48),
               padding: const EdgeInsets.symmetric(horizontal: Gap.l),
             ).copyWith(
-              side: WidgetStateBorderSide.resolveWith(
-                (states) => states.contains(WidgetState.focused)
-                    ? focusRing
-                    : BorderSide.none,
-              ),
+              side: WidgetStateBorderSide.resolveWith((states) {
+                if (states.contains(WidgetState.focused)) return focusRing;
+                if (states.contains(WidgetState.disabled)) {
+                  return BorderSide.none;
+                }
+                return BorderSide(
+                  color: Colors.white.withValues(alpha: dark ? .26 : .64),
+                  width: .8,
+                );
+              }),
             ),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          minimumSize: Size(48, desktop ? 36 : 48),
+          minimumSize: Size(48, desktop ? 40 : 48),
           foregroundColor: scheme.primary,
-          shape: pill,
+          shape: controlShape,
           padding: const EdgeInsets.symmetric(horizontal: Gap.m),
           textStyle: label,
         ),
@@ -437,10 +454,8 @@ class ParkTheme {
       iconButtonTheme: IconButtonThemeData(
         style: IconButton.styleFrom(
           foregroundColor: scheme.onSurface,
-          minimumSize: Size.square(desktop ? 36 : 48),
-          shape: desktop
-              ? const RoundedRectangleBorder(borderRadius: Radii.tiny)
-              : null,
+          minimumSize: Size.square(desktop ? 40 : 48),
+          shape: const CircleBorder(),
         ),
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(
@@ -449,9 +464,9 @@ class ParkTheme {
           selectedBackgroundColor: selectedTint,
           selectedForegroundColor: scheme.onSecondaryContainer,
           backgroundColor: tonal,
-          // 分段是一条浅色轨道，选中段用强调色调填充；不画描边和分隔线。
+          // 分段轨道与选中段均使用 16dp 圆角，不画描边和分隔线。
           side: BorderSide.none,
-          shape: pill,
+          shape: controlShape,
           textStyle: text.labelLarge,
         ),
       ),
@@ -469,11 +484,11 @@ class ParkTheme {
         backgroundColor: raised,
         surfaceTintColor: Colors.transparent,
         modalBackgroundColor: raised,
-        modalBarrierColor: Scrims.medium,
+        modalBarrierColor: barrier,
         elevation: 0,
         modalElevation: 0,
         showDragHandle: true,
-        dragHandleColor: scheme.outline,
+        dragHandleColor: scheme.onSurface.withValues(alpha: .18),
         dragHandleSize: const Size(36, 4),
         clipBehavior: Clip.antiAlias,
         shape: const RoundedSuperellipseBorder(
@@ -483,9 +498,11 @@ class ParkTheme {
       dialogTheme: DialogThemeData(
         backgroundColor: raised,
         surfaceTintColor: Colors.transparent,
-        barrierColor: Scrims.medium,
+        barrierColor: barrier,
         elevation: 0,
-        shape: desktop ? Radii.superellipseSmall : Radii.superellipseLarge,
+        // 与宿主 MiuixDialogDefaults.outsideMargin = 12 对齐。
+        insetPadding: const EdgeInsets.all(Gap.m),
+        shape: const MiuixSquircleBorder(cornerRadius: Radii.dialog),
         titleTextStyle: text.titleLarge?.copyWith(color: scheme.onSurface),
         contentTextStyle: text.bodyMedium?.copyWith(
           color: scheme.onSurfaceVariant,
@@ -494,10 +511,10 @@ class ParkTheme {
       popupMenuTheme: PopupMenuThemeData(
         color: raised,
         surfaceTintColor: Colors.transparent,
-        elevation: 6,
+        elevation: 3,
         shadowColor: menuShadow,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: Radii.medium,
+        shape: MiuixSquircleBorder(
+          cornerRadius: Radii.md,
           side: dark ? hairline : BorderSide.none,
         ),
         textStyle: text.bodyLarge,
@@ -506,7 +523,7 @@ class ParkTheme {
         style: MenuStyle(
           backgroundColor: WidgetStatePropertyAll(raised),
           surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
-          elevation: const WidgetStatePropertyAll(6),
+          elevation: const WidgetStatePropertyAll(3),
           shadowColor: WidgetStatePropertyAll(menuShadow),
           padding: const WidgetStatePropertyAll(
             EdgeInsets.symmetric(vertical: Gap.xs + 2),
@@ -527,17 +544,12 @@ class ParkTheme {
         ),
         actionTextColor: scheme.inversePrimary,
         elevation: 0,
-        insetPadding: const EdgeInsets.fromLTRB(
-          Gap.page,
-          Gap.s,
-          Gap.page,
-          Gap.m,
-        ),
-        shape: const RoundedRectangleBorder(borderRadius: Radii.medium),
+        insetPadding: const EdgeInsets.fromLTRB(Gap.l, Gap.s, Gap.l, Gap.m),
+        shape: const MiuixSquircleBorder(cornerRadius: Radii.md),
       ),
       listTileTheme: ListTileThemeData(
         contentPadding: const EdgeInsets.symmetric(horizontal: Gap.page),
-        iconColor: scheme.onSurfaceVariant,
+        iconColor: scheme.onSurface,
         titleTextStyle: text.bodyLarge?.copyWith(color: scheme.onSurface),
         subtitleTextStyle: text.bodyMedium?.copyWith(
           color: scheme.onSurfaceVariant,
@@ -579,26 +591,46 @@ class ParkTheme {
       ),
       sliderTheme: SliderThemeData(
         activeTrackColor: scheme.primary,
-        inactiveTrackColor: scheme.surfaceContainerHighest,
+        inactiveTrackColor: scheme.surfaceContainerHigh,
         thumbColor: scheme.primary,
         overlayColor: scheme.primary.withValues(alpha: .12),
+        trackHeight: 6,
         valueIndicatorColor: scheme.inverseSurface,
         valueIndicatorTextStyle: text.labelMedium?.copyWith(
           color: scheme.onInverseSurface,
         ),
       ),
+      // 宿主 HolySwitch：开启强调色轨道、关闭中性轨道、白色圆点，无描边。
       switchTheme: SwitchThemeData(
-        trackOutlineColor: WidgetStateProperty.resolveWith(
+        trackColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.selected)
-              ? Colors.transparent
-              : scheme.outline,
+              ? scheme.primary
+              : scheme.surfaceContainerHigh,
         ),
+        thumbColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.disabled)
+              ? Colors.white.withValues(alpha: .6)
+              : Colors.white,
+        ),
+        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+        overlayColor: const WidgetStatePropertyAll(Colors.transparent),
       ),
       checkboxTheme: CheckboxThemeData(
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(5)),
+        shape: const RoundedRectangleBorder(borderRadius: Radii.tiny),
+        fillColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? scheme.primary
+              : Colors.transparent,
         ),
+        checkColor: WidgetStatePropertyAll(scheme.onPrimary),
         side: BorderSide(color: scheme.outline, width: 1.6),
+      ),
+      radioTheme: RadioThemeData(
+        fillColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? scheme.primary
+              : scheme.onSurfaceVariant,
+        ),
       ),
       scrollbarTheme: ScrollbarThemeData(
         radius: const Radius.circular(4),
@@ -619,10 +651,16 @@ class ParkTheme {
         textStyle: text.bodySmall?.copyWith(color: scheme.onInverseSurface),
         waitDuration: const Duration(milliseconds: 400),
       ),
-      // Android 缩放转场；关掉路由快照，避免圆角/BackdropFilter 外侧露出黑月牙。
-      // backgroundColor 默认走 colorScheme.surface（浅色浅、深色深）。
+      // Miuix / HolyVideo 横向滑入转场；桌面保持短淡入，iOS 保留系统侧滑返回。
       pageTransitionsTheme: const PageTransitionsTheme(
-        builders: {TargetPlatform.android: ParkPageTransitionsBuilder()},
+        builders: {
+          TargetPlatform.android: ParkPageTransitionsBuilder(),
+          TargetPlatform.fuchsia: ParkPageTransitionsBuilder(),
+          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.linux: DesktopPageTransitionsBuilder(),
+          TargetPlatform.macOS: DesktopPageTransitionsBuilder(),
+          TargetPlatform.windows: DesktopPageTransitionsBuilder(),
+        },
       ),
     );
   }
@@ -635,36 +673,50 @@ class ParkTheme {
             : BorderSide.none,
       );
 
-  /// Material 3 type scale with weights capped at 600. 壳层标题与正文一律系统字。
+  /// Miuix 类型标尺：24 页面标题、18 弹层/卡片标题、16 正文、14 摘要、13 脚注。
+  /// 所有字重上限保持 w600，正文一律系统字。
   static TextTheme _text(TextTheme base, ColorScheme scheme) {
-    TextStyle? cap(TextStyle? style, FontWeight weight) =>
-        style?.copyWith(fontWeight: weight);
     return base
         .copyWith(
-          headlineLarge: cap(base.headlineLarge, FontWeight.w500),
-          headlineMedium: cap(base.headlineMedium, FontWeight.w500),
-          headlineSmall: cap(base.headlineSmall, FontWeight.w500),
-          titleLarge: cap(base.titleLarge, FontWeight.w600),
-          titleMedium: cap(base.titleMedium, FontWeight.w600),
-          titleSmall: cap(base.titleSmall, FontWeight.w600),
-          labelLarge: cap(base.labelLarge, FontWeight.w500),
-          labelMedium: cap(base.labelMedium, FontWeight.w500),
-          labelSmall: cap(base.labelSmall, FontWeight.w500),
+          headlineLarge: base.headlineLarge?.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
+          headlineMedium: base.headlineMedium?.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
+          headlineSmall: base.headlineSmall?.copyWith(
+            fontSize: 24,
+            fontWeight: FontWeight.w600,
+          ),
+          titleLarge: base.titleLarge?.copyWith(
+            fontSize: 18,
+            fontWeight: FontWeight.w600,
+          ),
+          titleMedium: base.titleMedium?.copyWith(
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+          ),
+          titleSmall: base.titleSmall?.copyWith(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+          ),
+          bodyLarge: base.bodyLarge?.copyWith(fontSize: 16),
+          bodyMedium: base.bodyMedium?.copyWith(fontSize: 14),
+          bodySmall: base.bodySmall?.copyWith(fontSize: 13),
+          labelLarge: base.labelLarge?.copyWith(
+            fontSize: 15,
+            fontWeight: FontWeight.w500,
+          ),
+          labelMedium: base.labelMedium?.copyWith(
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+          ),
+          labelSmall: base.labelSmall?.copyWith(
+            fontSize: 11,
+            fontWeight: FontWeight.w500,
+          ),
         )
         .apply(bodyColor: scheme.onSurface, displayColor: scheme.onSurface);
-  }
-
-  static Color _lighten(Color color, double amount) {
-    final hsl = HSLColor.fromColor(color);
-    return hsl
-        .withLightness((hsl.lightness + amount).clamp(0.0, 1.0))
-        .toColor();
-  }
-
-  static double _contrast(Color a, Color b) {
-    final la = a.computeLuminance();
-    final lb = b.computeLuminance();
-    return (math.max(la, lb) + .05) / (math.min(la, lb) + .05);
   }
 }
 

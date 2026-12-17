@@ -427,7 +427,7 @@ class AppSettings extends ChangeNotifier {
       ThemeMode.values[_get('themeMode', ThemeMode.dark.index).clamp(0, 2)];
   set themeMode(ThemeMode m) => _set('themeMode', m.index);
 
-  int get seedColor => _get('seedColor', 0xFFC96442);
+  int get seedColor => _get('seedColor', 0xFF3482FF);
   set seedColor(int c) => _set('seedColor', c);
 
   bool get blurCovers => _get('blurCovers', false);

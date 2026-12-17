@@ -719,7 +719,7 @@ class _WebVideoPageState extends State<WebVideoPage>
               if (_error != null)
                 Positioned.fill(
                   child: ColoredBox(
-                    color: Theme.of(context).scaffoldBackgroundColor,
+                    color: Theme.of(context).colorScheme.surface,
                     child: Center(
                       child: SourceErrorView(
                         source: widget.work.source,

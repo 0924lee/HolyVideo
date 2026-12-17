@@ -19,10 +19,23 @@ List<Widget> appearanceSettings(BuildContext context, AppSettings s) {
     if (!ParkTheme.accents.containsKey(s.seedColor)) s.seedColor: tr('当前'),
   };
   final selectedAccent = accents[s.seedColor] ?? tr('当前');
+  final host = HostTheme.current;
+  final hasHost = HostTheme.hasHost;
   return [
+    if (hasHost)
+      RowGroup(
+        title: tr('HolyVideo 宿主'),
+        children: [
+          ListRow(
+            leading: const Icon(Icons.phone_android_rounded),
+            title: tr('外观跟随宿主'),
+            subtitle: _hostAppearanceSummary(context, host),
+          ),
+        ],
+      ),
     RowGroup(
       children: [
-        // 嵌进 HolyVideo 时主题跟宿主走，这里藏掉三项，强调色仍保留。
+        // 嵌进 HolyVideo 时主题、强调色、莫奈与玻璃都跟宿主走，这里只展示宿主摘要。
         if (!HostTheme.hasHost)
           Padding(
             padding: const EdgeInsets.symmetric(
@@ -53,80 +66,57 @@ List<Widget> appearanceSettings(BuildContext context, AppSettings s) {
               ],
             ),
           ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(Gap.page, Gap.m, Gap.page, Gap.l),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(tr('强调色'), style: context.text.bodyLarge),
-              const SizedBox(height: Gap.xs),
-              Text(
-                tr('只用在主要操作、进度、未读和选中状态上'),
-                style: context.text.bodyMedium?.copyWith(
-                  color: context.colors.onSurfaceVariant,
+        if (!hasHost)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Gap.page,
+              Gap.m,
+              Gap.page,
+              Gap.l,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(tr('强调色'), style: context.text.bodyLarge),
+                const SizedBox(height: Gap.xs),
+                Text(
+                  tr('只用在主要操作、进度、未读和选中状态上'),
+                  style: context.text.bodyMedium?.copyWith(
+                    color: context.colors.onSurfaceVariant,
+                  ),
                 ),
-              ),
-              const SizedBox(height: Gap.m),
-              Wrap(
-                spacing: Gap.m,
-                runSpacing: Gap.m,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  for (final e in accents.entries)
-                    _AccentSwatch(
-                      color: ParkTheme.scheme(
-                        Theme.of(context).brightness,
-                        Color(e.key),
-                      ).primary,
-                      label: e.value,
-                      selected: s.seedColor == e.key,
-                      onTap: () => s.seedColor = e.key,
-                    ),
-                  _AccentPreview(label: selectedAccent),
-                ],
-              ),
-            ],
-          ),
-        ),
-        // 与 ListRow 同级字号：SwitchListTile 默认 title 偏小，自写一行对齐 bodyLarge。
-        Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: () => s.liquidNavGlass = !s.liquidNavGlass,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: Gap.page,
-                vertical: Gap.m,
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: SelectionContainer.disabled(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(tr('液态玻璃底栏'), style: context.text.bodyLarge),
-                          const SizedBox(height: 2),
-                          Text(
-                            tr('开启为二档液态折射，关闭使用轻量半透明表面'),
-                            style: context.text.bodyMedium?.copyWith(
-                              color: context.colors.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
+                const SizedBox(height: Gap.m),
+                Wrap(
+                  spacing: Gap.m,
+                  runSpacing: Gap.m,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    for (final e in accents.entries)
+                      _AccentSwatch(
+                        color: ParkTheme.scheme(
+                          Theme.of(context).brightness,
+                          Color(e.key),
+                        ).primary,
+                        label: e.value,
+                        selected: s.seedColor == e.key,
+                        onTap: () => s.seedColor = e.key,
                       ),
-                    ),
-                  ),
-                  const SizedBox(width: Gap.m),
-                  Switch.adaptive(
-                    value: s.liquidNavGlass,
-                    onChanged: (v) => s.liquidNavGlass = v,
-                  ),
-                ],
-              ),
+                    _AccentPreview(label: selectedAccent),
+                  ],
+                ),
+              ],
             ),
           ),
-        ),
+        if (!hasHost)
+          ListRow(
+            title: tr('液态玻璃底栏'),
+            subtitle: tr('开启为二档液态折射，关闭使用轻量半透明表面'),
+            trailing: ParkSwitch(
+              value: s.liquidNavGlass,
+              onChanged: (v) => s.liquidNavGlass = v,
+            ),
+            onTap: () => s.liquidNavGlass = !s.liquidNavGlass,
+          ),
         ListRow(
           title: tr('界面语言'),
           subtitle: AppLocalizations.languageNames[s.language] ?? tr('跟随系统'),
@@ -210,6 +200,22 @@ List<Widget> appearanceSettings(BuildContext context, AppSettings s) {
         ],
       ),
   ];
+}
+
+String _hostAppearanceSummary(BuildContext context, HostAppearance? host) {
+  final mode = HostTheme.override.value ?? host?.mode ?? ThemeMode.system;
+  final modeLabel = switch (mode) {
+    ThemeMode.system => tr('跟随系统'),
+    ThemeMode.light => tr('浅色'),
+    ThemeMode.dark => tr('深色'),
+  };
+  final parts = <String>[
+    modeLabel,
+    if (host?.monet ?? false) tr('莫奈取色') else tr('默认强调色'),
+    if (host?.blur ?? false) tr('模糊'),
+    if (host?.glass ?? false) tr('液态玻璃'),
+  ];
+  return '${tr('由 HolyVideo 统一控制')} · ${parts.join(' · ')}';
 }
 
 Future<void> _editHomeCategories(BuildContext context, AppSettings s) =>

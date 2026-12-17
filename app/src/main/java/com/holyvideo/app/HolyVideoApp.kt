@@ -62,7 +62,7 @@ class HolyVideoApp : Application() {
         settings = SettingsStore(this)
         try {
             runBlocking {
-                LeeParkThemeSnapshot.write(this@HolyVideoApp, settings.readAppearance().choice.stored)
+                LeeParkThemeSnapshot.write(this@HolyVideoApp, settings.readAppearance())
             }
         } catch (_: Exception) {
             // 主题快照写失败不挡启动；:leepark 读不到时仍用自身 settings。

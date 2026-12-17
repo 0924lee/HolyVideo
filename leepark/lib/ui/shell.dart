@@ -310,34 +310,29 @@ class _ShellState extends State<Shell> {
   );
 
   Widget _shell(BuildContext context) {
-    // Tabs are built lazily on first visit and then kept alive. The body never changes its
-    // parent, so toggling incognito keeps every tab's scroll position and state.
-    // 壳层 surface 铺满整屏、放在页面内容后面：底栏空隙露出页面米色，不再因裁切露 Flutter 清屏黑。
-    // 页面/列表本身继续透明并画进悬浮底栏后面，毛玻璃才能采到列表像素。
-    final surface = Theme.of(context).colorScheme.surface;
+    // Tabs are built lazily on first visit and then kept alive in stable keyed slots,
+    // so toggling incognito or switching tabs keeps every tab's scroll position and state.
+    // 壳层 surface 铺满整屏、保持透明：根页面背景由 MaterialApp.builder 中的
+    // CatalogWashHost 提供，页面/列表画进悬浮底栏后面供毛玻璃采样。
+    const surface = Colors.transparent;
     final pages = Column(
       children: [
         const _IncognitoBanner(),
         Expanded(
           child: _IncognitoInset(
-            child: IndexedStack(
+            child: ParkPageSwitcher(
               index: _index,
-              sizing: StackFit.expand,
               children: [
-                // Hidden tabs keep their state but not their animations.
                 for (var i = 0; i < _tabCount; i++)
                   _visited.contains(i)
-                      ? TickerMode(
-                          enabled: i == _index,
+                      ? TranslationPage(
+                          active: i == _index,
                           child: ExcludeFocus(
                             excluding: i != _index,
-                            child: TranslationPage(
-                              active: i == _index,
-                              child: RepaintBoundary(child: _page(i)),
-                            ),
+                            child: _page(i),
                           ),
                         )
-                      : ColoredBox(color: surface),
+                      : const SizedBox.shrink(),
               ],
             ),
           ),

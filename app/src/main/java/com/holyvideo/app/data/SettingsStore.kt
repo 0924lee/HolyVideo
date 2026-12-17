@@ -189,7 +189,7 @@ class SettingsStore internal constructor(
             prefs[KEY_THEME_BACKGROUND] = stored.customBackground
             prefs[KEY_THEME_BACKGROUND_OPACITY] = stored.backgroundOpacity
         }
-        appContext?.let { LeeParkThemeSnapshot.write(it, stored.choice.stored) }
+        appContext?.let { LeeParkThemeSnapshot.write(it, stored) }
     }
 
     suspend fun seedSignature(): String = store.data.first()[KEY_SEED].orEmpty()

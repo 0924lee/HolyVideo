@@ -69,7 +69,11 @@ iOS 下载通过有限的 `beginBackgroundTask` 延长收尾时间，到期通�
 | `lib/engine/` | 插件加载与运行时（`source_manager.dart` 及 `source_manager/` 下的各部分）、JS 引擎、网络、Cookie、隔离与原生桥 |
 | `lib/images/` | 图片解码、解密与缓存 |
 | `lib/library/` | 书库、下载、备份、迁移、`playback_resolver.dart`（“继续”打开什么） |
-| `lib/ui/kit/` | Flutter 设计令牌与组件；安卓用法见 [安卓设计准则](design/ANDROID.md) |
+| `lib/ui/kit/` | Flutter 设计令牌与共享组件（Miuix 观感）；安卓用法见 [安卓设计准则](design/ANDROID.md) |
+| `lib/ui/miuix/` | `flutter_miuix` 唯一导入入口与 HolyVideo/Miuix 主题桥接（`MiuixTheme` + Material `Theme` 同步）；`package:flutter_miuix/` 只能在这里导入 |
+| `lib/ui/kit/catalog_wash.dart` | 宿主 `CatalogWash` 全屏毛玻璃背景：捕获明暗渐变/宿主自定义背景并覆盖 `MiuixGlassPanel`，发布 `washSnapshot` 供 `CatalogWashReplica` 在转场中使用 |
+| `lib/ui/kit/motion.dart` | `ParkPageSwitcher`（保留状态的横向切页）与 `ParkReveal`（原地内容淡入）动效组件 |
+| `lib/ui/kit/glass.dart` | `HolyGlass` / `HolyGlassSurface` 统一玻璃材质令牌（卡片/控件/浮层三档）与 `GlassSurface` / `LiquidGlassSurface` 壳层玻璃 |
 | `lib/ui/` | 各页面：`home`、`library`、`history`、`settings`、`detail`、`reader`、`novel`、`video`、`search`… |
 | `assets/sources/` | 站点插件，唯一的站点实现；`index.json` 是官方清单 |
 | `assets/runtime/park_runtime.js` | 插件运行时（应用与 Node 共用） |
@@ -81,6 +85,10 @@ iOS 下载通过有限的 `beginBackgroundTask` 延长收尾时间，到期通�
 设置与书库都按范围通知，界面只订阅自己用到的部分，不监听整个对象：
 
 - `AppSettings.domain(SettingsDomain.x)` 在该领域（外观、漫画阅读、小说、网络、隐私、书库、订阅、搜索、过滤、维护）任一键变化时通知；`AppSettings.watch(keys)` 用于跨领域的少数键。所有值仍存在同一个 `settings.json` 里，存储格式和备份不变；新增设置键必须归入一个领域（调试模式下会断言）。
+- 嵌入宿主时，`LeeParkThemeSnapshot` 在宿主 `filesDir/leepark_theme` 原子写入主题选择、Monet、模糊、液态玻璃、悬浮底栏、自定义背景与强调色 JSON（旧版纯文本 `system/light/dark` 仍兼容读取）；宿主按 Android SDK 门槛（Monet API 31、模糊/玻璃 API 33）写入生效值，并同时同步 `LeeParkThemeSnapshot.write(context, appearance)`。`:leepark` 进程只读该文件，不直接打开宿主 DataStore；Flutter 的 `HostTheme` 在启动与前台恢复时刷新，`HostAppearance` 解析包括 `customBackground` / `backgroundOpacity` 在内的字段，`CatalogWashHost` 再按宿主相同路径读取 `filesDir/catalog-background.jpg`。`HolyMiuixTheme` 负责把 Miuix 配色与 Material 主题同步，尤其保证 Monet 动态取色下两套控件一致。
+- 依赖 `flutter_miuix: 1.4.0`（Apache-2.0 社区移植）。Miuix 组件只经 `lib/ui/miuix/miuix.dart` 导入，其他文件直接导入会被 `tools/check_styles.mjs` 拒绝；`MiuixTextField` 等文本组件要求真实 `Material` 祖先。
+- 页面底色不再由各页 `Scaffold` 平铺，统一由 `MaterialApp.builder` 中的 `CatalogWashHost` 提供：捕获固定 wash（渐变或宿主自定义背景图）并按宿主 `catalogPageGlass` 规则覆盖全屏 Miuix 玻璃，透明 `Scaffold` 使完整路由、设置分区与壳层 tab 共用同一背景。新增页面不要设置不透明 `Scaffold.backgroundColor`，除非是沉浸式阅读/播放或明确的媒体错误覆盖层；顶栏预留使用 `PageHeader.bodyTopInset`，它同时兼容 `Scaffold` 外层与 `extendBodyBehindAppBar` 的 body 上下文。
+- 共享组件统一从 `HolyGlass` / `HolyGlassSurface` 取玻璃底色、柔光与细亮边：卡片与筛选/按钮/搜索框保持各自语义底色并叠加半透明玻璃，菜单/弹窗/底部弹层使用 `BackdropFilter` 实时模糊；列表滚动项不启 per-item BackdropFilter 或 shader 纹理。顶栏使用 `BackdropFilter` 毛玻璃并在路由转场中自动退化为静态渐变；路由转场使用 `ParkPageTransitionsBuilder` 横向滑入（进入 320ms、退出 260ms），主壳层 tab 与收藏/更新分段使用 `ParkPageSwitcher`，发现目的地与桌面设置分区使用 `ParkReveal`；转场期间透明页面由 `CatalogWashReplica` 提供不透明底层，避免互相透出内容。`CatalogWashHost` 在捕获并绘制一次全屏玻璃后缓存为 `RawImage`，稳态不再逐帧重跑全屏 shader；宿主自定义背景裸图模式直接绘制原图。
 - 内容屏蔽在展示时按当前规则重新匹配，原始缓存保留。`blockedTags` 保存原词，`blockedTagAliases` 按原词保存已确认的普通词别名（含显式空列表，表示不使用内置别名）；预设中相同的分组数据保存在 `blockPresets.<组名>.aliases`。删除原词同时删除其别名。别名沿用原词的 `title:` 或标签命名空间。内置同义词只做确认过的词义关联，不把整个预设分组当作同义词。翻译与已安装词包仅生成候选，用户选择后保存；不依赖界面翻译状态，浏览匹配不联网。已自定义的预设词表不自动覆盖，新增默认词可手动添加或恢复默认。
 - 屏蔽语法：普通词完整匹配标签；`namespace:词` 限定标签分类；`tag:词` 仅匹配任意分类的标签，不参与预设标题匹配；`title:词` 匹配标题；`*` 匹配任意长度，`?` 匹配一个字符（标签完整匹配，标题片段匹配）；`regex:表达式` 使用不区分大小写的正则，可组合为 `female:regex:^step.*mother$` 或 `title:regex:继[母父]`，表达式中的大小写转义保持原样。标题中的纯英文词按整词匹配。预设标题匹配由独立开关控制；无效显式正则不得导致列表无法显示。机器翻译不处理通配符与正则。
 - 默认预设用显式正则合并繁简、英文词形和分隔符变体，英文变体限制词边界。普通规则 `entries` 和扩大范围规则 `strongEntries` 分别保存、编辑；缺省字段使用内置规则，显式空列表保留删除结果。已有自定义普通词表不覆盖；尚未分组的内置宽泛词归入扩大范围，原词及别名保留。`strong` 仅控制扩大范围规则，`title` 独立控制标题匹配；界面勾选、主规则计数和匹配器共用生效集合，别名不重复计数，无额外规则不显示扩大范围开关。恢复默认重置词表及别名，保留各开关。

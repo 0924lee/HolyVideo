@@ -42,6 +42,7 @@ dependencies:
   cross_file: 0.3.5+5
   flutter_secure_storage: 10.3.4
   flutter_markdown_plus: ^1.0.12
+  flutter_miuix: 1.4.0
 
 dev_dependencies:
   flutter_test:

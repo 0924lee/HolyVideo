@@ -214,6 +214,8 @@ class DownloadsPageState extends State<DownloadsPage> {
             ];
             return Column(
               children: [
+                // 顶栏悬浮在 body 上方；先预留顶栏高度，工具区/筛选胶囊从顶栏下方开始。
+                SizedBox(height: PageHeader.bodyTopInset(context)),
                 if (!dm.networkAllowed)
                   MaterialBanner(
                     leading: const Icon(Icons.wifi_off_rounded),
@@ -499,6 +501,9 @@ class DownloadsPageState extends State<DownloadsPage> {
                 status == DownloadStatus.paused ||
                 status == DownloadStatus.failed,
           );
+      if (dm.tasks.isEmpty && games.tasks.isEmpty) {
+        return const SizedBox.shrink();
+      }
       return Align(
         alignment: AlignmentDirectional.centerStart,
         child: Padding(
@@ -508,38 +513,36 @@ class DownloadsPageState extends State<DownloadsPage> {
             runSpacing: Gap.s,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              if (dm.tasks.isNotEmpty || games.tasks.isNotEmpty) ...[
-                ToolbarButton.icon(
-                  onPressed: !canPause
-                      ? null
-                      : () {
-                          dm.pauseAll();
-                          for (final task in games.tasks) {
-                            if (task.status == DownloadStatus.running ||
-                                task.status == DownloadStatus.queued) {
-                              games.cancel(task.key);
-                            }
+              ToolbarButton.icon(
+                onPressed: !canPause
+                    ? null
+                    : () {
+                        dm.pauseAll();
+                        for (final task in games.tasks) {
+                          if (task.status == DownloadStatus.running ||
+                              task.status == DownloadStatus.queued) {
+                            games.cancel(task.key);
                           }
-                        },
-                  icon: const Icon(Icons.pause_rounded),
-                  label: Text(tr('全部暂停')),
-                ),
-                ToolbarButton.icon(
-                  onPressed: !canResume
-                      ? null
-                      : () {
-                          dm.resumeAll();
-                          for (final task in games.tasks) {
-                            if (task.status == DownloadStatus.paused ||
-                                task.status == DownloadStatus.failed) {
-                              games.retry(task.key);
-                            }
+                        }
+                      },
+                icon: const Icon(Icons.pause_rounded),
+                label: Text(tr('全部暂停')),
+              ),
+              ToolbarButton.icon(
+                onPressed: !canResume
+                    ? null
+                    : () {
+                        dm.resumeAll();
+                        for (final task in games.tasks) {
+                          if (task.status == DownloadStatus.paused ||
+                              task.status == DownloadStatus.failed) {
+                            games.retry(task.key);
                           }
-                        },
-                  icon: const Icon(Icons.play_arrow_rounded),
-                  label: Text(tr('全部继续')),
-                ),
-              ],
+                        }
+                      },
+                icon: const Icon(Icons.play_arrow_rounded),
+                label: Text(tr('全部继续')),
+              ),
             ],
           ),
         ),
@@ -592,9 +595,6 @@ class DownloadsPageState extends State<DownloadsPage> {
         ...gameTasks.map((task) => GameDownloadTile(task: task)),
       ];
       final slivers = <Widget>[
-        SliverToBoxAdapter(
-          child: SizedBox(height: PageHeader.bodyTopInset(context)),
-        ),
         if (specialRows.isNotEmpty)
           SliverList(
             delegate: SliverChildBuilderDelegate(
@@ -619,10 +619,7 @@ class DownloadsPageState extends State<DownloadsPage> {
             child: ListView.separated(
               padding: FloatingNavMetrics.contentPadding(
                 context,
-                EdgeInsets.only(
-                  top: PageHeader.bodyTopInset(context),
-                  bottom: Gap.l,
-                ),
+                const EdgeInsets.only(top: 0, bottom: Gap.l),
               ),
               itemCount:
                   recordings.length +

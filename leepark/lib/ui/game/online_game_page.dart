@@ -818,7 +818,7 @@ catch(_){try{localStorage.clear();for(const [k,v] of Object.entries(old))localSt
                   ),
                 if (_error != null)
                   ColoredBox(
-                    color: Theme.of(context).scaffoldBackgroundColor,
+                    color: Theme.of(context).colorScheme.surface,
                     child: Center(
                       child: SourceErrorView(
                         source: widget.work.source,

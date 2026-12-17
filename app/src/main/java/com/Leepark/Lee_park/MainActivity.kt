@@ -559,6 +559,7 @@ class MainActivity : FlutterFragmentActivity() {
                         } catch (_: Exception) { result.error("WEB_VIDEO", "WEB_VIDEO", null) }
                     }
                     "getHostTheme" -> result.success(LeeParkThemeSnapshot.read(applicationContext))
+                    "getHostAppearance" -> result.success(LeeParkThemeSnapshot.readMap(applicationContext))
                     "claimSourceEngine" -> SubscriptionJob.claim(result)
                     "scheduleSubscriptions" -> {
                         try {

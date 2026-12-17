@@ -1,0 +1,252 @@
+import 'package:flutter/material.dart';
+
+import 'catalog_wash.dart';
+import 'tokens.dart';
+
+/// Horizontal page switcher matching HolyVideo's catalog slide pace.
+///
+/// All pages stay mounted in stable keyed slots so their state, scroll offsets
+/// and controllers survive switches. Only the incoming and outgoing layers are
+/// painted during the transition; both receive a cheap opaque wash replica so
+/// transparent pages never bleed into each other while sliding.
+class ParkPageSwitcher extends StatefulWidget {
+  const ParkPageSwitcher({
+    super.key,
+    required this.index,
+    required this.children,
+    this.duration = const Duration(milliseconds: 300),
+    this.outgoingFactor = 0.28,
+  });
+
+  final int index;
+  final List<Widget> children;
+  final Duration duration;
+
+  /// How far the outgoing page trails behind (fraction of its width).
+  final double outgoingFactor;
+
+  @override
+  State<ParkPageSwitcher> createState() => _ParkPageSwitcherState();
+}
+
+class _ParkPageSwitcherState extends State<ParkPageSwitcher>
+    with SingleTickerProviderStateMixin {
+  static const _curve = Cubic(0.22, 1, 0.36, 1);
+
+  late final AnimationController _controller;
+  int? _from;
+  int? _to;
+  int _direction = 1;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(vsync: this, duration: widget.duration)
+      ..addStatusListener(_onStatus);
+  }
+
+  void _onStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed &&
+        mounted &&
+        (_from != null || _to != null)) {
+      setState(() {
+        _from = null;
+        _to = null;
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant ParkPageSwitcher oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.duration != widget.duration) {
+      _controller.duration = widget.duration;
+    }
+    if (oldWidget.index == widget.index) return;
+    if (widget.children.length < 2 ||
+        (MediaQuery.maybeOf(context)?.disableAnimations ?? false)) {
+      _controller.stop();
+      _controller.value = 0;
+      _from = null;
+      _to = null;
+      return;
+    }
+    _from = oldWidget.index;
+    _to = widget.index;
+    _direction = widget.index > oldWidget.index ? 1 : -1;
+    _controller.duration = widget.duration;
+    _controller.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _controller.removeStatusListener(_onStatus);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final from = _from;
+    final to = _to;
+    final animating = from != null && to != null && from != to;
+    final active = widget.index;
+    final indices = [for (var i = 0; i < widget.children.length; i++) i];
+    if (animating) {
+      // Paint the incoming page above the outgoing one while preserving state
+      // through stable ValueKeys.
+      indices.remove(to);
+      indices.add(to);
+    }
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        final t = animating
+            ? _curve.transform(_controller.value.clamp(0.0, 1.0))
+            : 0.0;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            for (final i in indices)
+              _ParkSwitchLayer(
+                key: ValueKey<int>(i),
+                visible: animating ? (i == from || i == to) : i == active,
+                interactive: i == active,
+                showReplica: animating && (i == from || i == to),
+                translation: animating
+                    ? (i == to
+                          ? Offset(_direction * (1 - t), 0)
+                          : i == from
+                          ? Offset(-_direction * widget.outgoingFactor * t, 0)
+                          : Offset.zero)
+                    : Offset.zero,
+                child: widget.children[i],
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _ParkSwitchLayer extends StatelessWidget {
+  const _ParkSwitchLayer({
+    super.key,
+    required this.visible,
+    required this.interactive,
+    required this.showReplica,
+    required this.translation,
+    required this.child,
+  });
+
+  final bool visible;
+  final bool interactive;
+  final bool showReplica;
+  final Offset translation;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Offstage(
+    offstage: !visible,
+    child: IgnorePointer(
+      ignoring: !interactive,
+      child: ExcludeSemantics(
+        excluding: !visible,
+        child: TickerMode(
+          enabled: interactive,
+          child: FractionalTranslation(
+            translation: translation,
+            child: RepaintBoundary(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: Visibility(
+                        visible: showReplica,
+                        maintainState: false,
+                        child: const CatalogWashReplica(),
+                      ),
+                    ),
+                  ),
+                  child,
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Small entry animation for content that swaps in place (for example a
+/// discovery category replacing the landing page). It animates only the new
+/// content; there is no overlapping outgoing layer.
+class ParkReveal extends StatefulWidget {
+  const ParkReveal({
+    super.key,
+    required this.identity,
+    required this.child,
+    this.offset = const Offset(0, 0.018),
+    this.duration = const Duration(milliseconds: 220),
+  });
+
+  final Object identity;
+  final Widget child;
+  final Offset offset;
+  final Duration duration;
+
+  @override
+  State<ParkReveal> createState() => _ParkRevealState();
+}
+
+class _ParkRevealState extends State<ParkReveal>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(vsync: this, duration: widget.duration)
+      ..value = 1;
+  }
+
+  @override
+  void didUpdateWidget(covariant ParkReveal oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.duration != widget.duration) {
+      _controller.duration = widget.duration;
+    }
+    if (oldWidget.identity == widget.identity) return;
+    if (MediaQuery.maybeOf(context)?.disableAnimations ?? false) {
+      _controller.value = 1;
+      return;
+    }
+    _controller.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.maybeOf(context)?.disableAnimations ?? false) {
+      return widget.child;
+    }
+    final curved = _controller.drive(CurveTween(curve: Motion.emphasized));
+    return FadeTransition(
+      opacity: curved,
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: widget.offset,
+          end: Offset.zero,
+        ).animate(curved),
+        child: widget.child,
+      ),
+    );
+  }
+}
