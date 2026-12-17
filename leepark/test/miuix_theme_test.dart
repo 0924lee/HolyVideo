@@ -298,11 +298,11 @@ void main() {
     expect(find.byType(CatalogWashReplica), findsNothing);
     expect(
       const ParkPageTransitionsBuilder().transitionDuration,
-      const Duration(milliseconds: 320),
+      const Duration(milliseconds: 528),
     );
     expect(
       const ParkPageTransitionsBuilder().reverseTransitionDuration,
-      const Duration(milliseconds: 260),
+      const Duration(milliseconds: 429),
     );
   });
 

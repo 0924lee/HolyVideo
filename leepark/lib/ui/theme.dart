@@ -25,12 +25,12 @@ typedef _ThemeKey = (
 );
 
 /// Miuix / HolyVideo 页面转场：整页从右侧滑入（RTL 镜像），下层页面轻微左移。
-/// 只用合成层位移，不做整页淡入/缩放重绘；宿主节奏为进入 320ms、退出 260ms。
+/// 只用合成层位移，不做整页淡入/缩放重绘；宿主放慢后的节奏为进入 528ms、退出 429ms。
 class ParkPageTransitionsBuilder extends PageTransitionsBuilder {
   const ParkPageTransitionsBuilder();
 
-  static const enterDuration = Duration(milliseconds: 320);
-  static const exitDuration = Duration(milliseconds: 260);
+  static const enterDuration = Duration(milliseconds: 528);
+  static const exitDuration = Duration(milliseconds: 429);
   static const _ease = Cubic(0.22, 1, 0.36, 1);
 
   @override

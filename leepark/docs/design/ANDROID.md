@@ -71,7 +71,7 @@
 
 动效时长通过 `Motion.of(context, …)` 取得，系统开启“移除动画”时为零。动效只表达状态：页面进入、弹层出现、控制层显隐、选中切换、空状态出现（`FadeIn`）；不做装饰性循环动画。
 
-- 页面路由转场对齐宿主 `CatalogPageSlide`：整页从右侧滑入（RTL 镜像，进入 320ms、退出 260ms，`Cubic(0.22, 1, 0.36, 1)`），下层页面轻微视差左移；只对已隔离的 `RepaintBoundary` 做合成层位移，转场期间由 `CatalogWashReplica` 提供不透明 wash 底层。
+- 页面路由转场对齐宿主 `CatalogPageSlide`：整页从右侧滑入（RTL 镜像，进入 528ms、退出 429ms，与宿主放慢后的节奏一致，`Cubic(0.22, 1, 0.36, 1)`），下层页面轻微视差左移；只对已隔离的 `RepaintBoundary` 做合成层位移，转场期间由 `CatalogWashReplica` 提供不透明 wash 底层。
 - 主壳层与收藏/更新分段使用 `ParkPageSwitcher`：保留全部页面状态，切页时新页横向滑入、旧页按 28% 宽度拖尾，仅绘制新/旧两层并保持稳定 `ValueKey`；发现目的地与桌面设置分区使用 `ParkReveal` 做轻量淡入上移。转场中关闭顶栏实时模糊，结束后恢复。
 
 ## 组件

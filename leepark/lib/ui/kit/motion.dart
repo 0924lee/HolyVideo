@@ -14,7 +14,7 @@ class ParkPageSwitcher extends StatefulWidget {
     super.key,
     required this.index,
     required this.children,
-    this.duration = const Duration(milliseconds: 300),
+    this.duration = const Duration(milliseconds: 528),
     this.outgoingFactor = 0.28,
   });
 
