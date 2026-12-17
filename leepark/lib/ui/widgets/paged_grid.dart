@@ -18,6 +18,7 @@ import 'common.dart';
 import 'cover_tile.dart';
 import 'error_view.dart';
 import 'on_visible.dart';
+import 'sliver_cross_axis_builder.dart';
 import 'source_network_hint.dart';
 import 'work_list_row.dart';
 import 'work_text_row.dart';
@@ -535,11 +536,13 @@ class GridTextExtentCache {
     required this.height,
     required this.itemCount,
     required this.prefixHash,
+    this.revision,
   });
   final Object layoutKey;
   final double height;
   final int itemCount;
   final int prefixHash;
+  final int? revision;
 }
 
 int gridItemsPrefixHash(List<WorkItem> items, int count) {
@@ -567,6 +570,59 @@ double resolveAppendedGridTextExtent({
     return math.max(cached.height, appended);
   }
   return measure(items);
+}
+
+/// 按控制器内容版本缓存网格文字高度；列表未变化时不做前缀哈希遍历。
+({double height, GridTextExtentCache cache}) resolveRevisionedGridTextExtent({
+  required GridTextExtentCache? cached,
+  required Object layoutKey,
+  required List<WorkItem> items,
+  required int revision,
+  required double Function(Iterable<WorkItem> items) measure,
+}) {
+  final sameList =
+      cached != null &&
+      cached.itemCount == items.length &&
+      cached.revision == revision;
+  if (cached != null && cached.layoutKey == layoutKey && sameList) {
+    return (height: cached.height, cache: cached);
+  }
+  if (cached != null &&
+      cached.layoutKey == layoutKey &&
+      !sameList &&
+      cached.revision != null &&
+      cached.revision != revision &&
+      cached.itemCount <= items.length &&
+      gridItemsPrefixHash(items, cached.itemCount) == cached.prefixHash) {
+    // 翻页追加：前缀未变只量新增条目；列表变化时才重算哈希。
+    final height = cached.itemCount == items.length
+        ? cached.height
+        : math.max(cached.height, measure(items.sublist(cached.itemCount)));
+    return (
+      height: height,
+      cache: GridTextExtentCache(
+        layoutKey: layoutKey,
+        height: height,
+        itemCount: items.length,
+        prefixHash: gridItemsPrefixHash(items, items.length),
+        revision: revision,
+      ),
+    );
+  }
+  final height = measure(items);
+  final prefixHash = sameList && cached?.revision != null
+      ? cached!.prefixHash
+      : gridItemsPrefixHash(items, items.length);
+  return (
+    height: height,
+    cache: GridTextExtentCache(
+      layoutKey: layoutKey,
+      height: height,
+      itemCount: items.length,
+      prefixHash: prefixHash,
+      revision: revision,
+    ),
+  );
 }
 
 /// Grid of works with skeletons, end-of-list states and auto-loading near the bottom.
@@ -707,7 +763,7 @@ class PagedSliverGrid extends StatelessWidget {
           );
         }
         final aspect = c.aspectRatioFor(kind);
-        return SliverLayoutBuilder(
+        return SliverCrossAxisBuilder(
           builder: (context, constraints) {
             final cols = gridColumnsFor(context, constraints.crossAxisExtent);
             final cardWidth =
@@ -724,28 +780,27 @@ class PagedSliverGrid extends StatelessWidget {
               Theme.of(context).textTheme,
               MediaQuery.textScalerOf(context),
               Directionality.of(context),
+              AppLocalizations.localeKey(AppLocalizations.instance.locale),
             );
             final cachedExtent = _gridTextExtents[c];
-            final extraText = imageOnly
-                ? 0.0
-                : resolveAppendedGridTextExtent(
-                    cached: cachedExtent,
-                    layoutKey: layoutKey,
-                    items: c.items,
-                    measure: (items) => cardTextExtent(
-                      context,
-                      items: items,
-                      width: cardWidth,
-                      showSource: showSource,
-                    ),
-                  );
+            var extraText = 0.0;
             if (!imageOnly) {
-              _gridTextExtents[c] = GridTextExtentCache(
+              final resolved = resolveRevisionedGridTextExtent(
+                cached: cachedExtent,
                 layoutKey: layoutKey,
-                height: extraText,
-                itemCount: c.items.length,
-                prefixHash: gridItemsPrefixHash(c.items, c.items.length),
+                items: c.items,
+                revision: c.contentRevision,
+                measure: (items) => cardTextExtent(
+                  context,
+                  items: items,
+                  width: cardWidth,
+                  showSource: showSource,
+                ),
               );
+              extraText = resolved.height;
+              if (!identical(resolved.cache, cachedExtent)) {
+                _gridTextExtents[c] = resolved.cache;
+              }
             }
             return SliverMainAxisGroup(
               slivers: [
@@ -890,7 +945,7 @@ class PagedSliverGrid extends StatelessWidget {
     final aspect = kind.isPlayable ? 16 / 9 : 0.7;
     final imageOnly =
         SourceManager.instance.manifest(controller.source)?.isLive == true;
-    return SliverLayoutBuilder(
+    return SliverCrossAxisBuilder(
       builder: (context, constraints) {
         final cols = gridColumnsFor(context, constraints.crossAxisExtent);
         final cardWidth =

@@ -24,13 +24,36 @@ typedef _ThemeKey = (
   String,
 );
 
+/// 按时间进度把减速曲线套在转场动画上。
+///
+/// 进入时动画值 0→1，直接套曲线就是先快后慢；返回时控制器从 1 降到 0，
+/// 若仍直接套曲线会把减速倒放成先慢后快。这里在 reverse 时按已流逝时间
+/// `t = 1 - value` 计算 `1 - curve(t)`，让返回与进入一样按时间先快后慢。
+class _TimeBasedDeceleration extends Animation<double>
+    with AnimationWithParentMixin<double> {
+  const _TimeBasedDeceleration(this.parent, this.curve);
+
+  @override
+  final Animation<double> parent;
+  final Curve curve;
+
+  @override
+  double get value {
+    final v = parent.value.clamp(0.0, 1.0).toDouble();
+    if (parent.status == AnimationStatus.reverse) {
+      return 1.0 - curve.transform(1.0 - v);
+    }
+    return curve.transform(v);
+  }
+}
+
 /// Miuix / HolyVideo 页面转场：整页从右侧滑入（RTL 镜像），下层页面轻微左移。
-/// 只用合成层位移，不做整页淡入/缩放重绘；宿主节奏为进入 320ms、退出 260ms。
+/// 只用合成层位移，不做整页淡入/缩放重绘；宿主放慢后的节奏为进入 528ms、退出 429ms。
 class ParkPageTransitionsBuilder extends PageTransitionsBuilder {
   const ParkPageTransitionsBuilder();
 
-  static const enterDuration = Duration(milliseconds: 320);
-  static const exitDuration = Duration(milliseconds: 260);
+  static const enterDuration = Duration(milliseconds: 528);
+  static const exitDuration = Duration(milliseconds: 429);
   static const _ease = Cubic(0.22, 1, 0.36, 1);
 
   @override
@@ -51,9 +74,10 @@ class ParkPageTransitionsBuilder extends PageTransitionsBuilder {
     final direction = Directionality.of(context) == TextDirection.rtl
         ? -1.0
         : 1.0;
-    final enter = animation.drive(CurveTween(curve: _ease));
-    final leave = secondaryAnimation.drive(
-      CurveTween(curve: Curves.easeOutCubic),
+    final enter = _TimeBasedDeceleration(animation, _ease);
+    final leave = _TimeBasedDeceleration(
+      secondaryAnimation,
+      Curves.easeOutCubic,
     );
     Widget content = child;
     if (!route.isFirst) {

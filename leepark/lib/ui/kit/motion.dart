@@ -14,7 +14,7 @@ class ParkPageSwitcher extends StatefulWidget {
     super.key,
     required this.index,
     required this.children,
-    this.duration = const Duration(milliseconds: 300),
+    this.duration = const Duration(milliseconds: 528),
     this.outgoingFactor = 0.28,
   });
 
@@ -29,14 +29,14 @@ class ParkPageSwitcher extends StatefulWidget {
   State<ParkPageSwitcher> createState() => _ParkPageSwitcherState();
 }
 
+const _parkSwitchCurve = Cubic(0.22, 1, 0.36, 1);
+
 class _ParkPageSwitcherState extends State<ParkPageSwitcher>
     with SingleTickerProviderStateMixin {
-  static const _curve = Cubic(0.22, 1, 0.36, 1);
-
   late final AnimationController _controller;
   int? _from;
   int? _to;
-  int _direction = 1;
+  double _direction = 1;
 
   @override
   void initState() {
@@ -64,7 +64,7 @@ class _ParkPageSwitcherState extends State<ParkPageSwitcher>
     }
     if (oldWidget.index == widget.index) return;
     if (widget.children.length < 2 ||
-        (MediaQuery.maybeOf(context)?.disableAnimations ?? false)) {
+        (MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
       _controller.stop();
       _controller.value = 0;
       _from = null;
@@ -73,7 +73,7 @@ class _ParkPageSwitcherState extends State<ParkPageSwitcher>
     }
     _from = oldWidget.index;
     _to = widget.index;
-    _direction = widget.index > oldWidget.index ? 1 : -1;
+    _direction = widget.index > oldWidget.index ? 1.0 : -1.0;
     _controller.duration = widget.duration;
     _controller.forward(from: 0);
   }
@@ -98,33 +98,24 @@ class _ParkPageSwitcherState extends State<ParkPageSwitcher>
       indices.remove(to);
       indices.add(to);
     }
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, _) {
-        final t = animating
-            ? _curve.transform(_controller.value.clamp(0.0, 1.0))
-            : 0.0;
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            for (final i in indices)
-              _ParkSwitchLayer(
-                key: ValueKey<int>(i),
-                visible: animating ? (i == from || i == to) : i == active,
-                interactive: i == active,
-                showReplica: animating && (i == from || i == to),
-                translation: animating
-                    ? (i == to
-                          ? Offset(_direction * (1 - t), 0)
-                          : i == from
-                          ? Offset(-_direction * widget.outgoingFactor * t, 0)
-                          : Offset.zero)
-                    : Offset.zero,
-                child: widget.children[i],
-              ),
-          ],
-        );
-      },
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        for (final i in indices)
+          _ParkSwitchLayer(
+            key: ValueKey<int>(i),
+            visible: animating ? (i == from || i == to) : i == active,
+            interactive: i == active,
+            showReplica: animating && (i == from || i == to),
+            animation: animating && (i == from || i == to)
+                ? _controller
+                : null,
+            incoming: i == to,
+            direction: _direction,
+            outgoingFactor: widget.outgoingFactor,
+            child: widget.children[i],
+          ),
+      ],
     );
   }
 }
@@ -135,49 +126,70 @@ class _ParkSwitchLayer extends StatelessWidget {
     required this.visible,
     required this.interactive,
     required this.showReplica,
-    required this.translation,
+    required this.animation,
+    required this.incoming,
+    required this.direction,
+    required this.outgoingFactor,
     required this.child,
   });
 
   final bool visible;
   final bool interactive;
   final bool showReplica;
-  final Offset translation;
+  final Animation<double>? animation;
+  final bool incoming;
+  final double direction;
+  final double outgoingFactor;
   final Widget child;
 
+  Offset _translation() {
+    final target = animation;
+    if (target == null) return Offset.zero;
+    final t = _parkSwitchCurve.transform(target.value.clamp(0.0, 1.0));
+    return incoming
+        ? Offset(direction * (1 - t), 0)
+        : Offset(-direction * outgoingFactor * t, 0);
+  }
+
   @override
-  Widget build(BuildContext context) => Offstage(
-    offstage: !visible,
-    child: IgnorePointer(
-      ignoring: !interactive,
-      child: ExcludeSemantics(
-        excluding: !visible,
-        child: TickerMode(
-          enabled: interactive,
-          child: FractionalTranslation(
-            translation: translation,
-            child: RepaintBoundary(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: Visibility(
-                        visible: showReplica,
-                        maintainState: false,
-                        child: const CatalogWashReplica(),
-                      ),
-                    ),
-                  ),
-                  child,
-                ],
+  Widget build(BuildContext context) {
+    final content = RepaintBoundary(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Visibility(
+                visible: showReplica,
+                maintainState: false,
+                child: const CatalogWashReplica(),
               ),
             ),
           ),
+          child,
+        ],
+      ),
+    );
+    final animated = animation;
+    final Widget translated = AnimatedBuilder(
+      animation: animated ?? const AlwaysStoppedAnimation<double>(0),
+      child: content,
+      builder: (context, child) => FractionalTranslation(
+        translation: _translation(),
+        child: child,
+      ),
+    );
+    return Offstage(
+      offstage: !visible,
+      child: IgnorePointer(
+        ignoring: !interactive,
+        child: ExcludeSemantics(
+          excluding: !visible,
+          child: TickerMode(enabled: interactive, child: translated),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// Small entry animation for content that swaps in place (for example a
@@ -219,7 +231,7 @@ class _ParkRevealState extends State<ParkReveal>
       _controller.duration = widget.duration;
     }
     if (oldWidget.identity == widget.identity) return;
-    if (MediaQuery.maybeOf(context)?.disableAnimations ?? false) {
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
       _controller.value = 1;
       return;
     }
@@ -234,7 +246,7 @@ class _ParkRevealState extends State<ParkReveal>
 
   @override
   Widget build(BuildContext context) {
-    if (MediaQuery.maybeOf(context)?.disableAnimations ?? false) {
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
       return widget.child;
     }
     final curved = _controller.drive(CurveTween(curve: Motion.emphasized));
@@ -245,7 +257,7 @@ class _ParkRevealState extends State<ParkReveal>
           begin: widget.offset,
           end: Offset.zero,
         ).animate(curved),
-        child: widget.child,
+        child: RepaintBoundary(child: widget.child),
       ),
     );
   }

@@ -2084,5 +2084,7 @@
   "刷新策略（试验）": "Refresh strategy (experimental)",
   "宽松（AT_LEAST，停滑可能掉到 60Hz）": "Relaxed (AT_LEAST; may drop to 60 Hz when stopping)",
   "固定高刷（默认，FIXED_SOURCE）": "Fixed high refresh (default, FIXED_SOURCE)",
-  "展开全部（{value0}）": "Show all ({value0})"
+  "展开全部（{value0}）": "Show all ({value0})",
+  "图集缩略图": "Gallery thumbnails",
+  "共 {value0} 张": "{value0} images"
 }

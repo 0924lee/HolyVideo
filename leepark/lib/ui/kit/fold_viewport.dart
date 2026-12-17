@@ -9,11 +9,12 @@ class FoldViewport extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final mq = MediaQuery.of(context);
-    final full = Offset.zero & mq.size;
+    final size = MediaQuery.sizeOf(context);
+    final full = Offset.zero & size;
     var pane = full;
     if (Theme.of(context).platform == TargetPlatform.android) {
-      final hinges = mq.displayFeatures.where(
+      final features = MediaQuery.displayFeaturesOf(context);
+      final hinges = features.where(
         (feature) =>
             feature.type == DisplayFeatureType.hinge ||
             (feature.type == DisplayFeatureType.fold &&
@@ -48,6 +49,8 @@ class FoldViewport extends StatelessWidget {
         }
       }
     }
+    if (pane == full) return child;
+    final mq = MediaQuery.of(context);
     final insets = EdgeInsets.fromLTRB(
       pane.left,
       pane.top,
@@ -58,19 +61,17 @@ class FoldViewport extends StatelessWidget {
     return Padding(
       padding: insets,
       child: MediaQuery(
-        data: pane == full
-            ? mq
-            : data.copyWith(
-                size: pane.size,
-                displayFeatures: [
-                  for (final feature in data.displayFeatures)
-                    DisplayFeature(
-                      bounds: feature.bounds.shift(-pane.topLeft),
-                      type: feature.type,
-                      state: feature.state,
-                    ),
-                ],
+        data: data.copyWith(
+          size: pane.size,
+          displayFeatures: [
+            for (final feature in data.displayFeatures)
+              DisplayFeature(
+                bounds: feature.bounds.shift(-pane.topLeft),
+                type: feature.type,
+                state: feature.state,
               ),
+          ],
+        ),
         child: child,
       ),
     );

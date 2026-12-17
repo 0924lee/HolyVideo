@@ -298,12 +298,80 @@ void main() {
     expect(find.byType(CatalogWashReplica), findsNothing);
     expect(
       const ParkPageTransitionsBuilder().transitionDuration,
-      const Duration(milliseconds: 320),
+      const Duration(milliseconds: 528),
     );
     expect(
       const ParkPageTransitionsBuilder().reverseTransitionDuration,
-      const Duration(milliseconds: 260),
+      const Duration(milliseconds: 429),
     );
+  });
+
+  testWidgets('ParkPageTransitionsBuilder returns fast then slow', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ParkTheme.of(
+          Brightness.light,
+          const Color(ParkTheme.defaultAccent),
+        ),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        const Scaffold(body: Center(child: Text('下一页'))),
+                  ),
+                ),
+                child: const Text('首页'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('首页'));
+    await tester.pumpAndSettle();
+
+    double offsetOf(Finder text) {
+      final values = tester
+          .widgetList<SlideTransition>(
+            find.ancestor(
+              of: text,
+              matching: find.byType(SlideTransition),
+            ),
+          )
+          .map((transition) => transition.position.value.dx);
+      return values.fold<double>(
+        0,
+        (best, dx) => dx.abs() > best.abs() ? dx : best,
+      );
+    }
+
+    expect(find.text('下一页'), findsOneWidget);
+    final topStart = offsetOf(find.text('下一页'));
+    expect(topStart.abs(), lessThan(0.001));
+
+    Navigator.of(tester.element(find.text('下一页'))).pop();
+    await tester.pump();
+    final homeStart = offsetOf(find.text('首页'));
+    expect(homeStart, closeTo(-0.10, 0.001));
+    // 退出时长 429ms，先走一半时间。
+    await tester.pump(const Duration(microseconds: 214500));
+    final topHalf = offsetOf(find.text('下一页'));
+    final homeHalf = offsetOf(find.text('首页'));
+
+    // 返回前半段已经完成大半位移：先快后慢。
+    expect(topHalf, greaterThan(0.5));
+    expect(topHalf - topStart, greaterThan(1.0 - topHalf));
+    // 下层页面的视差同样按时间减速。
+    expect(homeHalf, greaterThan(homeStart));
+    expect(homeHalf - homeStart, greaterThan(0 - homeHalf));
+
+    await tester.pumpAndSettle();
+    expect(find.text('下一页'), findsNothing);
   });
 
   testWidgets('ListRow renders switches with MiuixSwitch and keeps callbacks', (

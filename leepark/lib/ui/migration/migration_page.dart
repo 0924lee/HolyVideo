@@ -300,6 +300,7 @@ class _TargetResultsState extends State<_TargetResults> {
                   child: CoverTile(
                     item: items[i],
                     aspect: a,
+                    decodeSize: Size(w, w / a),
                     onTap: () => widget.onPick(items[i]),
                   ),
                 ),
