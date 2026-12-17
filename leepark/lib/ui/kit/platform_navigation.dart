@@ -397,44 +397,51 @@ class _FloatingNavDockState extends State<_FloatingNavDock>
                           return Stack(
                             clipBehavior: Clip.none,
                             children: [
-                              Positioned.fill(child: chrome),
-                              AnimatedBuilder(
-                                animation: _lens,
-                                child: _SelectedNavLens(liquid: liquid),
-                                builder: (context, child) {
-                                  final idx = _lens.value.clamp(
-                                    0.0,
-                                    (n - 1).toDouble(),
-                                  );
-                                  return Positioned(
-                                    left: idx * cell + _pad,
-                                    top: _pad,
-                                    width: cell - _pad * 2,
-                                    height: FloatingNavMetrics.pillHeight,
-                                    child: child!,
-                                  );
-                                },
+                              Positioned.fill(
+                                child: RepaintBoundary(child: chrome),
                               ),
-                              Row(
-                                children: [
-                                  for (
-                                    var i = 0;
-                                    i < widget.destinations.length;
-                                    i++
-                                  )
-                                    Expanded(
-                                      child: _DockItem(
-                                        destination: widget.destinations[i],
-                                        selected: widget.selectedIndex == i,
-                                        onTap: () {
-                                          if (i != widget.selectedIndex) {
-                                            HapticFeedback.selectionClick();
-                                          }
-                                          widget.onSelected(i);
-                                        },
+                              Positioned(
+                                left: _pad,
+                                top: _pad,
+                                width: cell - _pad * 2,
+                                height: FloatingNavMetrics.pillHeight,
+                                child: AnimatedBuilder(
+                                  animation: _lens,
+                                  child: _SelectedNavLens(liquid: liquid),
+                                  builder: (context, child) {
+                                    final idx = _lens.value.clamp(
+                                      0.0,
+                                      (n - 1).toDouble(),
+                                    );
+                                    return Transform.translate(
+                                      offset: Offset(idx * cell, 0),
+                                      child: child,
+                                    );
+                                  },
+                                ),
+                              ),
+                              RepaintBoundary(
+                                child: Row(
+                                  children: [
+                                    for (
+                                      var i = 0;
+                                      i < widget.destinations.length;
+                                      i++
+                                    )
+                                      Expanded(
+                                        child: _DockItem(
+                                          destination: widget.destinations[i],
+                                          selected: widget.selectedIndex == i,
+                                          onTap: () {
+                                            if (i != widget.selectedIndex) {
+                                              HapticFeedback.selectionClick();
+                                            }
+                                            widget.onSelected(i);
+                                          },
+                                        ),
                                       ),
-                                    ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ],
                           );
@@ -594,142 +601,249 @@ class AdaptiveNavigationScaffold extends StatelessWidget {
   final Widget body;
 
   @override
-  Widget build(
-    BuildContext context,
-  ) => ValueListenableBuilder<SystemBarRegion?>(
-    valueListenable: PlatformBridge.barRegion,
-    child: body,
-    builder: (context, reported, child) {
-      final ios = Theme.of(context).platform == TargetPlatform.iOS;
-      final size = MediaQuery.sizeOf(context);
-      final region =
-          ios &&
-              reported?.window == size &&
-              MediaQuery.viewInsetsOf(context).bottom == 0
-          ? reported
-          : null;
-      final sidebar = region == null && PlatformNavigation.usesSidebar(context);
-      final phoneDock = region == null && !sidebar;
-      final navigation = PlatformNavigation(
-        destinations: destinations,
-        selectedIndex: selectedIndex,
-        onSelected: onSelected,
-        wide: PlatformNavigation.expandedSidebar(context),
-        floating: phoneDock,
-      );
-      final rect = region?.bounds;
-      final safe = MediaQuery.paddingOf(context);
-      final left = region?.left == true;
-      final reserved = rect == null
-          ? 0.0
-          : left
-          ? rect.right
-          : size.width - rect.left;
-      final inset = EdgeInsets.only(
-        left: ios
-            ? (left ? reserved.clamp(safe.left, size.width) : safe.left)
-            : 0,
-        right: ios
-            ? (region != null && !left
-                  ? reserved.clamp(safe.right, size.width)
-                  : safe.right)
-            : 0,
-      );
-      return ValueListenableBuilder<int>(
-        valueListenable: Immersive.depth,
-        child: child,
-        builder: (context, immersiveDepth, pages) {
-          final hideDock = immersiveDepth > 0;
-          // 真悬浮：页面铺满（不缩矮），把 dock 高度写进 MediaQuery.padding.bottom，
-          // 列表用 DockAwareBottomSpacer / contentPadding 自行垫高。
-          // 禁止再用物理 Padding 缩正文——那会在胶囊周围露出 Scaffold 实心底板。
-          final dockReserve = phoneDock && !hideDock
-              ? FloatingNavMetrics.reserve(context)
-              : 0.0;
-          final mq = MediaQuery.of(context);
-          final insetPages = dockReserve > 0
-              ? MediaQuery(
-                  data: mq.copyWith(
-                    padding: mq.padding.copyWith(
-                      bottom: mq.padding.bottom + dockReserve,
-                    ),
-                  ),
-                  child: pages!,
-                )
-              : pages!;
-          final pagesLayer = Padding(
-            padding: inset,
-            child: MediaQuery.removePadding(
-              context: context,
-              removeLeft: ios,
-              removeRight: ios,
-              child: Row(
+  Widget build(BuildContext context) => _RootMediaQueryScopeBuilder(
+    child: ValueListenableBuilder<SystemBarRegion?>(
+      valueListenable: PlatformBridge.barRegion,
+      child: body,
+      builder: (context, reported, child) {
+        final ios = Theme.of(context).platform == TargetPlatform.iOS;
+        final size = MediaQuery.sizeOf(context);
+        final region =
+            ios &&
+                reported?.window == size &&
+                MediaQuery.viewInsetsOf(context).bottom == 0
+            ? reported
+            : null;
+        final sidebar =
+            region == null && PlatformNavigation.usesSidebar(context);
+        final phoneDock = region == null && !sidebar;
+        final navigation = PlatformNavigation(
+          destinations: destinations,
+          selectedIndex: selectedIndex,
+          onSelected: onSelected,
+          wide: PlatformNavigation.expandedSidebar(context),
+          floating: phoneDock,
+        );
+        final rect = region?.bounds;
+        return ValueListenableBuilder<int>(
+          valueListenable: Immersive.depth,
+          child: child,
+          builder: (context, immersiveDepth, pages) {
+            final hideDock = immersiveDepth > 0;
+            final dockReserve = phoneDock && !hideDock
+                ? FloatingNavMetrics.reserve(context)
+                : 0.0;
+            final pagesLayer = _AdaptivePagesFrame(
+              pages: pages!,
+              navigation: navigation,
+              sidebar: sidebar,
+              ios: ios,
+              region: region,
+              dockReserve: dockReserve,
+            );
+            return Scaffold(
+              // 悬浮底栏：Scaffold 不涂实心底，避免胶囊下露出一块不透的垫脚。
+              backgroundColor: Colors.transparent,
+              extendBody: phoneDock,
+              // 悬浮胶囊用 Stack 叠，不再占 Scaffold.bottomNavigationBar 实心条。
+              bottomNavigationBar: null,
+              body: Stack(
                 children: [
-                  if (sidebar) ...[
-                    SafeArea(right: false, child: navigation),
-                    const VerticalDivider(width: 1, thickness: .8),
-                  ],
-                  Expanded(key: const ValueKey('pages'), child: insetPages),
-                ],
-              ),
-            ),
-          );
-          return Scaffold(
-            // 悬浮底栏：Scaffold 不涂实心底，避免胶囊下露出一块不透的垫脚。
-            backgroundColor: Colors.transparent,
-            extendBody: phoneDock,
-            // 悬浮胶囊用 Stack 叠，不再占 Scaffold.bottomNavigationBar 实心条。
-            bottomNavigationBar: null,
-            body: Stack(
-              children: [
-                Positioned.fill(child: pagesLayer),
-                if (phoneDock && !hideDock)
-                  Positioned(left: 0, right: 0, bottom: 0, child: navigation),
-                if (rect != null)
-                  Positioned.fromRect(
-                    rect: rect,
-                    child: Align(
-                      alignment: Alignment.bottomCenter,
-                      child: Material(
-                        color: Colors.transparent,
-                        shape: const StadiumBorder(),
-                        clipBehavior: Clip.antiAlias,
-                        child: GlassSurface(
-                          sigma: 0,
-                          opacity:
-                              Theme.of(context).brightness == Brightness.dark
-                              ? 0.78
-                              : 0.84,
-                          child: SingleChildScrollView(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                for (var i = 0; i < destinations.length; i++)
-                                  Semantics(
-                                    selected: selectedIndex == i,
-                                    child: IconButton(
-                                      tooltip:
-                                          destinations[i].tooltip ??
-                                          destinations[i].label,
-                                      onPressed: () => onSelected(i),
-                                      isSelected: selectedIndex == i,
-                                      selectedIcon:
-                                          destinations[i].selectedIcon,
-                                      icon: destinations[i].icon,
+                  Positioned.fill(child: pagesLayer),
+                  if (phoneDock && !hideDock)
+                    Positioned(left: 0, right: 0, bottom: 0, child: navigation),
+                  if (rect != null)
+                    Positioned.fromRect(
+                      rect: rect,
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
+                        child: Material(
+                          color: Colors.transparent,
+                          shape: const StadiumBorder(),
+                          clipBehavior: Clip.antiAlias,
+                          child: GlassSurface(
+                            sigma: 0,
+                            opacity:
+                                Theme.of(context).brightness == Brightness.dark
+                                ? 0.78
+                                : 0.84,
+                            child: SingleChildScrollView(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  for (var i = 0; i < destinations.length; i++)
+                                    Semantics(
+                                      selected: selectedIndex == i,
+                                      child: IconButton(
+                                        tooltip:
+                                            destinations[i].tooltip ??
+                                            destinations[i].label,
+                                        onPressed: () => onSelected(i),
+                                        isSelected: selectedIndex == i,
+                                        selectedIcon:
+                                            destinations[i].selectedIcon,
+                                        icon: destinations[i].icon,
+                                      ),
                                     ),
-                                  ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-              ],
-            ),
-          );
-        },
-      );
-    },
+                ],
+              ),
+            );
+          },
+        );
+      },
+    ),
   );
+}
+
+/// 在 Scaffold 之上缓存根部 MediaQueryData，只通知真正需要的轻量包装组件。
+class _RootMediaQueryScopeBuilder extends StatelessWidget {
+  const _RootMediaQueryScopeBuilder({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      _RootMediaQueryScope(data: MediaQuery.of(context), child: child);
+}
+
+class _RootMediaQueryScope extends InheritedWidget {
+  const _RootMediaQueryScope({required this.data, required super.child});
+
+  final MediaQueryData data;
+
+  static MediaQueryData of(BuildContext context) {
+    final scope = context
+        .dependOnInheritedWidgetOfExactType<_RootMediaQueryScope>();
+    assert(scope != null, 'AdaptiveNavigationScaffold requires MediaQuery');
+    return scope!.data;
+  }
+
+  @override
+  bool updateShouldNotify(_RootMediaQueryScope oldWidget) =>
+      data != oldWidget.data;
+}
+
+/// 页面层包装：不订阅完整 MediaQuery，仅轻量子项在需要时更新。
+class _AdaptivePagesFrame extends StatelessWidget {
+  const _AdaptivePagesFrame({
+    required this.pages,
+    required this.navigation,
+    required this.sidebar,
+    required this.ios,
+    required this.region,
+    required this.dockReserve,
+  });
+
+  final Widget pages;
+  final Widget navigation;
+  final bool sidebar;
+  final bool ios;
+  final SystemBarRegion? region;
+  final double dockReserve;
+
+  @override
+  Widget build(BuildContext context) {
+    final row = Row(
+      children: [
+        if (sidebar) ...[
+          SafeArea(right: false, child: navigation),
+          const VerticalDivider(width: 1, thickness: .8),
+        ],
+        Expanded(
+          key: const ValueKey('pages'),
+          child: _DockReservedPages(
+            dockReserve: dockReserve,
+            child: pages,
+          ),
+        ),
+      ],
+    );
+    final content = _PagesMediaQuery(
+      removeHorizontalPadding: ios,
+      child: row,
+    );
+    return ios ? _IosPagesInset(region: region, child: content) : content;
+  }
+}
+
+/// 真悬浮：页面铺满（不缩矮），把 dock 高度写进 MediaQuery.padding.bottom，
+/// 列表用 DockAwareBottomSpacer / contentPadding 自行垫高。
+/// 禁止再用物理 Padding 缩正文——那会在胶囊周围露出 Scaffold 实心底板。
+class _DockReservedPages extends StatelessWidget {
+  const _DockReservedPages({required this.dockReserve, required this.child});
+
+  final double dockReserve;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (dockReserve <= 0) return child;
+    final mq = _RootMediaQueryScope.of(context);
+    return MediaQuery(
+      data: mq.copyWith(
+        padding: mq.padding.copyWith(
+          bottom: mq.padding.bottom + dockReserve,
+        ),
+      ),
+      child: child,
+    );
+  }
+}
+
+/// 将根部 MediaQuery 重新注入页面层（iOS 时去掉横向安全区），
+/// 保持与原 MediaQuery.removePadding 包装读取到的数据一致。
+class _PagesMediaQuery extends StatelessWidget {
+  const _PagesMediaQuery({
+    required this.removeHorizontalPadding,
+    required this.child,
+  });
+
+  final bool removeHorizontalPadding;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final mq = _RootMediaQueryScope.of(context);
+    return MediaQuery(
+      data: removeHorizontalPadding
+          ? mq.removePadding(removeLeft: true, removeRight: true)
+          : mq,
+      child: child,
+    );
+  }
+}
+
+class _IosPagesInset extends StatelessWidget {
+  const _IosPagesInset({required this.region, required this.child});
+
+  final SystemBarRegion? region;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final mq = _RootMediaQueryScope.of(context);
+    final size = mq.size;
+    final safe = mq.padding;
+    final rect = region?.bounds;
+    final left = region?.left == true;
+    final reserved = rect == null
+        ? 0.0
+        : left
+        ? rect.right
+        : size.width - rect.left;
+    final inset = EdgeInsets.only(
+      left: left ? reserved.clamp(safe.left, size.width) : safe.left,
+      right: region != null && !left
+          ? reserved.clamp(safe.right, size.width)
+          : safe.right,
+    );
+    return Padding(padding: inset, child: child);
+  }
 }

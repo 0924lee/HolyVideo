@@ -333,6 +333,7 @@ class SourceResultsRow extends StatelessWidget {
               child: CoverTile(
                 item: items[i],
                 aspect: a,
+                decodeSize: Size(w, w / a),
                 sequence: () => _sequence(items),
               ),
             ),

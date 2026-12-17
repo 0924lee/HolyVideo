@@ -30,6 +30,7 @@ import '../widgets/content_translation.dart';
 import '../widgets/cover_tile.dart';
 import '../widgets/file_drop_region.dart';
 import '../widgets/platform_share.dart';
+import '../widgets/sliver_cross_axis_builder.dart';
 import 'category_manage_page.dart';
 import 'download_progress.dart';
 import 'download_settings.dart';
@@ -63,12 +64,25 @@ class DownloadsPageState extends State<DownloadsPage> {
   int? _category;
   String _kind = 'all';
   String _status = 'all';
+  final _gridExtentCache = CardTextExtentCache();
+  late final Listenable _gridExtentInvalidations;
 
   @override
   void initState() {
     super.initState();
     DownloadManager.instance.structure.addListener(_pruneSelection);
+    _gridExtentInvalidations = Listenable.merge([
+      DownloadManager.instance.structure,
+      GameDownloadManager.instance.structure,
+      LiveRecordings.instance,
+      SourceManager.instance,
+      Library.instance.collection(LibraryCollection.categories),
+      Library.instance.collection(LibraryCollection.favorites),
+    ]);
+    _gridExtentInvalidations.addListener(_invalidateGridExtent);
   }
+
+  void _invalidateGridExtent() => _gridExtentCache.invalidate();
 
   void _pruneSelection() {
     if (!mounted || _selectedDownloads.isEmpty) return;
@@ -88,6 +102,7 @@ class DownloadsPageState extends State<DownloadsPage> {
 
   @override
   void dispose() {
+    _gridExtentInvalidations.removeListener(_invalidateGridExtent);
     DownloadManager.instance.structure.removeListener(_pruneSelection);
     _query.dispose();
     super.dispose();
@@ -659,13 +674,28 @@ class DownloadsPageState extends State<DownloadsPage> {
     );
   }
 
+  Object _gridContentKey() => (
+    _scope,
+    _activeCategory,
+    _kind,
+    _status,
+    normalizeTitle(_query.text.trim()),
+  );
+
   Widget _gridSliver(BuildContext context, List<DownloadTask> tasks) {
-    return SliverLayoutBuilder(
+    return SliverCrossAxisBuilder(
       builder: (context, constraints) {
         final cols = gridColumnsFor(context, constraints.crossAxisExtent);
         final width =
             (constraints.crossAxisExtent - Gap.page * 2 - (cols - 1) * Gap.m) /
             cols;
+        final extraText = _gridExtentCache.resolve(
+          context,
+          contentKey: _gridContentKey(),
+          items: tasks.map((t) => t.item),
+          width: width,
+          showSource: true,
+        );
         return SliverPadding(
           padding: const EdgeInsets.fromLTRB(Gap.page, Gap.s, Gap.page, 0),
           sliver: SliverGrid(
@@ -673,20 +703,14 @@ class DownloadsPageState extends State<DownloadsPage> {
               crossAxisCount: cols,
               crossAxisSpacing: Gap.m,
               mainAxisSpacing: Gap.l,
-              mainAxisExtent:
-                  width / 0.7 +
-                  cardTextExtent(
-                    context,
-                    items: tasks.map((t) => t.item),
-                    width: width,
-                    showSource: true,
-                  ),
+              mainAxisExtent: width / 0.7 + extraText,
             ),
             delegate: SliverChildBuilderDelegate((context, index) {
               final task = tasks[index];
               return CoverTile(
                 item: task.item,
                 aspect: 0.7,
+                decodeSize: Size(width, width / 0.7),
                 coverFrame: (child) => ListenableBuilder(
                   listenable: DownloadManager.instance.forTask(task.uid),
                   child: child,

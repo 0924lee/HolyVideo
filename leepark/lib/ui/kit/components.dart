@@ -58,12 +58,12 @@ class PageHeader extends StatelessWidget implements PreferredSizeWidget {
     double toolbarHeight = 64,
   }) {
     final bar = PlatformCapabilities.desktop ? 48.0 : toolbarHeight;
-    final mq = MediaQuery.of(context);
     // Scaffold 会移除 body 的顶部 padding/viewPadding，并把 padding.top 设为
     // 包含 appBar 的总高度；Scaffold 外层则仍保留系统状态栏 viewPadding。
-    final status = mq.viewPadding.top;
+    // 只在 viewPadding.top 为 0 时才订阅 padding，避免软键盘动画触发整页重建。
+    final status = MediaQuery.viewPaddingOf(context).top;
     if (status > 0) return status + bar;
-    final existing = mq.padding.top;
+    final existing = MediaQuery.paddingOf(context).top;
     if (existing >= bar) return existing;
     return existing + bar;
   }

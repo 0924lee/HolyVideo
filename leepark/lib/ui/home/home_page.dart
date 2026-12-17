@@ -20,6 +20,7 @@ import '../settings/source_manage_page.dart';
 import '../subscriptions/subscriptions_page.dart';
 import '../theme.dart';
 import '../widgets/content_translation.dart';
+import '../widgets/sliver_cross_axis_builder.dart';
 import 'category_browse.dart';
 import 'discovery_catalog.dart';
 import 'home_scroll.dart';
@@ -502,7 +503,7 @@ class _HomePageState extends State<HomePage> {
     Map<SourceCategory, int> counts, {
     required bool loaded,
   }) {
-    return SliverLayoutBuilder(
+    return SliverCrossAxisBuilder(
       builder: (context, constraints) {
         final width = constraints.crossAxisExtent;
         final columns = width >= 900

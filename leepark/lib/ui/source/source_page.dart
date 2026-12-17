@@ -28,6 +28,7 @@ import '../widgets/filter_controller.dart';
 import '../widgets/image_scroll_binder.dart';
 import '../widgets/paged_grid.dart';
 import '../widgets/result_visibility.dart';
+import '../widgets/sliver_cross_axis_builder.dart';
 import '../widgets/source_account_strip.dart';
 
 /// A single source's own entry: one tab per feed (latest, ranking, categories…), each with the
@@ -1062,7 +1063,7 @@ class _CoverRevealSkeleton extends StatelessWidget {
       );
     }
     final aspect = kind.isPlayable ? 16 / 9 : 0.7;
-    return SliverLayoutBuilder(
+    return SliverCrossAxisBuilder(
       builder: (context, constraints) {
         final cols = gridColumnsFor(context, constraints.crossAxisExtent);
         final cardWidth =

@@ -14,6 +14,7 @@ import '../widgets/adaptive_cover.dart';
 import '../widgets/common.dart';
 import '../widgets/content_translation.dart';
 import '../widgets/cover_hero.dart';
+import '../widgets/sliver_cross_axis_builder.dart';
 import '../widgets/text_translation.dart';
 import '../widgets/work_editions.dart';
 
@@ -158,7 +159,7 @@ class _DetailHeaderState extends State<DetailHeader> {
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
-    return SliverLayoutBuilder(
+    return SliverCrossAxisBuilder(
       builder: (context, constraints) {
         final inset = ((constraints.crossAxisExtent - 1120) / 2).clamp(
           0.0,

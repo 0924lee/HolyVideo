@@ -736,6 +736,46 @@ double cardTextExtent(
   return Gap.xs + 2 + 2 * lineHeight(title) + 1 + metadataHeight + 2;
 }
 
+/// 网格附加文字高度缓存：仅在列表内容、宽度、字体缩放、主题、方向或语言变化时重算。
+class CardTextExtentCache {
+  Object? _key;
+  double? _value;
+
+  void invalidate() {
+    _key = null;
+    _value = null;
+  }
+
+  double resolve(
+    BuildContext context, {
+    required Object contentKey,
+    required Iterable<WorkItem> items,
+    required double width,
+    required bool showSource,
+  }) {
+    final key = (
+      contentKey,
+      width,
+      showSource,
+      MediaQuery.textScalerOf(context),
+      Theme.of(context).textTheme,
+      Directionality.of(context),
+      AppLocalizations.localeKey(AppLocalizations.instance.locale),
+    );
+    final cached = _value;
+    if (cached != null && _key == key) return cached;
+    final value = cardTextExtent(
+      context,
+      items: items,
+      width: width,
+      showSource: showSource,
+    );
+    _key = key;
+    _value = value;
+    return value;
+  }
+}
+
 /// Picks a single grid aspect ratio from the items (median), so mixed covers still align.
 double gridAspectFor(List<WorkItem> items, MediaKind kind) {
   if (kind == MediaKind.novel || (items.isNotEmpty && items.first.isNovel)) {

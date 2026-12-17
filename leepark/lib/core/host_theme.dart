@@ -28,6 +28,31 @@ class HostAppearance {
   final bool customBackground;
   final int backgroundOpacity;
 
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HostAppearance &&
+          other.mode == mode &&
+          other.accent == accent &&
+          other.monet == monet &&
+          other.blur == blur &&
+          other.glass == glass &&
+          other.floatingBar == floatingBar &&
+          other.customBackground == customBackground &&
+          other.backgroundOpacity == backgroundOpacity;
+
+  @override
+  int get hashCode => Object.hash(
+    mode,
+    accent,
+    monet,
+    blur,
+    glass,
+    floatingBar,
+    customBackground,
+    backgroundOpacity,
+  );
+
   static HostAppearance? fromMap(Map<Object?, Object?> map) {
     final mode = HostTheme.parse((map['theme'] as String?)?.toLowerCase());
     if (mode == null) return null;

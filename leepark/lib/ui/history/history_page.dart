@@ -14,6 +14,7 @@ import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/content_translation.dart';
 import '../widgets/cover_tile.dart';
+import '../widgets/sliver_cross_axis_builder.dart';
 import 'history_scope_selector.dart';
 
 /// Reading / watching history grouped by day, with search, swipe-to-delete and a resume button.
@@ -37,6 +38,21 @@ class _HistoryPageState extends State<HistoryPage> {
   bool _selecting = false;
   final _selected = <String>{};
   late ContentScope _scope = widget.scope;
+  final _gridExtentCache = CardTextExtentCache();
+  late final Listenable _gridExtentSources;
+
+  @override
+  void initState() {
+    super.initState();
+    _gridExtentSources = Listenable.merge([
+      Library.instance.collection(LibraryCollection.history),
+      AppSettings.instance.watch(const {'domainOrder'}),
+      SourceManager.instance,
+    ]);
+    _gridExtentSources.addListener(_invalidateGridExtent);
+  }
+
+  void _invalidateGridExtent() => _gridExtentCache.invalidate();
 
   @override
   void didUpdateWidget(HistoryPage oldWidget) {
@@ -51,6 +67,7 @@ class _HistoryPageState extends State<HistoryPage> {
 
   @override
   void dispose() {
+    _gridExtentSources.removeListener(_invalidateGridExtent);
     _queryTimer?.cancel();
     _query.dispose();
     super.dispose();
@@ -338,12 +355,20 @@ class _HistoryPageState extends State<HistoryPage> {
   }
 
   Widget _grid(BuildContext context, List<HistoryEntry> list) {
-    return SliverLayoutBuilder(
+    final q = _query.text.trim().toLowerCase();
+    return SliverCrossAxisBuilder(
       builder: (context, constraints) {
         final cols = gridColumnsFor(context, constraints.crossAxisExtent);
         final width =
             (constraints.crossAxisExtent - Gap.page * 2 - (cols - 1) * Gap.m) /
             cols;
+        final extraText = _gridExtentCache.resolve(
+          context,
+          contentKey: (_scope, q),
+          items: list.map((h) => h.item),
+          width: width,
+          showSource: true,
+        );
         return SliverPadding(
           padding: const EdgeInsets.symmetric(horizontal: Gap.page),
           sliver: SliverGrid(
@@ -351,20 +376,14 @@ class _HistoryPageState extends State<HistoryPage> {
               crossAxisCount: cols,
               crossAxisSpacing: Gap.m,
               mainAxisSpacing: Gap.l,
-              mainAxisExtent:
-                  width / 0.7 +
-                  cardTextExtent(
-                    context,
-                    items: list.map((h) => h.item),
-                    showSource: true,
-                    width: width,
-                  ),
+              mainAxisExtent: width / 0.7 + extraText,
             ),
             delegate: SliverChildBuilderDelegate((context, index) {
               final h = list[index];
               return CoverTile(
                 item: h.item,
                 aspect: 0.7,
+                decodeSize: Size(width, width / 0.7),
                 showSource: true,
                 onTap: () => _selecting ? _toggleSelected(h.uid) : _resume(h),
                 onLongPress: () => _toggleSelected(h.uid),

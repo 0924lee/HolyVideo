@@ -17,6 +17,7 @@ import '../widgets/common.dart';
 import '../widgets/content_scope_selector.dart';
 import '../widgets/content_translation.dart';
 import '../widgets/cover_tile.dart';
+import '../widgets/sliver_cross_axis_builder.dart';
 import 'category_manage_page.dart';
 import 'favorite_actions.dart';
 import 'library_options_sheet.dart';
@@ -384,6 +385,7 @@ class _LibraryTabState extends State<_LibraryTab> {
   Object? _cacheKey;
   int _revision = 0;
   Listenable? _listenable;
+  final _gridExtentCache = CardTextExtentCache();
 
   @override
   void initState() {
@@ -555,11 +557,19 @@ class _LibraryTabState extends State<_LibraryTab> {
 
   Widget _grid(BuildContext context, List<FavoriteEntry> entries) {
     final selected = widget.selected;
-    return SliverLayoutBuilder(
+    return SliverCrossAxisBuilder(
       builder: (context, c) {
         final cols = gridColumnsFor(context, c.crossAxisExtent);
         final width =
             (c.crossAxisExtent - Gap.page * 2 - (cols - 1) * Gap.m) / cols;
+        final showSource = AppSettings.instance.badgeSource;
+        final extraText = _gridExtentCache.resolve(
+          context,
+          contentKey: entries,
+          items: entries.map((f) => f.item),
+          width: width,
+          showSource: showSource,
+        );
         return SliverPadding(
           padding: const EdgeInsets.symmetric(horizontal: Gap.page),
           sliver: SliverGrid(
@@ -567,21 +577,15 @@ class _LibraryTabState extends State<_LibraryTab> {
               crossAxisCount: cols,
               crossAxisSpacing: Gap.m,
               mainAxisSpacing: Gap.l,
-              mainAxisExtent:
-                  width / 0.7 +
-                  cardTextExtent(
-                    context,
-                    items: entries.map((f) => f.item),
-                    showSource: AppSettings.instance.badgeSource,
-                    width: width,
-                  ),
+              mainAxisExtent: width / 0.7 + extraText,
             ),
             delegate: SliverChildBuilderDelegate((context, i) {
               final f = entries[i];
               return CoverTile(
                 item: f.item,
                 aspect: 0.7,
-                showSource: AppSettings.instance.badgeSource,
+                decodeSize: Size(width, width / 0.7),
+                showSource: showSource,
                 selected: selected.contains(f.item.uid),
                 badges: _badges(context, f),
                 onTap: selected.isNotEmpty
