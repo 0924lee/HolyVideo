@@ -37,7 +37,7 @@ class _SettingsPageState extends State<SettingsPage> {
             SizedBox(
               width: 240,
               child: Material(
-                color: context.colors.surface,
+                color: Colors.transparent,
                 child: ListView(
                   padding: const EdgeInsets.all(Gap.m),
                   children: [
@@ -69,8 +69,8 @@ class _SettingsPageState extends State<SettingsPage> {
                             selectedTileColor:
                                 context.colors.secondaryContainer,
                             selectedColor: context.colors.onSecondaryContainer,
-                            shape: const RoundedRectangleBorder(
-                              borderRadius: Radii.tiny,
+                            shape: const RoundedSuperellipseBorder(
+                              borderRadius: Radii.medium,
                             ),
                             leading: Icon(section.icon),
                             title: Text(section.title),
@@ -101,9 +101,12 @@ class _SettingsPageState extends State<SettingsPage> {
             const VerticalDivider(width: 1),
             Expanded(
               child: RepaintBoundary(
-                child: KeyedSubtree(
-                  key: ValueKey(_selected),
-                  child: SettingsSectionPage(_selected),
+                child: ParkReveal(
+                  identity: _selected,
+                  child: KeyedSubtree(
+                    key: ValueKey(_selected),
+                    child: SettingsSectionPage(_selected),
+                  ),
                 ),
               ),
             ),
@@ -124,6 +127,7 @@ class _SettingsPageState extends State<SettingsPage> {
             if (domain != SettingsDomain.search) s.domain(domain),
           SourceManager.instance,
           HostTheme.override,
+          HostTheme.appearance,
         ]),
         builder: (context, _) => SettingsBody(
           child: ListView(
@@ -137,14 +141,15 @@ class _SettingsPageState extends State<SettingsPage> {
             children: [
               RowGroup(
                 children: [
-                  SwitchListTile.adaptive(
-                    secondary: const Icon(Icons.visibility_off_outlined),
-                    title: SelectionContainer.disabled(child: Text(tr('无痕模式'))),
-                    subtitle: SelectionContainer.disabled(
-                      child: Text(tr('暂停记录历史、阅读进度与已读状态')),
+                  ListRow(
+                    leading: const Icon(Icons.visibility_off_outlined),
+                    title: tr('无痕模式'),
+                    subtitle: tr('暂停记录历史、阅读进度与已读状态'),
+                    trailing: ParkSwitch(
+                      value: s.incognito,
+                      onChanged: (v) => s.incognito = v,
                     ),
-                    value: s.incognito,
-                    onChanged: (v) => s.incognito = v,
+                    onTap: () => s.incognito = !s.incognito,
                   ),
                 ],
               ),

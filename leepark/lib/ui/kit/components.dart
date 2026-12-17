@@ -1,12 +1,17 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/localization.dart';
+import '../../core/performance_governor.dart';
 import '../../core/platform_capabilities.dart';
+import '../miuix/miuix.dart';
 import '../theme.dart';
 import 'adaptive_sheet.dart';
+import 'glass.dart';
 import 'tokens.dart';
 
 /// 页面横向视口的固定留白；内边距放在滚动视口外，滑动时内容也不会侵入。
@@ -53,61 +58,191 @@ class PageHeader extends StatelessWidget implements PreferredSizeWidget {
     double toolbarHeight = 64,
   }) {
     final bar = PlatformCapabilities.desktop ? 48.0 : toolbarHeight;
-    return MediaQuery.paddingOf(context).top + bar;
+    final mq = MediaQuery.of(context);
+    // Scaffold 会移除 body 的顶部 padding/viewPadding，并把 padding.top 设为
+    // 包含 appBar 的总高度；Scaffold 外层则仍保留系统状态栏 viewPadding。
+    final status = mq.viewPadding.top;
+    if (status > 0) return status + bar;
+    final existing = mq.padding.top;
+    if (existing >= bar) return existing;
+    return existing + bar;
   }
 
   @override
-  Widget build(BuildContext context) => AppBar(
-    centerTitle: false,
-    toolbarHeight: PlatformCapabilities.desktop ? 48 : toolbarHeight,
-    titleSpacing: Gap.page,
-    leading: leading,
-    backgroundColor: Colors.transparent,
-    surfaceTintColor: Colors.transparent,
-    elevation: 0,
-    scrolledUnderElevation: 0,
-    flexibleSpace: PlatformCapabilities.desktop
-        ? null
-        : const _ProgressiveHeaderWash(),
-    title:
-        titleWidget ??
-        Text(
-          title ?? '',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: PlatformCapabilities.desktop
-              ? context.text.titleLarge
-              : ParkText.serif(context.text.headlineSmall),
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final glassFill = Color.alphaBlend(
+      Colors.white.withValues(alpha: dark ? .06 : .28),
+      c.surfaceContainer.withValues(alpha: dark ? .26 : .58),
+    );
+    final rim = BorderSide(
+      color: Colors.white.withValues(alpha: dark ? .24 : .62),
+      width: .8,
+    );
+    final appBar = AppBar(
+      centerTitle: false,
+      toolbarHeight: PlatformCapabilities.desktop ? 48 : toolbarHeight,
+      titleSpacing: Gap.page,
+      leading: leading,
+      backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      flexibleSpace: PlatformCapabilities.desktop
+          ? null
+          : const _GlassHeaderWash(),
+      title:
+          titleWidget ??
+          Text(
+            title ?? '',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: context.text.headlineSmall?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+      actions: actions,
+      bottom: bottom,
+    );
+    // 顶栏图标按钮对齐宿主 GlassIconButton：40/44dp 毛玻璃圆片，保持 48dp 触控区域。
+    return IconButtonTheme(
+      data: IconButtonThemeData(
+        style: ButtonStyle(
+          minimumSize: const WidgetStatePropertyAll(Size(44, 44)),
+          tapTargetSize: MaterialTapTargetSize.padded,
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.disabled)
+                ? Colors.transparent
+                : glassFill,
+          ),
+          foregroundColor: WidgetStatePropertyAll(c.onSurface),
+          overlayColor: WidgetStatePropertyAll(
+            c.onSurface.withValues(alpha: .08),
+          ),
+          shape: const WidgetStatePropertyAll(CircleBorder()),
+          side: WidgetStateBorderSide.resolveWith((states) {
+            if (states.contains(WidgetState.focused)) {
+              return BorderSide(color: c.primary, width: 2);
+            }
+            if (states.contains(WidgetState.disabled)) {
+              return BorderSide.none;
+            }
+            return rim;
+          }),
         ),
-    actions: actions,
-    bottom: bottom,
-  );
+      ),
+      child: appBar,
+    );
+  }
 }
 
-/// 顶栏的静态渐变遮罩：滚动时内容从顶栏下方经过，渐变负责保证标题可读。
-/// 不做实时 BackdropFilter：全宽模糊会在每个列表页滚动时逐帧重采样。
-class _ProgressiveHeaderWash extends StatelessWidget {
-  const _ProgressiveHeaderWash();
+/// 顶栏毛玻璃：实时模糊滚动到顶栏下方的内容，叠加入宿主 style 相近的
+/// 顶部色调渐变；转场中或降级时退化为静态渐变，避免与页面滑动抢帧。
+class _GlassHeaderWash extends StatefulWidget {
+  const _GlassHeaderWash();
+
+  @override
+  State<_GlassHeaderWash> createState() => _GlassHeaderWashState();
+}
+
+class _GlassHeaderWashState extends State<_GlassHeaderWash> {
+  Route<dynamic>? _route;
+  Animation<double>? _animation;
+  bool _routeAnimating = false;
+
+  static bool _isAnimating(AnimationStatus? status) =>
+      status == AnimationStatus.forward || status == AnimationStatus.reverse;
+
+  @override
+  void initState() {
+    super.initState();
+    PerformanceGovernor.instance.addListener(_governorChanged);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (!identical(route, _route)) {
+      _animation?.removeStatusListener(_statusChanged);
+      _route = route;
+      _animation = route?.animation;
+      _animation?.addStatusListener(_statusChanged);
+      _routeAnimating = _isAnimating(_animation?.status);
+    }
+  }
+
+  void _governorChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _statusChanged(AnimationStatus status) {
+    if (!mounted) return;
+    final next = _isAnimating(status);
+    if (next != _routeAnimating) {
+      setState(() => _routeAnimating = next);
+    }
+  }
+
+  @override
+  void dispose() {
+    PerformanceGovernor.instance.removeListener(_governorChanged);
+    _animation?.removeStatusListener(_statusChanged);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final scheme = context.colors;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final top = scheme.surface.withValues(alpha: dark ? 0.94 : 0.96);
-    final mid = scheme.surface.withValues(alpha: dark ? 0.78 : 0.82);
-    final edge = scheme.surface.withValues(alpha: 0);
-    return IgnorePointer(
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [top, mid, edge],
-            stops: const [0.0, 0.68, 1.0],
-          ),
-        ),
-        child: const SizedBox.expand(),
+    final base = context.colors.surface;
+    final reduced =
+        _routeAnimating ||
+        MediaQuery.disableAnimationsOf(context) ||
+        PerformanceGovernor.instance.reducedEffects;
+    final sigma = reduced ? 0.0 : 20.0;
+    // 宿主 GlassTopAppBar bandBrush：顶部较实，向下平滑淡出。
+    final tint = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      stops: const [0.0, 0.42, 0.62, 0.78, 0.90, 1.0],
+      colors: [
+        base.withValues(alpha: dark ? .64 : .64),
+        base.withValues(alpha: dark ? .60 : .60),
+        base.withValues(alpha: dark ? .44 : .42),
+        base.withValues(alpha: dark ? .26 : .24),
+        base.withValues(alpha: dark ? .10 : .09),
+        base.withValues(alpha: 0),
+      ],
+    );
+    final tintLayer = DecoratedBox(
+      decoration: BoxDecoration(gradient: tint),
+      child: const SizedBox.expand(),
+    );
+    if (sigma <= 0) return IgnorePointer(child: tintLayer);
+    final blurLayer = ClipRect(
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+        child: const ColoredBox(color: Color(0x01000000)),
       ),
+    );
+    final masked = ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (bounds) => const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          Color(0xFFFFFFFF),
+          Color(0xFFFFFFFF),
+          Color(0x99FFFFFF),
+          Color(0x00FFFFFF),
+        ],
+        stops: [0.0, 0.72, 0.90, 1.0],
+      ).createShader(bounds),
+      child: blurLayer,
+    );
+    return IgnorePointer(
+      child: Stack(fit: StackFit.expand, children: [masked, tintLayer]),
     );
   }
 }
@@ -134,9 +269,10 @@ class HeaderTabs extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final style = PlatformCapabilities.desktop
-        ? context.text.titleLarge
-        : ParkText.serif(context.text.headlineSmall);
+    // 顶栏分段使用较紧凑的 18dp 标题字级，给窄屏右侧动作留出空间，避免第二个页签被裁切。
+    final style = context.text.titleLarge?.copyWith(
+      fontWeight: FontWeight.w600,
+    );
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
@@ -248,7 +384,12 @@ class SectionHeader extends StatelessWidget {
               header: true,
               child: Text(
                 title,
-                style: titleStyle ?? context.text.titleMedium,
+                style:
+                    titleStyle ??
+                    context.text.titleSmall?.copyWith(
+                      color: context.colors.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                    ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -338,6 +479,23 @@ class ListRow extends StatelessWidget {
   final TextStyle? titleStyle;
   final EdgeInsets padding;
 
+  /// 把常见的 Material Switch 替换为 Miuix 开关，保留原回调和状态。
+  /// `Switch.adaptive` 在 Android 上同样是 Switch 实例；其他平台仍按原样回退原生控件。
+  static Widget _miuixSwitch(Widget child) {
+    if (child is! Switch) return child;
+    final sw = child;
+    if (defaultTargetPlatform != TargetPlatform.android &&
+        defaultTargetPlatform != TargetPlatform.fuchsia &&
+        !kIsWeb) {
+      return sw;
+    }
+    return MiuixSwitch(
+      value: sw.value,
+      onChanged: sw.onChanged,
+      enabled: sw.onChanged != null,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -353,7 +511,7 @@ class ListRow extends StatelessWidget {
         child: SelectionContainer.disabled(
           child: ConstrainedBox(
             constraints: BoxConstraints(
-              minHeight: PlatformCapabilities.desktop ? 40 : 56,
+              minHeight: PlatformCapabilities.desktop ? 44 : 56,
             ),
             child: Padding(
               padding: padding,
@@ -362,13 +520,10 @@ class ListRow extends StatelessWidget {
                   children: [
                     if (leading != null) ...[
                       IconTheme.merge(
-                        data: IconThemeData(
-                          color: c.onSurfaceVariant,
-                          size: 22,
-                        ),
-                        child: leading!,
+                        data: IconThemeData(color: c.onSurface, size: 24),
+                        child: _miuixSwitch(leading!),
                       ),
-                      const SizedBox(width: Gap.l),
+                      const SizedBox(width: Gap.m),
                     ],
                     Expanded(
                       child: Column(
@@ -382,7 +537,9 @@ class ListRow extends StatelessWidget {
                                 ? TextOverflow.clip
                                 : TextOverflow.ellipsis,
                             style: (titleStyle ?? context.text.bodyLarge)
-                                ?.copyWith(color: fg),
+                                ?.copyWith(
+                                  color: selected ? c.onSecondaryContainer : fg,
+                                ),
                           ),
                           if (subtitle != null && subtitle!.isNotEmpty) ...[
                             const SizedBox(height: 2),
@@ -390,7 +547,7 @@ class ListRow extends StatelessWidget {
                               subtitle!,
                               maxLines: subtitleMaxLines,
                               overflow: TextOverflow.ellipsis,
-                              style: context.text.bodyMedium?.copyWith(
+                              style: context.text.bodySmall?.copyWith(
                                 color: c.onSurfaceVariant,
                               ),
                             ),
@@ -405,12 +562,15 @@ class ListRow extends StatelessWidget {
                           maxWidth: constraints.maxWidth * .5,
                         ),
                         child: IconTheme.merge(
-                          data: IconThemeData(color: c.onSurfaceVariant),
+                          data: IconThemeData(
+                            color: c.onSurfaceVariant,
+                            size: 20,
+                          ),
                           child: DefaultTextStyle.merge(
                             style: context.text.bodyMedium?.copyWith(
                               color: c.onSurfaceVariant,
                             ),
-                            child: trailing!,
+                            child: _miuixSwitch(trailing!),
                           ),
                         ),
                       ),
@@ -466,7 +626,7 @@ class RowGroup extends StatelessWidget {
                 header: true,
                 child: Text(
                   title!,
-                  style: context.text.labelLarge?.copyWith(
+                  style: context.text.titleSmall?.copyWith(
                     color: c.onSurfaceVariant,
                     fontWeight: FontWeight.w600,
                   ),
@@ -476,21 +636,29 @@ class RowGroup extends StatelessWidget {
           else
             const SizedBox(height: Gap.m),
           if (children.isNotEmpty)
-            Material(
-              color: Theme.of(context).cardColor,
-              shape: PlatformCapabilities.desktop
-                  ? Radii.superellipseSmall
-                  : Radii.superellipseMedium,
-              clipBehavior: Clip.antiAlias,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (var i = 0; i < children.length; i++) ...[
-                    if (i > 0) const Divider(indent: Gap.page),
-                    children[i],
+            HolyGlassSurface(
+              variant: HolyGlassVariant.card,
+              shape: const MiuixSquircleBorder(cornerRadius: Radii.md),
+              fillColor: c.surfaceContainer,
+              clip: true,
+              child: Material(
+                type: MaterialType.transparency,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (var i = 0; i < children.length; i++) ...[
+                      if (i > 0)
+                        Divider(
+                          indent: Gap.page,
+                          height: .75,
+                          thickness: .75,
+                          color: c.outlineVariant,
+                        ),
+                      children[i],
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           if (footer != null)
@@ -521,7 +689,7 @@ class HairlineItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-    color: context.colors.surface,
+    color: Colors.transparent,
     shape: Border(
       bottom: BorderSide(color: context.colors.outlineVariant, width: .8),
     ),
@@ -579,7 +747,9 @@ class EmptyState extends StatelessWidget {
               title,
               style: compact
                   ? context.text.titleSmall
-                  : ParkText.serif(context.text.titleLarge),
+                  : context.text.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
               textAlign: TextAlign.center,
             ),
             if (message != null && message!.isNotEmpty) ...[
@@ -720,30 +890,45 @@ Future<bool> confirmAction(
   final ok = await showDialog<bool>(
     context: context,
     animationStyle: Motion.menu(context),
-    builder: (ctx) => AlertDialog(
-      title: Text(title),
-      content:
-          content ??
-          (message == null ? null : Text(message, style: ctx.text.bodyMedium)),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(ctx, false),
-          child: SelectionContainer.disabled(
-            child: Text(cancelLabel ?? tr('取消')),
+    builder: (ctx) {
+      final dark = Theme.of(ctx).brightness == Brightness.dark;
+      return AlertDialog(
+        backgroundColor: HolyGlass.fill(
+          ctx,
+          base: ctx.colors.surfaceContainer,
+          variant: HolyGlassVariant.overlay,
+          alpha: dark ? .88 : .92,
+        ),
+        shape: MiuixSquircleBorder(
+          cornerRadius: Radii.dialog,
+          side: BorderSide(color: HolyGlass.rimColor(ctx), width: .8),
+        ),
+        title: Text(title),
+        content:
+            content ??
+            (message == null
+                ? null
+                : Text(message, style: ctx.text.bodyMedium)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: SelectionContainer.disabled(
+              child: Text(cancelLabel ?? tr('取消')),
+            ),
           ),
-        ),
-        FilledButton(
-          style: destructive
-              ? FilledButton.styleFrom(
-                  backgroundColor: ctx.colors.error,
-                  foregroundColor: ctx.colors.onError,
-                )
-              : null,
-          onPressed: () => Navigator.pop(ctx, true),
-          child: SelectionContainer.disabled(child: Text(confirmLabel)),
-        ),
-      ],
-    ),
+          FilledButton(
+            style: destructive
+                ? FilledButton.styleFrom(
+                    backgroundColor: ctx.colors.error,
+                    foregroundColor: ctx.colors.onError,
+                  )
+                : null,
+            onPressed: () => Navigator.pop(ctx, true),
+            child: SelectionContainer.disabled(child: Text(confirmLabel)),
+          ),
+        ],
+      );
+    },
   );
   return ok == true;
 }
@@ -761,37 +946,64 @@ Future<T?> showChoiceSheet<T>(
     context: context,
     sheetAnimationStyle: Motion.menu(context),
     isScrollControlled: true,
-    builder: (ctx) => SafeArea(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(ctx).height * .7,
-        ),
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.only(bottom: Gap.s),
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                Gap.page,
-                Gap.s,
-                Gap.page,
-                Gap.xs,
+    builder: (ctx) {
+      final c = ctx.colors;
+      return SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * .7,
+          ),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(Gap.s, Gap.s, Gap.s, Gap.m),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(Gap.m, Gap.xs, Gap.m, Gap.s),
+                child: Text(
+                  title,
+                  style: ctx.text.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ),
-              child: Text(title, style: ctx.text.titleMedium),
-            ),
-            for (final option in options)
-              ListTile(
-                title: SelectionContainer.disabled(child: Text(label(option))),
-                selected: option == selected,
-                trailing: option == selected
-                    ? const Icon(Icons.check_rounded)
-                    : null,
-                onTap: () => Navigator.pop(ctx, option),
-              ),
-          ],
+              for (final option in options)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 1),
+                  child: Material(
+                    color: option == selected
+                        ? c.secondaryContainer
+                        : Colors.transparent,
+                    borderRadius: Radii.medium,
+                    child: ListTile(
+                      shape: const RoundedRectangleBorder(
+                        borderRadius: Radii.medium,
+                      ),
+                      title: SelectionContainer.disabled(
+                        child: Text(
+                          label(option),
+                          style: ctx.text.bodyLarge?.copyWith(
+                            color: option == selected
+                                ? c.onSecondaryContainer
+                                : c.onSurface,
+                            fontWeight: option == selected
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                          ),
+                        ),
+                      ),
+                      selected: option == selected,
+                      trailing: option == selected
+                          ? Icon(Icons.check_rounded, color: c.primary)
+                          : null,
+                      onTap: () => Navigator.pop(ctx, option),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
-      ),
-    ),
+      );
+    },
   );
 }
 
@@ -825,87 +1037,94 @@ class ParkSearchField extends StatelessWidget {
     final c = context.colors;
     final readOnly = onTap != null;
     final radius = PlatformCapabilities.desktop
-        ? Radii.tiny
+        ? Radii.xs
         : outlined
-        ? Radii.medium
-        : const BorderRadius.all(Radius.circular(28));
-    final border = OutlineInputBorder(
-      borderRadius: radius,
-      borderSide: outlined
-          ? BorderSide(color: c.outlineVariant)
-          : BorderSide.none,
+        ? Radii.md
+        : 28.0;
+    final shape = PlatformCapabilities.desktop
+        ? const MiuixSquircleBorder(cornerRadius: Radii.xs)
+        : outlined
+        ? const MiuixSquircleBorder(cornerRadius: Radii.md)
+        : const StadiumBorder();
+    final field = TextField(
+      controller: controller,
+      focusNode: focusNode,
+      autofocus: autofocus,
+      readOnly: readOnly,
+      onTap: onTap,
+      onSubmitted: onSubmitted,
+      onChanged: onChanged,
+      contextMenuBuilder: (context, state) {
+        if (SystemContextMenu.isSupportedByField(state)) {
+          return SystemContextMenu.editableText(editableTextState: state);
+        }
+        return AdaptiveTextSelectionToolbar.buttonItems(
+          anchors: state.contextMenuAnchors,
+          buttonItems: [
+            for (final item in state.contextMenuButtonItems)
+              if (item.type != ContextMenuButtonType.paste) item,
+            if (!readOnly)
+              ContextMenuButtonItem(
+                type: ContextMenuButtonType.paste,
+                onPressed: () async {
+                  state.hideToolbar();
+                  final before = state.textEditingValue;
+                  final text = await readSearchClipboard(
+                    context,
+                    focusNode: state.widget.focusNode,
+                  );
+                  if (text == null ||
+                      !state.mounted ||
+                      state.textEditingValue != before) {
+                    return;
+                  }
+                  final selection = before.selection.isValid
+                      ? before.selection
+                      : TextSelection.collapsed(offset: before.text.length);
+                  state.userUpdateTextEditingValue(
+                    before.replaced(selection, text),
+                    SelectionChangedCause.toolbar,
+                  );
+                },
+              ),
+          ],
+        );
+      },
+      textInputAction: TextInputAction.search,
+      style: context.text.bodyLarge,
+      decoration: InputDecoration(
+        hintText: hint,
+        isDense: true,
+        filled: false,
+        border: InputBorder.none,
+        enabledBorder: InputBorder.none,
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(radius),
+          borderSide: BorderSide(color: c.primary, width: 1.5),
+        ),
+        contentPadding: EdgeInsets.symmetric(
+          horizontal: outlined ? Gap.s : Gap.l,
+          vertical: Gap.m,
+        ),
+        prefixIcon: Icon(Icons.search_rounded, color: c.onSurfaceVariant),
+        prefixIconConstraints: outlined
+            ? const BoxConstraints(minWidth: 40, minHeight: 48)
+            : null,
+        suffixIcon: trailing.isEmpty
+            ? null
+            : Row(mainAxisSize: MainAxisSize.min, children: trailing),
+      ),
     );
     return Semantics(
       button: readOnly,
       textField: !readOnly,
       label: hint,
-      child: TextField(
-        controller: controller,
-        focusNode: focusNode,
-        autofocus: autofocus,
-        readOnly: readOnly,
-        onTap: onTap,
-        onSubmitted: onSubmitted,
-        onChanged: onChanged,
-        contextMenuBuilder: (context, state) {
-          if (SystemContextMenu.isSupportedByField(state)) {
-            return SystemContextMenu.editableText(editableTextState: state);
-          }
-          return AdaptiveTextSelectionToolbar.buttonItems(
-            anchors: state.contextMenuAnchors,
-            buttonItems: [
-              for (final item in state.contextMenuButtonItems)
-                if (item.type != ContextMenuButtonType.paste) item,
-              if (!readOnly)
-                ContextMenuButtonItem(
-                  type: ContextMenuButtonType.paste,
-                  onPressed: () async {
-                    state.hideToolbar();
-                    final before = state.textEditingValue;
-                    final text = await readSearchClipboard(
-                      context,
-                      focusNode: state.widget.focusNode,
-                    );
-                    if (text == null ||
-                        !state.mounted ||
-                        state.textEditingValue != before) {
-                      return;
-                    }
-                    final selection = before.selection.isValid
-                        ? before.selection
-                        : TextSelection.collapsed(offset: before.text.length);
-                    state.userUpdateTextEditingValue(
-                      before.replaced(selection, text),
-                      SelectionChangedCause.toolbar,
-                    );
-                  },
-                ),
-            ],
-          );
-        },
-        textInputAction: TextInputAction.search,
-        style: context.text.bodyLarge,
-        decoration: InputDecoration(
-          hintText: hint,
-          isDense: true,
-          fillColor: outlined ? c.surface : null,
-          border: border,
-          enabledBorder: border,
-          focusedBorder: border.copyWith(
-            borderSide: BorderSide(color: c.primary, width: 1.5),
-          ),
-          contentPadding: EdgeInsets.symmetric(
-            horizontal: outlined ? Gap.s : Gap.l,
-            vertical: Gap.m,
-          ),
-          prefixIcon: Icon(Icons.search_rounded, color: c.onSurfaceVariant),
-          prefixIconConstraints: outlined
-              ? const BoxConstraints(minWidth: 40, minHeight: 48)
-              : null,
-          suffixIcon: trailing.isEmpty
-              ? null
-              : Row(mainAxisSize: MainAxisSize.min, children: trailing),
-        ),
+      child: HolyGlassSurface(
+        variant: HolyGlassVariant.control,
+        shape: shape,
+        fillColor: c.surfaceContainerHigh,
+        clip: true,
+        child: field,
       ),
     );
   }
@@ -1045,6 +1264,27 @@ class _ParkRefreshState extends State<ParkRefresh> {
       ),
     );
   }
+}
+
+/// 宿主同款 Miuix 开关：弹簧滑动、拉伸回弹、按压缩放。
+class ParkSwitch extends StatelessWidget {
+  const ParkSwitch({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    this.enabled = true,
+  });
+
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) => MiuixSwitch(
+    value: value,
+    onChanged: onChanged,
+    enabled: enabled && onChanged != null,
+  );
 }
 
 /// 触屏长按操作同时提供桌面鼠标右键入口。

@@ -97,16 +97,22 @@ class SettingsSectionPage extends StatelessWidget {
         break;
     }
     final s = AppSettings.instance;
-    return Scaffold(
-      appBar: AppBar(title: Text(section.title)),
+    return ParkPageScaffold(
+      appBar: PageHeader(title: section.title),
       body: ListenableBuilder(
         listenable: Listenable.merge([
           for (final domain in section.domains) s.domain(domain),
-          if (section == SettingsSection.appearance) HostTheme.override,
+          if (section == SettingsSection.appearance) ...[
+            HostTheme.override,
+            HostTheme.appearance,
+          ],
         ]),
         builder: (context, _) => SettingsBody(
           child: ListView(
-            padding: const EdgeInsets.only(bottom: Gap.xxl),
+            padding: EdgeInsets.only(
+              top: PageHeader.bodyTopInset(context),
+              bottom: Gap.xxl,
+            ),
             children: switch (section) {
               SettingsSection.appearance => appearanceSettings(context, s),
               SettingsSection.reading => readingSettings(context, s),

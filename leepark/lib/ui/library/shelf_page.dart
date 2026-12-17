@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../kit/motion.dart';
 import '../updates/updates_page.dart';
 import '../widgets/content_translation.dart';
 import 'library_page.dart';
@@ -35,14 +36,13 @@ class _ShelfPageState extends State<ShelfPage> {
         unseenUpdates: widget.unseenUpdates.value,
         onSelect: (value) => widget.segment.value = value,
         child: ColoredBox(
-          color: Theme.of(context).colorScheme.surface,
-          child: IndexedStack(
+          color: Colors.transparent,
+          child: ParkPageSwitcher(
             index: segment.index,
-            sizing: StackFit.expand,
             children: [
               for (final s in ShelfSegment.values)
                 if (!_visited.contains(s))
-                  ColoredBox(color: Theme.of(context).colorScheme.surface)
+                  const SizedBox.shrink()
                 else
                   TranslationPage(
                     active: s == segment,

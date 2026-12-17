@@ -1,13 +1,13 @@
 // Keeps lib/ui on the design tokens (docs/design/ANDROID.md): colors come from the theme, radii from
 // Radii, type sizes from TextTheme, and no weight heavier than 600. Token definitions live in
-// lib/ui/theme.dart and lib/ui/kit/, which are exempt.
+// lib/ui/theme.dart, lib/ui/kit/ and lib/ui/miuix/ (the HolyVideo/Miuix adapter), which are exempt.
 import { readFile, readdir } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ui = join(root, 'lib', 'ui');
-const exempt = [join(ui, 'theme.dart'), join(ui, 'kit')];
+const exempt = [join(ui, 'theme.dart'), join(ui, 'kit'), join(ui, 'miuix')];
 const rules = [
   // Black, white and transparent stay allowed for image scrims and immersive readers.
   [/\bColors\.(?!black\b|white\b|transparent\b|black\d|white\d)\w+/g, 'use a ColorScheme role instead of a Material palette color'],
@@ -16,6 +16,7 @@ const rules = [
   [/\bfontSize\s*:/g, 'use a TextTheme style'],
   [/\bFontWeight\.(w700|w800|w900|bold)\b/g, 'weights stop at w600'],
   [/\bSwitchListTile\s*\(/g, 'use SwitchListTile.adaptive for consistent settings switches'],
+  [/\bimport\s+['"]package:flutter_miuix\//g, 'import Miuix through lib/ui/miuix/miuix.dart'],
 ];
 
 async function* dartFiles(folder) {

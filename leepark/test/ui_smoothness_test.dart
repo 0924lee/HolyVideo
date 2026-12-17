@@ -12,7 +12,7 @@ import 'package:Lee_park/ui/search/aggregate_search_controller.dart';
 import 'package:Lee_park/ui/theme.dart';
 
 void main() {
-  testWidgets('PageHeader uses a static wash without BackdropFilter', (
+  testWidgets('PageHeader uses glass blur when motion is allowed', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -20,7 +20,34 @@ void main() {
         home: Scaffold(appBar: const PageHeader(titleWidget: Text('title'))),
       ),
     );
-    expect(find.byType(BackdropFilter), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(PageHeader),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: Scaffold(
+              appBar: const PageHeader(titleWidget: Text('title')),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(
+      find.descendant(
+        of: find.byType(PageHeader),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsNothing,
+    );
   });
 
   testWidgets('GlassSurface with sigma 0 stays lightweight', (tester) async {

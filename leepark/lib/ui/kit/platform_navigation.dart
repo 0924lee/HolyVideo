@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/host_theme.dart';
 import '../../core/platform_capabilities.dart';
 import '../../core/performance_governor.dart';
 import '../../core/settings.dart';
@@ -59,8 +60,12 @@ abstract final class FloatingNavMetrics {
 
   /// 正文需预留的底 inset：胶囊高 + 底外边距 + 阴影余量。
   /// 壳层 edge-to-edge 时 viewPadding 仍在，底外边距已含系统 inset。
+  /// 宿主关闭悬浮底栏时使用固定栏：64 + 系统底部安全区，不再加胶囊阴影余量。
   static double reserve(BuildContext context) {
     if (PlatformNavigation.usesSidebar(context)) return 0;
+    if (HostTheme.current?.floatingBar == false) {
+      return barHeight + MediaQuery.viewPaddingOf(context).bottom;
+    }
     return barHeight + bottomMargin(context) + shadowRoom;
   }
 
@@ -132,10 +137,10 @@ class PlatformNavigation extends StatelessWidget {
                       color: i == selectedIndex
                           ? context.colors.secondaryContainer
                           : Colors.transparent,
-                      shape: Radii.superellipseTiny,
+                      shape: Radii.superellipseSmall,
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
-                        customBorder: Radii.superellipseTiny,
+                        customBorder: Radii.superellipseSmall,
                         onTap: () => onSelected(i),
                         child: ConstrainedBox(
                           constraints: const BoxConstraints(minHeight: 40),
@@ -293,10 +298,52 @@ class _FloatingNavDockState extends State<_FloatingNavDock>
     return ListenableBuilder(
       listenable: AppSettings.instance.watch(const {'liquidNavGlass'}),
       builder: (context, _) {
+        final host = HostTheme.current;
+        if (host != null && !host.floatingBar) {
+          final colors = context.colors;
+          return Material(
+            color: colors.surfaceContainer,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Divider(
+                  height: .75,
+                  thickness: .75,
+                  color: colors.outlineVariant,
+                ),
+                SizedBox(
+                  height: FloatingNavMetrics.barHeight,
+                  child: Row(
+                    children: [
+                      for (var i = 0; i < widget.destinations.length; i++)
+                        Expanded(
+                          child: _DockItem(
+                            destination: widget.destinations[i],
+                            selected: widget.selectedIndex == i,
+                            accent: false,
+                            onTap: () {
+                              if (i != widget.selectedIndex) {
+                                HapticFeedback.selectionClick();
+                              }
+                              widget.onSelected(i);
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                SizedBox(height: MediaQuery.viewPaddingOf(context).bottom),
+              ],
+            ),
+          );
+        }
+        // 宿主模式下液态玻璃 / 模糊由宿主外观统一控制，宿主已按 Android 13 门槛回退；
+        // 独立运行时沿用 LeePark 设置与着色器能力探测。
         final liquid =
-            AppSettings.instance.liquidNavGlass &&
+            (host != null ? host.glass : AppSettings.instance.liquidNavGlass) &&
             !PerformanceGovernor.instance.reducedEffects &&
             !MediaQuery.disableAnimationsOf(context);
+        final blur = host?.blur ?? false;
         final dark = Theme.of(context).brightness == Brightness.dark;
         final bottomMargin = FloatingNavMetrics.bottomMargin(context);
         // 胶囊悬空；其下到物理底边铺半透明毛玻璃，不再露出实心 surface 垫脚。
@@ -339,9 +386,11 @@ class _FloatingNavDockState extends State<_FloatingNavDock>
                                 )
                               : GlassSurface(
                                   shape: _shape,
-                                  opacity: dark ? 0.88 : 0.92,
+                                  opacity: blur
+                                      ? (dark ? 0.68 : 0.74)
+                                      : (dark ? 0.88 : 0.92),
                                   color: scheme.surfaceContainer,
-                                  sigma: 0,
+                                  sigma: blur ? 22 : 0,
                                   shadow: false,
                                   child: const SizedBox.expand(),
                                 );
@@ -419,19 +468,19 @@ class _SelectedNavLens extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    // HolyLiquidCapsule selected pill: subtle plate (white/black @ 0.1) + edge stroke.
+    final c = context.colors;
+    // Miuix 选中指示：强调色调容器 + 细强调色边缘；液态玻璃模式保持宿主同款透明片。
     final rim = BorderSide(
-      // HolyLiquid EdgeStroke base is white@0.12; keep light mode a bit stronger for read.
-      color: Colors.white.withValues(alpha: dark ? 0.14 : 0.40),
+      color: liquid
+          ? Colors.white.withValues(alpha: dark ? 0.14 : 0.40)
+          : c.primary.withValues(alpha: dark ? 0.26 : 0.32),
       width: 1.0,
     );
     final fill = liquid
         ? (dark
               ? Colors.white.withValues(alpha: 0.10)
               : Colors.black.withValues(alpha: 0.10))
-        : context.colors.secondaryContainer.withValues(
-            alpha: dark ? 0.88 : 0.94,
-          );
+        : c.secondaryContainer;
     final sheen = LinearGradient(
       begin: Alignment.topCenter,
       end: Alignment.bottomCenter,
@@ -472,17 +521,23 @@ class _DockItem extends StatelessWidget {
     required this.destination,
     required this.selected,
     required this.onTap,
+    this.accent = true,
   });
 
   final NavigationDestination destination;
   final bool selected;
   final VoidCallback onTap;
 
+  /// 悬浮胶囊选中项使用强调色；宿主固定栏遵循 Miuix NavigationBar 的实色前景。
+  final bool accent;
+
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
     // HolyLiquidCapsule 可见图标用 onSurface；未选略淡以区分 4 tab。
-    final fg = selected ? colors.onSurface : colors.onSurfaceVariant;
+    final fg = selected
+        ? (accent ? colors.onSecondaryContainer : colors.onSurface)
+        : colors.onSurfaceVariant;
     return Semantics(
       selected: selected,
       button: true,
@@ -602,8 +657,6 @@ class AdaptiveNavigationScaffold extends StatelessWidget {
                   child: pages!,
                 )
               : pages!;
-          final scheme = Theme.of(context).colorScheme;
-
           final pagesLayer = Padding(
             padding: inset,
             child: MediaQuery.removePadding(
@@ -623,17 +676,13 @@ class AdaptiveNavigationScaffold extends StatelessWidget {
           );
           return Scaffold(
             // 悬浮底栏：Scaffold 不涂实心底，避免胶囊下露出一块不透的垫脚。
-            backgroundColor: phoneDock ? Colors.transparent : scheme.surface,
+            backgroundColor: Colors.transparent,
             extendBody: phoneDock,
             // 悬浮胶囊用 Stack 叠，不再占 Scaffold.bottomNavigationBar 实心条。
             bottomNavigationBar: null,
             body: Stack(
               children: [
-                Positioned.fill(
-                  child: phoneDock
-                      ? pagesLayer
-                      : ColoredBox(color: scheme.surface, child: pagesLayer),
-                ),
+                Positioned.fill(child: pagesLayer),
                 if (phoneDock && !hideDock)
                   Positioned(left: 0, right: 0, bottom: 0, child: navigation),
                 if (rect != null)

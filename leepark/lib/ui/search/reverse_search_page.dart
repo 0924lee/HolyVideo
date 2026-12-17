@@ -402,7 +402,7 @@ class _ReverseSearchPageState extends State<ReverseSearchPage> {
                     children: [
                       Expanded(
                         child: ColoredBox(
-                          color: context.colors.surface,
+                          color: Colors.transparent,
                           child: Align(
                             alignment: Alignment.topCenter,
                             child: ConstrainedBox(

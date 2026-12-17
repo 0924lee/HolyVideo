@@ -101,7 +101,10 @@ class _HomePageState extends State<HomePage> {
         backgroundColor: Colors.transparent,
         extendBodyBehindAppBar: true,
         appBar: _header(context, selected),
-        body: _body(context, selected),
+        body: ParkReveal(
+          identity: selected.key,
+          child: _body(context, selected),
+        ),
       ),
     );
   }
@@ -281,17 +284,8 @@ class _HomePageState extends State<HomePage> {
   }
 
   List<Widget> _discoveryTools(BuildContext context) {
-    final colors = context.colors;
     Widget tool(IconData icon, String tooltip, VoidCallback onPressed) =>
-        IconButton(
-          tooltip: tooltip,
-          onPressed: onPressed,
-          style: IconButton.styleFrom(
-            backgroundColor: colors.surfaceContainerLow,
-            foregroundColor: colors.onSurfaceVariant,
-          ),
-          icon: Icon(icon),
-        );
+        IconButton(tooltip: tooltip, onPressed: onPressed, icon: Icon(icon));
     return [
       tool(
         Icons.leaderboard_outlined,
@@ -308,8 +302,6 @@ class _HomePageState extends State<HomePage> {
         icon: const Icon(Icons.more_horiz_rounded),
         padding: EdgeInsets.zero,
         style: IconButton.styleFrom(
-          backgroundColor: colors.surfaceContainerLow,
-          foregroundColor: colors.onSurfaceVariant,
           fixedSize: const Size(48, 48),
           padding: EdgeInsets.zero,
         ),
@@ -559,73 +551,74 @@ class _HomePageState extends State<HomePage> {
           });
     return Padding(
       padding: const EdgeInsets.fromLTRB(Gap.page, Gap.m, Gap.page, 0),
-      child: Material(
-        color: Theme.of(context).cardColor,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: Radii.medium,
-          side: BorderSide(color: colors.outlineVariant, width: .8),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => Nav.push(context, const SitesPage()),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 60),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: Gap.m,
-                vertical: Gap.s,
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 36,
-                    height: 36,
-                    decoration: ShapeDecoration(
-                      color: colors.surfaceContainerLow,
-                      shape: RoundedSuperellipseBorder(
-                        borderRadius: Radii.small,
+      child: HolyGlassSurface(
+        variant: HolyGlassVariant.card,
+        shape: const RoundedSuperellipseBorder(borderRadius: Radii.medium),
+        fillColor: Theme.of(context).cardColor,
+        clip: true,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: () => Nav.push(context, const SitesPage()),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 60),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: Gap.m,
+                  vertical: Gap.s,
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: ShapeDecoration(
+                        color: colors.surfaceContainerLow,
+                        shape: const RoundedSuperellipseBorder(
+                          borderRadius: Radii.small,
+                        ),
+                      ),
+                      child: Icon(
+                        Icons.grid_view_rounded,
+                        size: 20,
+                        color: colors.onSurfaceVariant,
                       ),
                     ),
-                    child: Icon(
-                      Icons.grid_view_rounded,
+                    const SizedBox(width: Gap.m),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            tr('全部站点'),
+                            style: context.text.labelLarge?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          if (subtitle != null) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.text.labelSmall?.copyWith(
+                                color: colors.onSurfaceVariant,
+                                fontWeight: FontWeight.w400,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: Gap.s),
+                    Icon(
+                      Icons.chevron_right_rounded,
                       size: 20,
                       color: colors.onSurfaceVariant,
                     ),
-                  ),
-                  const SizedBox(width: Gap.m),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          tr('全部站点'),
-                          style: context.text.labelLarge?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        if (subtitle != null) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            subtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: context.text.labelSmall?.copyWith(
-                              color: colors.onSurfaceVariant,
-                              fontWeight: FontWeight.w400,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: Gap.s),
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    size: 20,
-                    color: colors.onSurfaceVariant,
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -656,60 +649,63 @@ class _CategoryTile extends StatelessWidget {
       button: true,
       label: count == null ? category.label : '${category.label}，$countText',
       excludeSemantics: true,
-      child: Material(
-        color: Theme.of(context).cardColor,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: Radii.medium,
-          side: BorderSide(color: colors.outlineVariant, width: .8),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: Gap.xs,
-              vertical: Gap.s,
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  width: 30,
-                  height: 30,
-                  decoration: ShapeDecoration(
-                    color: colors.surfaceContainerLow,
-                    shape: RoundedSuperellipseBorder(borderRadius: Radii.small),
+      child: HolyGlassSurface(
+        variant: HolyGlassVariant.card,
+        shape: const RoundedSuperellipseBorder(borderRadius: Radii.medium),
+        fillColor: Theme.of(context).cardColor,
+        clip: true,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: Gap.xs,
+                vertical: Gap.s,
+              ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Container(
+                    width: 30,
+                    height: 30,
+                    decoration: ShapeDecoration(
+                      color: colors.surfaceContainerLow,
+                      shape: const RoundedSuperellipseBorder(
+                        borderRadius: Radii.small,
+                      ),
+                    ),
+                    child: Icon(
+                      discoveryCategoryIcon(category),
+                      size: 18,
+                      color: colors.onSurfaceVariant,
+                    ),
                   ),
-                  child: Icon(
-                    discoveryCategoryIcon(category),
-                    size: 18,
-                    color: colors.onSurfaceVariant,
+                  const SizedBox(height: Gap.xs),
+                  Text(
+                    category.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: context.text.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      height: 1.1,
+                    ),
                   ),
-                ),
-                const SizedBox(height: Gap.xs),
-                Text(
-                  category.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: context.text.labelMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    height: 1.1,
+                  const SizedBox(height: 2),
+                  Text(
+                    countText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: context.text.labelSmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                      fontWeight: FontWeight.w400,
+                      height: 1.1,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  countText,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: context.text.labelSmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                    fontWeight: FontWeight.w400,
-                    height: 1.1,
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

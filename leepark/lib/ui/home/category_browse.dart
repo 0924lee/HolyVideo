@@ -646,14 +646,18 @@ class _SourceChip extends StatelessWidget {
           color: Colors.transparent,
           child: InkWell(
             onTap: onTap,
-            customBorder: const StadiumBorder(),
+            customBorder: const RoundedSuperellipseBorder(
+              borderRadius: Radii.medium,
+            ),
             child: Center(
               child: Container(
                 height: 40,
                 padding: const EdgeInsetsDirectional.fromSTEB(4, 4, 12, 4),
                 decoration: ShapeDecoration(
                   color: background,
-                  shape: const StadiumBorder(),
+                  shape: const RoundedSuperellipseBorder(
+                    borderRadius: Radii.medium,
+                  ),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,

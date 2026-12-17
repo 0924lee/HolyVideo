@@ -27,6 +27,7 @@ import com.pichillilorenzo.flutter_inappwebview_android.InAppWebViewFlutterPlugi
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONObject
 
 /**
  * Native hooks used by lib/ui/platform.dart: FLAG_SECURE, volume-key paging in the reader and
@@ -187,9 +188,14 @@ class MainActivity : FlutterFragmentActivity() {
                         } catch (_: Exception) { result.error("WEB_VIDEO", "WEB_VIDEO", null) }
                     }
                     "getHostTheme" -> {
-                        val file = File(applicationContext.filesDir, "leepark_theme")
-                        val raw = runCatching { file.takeIf { it.isFile }?.readText()?.trim()?.lowercase() }.getOrNull()
-                        result.success(raw.takeIf { it in setOf("system", "light", "dark") })
+                        val snapshot = readHostAppearance()
+                        result.success(snapshot?.optString("theme")?.takeIf { it in setOf("system", "light", "dark") })
+                    }
+                    "getHostAppearance" -> {
+                        val snapshot = readHostAppearance()
+                        result.success(snapshot?.let { json ->
+                            json.keys().asSequence().associateWith { key -> json.get(key) }
+                        })
                     }
                     "claimSourceEngine" -> SubscriptionJob.claim(result)
                     "scheduleSubscriptions" -> {
@@ -375,6 +381,19 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     private fun manager() = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+    /** 读取宿主写入的外观快照；兼容旧版纯文本主题格式。 */
+    private fun readHostAppearance(): JSONObject? {
+        val file = File(applicationContext.filesDir, "leepark_theme")
+        val raw = runCatching { file.takeIf { it.isFile }?.readText()?.trim() }.getOrNull()
+            ?.takeIf { it.isNotEmpty() } ?: return null
+        if (!raw.startsWith("{")) {
+            val theme = raw.lowercase().takeIf { it in setOf("system", "light", "dark") } ?: return null
+            return JSONObject().put("theme", theme)
+        }
+        return runCatching { JSONObject(raw) }.getOrNull()
+            ?.takeIf { it.optString("theme") in setOf("system", "light", "dark") }
+    }
 
     private fun requestNotificationPermission(result: MethodChannel.Result) {
         if (Build.VERSION.SDK_INT < 33 ||

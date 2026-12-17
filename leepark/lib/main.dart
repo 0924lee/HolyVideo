@@ -40,8 +40,10 @@ import 'subscriptions/background.dart';
 import 'subscriptions/subscription_store.dart';
 import 'subscriptions/updater.dart';
 import 'tavern/worldbook_terms.dart';
+import 'ui/kit/catalog_wash.dart';
 import 'ui/kit/fold_viewport.dart';
 import 'ui/lock/lock_screen.dart';
+import 'ui/miuix/miuix.dart';
 import 'ui/nav.dart';
 import 'ui/shell.dart';
 import 'ui/widgets/image_scroll_binder.dart';
@@ -59,6 +61,8 @@ void main() {
 
 Future<void> _start() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 预加载 Miuix OS4 玻璃 shader，避免首屏玻璃与第一次切页动画首帧缺 shader。
+  unawaited(MiuixGlassRendering.load());
   CoverDecodedCache.ensureConfigured();
   PerformanceGovernor.instance.start();
   final view = WidgetsBinding.instance.platformDispatcher.views.firstOrNull;
@@ -257,9 +261,14 @@ class _ParkAppState extends State<ParkApp> with WidgetsBindingObserver {
       listenable: Listenable.merge([
         settings.watch(AppSettings.appearanceKeys),
         HostTheme.override,
+        HostTheme.appearance,
       ]),
       builder: (context, _) {
-        final accent = Color(settings.seedColor);
+        final host = HostTheme.current;
+        final accent = Color(host?.accent ?? settings.seedColor);
+        final monet = host?.monet ?? false;
+        final mode =
+            HostTheme.override.value ?? host?.mode ?? settings.themeMode;
         return MaterialApp(
           navigatorObservers: [Nav.routeObserver],
           title: 'LeePark',
@@ -274,24 +283,37 @@ class _ParkAppState extends State<ParkApp> with WidgetsBindingObserver {
             return resolved;
           },
           debugShowCheckedModeBanner: false,
-          themeMode: HostTheme.override.value ?? settings.themeMode,
+          themeMode: mode,
           theme: ParkTheme.of(Brightness.light, accent),
           darkTheme: ParkTheme.of(Brightness.dark, accent),
           home: const Shell(),
-          builder: (context, child) => ImageScrollBinder(
-            allDepths: true,
-            child: _LanguageRefresh(
-              child: _SystemNavInset(
-                child: FoldViewport(
-                  child: LockGate(
-                    child: StorageSaveNotice(
-                      child: child ?? const SizedBox.shrink(),
+          builder: (context, child) {
+            final brightness = Theme.of(context).brightness;
+            return HolyMiuixTheme(
+              brightness: brightness,
+              accent: accent,
+              monet: monet,
+              materialThemeBuilder: ParkTheme.fromScheme,
+              // 宿主 CatalogWash + 全屏 Miuix 玻璃：所有透明页面、路由与设置分区
+              // 共用同一层毛玻璃背景，并同步宿主自定义背景图。
+              child: CatalogWashHost(
+                child: ImageScrollBinder(
+                  allDepths: true,
+                  child: _LanguageRefresh(
+                    child: _SystemNavInset(
+                      child: FoldViewport(
+                        child: LockGate(
+                          child: StorageSaveNotice(
+                            child: child ?? const SizedBox.shrink(),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ),
+            );
+          },
         );
       },
     );
