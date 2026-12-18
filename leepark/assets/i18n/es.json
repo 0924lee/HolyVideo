@@ -2086,5 +2086,12 @@
   "固定高刷（默认，FIXED_SOURCE）": "Alta frecuencia fija (predeterminada, FIXED_SOURCE)",
   "展开全部（{value0}）": "Mostrar todo ({value0})",
   "图集缩略图": "Miniaturas de la galería",
-  "共 {value0} 张": "{value0} imágenes"
+  "共 {value0} 张": "{value0} imágenes",
+  "一键恢复内置": "Restaurar todos los sitios integrados",
+  "将所有内置站点恢复为安装包内置版本，保留账号与设置。": "Restaura todos los sitios integrados a la versión incluida en la aplicación, conservando cuentas y ajustes.",
+  "将使用安装包内置的站点插件替换全部内置站点，账号与设置保留。是否继续？": "Se reemplazarán todos los sitios integrados por los complementos incluidos en la aplicación. Se conservarán cuentas y ajustes. ¿Continuar?",
+  "正在恢复内置站点": "Restaurando sitios integrados",
+  "恢复内置站点失败": "No se pudieron restaurar los sitios integrados",
+  "请选择要更新的插件": "Selecciona los complementos que quieres actualizar",
+  "确认后仅更新所选的官方插件，登录状态与设置保留。": "Tras confirmar, solo se actualizarán los complementos oficiales seleccionados. La sesión y los ajustes se conservan."
 }

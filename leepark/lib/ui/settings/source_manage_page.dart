@@ -13,6 +13,7 @@ import '../theme.dart';
 import '../updates/update_prompt.dart';
 import '../widgets/common.dart';
 import '../widgets/confirm_reset.dart';
+import '../widgets/progress_ring.dart';
 import 'domain_order_page.dart';
 import 'source_display_order_controls.dart';
 import 'source_install.dart';
@@ -96,6 +97,19 @@ class _SourceManagePageState extends State<SourceManagePage> {
                           },
                         ),
                       ),
+                      ListTile(
+                        leading: const Icon(
+                          Icons.settings_backup_restore_rounded,
+                        ),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        title: SelectionContainer.disabled(
+                          child: Text(tr('一键恢复内置')),
+                        ),
+                        subtitle: SelectionContainer.disabled(
+                          child: Text(tr('将所有内置站点恢复为安装包内置版本，保留账号与设置。')),
+                        ),
+                        onTap: () => _resetAllBuiltins(context, sm),
+                      ),
                     ],
                   ),
                   RowGroup(
@@ -166,8 +180,7 @@ class _SourceManagePageState extends State<SourceManagePage> {
                           SelectionChip(
                             label: tr('全部'),
                             selected: _category == null,
-                            onSelected: (_) =>
-                                setState(() => _category = null),
+                            onSelected: (_) => setState(() => _category = null),
                           ),
                           for (final category in settings.domainOrder)
                             Padding(
@@ -267,6 +280,56 @@ class _SourceManagePageState extends State<SourceManagePage> {
         ),
       ),
     );
+  }
+
+  Future<void> _resetAllBuiltins(BuildContext context, SourceManager sm) async {
+    final confirmed = await confirmAction(
+      context,
+      title: tr('一键恢复内置'),
+      message: tr('将使用安装包内置的站点插件替换全部内置站点，账号与设置保留。是否继续？'),
+      confirmLabel: tr('恢复'),
+    );
+    if (!confirmed || !context.mounted) return;
+    try {
+      final failures = await showProgressOperation<Map<String, String>>(
+        context,
+        tr('正在恢复内置站点'),
+        (report) => sm.resetAllBuiltins(onProgress: report),
+      );
+      if (!context.mounted) return;
+      if (failures.isNotEmpty) {
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            scrollable: true,
+            title: Text(tr('恢复内置站点失败')),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final failure in failures.entries)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: Gap.s),
+                      child: Text('${failure.key}\n${failure.value}'),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: SelectionContainer.disabled(child: Text(tr('关闭'))),
+              ),
+            ],
+          ),
+        );
+        return;
+      }
+      context.toast(tr('已恢复'));
+    } catch (_) {
+      if (context.mounted) context.toast(tr('恢复失败，请重试'));
+    }
   }
 
   Future<void> _update(BuildContext context, SourceUpdater updates) async {

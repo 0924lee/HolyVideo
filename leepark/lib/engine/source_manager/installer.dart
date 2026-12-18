@@ -344,50 +344,110 @@ mixin _SourceInstaller on _SourceRegistry {
   }, key: key);
 
   /// Restores a built-in source to the bundled version.
-  Future<void> resetBuiltin(String key) => BackgroundDownloads.instance.run(
-    (token) => _mutate(() async {
-      final s = _sources[key];
-      if (s == null || !_builtinKeys.contains(key)) return;
-      final index = jsonDecode(
-        await rootBundle.loadString('assets/sources/index.json'),
-      ) as Map;
-      final entry = (index['sources'] as List).cast<Map>().firstWhere(
-        (entry) => entry['key'] == key,
-      );
-      final code = await rootBundle.loadString(
-        'assets/sources/${entry['file']}',
-      );
-      // Reuse installation recovery so an explicit reset preserves private state on failure.
-      await _install(
-        InstallPreview(
-          code: code,
-          url: '',
-          key: key,
-          manifest: SourceManifest({
-            'key': key,
-            'version': entry['version'],
-            'apiVersion': SourceCompatibility.apiVersion,
-            'minAppVersion': entry['minAppVersion'],
-          }),
-          sha256: sha256Hex(code),
-          domains: s.manifest == null
-              ? const []
-              : declaredDomains(s.manifest!.json),
-          warnings: const [],
-          existing: s,
-        ),
-        official: false,
-        expectedSource: s,
-        expectedVersion: s.version,
-        expectedOrigin: s.origin,
-        cancelToken: token,
-      );
-      s
-        ..origin = 'builtin'
-        ..url = '';
-      _saveRegistry();
-      await _registry.flush();
-      notifyListeners();
-    }, key: key),
-  );
+  Future<void> resetBuiltin(String key) =>
+      BackgroundDownloads.instance.run((token) => _resetBuiltin(key, token));
+
+  /// Restores every installed built-in source that differs from the bundled copy.
+  /// Returns per-source failures keyed by display name.
+  Future<Map<String, String>> resetAllBuiltins({
+    void Function(int completed, int total)? onProgress,
+  }) => BackgroundDownloads.instance.run((token) async {
+    final index = jsonDecode(
+      await rootBundle.loadString('assets/sources/index.json'),
+    ) as Map;
+    final entries = (index['sources'] as List).cast<Map>();
+    final targets = <({String key, Map entry, String? code})>[];
+    for (final entry in entries) {
+      final key = entry['key'].toString();
+      final source = _sources[key];
+      if (source == null || !_builtinKeys.contains(key)) continue;
+      final version = entry['version'].toString();
+      String? code;
+      if (source.origin == 'builtin' &&
+          source.version == version &&
+          source.ready) {
+        code = await rootBundle.loadString('assets/sources/${entry['file']}');
+        if (source.sha256 == sha256Hex(code)) continue;
+      }
+      targets.add((key: key, entry: entry, code: code));
+    }
+    var completed = 0;
+    onProgress?.call(completed, targets.length);
+    final failures = <String, String>{};
+    for (final target in targets) {
+      if (token.cancelError case final error?) throw error;
+      try {
+        await _resetBuiltin(
+          target.key,
+          token,
+          entry: target.entry,
+          code: target.code,
+        );
+      } on SourceError catch (error) {
+        if (error.code == 'BACKGROUND') rethrow;
+        failures[_sources[target.key]?.name ?? target.key] = error.friendly;
+      } catch (_) {
+        failures[_sources[target.key]?.name ?? target.key] = tr('恢复失败，请重试');
+      } finally {
+        completed++;
+        onProgress?.call(completed, targets.length);
+      }
+    }
+    return failures;
+  });
+
+  Future<void> _resetBuiltin(
+    String key,
+    CancelToken token, {
+    Map? entry,
+    String? code,
+  }) => _mutate(() async {
+    if (token.cancelError case final error?) throw error;
+    final s = _sources[key];
+    if (s == null || !_builtinKeys.contains(key)) return;
+    final bundled = entry ?? await _bundledEntry(key);
+    final script =
+        code ??
+        await rootBundle.loadString('assets/sources/${bundled['file']}');
+    // Reuse installation recovery so an explicit reset preserves private state on failure.
+    await _install(
+      InstallPreview(
+        code: script,
+        url: '',
+        key: key,
+        manifest: SourceManifest({
+          'key': key,
+          'version': bundled['version'],
+          'apiVersion': SourceCompatibility.apiVersion,
+          'minAppVersion': bundled['minAppVersion'],
+        }),
+        sha256: sha256Hex(script),
+        domains: s.manifest == null
+            ? const []
+            : declaredDomains(s.manifest!.json),
+        warnings: const [],
+        existing: s,
+      ),
+      official: false,
+      expectedSource: s,
+      expectedVersion: s.version,
+      expectedOrigin: s.origin,
+      cancelToken: token,
+    );
+    s
+      ..origin = 'builtin'
+      ..url = '';
+    _saveRegistry();
+    await _registry.flush();
+    notifyListeners();
+  }, key: key);
+
+  Future<Map> _bundledEntry(String key) async {
+    final index = jsonDecode(
+      await rootBundle.loadString('assets/sources/index.json'),
+    ) as Map;
+    return (index['sources'] as List).cast<Map>().firstWhere(
+      (entry) => entry['key'] == key,
+    );
+  }
 }
