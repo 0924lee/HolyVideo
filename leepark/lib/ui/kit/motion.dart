@@ -102,8 +102,8 @@ class _ParkPageSwitcherState extends State<ParkPageSwitcher>
       indices.add(to);
     }
     return LiveGlassScope(
-      // 切页过程中暂停卡片实时玻璃采样，只保留轻量玻璃底，避免两层页面
-      // 同时每帧重绘多组 MiuixGlassPanel shader 造成掉帧。
+      // 切页过程中暂停顶栏等实时模糊采样，避免两层页面同时每帧重绘
+      // 多组 BackdropFilter；滚动卡片本身始终走轻量玻璃绘制。
       paused: animating,
       child: Stack(
         fit: StackFit.expand,

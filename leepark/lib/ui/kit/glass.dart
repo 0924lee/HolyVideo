@@ -5,8 +5,6 @@ import 'package:flutter/material.dart';
 import '../../core/performance_governor.dart';
 import '../miuix/miuix.dart';
 import '../theme.dart';
-import 'catalog_wash.dart';
-import 'live_glass_scope.dart';
 import 'tokens.dart';
 
 /// The three host glass materials used across LeePark.
@@ -119,28 +117,6 @@ abstract final class HolyGlass {
         ];
     }
   }
-
-  static MiuixGlassStroke glassStroke(bool dark, HolyGlassVariant variant) {
-    final cardLike = variant == HolyGlassVariant.card;
-    final light = dark ? (cardLike ? .08 : .12) : (cardLike ? .12 : .18);
-    return MiuixGlassStroke(
-      width: .7,
-      bevel: 1.2,
-      color: Colors.white.withValues(alpha: light * .5),
-      primary: MiuixGlassStrokeLight(
-        .2,
-        .5,
-        0,
-        Colors.white.withValues(alpha: light),
-      ),
-      secondary: MiuixGlassStrokeLight(
-        .6,
-        .9,
-        -.4,
-        Colors.white.withValues(alpha: light * .35),
-      ),
-    );
-  }
 }
 
 /// 1.7.256 底栏轻量玻璃沿用的一组高光/描边强度。
@@ -166,17 +142,16 @@ double _legacyRimStrength(bool dark, HolyGlassVariant variant) {
   }
 }
 
-/// Shared real-time glass surface.
+/// Shared lightweight glass surface.
 ///
-/// Cards and controls use the official `flutter_miuix` `MiuixGlassPanel`
-/// material when the page wash backdrop is available (all app pages), with
-/// host GlassCard tokens: 20dp radius, dark/light thin veil and low-contrast
-/// edge. Floating overlays keep a live `BackdropFilter` so menus/sheets sample
-/// the moving content behind them. The lightweight painter is used as a
-/// fallback when no backdrop exists, and temporarily during page/content
-/// transitions ([LiveGlassScope]) so both sliding pages do not repaint dozens
-/// of real-time glass shaders every frame. The panel stays mounted in that
-/// case, keeping its cached texture for an instant restore after the slide.
+/// Scrolling cards and controls always use [_HolyGlassFillPainter]: a
+/// translucent fill, a subtle top sheen and a thin highlight rim, with no
+/// per-widget `MiuixGlassPanel`, no [BackdropFilter] and no backdrop shader
+/// textures. The page wash underneath already carries the host glass shading,
+/// so this matches the 1.7.256 lightweight path while keeping host GlassCard
+/// tokens (20dp radius, thin veil, low-contrast edge, no shadow). Floating
+/// overlays (menus, sheets, dialogs) opt into [liveBlur] and keep a real-time
+/// [BackdropFilter] so they sample the moving content behind them.
 class HolyGlassSurface extends StatelessWidget {
   const HolyGlassSurface({
     super.key,
@@ -206,23 +181,8 @@ class HolyGlassSurface extends StatelessWidget {
   final bool shadows;
   final bool clip;
 
-  /// 底栏恢复 1.7.256 的轻量玻璃绘制（旧高光/描边强度，不启用实时面板）。
+  /// 底栏恢复 1.7.256 的轻量玻璃绘制（旧高光/描边强度）。
   final bool legacyPaint;
-
-  double _shapeRadius(BuildContext context) {
-    final s = shape;
-    if (s is MiuixSquircleBorder) return s.cornerRadius;
-    if (s is StadiumBorder) return 9999;
-    if (s is RoundedSuperellipseBorder) {
-      final r = s.borderRadius.resolve(Directionality.of(context));
-      return r.topLeft.x;
-    }
-    if (s is RoundedRectangleBorder) {
-      final r = s.borderRadius.resolve(Directionality.of(context));
-      return r.topLeft.x;
-    }
-    return Radii.md;
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -239,59 +199,6 @@ class HolyGlassSurface extends StatelessWidget {
     final shadowList = shadows
         ? HolyGlass.shadows(context, variant: variant)
         : const <BoxShadow>[];
-    final backdrop = CatalogWashScope.maybeOf(context)?.backdrop;
-
-    // Rolling cards/controls keep the official flutter_miuix real-time glass,
-    // but pause it during transitions so only a cheap painter runs while pages
-    // slide. The panel stays mounted so its cached texture survives the pause.
-    if (!legacyPaint && !liveBlur && backdrop != null) {
-      final paused = LiveGlassScope.isPausedOf(context);
-      final radius = _shapeRadius(context);
-      final sheen = HolyGlass.sheenStrength(dark, variant);
-      final rim = HolyGlass.rimStrength(dark, variant);
-      final fallback = _HolyGlassFillPainter(
-        shape: shape,
-        fill: fill,
-        sheen: sheen,
-        rim: rim,
-        textDirection: Directionality.of(context),
-        strokeWidth: .7,
-      );
-      final panel = MiuixGlassPanel(
-        backdrop: backdrop,
-        style: MiuixGlassStyles.forTheme(dark),
-        shape: MiuixGlassShape(cornerRadius: radius),
-        tint: fill,
-        fill: fill,
-        stroke: HolyGlass.glassStroke(dark, variant),
-        shadow: null,
-        shading: true,
-        enabled: !paused,
-        child: child,
-      );
-      final content = Stack(
-        fit: StackFit.passthrough,
-        children: [
-          Positioned.fill(
-            child: IgnorePointer(
-              child: Opacity(
-                opacity: paused ? 1 : 0,
-                child: SizedBox.expand(child: CustomPaint(painter: fallback)),
-              ),
-            ),
-          ),
-          panel,
-        ],
-      );
-      if (shadowList.isEmpty) return content;
-      return DecoratedBox(
-        decoration: ShapeDecoration(
-          shape: MiuixGlassShape(cornerRadius: radius),
-          shadows: shadowList,
-        ),
-        child: content,
-      );
-    }
 
     final legacy = legacyPaint;
     final painter = _HolyGlassFillPainter(

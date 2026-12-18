@@ -45,7 +45,7 @@
 - 依赖锁定 `flutter_miuix: 1.4.0`，所有 Miuix API 经 `lib/ui/miuix/miuix.dart` 统一导入和桥接；其他界面文件不得直接导入 `package:flutter_miuix/`，由 `tools/check_styles.mjs` 约束。
 - 宿主 `LeeParkThemeSnapshot` 写入 JSON 外观快照（兼容旧版纯文本主题），同步 `theme / monet / blur / glass / floatingBar / customBackground / backgroundOpacity / accent`。宿主在原生侧按 Android 版本策略计算生效值：Monet 需 Android 12（API 31），模糊与液态玻璃需 Android 13（API 33），不满足时回退默认配色或实色。
 - LeePark 的 `HostAppearance` 解析快照，包括 `customBackground` 与 `backgroundOpacity`；`HolyMiuixTheme` 同时向下提供 `MiuixTheme` 与同步后的 Material `Theme`。宿主模式下外观设置页展示宿主当前外观摘要，不再提供与宿主冲突的本地强调色/玻璃开关；独立运行时保留本地外观设置。
-- 宿主底栏/顶栏的模糊与液态玻璃开关遵循快照中的生效值；页面背景、卡片、按钮与弹层的 Miuix 玻璃对齐宿主设置页的 `CatalogGlassCard` / `catalogPageGlass`，在着色器支持时始终启用。卡片与控件（包括滚动网格/货架中的卡片）通过官方 `flutter_miuix` `MiuixGlassPanel` 实时渲染，使用宿主 `GlassCard` 圆角 20dp、暗色约 7.8% 白色薄纱/亮色约 55% 容器薄纱、低对比细边与无阴影；页面/内容转场期间通过 `LiveGlassScope` 暂停实时玻璃采样，只保留轻量玻璃底，结束后恢复并复用缓存纹理。浮层菜单与弹层继续使用实时 `BackdropFilter` 采样。着色器不可用时由 `flutter_miuix` 自动回退到模糊/半透明实色表面；`PerformanceGovernor` 只降级骨架流光等非玻璃动画，不关闭滚动卡片的实时玻璃。`MiuixTextField` 等依赖真实 `Material` 祖先的 Miuix 组件只在 Material 页面内使用。
+- 宿主底栏/顶栏的模糊与液态玻璃开关遵循快照中的生效值；页面背景按宿主 `catalogPageGlass` 策略捕获固定 wash 并覆盖全屏 `MiuixGlassPanel`（只作为页面背景，不随列表滚动）。滚动卡片、网格/货架卡片和同类页面内控件恢复 1.7.256 的轻量玻璃路径：只用 `_HolyGlassFillPainter` 画半透明底色、顶部柔光与细描边，不做逐块背景采样，不创建 `MiuixGlassPanel`，也不使用 `BackdropFilter`；绘制令牌对齐宿主 `GlassCard`（圆角 20dp、暗色约 7.8% 白色薄纱/亮色约 55% 容器薄纱、低对比细边、无阴影）。浮层菜单、底部弹层和对话框保留实时 `BackdropFilter` 采样。页面/内容转场期间通过 `LiveGlassScope` 暂停顶栏等仍需要实时模糊的表面，结束后恢复；`PerformanceGovernor` 只降级骨架流光等非玻璃动画。`MiuixTextField` 等依赖真实 `Material` 祖先的 Miuix 组件只在 Material 页面内使用。
 
 ### 文字
 
@@ -72,7 +72,7 @@
 动效时长通过 `Motion.of(context, …)` 取得，系统开启“移除动画”时为零。动效只表达状态：页面进入、弹层出现、控制层显隐、选中切换、空状态出现（`FadeIn`）；不做装饰性循环动画。
 
 - 页面路由转场对齐宿主 `CatalogPageSlide`：整页从右侧滑入（RTL 镜像，进入 528ms、退出 429ms，与宿主放慢后的节奏一致，`Cubic(0.22, 1, 0.36, 1)`），下层页面轻微视差左移；只对已隔离的 `RepaintBoundary` 做合成层位移，转场期间由 `CatalogWashReplica` 提供不透明 wash 底层。
-- 主壳层与收藏/更新分段使用 `ParkPageSwitcher`：保留全部页面状态，切页时新页横向滑入、旧页按 28% 宽度拖尾，仅绘制新/旧两层并保持稳定 `ValueKey`，转场只给入场层挂不透明 wash 副本；非活跃页关闭 Hero 扫描并由页面活跃信号暂停重订阅。发现目的地与桌面设置分区使用 `ParkReveal` 只做轻量位移进入，不再给整页套淡入离屏层。切页、内容切换与路由转场期间通过 `LiveGlassScope` 暂停页面卡片实时玻璃和顶栏实时模糊，结束后恢复。
+- 主壳层与收藏/更新分段使用 `ParkPageSwitcher`：保留全部页面状态，切页时新页横向滑入、旧页按 28% 宽度拖尾，仅绘制新/旧两层并保持稳定 `ValueKey`，转场只给入场层挂不透明 wash 副本；非活跃页关闭 Hero 扫描并由页面活跃信号暂停重订阅。发现目的地与桌面设置分区使用 `ParkReveal` 只做轻量位移进入，不再给整页套淡入离屏层。切页、内容切换与路由转场期间通过 `LiveGlassScope` 暂停顶栏实时模糊，结束后恢复（滚动卡片本身始终使用轻量绘制，不参与实时采样）。
 
 ## 组件
 
@@ -81,7 +81,7 @@
 | `PageHeader` | 一级页面的标题栏：Miuix 标题 `headlineSmall`（24/w600）+ 右侧低对比玻璃圆形图标按钮；顶栏使用 sigma 24 的实时 `BackdropFilter`、宿主 `bandBrush` 渐变与 32dp 渐进下探带，转场/减少动画时退化为静态玻璃渐变，不因性能治理关闭玻璃。需要附加信息时放在 `bottom` 里，不要改变标题行的位置 |
 | `HeaderTabs` | 标题位置的分段（如收藏页的“收藏 · 更新”），可带未读数 |
 | `SectionHeader` | 区块标题（14/w600 次级文字），右侧可放“更多”“全部”等文字按钮 |
-| `ListRow` / `RowGroup` | 设置和列表的行；`RowGroup` 使用宿主 GlassCard 材质（20dp 圆角、暗色薄白纱/亮色容器薄纱、低对比细边、无额外投影，经 `MiuixGlassPanel` 实时渲染，0.75dp 细分隔线），标题在卡片上方；`ListRow` 自动把 Android 的 `Switch` 渲染为 Miuix 开关。页面已有左右边距时传 `margin: EdgeInsets.zero`，内部行仍保留 `Gap.page` 内边距 |
+| `ListRow` / `RowGroup` | 设置和列表的行；`RowGroup` 使用宿主 GlassCard 材质（20dp 圆角、暗色薄白纱/亮色容器薄纱、低对比细边、无额外投影，走 `HolyGlassSurface` 轻量 `_HolyGlassFillPainter` 绘制，不做实时采样，0.75dp 细分隔线），标题在卡片上方；`ListRow` 自动把 Android 的 `Switch` 渲染为 Miuix 开关。页面已有左右边距时传 `margin: EdgeInsets.zero`，内部行仍保留 `Gap.page` 内边距 |
 | `ParkSwitch` | 宿主同款 Miuix 开关：弹簧滑动、拉伸回弹与按压缩放；设置行和自定义开关行使用它 |
 | `HairlineItem` | 可拖动排序列表中的一行（带细线） |
 | `CoverTile` / `CoverTileSkeleton` | 作品封面：封面上最多一层角标，标题与元数据在封面下方；有进度时显示进度条；封面带极淡的内描边 |
@@ -92,7 +92,7 @@
 | `ParkSearchField` | 发现页和搜索页共用的玻璃搜索框（中性容器半透明底、细亮边与聚焦强调色描边）；只读时作为入口 |
 | `confirmAction` | 确认对话框（对齐宿主 `PromptDialog`：16dp 连续圆角、实色 `surfaceContainer` Card、18/w600 标题）；删除等不可撤销操作用 `destructive: true` |
 | `showChoiceSheet` | 从一组选项中选一个的玻璃底部弹层（清晰度、倍速、设置项的取值）：底部 28dp 连续圆角、实时背景模糊、手绘拖拽条、当前项强调色调高亮并显示勾号 |
-| `HolyGlassSurface` / `HolyGlass` | 统一玻璃材质层：按卡片/控件/浮层三档对齐宿主 token；卡片/控件使用官方 `MiuixGlassPanel` 实时玻璃（含滚动中的卡片），转场期间暂停采样只绘制轻量玻璃底；浮层使用实时 `BackdropFilter`；低对比边缘、克制柔光，卡片无阴影 |
+| `HolyGlassSurface` / `HolyGlass` | 统一玻璃材质层：按卡片/控件/浮层三档对齐宿主 token；卡片/控件（含滚动网格、货架、搜索框等）恢复 1.7.256 轻量路径，仅用 `_HolyGlassFillPainter` 画半透明底、顶部柔光与细边，不做逐块采样、不创建 `MiuixGlassPanel` 或 `BackdropFilter`；浮层菜单/弹层保留实时 `BackdropFilter`；低对比边缘、克制柔光，卡片无阴影 |
 | `ParkPageSwitcher` / `ParkReveal` | 保留页面状态的横向切页组件与仅位移的原地内容进入组件；入场层使用 `CatalogWashReplica` 遮住下层透明页面，`RepaintBoundary` 隔离页面避免转场重绘 |
 | `SettingsChoice` | 多项设置取值使用标准设置行，展示标题、当前值与右箭头，点击整行打开 `showChoiceSheet`；备份、订阅间隔与阅读点击区域共用此组件，不另造裸下拉框。布尔设置使用 Android `SwitchListTile.adaptive`（Miuix 主题轨道/圆点）或 `ListRow` + `ParkSwitch`，不为两个互补状态增加选择层级 |
 | `ParkRefresh` | 下拉刷新，开始刷新时轻触感，不额外占用内容上方的一行 |

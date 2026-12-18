@@ -14,6 +14,7 @@ import 'package:Lee_park/ui/kit/catalog_wash.dart';
 import 'package:Lee_park/ui/kit/components.dart';
 import 'package:Lee_park/ui/kit/glass.dart';
 import 'package:Lee_park/ui/kit/glass_menu_button.dart';
+import 'package:Lee_park/ui/kit/live_glass_scope.dart';
 import 'package:Lee_park/ui/kit/motion.dart';
 import 'package:Lee_park/ui/kit/page_activity.dart';
 import 'package:Lee_park/ui/kit/platform_navigation.dart';
@@ -228,84 +229,127 @@ void main() {
     PerformanceDiagnostics.reset();
   });
 
-  testWidgets('rolling glass stays realtime while dock keeps legacy shader', (
-    tester,
-  ) async {
-    final glass = File('lib/ui/kit/glass.dart').readAsStringSync();
-    final nav = File('lib/ui/kit/platform_navigation.dart').readAsStringSync();
-    final header = File('lib/ui/kit/components.dart').readAsStringSync();
-    final shader = File('shaders/nav_liquid_glass.frag').readAsStringSync();
-    expect(header.contains('PerformanceGovernor'), isFalse);
-    expect(glass.contains('MiuixGlassPanel'), isTrue);
-    expect(glass.contains('LiveGlassScope'), isTrue);
-    expect(nav.contains('LiquidGlassSurface'), isTrue);
-    expect(shader.contains('u_refract * edge * edge * 0.072'), isTrue);
-    expect(shader.contains('pow(edge, 1.85) * u_rim'), isTrue);
-    expect(Radii.card, 20);
-    expect(Radii.dialog, 16);
-  });
+  testWidgets(
+    'rolling glass stays lightweight while dock keeps legacy shader',
+    (tester) async {
+      final glass = File('lib/ui/kit/glass.dart').readAsStringSync();
+      final nav = File('lib/ui/kit/platform_navigation.dart')
+          .readAsStringSync();
+      final header = File('lib/ui/kit/components.dart').readAsStringSync();
+      final shader = File('shaders/nav_liquid_glass.frag').readAsStringSync();
+      expect(header.contains('PerformanceGovernor'), isFalse);
+      // Rolling cards/controls match 1.7.256: painter-only, no real-time panel.
+      expect(glass.contains('MiuixGlassPanel('), isFalse);
+      expect(glass.contains('LiveGlassScope'), isFalse);
+      expect(glass.contains('_HolyGlassFillPainter'), isTrue);
+      expect(glass.contains('BackdropFilter'), isTrue);
+      expect(nav.contains('LiquidGlassSurface'), isTrue);
+      expect(shader.contains('u_refract * edge * edge * 0.072'), isTrue);
+      expect(shader.contains('pow(edge, 1.85) * u_rim'), isTrue);
+      expect(Radii.card, 20);
+      expect(Radii.dialog, 16);
+    },
+  );
 
-  testWidgets('ParkPageSwitcher pauses realtime glass while sliding', (
-    tester,
-  ) async {
-    final index = ValueNotifier<int>(0);
-    addTearDown(index.dispose);
-    Widget page(String label) => Center(
-      child: HolyGlassSurface(
-        variant: HolyGlassVariant.card,
-        shape: const MiuixSquircleBorder(cornerRadius: Radii.card),
-        fillColor: Colors.white,
-        child: Padding(padding: const EdgeInsets.all(8), child: Text(label)),
-      ),
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: ParkTheme.of(
-          Brightness.light,
-          const Color(ParkTheme.defaultAccent),
-        ),
-        home: HolyMiuixTheme(
-          brightness: Brightness.light,
-          accent: const Color(ParkTheme.defaultAccent),
-          monet: false,
-          materialThemeBuilder: ParkTheme.fromScheme,
-          child: CatalogWashHost(
-            child: Scaffold(
-              body: ValueListenableBuilder<int>(
-                valueListenable: index,
-                builder: (context, current, _) => ParkPageSwitcher(
-                  index: current,
-                  children: [page('A'), page('B')],
+  testWidgets(
+    'ParkPageSwitcher cards stay lightweight and pause header glass',
+    (tester) async {
+      final index = ValueNotifier<int>(0);
+      addTearDown(index.dispose);
+      Widget page(String label) => Builder(
+        builder: (context) {
+          final paused = LiveGlassScope.isPausedOf(context);
+          return Center(
+            child: HolyGlassSurface(
+              variant: HolyGlassVariant.card,
+              shape: const MiuixSquircleBorder(cornerRadius: Radii.card),
+              fillColor: Colors.white,
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(label),
+                    Text(
+                      paused ? 'paused' : 'active',
+                      textDirection: TextDirection.ltr,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ParkTheme.of(
+            Brightness.light,
+            const Color(ParkTheme.defaultAccent),
+          ),
+          home: HolyMiuixTheme(
+            brightness: Brightness.light,
+            accent: const Color(ParkTheme.defaultAccent),
+            monet: false,
+            materialThemeBuilder: ParkTheme.fromScheme,
+            child: CatalogWashHost(
+              child: Scaffold(
+                body: ValueListenableBuilder<int>(
+                  valueListenable: index,
+                  builder: (context, current, _) => ParkPageSwitcher(
+                    index: current,
+                    children: [page('A'), page('B')],
+                  ),
                 ),
               ),
             ),
           ),
         ),
-      ),
-    );
-    await tester.pump();
-    List<MiuixGlassPanel> panelsOf() => tester
-        .widgetList<MiuixGlassPanel>(
-          find.descendant(
-            of: find.byType(ParkPageSwitcher),
-            matching: find.byType(MiuixGlassPanel, skipOffstage: false),
-            skipOffstage: false,
-          ),
-        )
-        .toList();
-    expect(panelsOf(), hasLength(2));
-    expect(panelsOf().every((panel) => panel.enabled), isTrue);
+      );
+      await tester.pump();
+      final cardHit = find.byType(HolyGlassSurface);
+      expect(cardHit, findsWidgets);
+      expect(
+        find.descendant(
+          of: cardHit,
+          matching: find.byType(MiuixGlassPanel, skipOffstage: false),
+          skipOffstage: false,
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: cardHit,
+          matching: find.byType(BackdropFilter, skipOffstage: false),
+          skipOffstage: false,
+        ),
+        findsNothing,
+      );
+      expect(find.text('active'), findsWidgets);
+      expect(find.text('paused'), findsNothing);
 
-    index.value = 1;
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(panelsOf().every((panel) => !panel.enabled), isTrue);
+      index.value = 1;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('paused'), findsWidgets);
 
-    await tester.pumpAndSettle();
-    expect(panelsOf().every((panel) => panel.enabled), isTrue);
-  });
+      await tester.pumpAndSettle();
+      expect(find.text('paused'), findsNothing);
+      expect(find.text('active'), findsWidgets);
+      expect(
+        find.descendant(
+          of: cardHit,
+          matching: find.byType(MiuixGlassPanel, skipOffstage: false),
+          skipOffstage: false,
+        ),
+        findsNothing,
+      );
+    },
+  );
 
-  testWidgets('ParkReveal pauses realtime glass while sliding', (tester) async {
+  testWidgets('ParkReveal cards stay lightweight and pause header glass', (
+    tester,
+  ) async {
     var identity = 0;
     late StateSetter setHostState;
     await tester.pumpWidget(
@@ -326,16 +370,28 @@ void main() {
                 return Scaffold(
                   body: ParkReveal(
                     identity: identity,
-                    child: Center(
-                      child: HolyGlassSurface(
-                        variant: HolyGlassVariant.card,
-                        shape: const MiuixSquircleBorder(
-                          cornerRadius: Radii.card,
-                        ),
-                        fillColor: Colors.white,
-                        child: const Padding(
-                          padding: EdgeInsets.all(8),
-                          child: Text('内容'),
+                    child: Builder(
+                      builder: (context) => Center(
+                        child: HolyGlassSurface(
+                          variant: HolyGlassVariant.card,
+                          shape: const MiuixSquircleBorder(
+                            cornerRadius: Radii.card,
+                          ),
+                          fillColor: Colors.white,
+                          child: Padding(
+                            padding: const EdgeInsets.all(8),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Text('内容'),
+                                Text(
+                                  LiveGlassScope.isPausedOf(context)
+                                      ? 'paused'
+                                      : 'active',
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -348,35 +404,60 @@ void main() {
       ),
     );
     await tester.pump();
-    MiuixGlassPanel panelOf() => tester.widget<MiuixGlassPanel>(
+    expect(find.text('active'), findsOneWidget);
+    expect(
       find.descendant(
-        of: find.byType(ParkReveal),
+        of: find.byType(HolyGlassSurface),
         matching: find.byType(MiuixGlassPanel),
       ),
+      findsNothing,
     );
-    expect(panelOf().enabled, isTrue);
+    expect(
+      find.descendant(
+        of: find.byType(HolyGlassSurface),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsNothing,
+    );
 
     setHostState(() => identity++);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 60));
-    expect(panelOf().enabled, isFalse);
+    expect(find.text('paused'), findsOneWidget);
 
     await tester.pumpAndSettle();
-    expect(panelOf().enabled, isTrue);
+    expect(find.text('active'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(HolyGlassSurface),
+        matching: find.byType(MiuixGlassPanel),
+      ),
+      findsNothing,
+    );
   });
 
   testWidgets(
-    'route transition pauses realtime glass and restores after settle',
+    'route transition pauses header glass and keeps cards lightweight',
     (tester) async {
       Widget glassPage(String label) => Scaffold(
         body: Center(
-          child: HolyGlassSurface(
-            variant: HolyGlassVariant.card,
-            shape: const MiuixSquircleBorder(cornerRadius: Radii.card),
-            fillColor: Colors.white,
-            child: Padding(
-              padding: const EdgeInsets.all(8),
-              child: Text(label),
+          child: Builder(
+            builder: (context) => HolyGlassSurface(
+              variant: HolyGlassVariant.card,
+              shape: const MiuixSquircleBorder(cornerRadius: Radii.card),
+              fillColor: Colors.white,
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(label),
+                    Text(
+                      LiveGlassScope.isPausedOf(context) ? 'paused' : 'active',
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         ),
@@ -398,16 +479,21 @@ void main() {
         ),
       );
       await tester.pump();
-      List<MiuixGlassPanel> panelsOf() => tester
-          .widgetList<MiuixGlassPanel>(
-            find.descendant(
-              of: find.byType(Navigator),
-              matching: find.byType(MiuixGlassPanel, skipOffstage: false),
-              skipOffstage: false,
-            ),
-          )
-          .toList();
-      expect(panelsOf().every((panel) => panel.enabled), isTrue);
+      expect(find.text('active'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(HolyGlassSurface),
+          matching: find.byType(MiuixGlassPanel),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(HolyGlassSurface),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsNothing,
+      );
 
       final navigator = Navigator.of(tester.element(find.text('首页')));
       unawaited(
@@ -417,16 +503,30 @@ void main() {
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      expect(panelsOf().every((panel) => !panel.enabled), isTrue);
+      expect(find.text('paused'), findsWidgets);
+      expect(
+        find.descendant(
+          of: find.byType(HolyGlassSurface),
+          matching: find.byType(MiuixGlassPanel),
+        ),
+        findsNothing,
+      );
 
       await tester.pumpAndSettle();
       expect(find.text('下一页'), findsOneWidget);
-      expect(panelsOf().isNotEmpty, isTrue);
-      expect(panelsOf().every((panel) => panel.enabled), isTrue);
+      final activeCount = find
+          .descendant(
+            of: find.byType(HolyGlassSurface),
+            matching: find.byType(MiuixGlassPanel),
+          )
+          .evaluate()
+          .length;
+      expect(activeCount, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 
-  testWidgets('HostGlassSurface cards use real-time MiuixGlassPanel tokens', (
+  testWidgets('HolyGlassSurface cards use lightweight GlassCard tokens', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -449,15 +549,27 @@ void main() {
       ),
     );
     await tester.pump();
-    final panelFinder = find.descendant(
-      of: find.byType(RowGroup),
-      matching: find.byType(MiuixGlassPanel),
+    final card = find.byType(HolyGlassSurface);
+    expect(card, findsOneWidget);
+    final surface = tester.widget<HolyGlassSurface>(card);
+    expect(surface.variant, HolyGlassVariant.card);
+    expect(
+      find.descendant(of: card, matching: find.byType(MiuixGlassPanel)),
+      findsNothing,
     );
-    expect(panelFinder, findsOneWidget);
-    final panel = tester.widget<MiuixGlassPanel>(panelFinder);
-    expect(panel.shape.cornerRadius, 20);
-    expect(panel.shadow, isNull);
-    expect(panel.tint, isNotNull);
+    expect(
+      find.descendant(of: card, matching: find.byType(BackdropFilter)),
+      findsNothing,
+    );
+    final paints = tester
+        .widgetList<CustomPaint>(
+          find.descendant(of: card, matching: find.byType(CustomPaint)),
+        )
+        .where(
+          (paint) =>
+              paint.painter?.runtimeType.toString() == '_HolyGlassFillPainter',
+        );
+    expect(paints, isNotEmpty);
   });
 
   testWidgets('SelectionChip selected state uses neutral accent container', (

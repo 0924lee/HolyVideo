@@ -201,7 +201,7 @@ class DesktopPageTransitionsBuilder extends PageTransitionsBuilder {
   }
 }
 
-/// 路由转场期间暂停页面卡片的实时玻璃采样，结束后恢复。
+/// 路由转场期间暂停顶栏等实时模糊采样，结束后恢复。
 class _RouteLiveGlassGate extends StatefulWidget {
   const _RouteLiveGlassGate({
     required this.animation,

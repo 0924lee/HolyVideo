@@ -57,7 +57,7 @@ LeePark은 별도의 `:leepark` 프로세스에서 돌아 메인 플레이어와
 
 ## 빌드
 
-현재 개발 버전은 **1.7.258**(versionCode `283`), `minSdk 26`이며 기본 빌드는 `arm64-v8a`만 담습니다. 어떤 앱 스토어에도 없고 한 번에 받는 공식 Release 패키지도 없습니다. 직접 빌드하거나 믿을 만한 사람에게 테스트 빌드를 받으세요.
+현재 개발 버전은 **1.7.259**(versionCode `284`), `minSdk 26`이며 기본 빌드는 `arm64-v8a`만 담습니다. 어떤 앱 스토어에도 없고 한 번에 받는 공식 Release 패키지도 없습니다. 직접 빌드하거나 믿을 만한 사람에게 테스트 빌드를 받으세요.
 
 준비물: Android SDK(`compileSdk 37.2`, `targetSdk 36`)와 JDK 17 이상, Flutter 3.50.x(Dart 3.14+)와 Python 3, Rust / Cargo, Android NDK, `bash`(Windows는 Git Bash 또는 WSL).
 

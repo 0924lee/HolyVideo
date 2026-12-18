@@ -1,10 +1,11 @@
 import 'package:flutter/widgets.dart';
 
-/// 页面/内容转场期间暂停高成本的实时玻璃采样。
+/// 页面/内容转场期间暂停高成本的实时模糊采样。
 ///
 /// 嵌套的 scope 会按“任一父级暂停则暂停”合并，因此主壳层切页与页内
-/// [ParkReveal] 同时发生时也能保持暂停。滚动卡片在暂停期间仍保留
-/// `MiuixGlassPanel` 挂载与纹理缓存，只切回轻量透明玻璃底，转场结束后恢复。
+/// [ParkReveal] 同时发生时也能保持暂停。当前滚动卡片和控件已恢复 1.7.256
+/// 的轻量绘制、不再使用实时玻璃；该 scope 仍供顶栏 `BackdropFilter` 等
+/// 仍需要实时模糊的表面在转场期间降级，结束后恢复。
 class LiveGlassScope extends StatelessWidget {
   const LiveGlassScope({super.key, required this.paused, required this.child});
 
