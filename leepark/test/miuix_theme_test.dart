@@ -223,6 +223,51 @@ void main() {
     expect(find.byType(RawImage), findsOneWidget);
   });
 
+  testWidgets('CatalogWashHost snapshots on its own scheduled frames', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      await MiuixGlassRendering.load().timeout(
+        const Duration(seconds: 12),
+        onTimeout: () {},
+      );
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ParkTheme.of(
+          Brightness.light,
+          const Color(ParkTheme.defaultAccent),
+        ),
+        home: HolyMiuixTheme(
+          brightness: Brightness.light,
+          accent: const Color(ParkTheme.defaultAccent),
+          monet: false,
+          materialThemeBuilder: ParkTheme.fromScheme,
+          child: CatalogWashHost(
+            child: Builder(
+              builder: (context) {
+                final scope = CatalogWashScope.maybeOf(context);
+                return Column(
+                  children: [
+                    Text(scope?.washSnapshot == null ? 'pending' : 'ready'),
+                    const Expanded(child: CatalogWashReplica()),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    // 快照尚未就绪时，转场副本用同一套全页玻璃绘制，不退化成裸渐变。
+    expect(find.byType(MiuixGlassPanel), findsNWidgets(2));
+    await tester.pumpAndSettle();
+    expect(find.text('ready'), findsOneWidget);
+    expect(find.byType(MiuixGlassPanel), findsNothing);
+    expect(find.byType(RawImage), findsNWidgets(2));
+  });
+
   testWidgets('ParkPageSwitcher animates while keeping page state', (
     tester,
   ) async {

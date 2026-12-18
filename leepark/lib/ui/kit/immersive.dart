@@ -99,23 +99,40 @@ class _SystemNavBoundaryState extends State<SystemNavBoundary> {
           );
         }
 
-        return ColoredBox(
-          color: showBarColor
-              ? ParkTheme.navigationColor(theme.colorScheme)
-              : Colors.transparent,
-          child: Padding(
-            padding: EdgeInsets.only(bottom: inset),
-            child: MediaQuery(
-              data: data,
-              child: SafeArea(
-                top: false,
-                bottom: false,
-                left: ios && widget.sideSafeArea && !immersive,
-                right: ios && widget.sideSafeArea && !immersive,
-                child: child!,
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            // 只给系统导航栏/手势条下的留白垫底色；页面正文保持透明，
+            // 让根部 CatalogWashHost 的带色调 wash 从第一帧直接透出。
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: inset,
+              child: IgnorePointer(
+                child: ColoredBox(
+                  color: showBarColor
+                      ? ParkTheme.navigationColor(theme.colorScheme)
+                      : Colors.transparent,
+                ),
               ),
             ),
-          ),
+            Positioned.fill(
+              child: Padding(
+                padding: EdgeInsets.only(bottom: inset),
+                child: MediaQuery(
+                  data: data,
+                  child: SafeArea(
+                    top: false,
+                    bottom: false,
+                    left: ios && widget.sideSafeArea && !immersive,
+                    right: ios && widget.sideSafeArea && !immersive,
+                    child: child!,
+                  ),
+                ),
+              ),
+            ),
+          ],
         );
       },
     );

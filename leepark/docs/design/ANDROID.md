@@ -34,8 +34,8 @@
 - 中性浅色填充（次级按钮、未选中的芯片与分段、输入框）在亮色主题对应 `surfaceContainerHigh`（`#F0F0F0`），暗色主题对应 Miuix `secondaryContainer`（`#434343`）；选中状态统一使用强调色调 `secondaryContainer` / `onSecondaryContainer`（映射 Miuix `tertiaryContainer` / `onTertiaryContainer`）。
 - 选择型菜单当前选项使用 `secondaryContainer` / `onSecondaryContainer` 着色并保留勾号；纯操作菜单不显示选择态。
 - 弹层、对话框、菜单和卡片使用 `surfaceContainer`（亮色白 / 暗色 `#242424`）；遮罩在亮色约 28%、暗色约 58% 不透明度。
-- 所有页面的默认底色由根部 `CatalogWashHost` 与宿主 `CatalogWashTone` 保持一致：亮色竖向渐变 `#C5D9EE → #F7F4EE → #C5D9EE`，暗色 `#152033 → #2A2438 → #152033`；默认背景按宿主 `catalogPageGlass` 策略捕获固定 wash 并覆盖全屏 `MiuixGlassPanel`，呈现宿主同款毛玻璃着色与折射。`scaffoldBackgroundColor` 为透明，壳层、设置分区、收藏/下载/历史、弹层路由等页面不再各自平铺 `surface` 纯色，避免出现拼色或黑底。
-- 宿主开启自定义背景时，`CatalogWashHost` 读取宿主应用 `filesDir/catalog-background.jpg` 与 `backgroundOpacity`，按宿主 `CatalogWash` 规则在渐变上叠加图片；此时跟随宿主不覆盖页面玻璃。全屏玻璃结果会缓存为 `washSnapshot`：稳态下根部直接绘制该贴图（`RawImage`），不再逐帧运行全屏玻璃 shader 与背景捕获；同时供 `CatalogWashReplica` 在切页/路由转场中作为廉价不透明底层，避免透明页面互相透出内容。自定义背景裸图模式不经过玻璃捕获，直接按原分辨率绘制。
+- 所有页面的默认底色由根部 `CatalogWashHost` 与宿主 `CatalogWashTone` 保持一致：亮色竖向渐变 `#C5D9EE → #F7F4EE → #C5D9EE`，暗色 `#152033 → #2A2438 → #152033`；默认背景按宿主 `catalogPageGlass` 策略捕获固定 wash 并覆盖全屏 `MiuixGlassPanel`，呈现宿主同款毛玻璃着色与折射。`scaffoldBackgroundColor` 为透明，壳层、设置分区、收藏/下载/历史、弹层路由等页面不再各自平铺 `surface` 纯色，避免出现拼色或黑底；推入路由的 `SystemNavBoundary` 只为系统导航条下的底部留白垫 `surface` 实色条，页面正文保持透明，不能整屏铺 `surface` 遮住根部 wash。
+- 宿主开启自定义背景时，`CatalogWashHost` 读取宿主应用 `filesDir/catalog-background.jpg` 与 `backgroundOpacity`，按宿主 `CatalogWash` 规则在渐变上叠加图片；此时跟随宿主不覆盖页面玻璃。全屏玻璃结果会缓存为 `washSnapshot`：稳态下根部直接绘制该贴图（`RawImage`），不再逐帧运行全屏玻璃 shader 与背景捕获；同时供 `CatalogWashReplica` 在切页/路由转场中作为廉价不透明底层，避免透明页面互相透出内容。快照用两帧稳定调度并自动排队后续帧，副本在快照未就绪时沿用同一套全页玻璃绘制，避免首帧退化为裸渐变后突然跳色。自定义背景裸图模式不经过玻璃捕获，直接按原分辨率绘制。
 - 页面顶栏与筛选胶囊之间的间距统一按 `PageHeader.bodyTopInset` 预留一次；`Scaffold` 内部上下文不应重复累加顶栏高度。收藏/下载/历史的筛选胶囊保持单行横向滚动，避免标签变化导致内容跳动。
 - 应用自定义的非配色方案固定色只有两类，定义在 `kit/tokens.dart`：`Scrims`（图片与视频上的遮罩、遮罩上的白色文字，以及浮在画面上的半透明控件 `control`）和 `ReaderPalette`（阅读器背景、护眼暖光、小说主题）；`CatalogWashTone` 定义宿主页面渐变，站点品牌色属于插件内容数据。
 - `Colors.black`、`Colors.white`、`Colors.transparent` 只用于图片遮罩、页面透明底和沉浸式阅读器。

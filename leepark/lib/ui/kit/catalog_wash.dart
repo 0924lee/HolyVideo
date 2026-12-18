@@ -338,6 +338,8 @@ class _CatalogWashHostState extends State<CatalogWashHost> {
         _snapshotScheduled = false;
         _takeSnapshot();
       });
+      // 第二帧必须自己排队，不能等下一次用户交互/转场帧才补拍快照。
+      WidgetsBinding.instance.ensureVisualUpdate();
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
@@ -497,11 +499,35 @@ class CatalogWashReplica extends StatelessWidget {
     }
     final dark =
         scope?.dark ?? (Theme.of(context).brightness == Brightness.dark);
-    return _CatalogWashArtwork(
+    final artwork = _CatalogWashArtwork(
       dark: dark,
       backgroundPath: scope?.backgroundPath,
       photoOpacity: scope?.photoOpacity ?? 1,
     );
+    final backdrop = scope?.backdrop;
+    if (scope?.glassActive == true && backdrop != null) {
+      // 快照尚未就绪（例如首帧/着色器仍在加载）时，用与根部相同的全页玻璃
+      // 绘制，避免转场副本退化成未着色的裸渐变而造成跳色。
+      return RepaintBoundary(
+        child: Stack(
+          fit: StackFit.expand,
+          clipBehavior: Clip.none,
+          children: [
+            Positioned.fill(child: artwork),
+            Positioned(
+              left: -24,
+              top: -24,
+              right: -24,
+              bottom: -24,
+              child: IgnorePointer(
+                child: _FullPageGlass(backdrop: backdrop, dark: dark),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    return artwork;
   }
 }
 

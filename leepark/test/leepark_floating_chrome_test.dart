@@ -343,6 +343,68 @@ void main() {
     expect(probeKey.currentState, same(state));
   });
 
+  testWidgets('SystemNavBoundary only paints the bottom inset strip', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.padding = const FakeViewPadding(bottom: 24);
+    tester.view.viewPadding = const FakeViewPadding(bottom: 24);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ParkTheme.of(
+          Brightness.light,
+          const Color(ParkTheme.defaultAccent),
+        ),
+        home: Builder(
+          builder: (context) => Scaffold(
+            backgroundColor: Colors.transparent,
+            body: Center(
+              child: TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => SystemNavBoundary(
+                      child: Scaffold(
+                        backgroundColor: Colors.transparent,
+                        body: const Text('子页'),
+                      ),
+                    ),
+                  ),
+                ),
+                child: const Text('打开'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    expect(find.text('子页'), findsOneWidget);
+    final surface = Theme.of(
+      tester.element(find.text('子页')),
+    ).colorScheme.surface;
+    var strips = 0;
+    for (final element in find.byType(ColoredBox).evaluate()) {
+      final widget = element.widget as ColoredBox;
+      if (widget.color != surface) continue;
+      final box = element.renderObject! as RenderBox;
+      strips++;
+      expect(box.size.height, 24);
+      expect(box.localToGlobal(Offset.zero).dy, 820);
+    }
+    expect(strips, 1);
+    // 页面正文区域保持透明，不再被整屏 surface 纯色盖住根部 wash。
+    for (final element in find.byType(ColoredBox).evaluate()) {
+      final widget = element.widget as ColoredBox;
+      final box = element.renderObject! as RenderBox;
+      if (box.size.height >= 800 && box.size.width >= 390) {
+        expect(widget.color.a, 0);
+      }
+    }
+  });
+
   testWidgets('SystemNavBoundary edge-to-edge keeps viewPadding', (
     tester,
   ) async {
