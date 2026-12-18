@@ -13,6 +13,7 @@ class ReminderPromptDialog extends StatefulWidget {
     required this.children,
     required this.onIgnore,
     this.primaryLabel,
+    this.primaryEnabled = true,
     this.ignoreLabel,
     this.onIgnoreAll,
   });
@@ -21,6 +22,7 @@ class ReminderPromptDialog extends StatefulWidget {
   final String title;
   final List<Widget> children;
   final String? primaryLabel;
+  final bool primaryEnabled;
   final String? ignoreLabel;
   final Future<void> Function()? onIgnoreAll;
   final Future<void> Function() onIgnore;
@@ -137,7 +139,7 @@ class _ReminderPromptDialogState extends State<ReminderPromptDialog> {
                               borderRadius: Radii.medium,
                             ),
                           ),
-                          onPressed: _saving
+                          onPressed: _saving || !widget.primaryEnabled
                               ? null
                               : () => Navigator.pop(context, true),
                           child: SelectionContainer.disabled(
@@ -155,7 +157,9 @@ class _ReminderPromptDialogState extends State<ReminderPromptDialog> {
             ] else if (widget.primaryLabel != null) ...[
               const SizedBox(height: Gap.s),
               FilledButton(
-                onPressed: _saving ? null : () => Navigator.pop(context, true),
+                onPressed: _saving || !widget.primaryEnabled
+                    ? null
+                    : () => Navigator.pop(context, true),
                 child: SelectionContainer.disabled(
                   child: Text(
                     widget.primaryLabel!,

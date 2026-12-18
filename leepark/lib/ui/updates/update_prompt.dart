@@ -11,16 +11,26 @@ import '../theme.dart';
 import '../widgets/progress_ring.dart';
 
 class _UpdateSection extends StatelessWidget {
-  const _UpdateSection({required this.title, required this.children});
+  const _UpdateSection({
+    required this.title,
+    required this.children,
+    this.action,
+  });
   final String title;
   final List<Widget> children;
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) => Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Text(title, style: context.text.titleSmall),
+      Row(
+        children: [
+          Expanded(child: Text(title, style: context.text.titleSmall)),
+          if (action != null) ...[const SizedBox(width: Gap.s), action!],
+        ],
+      ),
       if (children.isNotEmpty) ...[
         const SizedBox(height: Gap.s),
         for (var i = 0; i < children.length; i++) ...[
@@ -28,6 +38,41 @@ class _UpdateSection extends StatelessWidget {
           children[i],
         ],
       ],
+    ],
+  );
+}
+
+class _VersionTransition extends StatelessWidget {
+  const _VersionTransition({
+    required this.currentVersion,
+    required this.latestVersion,
+  });
+  final String currentVersion;
+  final String latestVersion;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: Gap.s,
+    runSpacing: Gap.xs,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      Text(
+        'v$currentVersion',
+        style: context.text.bodySmall?.copyWith(
+          color: context.colors.onSurfaceVariant,
+        ),
+      ),
+      ExcludeSemantics(
+        child: Icon(
+          Icons.arrow_forward_rounded,
+          size: 16,
+          color: context.colors.onSurfaceVariant,
+        ),
+      ),
+      Text(
+        'v$latestVersion',
+        style: context.text.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+      ),
     ],
   );
 }
@@ -49,33 +94,43 @@ class _UpdateItem extends StatelessWidget {
     children: [
       Text(name, style: context.text.bodyLarge),
       const SizedBox(height: Gap.xs),
-      Wrap(
-        spacing: Gap.s,
-        runSpacing: Gap.xs,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Text(
-            'v$currentVersion',
-            style: context.text.bodySmall?.copyWith(
-              color: context.colors.onSurfaceVariant,
-            ),
-          ),
-          ExcludeSemantics(
-            child: Icon(
-              Icons.arrow_forward_rounded,
-              size: 16,
-              color: context.colors.onSurfaceVariant,
-            ),
-          ),
-          Text(
-            'v$latestVersion',
-            style: context.text.bodySmall?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
+      _VersionTransition(
+        currentVersion: currentVersion,
+        latestVersion: latestVersion,
       ),
     ],
+  );
+}
+
+class _SelectableUpdateItem extends StatelessWidget {
+  const _SelectableUpdateItem({
+    required this.name,
+    required this.currentVersion,
+    required this.latestVersion,
+    required this.selected,
+    required this.onChanged,
+  });
+  final String name;
+  final String currentVersion;
+  final String latestVersion;
+  final bool selected;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) => CheckboxListTile(
+    contentPadding: EdgeInsets.zero,
+    controlAffinity: ListTileControlAffinity.leading,
+    value: selected,
+    onChanged: (value) => onChanged(value ?? false),
+    title: SelectionContainer.disabled(
+      child: Text(name, style: context.text.bodyLarge),
+    ),
+    subtitle: SelectionContainer.disabled(
+      child: _VersionTransition(
+        currentVersion: currentVersion,
+        latestVersion: latestVersion,
+      ),
+    ),
   );
 }
 
@@ -124,72 +179,121 @@ Future<void> showSourceUpdatePrompt(
     (requirements[candidate.entry.minAppVersion] ??= []).add(candidate);
   }
   final versions = requirements.keys.toList()..sort(compareReleaseVersions);
+  final selected = <String>{
+    for (final candidate in result.available) candidate.entry.key,
+  };
   final confirmed = await showDialog<bool>(
     context: context,
-    builder: (ctx) => ReminderPromptDialog(
-      icon: Icons.extension_outlined,
-      title: tr('发现 {count} 个插件更新', {'count': result.allUpdates.length}),
-      primaryLabel: result.available.isEmpty
-          ? null
-          : tr('更新 {count} 个插件', {'count': result.available.length}),
-      onIgnore: () => AppSettings.instance.ignoreSourceUpdates({
-        for (final candidate in result.allUpdates)
-          candidate.entry.key: candidate.entry.version,
-      }),
-      children: [
-        _UpdateSection(
-          title: tr('可直接更新 {count} 个插件', {'count': result.available.length}),
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setDialogState) {
+        final selectedCount = result.available
+            .where((candidate) => selected.contains(candidate.entry.key))
+            .length;
+        final allSelected =
+            result.available.isNotEmpty &&
+            selectedCount == result.available.length;
+        return ReminderPromptDialog(
+          icon: Icons.extension_outlined,
+          title: tr('发现 {count} 个插件更新', {'count': result.allUpdates.length}),
+          primaryLabel: result.available.isEmpty
+              ? null
+              : selectedCount == 0
+              ? tr('请选择要更新的插件')
+              : tr('更新 {count} 个插件', {'count': selectedCount}),
+          primaryEnabled: selectedCount > 0,
+          onIgnore: () => AppSettings.instance.ignoreSourceUpdates({
+            for (final candidate in result.allUpdates)
+              candidate.entry.key: candidate.entry.version,
+          }),
           children: [
-            for (final candidate in result.available)
-              _UpdateItem(
-                name: candidate.entry.name,
-                currentVersion: candidate.version,
-                latestVersion: candidate.entry.version,
+            if (result.available.isNotEmpty)
+              _UpdateSection(
+                title: tr('可直接更新 {count} 个插件', {
+                  'count': result.available.length,
+                }),
+                action: result.available.length > 1
+                    ? TextButton(
+                        onPressed: () => setDialogState(() {
+                          if (allSelected) {
+                            selected.clear();
+                          } else {
+                            selected.addAll(
+                              result.available.map(
+                                (candidate) => candidate.entry.key,
+                              ),
+                            );
+                          }
+                        }),
+                        child: SelectionContainer.disabled(
+                          child: Text(tr(allSelected ? '全不选' : '全选')),
+                        ),
+                      )
+                    : null,
+                children: [
+                  for (final candidate in result.available)
+                    _SelectableUpdateItem(
+                      name: candidate.entry.name,
+                      currentVersion: candidate.version,
+                      latestVersion: candidate.entry.version,
+                      selected: selected.contains(candidate.entry.key),
+                      onChanged: (value) => setDialogState(() {
+                        if (value) {
+                          selected.add(candidate.entry.key);
+                        } else {
+                          selected.remove(candidate.entry.key);
+                        }
+                      }),
+                    ),
+                ],
               ),
-          ],
-        ),
-        for (final version in versions) ...[
-          const SizedBox(height: Gap.l),
-          _UpdateSection(
-            title: tr('{count} 个插件需要先将本体升级至 {version} 或更高版本', {
-              'count': requirements[version]!.length,
-              'version': version,
-            }),
-            children: [
-              for (final candidate in requirements[version]!)
-                _UpdateItem(
-                  name: candidate.entry.name,
-                  currentVersion: candidate.version,
-                  latestVersion: candidate.entry.version,
-                ),
+            for (final version in versions) ...[
+              const SizedBox(height: Gap.l),
+              _UpdateSection(
+                title: tr('{count} 个插件需要先将本体升级至 {version} 或更高版本', {
+                  'count': requirements[version]!.length,
+                  'version': version,
+                }),
+                children: [
+                  for (final candidate in requirements[version]!)
+                    _UpdateItem(
+                      name: candidate.entry.name,
+                      currentVersion: candidate.version,
+                      latestVersion: candidate.entry.version,
+                    ),
+                ],
+              ),
             ],
-          ),
-        ],
-        if (result.available.isNotEmpty) ...[
-          const SizedBox(height: Gap.l),
-          Text(
-            tr('确认后下载并安装以下官方插件，保留登录状态与设置。'),
-            style: ctx.text.bodyMedium?.copyWith(
-              color: ctx.colors.onSurfaceVariant,
-            ),
-          ),
-        ],
-        if (result.failures.isNotEmpty) ...[
-          const SizedBox(height: Gap.l),
-          ..._failures(result),
-        ],
-      ],
+            if (result.available.isNotEmpty) ...[
+              const SizedBox(height: Gap.l),
+              Text(
+                tr('确认后仅更新所选的官方插件，登录状态与设置保留。'),
+                style: ctx.text.bodyMedium?.copyWith(
+                  color: ctx.colors.onSurfaceVariant,
+                ),
+              ),
+            ],
+            if (result.failures.isNotEmpty) ...[
+              const SizedBox(height: Gap.l),
+              ..._failures(result),
+            ],
+          ],
+        );
+      },
     ),
   );
   if (confirmed != true) return;
-  if (!context.mounted) return;
+  final chosen = [
+    for (final candidate in result.available)
+      if (selected.contains(candidate.entry.key)) candidate,
+  ];
+  if (chosen.isEmpty || !context.mounted) return;
   final applied = await showProgressOperation(context, tr('正在更新站点插件'), (
     report,
   ) async {
     void changed() => report(updater.completedSteps, updater.totalSteps);
     updater.addListener(changed);
     try {
-      final future = updater.applyUpdates(result.available);
+      final future = updater.applyUpdates(chosen);
       changed();
       return await future;
     } finally {
