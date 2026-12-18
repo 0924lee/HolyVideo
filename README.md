@@ -92,6 +92,10 @@ X、Telegram 和 PikPak 这三种来源主要处理目录和元数据，默认�
 - 与 X、Telegram、PikPak、TikTok 及其他内容站点无隶属或合作关系。相关商标与内容归各自主人所有。
 - 本项目按 [MIT](LICENSE) 协议原样提供，不保证任何站点或内容持续可用。发现 bug 时请带上版本号和复现步骤提交 [issue](https://github.com/0924lee/HolyVideo/issues)；如果已经修好，可以直接提交 [PR](https://github.com/0924lee/HolyVideo/pulls)。
 
+## 致谢
+
+感谢https://github.com/twobirdsfly/Hentai-Park项目和https://github.com/zxsos/HGhubX项目的付出（感觉像个缝合怪，不过也有自己的优化和创新）
+
 更新记录：[docs/CHANGELOG.md](docs/CHANGELOG.md)
 
 Copyright (c) 2026 [0924lee](https://github.com/0924lee)

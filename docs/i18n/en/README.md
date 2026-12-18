@@ -91,6 +91,10 @@ Because Secret Base is LeePark. The host handles catalogs and playback; the Flut
 - No affiliation or partnership with X, Telegram, PikPak, TikTok, or any content site; trademarks and content belong to their respective owners.
 - Provided "as is" under [MIT](../../../LICENSE). No guarantee you'll find what you're in the mood for, and no guarantee any site will still behave tomorrow. Found a bug? Open an [issue](https://github.com/0924lee/HolyVideo/issues) with the version and reproduction steps; fixed it yourself? Send a [PR](https://github.com/0924lee/HolyVideo/pulls).
 
+## Acknowledgements
+
+Thanks to the https://github.com/twobirdsfly/Hentai-Park project and the https://github.com/zxsos/HGhubX project for their efforts (it feels like a stitched-together monster, but it also has its own optimizations and innovations).
+
 Changelog: [docs/CHANGELOG.md](../../../docs/CHANGELOG.md)
 
 Copyright (c) 2026 [0924lee](https://github.com/0924lee)

@@ -91,6 +91,10 @@ X / Telegram / PikPak のルートはカタログとメタデータが中心で�
 - X、Telegram、PikPak、TikTok、その他のコンテンツサイトとは提携・関係ありません。商標と内容は各権利者に帰属します。
 - [MIT](../../../LICENSE) のもと「現状有姿」で提供。見たいものが必ず見つかる保証も、どのサイトも明日まで無事という保証もありません。バグを見つけたらバージョンと再現手順を添えて [issue](https://github.com/0924lee/HolyVideo/issues) へ。直した方は [PR](https://github.com/0924lee/HolyVideo/pulls) をどうぞ。
 
+## 謝辞
+
+https://github.com/twobirdsfly/Hentai-Parkプロジェクトとhttps://github.com/zxsos/HGhubXプロジェクトのご尽力に感謝します（継ぎ接ぎの怪物みたいな感じはありますが、独自の最適化と革新もあります）。
+
 更新履歴：[docs/CHANGELOG.md](../../../docs/CHANGELOG.md)
 
 Copyright (c) 2026 [0924lee](https://github.com/0924lee)

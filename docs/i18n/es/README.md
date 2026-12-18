@@ -91,6 +91,10 @@ Porque la Base secreta es LeePark. El anfitrión lleva catálogos y reproducció
 - Sin afiliación ni asociación con X, Telegram, PikPak, TikTok ni ningún sitio de contenido; las marcas y contenidos pertenecen a sus respectivos dueños.
 - Se ofrece «tal cual» bajo [MIT](../../../LICENSE). No hay garantía de que encuentres lo que te apetece ni de que algún sitio siga comportándose mañana. ¿Un fallo? Abre un [issue](https://github.com/0924lee/HolyVideo/issues) con la versión y los pasos para reproducirlo; ¿lo arreglaste tú? Manda un [PR](https://github.com/0924lee/HolyVideo/pulls).
 
+## Agradecimientos
+
+Gracias al proyecto https://github.com/twobirdsfly/Hentai-Park y al proyecto https://github.com/zxsos/HGhubX por su esfuerzo (parece un monstruo cosido, pero también tiene sus propias optimizaciones e innovaciones).
+
 Registro de cambios: [docs/CHANGELOG.md](../../../docs/CHANGELOG.md)
 
 Copyright (c) 2026 [0924lee](https://github.com/0924lee)

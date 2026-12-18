@@ -91,6 +91,10 @@ X / Telegram / PikPak 경로는 카탈로그와 메타데이터가 중심이고 
 - X, Telegram, PikPak, TikTok 및 어떤 콘텐츠 사이트와도 제휴하거나 협력하지 않습니다. 상표와 내용은 각 소유자에게 있습니다.
 - [MIT](../../../LICENSE) 라이선스에 따라 "있는 그대로" 제공합니다. 보고 싶은 걸 꼭 찾는다는 보장도, 모든 사이트가 내일까지 멀쩡하다는 보장도 없습니다. 버그를 찾으면 버전과 재현 절차를 붙여 [이슈](https://github.com/0924lee/HolyVideo/issues)로 알려 주세요. 직접 고쳤다면 [PR](https://github.com/0924lee/HolyVideo/pulls)을 보내 주세요.
 
+## 감사의 말
+
+https://github.com/twobirdsfly/Hentai-Park 프로젝트와 https://github.com/zxsos/HGhubX 프로젝트의 노고에 감사드립니다 (뭔가 짜깁기 괴물 같지만 그래도 나름의 최적화와 혁신도 있습니다).
+
 변경 기록: [docs/CHANGELOG.md](../../../docs/CHANGELOG.md)
 
 Copyright (c) 2026 [0924lee](https://github.com/0924lee)

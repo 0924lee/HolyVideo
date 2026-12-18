@@ -91,6 +91,10 @@ export FLUTTER_ROOT="$HOME/flutter"   # غيّر هذا إلى مسار Flutter 
 - لا توجد أي تبعية أو شراكة مع X أو Telegram أو PikPak أو TikTok أو أي موقع محتوى؛ العلامات والمحتوى ملك لأصحابها.
 - يُقدَّم «كما هو» تحت ترخيص [MIT](../../../LICENSE). لا ضمان بأن تجد ما تشتهيه ولا بأن يبقى أي موقع مهذباً غداً. وجدت خللاً؟ افتح [issue](https://github.com/0924lee/HolyVideo/issues) مع رقم النسخة وخطوات إعادة إنتاجه؛ أصلحته بنفسك؟ أرسل [PR](https://github.com/0924lee/HolyVideo/pulls).
 
+## شكر وتقدير
+
+شكراً لمشروع https://github.com/twobirdsfly/Hentai-Park ومشروع https://github.com/zxsos/HGhubX على جهودهما (يبدو كوحش مُخيَّط، لكن لديه أيضاً تحسيناته وابتكاراته الخاصة).
+
 سجل التغييرات: [docs/CHANGELOG.md](../../../docs/CHANGELOG.md)
 
 Copyright (c) 2026 [0924lee](https://github.com/0924lee)
