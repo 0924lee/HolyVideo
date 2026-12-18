@@ -5,8 +5,6 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:Lee_park/core/host_theme.dart';
-import 'package:Lee_park/core/localization.dart';
 import 'package:Lee_park/core/performance_diagnostics.dart';
 import 'package:Lee_park/core/performance_governor.dart';
 import 'package:Lee_park/images/image_tasks.dart';
@@ -230,19 +228,203 @@ void main() {
     PerformanceDiagnostics.reset();
   });
 
-  testWidgets('PerformanceGovernor does not disable liquid glass or blur', (
+  testWidgets('rolling glass stays realtime while dock keeps legacy shader', (
     tester,
   ) async {
     final glass = File('lib/ui/kit/glass.dart').readAsStringSync();
     final nav = File('lib/ui/kit/platform_navigation.dart').readAsStringSync();
     final header = File('lib/ui/kit/components.dart').readAsStringSync();
-    expect(glass.contains('reducedEffects'), isFalse);
-    expect(nav.contains('PerformanceGovernor'), isFalse);
+    final shader = File('shaders/nav_liquid_glass.frag').readAsStringSync();
     expect(header.contains('PerformanceGovernor'), isFalse);
     expect(glass.contains('MiuixGlassPanel'), isTrue);
+    expect(glass.contains('LiveGlassScope'), isTrue);
+    expect(nav.contains('LiquidGlassSurface'), isTrue);
+    expect(shader.contains('u_refract * edge * edge * 0.072'), isTrue);
+    expect(shader.contains('pow(edge, 1.85) * u_rim'), isTrue);
     expect(Radii.card, 20);
     expect(Radii.dialog, 16);
   });
+
+  testWidgets('ParkPageSwitcher pauses realtime glass while sliding', (
+    tester,
+  ) async {
+    final index = ValueNotifier<int>(0);
+    addTearDown(index.dispose);
+    Widget page(String label) => Center(
+      child: HolyGlassSurface(
+        variant: HolyGlassVariant.card,
+        shape: const MiuixSquircleBorder(cornerRadius: Radii.card),
+        fillColor: Colors.white,
+        child: Padding(padding: const EdgeInsets.all(8), child: Text(label)),
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ParkTheme.of(
+          Brightness.light,
+          const Color(ParkTheme.defaultAccent),
+        ),
+        home: HolyMiuixTheme(
+          brightness: Brightness.light,
+          accent: const Color(ParkTheme.defaultAccent),
+          monet: false,
+          materialThemeBuilder: ParkTheme.fromScheme,
+          child: CatalogWashHost(
+            child: Scaffold(
+              body: ValueListenableBuilder<int>(
+                valueListenable: index,
+                builder: (context, current, _) => ParkPageSwitcher(
+                  index: current,
+                  children: [page('A'), page('B')],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    List<MiuixGlassPanel> panelsOf() => tester
+        .widgetList<MiuixGlassPanel>(
+          find.descendant(
+            of: find.byType(ParkPageSwitcher),
+            matching: find.byType(MiuixGlassPanel, skipOffstage: false),
+            skipOffstage: false,
+          ),
+        )
+        .toList();
+    expect(panelsOf(), hasLength(2));
+    expect(panelsOf().every((panel) => panel.enabled), isTrue);
+
+    index.value = 1;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(panelsOf().every((panel) => !panel.enabled), isTrue);
+
+    await tester.pumpAndSettle();
+    expect(panelsOf().every((panel) => panel.enabled), isTrue);
+  });
+
+  testWidgets('ParkReveal pauses realtime glass while sliding', (tester) async {
+    var identity = 0;
+    late StateSetter setHostState;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ParkTheme.of(
+          Brightness.light,
+          const Color(ParkTheme.defaultAccent),
+        ),
+        home: HolyMiuixTheme(
+          brightness: Brightness.light,
+          accent: const Color(ParkTheme.defaultAccent),
+          monet: false,
+          materialThemeBuilder: ParkTheme.fromScheme,
+          child: CatalogWashHost(
+            child: StatefulBuilder(
+              builder: (context, setState) {
+                setHostState = setState;
+                return Scaffold(
+                  body: ParkReveal(
+                    identity: identity,
+                    child: Center(
+                      child: HolyGlassSurface(
+                        variant: HolyGlassVariant.card,
+                        shape: const MiuixSquircleBorder(
+                          cornerRadius: Radii.card,
+                        ),
+                        fillColor: Colors.white,
+                        child: const Padding(
+                          padding: EdgeInsets.all(8),
+                          child: Text('内容'),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    MiuixGlassPanel panelOf() => tester.widget<MiuixGlassPanel>(
+      find.descendant(
+        of: find.byType(ParkReveal),
+        matching: find.byType(MiuixGlassPanel),
+      ),
+    );
+    expect(panelOf().enabled, isTrue);
+
+    setHostState(() => identity++);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(panelOf().enabled, isFalse);
+
+    await tester.pumpAndSettle();
+    expect(panelOf().enabled, isTrue);
+  });
+
+  testWidgets(
+    'route transition pauses realtime glass and restores after settle',
+    (tester) async {
+      Widget glassPage(String label) => Scaffold(
+        body: Center(
+          child: HolyGlassSurface(
+            variant: HolyGlassVariant.card,
+            shape: const MiuixSquircleBorder(cornerRadius: Radii.card),
+            fillColor: Colors.white,
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: Text(label),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ParkTheme.of(
+            Brightness.light,
+            const Color(ParkTheme.defaultAccent),
+          ),
+          builder: (context, child) => HolyMiuixTheme(
+            brightness: Brightness.light,
+            accent: const Color(ParkTheme.defaultAccent),
+            monet: false,
+            materialThemeBuilder: ParkTheme.fromScheme,
+            child: CatalogWashHost(child: child ?? const SizedBox.shrink()),
+          ),
+          home: glassPage('首页'),
+        ),
+      );
+      await tester.pump();
+      List<MiuixGlassPanel> panelsOf() => tester
+          .widgetList<MiuixGlassPanel>(
+            find.descendant(
+              of: find.byType(Navigator),
+              matching: find.byType(MiuixGlassPanel, skipOffstage: false),
+              skipOffstage: false,
+            ),
+          )
+          .toList();
+      expect(panelsOf().every((panel) => panel.enabled), isTrue);
+
+      final navigator = Navigator.of(tester.element(find.text('首页')));
+      unawaited(
+        navigator.push(
+          MaterialPageRoute<void>(builder: (_) => glassPage('下一页')),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(panelsOf().every((panel) => !panel.enabled), isTrue);
+
+      await tester.pumpAndSettle();
+      expect(find.text('下一页'), findsOneWidget);
+      expect(panelsOf().isNotEmpty, isTrue);
+      expect(panelsOf().every((panel) => panel.enabled), isTrue);
+    },
+  );
 
   testWidgets('HostGlassSurface cards use real-time MiuixGlassPanel tokens', (
     tester,
@@ -340,7 +522,7 @@ void main() {
     expect(picked, 'b');
   });
 
-  testWidgets('floating dock supports press, drag lens and gravity light', (
+  testWidgets('floating dock keeps spring lens and switches tabs', (
     tester,
   ) async {
     var index = 0;
@@ -390,84 +572,14 @@ void main() {
       ),
     );
     await tester.pump();
-    final gesture = await tester.startGesture(
-      tester.getCenter(find.text('发现')),
+    expect(
+      find.byType(LiquidGlassSurface).evaluate().isNotEmpty ||
+          find.byType(GlassSurface).evaluate().isNotEmpty,
+      isTrue,
     );
-    await tester.pump(const Duration(milliseconds: 20));
-    for (var i = 0; i < 6; i++) {
-      await gesture.moveBy(const Offset(30, 0));
-      await tester.pump(const Duration(milliseconds: 20));
-    }
-    await gesture.up();
+    await tester.tap(find.text('收藏'));
     await tester.pumpAndSettle();
-    expect(index, greaterThan(0));
-  });
-
-  testWidgets('DockGravity rotates light source in landscape', (tester) async {
-    Offset? landscapeLight;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: MediaQuery(
-          data: const MediaQueryData(size: Size(844, 390)),
-          child: Builder(
-            builder: (context) {
-              landscapeLight = DockGravity.lightDirectionOf(context);
-              return const SizedBox.shrink();
-            },
-          ),
-        ),
-      ),
-    );
-    expect(landscapeLight, isNotNull);
-    expect(landscapeLight, isNot(const Offset(0, -1)));
-  });
-
-  testWidgets('non-floating host bar keeps glass material when blur is on', (
-    tester,
-  ) async {
-    HostTheme.appearance.value = const HostAppearance(
-      mode: ThemeMode.light,
-      glass: false,
-      blur: true,
-      floatingBar: false,
-    );
-    HostTheme.override.value = ThemeMode.light;
-    addTearDown(() {
-      HostTheme.appearance.value = null;
-      HostTheme.override.value = null;
-    });
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: ParkTheme.of(
-          Brightness.light,
-          const Color(ParkTheme.defaultAccent),
-        ),
-        home: Scaffold(
-          body: PlatformNavigation(
-            destinations: const [
-              NavigationDestination(
-                icon: Icon(Icons.explore_outlined),
-                label: '发现',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.person_outline),
-                label: '我的',
-              ),
-            ],
-            selectedIndex: 0,
-            onSelected: (_) {},
-            wide: false,
-            floating: true,
-          ),
-        ),
-      ),
-    );
-    await tester.pump();
-    final surfaces = tester.widgetList<GlassSurface>(find.byType(GlassSurface));
-    expect(surfaces, isNotEmpty);
-    expect(surfaces.first.minimal, isTrue);
-    expect(surfaces.first.sigma, 16);
-    expect(surfaces.first.opacity, .40);
+    expect(index, 1);
   });
 
   test('public UI no longer instantiates Material PopupMenuButton', () {

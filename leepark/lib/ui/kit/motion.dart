@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import 'catalog_wash.dart';
+import 'live_glass_scope.dart';
 import 'page_activity.dart';
 import 'tokens.dart';
 
@@ -99,25 +101,32 @@ class _ParkPageSwitcherState extends State<ParkPageSwitcher>
       indices.remove(to);
       indices.add(to);
     }
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        for (final i in indices)
-          _ParkSwitchLayer(
-            key: ValueKey<int>(i),
-            visible: animating ? (i == from || i == to) : i == active,
-            interactive: i == active,
-            // The root CatalogWashHost sits underneath the stack, so the
-            // outgoing page already shows the same wash; only the incoming
-            // layer needs an opaque replica while sliding over it.
-            showReplica: animating && i == to,
-            animation: animating && (i == from || i == to) ? _controller : null,
-            incoming: i == to,
-            direction: _direction,
-            outgoingFactor: widget.outgoingFactor,
-            child: widget.children[i],
-          ),
-      ],
+    return LiveGlassScope(
+      // 切页过程中暂停卡片实时玻璃采样，只保留轻量玻璃底，避免两层页面
+      // 同时每帧重绘多组 MiuixGlassPanel shader 造成掉帧。
+      paused: animating,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          for (final i in indices)
+            _ParkSwitchLayer(
+              key: ValueKey<int>(i),
+              visible: animating ? (i == from || i == to) : i == active,
+              interactive: i == active,
+              // The root CatalogWashHost sits underneath the stack, so the
+              // outgoing page already shows the same wash; only the incoming
+              // layer needs an opaque replica while sliding over it.
+              showReplica: animating && i == to,
+              animation: animating && (i == from || i == to)
+                  ? _controller
+                  : null,
+              incoming: i == to,
+              direction: _direction,
+              outgoingFactor: widget.outgoingFactor,
+              child: widget.children[i],
+            ),
+        ],
+      ),
     );
   }
 }
@@ -227,7 +236,20 @@ class _ParkRevealState extends State<ParkReveal>
   void initState() {
     super.initState();
     _controller = AnimationController(vsync: this, duration: widget.duration)
-      ..value = 1;
+      ..value = 1
+      ..addStatusListener(_statusChanged);
+  }
+
+  void _statusChanged(AnimationStatus status) {
+    if (status != AnimationStatus.completed) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() {});
+      });
+    } else if (mounted) {
+      setState(() {});
+    }
   }
 
   @override
@@ -246,6 +268,7 @@ class _ParkRevealState extends State<ParkReveal>
 
   @override
   void dispose() {
+    _controller.removeStatusListener(_statusChanged);
     _controller.dispose();
     super.dispose();
   }
@@ -259,12 +282,15 @@ class _ParkRevealState extends State<ParkReveal>
     // Slide only: wrapping the new page in FadeTransition forced a full-page
     // Opacity saveLayer on top of its first-frame mount. The light offset
     // keeps the swap readable without that extra compositing pass.
-    return SlideTransition(
-      position: Tween<Offset>(
-        begin: widget.offset,
-        end: Offset.zero,
-      ).animate(curved),
-      child: RepaintBoundary(child: widget.child),
+    return LiveGlassScope(
+      paused: _controller.isAnimating,
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: widget.offset,
+          end: Offset.zero,
+        ).animate(curved),
+        child: RepaintBoundary(child: widget.child),
+      ),
     );
   }
 }

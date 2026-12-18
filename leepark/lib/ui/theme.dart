@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../core/localization.dart';
 import '../core/platform_capabilities.dart';
 import 'kit/catalog_wash.dart';
+import 'kit/live_glass_scope.dart';
 import 'kit/tokens.dart';
 import 'miuix/miuix.dart';
 
@@ -79,7 +80,12 @@ class ParkPageTransitionsBuilder extends PageTransitionsBuilder {
       secondaryAnimation,
       Curves.easeOutCubic,
     );
-    Widget content = child;
+    final page = _RouteLiveGlassGate(
+      animation: animation,
+      secondaryAnimation: secondaryAnimation,
+      child: child,
+    );
+    Widget content = page;
     if (!route.isFirst) {
       // The page is transparent to the root glass wash; cover the previous
       // route with a cheap opaque replica only while it is sliding.
@@ -91,7 +97,7 @@ class ParkPageTransitionsBuilder extends PageTransitionsBuilder {
               child: _RouteTransitionBackdrop(animation: animation),
             ),
           ),
-          Positioned.fill(child: child),
+          Positioned.fill(child: page),
         ],
       );
     }
@@ -184,8 +190,83 @@ class DesktopPageTransitionsBuilder extends PageTransitionsBuilder {
   ) {
     if (MediaQuery.disableAnimationsOf(context)) return child;
     // 桌面只淡入新内容，不让两个大型页面同时平移、缩放与混合。
-    return FadeTransition(opacity: animation, child: child);
+    return FadeTransition(
+      opacity: animation,
+      child: _RouteLiveGlassGate(
+        animation: animation,
+        secondaryAnimation: secondaryAnimation,
+        child: child,
+      ),
+    );
   }
+}
+
+/// 路由转场期间暂停页面卡片的实时玻璃采样，结束后恢复。
+class _RouteLiveGlassGate extends StatefulWidget {
+  const _RouteLiveGlassGate({
+    required this.animation,
+    required this.secondaryAnimation,
+    required this.child,
+  });
+
+  final Animation<double> animation;
+  final Animation<double> secondaryAnimation;
+  final Widget child;
+
+  @override
+  State<_RouteLiveGlassGate> createState() => _RouteLiveGlassGateState();
+}
+
+class _RouteLiveGlassGateState extends State<_RouteLiveGlassGate> {
+  bool _paused = false;
+
+  static bool _isAnimating(Animation<double> animation) {
+    final status = animation.status;
+    return status == AnimationStatus.forward ||
+        status == AnimationStatus.reverse;
+  }
+
+  bool get _computePaused =>
+      _isAnimating(widget.animation) || _isAnimating(widget.secondaryAnimation);
+
+  @override
+  void initState() {
+    super.initState();
+    _paused = _computePaused;
+    widget.animation.addStatusListener(_statusChanged);
+    widget.secondaryAnimation.addStatusListener(_statusChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _RouteLiveGlassGate oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animation != widget.animation) {
+      oldWidget.animation.removeStatusListener(_statusChanged);
+      widget.animation.addStatusListener(_statusChanged);
+    }
+    if (oldWidget.secondaryAnimation != widget.secondaryAnimation) {
+      oldWidget.secondaryAnimation.removeStatusListener(_statusChanged);
+      widget.secondaryAnimation.addStatusListener(_statusChanged);
+    }
+    _paused = _computePaused;
+  }
+
+  void _statusChanged(AnimationStatus _) {
+    if (!mounted) return;
+    final next = _computePaused;
+    if (next != _paused) setState(() => _paused = next);
+  }
+
+  @override
+  void dispose() {
+    widget.animation.removeStatusListener(_statusChanged);
+    widget.secondaryAnimation.removeStatusListener(_statusChanged);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      LiveGlassScope(paused: _paused, child: widget.child);
 }
 
 /// The app's visual language (docs/DESIGN.md): warm neutral surfaces so covers carry the color,

@@ -57,7 +57,7 @@ LeePark は独立した `:leepark` プロセスで動くので、メインプレ
 
 ## ビルド
 
-現在の開発版は **1.7.257**（versionCode `282`）、`minSdk 26`、既定では `arm64-v8a` のみビルド。どのストアにも載っておらず、ワンタップで落とせる公式 Release もありません。自分でビルドするか、信頼できる人からテスト版をもらってください。
+現在の開発版は **1.7.258**（versionCode `283`）、`minSdk 26`、既定では `arm64-v8a` のみビルド。どのストアにも載っておらず、ワンタップで落とせる公式 Release もありません。自分でビルドするか、信頼できる人からテスト版をもらってください。
 
 準備：Android SDK（`compileSdk 37.2`、`targetSdk 36`）と JDK 17 以上。Flutter 3.50.x（Dart 3.14+）と Python 3。Rust / Cargo、Android NDK、`bash`（Windows は Git Bash か WSL）。
 

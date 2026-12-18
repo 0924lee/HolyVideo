@@ -16,3 +16,4 @@ export 'toolbar_actions.dart';
 export 'toolbar_button.dart';
 export 'glass.dart';
 export 'glass_menu_button.dart';
+export 'live_glass_scope.dart';

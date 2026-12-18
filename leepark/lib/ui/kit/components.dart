@@ -11,6 +11,7 @@ import '../miuix/miuix.dart';
 import '../theme.dart';
 import 'adaptive_sheet.dart';
 import 'glass.dart';
+import 'live_glass_scope.dart';
 import 'tokens.dart';
 
 /// 页面横向视口的固定留白；内边距放在滚动视口外，滑动时内容也不会侵入。
@@ -188,7 +189,10 @@ class _GlassHeaderWashState extends State<_GlassHeaderWash> {
   @override
   Widget build(BuildContext context) {
     final base = context.colors.surface;
-    final reduced = _routeAnimating || MediaQuery.disableAnimationsOf(context);
+    final reduced =
+        _routeAnimating ||
+        MediaQuery.disableAnimationsOf(context) ||
+        LiveGlassScope.isPausedOf(context);
     final sigma = reduced ? 0.0 : 24.0;
     // 宿主 GlassTopAppBar bandBrush：与宿主同样的 stops 与透明度。
     final tint = LinearGradient(

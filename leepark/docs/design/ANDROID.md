@@ -45,7 +45,7 @@
 - 依赖锁定 `flutter_miuix: 1.4.0`，所有 Miuix API 经 `lib/ui/miuix/miuix.dart` 统一导入和桥接；其他界面文件不得直接导入 `package:flutter_miuix/`，由 `tools/check_styles.mjs` 约束。
 - 宿主 `LeeParkThemeSnapshot` 写入 JSON 外观快照（兼容旧版纯文本主题），同步 `theme / monet / blur / glass / floatingBar / customBackground / backgroundOpacity / accent`。宿主在原生侧按 Android 版本策略计算生效值：Monet 需 Android 12（API 31），模糊与液态玻璃需 Android 13（API 33），不满足时回退默认配色或实色。
 - LeePark 的 `HostAppearance` 解析快照，包括 `customBackground` 与 `backgroundOpacity`；`HolyMiuixTheme` 同时向下提供 `MiuixTheme` 与同步后的 Material `Theme`。宿主模式下外观设置页展示宿主当前外观摘要，不再提供与宿主冲突的本地强调色/玻璃开关；独立运行时保留本地外观设置。
-- 宿主底栏/顶栏的模糊与液态玻璃开关遵循快照中的生效值；页面背景、卡片、按钮与弹层的 Miuix 玻璃对齐宿主设置页的 `CatalogGlassCard` / `catalogPageGlass`，在着色器支持时始终启用。卡片与控件（包括滚动网格/货架中的卡片）通过官方 `flutter_miuix` `MiuixGlassPanel` 实时渲染，使用宿主 `GlassCard` 圆角 20dp、暗色约 7.8% 白色薄纱/亮色约 55% 容器薄纱、低对比细边与无阴影；浮层菜单与弹层继续使用实时 `BackdropFilter` 采样。着色器不可用时由 `flutter_miuix` 自动回退到模糊/半透明实色表面；`PerformanceGovernor` 只降级骨架流光等非玻璃动画，不关闭液态玻璃或实时模糊。`MiuixTextField` 等依赖真实 `Material` 祖先的 Miuix 组件只在 Material 页面内使用。
+- 宿主底栏/顶栏的模糊与液态玻璃开关遵循快照中的生效值；页面背景、卡片、按钮与弹层的 Miuix 玻璃对齐宿主设置页的 `CatalogGlassCard` / `catalogPageGlass`，在着色器支持时始终启用。卡片与控件（包括滚动网格/货架中的卡片）通过官方 `flutter_miuix` `MiuixGlassPanel` 实时渲染，使用宿主 `GlassCard` 圆角 20dp、暗色约 7.8% 白色薄纱/亮色约 55% 容器薄纱、低对比细边与无阴影；页面/内容转场期间通过 `LiveGlassScope` 暂停实时玻璃采样，只保留轻量玻璃底，结束后恢复并复用缓存纹理。浮层菜单与弹层继续使用实时 `BackdropFilter` 采样。着色器不可用时由 `flutter_miuix` 自动回退到模糊/半透明实色表面；`PerformanceGovernor` 只降级骨架流光等非玻璃动画，不关闭滚动卡片的实时玻璃。`MiuixTextField` 等依赖真实 `Material` 祖先的 Miuix 组件只在 Material 页面内使用。
 
 ### 文字
 
@@ -72,7 +72,7 @@
 动效时长通过 `Motion.of(context, …)` 取得，系统开启“移除动画”时为零。动效只表达状态：页面进入、弹层出现、控制层显隐、选中切换、空状态出现（`FadeIn`）；不做装饰性循环动画。
 
 - 页面路由转场对齐宿主 `CatalogPageSlide`：整页从右侧滑入（RTL 镜像，进入 528ms、退出 429ms，与宿主放慢后的节奏一致，`Cubic(0.22, 1, 0.36, 1)`），下层页面轻微视差左移；只对已隔离的 `RepaintBoundary` 做合成层位移，转场期间由 `CatalogWashReplica` 提供不透明 wash 底层。
-- 主壳层与收藏/更新分段使用 `ParkPageSwitcher`：保留全部页面状态，切页时新页横向滑入、旧页按 28% 宽度拖尾，仅绘制新/旧两层并保持稳定 `ValueKey`，转场只给入场层挂不透明 wash 副本；非活跃页关闭 Hero 扫描并由页面活跃信号暂停重订阅。发现目的地与桌面设置分区使用 `ParkReveal` 只做轻量位移进入，不再给整页套淡入离屏层。路由转场中关闭顶栏实时模糊，结束后恢复。
+- 主壳层与收藏/更新分段使用 `ParkPageSwitcher`：保留全部页面状态，切页时新页横向滑入、旧页按 28% 宽度拖尾，仅绘制新/旧两层并保持稳定 `ValueKey`，转场只给入场层挂不透明 wash 副本；非活跃页关闭 Hero 扫描并由页面活跃信号暂停重订阅。发现目的地与桌面设置分区使用 `ParkReveal` 只做轻量位移进入，不再给整页套淡入离屏层。切页、内容切换与路由转场期间通过 `LiveGlassScope` 暂停页面卡片实时玻璃和顶栏实时模糊，结束后恢复。
 
 ## 组件
 
@@ -92,7 +92,7 @@
 | `ParkSearchField` | 发现页和搜索页共用的玻璃搜索框（中性容器半透明底、细亮边与聚焦强调色描边）；只读时作为入口 |
 | `confirmAction` | 确认对话框（对齐宿主 `PromptDialog`：16dp 连续圆角、实色 `surfaceContainer` Card、18/w600 标题）；删除等不可撤销操作用 `destructive: true` |
 | `showChoiceSheet` | 从一组选项中选一个的玻璃底部弹层（清晰度、倍速、设置项的取值）：底部 28dp 连续圆角、实时背景模糊、手绘拖拽条、当前项强调色调高亮并显示勾号 |
-| `HolyGlassSurface` / `HolyGlass` | 统一玻璃材质层：按卡片/控件/浮层三档对齐宿主 token；卡片/控件使用官方 `MiuixGlassPanel` 实时玻璃（含滚动中的卡片），浮层使用实时 `BackdropFilter`；低对比边缘、克制柔光，卡片无阴影 |
+| `HolyGlassSurface` / `HolyGlass` | 统一玻璃材质层：按卡片/控件/浮层三档对齐宿主 token；卡片/控件使用官方 `MiuixGlassPanel` 实时玻璃（含滚动中的卡片），转场期间暂停采样只绘制轻量玻璃底；浮层使用实时 `BackdropFilter`；低对比边缘、克制柔光，卡片无阴影 |
 | `ParkPageSwitcher` / `ParkReveal` | 保留页面状态的横向切页组件与仅位移的原地内容进入组件；入场层使用 `CatalogWashReplica` 遮住下层透明页面，`RepaintBoundary` 隔离页面避免转场重绘 |
 | `SettingsChoice` | 多项设置取值使用标准设置行，展示标题、当前值与右箭头，点击整行打开 `showChoiceSheet`；备份、订阅间隔与阅读点击区域共用此组件，不另造裸下拉框。布尔设置使用 Android `SwitchListTile.adaptive`（Miuix 主题轨道/圆点）或 `ListRow` + `ParkSwitch`，不为两个互补状态增加选择层级 |
 | `ParkRefresh` | 下拉刷新，开始刷新时轻触感，不额外占用内容上方的一行 |
@@ -122,7 +122,7 @@
 - 一级导航四项：发现 / 收藏 / 下载 / 我的。完整浏览历史从发现页“继续看 → 全部”进入。Android 手机使用底部导航，平板在宽度 ≥ 840 dp 且短边 ≥ 600 dp 时使用侧栏。手机横屏不因宽度增加而变成侧栏导航。折叠和展开时保留当前标签页及其内容；系统报告横贯窗口的物理铰链或半开折痕时，单窗页面在较大的连续区域内按实际宽度排版，平放的无阻挡折痕允许内容跨越。作品详情通过完整路由打开，宽屏下封面、元信息和正文按可用空间重新排版。
 - Android 界面统一使用 Miuix / HolyVideo 观感：LeePark 保留现有页面布局，但颜色、圆角、文字、开关、菜单、对话框、底部弹层、Snackbar 与底栏全部走 Miuix 主题与 `flutter_miuix` 适配层。一级大标题与二级标题栏保持左对齐；工具栏放不下时收进带文字的“更多”菜单，不能挤掉标题或让操作消失。紧凑窗口的选择与操作面板采用底部弹层，宽屏面板居中，长内容在面板内滚动。
 - 一级页面与设置分区使用 `PageHeader`；详情、视频、阅读等二级页面可使用页面自己的头部，其余二级页面使用主题后的 `AppBar`。
-- 底栏使用液态玻璃胶囊（`LiquidGlassSurface`）：边缘窄带折射 + blur(4) + `surfaceContainer@0.4` 薄 tint、EdgeStroke 风格白色 12% 方向高光、无可加顶部 sheen 与额外投影；支持按压缩放/拉伸、图标 1.2x、拖动跨 tab 的透镜与随窗口方向变化的重力高光。关闭悬浮底栏时仍按宿主外观保留玻璃/模糊材质，非液态模糊使用 sigma 16 裸模糊与 40% tint。两套材质都不因 `PerformanceGovernor` 自动关闭。
+- 底栏恢复 1.7.256 的样式与实现：悬浮胶囊使用自写 RuntimeShader 液态玻璃（边缘折射与高光、顶部 sheen、细白描边、双层阴影），选中透镜随弹簧滑动，tab 使用 `InkWell` 按压反馈；关闭悬浮底栏时按宿主外观使用固定栏，非液态模式回落 `GlassSurface`。
 - 页面左右边距统一 `Gap.page`。窄屏、大字体、文本展开和长列表滚动都要检查。
 - 同页的说明、区块标题、筛选项和列表使用同一内容边界；外层已设置页面边距时，内部列表行不再重复叠加页面边距。控件内部间距和图标触摸区域独立处理。
 - 同一行的短标签、按钮与图标按垂直中心对齐；正文段落与多行说明按阅读顺序排列。相关操作与正文之间使用一致的 `Gap.m`，相邻按钮至少留出 `Gap.s`，标题与右侧操作留出 `Gap.m`，不能紧贴或依赖文字自身空白。

@@ -580,11 +580,7 @@ void main() {
         ),
       ),
     );
-    expect(
-      find.byType(GlassSurface).evaluate().isNotEmpty ||
-          find.byType(LiquidGlassSurface).evaluate().isNotEmpty,
-      isTrue,
-    );
+    expect(find.byType(GlassSurface), findsNothing);
     expect(find.text('发现'), findsOneWidget);
     await tester.tap(find.text('我的'));
     expect(selected, 1);
