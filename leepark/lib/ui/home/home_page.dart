@@ -7,7 +7,6 @@ import '../../core/localization.dart';
 import '../../core/models.dart';
 import '../../core/settings.dart';
 import '../../engine/source_manager.dart';
-import '../../library/library.dart';
 import '../discovery_navigation.dart';
 import '../history/history_page.dart';
 import '../history/recent_history.dart';
@@ -35,10 +34,11 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with PageActivityAware {
   static const double _toolbarHeight = 56;
 
   bool _showBlocked = false;
+  bool _listening = false;
   final _localDestination = ValueNotifier(const DiscoveryDestination.all());
   final _categorySources = <SourceCategory, String>{};
   late final Listenable _settings = AppSettings.instance.watch(const {
@@ -58,6 +58,29 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     _destination.addListener(_changed);
+    _listen();
+  }
+
+  void _listen() {
+    if (_listening) return;
+    _changes.addListener(_changed);
+    _listening = true;
+  }
+
+  void _unlisten() {
+    if (!_listening) return;
+    _changes.removeListener(_changed);
+    _listening = false;
+  }
+
+  @override
+  void onPageActivityChanged(bool active) {
+    if (active) {
+      _listen();
+      if (mounted) setState(() {});
+    } else {
+      _unlisten();
+    }
   }
 
   @override
@@ -87,6 +110,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    _unlisten();
     _destination.removeListener(_changed);
     _localDestination.dispose();
     super.dispose();
@@ -95,18 +119,12 @@ class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
     final selected = _destination.value;
-    return ListenableBuilder(
-      listenable: _changes,
-      builder: (context, _) => Scaffold(
-        // 透明：让发现页封面能画进悬浮底栏采样区，不再被 Scaffold 实心 surface 盖死。
-        backgroundColor: Colors.transparent,
-        extendBodyBehindAppBar: true,
-        appBar: _header(context, selected),
-        body: ParkReveal(
-          identity: selected.key,
-          child: _body(context, selected),
-        ),
-      ),
+    return Scaffold(
+      // 透明：让发现页封面能画进悬浮底栏采样区，不再被 Scaffold 实心 surface 盖死。
+      backgroundColor: Colors.transparent,
+      extendBodyBehindAppBar: true,
+      appBar: _header(context, selected),
+      body: ParkReveal(identity: selected.key, child: _body(context, selected)),
     );
   }
 
@@ -237,7 +255,7 @@ class _HomePageState extends State<HomePage> {
           ),
           icon: const Icon(Icons.search_rounded),
         ),
-        PopupMenuButton<int>(
+        GlassMenuButton<int>(
           tooltip: tr('更多'),
           icon: const Icon(Icons.more_horiz_rounded),
           padding: EdgeInsets.zero,
@@ -298,7 +316,7 @@ class _HomePageState extends State<HomePage> {
         tr('搜图'),
         () => Nav.push(context, const ReverseSearchPage()),
       ),
-      PopupMenuButton<int>(
+      GlassMenuButton<int>(
         tooltip: tr('更多'),
         icon: const Icon(Icons.more_horiz_rounded),
         padding: EdgeInsets.zero,
@@ -392,17 +410,11 @@ class _HomePageState extends State<HomePage> {
           SliverToBoxAdapter(child: _dataSaverNote(context))
         else
           HomeHistorySliver(
-            child: ListenableBuilder(
-              listenable: Listenable.merge([
-                Library.instance.collection(LibraryCollection.history),
-                sm,
-              ]),
-              builder: (context, _) => RecentHistory(
-                showBlocked: _showBlocked,
-                scope: const ContentScope.all(),
-                limit: 20,
-                onOpenHistory: () => _history(const ContentScope.all()),
-              ),
+            child: RecentHistory(
+              showBlocked: _showBlocked,
+              scope: const ContentScope.all(),
+              limit: 20,
+              onOpenHistory: () => _history(const ContentScope.all()),
             ),
           ),
         SliverToBoxAdapter(
@@ -554,7 +566,7 @@ class _HomePageState extends State<HomePage> {
       padding: const EdgeInsets.fromLTRB(Gap.page, Gap.m, Gap.page, 0),
       child: HolyGlassSurface(
         variant: HolyGlassVariant.card,
-        shape: const RoundedSuperellipseBorder(borderRadius: Radii.medium),
+        shape: const RoundedSuperellipseBorder(borderRadius: Radii.cardRadius),
         fillColor: Theme.of(context).cardColor,
         clip: true,
         child: Material(
@@ -652,7 +664,7 @@ class _CategoryTile extends StatelessWidget {
       excludeSemantics: true,
       child: HolyGlassSurface(
         variant: HolyGlassVariant.card,
-        shape: const RoundedSuperellipseBorder(borderRadius: Radii.medium),
+        shape: const RoundedSuperellipseBorder(borderRadius: Radii.cardRadius),
         fillColor: Theme.of(context).cardColor,
         clip: true,
         child: Material(

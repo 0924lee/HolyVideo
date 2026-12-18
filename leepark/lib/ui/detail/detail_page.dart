@@ -22,6 +22,7 @@ import '../comments/comments_page.dart';
 import '../game/game_resources.dart';
 import '../game/online_game_page.dart';
 import '../kit/adaptive_sheet.dart';
+import '../kit/page_activity.dart';
 import '../nav.dart';
 import '../theme.dart';
 import '../voice/voice_attachment_page.dart';
@@ -64,7 +65,8 @@ class DetailPage extends StatefulWidget {
   State<DetailPage> createState() => _DetailPageState();
 }
 
-class _DetailPageState extends State<DetailPage> with RouteAware {
+class _DetailPageState extends State<DetailPage>
+    with RouteAware, PageActivityAware {
   WorkDetail? _detail;
   Object? _error;
   bool _showBlocked = false;
@@ -75,6 +77,19 @@ class _DetailPageState extends State<DetailPage> with RouteAware {
   CancelToken? _request;
   StreamSubscription<String>? _authentication;
   PageRoute<dynamic>? _route;
+  Animation<double>? _routeAnimation;
+  bool _routeSettled = true;
+  VoidCallback? _pendingApply;
+  bool _globalListening = false;
+  late final Listenable _global = Listenable.merge([
+    TagBlocklist.changes,
+    DownloadManager.instance.structure,
+  ]);
+  static const _idle = IdleListenable();
+  late final Listenable _actionListenable = Listenable.merge([
+    Library.instance.collection(LibraryCollection.favorites),
+    DownloadManager.instance.structure,
+  ]);
   bool _refreshOnReturn = false;
   CancelToken? _prefetchCancel;
   String? _prefetchIdentity;
@@ -99,6 +114,7 @@ class _DetailPageState extends State<DetailPage> with RouteAware {
   @override
   void initState() {
     super.initState();
+    _listenGlobal();
     PendingDisposals.instance.add(
       Library.instance.loadChapters(_uid).then<void>((_) {}),
     );
@@ -120,8 +136,72 @@ class _DetailPageState extends State<DetailPage> with RouteAware {
     final route = ModalRoute.of(context);
     if (identical(route, _route)) return;
     Nav.routeObserver.unsubscribe(this);
+    _routeAnimation?.removeStatusListener(_onRouteStatus);
     _route = route is PageRoute<dynamic> ? route : null;
+    _routeAnimation = _route?.animation;
+    _routeAnimation?.addStatusListener(_onRouteStatus);
+    _routeSettled = !_isRouteAnimating(_routeAnimation?.status);
     if (_route case final route?) Nav.routeObserver.subscribe(this, route);
+    _flushPending();
+  }
+
+  static bool _isRouteAnimating(AnimationStatus? status) =>
+      status == AnimationStatus.forward || status == AnimationStatus.reverse;
+
+  void _onRouteStatus(AnimationStatus status) {
+    final settled = !_isRouteAnimating(status);
+    if (settled) {
+      _routeSettled = true;
+      _flushPending();
+    } else {
+      _routeSettled = false;
+    }
+  }
+
+  void _listenGlobal() {
+    if (_globalListening) return;
+    _global.addListener(_globalChanged);
+    _globalListening = true;
+  }
+
+  void _unlistenGlobal() {
+    if (!_globalListening) return;
+    _global.removeListener(_globalChanged);
+    _globalListening = false;
+  }
+
+  void _globalChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void onPageActivityChanged(bool active) {
+    if (active) {
+      _listenGlobal();
+      _flushPending();
+      if (mounted) setState(() {});
+    } else {
+      _unlistenGlobal();
+    }
+  }
+
+  /// Applies async detail updates only after the route slide settles and the
+  /// page is active, keeping the 528ms transition free of full-page rebuilds.
+  void _applyWhenSettled(VoidCallback action) {
+    if (_routeSettled && pageActive && mounted) {
+      _pendingApply = null;
+      action();
+      return;
+    }
+    _pendingApply = action;
+  }
+
+  void _flushPending() {
+    if (!mounted || !_routeSettled || !pageActive) return;
+    final action = _pendingApply;
+    if (action == null) return;
+    _pendingApply = null;
+    action();
   }
 
   @override
@@ -134,9 +214,12 @@ class _DetailPageState extends State<DetailPage> with RouteAware {
 
   @override
   void didPopNext() {
-    if (!_refreshOnReturn) return;
-    _refreshOnReturn = false;
-    unawaited(_load());
+    if (_refreshOnReturn) {
+      _refreshOnReturn = false;
+      unawaited(_load());
+      return;
+    }
+    _flushPending();
   }
 
   /// Keeps the stored chapter list (and with it read state and library updates) in step with the site.
@@ -256,16 +339,19 @@ class _DetailPageState extends State<DetailPage> with RouteAware {
         widget.source,
         widget.id,
       );
-      setState(
-        () => d == null
-            ? _error = SourceError('NOT_FOUND', '本地文件已被删除')
-            : _detail = d,
-      );
-      _refreshing = false;
-      if (d != null) {
-        Library.instance.recordVisit(d.toItem());
-        PendingDisposals.instance.add(_syncChapters(d));
-      }
+      _applyWhenSettled(() {
+        if (!mounted || !identical(_request, request)) return;
+        setState(
+          () => d == null
+              ? _error = SourceError('NOT_FOUND', '本地文件已被删除')
+              : _detail = d,
+        );
+        _refreshing = false;
+        if (d != null) {
+          Library.instance.recordVisit(d.toItem());
+          PendingDisposals.instance.add(_syncChapters(d));
+        }
+      });
       return;
     }
     try {
@@ -275,24 +361,39 @@ class _DetailPageState extends State<DetailPage> with RouteAware {
         preview: widget.preview,
         cancelToken: request,
         onCached: (cached) {
-          if (mounted && identical(_request, request) && !request.isCancelled) {
+          if (!mounted ||
+              !identical(_request, request) ||
+              request.isCancelled) {
+            return;
+          }
+          _applyWhenSettled(() {
+            if (!mounted ||
+                !identical(_request, request) ||
+                request.isCancelled) {
+              return;
+            }
             setState(() {
               _detail = cached;
             });
             _schedulePrefetch(cached);
-          }
+          });
         },
       );
       if (!mounted || request.isCancelled || !identical(_request, request)) {
         return;
       }
-      setState(() {
-        _detail = d;
-        _refreshing = false;
+      _applyWhenSettled(() {
+        if (!mounted || request.isCancelled || !identical(_request, request)) {
+          return;
+        }
+        setState(() {
+          _detail = d;
+          _refreshing = false;
+        });
+        Library.instance.recordVisit(d.toItem());
+        PendingDisposals.instance.add(_syncChapters(d));
+        _schedulePrefetch(d);
       });
-      Library.instance.recordVisit(d.toItem());
-      PendingDisposals.instance.add(_syncChapters(d));
-      _schedulePrefetch(d);
     } catch (e) {
       if (!mounted || request.isCancelled || !identical(_request, request)) {
         return;
@@ -306,22 +407,29 @@ class _DetailPageState extends State<DetailPage> with RouteAware {
         widget.source,
         widget.id,
       );
-      if (offline != null) {
-        setState(() {
-          _detail = offline;
-          _error = e;
-        });
-        context.toast(
-          tr('无法连接{source}，已打开离线下载的内容', {'source': _m?.name ?? ''}),
-        );
-        return;
-      }
-      setState(() => _error = e);
+      _applyWhenSettled(() {
+        if (!mounted || request.isCancelled || !identical(_request, request)) {
+          return;
+        }
+        if (offline != null) {
+          setState(() {
+            _detail = offline;
+            _error = e;
+          });
+          context.toast(
+            tr('无法连接{source}，已打开离线下载的内容', {'source': _m?.name ?? ''}),
+          );
+          return;
+        }
+        setState(() => _error = e);
+      });
     }
   }
 
   @override
   void dispose() {
+    _routeAnimation?.removeStatusListener(_onRouteStatus);
+    _unlistenGlobal();
     Nav.routeObserver.unsubscribe(this);
     _authentication?.cancel();
     _request?.cancel('detail page closed');
@@ -491,13 +599,8 @@ class _DetailPageState extends State<DetailPage> with RouteAware {
           }
         },
         child: Scaffold(
-          body: ListenableBuilder(
-            listenable: Listenable.merge([
-              Library.instance.work(_uid),
-              DownloadManager.instance.structure,
-              TagBlocklist.changes,
-            ]),
-            builder: (context, _) {
+          body: Builder(
+            builder: (context) {
               final rules = TagBlocklist.current();
               final blocked = _detail != null
                   ? rules.matchDetail(_detail!)
@@ -551,22 +654,25 @@ class _DetailPageState extends State<DetailPage> with RouteAware {
                           onRetry: _load,
                           compact: true,
                         ),
-                      DetailActionBar(
-                        item: _item,
-                        detail: _detail,
-                        kind: _kind,
-                        singlePage: _singlePage,
-                        allowDownload: !_isLive,
-                        onPrimary: _opensExternally && !_canOpenOriginal
-                            ? null
-                            : _continue,
-                        onDownload: () => downloadWork(
-                          context,
-                          _detail,
-                          _item,
-                          isVideo: _isVideo,
+                      ListenableBuilder(
+                        listenable: pageActive ? _actionListenable : _idle,
+                        builder: (context, _) => DetailActionBar(
+                          item: _item,
+                          detail: _detail,
+                          kind: _kind,
+                          singlePage: _singlePage,
+                          allowDownload: !_isLive,
+                          onPrimary: _opensExternally && !_canOpenOriginal
+                              ? null
+                              : _continue,
+                          onDownload: () => downloadWork(
+                            context,
+                            _detail,
+                            _item,
+                            isVideo: _isVideo,
+                          ),
+                          onMore: () => _more(context),
                         ),
-                        onMore: () => _more(context),
                       ),
                       if (_detail != null)
                         ..._overview(context, _detail!)

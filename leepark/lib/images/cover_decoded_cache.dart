@@ -8,8 +8,8 @@ class CoverDecodedCache {
   static bool _configured = false;
 
   /// 同时钉住的封面上限；超出按最久未触碰淘汰。
-  /// 内存策略按报告收敛，避免长列表浏览后常驻过多解码图。
-  static const int maxPins = 400;
+  /// 用户允许以内存换流畅度，上限提高到 600。
+  static const int maxPins = 600;
 
   static final Map<Object, _Pin> _pins = <Object, _Pin>{};
   static int _clock = 0;
@@ -37,9 +37,9 @@ class CoverDecodedCache {
     if (_configured) return;
     _configured = true;
     final cache = PaintingBinding.instance.imageCache;
-    // 收敛到 2000 张 / 256 MiB；超出按 ImageCache LRU 淘汰，降低 GC 与 LMK 风险。
-    if (cache.maximumSize < 2000) cache.maximumSize = 2000;
-    const targetBytes = 256 * 1024 * 1024; // 256 MiB
+    // 用户允许资源换流畅度：提高到 3000 张 / 384 MiB，减少回流重复解码。
+    if (cache.maximumSize < 3000) cache.maximumSize = 3000;
+    const targetBytes = 384 * 1024 * 1024;
     if (cache.maximumSizeBytes < targetBytes) {
       cache.maximumSizeBytes = targetBytes;
     }

@@ -57,7 +57,7 @@ El anfitrión usa Compose + Miuix: temas claro y oscuro, colores Monet en Androi
 
 ## Compilar
 
-Versión de desarrollo actual: **1.7.256** (versionCode `281`), `minSdk 26`, y por defecto solo compila `arm64-v8a`. No está en ninguna tienda ni hay un Release oficial de un clic; compílalo tú o consigue una compilación de prueba de alguien de confianza.
+Versión de desarrollo actual: **1.7.257** (versionCode `282`), `minSdk 26`, y por defecto solo compila `arm64-v8a`. No está en ninguna tienda ni hay un Release oficial de un clic; compílalo tú o consigue una compilación de prueba de alguien de confianza.
 
 Requisitos: Android SDK (`compileSdk 37.2`, `targetSdk 36`) y JDK 17+; Flutter 3.50.x (Dart 3.14+) y Python 3; Rust / Cargo, Android NDK y `bash` (en Windows, Git Bash o WSL).
 

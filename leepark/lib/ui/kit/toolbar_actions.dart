@@ -4,6 +4,7 @@ import '../../core/localization.dart';
 import '../theme.dart';
 import 'tokens.dart';
 import 'toolbar_button.dart';
+import '../kit/kit.dart';
 
 /// 标题栏动作保留明确名称，空间不足时统一收进可见的“更多”入口。
 class ToolbarAction {
@@ -60,7 +61,7 @@ class ToolbarActions extends StatelessWidget {
     }
     width += Gap.xs * (actions.length - 1);
     if (width > available) {
-      return PopupMenuButton<int>(
+      return GlassMenuButton<int>(
         tooltip: tr('更多'),
         popUpAnimationStyle: Motion.menu(context),
         onSelected: (index) => actions[index].onPressed?.call(),

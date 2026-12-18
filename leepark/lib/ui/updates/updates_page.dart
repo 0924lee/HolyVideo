@@ -10,6 +10,7 @@ import '../../core/settings.dart';
 import '../../library/downloads.dart';
 import '../../library/library.dart';
 import '../../library/updater.dart';
+import '../kit/kit.dart';
 import '../library/shelf_components.dart';
 import '../nav.dart';
 import '../subscriptions/subscription_updates_page.dart';
@@ -25,12 +26,13 @@ class UpdatesPage extends StatefulWidget {
   State<UpdatesPage> createState() => _UpdatesPageState();
 }
 
-class _UpdatesPageState extends State<UpdatesPage> {
+class _UpdatesPageState extends State<UpdatesPage> with PageActivityAware {
   List<UpdateEntry>? _entries;
   final Set<String> _selected = {};
   Timer? _debounce;
   int _reloadGeneration = 0;
   bool _loadFailed = false;
+  bool _listening = false;
 
   static String _keyOf(UpdateEntry e) =>
       '${e.item.uid}\u0000${e.chapter.chapterId}';
@@ -44,20 +46,46 @@ class _UpdatesPageState extends State<UpdatesPage> {
   @override
   void initState() {
     super.initState();
+    _listen();
     _reload();
+  }
+
+  void _listen() {
+    if (_listening) return;
     _library.addListener(_scheduleReload);
     LibraryUpdater.instance.addListener(_scheduleReload);
+    _listening = true;
+  }
+
+  void _unlisten() {
+    if (!_listening) return;
+    _library.removeListener(_scheduleReload);
+    LibraryUpdater.instance.removeListener(_scheduleReload);
+    _listening = false;
+  }
+
+  @override
+  void onPageActivityChanged(bool active) {
+    if (active) {
+      _listen();
+      unawaited(_reload());
+    } else {
+      _unlisten();
+      _debounce?.cancel();
+      _debounce = null;
+      ++_reloadGeneration;
+    }
   }
 
   @override
   void dispose() {
-    _library.removeListener(_scheduleReload);
-    LibraryUpdater.instance.removeListener(_scheduleReload);
+    _unlisten();
     _debounce?.cancel();
     super.dispose();
   }
 
   void _scheduleReload() {
+    if (!pageActive || !mounted) return;
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 400), _reload);
   }
@@ -383,6 +411,7 @@ class _UpdatesPageState extends State<UpdatesPage> {
                         source: e.item.source,
                         url: e.item.cover,
                         sourceBlurred: e.item.json['coverBlurred'] == true,
+                        decodeSize: const Size(46, 62),
                       ),
                     ),
                   ),

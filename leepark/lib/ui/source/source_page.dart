@@ -28,8 +28,8 @@ import '../widgets/filter_controller.dart';
 import '../widgets/image_scroll_binder.dart';
 import '../widgets/paged_grid.dart';
 import '../widgets/result_visibility.dart';
-import '../widgets/sliver_cross_axis_builder.dart';
 import '../widgets/source_account_strip.dart';
+import '../kit/kit.dart';
 
 /// A single source's own entry: one tab per feed (latest, ranking, categories…), each with the
 /// source's native filters in a shared sheet beside the tabs.
@@ -58,8 +58,10 @@ class _SourcePageState extends State<SourcePage> {
 
   final _feedKeys = <String, GlobalKey<_FeedTabState>>{};
   TabController? _tabs;
-  int _activeFeed = 0;
-  bool _tabsSettled = true;
+  final ValueNotifier<int> _activeFeedNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<bool> _tabsSettledNotifier = ValueNotifier<bool>(true);
+  int get _activeFeed => _activeFeedNotifier.value;
+  bool get _tabsSettled => _tabsSettledNotifier.value;
   int _settleGeneration = 0;
 
   @override
@@ -75,8 +77,8 @@ class _SourcePageState extends State<SourcePage> {
     if (_tabs == controller) return;
     _tabs?.removeListener(_onTabsChanged);
     _tabs = controller;
-    _activeFeed = controller.index;
-    _tabsSettled = !controller.indexIsChanging;
+    _activeFeedNotifier.value = controller.index;
+    _tabsSettledNotifier.value = !controller.indexIsChanging;
     controller.addListener(_onTabsChanged);
     if (_tabsSettled) {
       _scheduleAdjacentPrefetch();
@@ -100,12 +102,11 @@ class _SourcePageState extends State<SourcePage> {
     }
     final changed = index != _activeFeed || settled != _tabsSettled;
     if (!changed) return;
-    // 仅当分类索引或 settled 变化时重建；保留原语义。
-    setState(() {
-      _activeFeed = index;
-      _tabsSettled = settled;
-      if (settled) _settleGeneration++;
-    });
+    // Notify each FeedTab through value listenables so the parent page,
+    // TabBar and sibling feed wrappers are not rebuilt on every tab edge.
+    _activeFeedNotifier.value = index;
+    _tabsSettledNotifier.value = settled;
+    if (settled) _settleGeneration++;
     if (settled) {
       _scheduleAdjacentPrefetch();
       final feeds = _feeds;
@@ -161,6 +162,8 @@ class _SourcePageState extends State<SourcePage> {
   @override
   void dispose() {
     WorkScheduler.instance.cancelBackground(_prefetchKey);
+    _activeFeedNotifier.dispose();
+    _tabsSettledNotifier.dispose();
     if (_tabPressure) {
       _tabPressure = false;
       ImageScrollPressure.leave();
@@ -363,7 +366,7 @@ class _SourcePageState extends State<SourcePage> {
                       onPressed: () =>
                           Nav.openSourceSearch(context, widget.sourceKey),
                     ),
-                  PopupMenuButton<String>(
+                  GlassMenuButton<String>(
                     tooltip: tr('更多'),
                     itemBuilder: (context) => [
                       if (m.can('subscription'))
@@ -455,11 +458,9 @@ class _SourcePageState extends State<SourcePage> {
                             listMode: _listMode,
                             hidePreviews: _hidePreviews,
                             showBlocked: _showBlocked,
-                            isActive: i == _activeFeed,
-                            allowCoverReveal: i == _activeFeed && _tabsSettled,
-                            retainDecodedCovers:
-                                i == _activeFeed ||
-                                (i - _activeFeed).abs() == 1,
+                            activeFeed: _activeFeedNotifier,
+                            tabsSettled: _tabsSettledNotifier,
+                            feedIndex: i,
                             onFiltersChanged: () => setState(() {}),
                           ),
                         for (final joined in joinedTabs)
@@ -490,6 +491,9 @@ class FeedTab extends StatefulWidget {
     this.isActive = true,
     this.allowCoverReveal = true,
     this.retainDecodedCovers = true,
+    this.activeFeed,
+    this.tabsSettled,
+    this.feedIndex = 0,
     this.sourceManager,
     this.onFiltersChanged,
   });
@@ -506,6 +510,11 @@ class FeedTab extends StatefulWidget {
   /// 当前或邻接分类保留已解码封面；更远的 KeepAlive tab 回收显存/ImageCache。
   final bool retainDecodedCovers;
 
+  /// 源页签切换通过 ValueListenable 驱动单个 FeedTab，避免重建整个源页。
+  final ValueListenable<int>? activeFeed;
+  final ValueListenable<bool>? tabsSettled;
+  final int feedIndex;
+
   @override
   State<FeedTab> createState() => _FeedTabState();
 }
@@ -515,9 +524,52 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
   String _configuration = '';
   BuildContext? _scrollContext;
   bool _started = false;
-  bool _coversEverRevealed = false;
   bool _cachePrefetchStarted = false;
+  late bool _isActive;
+  late bool _allowCoverReveal;
+  late bool _retainDecodedCovers;
   SourceManager get _sources => widget.sourceManager ?? SourceManager.instance;
+
+  void _evalTabState() {
+    final settled = widget.tabsSettled?.value ?? true;
+    _isActive = widget.activeFeed != null
+        ? widget.activeFeed!.value == widget.feedIndex
+        : widget.isActive;
+    _allowCoverReveal = widget.activeFeed != null
+        ? _isActive && settled
+        : widget.allowCoverReveal;
+    _retainDecodedCovers = widget.activeFeed != null
+        ? widget.activeFeed!.value == widget.feedIndex ||
+              (widget.activeFeed!.value - widget.feedIndex).abs() == 1
+        : widget.retainDecodedCovers;
+  }
+
+  void _bindTabListeners() {
+    widget.activeFeed?.removeListener(_onTabStateChanged);
+    widget.tabsSettled?.removeListener(_onTabStateChanged);
+    widget.activeFeed?.addListener(_onTabStateChanged);
+    widget.tabsSettled?.addListener(_onTabStateChanged);
+  }
+
+  void _onTabStateChanged() {
+    if (!mounted) return;
+    final prevActive = _isActive;
+    final prevReveal = _allowCoverReveal;
+    final prevRetain = _retainDecodedCovers;
+    _evalTabState();
+    if (prevActive == _isActive &&
+        prevReveal == _allowCoverReveal &&
+        prevRetain == _retainDecodedCovers) {
+      return;
+    }
+    setState(() {});
+    if (_isActive && !prevActive && !_started) {
+      _started = true;
+      unawaited(_controller.loadMore());
+    }
+    if (prevRetain && !_retainDecodedCovers) _scheduleIdleCoverRecycle();
+  }
+
   void _configurationChanged() {
     final next = jsonEncode(_sources.settingsOf(widget.source.key));
     if (_configuration == next) return;
@@ -535,8 +587,9 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
     );
     _controller.hidePreviews = widget.hidePreviews;
     _controller.showBlocked = widget.showBlocked;
-    _coversEverRevealed = widget.allowCoverReveal;
-    _started = widget.isActive;
+    _evalTabState();
+    _bindTabListeners();
+    _started = _isActive;
     _options = widget.feed.defaultOptions();
     final sources = widget.sourceManager ?? SourceManager.instance;
     _initialFilters = FilterController(
@@ -672,7 +725,7 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
     _options = _initialFilters.values;
     if (preset.isNotEmpty) widget.onFiltersChanged?.call();
     _controller.loading = false;
-    if (widget.isActive || _started) {
+    if (_isActive || _started) {
       _started = true;
       unawaited(_controller.loadMore());
     }
@@ -772,20 +825,23 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
         blocked: widget.showBlocked,
       );
     }
-    if (widget.isActive && !_started) {
+    if (!identical(oldWidget.activeFeed, widget.activeFeed) ||
+        !identical(oldWidget.tabsSettled, widget.tabsSettled) ||
+        oldWidget.feedIndex != widget.feedIndex ||
+        oldWidget.isActive != widget.isActive ||
+        oldWidget.allowCoverReveal != widget.allowCoverReveal ||
+        oldWidget.retainDecodedCovers != widget.retainDecodedCovers) {
+      _evalTabState();
+      _bindTabListeners();
+    }
+    if (_isActive && !_started) {
       _started = true;
       unawaited(_controller.loadMore());
-    }
-    if (widget.allowCoverReveal && !_coversEverRevealed) {
-      _coversEverRevealed = true;
-    }
-    if (oldWidget.retainDecodedCovers && !widget.retainDecodedCovers) {
-      _scheduleIdleCoverRecycle();
     }
   }
 
   void scheduleAheadCoverWarm() {
-    if (!mounted || !widget.allowCoverReveal) return;
+    if (!mounted || !_allowCoverReveal) return;
     final items = _controller.items;
     if (items.isEmpty) return;
     final size = MediaQuery.sizeOf(context);
@@ -808,9 +864,9 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
     // CoverRetention(retain:false) 已卸载远 tab 封面 widget。
     // 不再 ImageCache.evict：避免清掉邻接/回流分类仍在用的解码图导致一闪一闪。
     CoverRecycleScheduler.schedule(
-      shouldAbort: () => !mounted || widget.retainDecodedCovers,
+      shouldAbort: () => !mounted || _retainDecodedCovers,
       recycle: () async {
-        if (!mounted || widget.retainDecodedCovers) return;
+        if (!mounted || _retainDecodedCovers) return;
         // 故意不清缓存；仅保留调度钩子便于测试与日后收窄回收。
       },
     );
@@ -818,6 +874,8 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
 
   @override
   void dispose() {
+    widget.activeFeed?.removeListener(_onTabStateChanged);
+    widget.tabsSettled?.removeListener(_onTabStateChanged);
     _authentication?.cancel();
     _sources.removeListener(_configurationChanged);
     _initialFilters.dispose();
@@ -832,7 +890,7 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
   Widget build(BuildContext context) {
     super.build(context);
     return CoverRetention(
-      retain: widget.retainDecodedCovers,
+      retain: _retainDecodedCovers,
       child: PostVideoContext(
         scope: PostVideoScope(
           source: widget.source.key,
@@ -1002,18 +1060,11 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
                               )
                             : const SliverToBoxAdapter(),
                       ),
-                      if (!_coversEverRevealed && !widget.allowCoverReveal)
-                        _CoverRevealSkeleton(
-                          kind: widget.source.kind,
-                          listMode: widget.listMode,
-                          source: widget.source.key,
-                        )
-                      else
-                        PagedSliverGrid(
-                          controller: _controller,
-                          kind: widget.source.kind,
-                          listMode: widget.listMode,
-                        ),
+                      PagedSliverGrid(
+                        controller: _controller,
+                        kind: widget.source.kind,
+                        listMode: widget.listMode,
+                      ),
                     ],
                   ),
                 ),
@@ -1022,83 +1073,6 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _CoverRevealSkeleton extends StatelessWidget {
-  const _CoverRevealSkeleton({
-    required this.kind,
-    required this.source,
-    this.listMode,
-  });
-  final MediaKind kind;
-  final String source;
-  final bool? listMode;
-
-  @override
-  Widget build(BuildContext context) {
-    final useList =
-        listMode ??
-        SourceManager.instance.manifest(source)?.prefersList ??
-        (kind == MediaKind.novel);
-    if (useList || kind == MediaKind.article) {
-      return SliverToBoxAdapter(
-        child: Column(
-          children: [
-            const LoadingIndicator(),
-            for (var i = 0; i < 6; i++)
-              const Padding(
-                padding: EdgeInsets.all(16),
-                child: Column(
-                  children: [
-                    Skeleton(height: 18),
-                    SizedBox(height: 10),
-                    Skeleton(height: 12),
-                  ],
-                ),
-              ),
-          ],
-        ),
-      );
-    }
-    final aspect = kind.isPlayable ? 16 / 9 : 0.7;
-    return SliverCrossAxisBuilder(
-      builder: (context, constraints) {
-        final cols = gridColumnsFor(context, constraints.crossAxisExtent);
-        final cardWidth =
-            (constraints.crossAxisExtent - Gap.page * 2 - (cols - 1) * Gap.m) /
-            cols;
-        return SliverMainAxisGroup(
-          slivers: [
-            const SliverToBoxAdapter(
-              child: LoadingIndicator(
-                padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
-              ),
-            ),
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(
-                Gap.page,
-                Gap.s,
-                Gap.page,
-                Gap.xl,
-              ),
-              sliver: SliverGrid(
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: cols,
-                  crossAxisSpacing: Gap.m,
-                  mainAxisSpacing: Gap.l,
-                  mainAxisExtent: cardWidth / aspect + 48,
-                ),
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) => const Skeleton(height: double.infinity),
-                  childCount: cols * 3,
-                ),
-              ),
-            ),
-          ],
-        );
-      },
     );
   }
 }

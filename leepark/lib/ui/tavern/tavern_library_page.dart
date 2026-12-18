@@ -134,7 +134,7 @@ class _TavernLibraryPageState extends State<TavernLibraryPage> {
                 prefixIcon: const Icon(Icons.search_rounded),
                 suffixIcon: _query.isEmpty
                     ? (_tab == 0
-                          ? PopupMenuButton<bool>(
+                          ? GlassMenuButton<bool>(
                               tooltip: tr('排序'),
                               icon: const Icon(Icons.sort_rounded),
                               initialValue: _byName,

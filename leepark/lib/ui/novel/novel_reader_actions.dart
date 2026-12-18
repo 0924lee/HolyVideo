@@ -139,7 +139,7 @@ mixin _NovelActions on _NovelReaderBase {
     }
   }
 
-  Widget _moreMenu(Color foreground) => PopupMenuButton<String>(
+  Widget _moreMenu(Color foreground) => GlassMenuButton<String>(
     tooltip: tr('更多'),
     iconColor: foreground,
     onSelected: (value) {

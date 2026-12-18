@@ -123,7 +123,7 @@ void main() {
                 selectedPages: {current},
                 rtl: false,
                 providerOf: _placeholderProvider,
-                enabled: false,
+                enabled: true,
                 onJump: (index) => setState(() => current = index),
               );
             },

@@ -105,6 +105,11 @@ class _VideoPageState extends State<VideoPage>
   bool _webFallbackScheduled = false;
   double _unmutedVolume = 1;
   ModalRoute<dynamic>? _route;
+  Animation<double>? _routeAnimation;
+  bool _routeSettled = true;
+  Animation<double>? _hideWait;
+  void Function(AnimationStatus)? _hideListener;
+  int _routeHideToken = 0;
   LiveChatSession? _liveChat;
   bool _chatEnabled = true;
   TemporaryPlaybackSpeed? _temporarySpeed;
@@ -258,21 +263,89 @@ class _VideoPageState extends State<VideoPage>
     final route = ModalRoute.of(context);
     if (identical(route, _route)) return;
     Nav.routeObserver.unsubscribe(this);
+    _routeAnimation?.removeStatusListener(_onRouteStatus);
     _route = route;
+    _routeAnimation = route?.animation;
+    _routeAnimation?.addStatusListener(_onRouteStatus);
+    final status = _routeAnimation?.status;
+    _routeSettled = status != AnimationStatus.forward;
     unawaited(_session.setRouteVisible(route?.isCurrent ?? true));
     _syncLiveChat();
     if (route is PageRoute<dynamic>) Nav.routeObserver.subscribe(this, route);
     unawaited(_session.syncPlayback());
   }
 
-  @override
-  void didPushNext() => _setRouteVisible(false);
+  void _onRouteStatus(AnimationStatus status) {
+    if (status == AnimationStatus.forward) {
+      _routeSettled = false;
+    } else if (status == AnimationStatus.completed) {
+      if (mounted && !_routeSettled) setState(() => _routeSettled = true);
+    }
+  }
+
+  void _removeHideWait() {
+    final wait = _hideWait;
+    final listener = _hideListener;
+    if (wait != null && listener != null) wait.removeStatusListener(listener);
+    _hideWait = null;
+    _hideListener = null;
+  }
+
+  void _deferRouteHide({bool pop = false}) {
+    _removeHideWait();
+    final token = ++_routeHideToken;
+    void run() {
+      if (!mounted || token != _routeHideToken) return;
+      _setRouteVisible(false);
+    }
+
+    final primary = _route?.animation;
+    final secondary = _route?.secondaryAnimation;
+    Animation<double>? wait;
+    if (pop) {
+      // Keep the last video frame through the 429ms reverse slide; release
+      // the controller/decoder once the route animation finishes.
+      if (primary != null && primary.status != AnimationStatus.dismissed) {
+        wait = primary;
+      }
+    } else if (secondary != null &&
+        (secondary.status == AnimationStatus.forward ||
+            secondary.status == AnimationStatus.reverse)) {
+      wait = secondary;
+    }
+    if (wait == null) {
+      run();
+      return;
+    }
+    void listener(AnimationStatus status) {
+      if (status == AnimationStatus.completed ||
+          status == AnimationStatus.dismissed) {
+        wait!.removeStatusListener(listener);
+        if (token == _routeHideToken) {
+          _hideWait = null;
+          _hideListener = null;
+          run();
+        }
+      }
+    }
+
+    _hideWait = wait;
+    _hideListener = listener;
+    wait.addStatusListener(listener);
+  }
 
   @override
-  void didPopNext() => _setRouteVisible(true);
+  void didPushNext() => _deferRouteHide();
 
   @override
-  void didPop() => _setRouteVisible(false);
+  void didPopNext() {
+    _removeHideWait();
+    ++_routeHideToken;
+    _setRouteVisible(true);
+  }
+
+  @override
+  void didPop() => _deferRouteHide(pop: true);
 
   bool _wakelockEnabled = false;
 
@@ -313,6 +386,8 @@ class _VideoPageState extends State<VideoPage>
 
   @override
   void dispose() {
+    _routeAnimation?.removeStatusListener(_onRouteStatus);
+    _removeHideWait();
     _voiceDisposed = true;
     _voiceControlSub?.cancel();
     _voicePreference.removeListener(_onVoicePreferenceChanged);
@@ -698,6 +773,11 @@ class _VideoPageState extends State<VideoPage>
   Widget _controlsLayer(VideoPlayerValue value, Widget progress) =>
       VideoControls(
         progress: _session.isLive ? null : progress,
+        liveListenable: _session.playerUpdates,
+        liveValue: () => _session.controller?.value ?? value,
+        normalizeLive: (v) =>
+            v.isBuffering ? v.copyWith(isPlaying: _session.wantsPlayback) : v,
+        livePosition: (v) => _previewPosition ?? v.position,
         live: _session.isLive,
         chatEnabled: _chatEnabled,
         onToggleChat: _liveChat == null ? null : _toggleChat,
@@ -810,6 +890,7 @@ class _VideoPageState extends State<VideoPage>
           session: _session,
           fullscreen: _fullscreen,
           pageHorizontally: widget.pageHorizontally && !_fullscreen,
+          showVideo: _routeSettled,
           controlsVisible: _controls,
           subtitles: _fullscreen
               ? PositionedDirectional(

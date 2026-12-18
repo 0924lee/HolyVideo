@@ -57,13 +57,38 @@ class ImageScrollPressure {
   }
 
   static Timer? _watchdog;
+  static DateTime? _lastActivity;
+  static int _keepAliveTicks = 0;
 
+  @visibleForTesting
+  static int debugTimerCreations = 0;
+
+  /// 单个 watchdog 定时器：keepAlive 只更新时间戳，到期时若仍有近期滚动则顺延。
   static void _armWatchdog() {
-    _watchdog?.cancel();
-    if (!active) return;
-    _watchdog = Timer(const Duration(seconds: 6), () {
-      if (active) reset();
-    });
+    _lastActivity = DateTime.now();
+    if (_watchdog != null) return;
+    debugTimerCreations++;
+    _watchdog = Timer(const Duration(seconds: 6), _onWatchdog);
+  }
+
+  static void _onWatchdog() {
+    _watchdog = null;
+    if (!active) {
+      _lastActivity = null;
+      return;
+    }
+    final last = _lastActivity;
+    final elapsed = last == null
+        ? const Duration(seconds: 6)
+        : DateTime.now().difference(last);
+    if (elapsed < const Duration(seconds: 6)) {
+      final remaining = const Duration(seconds: 6) - elapsed;
+      debugTimerCreations++;
+      _watchdog = Timer(remaining, _onWatchdog);
+      return;
+    }
+    _lastActivity = null;
+    reset();
   }
 
   static void _becomeBusy() {
@@ -76,6 +101,8 @@ class ImageScrollPressure {
   static void _becomeIdle({required bool immediate}) {
     _watchdog?.cancel();
     _watchdog = null;
+    _lastActivity = null;
+    _keepAliveTicks = 0;
     _setBusy(false);
     if (immediate) {
       WorkScheduler.instance.resetInteractions();
@@ -97,10 +124,13 @@ class ImageScrollPressure {
     });
   }
 
-  /// 滚动通知持续到达时续期并清理已经销毁的滚动组件，防止计数泄漏。
+  /// 滚动通知持续到达时续期；只在每 N 条通知或起止时清理已销毁的滚动组件。
   static void keepAlive() {
     final was = active;
-    _pruneDeadScrolls();
+    _keepAliveTicks++;
+    if (_scrollTokens.isNotEmpty && _keepAliveTicks % 32 == 0) {
+      _pruneDeadScrolls();
+    }
     if (was && !active) {
       _becomeIdle(immediate: false);
     } else if (active) {
@@ -171,6 +201,9 @@ class ImageScrollPressure {
   static void debugReset() {
     _watchdog?.cancel();
     _watchdog = null;
+    _lastActivity = null;
+    _keepAliveTicks = 0;
+    debugTimerCreations = 0;
     _manualDepth = 0;
     _scrollTokens.clear();
     CoverRevealGate.debugReset();

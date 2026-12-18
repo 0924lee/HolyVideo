@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 
 import '../../core/host_theme.dart';
 import '../../core/platform_capabilities.dart';
-import '../../core/performance_governor.dart';
 import '../../core/settings.dart';
 import '../../engine/platform_bridge.dart';
 import '../theme.dart';
@@ -230,6 +229,23 @@ class PlatformNavigation extends StatelessWidget {
   }
 }
 
+/// 底栏方向光：随窗口方向/旋转改变边缘高光入射方向，对齐宿主的重力高光。
+abstract final class DockGravity {
+  @visibleForTesting
+  static Offset? debugOverride;
+
+  static Offset lightDirectionOf(BuildContext context) {
+    final debug = debugOverride;
+    if (debug != null) return debug;
+    final landscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    if (!landscape) return const Offset(0, -1);
+    return Directionality.of(context) == TextDirection.rtl
+        ? const Offset(1, -0.35)
+        : const Offset(-1, -0.35);
+  }
+}
+
 class _FloatingNavDock extends StatefulWidget {
   const _FloatingNavDock({
     required this.destinations,
@@ -246,18 +262,26 @@ class _FloatingNavDock extends StatefulWidget {
 }
 
 class _FloatingNavDockState extends State<_FloatingNavDock>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   static const _shape = StadiumBorder();
   static const _pad = 4.0;
 
   /// Unbounded so a spring can drive the lens across tab indices.
   late final AnimationController _lens;
 
+  /// 按压进度：驱动胶囊拉伸、透镜放大、图标 1.2x 与边缘折射增强。
+  late final AnimationController _press;
+
   static const _spring = SpringDescription(
     mass: 0.85,
     stiffness: 170,
     damping: 17,
   );
+
+  bool _dragging = false;
+  double _dragStartValue = 0;
+  double _dragDx = 0;
+  int? _dragTarget;
 
   @override
   void initState() {
@@ -266,18 +290,22 @@ class _FloatingNavDockState extends State<_FloatingNavDock>
       vsync: this,
       value: widget.selectedIndex.toDouble(),
     );
-    PerformanceGovernor.instance.addListener(_governorChanged);
-  }
-
-  void _governorChanged() {
-    if (mounted) setState(() {});
+    _press = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 140),
+      reverseDuration: const Duration(milliseconds: 180),
+    );
   }
 
   @override
   void didUpdateWidget(covariant _FloatingNavDock oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.selectedIndex == widget.selectedIndex) return;
-    final target = widget.selectedIndex.toDouble();
+    if (_dragging) return;
+    _springTo(widget.selectedIndex.toDouble());
+  }
+
+  void _springTo(double target) {
     if (MediaQuery.disableAnimationsOf(context)) {
       _lens.value = target;
       return;
@@ -286,9 +314,42 @@ class _FloatingNavDockState extends State<_FloatingNavDock>
     _lens.animateWith(SpringSimulation(_spring, _lens.value, target, velocity));
   }
 
+  void _onDragStart(int count, double cell) {
+    _press.forward();
+    if (count < 2 || cell <= 0) return;
+    _dragging = true;
+    _dragStartValue = _lens.value;
+    _dragDx = 0;
+    _dragTarget = widget.selectedIndex;
+  }
+
+  void _onDragUpdate(DragUpdateDetails details, int count, double cell) {
+    if (!_dragging || cell <= 0) return;
+    _dragDx += details.delta.dx;
+    final value = (_dragStartValue + _dragDx / cell).clamp(
+      0.0,
+      (count - 1).toDouble(),
+    );
+    _lens.value = value;
+    final nearest = value.round().clamp(0, count - 1);
+    if (nearest != _dragTarget) {
+      _dragTarget = nearest;
+      HapticFeedback.selectionClick();
+      widget.onSelected(nearest);
+    }
+  }
+
+  void _onDragEnd(int count) {
+    _press.reverse();
+    if (!_dragging) return;
+    _dragging = false;
+    final target = (_dragTarget ?? widget.selectedIndex).clamp(0, count - 1);
+    _springTo(target.toDouble());
+  }
+
   @override
   void dispose() {
-    PerformanceGovernor.instance.removeListener(_governorChanged);
+    _press.dispose();
     _lens.dispose();
     super.dispose();
   }
@@ -299,55 +360,129 @@ class _FloatingNavDockState extends State<_FloatingNavDock>
       listenable: AppSettings.instance.watch(const {'liquidNavGlass'}),
       builder: (context, _) {
         final host = HostTheme.current;
+        final colors = context.colors;
+        final dark = Theme.of(context).brightness == Brightness.dark;
+        final disableAnimations = MediaQuery.disableAnimationsOf(context);
+        final liquid =
+            (host != null ? host.glass : AppSettings.instance.liquidNavGlass) &&
+            !disableAnimations;
+        final blur = host?.blur ?? false;
+        final light = DockGravity.lightDirectionOf(context);
+
         if (host != null && !host.floatingBar) {
-          final colors = context.colors;
-          return Material(
-            color: colors.surfaceContainer,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Divider(
-                  height: .75,
-                  thickness: .75,
-                  color: colors.outlineVariant,
-                ),
-                SizedBox(
-                  height: FloatingNavMetrics.barHeight,
-                  child: Row(
+          final bottom = MediaQuery.viewPaddingOf(context).bottom;
+          final shape = const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(
+              top: Radius.circular(Radii.card),
+            ),
+          );
+          final Widget chrome;
+          if (liquid) {
+            chrome = AnimatedBuilder(
+              animation: _press,
+              builder: (context, _) {
+                final p = _press.value;
+                return LiquidGlassSurface(
+                  shape: shape,
+                  fillOpacity: .40,
+                  tint: colors.surfaceContainer,
+                  sigma: 4,
+                  refract: (dark ? 0.28 : 0.55) + p * 0.16,
+                  rim: dark ? 0.18 : 0.42,
+                  sheen: 0,
+                  rimAlpha: .12,
+                  shadow: false,
+                  lightDirection: light,
+                  child: const SizedBox.expand(),
+                );
+              },
+            );
+          } else {
+            chrome = GlassSurface(
+              shape: shape,
+              opacity: blur ? .40 : (dark ? .88 : .92),
+              color: colors.surfaceContainer,
+              sigma: blur ? 16 : 0,
+              shadow: false,
+              minimal: true,
+              child: const SizedBox.expand(),
+            );
+          }
+          return Listener(
+            onPointerDown: (_) => _press.forward(),
+            onPointerUp: (_) => _press.reverse(),
+            onPointerCancel: (_) => _press.reverse(),
+            child: SizedBox(
+              height: FloatingNavMetrics.barHeight + bottom,
+              child: Stack(
+                children: [
+                  Positioned.fill(child: RepaintBoundary(child: chrome)),
+                  Column(
                     children: [
-                      for (var i = 0; i < widget.destinations.length; i++)
-                        Expanded(
-                          child: _DockItem(
-                            destination: widget.destinations[i],
-                            selected: widget.selectedIndex == i,
-                            accent: false,
-                            onTap: () {
-                              if (i != widget.selectedIndex) {
-                                HapticFeedback.selectionClick();
-                              }
-                              widget.onSelected(i);
-                            },
-                          ),
+                      SizedBox(
+                        height: FloatingNavMetrics.barHeight,
+                        child: Row(
+                          children: [
+                            for (var i = 0; i < widget.destinations.length; i++)
+                              Expanded(
+                                child: _DockItem(
+                                  destination: widget.destinations[i],
+                                  selected: widget.selectedIndex == i,
+                                  accent: false,
+                                  press: _press,
+                                  onTap: () {
+                                    if (i != widget.selectedIndex) {
+                                      HapticFeedback.selectionClick();
+                                    }
+                                    widget.onSelected(i);
+                                  },
+                                ),
+                              ),
+                          ],
                         ),
+                      ),
+                      SizedBox(height: bottom),
                     ],
                   ),
-                ),
-                SizedBox(height: MediaQuery.viewPaddingOf(context).bottom),
-              ],
+                ],
+              ),
             ),
           );
         }
-        // 宿主模式下液态玻璃 / 模糊由宿主外观统一控制，宿主已按 Android 13 门槛回退；
-        // 独立运行时沿用 LeePark 设置与着色器能力探测。
-        final liquid =
-            (host != null ? host.glass : AppSettings.instance.liquidNavGlass) &&
-            !PerformanceGovernor.instance.reducedEffects &&
-            !MediaQuery.disableAnimationsOf(context);
-        final blur = host?.blur ?? false;
-        final dark = Theme.of(context).brightness == Brightness.dark;
+
         final bottomMargin = FloatingNavMetrics.bottomMargin(context);
-        // 胶囊悬空；其下到物理底边铺半透明毛玻璃，不再露出实心 surface 垫脚。
-        // 宽度按 FloatingBarSpec 居中短胶囊，观感对齐 HolyVideo 自研底栏。
+        final Widget chrome;
+        if (liquid) {
+          chrome = AnimatedBuilder(
+            animation: _press,
+            builder: (context, _) {
+              final p = _press.value;
+              return LiquidGlassSurface(
+                shape: _shape,
+                fillOpacity: .40,
+                tint: colors.surfaceContainer,
+                sigma: 4,
+                refract: (dark ? 0.28 : 0.55) + p * 0.16,
+                rim: dark ? 0.18 : 0.42,
+                sheen: 0,
+                rimAlpha: .12,
+                shadow: false,
+                lightDirection: light,
+                child: const SizedBox.expand(),
+              );
+            },
+          );
+        } else {
+          chrome = GlassSurface(
+            shape: _shape,
+            opacity: blur ? .40 : (dark ? .88 : .92),
+            color: colors.surfaceContainer,
+            sigma: blur ? 16 : 0,
+            shadow: false,
+            minimal: true,
+            child: const SizedBox.expand(),
+          );
+        }
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -359,100 +494,104 @@ class _FloatingNavDockState extends State<_FloatingNavDock>
                   n,
                 );
                 final side = math.max(0.0, (outer.maxWidth - width) / 2);
+                final cell = width / n;
+                final content = SizedBox(
+                  height: FloatingNavMetrics.barHeight,
+                  width: width,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Positioned.fill(child: RepaintBoundary(child: chrome)),
+                      Positioned(
+                        left: _pad,
+                        top: _pad,
+                        width: cell - _pad * 2,
+                        height: FloatingNavMetrics.pillHeight,
+                        child: AnimatedBuilder(
+                          animation: Listenable.merge([_lens, _press]),
+                          child: _SelectedNavLens(
+                            liquid: liquid,
+                            lightDirection: light,
+                          ),
+                          builder: (context, child) {
+                            final idx = _lens.value.clamp(
+                              0.0,
+                              (n - 1).toDouble(),
+                            );
+                            final press = _press.value;
+                            final scale =
+                                1 + .12 * press + (_dragging ? .04 : 0);
+                            return Transform.translate(
+                              offset: Offset(idx * cell, 0),
+                              child: Transform.scale(
+                                scaleX: scale,
+                                scaleY: scale,
+                                alignment: Alignment.center,
+                                child: child,
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      RepaintBoundary(
+                        child: Row(
+                          children: [
+                            for (var i = 0; i < widget.destinations.length; i++)
+                              Expanded(
+                                child: _DockItem(
+                                  destination: widget.destinations[i],
+                                  selected: widget.selectedIndex == i,
+                                  press: _press,
+                                  onTap: () {
+                                    if (i != widget.selectedIndex) {
+                                      HapticFeedback.selectionClick();
+                                    }
+                                    widget.onSelected(i);
+                                  },
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                );
                 return Padding(
                   padding: EdgeInsets.fromLTRB(side, 0, side, 0),
                   child: Material(
                     type: MaterialType.transparency,
-                    child: SizedBox(
-                      height: FloatingNavMetrics.barHeight,
-                      width: width,
-                      child: LayoutBuilder(
-                        builder: (context, constraints) {
-                          final cell = constraints.maxWidth / n;
-                          // 三层并列：底栏表面 / 滑动透镜 / 图标。透镜不放进玻璃 ClipPath，
-                          // 避免上沿高光与阴影被裁；只有透镜位置随弹簧变化，底栏与图标不重建。
-                          final scheme = context.colors;
-                          final chrome = liquid
-                              ? LiquidGlassSurface(
-                                  shape: _shape,
-                                  fillOpacity: 0.40,
-                                  tint: scheme.surfaceContainer,
-                                  sigma: 4,
-                                  refract: dark ? 0.28 : 0.55,
-                                  rim: dark ? 0.18 : 0.42,
-                                  sheen: dark ? 0.08 : 0.40,
-                                  rimAlpha: dark ? 0.12 : 0.42,
-                                  child: const SizedBox.expand(),
-                                )
-                              : GlassSurface(
-                                  shape: _shape,
-                                  opacity: blur
-                                      ? (dark ? 0.68 : 0.74)
-                                      : (dark ? 0.88 : 0.92),
-                                  color: scheme.surfaceContainer,
-                                  sigma: blur ? 22 : 0,
-                                  shadow: false,
-                                  child: const SizedBox.expand(),
-                                );
-                          return Stack(
-                            clipBehavior: Clip.none,
-                            children: [
-                              Positioned.fill(
-                                child: RepaintBoundary(child: chrome),
-                              ),
-                              Positioned(
-                                left: _pad,
-                                top: _pad,
-                                width: cell - _pad * 2,
-                                height: FloatingNavMetrics.pillHeight,
-                                child: AnimatedBuilder(
-                                  animation: _lens,
-                                  child: _SelectedNavLens(liquid: liquid),
-                                  builder: (context, child) {
-                                    final idx = _lens.value.clamp(
-                                      0.0,
-                                      (n - 1).toDouble(),
-                                    );
-                                    return Transform.translate(
-                                      offset: Offset(idx * cell, 0),
-                                      child: child,
-                                    );
-                                  },
-                                ),
-                              ),
-                              RepaintBoundary(
-                                child: Row(
-                                  children: [
-                                    for (
-                                      var i = 0;
-                                      i < widget.destinations.length;
-                                      i++
-                                    )
-                                      Expanded(
-                                        child: _DockItem(
-                                          destination: widget.destinations[i],
-                                          selected: widget.selectedIndex == i,
-                                          onTap: () {
-                                            if (i != widget.selectedIndex) {
-                                              HapticFeedback.selectionClick();
-                                            }
-                                            widget.onSelected(i);
-                                          },
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          );
-                        },
+                    child: Listener(
+                      onPointerDown: (_) => _press.forward(),
+                      onPointerUp: (_) => _press.reverse(),
+                      onPointerCancel: (_) => _press.reverse(),
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onHorizontalDragStart: (details) =>
+                            _onDragStart(n, cell),
+                        onHorizontalDragUpdate: (details) =>
+                            _onDragUpdate(details, n, cell),
+                        onHorizontalDragEnd: (_) => _onDragEnd(n),
+                        onHorizontalDragCancel: () => _onDragEnd(n),
+                        child: AnimatedBuilder(
+                          animation: _press,
+                          child: content,
+                          builder: (context, child) {
+                            final p = _press.value;
+                            final scaleX = 1 + (16 / math.max(width, 1)) * p;
+                            return Transform.scale(
+                              scaleX: scaleX,
+                              scaleY: 1,
+                              alignment: Alignment.center,
+                              child: child,
+                            );
+                          },
+                        ),
                       ),
                     ),
                   ),
                 );
               },
             ),
-            // 只要透明垫高把胶囊抬离手势条；不要再铺全宽毛玻璃条（1.7.228 那条横贯遮挡）。
             Semantics(
               label: 'leepark-dock-clear-229',
               child: SizedBox(height: bottomMargin, width: double.infinity),
@@ -464,11 +603,12 @@ class _FloatingNavDockState extends State<_FloatingNavDock>
   }
 }
 
-/// 选中指示胶囊：半透明 primary 透镜 + 高光边；随 [_FloatingNavDockState] 弹簧滑动。
+/// 选中指示胶囊：宿主 pillSurface（暗白 10% / 亮黑 10%）+ 细边，随弹簧滑动。
 class _SelectedNavLens extends StatelessWidget {
-  const _SelectedNavLens({required this.liquid});
+  const _SelectedNavLens({required this.liquid, required this.lightDirection});
 
   final bool liquid;
+  final Offset lightDirection;
 
   static const _shape = StadiumBorder();
 
@@ -476,38 +616,18 @@ class _SelectedNavLens extends StatelessWidget {
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final c = context.colors;
-    // Miuix 选中指示：强调色调容器 + 细强调色边缘；液态玻璃模式保持宿主同款透明片。
-    final rim = BorderSide(
-      color: liquid
-          ? Colors.white.withValues(alpha: dark ? 0.14 : 0.40)
-          : c.primary.withValues(alpha: dark ? 0.26 : 0.32),
-      width: 1.0,
-    );
     final fill = liquid
         ? (dark
               ? Colors.white.withValues(alpha: 0.10)
               : Colors.black.withValues(alpha: 0.10))
         : c.secondaryContainer;
-    final sheen = LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: [
-        Colors.white.withValues(alpha: dark ? 0.08 : 0.34),
-        Colors.white.withValues(alpha: 0.0),
-      ],
-      stops: const [0.0, 0.42],
-    );
-
+    final rim = liquid
+        ? Colors.white.withValues(alpha: dark ? .12 : .14)
+        : c.primary.withValues(alpha: dark ? .22 : .26);
     return DecoratedBox(
       decoration: ShapeDecoration(
-        shape: _shape.copyWith(side: rim),
-        shadows: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? 0.18 : 0.08),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
-        ],
+        shape: _shape.copyWith(side: BorderSide(color: rim, width: 1)),
+        shadows: const [],
       ),
       child: ClipPath(
         clipper: ShapeBorderClipper(shape: _shape),
@@ -515,12 +635,56 @@ class _SelectedNavLens extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             ColoredBox(color: fill),
-            DecoratedBox(decoration: BoxDecoration(gradient: sheen)),
+            if (liquid)
+              IgnorePointer(
+                child: CustomPaint(
+                  painter: _LensEdgePainter(
+                    rimAlpha: dark ? .10 : .12,
+                    direction: lightDirection,
+                  ),
+                ),
+              ),
           ],
         ),
       ),
     );
   }
+}
+
+class _LensEdgePainter extends CustomPainter {
+  const _LensEdgePainter({required this.rimAlpha, required this.direction});
+
+  final double rimAlpha;
+  final Offset direction;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = Offset.zero & size;
+    final d = direction.distance > 0.001
+        ? direction / direction.distance
+        : const Offset(0, -1);
+    final shader = LinearGradient(
+      begin: Alignment(d.dx, d.dy),
+      end: Alignment(-d.dx, -d.dy),
+      colors: [
+        Colors.white.withValues(alpha: rimAlpha),
+        Colors.white.withValues(alpha: 0),
+      ],
+    ).createShader(rect);
+    final path = const StadiumBorder().getOuterPath(rect);
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0
+        ..shader = shader,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _LensEdgePainter oldDelegate) =>
+      oldDelegate.rimAlpha != rimAlpha || oldDelegate.direction != direction;
 }
 
 class _DockItem extends StatelessWidget {
@@ -529,11 +693,13 @@ class _DockItem extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.accent = true,
+    this.press,
   });
 
   final NavigationDestination destination;
   final bool selected;
   final VoidCallback onTap;
+  final Animation<double>? press;
 
   /// 悬浮胶囊选中项使用强调色；宿主固定栏遵循 Miuix NavigationBar 的实色前景。
   final bool accent;
@@ -557,11 +723,18 @@ class _DockItem extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              IconTheme.merge(
-                data: IconThemeData(color: fg, size: 24),
-                child: selected
-                    ? destination.selectedIcon ?? destination.icon
-                    : destination.icon,
+              AnimatedBuilder(
+                animation: press ?? kAlwaysCompleteAnimation,
+                builder: (context, child) {
+                  final p = press?.value ?? 0;
+                  return Transform.scale(scale: 1 + 0.2 * p, child: child);
+                },
+                child: IconTheme.merge(
+                  data: IconThemeData(color: fg, size: 24),
+                  child: selected
+                      ? destination.selectedIcon ?? destination.icon
+                      : destination.icon,
+                ),
               ),
               const SizedBox(height: 1),
               SelectionContainer.disabled(
@@ -758,17 +931,11 @@ class _AdaptivePagesFrame extends StatelessWidget {
         ],
         Expanded(
           key: const ValueKey('pages'),
-          child: _DockReservedPages(
-            dockReserve: dockReserve,
-            child: pages,
-          ),
+          child: _DockReservedPages(dockReserve: dockReserve, child: pages),
         ),
       ],
     );
-    final content = _PagesMediaQuery(
-      removeHorizontalPadding: ios,
-      child: row,
-    );
+    final content = _PagesMediaQuery(removeHorizontalPadding: ios, child: row);
     return ios ? _IosPagesInset(region: region, child: content) : content;
   }
 }
@@ -788,9 +955,7 @@ class _DockReservedPages extends StatelessWidget {
     final mq = _RootMediaQueryScope.of(context);
     return MediaQuery(
       data: mq.copyWith(
-        padding: mq.padding.copyWith(
-          bottom: mq.padding.bottom + dockReserve,
-        ),
+        padding: mq.padding.copyWith(bottom: mq.padding.bottom + dockReserve),
       ),
       child: child,
     );

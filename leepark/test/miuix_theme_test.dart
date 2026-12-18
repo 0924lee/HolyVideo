@@ -125,15 +125,16 @@ void main() {
   });
 
   testWidgets(
-    'SelectionChip uses primary fill when selected and remains tappable',
+    'SelectionChip uses tertiary container when selected and remains tappable',
     (tester) async {
       bool? toggled;
+      final theme = ParkTheme.of(
+        Brightness.light,
+        const Color(ParkTheme.defaultAccent),
+      );
       await tester.pumpWidget(
         MaterialApp(
-          theme: ParkTheme.of(
-            Brightness.light,
-            const Color(ParkTheme.defaultAccent),
-          ),
+          theme: theme,
           home: Scaffold(
             body: SelectionChip(
               label: '选项',
@@ -151,7 +152,7 @@ void main() {
       );
       final decoration = container.decoration! as ShapeDecoration;
       final gradient = decoration.gradient! as LinearGradient;
-      expect(gradient.colors, contains(const Color(0xFF3482FF)));
+      expect(gradient.colors, contains(theme.colorScheme.secondaryContainer));
       // 胶囊按内容收缩，不再在 Wrap/列表中撑满整行。
       expect(tester.getSize(find.byType(SelectionChip)).width, lessThan(160));
       await tester.tap(find.text('选项'));
@@ -338,10 +339,7 @@ void main() {
     double offsetOf(Finder text) {
       final values = tester
           .widgetList<SlideTransition>(
-            find.ancestor(
-              of: text,
-              matching: find.byType(SlideTransition),
-            ),
+            find.ancestor(of: text, matching: find.byType(SlideTransition)),
           )
           .map((transition) => transition.position.value.dx);
       return values.fold<double>(
@@ -582,7 +580,11 @@ void main() {
         ),
       ),
     );
-    expect(find.byType(GlassSurface), findsNothing);
+    expect(
+      find.byType(GlassSurface).evaluate().isNotEmpty ||
+          find.byType(LiquidGlassSurface).evaluate().isNotEmpty,
+      isTrue,
+    );
     expect(find.text('发现'), findsOneWidget);
     await tester.tap(find.text('我的'));
     expect(selected, 1);

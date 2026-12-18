@@ -57,7 +57,7 @@ The host is Compose + Miuix: light/dark themes, Android 12+ Monet colors, Androi
 
 ## Build
 
-Current development build: **1.7.256** (versionCode `281`), `minSdk 26`, and only `arm64-v8a` by default. It is not on any app store and there is no one-tap Release download; build it yourself or get a test build from someone you trust.
+Current development build: **1.7.257** (versionCode `282`), `minSdk 26`, and only `arm64-v8a` by default. It is not on any app store and there is no one-tap Release download; build it yourself or get a test build from someone you trust.
 
 Prerequisites: Android SDK (`compileSdk 37.2`, `targetSdk 36`) and JDK 17+; Flutter 3.50.x (Dart 3.14+) and Python 3; Rust / Cargo, Android NDK, and `bash` (use Git Bash or WSL on Windows).
 

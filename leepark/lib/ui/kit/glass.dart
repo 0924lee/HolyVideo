@@ -2,22 +2,24 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
-import '../../core/performance_governor.dart';
+import '../../core/performance_diagnostics.dart';
 import '../miuix/miuix.dart';
 import '../theme.dart';
+import 'catalog_wash.dart';
 import 'tokens.dart';
 
 /// The three host glass materials used across LeePark.
 ///
-/// - [card]: grouped content cards (settings groups, list panels).
+/// - [card]: grouped content cards (settings groups, list panels, grid cards).
 /// - [control]: chips, buttons and search fields.
 /// - [overlay]: menus, sheets and dialogs that sit above page content.
 enum HolyGlassVariant { card, control, overlay }
 
-/// Host Miuix glass tokens shared by every lightweight glass surface.
+/// Host Miuix glass tokens shared by every glass surface.
 ///
-/// Fill colors keep each component's semantic base color while borrowing the
-/// host GlassCard / glassPanel translucency, top sheen and thin bloom rim.
+/// Card values follow host `GlassCardDefaults`: 20dp corner radius, a thin
+/// dark veil (white ~7.8%) and a ~55% light veil, with a low-contrast edge and
+/// no extra drop shadow.
 abstract final class HolyGlass {
   static bool _dark(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark;
@@ -33,25 +35,20 @@ abstract final class HolyGlass {
     if (alpha != null) return base.withValues(alpha: alpha);
     switch (variant) {
       case HolyGlassVariant.card:
-        if (dark) {
-          // Host GlassCard uses onSurfaceContainer at ~8% over the page glass.
-          // Keep a faint surfaceContainer body so dark cards stay legible.
-          return Color.alphaBlend(
-            Colors.white.withValues(alpha: .075),
-            base.withValues(alpha: .46),
-          );
-        }
-        return base.withValues(alpha: .58);
+        // Host GlassCard: dark uses onSurfaceContainer (white 90%) at ~7.8%;
+        // light uses surfaceContainer at ~54.9%.
+        if (dark) return Colors.white.withValues(alpha: .078);
+        return base.withValues(alpha: .549);
       case HolyGlassVariant.control:
         if (dark) {
           return Color.alphaBlend(
-            Colors.white.withValues(alpha: .07),
-            base.withValues(alpha: .48),
+            Colors.white.withValues(alpha: .05),
+            base.withValues(alpha: .42),
           );
         }
-        return base.withValues(alpha: .78);
+        return base.withValues(alpha: .74);
       case HolyGlassVariant.overlay:
-        return base.withValues(alpha: dark ? .80 : .84);
+        return base.withValues(alpha: dark ? .62 : .70);
     }
   }
 
@@ -62,7 +59,7 @@ abstract final class HolyGlass {
     bool selected = false,
   }) {
     final dark = _dark(context);
-    final lift = dark ? (selected ? .14 : .10) : (selected ? .20 : .26);
+    final lift = dark ? (selected ? .10 : .06) : (selected ? .12 : .16);
     final top = Color.alphaBlend(Colors.white.withValues(alpha: lift), base);
     return LinearGradient(
       begin: Alignment.topCenter,
@@ -75,29 +72,29 @@ abstract final class HolyGlass {
   static double sheenStrength(bool dark, HolyGlassVariant variant) {
     switch (variant) {
       case HolyGlassVariant.card:
-        return dark ? .075 : .28;
+        return dark ? .03 : .07;
       case HolyGlassVariant.control:
-        return dark ? .11 : .34;
+        return dark ? .04 : .10;
       case HolyGlassVariant.overlay:
-        return dark ? .08 : .24;
+        return dark ? .05 : .10;
     }
   }
 
   static double rimStrength(bool dark, HolyGlassVariant variant) {
     switch (variant) {
       case HolyGlassVariant.card:
-        return dark ? .22 : .62;
+        return dark ? .06 : .10;
       case HolyGlassVariant.control:
-        return dark ? .26 : .68;
+        return dark ? .08 : .14;
       case HolyGlassVariant.overlay:
-        return dark ? .28 : .66;
+        return dark ? .10 : .16;
     }
   }
 
   /// Thin highlight rim shared by glass shapes.
   static Color rimColor(BuildContext context, {bool strong = false}) {
     final dark = _dark(context);
-    final light = dark ? (strong ? .34 : .25) : (strong ? .78 : .64);
+    final light = dark ? (strong ? .16 : .10) : (strong ? .24 : .16);
     return Colors.white.withValues(alpha: light);
   }
 
@@ -108,43 +105,51 @@ abstract final class HolyGlass {
     final dark = _dark(context);
     switch (variant) {
       case HolyGlassVariant.control:
+      case HolyGlassVariant.card:
+        // Host GlassCard draws no floating drop shadow.
         return const [];
       case HolyGlassVariant.overlay:
         return [
           BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? .42 : .16),
-            blurRadius: 22,
-            offset: const Offset(0, 8),
-          ),
-          BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? .18 : .06),
-            blurRadius: 5,
-            offset: const Offset(0, 1),
-          ),
-        ];
-      case HolyGlassVariant.card:
-        return [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? .20 : .07),
+            color: Colors.black.withValues(alpha: dark ? .18 : .08),
             blurRadius: 16,
-            offset: const Offset(0, 4),
-          ),
-          BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? .10 : .035),
-            blurRadius: 4,
-            offset: const Offset(0, 1),
+            offset: const Offset(0, 6),
           ),
         ];
     }
   }
+
+  static MiuixGlassStroke glassStroke(bool dark, HolyGlassVariant variant) {
+    final cardLike = variant == HolyGlassVariant.card;
+    final light = dark ? (cardLike ? .08 : .12) : (cardLike ? .12 : .18);
+    return MiuixGlassStroke(
+      width: .7,
+      bevel: 1.2,
+      color: Colors.white.withValues(alpha: light * .5),
+      primary: MiuixGlassStrokeLight(
+        .2,
+        .5,
+        0,
+        Colors.white.withValues(alpha: light),
+      ),
+      secondary: MiuixGlassStrokeLight(
+        .6,
+        .9,
+        -.4,
+        Colors.white.withValues(alpha: light * .35),
+      ),
+    );
+  }
 }
 
-/// Shared lightweight glass surface: semantic translucent fill, vertical sheen,
-/// thin highlight rim and optional live backdrop blur for floating layers.
+/// Shared real-time glass surface.
 ///
-/// Scrolling cards/chips deliberately avoid per-widget [BackdropFilter] and
-/// backdrop shader textures; the page wash underneath is already glass-shaded,
-/// so the translucent fill yields the host look without per-frame sampling.
+/// Cards and controls use the official `flutter_miuix` `MiuixGlassPanel`
+/// material when the page wash backdrop is available (all app pages), with
+/// host GlassCard tokens: 20dp radius, dark/light thin veil and low-contrast
+/// edge. Floating overlays keep a live `BackdropFilter` so menus/sheets sample
+/// the moving content behind them. The lightweight painter remains only as a
+/// fallback when no backdrop exists (isolated previews/tests).
 class HolyGlassSurface extends StatelessWidget {
   const HolyGlassSurface({
     super.key,
@@ -173,6 +178,21 @@ class HolyGlassSurface extends StatelessWidget {
   final bool shadows;
   final bool clip;
 
+  double _shapeRadius(BuildContext context) {
+    final s = shape;
+    if (s is MiuixSquircleBorder) return s.cornerRadius;
+    if (s is StadiumBorder) return 9999;
+    if (s is RoundedSuperellipseBorder) {
+      final r = s.borderRadius.resolve(Directionality.of(context));
+      return r.topLeft.x;
+    }
+    if (s is RoundedRectangleBorder) {
+      final r = s.borderRadius.resolve(Directionality.of(context));
+      return r.topLeft.x;
+    }
+    return Radii.md;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -188,6 +208,33 @@ class HolyGlassSurface extends StatelessWidget {
     final shadowList = shadows
         ? HolyGlass.shadows(context, variant: variant)
         : const <BoxShadow>[];
+    final backdrop = CatalogWashScope.maybeOf(context)?.backdrop;
+
+    // Official flutter_miuix real-time glass material for every card/control
+    // including items inside scrolling grids and horizontal shelves.
+    if (!liveBlur && backdrop != null) {
+      final radius = _shapeRadius(context);
+      final panel = MiuixGlassPanel(
+        backdrop: backdrop,
+        style: MiuixGlassStyles.forTheme(dark),
+        shape: MiuixGlassShape(cornerRadius: radius),
+        tint: fill,
+        fill: fill,
+        stroke: HolyGlass.glassStroke(dark, variant),
+        shadow: null,
+        shading: true,
+        child: child,
+      );
+      if (shadowList.isEmpty) return panel;
+      return DecoratedBox(
+        decoration: ShapeDecoration(
+          shape: MiuixGlassShape(cornerRadius: radius),
+          shadows: shadowList,
+        ),
+        child: panel,
+      );
+    }
+
     final painter = _HolyGlassFillPainter(
       shape: shape,
       fill: fill,
@@ -195,10 +242,7 @@ class HolyGlassSurface extends StatelessWidget {
       rim: HolyGlass.rimStrength(dark, variant),
       textDirection: Directionality.of(context),
     );
-    final blur =
-        liveBlur &&
-        blurSigma > 0 &&
-        !PerformanceGovernor.instance.reducedEffects;
+    final blur = liveBlur && blurSigma > 0;
 
     if (!blur) {
       Widget painted = CustomPaint(painter: painter, child: child);
@@ -289,7 +333,7 @@ class _HolyGlassFillPainter extends CustomPainter {
       Paint()
         ..shader = rimShader
         ..style = PaintingStyle.stroke
-        ..strokeWidth = .9,
+        ..strokeWidth = .7,
     );
   }
 
@@ -303,7 +347,6 @@ class _HolyGlassFillPainter extends CustomPainter {
 }
 
 /// 固定壳层上的局部毛玻璃：半透明底 + 背景模糊 + 细边缘。
-/// 只用于底栏 / 顶栏等不随列表滚动的壳，禁止铺进封面墙 item。
 class GlassSurface extends StatelessWidget {
   const GlassSurface({
     super.key,
@@ -314,6 +357,7 @@ class GlassSurface extends StatelessWidget {
     this.color,
     this.shape,
     this.shadow = true,
+    this.minimal = false,
   });
 
   final Widget child;
@@ -332,13 +376,36 @@ class GlassSurface extends StatelessWidget {
   /// 阴影画在裁剪外；嵌套透镜时应关掉，避免双影或被上层挡住。
   final bool shadow;
 
+  /// 无 sheen/rim 的裸模糊面（宿主 BlurOnly 底栏）。
+  final bool minimal;
+
   @override
   Widget build(BuildContext context) {
     final scheme = context.colors;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    // Preserve the original lightweight behavior for explicit zero-sigma or
-    // reduced-animation cases.
     final blur = MediaQuery.disableAnimationsOf(context) ? 0.0 : sigma;
+    if (minimal) {
+      final alpha = opacity ?? (dark ? 0.64 : 0.70);
+      final fill = (color ?? scheme.surfaceContainer).withValues(alpha: alpha);
+      final painted = shape != null
+          ? ClipPath(
+              clipper: ShapeBorderClipper(shape: shape!),
+              child: ColoredBox(color: fill, child: child),
+            )
+          : ColoredBox(color: fill, child: child);
+      if (blur <= 0) return painted;
+      Widget blurred = BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+        child: painted,
+      );
+      if (shape != null) {
+        blurred = ClipPath(
+          clipper: ShapeBorderClipper(shape: shape!),
+          child: blurred,
+        );
+      }
+      return blurred;
+    }
     if (shape != null) {
       return HolyGlassSurface(
         variant: HolyGlassVariant.control,
@@ -377,22 +444,23 @@ class GlassSurface extends StatelessWidget {
 
 enum GlassEdge { none, top, bottom }
 
-/// 悬浮底栏二档：自写 RuntimeShader 边缘折射 + 高光；不支持时回落 [GlassSurface]。
+/// 悬浮底栏液态玻璃：边缘折射带 + blur(4) + 薄 tint；不支持时回落 [GlassSurface]。
 class LiquidGlassSurface extends StatefulWidget {
   const LiquidGlassSurface({
     super.key,
     required this.child,
     required this.shape,
     this.enabled = true,
-    this.sigma = 16,
+    this.sigma = 4,
     this.fillOpacity,
     this.tint,
     this.refract,
     this.rim,
     this.sheen,
     this.rimAlpha,
-    this.shadow = true,
+    this.shadow = false,
     this.highlight = true,
+    this.lightDirection = const Offset(0, -1),
   });
 
   final Widget child;
@@ -410,17 +478,20 @@ class LiquidGlassSurface extends StatefulWidget {
   /// 覆盖默认边缘高光（0..1）。
   final double? rim;
 
-  /// 顶部白色 sheen 强度（0..1）；深色底栏应压低，避免灰白发亮。
+  /// 顶部白色 sheen 强度（0..1）；默认关闭以对齐宿主。
   final double? sheen;
 
-  /// 细白描边不透明度；对齐 EdgeStroke white@0.12。
+  /// 细边高光不透明度；对齐 EdgeStroke white@0.12。
   final double? rimAlpha;
 
-  /// 阴影画在裁剪外。
+  /// 阴影画在裁剪外；宿主胶囊默认无阴影。
   final bool shadow;
 
-  /// 细白描边，增强分层可读性。
+  /// 方向性细边光开关。
   final bool highlight;
+
+  /// 重力/方向光在表面上的入射方向（归一化前的 x/y）。
+  final Offset lightDirection;
 
   @override
   State<LiquidGlassSurface> createState() => _LiquidGlassSurfaceState();
@@ -457,6 +528,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
       );
       _program ??= await _loading;
       if (!mounted) return;
+      PerformanceDiagnostics.countGlassShaderSwitch();
       setState(() {
         _shader?.dispose();
         _shader = _program!.fragmentShader();
@@ -478,22 +550,23 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
       return GlassSurface(
         shape: widget.shape,
         sigma: widget.sigma,
-        opacity: widget.fillOpacity,
-        color: widget.tint,
+        opacity: widget.fillOpacity ?? .40,
+        color: widget.tint ?? context.colors.surfaceContainer,
         shadow: widget.shadow,
+        minimal: true,
         child: widget.child,
       );
     }
 
     final scheme = context.colors;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    // 更透的填充，让背后内容与边缘折射可读；过实会像实心胶囊。
-    final alpha = widget.fillOpacity ?? (dark ? 0.26 : 0.28);
-    final tint = widget.tint ?? scheme.surface;
+    // Host liquid capsule: surfaceContainer @0.4, tint mixed inside shader.
+    final alpha = widget.fillOpacity ?? 0.40;
+    final tint = widget.tint ?? scheme.surfaceContainer;
     final shader = _shader!;
     // u_size (0,1) 由引擎写入；其后是自写 uniform。
-    shader.setFloat(2, widget.refract ?? (dark ? 1.05 : 0.92)); // u_refract
-    shader.setFloat(3, widget.rim ?? (dark ? 0.62 : 0.55)); // u_rim
+    shader.setFloat(2, (widget.refract ?? (dark ? 0.28 : 0.55)).clamp(0, 2));
+    shader.setFloat(3, (widget.rim ?? (dark ? 0.18 : 0.42)).clamp(0, 2));
     shader.setFloat(4, tint.r);
     shader.setFloat(5, tint.g);
     shader.setFloat(6, tint.b);
@@ -505,16 +578,9 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
       inner: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
     );
 
-    // EdgeStroke-like thin white rim (HolyLiquidCapsule ~ white@0.12).
-    final rimA = widget.rimAlpha ?? (dark ? 0.30 : 0.42);
-    final rimSide = widget.highlight && widget.shape is OutlinedBorder
-        ? BorderSide(color: Colors.white.withValues(alpha: rimA), width: 1.0)
-        : BorderSide.none;
+    final rimA = widget.rimAlpha ?? 0.12;
+    final sheenA = (widget.sheen ?? 0.0).clamp(0.0, 1.0);
 
-    final sheenA = (widget.sheen ?? (dark ? 0.28 : 0.40)).clamp(0.0, 1.0);
-    final sheenTop = Color.fromRGBO(255, 255, 255, sheenA);
-
-    // 分层：模糊裁进形状；描边与顶缘高光叠在裁剪之上，避免「上半截断」。
     final pane = Stack(
       fit: StackFit.passthrough,
       clipBehavior: Clip.none,
@@ -524,7 +590,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
             clipper: ShapeBorderClipper(shape: widget.shape),
             child: BackdropFilter(
               filter: filter,
-              child: ColoredBox(color: tint.withValues(alpha: alpha * 0.38)),
+              child: const SizedBox.expand(),
             ),
           ),
         ),
@@ -538,7 +604,10 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
-                      colors: [sheenTop, const Color(0x00FFFFFF)],
+                      colors: [
+                        Colors.white.withValues(alpha: sheenA),
+                        Colors.white.withValues(alpha: 0),
+                      ],
                       stops: const [0.0, 0.42],
                     ),
                   ),
@@ -546,14 +615,14 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
               ),
             ),
           ),
-        if (widget.highlight && rimSide != BorderSide.none)
+        if (widget.highlight && rimA > 0)
           Positioned.fill(
             child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: ShapeDecoration(
-                  shape: (widget.shape as OutlinedBorder).copyWith(
-                    side: rimSide,
-                  ),
+              child: CustomPaint(
+                painter: _DirectionalEdgePainter(
+                  shape: widget.shape,
+                  rimAlpha: rimA,
+                  direction: widget.lightDirection,
                 ),
               ),
             ),
@@ -568,19 +637,59 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
         shape: widget.shape,
         shadows: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? 0.36 : 0.14),
-            blurRadius: 24,
-            spreadRadius: -2,
-            offset: const Offset(0, 8),
-          ),
-          BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? 0.18 : 0.06),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
+            color: Colors.black.withValues(alpha: dark ? .16 : .08),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
       child: pane,
     );
   }
+}
+
+/// EdgeStroke-like directional rim: white 12% base with a light-facing peak.
+class _DirectionalEdgePainter extends CustomPainter {
+  const _DirectionalEdgePainter({
+    required this.shape,
+    required this.rimAlpha,
+    required this.direction,
+  });
+
+  final ShapeBorder shape;
+  final double rimAlpha;
+  final Offset direction;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = Offset.zero & size;
+    final path = shape.getOuterPath(rect);
+    final d = direction.distance > 0.001
+        ? direction / direction.distance
+        : const Offset(0, -1);
+    final begin = Alignment(d.dx, d.dy);
+    final end = Alignment(-d.dx, -d.dy);
+    final shader = LinearGradient(
+      begin: begin,
+      end: end,
+      colors: [
+        Colors.white.withValues(alpha: rimAlpha),
+        Colors.white.withValues(alpha: rimAlpha * 0.12),
+      ],
+    ).createShader(rect);
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0
+        ..shader = shader,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _DirectionalEdgePainter oldDelegate) =>
+      oldDelegate.shape != shape ||
+      oldDelegate.rimAlpha != rimAlpha ||
+      oldDelegate.direction != direction;
 }

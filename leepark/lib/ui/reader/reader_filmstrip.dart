@@ -67,12 +67,17 @@ class _ReaderFilmstripState extends State<ReaderFilmstrip> {
   @override
   void initState() {
     super.initState();
-    _follow(immediate: true);
+    if (widget.enabled) _follow(immediate: true);
   }
 
   @override
   void didUpdateWidget(covariant ReaderFilmstrip oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!widget.enabled) return;
+    if (!oldWidget.enabled && widget.enabled) {
+      _follow(immediate: true);
+      return;
+    }
     if (oldWidget.focusPage != widget.focusPage ||
         oldWidget.rtl != widget.rtl ||
         oldWidget.count != widget.count) {
@@ -105,8 +110,9 @@ class _ReaderFilmstripState extends State<ReaderFilmstrip> {
   }
 
   void _follow({bool immediate = false}) {
+    if (!widget.enabled) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scroll.hasClients) return;
+      if (!mounted || !widget.enabled || !_scroll.hasClients) return;
       final position = _scroll.position;
       final page = widget.count <= 0
           ? 0

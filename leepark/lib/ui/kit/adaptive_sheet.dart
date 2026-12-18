@@ -7,8 +7,8 @@ import 'glass.dart';
 import 'tokens.dart';
 
 /// 桌面始终使用居中面板，触屏设备的紧凑窗口使用底部弹层。
-/// 外观统一为 Miuix 玻璃材质：16/28/32dp 连续圆角、surfaceContainer 半透明底、
-/// 实时背景模糊与细高光边。
+/// 外观统一为 Miuix 玻璃材质：16/28dp 连续圆角、surfaceContainer 半透明底、
+/// 实时背景模糊与低对比细边。
 Future<T?> showAdaptiveSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -34,7 +34,7 @@ Future<T?> showAdaptiveSheet<T>({
           ),
           fillColor: scheme.surfaceContainer,
           liveBlur: true,
-          blurSigma: 28,
+          blurSigma: 27,
           shadows: true,
           clip: true,
           child: Column(
@@ -80,7 +80,7 @@ Future<T?> showAdaptiveSheet<T>({
         shape: const MiuixSquircleBorder(cornerRadius: Radii.dialog),
         fillColor: scheme.surfaceContainer,
         liveBlur: true,
-        blurSigma: 28,
+        blurSigma: 27,
         shadows: true,
         clip: true,
         child: ConstrainedBox(

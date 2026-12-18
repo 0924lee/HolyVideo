@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/content_scope.dart';
 import '../../core/localization.dart';
+import '../../core/models.dart';
 import '../../core/settings.dart';
 import '../../core/titles.dart';
 import '../../engine/source_manager.dart';
@@ -22,6 +23,7 @@ import 'category_manage_page.dart';
 import 'favorite_actions.dart';
 import 'library_options_sheet.dart';
 import 'shelf_components.dart';
+import '../kit/kit.dart';
 
 /// The library (Mihon style): one tab per category, filter / sort / display options, search,
 /// pull-to-refresh library updates and multi-select actions.
@@ -261,7 +263,7 @@ class _LibraryPageState extends State<LibraryPage> {
           icon: const Icon(Icons.filter_list_rounded),
           onPressed: () => showLibraryOptions(context),
         ),
-        PopupMenuButton<String>(
+        GlassMenuButton<String>(
           tooltip: tr('更多'),
           onSelected: (v) {
             switch (v) {
@@ -380,11 +382,14 @@ class _LibraryTab extends StatefulWidget {
   State<_LibraryTab> createState() => _LibraryTabState();
 }
 
-class _LibraryTabState extends State<_LibraryTab> {
+class _LibraryTabState extends State<_LibraryTab> with PageActivityAware {
   List<FavoriteEntry>? _cachedEntries;
   Object? _cacheKey;
+  Object? _scopeItemsKey;
+  List<WorkItem> _scopeItems = const [];
   int _revision = 0;
-  Listenable? _listenable;
+  late final Listenable _listenable;
+  bool _listening = false;
   final _gridExtentCache = CardTextExtentCache();
 
   @override
@@ -395,9 +400,32 @@ class _LibraryTabState extends State<_LibraryTab> {
       AppSettings.instance.watch(const {'gridColumns'}),
       DownloadManager.instance.structure,
       SourceManager.instance,
-      for (final c in LibraryCollection.values) Library.instance.collection(c),
+      Library.instance.collection(LibraryCollection.favorites),
+      Library.instance.collection(LibraryCollection.categories),
     ]);
-    _listenable!.addListener(_changed);
+    _listen();
+  }
+
+  void _listen() {
+    if (_listening) return;
+    _listenable.addListener(_changed);
+    _listening = true;
+  }
+
+  void _unlisten() {
+    if (!_listening) return;
+    _listenable.removeListener(_changed);
+    _listening = false;
+  }
+
+  @override
+  void onPageActivityChanged(bool active) {
+    if (active) {
+      _listen();
+      if (mounted) setState(() => _revision++);
+    } else {
+      _unlisten();
+    }
   }
 
   void _changed() {
@@ -407,7 +435,7 @@ class _LibraryTabState extends State<_LibraryTab> {
 
   @override
   void dispose() {
-    _listenable?.removeListener(_changed);
+    _unlisten();
     super.dispose();
   }
 
@@ -470,12 +498,25 @@ class _LibraryTabState extends State<_LibraryTab> {
     return list;
   }
 
+  List<WorkItem> _scopeItemsFor(int? category) {
+    final key = (_revision, category);
+    if (_scopeItemsKey == key) return _scopeItems;
+    _scopeItemsKey = key;
+    _scopeItems = [
+      for (final f in Library.instance.favorites(category: category)) f.item,
+    ];
+    return _scopeItems;
+  }
+
   @override
   Widget build(BuildContext context) {
     final entries = _entries();
     final s = AppSettings.instance;
     final category = widget.category;
     final scope = widget.scope;
+    // Keep the sibling list of scope items stable until the favorites change so
+    // selector rebuilds do not invalidate the grid text extent cache.
+    final scopeItems = _scopeItemsFor(category);
     final Widget content;
     if (entries.isEmpty) {
       final filtered = Library.instance
@@ -516,10 +557,7 @@ class _LibraryTabState extends State<_LibraryTab> {
               onChanged: widget.onScopeChanged,
               categoryId: category,
               onCategoryChanged: widget.onCategoryChanged,
-              items: [
-                for (final f in Library.instance.favorites(category: category))
-                  f.item,
-              ],
+              items: scopeItems,
             ),
           ),
           const SliverToBoxAdapter(child: SizedBox(height: Gap.s)),
@@ -628,6 +666,7 @@ class _LibraryTabState extends State<_LibraryTab> {
                       source: f.item.source,
                       url: f.item.cover,
                       sourceBlurred: f.item.json['coverBlurred'] == true,
+                      decodeSize: const Size(46, 62),
                     ),
                   ),
                   const SizedBox(width: Gap.m),

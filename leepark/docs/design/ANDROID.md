@@ -9,7 +9,7 @@
 - LeePark 全局采用与宿主 HolyVideo 一致的 Miuix / HyperOS 视觉语言：`lib/ui/theme.dart`、`lib/ui/kit/` 与 `lib/ui/miuix/` 共享同一套颜色、圆角、文字与按压反馈；现有页面布局可以沿用，不再沿用旧的暖陶土配色。
 - 页面使用宿主 `GroupedSurface` 的层级规则：页面背景比卡片低一级，成组列表与卡片使用 `surfaceContainer`；卡片、按钮、筛选胶囊、搜索框和弹层统一叠加宿主 Miuix 玻璃材质的半透明底、顶部柔光与细亮边，不额外堆叠装饰性色块；阴影仅用于菜单、弹层、详情封面和浮动面板。
 - 一个强调色（默认 `#3482FF`）用于主要动作、进度、未读及选择态；未选中的控件采用 Miuix 中性容器填充。嵌入宿主时，明暗、强调色、Monet、模糊、液态玻璃和底栏形态由宿主外观统一控制。
-- 按钮、输入框、筛选与卡片使用 16dp 连续圆角（squircle），底部弹层 28dp，对话框 32dp，封面/缩略图 10dp；同类组件保持一致。
+- 按钮、输入框与筛选芯片使用 16dp 连续圆角（squircle），宿主 `GlassCard` 类卡片使用 20dp 圆角，底部弹层 28dp，对话框对齐宿主 `PromptDialog` 的 Miuix Card 16dp，封面/缩略图 10dp；同类组件保持一致。
 - 壳层标题、正文和控件使用系统无衬线字体（采用 Miuix 字号标尺），小说正文仍按阅读器设置的字体排版。
 
 令牌、组件与 Miuix 适配层位于 `lib/ui/theme.dart`、`lib/ui/kit/` 和 `lib/ui/miuix/miuix.dart`；`tools/check_styles.mjs` 约束 Flutter 界面使用现有令牌，并要求 `flutter_miuix` 只能经适配层导入。检查通过不代表其他平台已经完成设计或验收。
@@ -45,7 +45,7 @@
 - 依赖锁定 `flutter_miuix: 1.4.0`，所有 Miuix API 经 `lib/ui/miuix/miuix.dart` 统一导入和桥接；其他界面文件不得直接导入 `package:flutter_miuix/`，由 `tools/check_styles.mjs` 约束。
 - 宿主 `LeeParkThemeSnapshot` 写入 JSON 外观快照（兼容旧版纯文本主题），同步 `theme / monet / blur / glass / floatingBar / customBackground / backgroundOpacity / accent`。宿主在原生侧按 Android 版本策略计算生效值：Monet 需 Android 12（API 31），模糊与液态玻璃需 Android 13（API 33），不满足时回退默认配色或实色。
 - LeePark 的 `HostAppearance` 解析快照，包括 `customBackground` 与 `backgroundOpacity`；`HolyMiuixTheme` 同时向下提供 `MiuixTheme` 与同步后的 Material `Theme`。宿主模式下外观设置页展示宿主当前外观摘要，不再提供与宿主冲突的本地强调色/玻璃开关；独立运行时保留本地外观设置。
-- 宿主底栏/顶栏的模糊与液态玻璃开关遵循快照中的生效值；页面背景、卡片、按钮与弹层的 Miuix 玻璃对齐宿主设置页的 `CatalogGlassCard` / `catalogPageGlass`，在着色器支持时始终启用。着色器不可用时由 `flutter_miuix` 自动回退到模糊/半透明实色表面；系统开启“移除动画”或性能治理降级时关闭实时模糊与高开销过渡，仅保留静态半透明玻璃底，列表滚动中的卡片/芯片不逐项使用 `BackdropFilter` 或独立 shader 纹理。`MiuixTextField` 等依赖真实 `Material` 祖先的 Miuix 组件只在 Material 页面内使用。
+- 宿主底栏/顶栏的模糊与液态玻璃开关遵循快照中的生效值；页面背景、卡片、按钮与弹层的 Miuix 玻璃对齐宿主设置页的 `CatalogGlassCard` / `catalogPageGlass`，在着色器支持时始终启用。卡片与控件（包括滚动网格/货架中的卡片）通过官方 `flutter_miuix` `MiuixGlassPanel` 实时渲染，使用宿主 `GlassCard` 圆角 20dp、暗色约 7.8% 白色薄纱/亮色约 55% 容器薄纱、低对比细边与无阴影；浮层菜单与弹层继续使用实时 `BackdropFilter` 采样。着色器不可用时由 `flutter_miuix` 自动回退到模糊/半透明实色表面；`PerformanceGovernor` 只降级骨架流光等非玻璃动画，不关闭液态玻璃或实时模糊。`MiuixTextField` 等依赖真实 `Material` 祖先的 Miuix 组件只在 Material 页面内使用。
 
 ### 文字
 
@@ -62,7 +62,7 @@
 | --- | --- |
 | `Gap.xs` / `s` / `m` / `l` / `xl` / `xxl` | 4 / 8 / 12 / 16 / 24 / 32 |
 | `Gap.page` | 16：页面左右边距 |
-| `Radii.tiny` / `small` / `medium` / `large` / `dialog` | 6（角标、小标签）/ 10（封面、缩略图）/ 16（按钮、输入框、筛选项、成组列表、卡片）/ 28（底部弹层、阅读器底栏）/ 32（对话框） |
+| `Radii.tiny` / `small` / `medium` / `card` / `large` / `dialog` | 6（角标、小标签）/ 10（封面、缩略图）/ 16（按钮、输入框、筛选项）/ 20（GlassCard 类成组卡片与网格卡片）/ 28（底部弹层、阅读器底栏）/ 16（PromptDialog 对话框） |
 | `Radii.pill` | 胶囊：搜索框与悬浮导航胶囊（宿主同款）；普通按钮、筛选项和顶部导航指示不再用胶囊 |
 | `Motion.short` / `medium` / `long` | 150 / 250 / 380 ms |
 | `Motion.curve` / `emphasized` | 退出与普通变化用 `curve`（easeOutCubic）；进入、展开与弹层用 `emphasized`，快起慢落 |
@@ -72,28 +72,28 @@
 动效时长通过 `Motion.of(context, …)` 取得，系统开启“移除动画”时为零。动效只表达状态：页面进入、弹层出现、控制层显隐、选中切换、空状态出现（`FadeIn`）；不做装饰性循环动画。
 
 - 页面路由转场对齐宿主 `CatalogPageSlide`：整页从右侧滑入（RTL 镜像，进入 528ms、退出 429ms，与宿主放慢后的节奏一致，`Cubic(0.22, 1, 0.36, 1)`），下层页面轻微视差左移；只对已隔离的 `RepaintBoundary` 做合成层位移，转场期间由 `CatalogWashReplica` 提供不透明 wash 底层。
-- 主壳层与收藏/更新分段使用 `ParkPageSwitcher`：保留全部页面状态，切页时新页横向滑入、旧页按 28% 宽度拖尾，仅绘制新/旧两层并保持稳定 `ValueKey`；发现目的地与桌面设置分区使用 `ParkReveal` 做轻量淡入上移。转场中关闭顶栏实时模糊，结束后恢复。
+- 主壳层与收藏/更新分段使用 `ParkPageSwitcher`：保留全部页面状态，切页时新页横向滑入、旧页按 28% 宽度拖尾，仅绘制新/旧两层并保持稳定 `ValueKey`，转场只给入场层挂不透明 wash 副本；非活跃页关闭 Hero 扫描并由页面活跃信号暂停重订阅。发现目的地与桌面设置分区使用 `ParkReveal` 只做轻量位移进入，不再给整页套淡入离屏层。路由转场中关闭顶栏实时模糊，结束后恢复。
 
 ## 组件
 
 | 组件 | 用途 |
 | --- | --- |
-| `PageHeader` | 一级页面的标题栏：Miuix 标题 `headlineSmall`（24/w600）+ 右侧毛玻璃圆形图标按钮；顶栏使用实时 `BackdropFilter` 与宿主 `bandBrush` 色调渐变，转场/减少动画/降级时退化为静态玻璃渐变。需要附加信息时放在 `bottom` 里，不要改变标题行的位置 |
+| `PageHeader` | 一级页面的标题栏：Miuix 标题 `headlineSmall`（24/w600）+ 右侧低对比玻璃圆形图标按钮；顶栏使用 sigma 24 的实时 `BackdropFilter`、宿主 `bandBrush` 渐变与 32dp 渐进下探带，转场/减少动画时退化为静态玻璃渐变，不因性能治理关闭玻璃。需要附加信息时放在 `bottom` 里，不要改变标题行的位置 |
 | `HeaderTabs` | 标题位置的分段（如收藏页的“收藏 · 更新”），可带未读数 |
 | `SectionHeader` | 区块标题（14/w600 次级文字），右侧可放“更多”“全部”等文字按钮 |
-| `ListRow` / `RowGroup` | 设置和列表的行；`RowGroup` 使用宿主玻璃卡片（`HolyGlassSurface`：`surfaceContainer` 半透明底、顶部柔光与细亮边、16dp 连续圆角、0.75dp 细分隔线），标题在卡片上方；`ListRow` 自动把 Android 的 `Switch` 渲染为 Miuix 开关。页面已有左右边距时传 `margin: EdgeInsets.zero`，内部行仍保留 `Gap.page` 内边距 |
+| `ListRow` / `RowGroup` | 设置和列表的行；`RowGroup` 使用宿主 GlassCard 材质（20dp 圆角、暗色薄白纱/亮色容器薄纱、低对比细边、无额外投影，经 `MiuixGlassPanel` 实时渲染，0.75dp 细分隔线），标题在卡片上方；`ListRow` 自动把 Android 的 `Switch` 渲染为 Miuix 开关。页面已有左右边距时传 `margin: EdgeInsets.zero`，内部行仍保留 `Gap.page` 内边距 |
 | `ParkSwitch` | 宿主同款 Miuix 开关：弹簧滑动、拉伸回弹与按压缩放；设置行和自定义开关行使用它 |
 | `HairlineItem` | 可拖动排序列表中的一行（带细线） |
 | `CoverTile` / `CoverTileSkeleton` | 作品封面：封面上最多一层角标，标题与元数据在封面下方；有进度时显示进度条；封面带极淡的内描边 |
 | `Tag` | 小标签（分类、状态）：浅色填充；在封面上用遮罩底色 |
-| `MenuChip` | 打开选项菜单的 16dp 连续圆角玻璃芯片（收藏/下载/历史的域、站点、分类筛选）；未收窄用中性容器玻璃底，已收窄用强调色调。菜单使用 `OverlayPortal` 轻量浮层、实时背景模糊与短淡入缩放，不创建全屏 Material 路由，选中项用强调色调并带勾号 |
+| `MenuChip` / `GlassMenuButton` | 打开选项菜单的 16dp 连续圆角玻璃芯片与统一玻璃菜单按钮（收藏/下载/历史的域、站点、分类筛选与全部“更多”菜单）；未收窄用中性容器玻璃底，已收窄用强调色调。菜单使用 `OverlayPortal` 轻量浮层、实时背景模糊与短缩放位移（不使用 Opacity 包模糊），不创建全屏 Material 路由，选中项用强调色调并带勾号 |
 | `ToolbarButton` | 页面工具区的轻量玻璃胶囊操作，可带 18 dp 图标；强调色前景、`surfaceContainer` 玻璃底与细亮边、至少 48 dp 点击区域，用于媒体模式入口、日期、显示切换、批量操作、简介展开等 |
 | `EmptyState` | 空状态与错误状态：圆形底色中的图标 + 18/w600 标题 + 说明 + 可选操作，出现时淡入；`compact` 用于页面中的区块 |
 | `ParkSearchField` | 发现页和搜索页共用的玻璃搜索框（中性容器半透明底、细亮边与聚焦强调色描边）；只读时作为入口 |
-| `confirmAction` | 确认对话框（Miuix 32dp 连续圆角、半透明 `surfaceContainer` 玻璃底与细亮边、18/w600 标题）；删除等不可撤销操作用 `destructive: true` |
+| `confirmAction` | 确认对话框（对齐宿主 `PromptDialog`：16dp 连续圆角、实色 `surfaceContainer` Card、18/w600 标题）；删除等不可撤销操作用 `destructive: true` |
 | `showChoiceSheet` | 从一组选项中选一个的玻璃底部弹层（清晰度、倍速、设置项的取值）：底部 28dp 连续圆角、实时背景模糊、手绘拖拽条、当前项强调色调高亮并显示勾号 |
-| `HolyGlassSurface` / `HolyGlass` | 统一玻璃材质层：按卡片/控件/浮层三档提供 `surfaceContainer`/`secondaryContainer` 语义底色、顶部柔光、细亮边与阴影；浮层可启用 `BackdropFilter`，列表内组件保持轻量避免逐项采样 |
-| `ParkPageSwitcher` / `ParkReveal` | 保留页面状态的横向切页组件与原地内容淡入组件；使用 `CatalogWashReplica` 遮住下层透明页面，`RepaintBoundary` 隔离页面避免转场重绘 |
+| `HolyGlassSurface` / `HolyGlass` | 统一玻璃材质层：按卡片/控件/浮层三档对齐宿主 token；卡片/控件使用官方 `MiuixGlassPanel` 实时玻璃（含滚动中的卡片），浮层使用实时 `BackdropFilter`；低对比边缘、克制柔光，卡片无阴影 |
+| `ParkPageSwitcher` / `ParkReveal` | 保留页面状态的横向切页组件与仅位移的原地内容进入组件；入场层使用 `CatalogWashReplica` 遮住下层透明页面，`RepaintBoundary` 隔离页面避免转场重绘 |
 | `SettingsChoice` | 多项设置取值使用标准设置行，展示标题、当前值与右箭头，点击整行打开 `showChoiceSheet`；备份、订阅间隔与阅读点击区域共用此组件，不另造裸下拉框。布尔设置使用 Android `SwitchListTile.adaptive`（Miuix 主题轨道/圆点）或 `ListRow` + `ParkSwitch`，不为两个互补状态增加选择层级 |
 | `ParkRefresh` | 下拉刷新，开始刷新时轻触感，不额外占用内容上方的一行 |
 | `ReaderChrome` | 漫画、小说的沉浸控制层：点中间显示，顶部标题与动作，底部进度放在离开屏幕边缘的圆角浮动面板中（带细边与轻投影，深色页面上也能看清）；叠加在内容上，不重排正文 |
@@ -110,9 +110,9 @@
 - 画在图片、视频或阅读背景上的次级按钮不用应用主题的填充色，改用前景色约 10% 的半透明填充（视频上用 `Scrims.control`），保证在任何画面与阅读主题上都协调。
 - **文字按钮**（`TextButton`）：用于对话框、导航、低优先级文字操作及 `ToolbarButton`；页面工具操作采用强调色前景，不把与正文同色的裸文字作为内容区唯一入口。原生返回、搜索等工具栏图标保留平台形态；可进入的设置或章节行使用箭头、播放图标等提示。
 - 可点击控件靠 Miuix 中性填充、无描边和按压缩放识别；Android 上全局关闭 Material 水波纹。开关未选中时使用 Miuix 中性轨道与白色圆点；静态标签用更小的圆角与更淡的填充，分隔线使用 `outlineVariant`，避免与可点击控件混淆。禁用状态降低对比度，键盘焦点使用加粗强调色边框。
-- 文字选择项统一使用 `SelectionChip`：16dp 连续圆角、36dp 视觉高度、48dp 触控区域，玻璃渐变底与细亮边，文字居中且不为勾号预留空白；选中为主色玻璃填充 + `onPrimary` 文字，未选中为中性容器玻璃填充 + `onSurface` 文字，保留读屏选中语义，切换时不得改变按钮尺寸或使同组选项换行。原生筛选按钮遵循同一主题规则；站点、颜色等有实际含义的图标正常保留。分段按钮是一条中性轨道，选中段用强调色调填充，不画描边与分隔线；保留各项的功能图标，不用勾号替换。
+- 文字选择项统一使用 `SelectionChip`：16dp 连续圆角、36dp 视觉高度、48dp 触控区域，低对比玻璃底与细边，文字居中且不为勾号预留空白；选中为宿主中性强调色容器 `secondaryContainer` + `onSecondaryContainer` 文字，未选中为中性容器玻璃填充 + `onSurface` 文字，保留读屏选中语义，切换时不得改变按钮尺寸或使同组选项换行。原生筛选按钮遵循同一主题规则；站点、颜色等有实际含义的图标正常保留。分段按钮是一条中性轨道，选中段用强调色调填充，不画描边与分隔线；保留各项的功能图标，不用勾号替换。
 - **图标按钮**：只用于通用图标，必须提供 `tooltip`。
-- 标签按用途区分：`Tag` 为无交互的小号元数据（小圆角）；`ActionTag` 为可搜索、可长按的内容标签，16dp 连续圆角，约 28 dp 的紧凑视觉与点击区域，组间留白保持可辨识；`SelectionChip` 为 48 dp 触控区域、36 dp 视觉高度的筛选项，选中时主色填充。标签不承担保存、更新等页面操作。
+- 标签按用途区分：`Tag` 为无交互的小号元数据（小圆角）；`ActionTag` 为可搜索、可长按的内容标签，16dp 连续圆角，约 28 dp 的紧凑视觉与点击区域，组间留白保持可辨识；`SelectionChip` 为 48 dp 触控区域、36 dp 视觉高度的筛选项，选中时使用强调色容器与强调色文字。标签不承担保存、更新等页面操作。
 - 破坏性操作的确认按钮用错误色。
 
 ## 页面与交互
@@ -122,6 +122,7 @@
 - 一级导航四项：发现 / 收藏 / 下载 / 我的。完整浏览历史从发现页“继续看 → 全部”进入。Android 手机使用底部导航，平板在宽度 ≥ 840 dp 且短边 ≥ 600 dp 时使用侧栏。手机横屏不因宽度增加而变成侧栏导航。折叠和展开时保留当前标签页及其内容；系统报告横贯窗口的物理铰链或半开折痕时，单窗页面在较大的连续区域内按实际宽度排版，平放的无阻挡折痕允许内容跨越。作品详情通过完整路由打开，宽屏下封面、元信息和正文按可用空间重新排版。
 - Android 界面统一使用 Miuix / HolyVideo 观感：LeePark 保留现有页面布局，但颜色、圆角、文字、开关、菜单、对话框、底部弹层、Snackbar 与底栏全部走 Miuix 主题与 `flutter_miuix` 适配层。一级大标题与二级标题栏保持左对齐；工具栏放不下时收进带文字的“更多”菜单，不能挤掉标题或让操作消失。紧凑窗口的选择与操作面板采用底部弹层，宽屏面板居中，长内容在面板内滚动。
 - 一级页面与设置分区使用 `PageHeader`；详情、视频、阅读等二级页面可使用页面自己的头部，其余二级页面使用主题后的 `AppBar`。
+- 底栏使用液态玻璃胶囊（`LiquidGlassSurface`）：边缘窄带折射 + blur(4) + `surfaceContainer@0.4` 薄 tint、EdgeStroke 风格白色 12% 方向高光、无可加顶部 sheen 与额外投影；支持按压缩放/拉伸、图标 1.2x、拖动跨 tab 的透镜与随窗口方向变化的重力高光。关闭悬浮底栏时仍按宿主外观保留玻璃/模糊材质，非液态模糊使用 sigma 16 裸模糊与 40% tint。两套材质都不因 `PerformanceGovernor` 自动关闭。
 - 页面左右边距统一 `Gap.page`。窄屏、大字体、文本展开和长列表滚动都要检查。
 - 同页的说明、区块标题、筛选项和列表使用同一内容边界；外层已设置页面边距时，内部列表行不再重复叠加页面边距。控件内部间距和图标触摸区域独立处理。
 - 同一行的短标签、按钮与图标按垂直中心对齐；正文段落与多行说明按阅读顺序排列。相关操作与正文之间使用一致的 `Gap.m`，相邻按钮至少留出 `Gap.s`，标题与右侧操作留出 `Gap.m`，不能紧贴或依赖文字自身空白。

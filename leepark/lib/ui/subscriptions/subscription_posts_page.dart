@@ -713,6 +713,7 @@ class SubscriptionMediaTile extends StatelessWidget {
                     fit: BoxFit.cover,
                     radius: 0,
                     sourceBlurred: media.json['blurred'] == true,
+                    decodeSize: const Size(136, 136),
                   )
                 else
                   ColoredBox(

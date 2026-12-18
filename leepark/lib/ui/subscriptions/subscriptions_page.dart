@@ -18,6 +18,7 @@ import '../widgets/common.dart';
 import 'subscription_content_page.dart';
 import 'subscription_posts_page.dart';
 import 'subscription_updates_page.dart';
+import '../kit/kit.dart';
 
 class SubscriptionsPage extends StatefulWidget {
   const SubscriptionsPage({super.key, this.embedded = false});
@@ -281,7 +282,7 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                                   SubscriptionContentPage(entry: entry),
                                 ),
                           trailing: SelectionContainer.disabled(
-                            child: PopupMenuButton<String>(
+                            child: GlassMenuButton<String>(
                               onSelected: (action) async {
                                 try {
                                   if (action == 'edit') {

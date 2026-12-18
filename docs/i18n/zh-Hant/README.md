@@ -57,7 +57,7 @@ LeePark 跑在獨立的 `:leepark` 行程裡，和主播放器互不搶解碼器
 
 ## 建置
 
-目前開發版 **1.7.256**（versionCode `281`），`minSdk 26`，預設只打 `arm64-v8a`。它沒上架應用程式商店，也沒有現成的 Release 包可點；想用就自己編譯，或者找信得過的人要測試包。
+目前開發版 **1.7.257**（versionCode `282`），`minSdk 26`，預設只打 `arm64-v8a`。它沒上架應用程式商店，也沒有現成的 Release 包可點；想用就自己編譯，或者找信得過的人要測試包。
 
 準備：Android SDK（`compileSdk 37.2`、`targetSdk 36`）和 JDK 17+；Flutter 3.50.x（Dart 3.14+）與 Python 3；Rust / Cargo、Android NDK 和 `bash`（Windows 用 Git Bash 或 WSL）。
 

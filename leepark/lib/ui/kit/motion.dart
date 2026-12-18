@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'catalog_wash.dart';
+import 'page_activity.dart';
 import 'tokens.dart';
 
 /// Horizontal page switcher matching HolyVideo's catalog slide pace.
@@ -106,10 +107,11 @@ class _ParkPageSwitcherState extends State<ParkPageSwitcher>
             key: ValueKey<int>(i),
             visible: animating ? (i == from || i == to) : i == active,
             interactive: i == active,
-            showReplica: animating && (i == from || i == to),
-            animation: animating && (i == from || i == to)
-                ? _controller
-                : null,
+            // The root CatalogWashHost sits underneath the stack, so the
+            // outgoing page already shows the same wash; only the incoming
+            // layer needs an opaque replica while sliding over it.
+            showReplica: animating && i == to,
+            animation: animating && (i == from || i == to) ? _controller : null,
             incoming: i == to,
             direction: _direction,
             outgoingFactor: widget.outgoingFactor,
@@ -174,10 +176,8 @@ class _ParkSwitchLayer extends StatelessWidget {
     final Widget translated = AnimatedBuilder(
       animation: animated ?? const AlwaysStoppedAnimation<double>(0),
       child: content,
-      builder: (context, child) => FractionalTranslation(
-        translation: _translation(),
-        child: child,
-      ),
+      builder: (context, child) =>
+          FractionalTranslation(translation: _translation(), child: child),
     );
     return Offstage(
       offstage: !visible,
@@ -185,7 +185,13 @@ class _ParkSwitchLayer extends StatelessWidget {
         ignoring: !interactive,
         child: ExcludeSemantics(
           excluding: !visible,
-          child: TickerMode(enabled: interactive, child: translated),
+          child: TickerMode(
+            enabled: interactive,
+            child: PageActivityScope(
+              enabled: interactive,
+              child: HeroMode(enabled: interactive, child: translated),
+            ),
+          ),
         ),
       ),
     );
@@ -250,15 +256,15 @@ class _ParkRevealState extends State<ParkReveal>
       return widget.child;
     }
     final curved = _controller.drive(CurveTween(curve: Motion.emphasized));
-    return FadeTransition(
-      opacity: curved,
-      child: SlideTransition(
-        position: Tween<Offset>(
-          begin: widget.offset,
-          end: Offset.zero,
-        ).animate(curved),
-        child: RepaintBoundary(child: widget.child),
-      ),
+    // Slide only: wrapping the new page in FadeTransition forced a full-page
+    // Opacity saveLayer on top of its first-frame mount. The light offset
+    // keeps the swap readable without that extra compositing pass.
+    return SlideTransition(
+      position: Tween<Offset>(
+        begin: widget.offset,
+        end: Offset.zero,
+      ).animate(curved),
+      child: RepaintBoundary(child: widget.child),
     );
   }
 }

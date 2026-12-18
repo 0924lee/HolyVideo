@@ -22,6 +22,7 @@ import '../detail/detail_download.dart';
 import '../detail/detail_page.dart';
 import '../game/game_resources.dart';
 import '../kit/adaptive_sheet.dart';
+import '../kit/page_activity.dart';
 import '../nav.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
@@ -37,6 +38,7 @@ import 'download_settings.dart';
 import 'exports_page.dart';
 import 'favorite_actions.dart';
 import 'recording_tile.dart';
+import '../kit/kit.dart';
 
 class DownloadsPage extends StatefulWidget {
   const DownloadsPage({super.key, this.active = true});
@@ -46,7 +48,24 @@ class DownloadsPage extends StatefulWidget {
   State<DownloadsPage> createState() => DownloadsPageState();
 }
 
-class DownloadsPageState extends State<DownloadsPage> {
+class DownloadsPageState extends State<DownloadsPage> with PageActivityAware {
+  static final _idle = _IdleListenable();
+
+  late final Listenable _activeListenable = Listenable.merge([
+    DownloadManager.instance.structure,
+    GameDownloadManager.instance.structure,
+    _displayChanges,
+    LiveRecordings.instance,
+    SourceManager.instance,
+    Library.instance.collection(LibraryCollection.categories),
+    Library.instance.collection(LibraryCollection.favorites),
+  ]);
+
+  @override
+  void onPageActivityChanged(bool active) {
+    if (mounted) setState(() {});
+  }
+
   bool clearSelection() {
     if (_selectedDownloads.isEmpty) return false;
     setState(_selectedDownloads.clear);
@@ -181,19 +200,7 @@ class DownloadsPageState extends State<DownloadsPage> {
         message: tr('松开以导入本地漫画'),
         onDrop: (files) => _drop(context, files),
         child: ListenableBuilder(
-          listenable: Listenable.merge(
-            widget.active
-                ? [
-                    dm.structure,
-                    games.structure,
-                    _displayChanges,
-                    LiveRecordings.instance,
-                    SourceManager.instance,
-                    Library.instance.collection(LibraryCollection.categories),
-                    Library.instance.collection(LibraryCollection.favorites),
-                  ]
-                : const [],
-          ),
+          listenable: widget.active && pageActive ? _activeListenable : _idle,
           builder: (context, _) {
             final tasks = dm.tasks;
             final gameTasks = games.tasks;
@@ -332,7 +339,7 @@ class DownloadsPageState extends State<DownloadsPage> {
         icon: const Icon(Icons.filter_list_rounded),
         onPressed: () => _showFilters(context),
       ),
-      PopupMenuButton<String>(
+      GlassMenuButton<String>(
         tooltip: tr('更多'),
         onSelected: (value) {
           switch (value) {
@@ -768,6 +775,14 @@ class DownloadsPageState extends State<DownloadsPage> {
   }
 }
 
+class _IdleListenable implements Listenable {
+  @override
+  void addListener(VoidCallback listener) {}
+
+  @override
+  void removeListener(VoidCallback listener) {}
+}
+
 class _RestoreFailureTile extends StatelessWidget {
   const _RestoreFailureTile({required this.uid, required this.source});
   final String uid, source;
@@ -825,6 +840,8 @@ class _RestoreFailureTile extends StatelessWidget {
 }
 
 class _TaskTile extends StatelessWidget {
+  static const _taskCoverSize = Size(56, 78);
+
   const _TaskTile({
     required this.task,
     this.selected = false,
@@ -1154,6 +1171,7 @@ class _TaskTile extends StatelessWidget {
                     sourceBlurred: t.item.json['coverBlurred'] == true,
                     title: t.item.title,
                     mediaKind: t.isNovel ? MediaKind.novel : null,
+                    decodeSize: _taskCoverSize,
                   ),
                 ),
               ),

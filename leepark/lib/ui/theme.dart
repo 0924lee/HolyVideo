@@ -436,14 +436,14 @@ class ParkTheme {
         ).copyWith(side: _focusSide(scheme.onSurface)),
       ),
       // 次级按钮使用 Miuix secondaryContainer 玻璃填充与 16dp 圆角；
-      // 细白高光边对齐宿主玻璃按钮，键盘焦点依旧换强调色描边。
+      // 低对比细边对齐宿主玻璃按钮，键盘焦点依旧换强调色描边。
       outlinedButtonTheme: OutlinedButtonThemeData(
         style:
             OutlinedButton.styleFrom(
               foregroundColor: scheme.onSurface,
               backgroundColor: Color.alphaBlend(
-                Colors.white.withValues(alpha: dark ? .07 : .26),
-                scheme.surfaceContainerHigh.withValues(alpha: dark ? .48 : .78),
+                Colors.white.withValues(alpha: dark ? .05 : .16),
+                scheme.surfaceContainerHigh.withValues(alpha: dark ? .42 : .74),
               ),
               disabledBackgroundColor: scheme.surfaceContainerHigh.withValues(
                 alpha: dark ? .26 : .40,
@@ -460,8 +460,8 @@ class ParkTheme {
                   return BorderSide.none;
                 }
                 return BorderSide(
-                  color: Colors.white.withValues(alpha: dark ? .26 : .64),
-                  width: .8,
+                  color: Colors.white.withValues(alpha: dark ? .10 : .16),
+                  width: .7,
                 );
               }),
             ),
@@ -524,7 +524,7 @@ class ParkTheme {
         surfaceTintColor: Colors.transparent,
         barrierColor: barrier,
         elevation: 0,
-        // 与宿主 MiuixDialogDefaults.outsideMargin = 12 对齐。
+        // 与宿主 PromptDialog 的 Miuix Card 对齐：16dp 连续圆角。
         insetPadding: const EdgeInsets.all(Gap.m),
         shape: const MiuixSquircleBorder(cornerRadius: Radii.dialog),
         titleTextStyle: text.titleLarge?.copyWith(color: scheme.onSurface),
@@ -535,10 +535,10 @@ class ParkTheme {
       popupMenuTheme: PopupMenuThemeData(
         color: raised,
         surfaceTintColor: Colors.transparent,
-        elevation: 3,
-        shadowColor: menuShadow,
+        elevation: 0,
+        shadowColor: Colors.black.withValues(alpha: dark ? .22 : .10),
         shape: MiuixSquircleBorder(
-          cornerRadius: Radii.md,
+          cornerRadius: Radii.card,
           side: dark ? hairline : BorderSide.none,
         ),
         textStyle: text.bodyLarge,

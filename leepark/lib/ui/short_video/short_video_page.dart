@@ -1113,7 +1113,7 @@ class _ShortVideoPageState extends State<ShortVideoPage>
                                                   widget.source,
                                                 ),
                                           ),
-                                        PopupMenuButton<String>(
+                                        GlassMenuButton<String>(
                                           tooltip: tr('更多'),
                                           icon: const Icon(
                                             Icons.more_vert,

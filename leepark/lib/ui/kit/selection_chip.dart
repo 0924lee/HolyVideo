@@ -5,8 +5,9 @@ import '../theme.dart';
 import 'glass.dart';
 import 'tokens.dart';
 
-/// Miuix 风格筛选/选择项：16dp 连续圆角，玻璃高光底与细亮边。
-/// 选中为主色填充，未选中为中性容器玻璃填充，48dp 触控区域、36dp 视觉高度。
+/// Miuix 风格筛选/选择项：16dp 连续圆角，玻璃底与细边。
+/// 选中为宿主强调色容器（secondaryContainer/onSecondaryContainer），
+/// 未选中为中性容器玻璃填充，48dp 触控区域、36dp 视觉高度。
 class SelectionChip extends StatelessWidget {
   const SelectionChip({
     super.key,
@@ -23,18 +24,18 @@ class SelectionChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final base = selected
-        ? c.primary
+        ? c.secondaryContainer
         : HolyGlass.fill(
             context,
             base: c.surfaceContainerHigh,
             variant: HolyGlassVariant.control,
           );
-    final fg = selected ? c.onPrimary : c.onSurface;
+    final fg = selected ? c.onSecondaryContainer : c.onSurface;
     final shape = MiuixSquircleBorder(
       cornerRadius: Radii.md,
       side: BorderSide(
         color: HolyGlass.rimColor(context, strong: selected),
-        width: .9,
+        width: .7,
       ),
     );
     return Semantics(

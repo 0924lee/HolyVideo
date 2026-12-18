@@ -1,12 +1,16 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 
-/// 监听真实帧耗时，在持续掉帧时自动降低重效果（液态玻璃、模糊、骨架流光等）的成本。
+import 'performance_diagnostics.dart';
+
+/// 监听真实帧耗时，在持续掉帧时降低非玻璃动画（骨架流光等）的成本。
 ///
-/// 只做单向保守降级：正常帧不会主动打开任何昂贵效果；降级后至少保持一段冷却时间，
-/// 连续健康帧达到阈值后才恢复。设置页里的用户选择（如液态玻璃）仍由用户控制。
+/// 根据用户决定，液态玻璃与实时模糊始终跟随宿主外观，不因自动降级而关闭；
+/// 这里只控制可安全降级的骨架/装饰动画。通知延迟到帧与动画趋于稳定的边界，
+/// 避免在卡顿序列中间触发一次大批量重建。
 class PerformanceGovernor extends ChangeNotifier {
   PerformanceGovernor._();
 
@@ -17,8 +21,10 @@ class PerformanceGovernor extends ChangeNotifier {
   DateTime? _reducedAt;
   int _healthyBatches = 0;
   int _samples = 0;
+  Timer? _notifyTimer;
+  DateTime? _pendingSince;
 
-  /// 当前是否处于重效果降级状态。
+  /// 当前是否处于非玻璃动画降级状态（只影响骨架/装饰动画）。
   bool get reducedEffects => _reduced;
 
   /// 最近一次根据帧耗时估算的刷新率预算（Hz）。
@@ -32,6 +38,8 @@ class PerformanceGovernor extends ChangeNotifier {
   static const int _minBatchFrames = 12;
   static const int _recoverBatches = 4;
   static const Duration _minReducedHold = Duration(seconds: 8);
+  static const Duration _notifySettleDelay = Duration(milliseconds: 160);
+  static const Duration _notifyMaxWait = Duration(seconds: 2);
 
   /// 在 `main` 完成 binding 初始化后调用一次。
   void start() {
@@ -42,6 +50,9 @@ class PerformanceGovernor extends ChangeNotifier {
 
   void _onTimings(List<FrameTiming> timings) {
     if (timings.isEmpty) return;
+    if (PerformanceDiagnostics.enabled) {
+      PerformanceDiagnostics.recordTimings(timings, _budget());
+    }
     final frames = <FrameSample>[];
     for (final t in timings) {
       frames.add(
@@ -81,7 +92,7 @@ class PerformanceGovernor extends ChangeNotifier {
         _reduced = true;
         _reducedAt = now;
         _healthyBatches = 0;
-        notifyListeners();
+        _scheduleNotify();
       }
       return;
     }
@@ -96,12 +107,35 @@ class PerformanceGovernor extends ChangeNotifier {
         _reduced = false;
         _reducedAt = null;
         _healthyBatches = 0;
-        notifyListeners();
+        _scheduleNotify();
       }
     } else {
       _healthyBatches = 0;
       _reducedAt = now;
     }
+  }
+
+  void _scheduleNotify() {
+    _pendingSince ??= DateTime.now();
+    _notifyTimer?.cancel();
+    _notifyTimer = Timer(_notifySettleDelay, _flushNotify);
+  }
+
+  void _flushNotify() {
+    _notifyTimer = null;
+    final binding = SchedulerBinding.instance;
+    final busy =
+        binding.schedulerPhase == SchedulerPhase.persistentCallbacks ||
+        binding.transientCallbackCount > 0;
+    final since = _pendingSince;
+    if (busy &&
+        since != null &&
+        DateTime.now().difference(since) < _notifyMaxWait) {
+      _notifyTimer = Timer(const Duration(milliseconds: 90), _flushNotify);
+      return;
+    }
+    _pendingSince = null;
+    notifyListeners();
   }
 
   int _budget() {
@@ -131,6 +165,14 @@ class PerformanceGovernor extends ChangeNotifier {
     _reduced = value;
     _reducedAt = value ? DateTime.now() : null;
     _healthyBatches = 0;
+    _scheduleNotify();
+  }
+
+  @visibleForTesting
+  void flushNotifyForTest() {
+    _notifyTimer?.cancel();
+    _notifyTimer = null;
+    _pendingSince = null;
     notifyListeners();
   }
 

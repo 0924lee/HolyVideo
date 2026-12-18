@@ -223,10 +223,12 @@ class _MenuChipState<T> extends State<MenuChip<T>>
               final t = Motion.emphasized.transform(
                 _anim.value.clamp(0.0, 1.0),
               );
-              return Opacity(
-                opacity: t,
+              // Scale/slide only: an Opacity above BackdropFilter forced a
+              // full-layer saveLayer every animation frame.
+              return Transform.translate(
+                offset: Offset(0, 4 * (1 - t)),
                 child: Transform.scale(
-                  scale: 0.96 + 0.04 * t,
+                  scale: 0.97 + 0.03 * t,
                   alignment: _fromRight
                       ? Alignment.topRight
                       : Alignment.topLeft,
@@ -256,10 +258,10 @@ class _MenuChipState<T> extends State<MenuChip<T>>
         constraints: BoxConstraints(maxHeight: maxHeight),
         child: HolyGlassSurface(
           variant: HolyGlassVariant.overlay,
-          shape: const MiuixSquircleBorder(cornerRadius: Radii.md),
+          shape: const MiuixSquircleBorder(cornerRadius: 20),
           fillColor: c.surfaceContainer,
           liveBlur: true,
-          blurSigma: 22,
+          blurSigma: 27,
           shadows: true,
           clip: true,
           child: Material(

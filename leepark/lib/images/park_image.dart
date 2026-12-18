@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
@@ -9,6 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
 import '../core/models.dart';
+import '../core/performance_diagnostics.dart';
 import '../engine/cancellation.dart';
 import '../engine/source_manager.dart';
 import 'crop_borders.dart';
@@ -50,6 +52,9 @@ class ParkImage extends ImageProvider<ParkImage> {
     this.highPriority = false,
     this.localPath,
     this.crop = false,
+    this.decodeWidth,
+    this.decodeHeight,
+    this.blurSigma = 0,
   });
 
   /// A direct image (cover, thumbnail or page with a known URL).
@@ -57,9 +62,14 @@ class ParkImage extends ImageProvider<ParkImage> {
     String source,
     String url, {
     Map<String, String>? headers,
+    double blurSigma = 0,
   }) {
     if (url.startsWith('file://')) {
-      return ParkImage(source: source, localPath: Uri.parse(url).toFilePath());
+      return ParkImage(
+        source: source,
+        localPath: Uri.parse(url).toFilePath(),
+        blurSigma: blurSigma,
+      );
     }
     final config = _imageConfigFor(SourceManager.instance.manifest(source));
     return ParkImage(
@@ -67,6 +77,7 @@ class ParkImage extends ImageProvider<ParkImage> {
       url: url,
       headers: {...?config?.headers, ...?headers},
       decryption: config?.decryption,
+      blurSigma: blurSigma,
     );
   }
 
@@ -78,6 +89,8 @@ class ParkImage extends ImageProvider<ParkImage> {
     int index,
     PageImage page, {
     bool crop = false,
+    int? decodeWidth,
+    int? decodeHeight,
   }) {
     final config = _imageConfigFor(SourceManager.instance.manifest(source));
     if (page.url.startsWith('file://')) {
@@ -86,6 +99,8 @@ class ParkImage extends ImageProvider<ParkImage> {
         localPath: Uri.parse(page.url).toFilePath(),
         transform: page.transform,
         crop: crop,
+        decodeWidth: decodeWidth,
+        decodeHeight: decodeHeight,
       );
     }
     return ParkImage(
@@ -105,6 +120,8 @@ class ParkImage extends ImageProvider<ParkImage> {
           : null,
       highPriority: true,
       crop: crop,
+      decodeWidth: decodeWidth,
+      decodeHeight: decodeHeight,
     );
   }
 
@@ -122,6 +139,14 @@ class ParkImage extends ImageProvider<ParkImage> {
   /// Trim uniform page margins after decoding (reader "crop borders").
   final bool crop;
 
+  /// Optional target decode bounds in physical pixels. Width-only keeps long
+  /// vertical strips proportional; both constrain with contain scaling.
+  final int? decodeWidth;
+  final int? decodeHeight;
+
+  /// Blur applied once during decode (privacy covers), in physical pixels.
+  final double blurSigma;
+
   String get identity =>
       localPath ?? decryption?.cacheKey(cacheKey ?? url) ?? cacheKey ?? url;
 
@@ -138,12 +163,21 @@ class ParkImage extends ImageProvider<ParkImage> {
     );
   }
 
-  Future<ui.Codec> _loadCodec(ImageDecoderCallback decode) async {
+  Future<ui.Codec> _loadCodec(
+    ImageDecoderCallback decode, {
+    bool applyDecodeTarget = true,
+  }) async {
     ui.Codec? codec;
     for (var attempt = 0; attempt < 2; attempt++) {
       final bytes = await loadBytes(priority: ImagePriority.visible);
       try {
-        codec = await decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+        final hasTarget =
+            applyDecodeTarget && (decodeWidth != null || decodeHeight != null);
+        codec = await decode(
+          await ui.ImmutableBuffer.fromUint8List(bytes),
+          getTargetSize: hasTarget ? _decodeTargetSize : null,
+        );
+        PerformanceDiagnostics.countImageDecode();
         // Some decoders accept the header and fail only on the first frame.
         codec = _ReadyCodec(codec, await codec.getNextFrame());
         break;
@@ -156,15 +190,30 @@ class ParkImage extends ImageProvider<ParkImage> {
     }
     final decoded = codec!;
     final segments = _segments;
-    if (segments <= 1 && !crop) return decoded;
-    if (decoded.frameCount > 1) return decoded; // animated: leave untouched
+    if (segments <= 1 && !crop && blurSigma <= 0) return decoded;
+    if (decoded.frameCount > 1 && blurSigma <= 0) {
+      return decoded; // animated: leave untouched
+    }
     final frame = await decoded.getNextFrame();
     decoded.dispose();
     var image = frame.image;
     if (segments > 1) image = await unscrambleStrips(image, segments);
     if (crop) image = await cropBorders(image);
+    if (blurSigma > 0) {
+      final blurred = await blurImage(image, blurSigma);
+      image.dispose();
+      image = blurred;
+    }
     return _SingleFrameCodec(image);
   }
+
+  ui.TargetImageSize _decodeTargetSize(int width, int height) =>
+      computeTargetImageSize(
+        width,
+        height,
+        maxWidth: decodeWidth,
+        maxHeight: decodeHeight,
+      );
 
   int get _segments {
     final t = transform;
@@ -178,6 +227,7 @@ class ParkImage extends ImageProvider<ParkImage> {
     if (_segments <= 1 && !crop) return loadBytes();
     final codec = await _loadCodec(
       (buffer, {getTargetSize}) => ui.instantiateImageCodecFromBuffer(buffer),
+      applyDecodeTarget: false,
     );
     final frame = await codec.getNextFrame();
     codec.dispose();
@@ -304,13 +354,68 @@ class ParkImage extends ImageProvider<ParkImage> {
       other.source == source &&
       other.identity == identity &&
       other.crop == crop &&
+      other.decodeWidth == decodeWidth &&
+      other.decodeHeight == decodeHeight &&
+      other.blurSigma == blurSigma &&
       mapEquals(other.transform, transform);
 
   @override
-  int get hashCode => Object.hash(source, identity, crop);
+  int get hashCode =>
+      Object.hash(source, identity, crop, decodeWidth, decodeHeight, blurSigma);
 
   @override
   String toString() => 'ParkImage($source, $identity)';
+}
+
+/// Computes a non-upscaling decode target. Width-only preserves long-strip
+/// aspect ratios; both bounds fit inside the physical box.
+ui.TargetImageSize computeTargetImageSize(
+  int width,
+  int height, {
+  int? maxWidth,
+  int? maxHeight,
+}) {
+  if (width <= 0 || height <= 0) return const ui.TargetImageSize();
+  if (maxWidth == null && maxHeight == null) return const ui.TargetImageSize();
+  if (maxWidth != null && maxHeight != null) {
+    final scale = math.min(1.0, math.min(maxWidth / width, maxHeight / height));
+    if (scale >= 1.0) return const ui.TargetImageSize();
+    return ui.TargetImageSize(
+      width: math.max(1, (width * scale).round()),
+      height: math.max(1, (height * scale).round()),
+    );
+  }
+  if (maxWidth != null) {
+    if (width <= maxWidth) return const ui.TargetImageSize();
+    return ui.TargetImageSize(width: maxWidth);
+  }
+  if (height <= maxHeight!) return const ui.TargetImageSize();
+  return ui.TargetImageSize(height: maxHeight);
+}
+
+/// Applies a Gaussian blur once to a decoded image, for privacy covers.
+Future<ui.Image> blurImage(ui.Image src, double sigma) async {
+  if (sigma <= 0 || src.width <= 0 || src.height <= 0) return src;
+  final w = src.width.toDouble();
+  final h = src.height.toDouble();
+  final recorder = ui.PictureRecorder();
+  final canvas = ui.Canvas(recorder);
+  final bounds = ui.Rect.fromLTWH(0, 0, w, h);
+  canvas.saveLayer(
+    bounds,
+    ui.Paint()
+      ..imageFilter = ui.ImageFilter.blur(
+        sigmaX: sigma,
+        sigmaY: sigma,
+        tileMode: ui.TileMode.clamp,
+      ),
+  );
+  canvas.drawImage(src, ui.Offset.zero, ui.Paint());
+  canvas.restore();
+  final picture = recorder.endRecording();
+  final out = await picture.toImage(src.width, src.height);
+  picture.dispose();
+  return out;
 }
 
 @immutable

@@ -14,6 +14,7 @@ import '../source/source_page.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import 'discovery_catalog.dart';
+import '../kit/kit.dart';
 
 enum _SitesFilter { all, content, catalog, tools }
 
@@ -364,7 +365,7 @@ class SiteRow extends StatelessWidget {
               ),
             ),
           if (showMore)
-            PopupMenuButton<String>(
+            GlassMenuButton<String>(
               tooltip: tr('更多'),
               onSelected: (action) {
                 switch (action) {

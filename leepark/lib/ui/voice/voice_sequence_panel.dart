@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/localization.dart';
 import '../video/video_session.dart';
 import 'voice_subtitles.dart';
+import '../kit/kit.dart';
 
 /// 播放模式只改变时间轴展示，不预先打开其他曲目的媒体会话。
 class VoiceSequencePanel extends StatelessWidget {
@@ -17,7 +18,7 @@ class VoiceSequencePanel extends StatelessWidget {
       children: [
         Align(
           alignment: AlignmentDirectional.centerEnd,
-          child: PopupMenuButton<bool>(
+          child: GlassMenuButton<bool>(
             tooltip: tr('播放设置'),
             onSelected: session.setJoinedVoice,
             itemBuilder: (_) => [
