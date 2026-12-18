@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="400" viewBox="0 0 1200 400" role="img" aria-labelledby="hero-title hero-desc">
+  <title id="hero-title">HolyVideo — Android catalog player with X, Telegram, PikPak, local files and plugin sources</title>
+  <desc id="hero-desc">HolyVideo wordmark with its coral play-and-H icon, paired with a source shelf (X, Telegram, PikPak, local files, plugins) feeding a vertical player card and a LeePark sidecar badge.</desc>
+  <defs>
+    <radialGradient id="coral-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#FF625B" stop-opacity="0.24"/>
+      <stop offset="1" stop-color="#FF625B" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="blue-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#3482FF" stop-opacity="0.2"/>
+      <stop offset="1" stop-color="#3482FF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="screen-fill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#342421"/>
+      <stop offset="0.58" stop-color="#241D1A"/>
+      <stop offset="1" stop-color="#18202A"/>
+    </linearGradient>
+    <linearGradient id="media-sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FDFAF3" stop-opacity="0.14"/>
+      <stop offset="0.54" stop-color="#FDFAF3" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="icon-tile-clip">
+      <rect x="64" y="52" width="118" height="118" rx="30"/>
+    </clipPath>
+  </defs>
+
+  <rect width="1200" height="400" rx="34" fill="#151311"/>
+  <rect x="1.5" y="1.5" width="1197" height="397" rx="32.5" fill="none" stroke="#2E2822" stroke-width="3"/>
+
+  <!-- left: brand + plain-language role -->
+  <rect x="64" y="52" width="118" height="118" rx="30" fill="#FDFAF3"/>
+  <g clip-path="url(#icon-tile-clip)">
+    <g transform="translate(123 111) scale(0.158) translate(-539 -510)">
+      <path d="M 294.00 333.72 L 294.00 339.30 L 387.07 393.76 C 384.31 392.14 381.17 391.29 377.98 391.29 L 429.50 391.29 C 441.65 391.29 451.50 401.14 451.50 413.29 L 451.50 490.50 C 451.50 491.60 452.40 492.50 453.50 492.50 L 550.50 492.50 C 551.60 492.50 552.50 491.60 552.50 490.50 L 552.50 433.50 C 552.50 417.21 565.71 404.00 582.00 404.00 C 598.29 404.00 611.50 417.21 611.50 433.50 L 611.50 603.00 C 611.50 619.29 598.29 632.50 582.00 632.50 C 565.71 632.50 552.50 619.29 552.50 603.00 L 552.50 548.50 C 552.50 547.40 551.60 546.50 550.50 546.50 L 453.50 546.50 C 452.40 546.50 451.50 547.40 451.50 548.50 L 451.50 576.00 C 451.50 604.00 438.20 613.23 427.30 630.00 C 410.50 652.40 359.25 671.20 351.20 687.30 C 351.92 669.31 347.82 658.57 355.25 640.00 C 373.31 599.88 405.27 475.33 383.36 452.00 C 361.60 428.82 333.63 412.39 302.78 404.67 C 295.99 402.97 299.99 405.50 294.00 405.80 L 294.00 683.54 C 294.00 718.61 312.89 750.96 343.43 768.19 C 373.97 785.43 411.42 784.87 441.44 766.75 L 739.64 586.69 C 767.54 569.84 784.50 539.54 784.28 506.95 C 784.05 474.36 766.68 444.30 738.55 427.84 L 437.28 251.55 C 407.84 234.32 371.43 234.16 341.84 251.13 C 312.25 268.10 294.00 299.60 294.00 333.72 Z" fill="#FF625B"/>
+      <path d="M 582.00 413.00 C 593.32 413.00 602.50 422.18 602.50 433.50 L 602.50 603.00 C 602.50 614.32 593.32 623.50 582.00 623.50 C 570.68 623.50 561.50 614.32 561.50 603.00 L 561.50 548.50 C 561.50 542.42 556.58 537.50 550.50 537.50 L 453.50 537.50 C 447.42 537.50 442.50 542.42 442.50 548.50 L 442.50 576.00 C 442.50 604.00 431.90 613.23 421.00 630.00 C 404.20 652.40 361.46 661.37 352.20 676.80 C 352.84 660.81 354.57 658.57 362.00 640.00 C 372.67 616.29 401.50 600.00 401.50 576.00 L 401.50 492.00 C 401.50 454.00 358.62 432.15 347.50 418.00 C 344.03 411.92 351.35 412.26 347.74 408.80 C 344.76 405.94 345.68 402.32 349.97 400.02 C 354.26 397.72 360.83 397.34 365.89 399.09 C 373.45 401.71 412.50 400.29 420.50 400.29 L 420.50 400.29 C 432.65 400.29 442.50 410.14 442.50 422.29 L 442.50 490.50 C 442.50 496.58 447.42 501.50 453.50 501.50 L 550.50 501.50 C 556.58 501.50 561.50 496.58 561.50 490.50 L 561.50 433.50 C 561.50 422.18 570.68 413.00 582.00 413.00 Z" fill="#FFFFFF"/>
+    </g>
+  </g>
+  <text x="206" y="93" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="19" font-weight="600" letter-spacing="2.2" fill="#B4AA9E">ANDROID CATALOG PLAYER</text>
+  <text x="202" y="178" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="92" font-weight="700" letter-spacing="-2.4" fill="#FDFAF3">HolyVideo</text>
+
+  <line x1="64" y1="216" x2="610" y2="216" stroke="#2E2822" stroke-width="2"/>
+
+  <g id="host-pill">
+    <rect x="64" y="240" width="246" height="48" rx="16" fill="#211D19" stroke="#3A332C" stroke-width="2"/>
+    <circle cx="88" cy="264" r="6" fill="#FF625B"/>
+    <text x="106" y="272" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="21" font-weight="600" fill="#FDFAF3">Compose + Miuix</text>
+  </g>
+  <g id="sidecar-pill">
+    <rect x="326" y="240" width="284" height="48" rx="16" fill="#211D19" stroke="#3A332C" stroke-width="2"/>
+    <circle cx="350" cy="264" r="6" fill="#3482FF"/>
+    <text x="368" y="272" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="21" font-weight="600" fill="#FDFAF3">LeePark / Flutter</text>
+  </g>
+
+  <text x="64" y="350" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" font-weight="500" letter-spacing="1.4" fill="#8F8578">ANDROID 8.0+   ·   ARM64-V8A   ·   MIT</text>
+
+  <!-- right: source shelf feeding the player -->
+  <circle cx="1010" cy="196" r="178" fill="url(#coral-glow)"/>
+  <circle cx="770" cy="290" r="130" fill="url(#blue-glow)"/>
+
+  <g id="source-shelf" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" font-weight="600" fill="#FDFAF3">
+    <g transform="translate(656 58)">
+      <rect width="178" height="44" rx="13" fill="#211D19" stroke="#3A332C" stroke-width="2"/>
+      <circle cx="21" cy="22" r="5" fill="#FF625B"/>
+      <text x="36" y="29">X</text>
+    </g>
+    <g transform="translate(656 110)">
+      <rect width="178" height="44" rx="13" fill="#211D19" stroke="#3A332C" stroke-width="2"/>
+      <circle cx="21" cy="22" r="5" fill="#3482FF"/>
+      <text x="36" y="29">Telegram</text>
+    </g>
+    <g transform="translate(656 162)">
+      <rect width="178" height="44" rx="13" fill="#211D19" stroke="#3A332C" stroke-width="2"/>
+      <circle cx="21" cy="22" r="5" fill="#E7B15A"/>
+      <text x="36" y="29">PikPak</text>
+    </g>
+    <g transform="translate(656 214)">
+      <rect width="178" height="44" rx="13" fill="#211D19" stroke="#3A332C" stroke-width="2"/>
+      <circle cx="21" cy="22" r="5" fill="#FDFAF3"/>
+      <text x="36" y="29" font-size="19">Local files</text>
+    </g>
+    <g transform="translate(656 266)">
+      <rect width="178" height="44" rx="13" fill="#211D19" stroke="#3A332C" stroke-width="2"/>
+      <circle cx="21" cy="22" r="5" fill="#8FB8FF"/>
+      <text x="36" y="29">Plugins</text>
+    </g>
+  </g>
+
+  <g id="right-cluster" transform="translate(-12 0)">
+  <g id="catalog-connector" stroke="#FF625B" stroke-width="2.5" stroke-linecap="round" fill="none">
+    <line x1="850" y1="184" x2="874" y2="184"/>
+    <path d="M 867 176 L 876 184 L 867 192"/>
+  </g>
+
+  <!-- player card -->
+  <rect x="884" y="28" width="278" height="342" rx="42" fill="none" stroke="#29231E" stroke-width="2"/>
+  <g id="player-card">
+    <rect x="898" y="42" width="250" height="314" rx="36" fill="#211D19" stroke="#3B342D" stroke-width="2.5"/>
+    <rect x="914" y="68" width="218" height="160" rx="22" fill="url(#screen-fill)" stroke="#4A3B35" stroke-width="2"/>
+    <rect x="914" y="68" width="218" height="160" rx="22" fill="url(#media-sheen)"/>
+    <circle cx="1098" cy="206" r="58" fill="#3482FF" opacity="0.15"/>
+    <circle cx="1023" cy="148" r="36" fill="#FDFAF3"/>
+    <path d="M 1014 130 L 1042 148 L 1014 166 Z" fill="#FF625B" stroke="#FF625B" stroke-width="4" stroke-linejoin="round"/>
+    <rect x="932" y="204" width="182" height="5" rx="2.5" fill="#5A4A42"/>
+    <rect x="932" y="204" width="112" height="5" rx="2.5" fill="#FF625B"/>
+    <circle cx="1044" cy="206.5" r="6" fill="#FDFAF3"/>
+
+    <rect x="916" y="248" width="120" height="12" rx="6" fill="#51473E"/>
+    <rect x="916" y="270" width="78" height="10" rx="5" fill="#352E28"/>
+    <g transform="translate(1104 248)">
+      <circle cx="0" cy="8" r="15" fill="#2C2520" stroke="#3B342D" stroke-width="2"/>
+      <path d="M 0 13 C -8 6 -9 1 -4 -2 C -1 -4 0 -1 0 0 C 0 -1 1 -4 4 -2 C 9 1 8 6 0 13 Z" fill="#FF625B"/>
+    </g>
+
+    <rect x="911" y="300" width="224" height="38" rx="19" fill="#171412" stroke="#302A24" stroke-width="2"/>
+    <rect x="916" y="305" width="68" height="28" rx="14" fill="#3A2623"/>
+    <path d="M 946 311 L 959 319 L 946 327 Z" fill="#FF625B" stroke="#FF625B" stroke-width="3" stroke-linejoin="round"/>
+    <g transform="translate(1018 312)" fill="none" stroke="#C9BFB3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="0" y="2" width="14" height="12" rx="2.5"/>
+      <path d="M 0 7 H 14"/>
+    </g>
+    <g transform="translate(1066 312)" fill="none" stroke="#8F8578" stroke-width="2.2" stroke-linecap="round">
+      <path d="M 0 4 H 14 M 0 9 H 14 M 0 14 H 14"/>
+      <circle cx="4" cy="4" r="2" fill="#211D19"/>
+      <circle cx="10" cy="9" r="2" fill="#211D19"/>
+      <circle cx="5" cy="14" r="2" fill="#211D19"/>
+    </g>
+  </g>
+
+  <g id="leepark-badge">
+    <rect x="1020" y="28" width="124" height="38" rx="19" fill="#172233" stroke="#3482FF" stroke-opacity="0.65" stroke-width="2"/>
+    <circle cx="1041" cy="47" r="5" fill="#3482FF"/>
+    <text x="1054" y="54" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" font-weight="600" fill="#A9C8FF">LeePark</text>
+  </g>
+  </g>
+</svg>
