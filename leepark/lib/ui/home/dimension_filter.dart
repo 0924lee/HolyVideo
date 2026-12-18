@@ -31,7 +31,7 @@ class DimensionFilter extends StatelessWidget {
     required ValueChanged<T> onSelected,
   }) {
     final colors = context.colors;
-    return PopupMenuButton<T>(
+    return GlassMenuButton<T>(
       tooltip: title,
       position: PopupMenuPosition.under,
       popUpAnimationStyle: Motion.menu(context),

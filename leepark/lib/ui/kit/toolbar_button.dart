@@ -41,7 +41,7 @@ class ToolbarButton extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: Gap.s),
       iconSize: 18,
       shape: Radii.superellipseMedium,
-      side: BorderSide(color: HolyGlass.rimColor(context), width: .8),
+      side: BorderSide(color: HolyGlass.rimColor(context), width: .7),
     );
     final content = SelectionContainer.disabled(child: label);
     return icon == null

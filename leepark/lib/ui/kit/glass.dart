@@ -9,15 +9,16 @@ import 'tokens.dart';
 
 /// The three host glass materials used across LeePark.
 ///
-/// - [card]: grouped content cards (settings groups, list panels).
+/// - [card]: grouped content cards (settings groups, list panels, grid cards).
 /// - [control]: chips, buttons and search fields.
 /// - [overlay]: menus, sheets and dialogs that sit above page content.
 enum HolyGlassVariant { card, control, overlay }
 
-/// Host Miuix glass tokens shared by every lightweight glass surface.
+/// Host Miuix glass tokens shared by every glass surface.
 ///
-/// Fill colors keep each component's semantic base color while borrowing the
-/// host GlassCard / glassPanel translucency, top sheen and thin bloom rim.
+/// Card values follow host `GlassCardDefaults`: 20dp corner radius, a thin
+/// dark veil (white ~7.8%) and a ~55% light veil, with a low-contrast edge and
+/// no extra drop shadow.
 abstract final class HolyGlass {
   static bool _dark(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark;
@@ -33,25 +34,20 @@ abstract final class HolyGlass {
     if (alpha != null) return base.withValues(alpha: alpha);
     switch (variant) {
       case HolyGlassVariant.card:
-        if (dark) {
-          // Host GlassCard uses onSurfaceContainer at ~8% over the page glass.
-          // Keep a faint surfaceContainer body so dark cards stay legible.
-          return Color.alphaBlend(
-            Colors.white.withValues(alpha: .075),
-            base.withValues(alpha: .46),
-          );
-        }
-        return base.withValues(alpha: .58);
+        // Host GlassCard: dark uses onSurfaceContainer (white 90%) at ~7.8%;
+        // light uses surfaceContainer at ~54.9%.
+        if (dark) return Colors.white.withValues(alpha: .078);
+        return base.withValues(alpha: .549);
       case HolyGlassVariant.control:
         if (dark) {
           return Color.alphaBlend(
-            Colors.white.withValues(alpha: .07),
-            base.withValues(alpha: .48),
+            Colors.white.withValues(alpha: .05),
+            base.withValues(alpha: .42),
           );
         }
-        return base.withValues(alpha: .78);
+        return base.withValues(alpha: .74);
       case HolyGlassVariant.overlay:
-        return base.withValues(alpha: dark ? .80 : .84);
+        return base.withValues(alpha: dark ? .62 : .70);
     }
   }
 
@@ -62,7 +58,7 @@ abstract final class HolyGlass {
     bool selected = false,
   }) {
     final dark = _dark(context);
-    final lift = dark ? (selected ? .14 : .10) : (selected ? .20 : .26);
+    final lift = dark ? (selected ? .10 : .06) : (selected ? .12 : .16);
     final top = Color.alphaBlend(Colors.white.withValues(alpha: lift), base);
     return LinearGradient(
       begin: Alignment.topCenter,
@@ -75,29 +71,29 @@ abstract final class HolyGlass {
   static double sheenStrength(bool dark, HolyGlassVariant variant) {
     switch (variant) {
       case HolyGlassVariant.card:
-        return dark ? .075 : .28;
+        return dark ? .03 : .07;
       case HolyGlassVariant.control:
-        return dark ? .11 : .34;
+        return dark ? .04 : .10;
       case HolyGlassVariant.overlay:
-        return dark ? .08 : .24;
+        return dark ? .05 : .10;
     }
   }
 
   static double rimStrength(bool dark, HolyGlassVariant variant) {
     switch (variant) {
       case HolyGlassVariant.card:
-        return dark ? .22 : .62;
+        return dark ? .06 : .10;
       case HolyGlassVariant.control:
-        return dark ? .26 : .68;
+        return dark ? .08 : .14;
       case HolyGlassVariant.overlay:
-        return dark ? .28 : .66;
+        return dark ? .10 : .16;
     }
   }
 
   /// Thin highlight rim shared by glass shapes.
   static Color rimColor(BuildContext context, {bool strong = false}) {
     final dark = _dark(context);
-    final light = dark ? (strong ? .34 : .25) : (strong ? .78 : .64);
+    final light = dark ? (strong ? .16 : .10) : (strong ? .24 : .16);
     return Colors.white.withValues(alpha: light);
   }
 
@@ -108,43 +104,54 @@ abstract final class HolyGlass {
     final dark = _dark(context);
     switch (variant) {
       case HolyGlassVariant.control:
+      case HolyGlassVariant.card:
+        // Host GlassCard draws no floating drop shadow.
         return const [];
       case HolyGlassVariant.overlay:
         return [
           BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? .42 : .16),
-            blurRadius: 22,
-            offset: const Offset(0, 8),
-          ),
-          BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? .18 : .06),
-            blurRadius: 5,
-            offset: const Offset(0, 1),
-          ),
-        ];
-      case HolyGlassVariant.card:
-        return [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? .20 : .07),
+            color: Colors.black.withValues(alpha: dark ? .18 : .08),
             blurRadius: 16,
-            offset: const Offset(0, 4),
-          ),
-          BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? .10 : .035),
-            blurRadius: 4,
-            offset: const Offset(0, 1),
+            offset: const Offset(0, 6),
           ),
         ];
     }
   }
 }
 
-/// Shared lightweight glass surface: semantic translucent fill, vertical sheen,
-/// thin highlight rim and optional live backdrop blur for floating layers.
+/// 1.7.256 底栏轻量玻璃沿用的一组高光/描边强度。
+double _legacySheenStrength(bool dark, HolyGlassVariant variant) {
+  switch (variant) {
+    case HolyGlassVariant.card:
+      return dark ? .075 : .28;
+    case HolyGlassVariant.control:
+      return dark ? .11 : .34;
+    case HolyGlassVariant.overlay:
+      return dark ? .08 : .24;
+  }
+}
+
+double _legacyRimStrength(bool dark, HolyGlassVariant variant) {
+  switch (variant) {
+    case HolyGlassVariant.card:
+      return dark ? .22 : .62;
+    case HolyGlassVariant.control:
+      return dark ? .26 : .68;
+    case HolyGlassVariant.overlay:
+      return dark ? .28 : .66;
+  }
+}
+
+/// Shared lightweight glass surface.
 ///
-/// Scrolling cards/chips deliberately avoid per-widget [BackdropFilter] and
-/// backdrop shader textures; the page wash underneath is already glass-shaded,
-/// so the translucent fill yields the host look without per-frame sampling.
+/// Scrolling cards and controls always use [_HolyGlassFillPainter]: a
+/// translucent fill, a subtle top sheen and a thin highlight rim, with no
+/// per-widget `MiuixGlassPanel`, no [BackdropFilter] and no backdrop shader
+/// textures. The page wash underneath already carries the host glass shading,
+/// so this matches the 1.7.256 lightweight path while keeping host GlassCard
+/// tokens (20dp radius, thin veil, low-contrast edge, no shadow). Floating
+/// overlays (menus, sheets, dialogs) opt into [liveBlur] and keep a real-time
+/// [BackdropFilter] so they sample the moving content behind them.
 class HolyGlassSurface extends StatelessWidget {
   const HolyGlassSurface({
     super.key,
@@ -157,6 +164,7 @@ class HolyGlassSurface extends StatelessWidget {
     this.blurSigma = 24,
     this.shadows = true,
     this.clip = false,
+    this.legacyPaint = false,
   });
 
   final Widget child;
@@ -173,6 +181,9 @@ class HolyGlassSurface extends StatelessWidget {
   final bool shadows;
   final bool clip;
 
+  /// 底栏恢复 1.7.256 的轻量玻璃绘制（旧高光/描边强度）。
+  final bool legacyPaint;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -188,17 +199,24 @@ class HolyGlassSurface extends StatelessWidget {
     final shadowList = shadows
         ? HolyGlass.shadows(context, variant: variant)
         : const <BoxShadow>[];
+
+    final legacy = legacyPaint;
     final painter = _HolyGlassFillPainter(
       shape: shape,
       fill: fill,
-      sheen: HolyGlass.sheenStrength(dark, variant),
-      rim: HolyGlass.rimStrength(dark, variant),
+      sheen: legacy
+          ? _legacySheenStrength(dark, variant)
+          : HolyGlass.sheenStrength(dark, variant),
+      rim: legacy
+          ? _legacyRimStrength(dark, variant)
+          : HolyGlass.rimStrength(dark, variant),
       textDirection: Directionality.of(context),
+      strokeWidth: legacy ? .9 : .7,
     );
     final blur =
         liveBlur &&
         blurSigma > 0 &&
-        !PerformanceGovernor.instance.reducedEffects;
+        (!legacy || !PerformanceGovernor.instance.reducedEffects);
 
     if (!blur) {
       Widget painted = CustomPaint(painter: painter, child: child);
@@ -246,6 +264,7 @@ class _HolyGlassFillPainter extends CustomPainter {
     required this.sheen,
     required this.rim,
     required this.textDirection,
+    this.strokeWidth = .7,
   });
 
   final ShapeBorder shape;
@@ -253,6 +272,7 @@ class _HolyGlassFillPainter extends CustomPainter {
   final double sheen;
   final double rim;
   final TextDirection textDirection;
+  final double strokeWidth;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -289,7 +309,7 @@ class _HolyGlassFillPainter extends CustomPainter {
       Paint()
         ..shader = rimShader
         ..style = PaintingStyle.stroke
-        ..strokeWidth = .9,
+        ..strokeWidth = strokeWidth,
     );
   }
 
@@ -299,11 +319,11 @@ class _HolyGlassFillPainter extends CustomPainter {
       oldDelegate.fill != fill ||
       oldDelegate.sheen != sheen ||
       oldDelegate.rim != rim ||
-      oldDelegate.textDirection != textDirection;
+      oldDelegate.textDirection != textDirection ||
+      oldDelegate.strokeWidth != strokeWidth;
 }
 
 /// 固定壳层上的局部毛玻璃：半透明底 + 背景模糊 + 细边缘。
-/// 只用于底栏 / 顶栏等不随列表滚动的壳，禁止铺进封面墙 item。
 class GlassSurface extends StatelessWidget {
   const GlassSurface({
     super.key,
@@ -349,6 +369,7 @@ class GlassSurface extends StatelessWidget {
         blurSigma: blur,
         shadows: shadow,
         clip: true,
+        legacyPaint: true,
         child: child,
       );
     }

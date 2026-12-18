@@ -161,18 +161,45 @@ class _CatalogWashArtwork extends StatelessWidget {
               child: IgnorePointer(
                 child: Opacity(
                   opacity: photo,
-                  child: Image.file(
-                    File(path),
-                    fit: BoxFit.cover,
-                    gaplessPlayback: true,
-                    filterQuality: FilterQuality.medium,
-                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                  ),
+                  child: _WashBackgroundImage(path: path),
                 ),
               ),
             ),
         ],
       ),
+    );
+  }
+}
+
+/// Decodes the picked catalog background at the display resolution only.
+class _WashBackgroundImage extends StatelessWidget {
+  const _WashBackgroundImage({required this.path});
+
+  final String path;
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.maybeSizeOf(context);
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
+    final file = File(path);
+    final ImageProvider provider;
+    if (size != null && size.width > 0 && size.height > 0) {
+      provider = ResizeImage(
+        FileImage(file),
+        width: (size.width * dpr).clamp(1, 4096).round(),
+        height: (size.height * dpr).clamp(1, 4096).round(),
+        policy: ResizeImagePolicy.fit,
+        allowUpscaling: false,
+      );
+    } else {
+      provider = FileImage(file);
+    }
+    return Image(
+      image: provider,
+      fit: BoxFit.cover,
+      gaplessPlayback: true,
+      filterQuality: FilterQuality.medium,
+      errorBuilder: (_, _, _) => const SizedBox.shrink(),
     );
   }
 }
@@ -300,10 +327,21 @@ class _CatalogWashHostState extends State<CatalogWashHost> {
   void _scheduleSnapshot() {
     if (_snapshotScheduled || !mounted) return;
     _snapshotScheduled = true;
+    // Wait two stable frames after a theme/size/background change so the
+    // synchronous snapshot never competes with the rebuild that triggered it.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _snapshotScheduled = false;
-      _takeSnapshot();
+      if (!mounted) {
+        _snapshotScheduled = false;
+        return;
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _snapshotScheduled = false;
+        _takeSnapshot();
+      });
+      // 第二帧必须自己排队，不能等下一次用户交互/转场帧才补拍快照。
+      WidgetsBinding.instance.ensureVisualUpdate();
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   void _takeSnapshot() {
@@ -395,6 +433,7 @@ class _CatalogWashHostState extends State<CatalogWashHost> {
         key: _layerKey,
         child: Stack(
           fit: StackFit.expand,
+          clipBehavior: Clip.none,
           children: [
             Positioned.fill(
               child: MiuixLayerBackdropCapture(
@@ -406,7 +445,11 @@ class _CatalogWashHostState extends State<CatalogWashHost> {
               ),
             ),
             if (glassActive)
-              Positioned.fill(
+              Positioned(
+                left: -24,
+                top: -24,
+                right: -24,
+                bottom: -24,
                 child: IgnorePointer(
                   child: _FullPageGlass(backdrop: _stable, dark: dark),
                 ),
@@ -456,11 +499,35 @@ class CatalogWashReplica extends StatelessWidget {
     }
     final dark =
         scope?.dark ?? (Theme.of(context).brightness == Brightness.dark);
-    return _CatalogWashArtwork(
+    final artwork = _CatalogWashArtwork(
       dark: dark,
       backgroundPath: scope?.backgroundPath,
       photoOpacity: scope?.photoOpacity ?? 1,
     );
+    final backdrop = scope?.backdrop;
+    if (scope?.glassActive == true && backdrop != null) {
+      // 快照尚未就绪（例如首帧/着色器仍在加载）时，用与根部相同的全页玻璃
+      // 绘制，避免转场副本退化成未着色的裸渐变而造成跳色。
+      return RepaintBoundary(
+        child: Stack(
+          fit: StackFit.expand,
+          clipBehavior: Clip.none,
+          children: [
+            Positioned.fill(child: artwork),
+            Positioned(
+              left: -24,
+              top: -24,
+              right: -24,
+              bottom: -24,
+              child: IgnorePointer(
+                child: _FullPageGlass(backdrop: backdrop, dark: dark),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    return artwork;
   }
 }
 

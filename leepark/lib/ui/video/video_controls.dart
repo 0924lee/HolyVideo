@@ -13,6 +13,7 @@ import '../widgets/expandable_description.dart';
 import '../widgets/paged_grid.dart';
 import '../widgets/related_works.dart';
 import 'video_gestures.dart';
+import '../kit/kit.dart';
 
 String formatPlaybackTime(Duration d) {
   final h = d.inHours, m = d.inMinutes % 60, s = d.inSeconds % 60;
@@ -50,8 +51,19 @@ class VideoControls extends StatelessWidget {
     this.onChatArea,
     this.backgroundPlayback = false,
     this.onToggleBackground,
+    this.liveListenable,
+    this.liveValue,
+    this.normalizeLive,
+    this.livePosition,
   });
   final VideoPlayerValue value;
+
+  /// Live ticker for the changing leaves (play/pause icon and time text).
+  /// The static chrome around them is built only when controls show/hide.
+  final Listenable? liveListenable;
+  final VideoPlayerValue Function()? liveValue;
+  final VideoPlayerValue Function(VideoPlayerValue value)? normalizeLive;
+  final Duration Function(VideoPlayerValue value)? livePosition;
 
   /// The position to show: the live one, or the preview while seeking with a gesture.
   final Duration position;
@@ -86,6 +98,18 @@ class VideoControls extends StatelessWidget {
   Widget build(BuildContext context) {
     const fg = Scrims.onScrim;
     final landscape = displayMode == VideoDisplayMode.landscape;
+    Widget liveBuilder(Widget Function(VideoPlayerValue value) builder) {
+      final listenable = liveListenable;
+      if (listenable == null) return builder(value);
+      return AnimatedBuilder(
+        animation: listenable,
+        builder: (context, _) {
+          final current = liveValue?.call() ?? value;
+          return builder(normalizeLive?.call(current) ?? current);
+        },
+      );
+    }
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact =
@@ -207,26 +231,28 @@ class VideoControls extends StatelessWidget {
                           onPrevious,
                         ),
                       if (showEpisodeControls) const SizedBox(width: Gap.xxl),
-                      IconButton.filled(
-                        style: IconButton.styleFrom(
-                          backgroundColor: Scrims.medium,
-                          foregroundColor: fg,
-                          minimumSize: const Size(64, 64),
-                          iconSize: 36,
-                        ),
-                        tooltip: tr(value.isPlaying ? '暂停' : '播放'),
-                        onPressed: onPlayPause,
-                        icon: AnimatedSwitcher(
-                          duration: Motion.of(context, Motion.short),
-                          transitionBuilder: (child, animation) =>
-                              ScaleTransition(scale: animation, child: child),
-                          child: Icon(
-                            key: ValueKey((value.isPlaying, value.isCompleted)),
-                            !live && value.isCompleted
-                                ? Icons.replay_rounded
-                                : value.isPlaying
-                                ? Icons.pause_rounded
-                                : Icons.play_arrow_rounded,
+                      liveBuilder(
+                        (v) => IconButton.filled(
+                          style: IconButton.styleFrom(
+                            backgroundColor: Scrims.medium,
+                            foregroundColor: fg,
+                            minimumSize: const Size(64, 64),
+                            iconSize: 36,
+                          ),
+                          tooltip: tr(v.isPlaying ? '暂停' : '播放'),
+                          onPressed: onPlayPause,
+                          icon: AnimatedSwitcher(
+                            duration: Motion.of(context, Motion.short),
+                            transitionBuilder: (child, animation) =>
+                                ScaleTransition(scale: animation, child: child),
+                            child: Icon(
+                              key: ValueKey((v.isPlaying, v.isCompleted)),
+                              !live && v.isCompleted
+                                  ? Icons.replay_rounded
+                                  : v.isPlaying
+                                  ? Icons.pause_rounded
+                                  : Icons.play_arrow_rounded,
+                            ),
                           ),
                         ),
                       ),
@@ -240,39 +266,43 @@ class VideoControls extends StatelessWidget {
                   top: 0,
                   left: 0,
                   right: 0,
-                  child: _VideoScrim(
-                    top: true,
-                    child: SafeArea(
-                      bottom: false,
-                      child: Column(
-                        children: [
-                          Row(
-                            children: [
-                              BackButton(color: fg, onPressed: onBack),
-                              Expanded(
-                                child: TranslatedText(
-                                  title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style:
-                                      (fullscreen
-                                              ? context.text.titleMedium
-                                              : context.text.titleSmall)
-                                          ?.copyWith(color: fg),
+                  child: RepaintBoundary(
+                    child: _VideoScrim(
+                      top: true,
+                      child: SafeArea(
+                        bottom: false,
+                        child: Column(
+                          children: [
+                            Row(
+                              children: [
+                                BackButton(color: fg, onPressed: onBack),
+                                Expanded(
+                                  child: TranslatedText(
+                                    title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style:
+                                        (fullscreen
+                                                ? context.text.titleMedium
+                                                : context.text.titleSmall)
+                                            ?.copyWith(color: fg),
+                                  ),
                                 ),
-                              ),
-                              if (fullscreen)
-                                const TranslationControls(foregroundColor: fg),
-                              if (!compact) ...headerActions,
-                              const SizedBox(width: Gap.s),
-                            ],
-                          ),
-                          if (compact)
-                            Align(
-                              alignment: AlignmentDirectional.centerEnd,
-                              child: Wrap(children: headerActions),
+                                if (fullscreen)
+                                  const TranslationControls(
+                                    foregroundColor: fg,
+                                  ),
+                                if (!compact) ...headerActions,
+                                const SizedBox(width: Gap.s),
+                              ],
                             ),
-                        ],
+                            if (compact)
+                              Align(
+                                alignment: AlignmentDirectional.centerEnd,
+                                child: Wrap(children: headerActions),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -281,160 +311,169 @@ class VideoControls extends StatelessWidget {
                   bottom: 0,
                   left: 0,
                   right: 0,
-                  child: _VideoScrim(
-                    top: false,
-                    child: SafeArea(
+                  child: RepaintBoundary(
+                    child: _VideoScrim(
                       top: false,
-                      child: SizedBox(
-                        height: progress == null ? 48 : 78,
-                        child: Stack(
-                          children: [
-                            if (progress != null)
+                      child: SafeArea(
+                        top: false,
+                        child: SizedBox(
+                          height: progress == null ? 48 : 78,
+                          child: Stack(
+                            children: [
+                              if (progress != null)
+                                Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  bottom: 30,
+                                  height: 48,
+                                  child: progress!,
+                                ),
                               Positioned(
-                                left: 0,
-                                right: 0,
-                                bottom: 30,
+                                left: Gap.m,
+                                right: Gap.xs,
+                                bottom: 0,
                                 height: 48,
-                                child: progress!,
-                              ),
-                            Positioned(
-                              left: Gap.m,
-                              right: Gap.xs,
-                              bottom: 0,
-                              height: 48,
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Align(
-                                      alignment:
-                                          AlignmentDirectional.centerStart,
-                                      child: live
-                                          ? const _LiveBadge()
-                                          : Text.rich(
-                                              TextSpan(
-                                                text: formatPlaybackTime(
-                                                  position,
-                                                ),
-                                                children: [
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Align(
+                                        alignment:
+                                            AlignmentDirectional.centerStart,
+                                        child: liveBuilder(
+                                          (v) => live
+                                              ? const _LiveBadge()
+                                              : Text.rich(
                                                   TextSpan(
-                                                    text:
-                                                        '  /  ${formatPlaybackTime(value.duration)}',
-                                                    style: TextStyle(
-                                                      color: fg.withValues(
-                                                        alpha: .7,
-                                                      ),
+                                                    text: formatPlaybackTime(
+                                                      livePosition?.call(v) ??
+                                                          position,
                                                     ),
-                                                  ),
-                                                ],
-                                              ),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: context.text.labelMedium
-                                                  ?.copyWith(
-                                                    color: fg,
-                                                    fontWeight: FontWeight.w600,
-                                                    fontFeatures: const [
-                                                      FontFeature.tabularFigures(),
+                                                    children: [
+                                                      TextSpan(
+                                                        text:
+                                                            '  /  ${formatPlaybackTime(v.duration)}',
+                                                        style: TextStyle(
+                                                          color: fg.withValues(
+                                                            alpha: .7,
+                                                          ),
+                                                        ),
+                                                      ),
                                                     ],
                                                   ),
-                                            ),
-                                    ),
-                                  ),
-                                  if (onToggleChat != null)
-                                    IconButton(
-                                      tooltip: tr(
-                                        chatEnabled ? '关闭弹幕' : '开启弹幕',
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: context
+                                                      .text
+                                                      .labelMedium
+                                                      ?.copyWith(
+                                                        color: fg,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                        fontFeatures: const [
+                                                          FontFeature.tabularFigures(),
+                                                        ],
+                                                      ),
+                                                ),
+                                        ),
                                       ),
-                                      onPressed: onToggleChat,
-                                      color: fg,
-                                      icon: Icon(
-                                        chatEnabled
-                                            ? Icons.subtitles_rounded
-                                            : Icons.subtitles_off_rounded,
-                                      ),
                                     ),
-                                  if (!compact &&
-                                      quality != null &&
-                                      onQuality != null)
-                                    action(quality!, onQuality),
-                                  if (!compact && !live)
-                                    action('${speed}x', onSpeed),
-                                  IconButton(
-                                    color: fg,
-                                    tooltip: tr(landscape ? '竖屏展开' : '横屏播放'),
-                                    icon: const Icon(
-                                      Icons.screen_rotation_rounded,
-                                    ),
-                                    onPressed: () => onDisplayMode(
-                                      landscape
-                                          ? VideoDisplayMode.portrait
-                                          : VideoDisplayMode.landscape,
-                                    ),
-                                  ),
-                                  if ((compact && !live) ||
-                                      onChatArea != null ||
-                                      (compact &&
-                                          quality != null &&
-                                          onQuality != null))
-                                    PopupMenuButton<String>(
-                                      tooltip: tr('更多'),
-                                      icon: const Icon(
-                                        Icons.more_horiz_rounded,
+                                    if (onToggleChat != null)
+                                      IconButton(
+                                        tooltip: tr(
+                                          chatEnabled ? '关闭弹幕' : '开启弹幕',
+                                        ),
+                                        onPressed: onToggleChat,
                                         color: fg,
+                                        icon: Icon(
+                                          chatEnabled
+                                              ? Icons.subtitles_rounded
+                                              : Icons.subtitles_off_rounded,
+                                        ),
                                       ),
-                                      onOpened: () =>
-                                          onInteractionChanged?.call(true),
-                                      onCanceled: () =>
-                                          onInteractionChanged?.call(false),
-                                      onSelected: (choice) {
-                                        onInteractionChanged?.call(false);
-                                        switch (choice) {
-                                          case 'speed':
-                                            onSpeed();
-                                          case 'quality':
-                                            onQuality?.call();
-                                          case 'chatArea':
-                                            onChatArea?.call();
-                                        }
-                                      },
-                                      itemBuilder: (context) => [
-                                        if (onChatArea != null)
-                                          PopupMenuItem(
-                                            value: 'chatArea',
-                                            child: Text(
-                                              '${tr('弹幕显示区域')} · $chatAreaLabel',
-                                            ),
-                                          ),
-                                        if (compact && !live)
-                                          PopupMenuItem(
-                                            value: 'speed',
-                                            child: Text(
-                                              '${tr('播放速度')} · ${speed}x',
-                                            ),
-                                          ),
-                                        if (compact &&
+                                    if (!compact &&
+                                        quality != null &&
+                                        onQuality != null)
+                                      action(quality!, onQuality),
+                                    if (!compact && !live)
+                                      action('${speed}x', onSpeed),
+                                    IconButton(
+                                      color: fg,
+                                      tooltip: tr(landscape ? '竖屏展开' : '横屏播放'),
+                                      icon: const Icon(
+                                        Icons.screen_rotation_rounded,
+                                      ),
+                                      onPressed: () => onDisplayMode(
+                                        landscape
+                                            ? VideoDisplayMode.portrait
+                                            : VideoDisplayMode.landscape,
+                                      ),
+                                    ),
+                                    if ((compact && !live) ||
+                                        onChatArea != null ||
+                                        (compact &&
                                             quality != null &&
-                                            onQuality != null)
-                                          PopupMenuItem(
-                                            value: 'quality',
-                                            child: Text(quality!),
-                                          ),
-                                      ],
+                                            onQuality != null))
+                                      GlassMenuButton<String>(
+                                        tooltip: tr('更多'),
+                                        icon: const Icon(
+                                          Icons.more_horiz_rounded,
+                                          color: fg,
+                                        ),
+                                        onOpened: () =>
+                                            onInteractionChanged?.call(true),
+                                        onCanceled: () =>
+                                            onInteractionChanged?.call(false),
+                                        onSelected: (choice) {
+                                          onInteractionChanged?.call(false);
+                                          switch (choice) {
+                                            case 'speed':
+                                              onSpeed();
+                                            case 'quality':
+                                              onQuality?.call();
+                                            case 'chatArea':
+                                              onChatArea?.call();
+                                          }
+                                        },
+                                        itemBuilder: (context) => [
+                                          if (onChatArea != null)
+                                            PopupMenuItem(
+                                              value: 'chatArea',
+                                              child: Text(
+                                                '${tr('弹幕显示区域')} · $chatAreaLabel',
+                                              ),
+                                            ),
+                                          if (compact && !live)
+                                            PopupMenuItem(
+                                              value: 'speed',
+                                              child: Text(
+                                                '${tr('播放速度')} · ${speed}x',
+                                              ),
+                                            ),
+                                          if (compact &&
+                                              quality != null &&
+                                              onQuality != null)
+                                            PopupMenuItem(
+                                              value: 'quality',
+                                              child: Text(quality!),
+                                            ),
+                                        ],
+                                      ),
+                                    IconButton(
+                                      color: fg,
+                                      tooltip: tr(fullscreen ? '退出全屏' : '全屏'),
+                                      icon: Icon(
+                                        fullscreen
+                                            ? Icons.fullscreen_exit_rounded
+                                            : Icons.fullscreen_rounded,
+                                      ),
+                                      onPressed: onFullscreen,
                                     ),
-                                  IconButton(
-                                    color: fg,
-                                    tooltip: tr(fullscreen ? '退出全屏' : '全屏'),
-                                    icon: Icon(
-                                      fullscreen
-                                          ? Icons.fullscreen_exit_rounded
-                                          : Icons.fullscreen_rounded,
-                                    ),
-                                    onPressed: onFullscreen,
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),

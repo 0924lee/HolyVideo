@@ -9,6 +9,7 @@ import '../../core/models.dart';
 import '../../core/settings.dart';
 import '../../engine/source_manager.dart';
 import '../../library/library.dart';
+import '../kit/page_activity.dart';
 import '../nav.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
@@ -31,7 +32,8 @@ class HistoryPage extends StatefulWidget {
   State<HistoryPage> createState() => _HistoryPageState();
 }
 
-class _HistoryPageState extends State<HistoryPage> {
+class _HistoryPageState extends State<HistoryPage> with PageActivityAware {
+  static const _idle = IdleListenable();
   final _query = TextEditingController();
   Timer? _queryTimer;
   bool _searching = false;
@@ -40,6 +42,17 @@ class _HistoryPageState extends State<HistoryPage> {
   late ContentScope _scope = widget.scope;
   final _gridExtentCache = CardTextExtentCache();
   late final Listenable _gridExtentSources;
+  late final Listenable _activeListenable = Listenable.merge([
+    Library.instance.collection(LibraryCollection.history),
+    AppSettings.instance.watch(const {'domainOrder'}),
+    AppSettings.instance.watch(const {'historyDisplay'}),
+    SourceManager.instance,
+  ]);
+
+  @override
+  void onPageActivityChanged(bool active) {
+    if (mounted) setState(() {});
+  }
 
   @override
   void initState() {
@@ -129,12 +142,7 @@ class _HistoryPageState extends State<HistoryPage> {
   Widget build(BuildContext context) {
     return TranslationPage(
       child: ListenableBuilder(
-        listenable: Listenable.merge([
-          Library.instance.collection(LibraryCollection.history),
-          AppSettings.instance.watch(const {'domainOrder'}),
-          AppSettings.instance.watch(const {'historyDisplay'}),
-          SourceManager.instance,
-        ]),
+        listenable: pageActive ? _activeListenable : _idle,
         builder: (context, _) {
           final q = _query.text.trim().toLowerCase();
           final list = Library.instance
@@ -440,6 +448,7 @@ class _HistoryPageState extends State<HistoryPage> {
                       source: h.item.source,
                       url: h.item.cover,
                       sourceBlurred: h.item.json['coverBlurred'] == true,
+                      decodeSize: const Size(48, 66),
                     ),
                   ),
                   const SizedBox(width: Gap.m),

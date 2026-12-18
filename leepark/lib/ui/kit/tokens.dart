@@ -18,12 +18,16 @@ abstract final class Radii {
   static const double xs = 6;
   static const double sm = 10;
   static const double md = 16;
+
+  /// 宿主 Miuix GlassCard 圆角（20dp）；与按钮/输入框的 16dp 区分。
+  static const double card = 20;
   static const double lg = 28;
-  static const double dialog = 32;
+  static const double dialog = 16;
 
   static const tiny = BorderRadius.all(Radius.circular(xs));
   static const small = BorderRadius.all(Radius.circular(sm));
   static const medium = BorderRadius.all(Radius.circular(md));
+  static const cardRadius = BorderRadius.all(Radius.circular(card));
   static const large = BorderRadius.all(Radius.circular(lg));
   static const dialogRadius = BorderRadius.all(Radius.circular(dialog));
   static const pill = StadiumBorder();

@@ -40,7 +40,9 @@ class ImageScrollBinder extends StatelessWidget {
             ImageScrollPressure.leave();
           }
           ImageStore.instance.refreshPriorities();
-        } else if (ImageScrollPressure.active) {
+        } else if (allDepths && ImageScrollPressure.active) {
+          // Only the root binder renews the keep-alive timestamp; nested
+          // binders see the same notification and would duplicate the work.
           ImageScrollPressure.keepAlive();
         }
         return false;

@@ -142,6 +142,9 @@ class _CoverImageState extends State<CoverImage> {
   ImageProvider? _pinnedProvider;
   ImageProvider? _layoutProvider;
   Size? _layoutLogicalSize;
+  bool _probed = false;
+  bool _heavyFetch = false;
+  bool _probedDiskHit = false;
 
   @override
   void didUpdateWidget(covariant CoverImage oldWidget) {
@@ -153,6 +156,9 @@ class _CoverImageState extends State<CoverImage> {
       _pendingProvider = null;
       _layoutProvider = null;
       _layoutLogicalSize = null;
+      _probed = false;
+      _heavyFetch = false;
+      _probedDiskHit = false;
       _stopPressureListen();
     }
   }
@@ -289,32 +295,39 @@ class _CoverImageState extends State<CoverImage> {
 
   Future<void> _decide(ImageProvider provider) async {
     if (!mounted || _loadAllowed) return;
-    try {
-      final status = await provider.obtainCacheStatus(
-        configuration: createLocalImageConfiguration(context),
-      );
-      if (!mounted || _loadAllowed) return;
-      if (status != null &&
-          (status.keepAlive || (status.live && !status.pending))) {
-        _stopPressureListen();
-        setState(() => _loadAllowed = true);
-        return;
+    // Probe cache status and disk/heavy-fetch state once per cover; waiting
+    // for the scroll quota must not repeat async IO every frame.
+    if (!_probed) {
+      try {
+        final status = await provider.obtainCacheStatus(
+          configuration: createLocalImageConfiguration(context),
+        );
+        if (!mounted || _loadAllowed) return;
+        if (status != null &&
+            (status.keepAlive || (status.live && !status.pending))) {
+          _probed = true;
+          _stopPressureListen();
+          setState(() => _loadAllowed = true);
+          return;
+        }
+      } catch (_) {
+        // 缓存查询失败时按未命中处理。
       }
-    } catch (_) {
-      // 缓存查询失败时按未命中处理。
+      if (!mounted || _loadAllowed) return;
+      _heavyFetch = _coverNeedsHeavyFetch();
+      _probedDiskHit = _heavyFetch ? false : await _plainDiskHitCheck();
+      if (!mounted || _loadAllowed) return;
+      _probed = true;
     }
-    if (!mounted || _loadAllowed) return;
 
     if (ImageScrollPressure.active) {
       // 滚动中：解密/浏览器抓取等重路径仍等停稳；普通封面允许少量可见优先加载，
       // 由 ImageScheduler 限制滚动期并发，滑走时取消。
-      if (_coverNeedsHeavyFetch()) {
+      if (_heavyFetch) {
         _ensurePressureListen();
         return;
       }
-      final onDisk = await _plainDiskHit();
-      if (!mounted || _loadAllowed) return;
-      if (!onDisk) {
+      if (!_probedDiskHit) {
         // 网络封面尝试占用当前帧滚动配额；配额用完则等停稳再加载，避免逐帧重查磁盘。
         if (CoverRevealGate.tryClaim(allowWhileScrolling: true)) {
           _stopPressureListen();
@@ -349,12 +362,19 @@ class _CoverImageState extends State<CoverImage> {
     });
   }
 
+  Future<bool> _plainDiskHitCheck() async {
+    try {
+      return await _plainDiskHit();
+    } catch (_) {
+      return false;
+    }
+  }
+
   ImageProvider _providerFor(BoxConstraints constraints, BuildContext context) {
     final ratio = MediaQuery.devicePixelRatioOf(context);
     // 隐私/源站模糊本身会抹掉细节，按较低分辨率解码可显著降低 GPU 模糊与纹理内存开销。
-    final blurred =
-        widget.sourceBlurred ||
-        (widget.blur ?? AppSettings.instance.blurCovers);
+    final privacyBlur = widget.blur ?? AppSettings.instance.blurCovers;
+    final blurred = widget.sourceBlurred || privacyBlur;
     final scale = blurred ? 0.55 : 1.0;
     final width = constraints.hasBoundedWidth && constraints.maxWidth > 0
         ? (constraints.maxWidth * ratio * scale).ceil()
@@ -362,7 +382,10 @@ class _CoverImageState extends State<CoverImage> {
     final height = constraints.hasBoundedHeight && constraints.maxHeight > 0
         ? (constraints.maxHeight * ratio * scale).ceil()
         : null;
-    final provider = ParkImage.url(widget.source, widget.url);
+    // Pre-blur once in the decode pipeline (memory/GPU trade) so scrolling
+    // covers no longer mount per-widget ImageFiltered layers.
+    final sigma = blurred ? (privacyBlur ? 14.0 : 6.0) * ratio * scale : 0.0;
+    final provider = ParkImage.url(widget.source, widget.url, blurSigma: sigma);
     if (width != null && height != null) {
       return CoverDecodeProvider(
         provider,
@@ -477,18 +500,8 @@ class _CoverImageState extends State<CoverImage> {
           );
         }
         final image = child;
-        // 隐私模糊保持常挂 ImageFiltered，不在滑动起停拆挂（避免整表树结构闪）。
-        // 无模糊时也不挂 ListenableBuilder。
-        final privacyBlur = widget.blur ?? AppSettings.instance.blurCovers;
-        if (widget.sourceBlurred || privacyBlur) {
-          final sigma = privacyBlur ? 14.0 : 6.0;
-          child = ImageFiltered(
-            imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-            child: image,
-          );
-        } else {
-          child = image;
-        }
+        // 隐私模糊已在解码管线中生成，避免每个封面常挂 ImageFiltered 离屏层。
+        child = image;
       }
     }
     final radius = BorderRadius.all(Radius.circular(widget.radius));
@@ -613,20 +626,8 @@ class Skeleton extends StatefulWidget {
 class _SkeletonState extends State<Skeleton> {
   bool _animating = false;
 
-  @override
-  void initState() {
-    super.initState();
-    PerformanceGovernor.instance.addListener(_onGovernor);
-  }
-
-  void _onGovernor() {
-    if (mounted) setState(() {});
-  }
-
   bool get _disabled =>
-      PlatformCapabilities.desktop ||
-      MediaQuery.disableAnimationsOf(context) ||
-      PerformanceGovernor.instance.reducedEffects;
+      PlatformCapabilities.desktop || MediaQuery.disableAnimationsOf(context);
 
   void _syncAnimation() {
     final disabled = _disabled;
@@ -647,7 +648,6 @@ class _SkeletonState extends State<Skeleton> {
 
   @override
   void dispose() {
-    PerformanceGovernor.instance.removeListener(_onGovernor);
     if (_animating) {
       _animating = false;
       _SkeletonClock.detach();
@@ -660,7 +660,7 @@ class _SkeletonState extends State<Skeleton> {
     final base = context.colors.surfaceContainerHigh;
     final hi = context.colors.surfaceContainerHighest;
     final radius = BorderRadius.all(Radius.circular(widget.radius));
-    // 桌面/减少动画/降级模式下保持静态占位，避免逐帧流光。
+    // 桌面/减少动画下保持静态占位，避免逐帧流光。
     if (_disabled) {
       return Container(
         width: widget.width,
@@ -671,7 +671,8 @@ class _SkeletonState extends State<Skeleton> {
         ),
       );
     }
-    // 共享时钟直接驱动 CustomPainter 重绘，不再让每个骨架块逐帧重建 Widget。
+    // 共享时钟与降级信号直接驱动 CustomPainter 重绘，不再通过 setState
+    // 响应性能治理，避免卡顿后二次触发布局重建。
     return CustomPaint(
       painter: _SkeletonPainter(
         base: base,
@@ -688,28 +689,55 @@ class _SkeletonPainter extends CustomPainter {
     required this.base,
     required this.highlight,
     required this.radius,
-  }) : super(repaint: _SkeletonClock.value);
+  }) : super(
+         repaint: Listenable.merge([
+           _SkeletonClock.value,
+           PerformanceGovernor.instance,
+         ]),
+       );
 
   final Color base;
   final Color highlight;
   final double radius;
+  Size? _cachedSize;
+  Path? _cachedPath;
+  Shader? _cachedShader;
+
+  void _prepare(Size size) {
+    if (_cachedSize == size && _cachedPath != null) return;
+    _cachedSize = size;
+    final rect = Offset.zero & size;
+    _cachedPath = RoundedSuperellipseBorder(
+      borderRadius: BorderRadius.all(Radius.circular(radius)),
+    ).getOuterPath(rect, textDirection: TextDirection.ltr);
+    _cachedShader = LinearGradient(
+      begin: Alignment.centerLeft,
+      end: Alignment.centerRight,
+      colors: [base, highlight, base],
+      stops: const [0.2, 0.5, 0.8],
+    ).createShader(rect);
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
-    final rect = Offset.zero & size;
-    final path = RoundedSuperellipseBorder(
-      borderRadius: BorderRadius.all(Radius.circular(radius)),
-    ).getOuterPath(rect, textDirection: TextDirection.ltr);
+    _prepare(size);
+    final path = _cachedPath!;
+    if (PerformanceGovernor.instance.reducedEffects) {
+      canvas.drawPath(path, Paint()..color = base);
+      return;
+    }
     final phase = _SkeletonClock.value.value;
-    final paint = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment(-1 - 2 * (1 - phase) + 2, 0),
-        end: Alignment(1 - 2 * (1 - phase) + 2, 0),
-        colors: [base, highlight, base],
-        stops: const [0.2, 0.5, 0.8],
-      ).createShader(rect);
-    canvas.drawPath(path, paint);
+    canvas.save();
+    canvas.clipPath(path);
+    // Shift the cached gradient instead of allocating a new shader each frame.
+    final shift = (phase - .5) * size.width * 1.6;
+    canvas.translate(shift, 0);
+    canvas.drawRect(
+      Rect.fromLTWH(-size.width, 0, size.width * 3, size.height),
+      Paint()..shader = _cachedShader!,
+    );
+    canvas.restore();
   }
 
   @override
@@ -719,11 +747,12 @@ class _SkeletonPainter extends CustomPainter {
       radius != oldDelegate.radius;
 }
 
-/// 所有骨架屏共享一个 ticker，减少每块独立 AnimationController 的开销。
+/// 所有骨架屏共享一个约 20fps 的 ticker，滚动/降级期间不再每帧重绘。
 class _SkeletonClock {
   static final ValueNotifier<double> value = ValueNotifier<double>(0);
   static Ticker? _ticker;
   static int _users = 0;
+  static int _lastBucket = -1;
 
   static void attach() {
     _users++;
@@ -738,11 +767,18 @@ class _SkeletonClock {
       _ticker?.stop();
       _ticker?.dispose();
       _ticker = null;
+      _lastBucket = -1;
       value.value = 0;
     }
   }
 
   static void _onTick(Duration elapsed) {
+    // ~20fps quantized shimmer avoids per-vsync repaint during idle loading
+    // while keeping the loading state visible; governor only dims animation.
+    final bucket = elapsed.inMilliseconds ~/ 50;
+    if (bucket == _lastBucket) return;
+    _lastBucket = bucket;
+    if (PerformanceGovernor.instance.reducedEffects) return;
     value.value = (elapsed.inMilliseconds % 1200) / 1200;
   }
 }

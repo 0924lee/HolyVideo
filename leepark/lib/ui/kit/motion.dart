@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import 'catalog_wash.dart';
+import 'live_glass_scope.dart';
+import 'page_activity.dart';
 import 'tokens.dart';
 
 /// Horizontal page switcher matching HolyVideo's catalog slide pace.
@@ -98,24 +101,32 @@ class _ParkPageSwitcherState extends State<ParkPageSwitcher>
       indices.remove(to);
       indices.add(to);
     }
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        for (final i in indices)
-          _ParkSwitchLayer(
-            key: ValueKey<int>(i),
-            visible: animating ? (i == from || i == to) : i == active,
-            interactive: i == active,
-            showReplica: animating && (i == from || i == to),
-            animation: animating && (i == from || i == to)
-                ? _controller
-                : null,
-            incoming: i == to,
-            direction: _direction,
-            outgoingFactor: widget.outgoingFactor,
-            child: widget.children[i],
-          ),
-      ],
+    return LiveGlassScope(
+      // 切页过程中暂停顶栏等实时模糊采样，避免两层页面同时每帧重绘
+      // 多组 BackdropFilter；滚动卡片本身始终走轻量玻璃绘制。
+      paused: animating,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          for (final i in indices)
+            _ParkSwitchLayer(
+              key: ValueKey<int>(i),
+              visible: animating ? (i == from || i == to) : i == active,
+              interactive: i == active,
+              // The root CatalogWashHost sits underneath the stack, so the
+              // outgoing page already shows the same wash; only the incoming
+              // layer needs an opaque replica while sliding over it.
+              showReplica: animating && i == to,
+              animation: animating && (i == from || i == to)
+                  ? _controller
+                  : null,
+              incoming: i == to,
+              direction: _direction,
+              outgoingFactor: widget.outgoingFactor,
+              child: widget.children[i],
+            ),
+        ],
+      ),
     );
   }
 }
@@ -174,10 +185,8 @@ class _ParkSwitchLayer extends StatelessWidget {
     final Widget translated = AnimatedBuilder(
       animation: animated ?? const AlwaysStoppedAnimation<double>(0),
       child: content,
-      builder: (context, child) => FractionalTranslation(
-        translation: _translation(),
-        child: child,
-      ),
+      builder: (context, child) =>
+          FractionalTranslation(translation: _translation(), child: child),
     );
     return Offstage(
       offstage: !visible,
@@ -185,7 +194,13 @@ class _ParkSwitchLayer extends StatelessWidget {
         ignoring: !interactive,
         child: ExcludeSemantics(
           excluding: !visible,
-          child: TickerMode(enabled: interactive, child: translated),
+          child: TickerMode(
+            enabled: interactive,
+            child: PageActivityScope(
+              enabled: interactive,
+              child: HeroMode(enabled: interactive, child: translated),
+            ),
+          ),
         ),
       ),
     );
@@ -221,7 +236,20 @@ class _ParkRevealState extends State<ParkReveal>
   void initState() {
     super.initState();
     _controller = AnimationController(vsync: this, duration: widget.duration)
-      ..value = 1;
+      ..value = 1
+      ..addStatusListener(_statusChanged);
+  }
+
+  void _statusChanged(AnimationStatus status) {
+    if (status != AnimationStatus.completed) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() {});
+      });
+    } else if (mounted) {
+      setState(() {});
+    }
   }
 
   @override
@@ -240,6 +268,7 @@ class _ParkRevealState extends State<ParkReveal>
 
   @override
   void dispose() {
+    _controller.removeStatusListener(_statusChanged);
     _controller.dispose();
     super.dispose();
   }
@@ -250,8 +279,11 @@ class _ParkRevealState extends State<ParkReveal>
       return widget.child;
     }
     final curved = _controller.drive(CurveTween(curve: Motion.emphasized));
-    return FadeTransition(
-      opacity: curved,
+    // Slide only: wrapping the new page in FadeTransition forced a full-page
+    // Opacity saveLayer on top of its first-frame mount. The light offset
+    // keeps the swap readable without that extra compositing pass.
+    return LiveGlassScope(
+      paused: _controller.isAnimating,
       child: SlideTransition(
         position: Tween<Offset>(
           begin: widget.offset,

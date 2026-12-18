@@ -668,7 +668,7 @@ class _TavernChatPageState extends State<TavernChatPage>
                   },
           ),
           TranslationControls(source: _session.resourceUid.split(':').first),
-          PopupMenuButton<String>(
+          GlassMenuButton<String>(
             tooltip: tr('更多'),
             enabled: !_sending,
             onSelected: (value) {
@@ -819,7 +819,7 @@ class _TavernChatPageState extends State<TavernChatPage>
                                       ),
                                     ),
                                     if (!draft)
-                                      PopupMenuButton<String>(
+                                      GlassMenuButton<String>(
                                         tooltip: tr('消息操作'),
                                         enabled: !_sending,
                                         onSelected: (value) {

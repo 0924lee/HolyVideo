@@ -27,6 +27,7 @@ import '../theme.dart';
 import '../widgets/error_view.dart';
 import 'game_resource_cache.dart';
 import 'online_game_target.dart';
+import '../kit/kit.dart';
 
 class OnlineGamePage extends StatefulWidget {
   const OnlineGamePage({super.key, required this.work, required this.manager});
@@ -634,7 +635,7 @@ catch(_){try{localStorage.clear();for(const [k,v] of Object.entries(old))localSt
   Widget _actions() => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      PopupMenuButton<String>(
+      GlassMenuButton<String>(
         tooltip: tr('游戏存档'),
         enabled: _ready && !_saving,
         onSelected: (value) =>

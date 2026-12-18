@@ -48,6 +48,13 @@ class WorkListRow extends StatelessWidget {
                     sourceBlurred: item.json['coverBlurred'] == true,
                     title: item.title,
                     mediaKind: item.mediaKind,
+                    decodeSize: Size(
+                      88,
+                      88 /
+                          (item.coverAspect ??
+                                  (kindOf(item).isPlayable ? 16 / 9 : .7))
+                              .clamp(.5, 1.9),
+                    ),
                   ),
                 ),
               ),

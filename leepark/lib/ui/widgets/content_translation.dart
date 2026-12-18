@@ -8,6 +8,7 @@ import '../../core/settings.dart';
 import '../../core/tag_translations.dart';
 import '../../engine/source_manager.dart';
 import '../kit/adaptive_sheet.dart';
+import '../kit/page_activity.dart';
 import '../kit/reminder_prompt.dart';
 import '../kit/selection_menu.dart';
 import '../kit/tokens.dart';
@@ -57,17 +58,22 @@ class _TranslationPageState extends State<TranslationPage> {
         _translationSettings,
         TagTranslations.instance,
       ]),
-      builder: (context, _) => _TranslationScope(
-        owner: this,
-        original: original,
-        enabled:
-            active && (manual || AppSettings.instance.autoTranslateContent),
-        active: active,
-        locale: AppLocalizations.localeKey(AppLocalizations.of(context).locale),
-        engine: AppSettings.instance.translateEngine,
-        retry: retry,
-        dictionaryRevision: TagTranslations.instance.revision,
-        child: widget.child,
+      builder: (context, _) => PageActivityScope(
+        enabled: active,
+        child: _TranslationScope(
+          owner: this,
+          original: original,
+          enabled:
+              active && (manual || AppSettings.instance.autoTranslateContent),
+          active: active,
+          locale: AppLocalizations.localeKey(
+            AppLocalizations.of(context).locale,
+          ),
+          engine: AppSettings.instance.translateEngine,
+          retry: retry,
+          dictionaryRevision: TagTranslations.instance.revision,
+          child: widget.child,
+        ),
       ),
     );
   }

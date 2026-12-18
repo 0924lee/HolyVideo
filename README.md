@@ -59,7 +59,7 @@ LeePark 运行在独立的 `:leepark` 进程中，与主播放进程分开。它
 
 ## 构建
 
-当前开发版 **1.7.256**（versionCode `281`），`minSdk 26`，默认只打 `arm64-v8a`。应用没有上架应用商店，仓库也没有官方 Release 包供直接下载。需要自行编译，或使用他人提供的测试包。
+当前开发版 **1.7.260**（versionCode `285`），`minSdk 26`，默认只打 `arm64-v8a`。应用没有上架应用商店，仓库也没有官方 Release 包供直接下载。需要自行编译，或使用他人提供的测试包。
 
 构建需要 Android SDK（`compileSdk 37.2`、`targetSdk 36`）和 JDK 17 或更高版本，还需要 Flutter 3.50.x（Dart 3.14 或更高版本）、Python 3、Rust / Cargo、Android NDK 和 `bash`。在 Windows 上请从 Git Bash 或 WSL 运行 Gradle。
 

@@ -45,60 +45,63 @@ class _VideoControlsOverlayState extends State<_VideoControlsOverlay> {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: widget.session.playerUpdates,
-      builder: (context, _) {
-        final session = widget.session;
-        final c = session.controller;
-        if (c == null) return const SizedBox.shrink();
-        final value = c.value;
-        final show =
-            widget.controlsVisible || (!session.isLive && value.isCompleted);
-        if (show) {
-          _lastControls = widget.controls(
-            value,
-            Listener(
-              onPointerDown: (_) => widget.onShowControls(),
-              child: AdaptiveVideoProgress(
-                position: value.position,
-                duration: value.duration,
-                buffered: value.buffered.isEmpty
-                    ? Duration.zero
-                    : value.buffered.last.end,
-                onScrubbingChanged: (scrubbing) {
-                  if (scrubbing) {
-                    widget.onGestureCancel();
-                    widget.onInteract();
-                  } else {
-                    widget.onIdle();
-                  }
-                },
-                onSeek: (position) => c.seekTo(position),
-              ),
-            ),
-          );
-        } else if (!_wasShown && _lastControls == null) {
-          return const SizedBox.shrink();
-        }
-        _wasShown = show;
-        final last = _lastControls;
-        if (last == null) return const SizedBox.shrink();
-        return RepaintBoundary(
-          child: AnimatedOpacity(
-            opacity: show ? 1 : 0,
-            duration: Motion.of(context, Motion.short),
-            child: ExcludeSemantics(
-              excluding: !show,
-              child: ExcludeFocus(
-                excluding: !show,
-                child: IgnorePointer(ignoring: !show, child: last),
-              ),
-            ),
+    final session = widget.session;
+    final c = session.controller;
+    if (c == null) return const SizedBox.shrink();
+    final value = c.value;
+    final show =
+        widget.controlsVisible || (!session.isLive && value.isCompleted);
+    if (show) {
+      _lastControls = widget.controls(value, _progress(session));
+    } else if (!_wasShown && _lastControls == null) {
+      return const SizedBox.shrink();
+    }
+    _wasShown = show;
+    final last = _lastControls;
+    if (last == null) return const SizedBox.shrink();
+    return RepaintBoundary(
+      child: AnimatedOpacity(
+        opacity: show ? 1 : 0,
+        duration: Motion.of(context, Motion.short),
+        child: ExcludeSemantics(
+          excluding: !show,
+          child: ExcludeFocus(
+            excluding: !show,
+            child: IgnorePointer(ignoring: !show, child: last),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
+
+  /// Only the progress slider listens to the 10Hz player tick.
+  Widget _progress(VideoSession session) => AnimatedBuilder(
+    animation: session.playerUpdates,
+    builder: (context, _) {
+      final c = session.controller;
+      if (c == null) return const SizedBox.shrink();
+      final value = c.value;
+      return Listener(
+        onPointerDown: (_) => widget.onShowControls(),
+        child: AdaptiveVideoProgress(
+          position: value.position,
+          duration: value.duration,
+          buffered: value.buffered.isEmpty
+              ? Duration.zero
+              : value.buffered.last.end,
+          onScrubbingChanged: (scrubbing) {
+            if (scrubbing) {
+              widget.onGestureCancel();
+              widget.onInteract();
+            } else {
+              widget.onIdle();
+            }
+          },
+          onSeek: (position) => c.seekTo(position),
+        ),
+      );
+    },
+  );
 }
 
 /// The black player area: video, loading and error states, gestures, the controls
@@ -136,6 +139,7 @@ class VideoStage extends StatelessWidget {
     this.subtitles,
     this.pageHorizontally = false,
     this.onSkip,
+    this.showVideo = true,
   });
 
   final VideoSession session;
@@ -144,6 +148,10 @@ class VideoStage extends StatelessWidget {
   final bool controlsVisible;
   final VoidCallback? onSkip;
   final Widget? subtitles;
+
+  /// Route slide still running: keep the poster until the transition settles
+  /// so the first texture upload does not overlap the 528ms enter animation.
+  final bool showVideo;
 
   /// The controls layer for the current player value.
   final Widget Function(VideoPlayerValue value, Widget progress) controls;
@@ -257,7 +265,7 @@ class VideoStage extends StatelessWidget {
         ),
       );
     }
-    if (c == null || !c.value.isInitialized) {
+    if (!showVideo || c == null || !c.value.isInitialized) {
       return _VideoLoadingPoster(session: session);
     }
     final showControls =

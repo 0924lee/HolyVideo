@@ -79,7 +79,7 @@ mixin _ReaderViews on _ReaderBase, _ReaderNavigation, _ReaderInput {
           itemPositionsListener: _positions,
           scrollOffsetController: _offsets,
           initialScrollIndex: _page,
-          minCacheExtent: MediaQuery.sizeOf(context).height * 2,
+          minCacheExtent: MediaQuery.sizeOf(context).height * 1.4,
           physics: _zoomed ? const NeverScrollableScrollPhysics() : null,
           itemCount: pages.length + 1,
           itemBuilder: (context, i) {

@@ -11,6 +11,7 @@ import '../video/video_session.dart';
 import '../widgets/content_translation.dart';
 import '../widgets/error_view.dart';
 import 'voice_subtitles.dart';
+import '../kit/kit.dart';
 
 /// 音频保留一套控制区，剩余空间交给字幕；只有实际打开的曲目贡献时长。
 class VoiceAudioView extends StatefulWidget {
@@ -122,7 +123,7 @@ class _VoiceAudioViewState extends State<VoiceAudioView> {
                             onPressed: widget.onEpisodes,
                             icon: const Icon(Icons.playlist_play_rounded),
                           ),
-                        PopupMenuButton<String>(
+                        GlassMenuButton<String>(
                           tooltip: tr('播放设置'),
                           onSelected: (choice) {
                             if (choice == 'joined') {

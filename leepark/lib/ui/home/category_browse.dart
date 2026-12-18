@@ -54,6 +54,7 @@ class _CategoryBrowseBodyState extends State<CategoryBrowseBody> {
   });
   late Listenable _changes;
   String? _selectedKey;
+  String? _shownKey;
   String? _prefetchScheduledKey;
   String? _activePrefetchKey;
 
@@ -242,10 +243,18 @@ class _CategoryBrowseBodyState extends State<CategoryBrowseBody> {
             !content.any((source) => source.key == selectedKey)) {
           selectedKey = content.first.key;
           _selectedKey = selectedKey;
+          _shownKey = selectedKey;
+        }
+        var shownKey = _shownKey;
+        if (shownKey == null ||
+            !content.any((source) => source.key == shownKey)) {
+          shownKey = selectedKey;
+          _shownKey = selectedKey;
         }
         final selected = content.firstWhere(
           (source) => source.key == selectedKey,
         );
+        final shown = content.firstWhere((source) => source.key == shownKey);
         _maybePrefetchNeighbors(selectedKey, content);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -259,7 +268,15 @@ class _CategoryBrowseBodyState extends State<CategoryBrowseBody> {
               onSelect: _selectSource,
               onOpenAll: () => _openAllSources(context),
             ),
-            Expanded(child: _selectedContent(context, selected)),
+            Expanded(
+              child: _selectedContent(
+                context,
+                selected,
+                shown,
+                selectedKey,
+                shownKey,
+              ),
+            ),
           ],
         );
       },
@@ -272,19 +289,53 @@ class _CategoryBrowseBodyState extends State<CategoryBrowseBody> {
     super.dispose();
   }
 
-  Widget _selectedContent(BuildContext context, InstalledSource source) {
+  Widget _selectedContent(
+    BuildContext context,
+    InstalledSource source,
+    InstalledSource shown,
+    String selectedKey,
+    String shownKey,
+  ) {
     final manifest = source.manifest!;
     if (manifest.feeds.isNotEmpty) {
-      final index = _sources
-          .entryFeedIndex(source.key)
-          .clamp(0, manifest.feeds.length - 1);
-      return CategorySourceFeed(
-        key: ValueKey('discovery-source:${widget.category.name}:${source.key}'),
-        sourceKey: source.key,
-        feed: manifest.feeds[index],
-        category: widget.category,
-        showBlocked: widget.showBlocked,
-        sourceManager: _sources,
+      Widget feed(InstalledSource s) {
+        final m = s.manifest!;
+        final index = _sources
+            .entryFeedIndex(s.key)
+            .clamp(0, m.feeds.length - 1);
+        return CategorySourceFeed(
+          sourceKey: s.key,
+          feed: m.feeds[index],
+          category: widget.category,
+          showBlocked: widget.showBlocked,
+          sourceManager: _sources,
+          onFirstContent: () {
+            if (!mounted || _selectedKey != s.key) return;
+            if (_shownKey != s.key) {
+              setState(() => _shownKey = s.key);
+            }
+          },
+        );
+      }
+
+      final pending = shownKey != selectedKey;
+      Widget slot(InstalledSource s, {required bool visible}) =>
+          Positioned.fill(
+            key: ValueKey('category-source-${s.key}'),
+            child: Offstage(
+              offstage: !visible,
+              child: IgnorePointer(ignoring: !visible, child: feed(s)),
+            ),
+          );
+      // Keep the previous source mounted and visible until the new source's
+      // first page settles; the pending feed loads offstage and is promoted
+      // in place by its stable key/structure without rebuilding.
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          if (pending) slot(shown, visible: true),
+          slot(source, visible: !pending),
+        ],
       );
     }
     if (manifest.can('subscription')) {
@@ -693,6 +744,7 @@ class CategorySourceFeed extends StatefulWidget {
     required this.category,
     this.showBlocked = false,
     this.sourceManager,
+    this.onFirstContent,
   });
 
   final String sourceKey;
@@ -700,6 +752,7 @@ class CategorySourceFeed extends StatefulWidget {
   final SourceCategory category;
   final bool showBlocked;
   final SourceManager? sourceManager;
+  final VoidCallback? onFirstContent;
 
   @override
   State<CategorySourceFeed> createState() => _CategorySourceFeedState();
@@ -733,7 +786,11 @@ class _CategorySourceFeedState extends State<CategorySourceFeed> {
       if (key == widget.sourceKey && mounted) unawaited(_refresh());
     });
     _controller.loading = false;
-    unawaited(_controller.loadMore());
+    unawaited(
+      _controller.loadMore().whenComplete(() {
+        if (mounted) widget.onFirstContent?.call();
+      }),
+    );
   }
 
   Future<WorkPage> _load(int page, String? cursor) {

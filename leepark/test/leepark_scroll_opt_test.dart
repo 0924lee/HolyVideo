@@ -475,7 +475,7 @@ void main() {
         .readAsStringSync();
     expect(cache.contains('maximumSizeBytes'), isTrue);
     expect(cache.contains('keepAlive()'), isTrue);
-    expect(cache.contains('maxPins = 400'), isTrue);
+    expect(cache.contains('maxPins = 600'), isTrue);
   });
 
   test('CoverDecodedCache.ensureConfigured raises ImageCache limits', () {
@@ -485,10 +485,10 @@ void main() {
     CoverDecodedCache.ensureConfigured();
     expect(CoverDecodedCache.debugConfigured, isTrue);
     final imageCache = PaintingBinding.instance.imageCache;
-    expect(imageCache.maximumSize, greaterThanOrEqualTo(2000));
+    expect(imageCache.maximumSize, greaterThanOrEqualTo(3000));
     expect(
       imageCache.maximumSizeBytes,
-      greaterThanOrEqualTo(256 * 1024 * 1024),
+      greaterThanOrEqualTo(384 * 1024 * 1024),
     );
   });
 
@@ -598,7 +598,10 @@ void main() {
       ImageScrollPressure.beginScroll(other, () => alive);
       expect(ImageScrollPressure.active, isTrue);
       alive = false;
-      ImageScrollPressure.keepAlive();
+      // keepAlive prunes dead tokens every 32 notifications.
+      for (var i = 0; i < 32; i++) {
+        ImageScrollPressure.keepAlive();
+      }
       expect(ImageScrollPressure.active, isFalse);
 
       alive = true;

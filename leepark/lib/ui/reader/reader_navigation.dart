@@ -12,17 +12,6 @@ mixin _ReaderNavigation on _ReaderBase {
     );
   }
 
-  bool get _dualActive {
-    if (!_paged) return false;
-    return switch (_settings.readerDual) {
-      'always' => true,
-      'landscape' =>
-        MediaQuery.maybeSizeOf(context)?.let((s) => s.width > s.height) ??
-            false,
-      _ => false,
-    };
-  }
-
   List<Spread> _layout(int count) => buildSpreads(
     count: count,
     aspects: _aspects,

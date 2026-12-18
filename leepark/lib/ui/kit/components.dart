@@ -6,12 +6,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/localization.dart';
-import '../../core/performance_governor.dart';
 import '../../core/platform_capabilities.dart';
 import '../miuix/miuix.dart';
 import '../theme.dart';
 import 'adaptive_sheet.dart';
 import 'glass.dart';
+import 'live_glass_scope.dart';
 import 'tokens.dart';
 
 /// 页面横向视口的固定留白；内边距放在滚动视口外，滑动时内容也不会侵入。
@@ -73,12 +73,12 @@ class PageHeader extends StatelessWidget implements PreferredSizeWidget {
     final c = context.colors;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final glassFill = Color.alphaBlend(
-      Colors.white.withValues(alpha: dark ? .06 : .28),
-      c.surfaceContainer.withValues(alpha: dark ? .26 : .58),
+      Colors.white.withValues(alpha: dark ? .04 : .16),
+      c.surfaceContainer.withValues(alpha: dark ? .24 : .46),
     );
     final rim = BorderSide(
-      color: Colors.white.withValues(alpha: dark ? .24 : .62),
-      width: .8,
+      color: Colors.white.withValues(alpha: dark ? .10 : .16),
+      width: .7,
     );
     final appBar = AppBar(
       centerTitle: false,
@@ -137,8 +137,8 @@ class PageHeader extends StatelessWidget implements PreferredSizeWidget {
   }
 }
 
-/// 顶栏毛玻璃：实时模糊滚动到顶栏下方的内容，叠加入宿主 style 相近的
-/// 顶部色调渐变；转场中或降级时退化为静态渐变，避免与页面滑动抢帧。
+/// 顶栏毛玻璃：sigma 24 实时模糊，向宿主 GlassTopAppBar 32dp 渐进带下探，
+/// 叠加入宿主 style 相近的顶部色调渐变；路由转场或减少动画时退化为静态渐变。
 class _GlassHeaderWash extends StatefulWidget {
   const _GlassHeaderWash();
 
@@ -157,7 +157,6 @@ class _GlassHeaderWashState extends State<_GlassHeaderWash> {
   @override
   void initState() {
     super.initState();
-    PerformanceGovernor.instance.addListener(_governorChanged);
   }
 
   @override
@@ -173,10 +172,6 @@ class _GlassHeaderWashState extends State<_GlassHeaderWash> {
     }
   }
 
-  void _governorChanged() {
-    if (mounted) setState(() {});
-  }
-
   void _statusChanged(AnimationStatus status) {
     if (!mounted) return;
     final next = _isAnimating(status);
@@ -187,31 +182,29 @@ class _GlassHeaderWashState extends State<_GlassHeaderWash> {
 
   @override
   void dispose() {
-    PerformanceGovernor.instance.removeListener(_governorChanged);
     _animation?.removeStatusListener(_statusChanged);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
     final base = context.colors.surface;
     final reduced =
         _routeAnimating ||
         MediaQuery.disableAnimationsOf(context) ||
-        PerformanceGovernor.instance.reducedEffects;
-    final sigma = reduced ? 0.0 : 20.0;
-    // 宿主 GlassTopAppBar bandBrush：顶部较实，向下平滑淡出。
+        LiveGlassScope.isPausedOf(context);
+    final sigma = reduced ? 0.0 : 24.0;
+    // 宿主 GlassTopAppBar bandBrush：与宿主同样的 stops 与透明度。
     final tint = LinearGradient(
       begin: Alignment.topCenter,
       end: Alignment.bottomCenter,
-      stops: const [0.0, 0.42, 0.62, 0.78, 0.90, 1.0],
+      stops: const [0.0, 0.45, 0.58, 0.72, 0.86, 1.0],
       colors: [
-        base.withValues(alpha: dark ? .64 : .64),
-        base.withValues(alpha: dark ? .60 : .60),
-        base.withValues(alpha: dark ? .44 : .42),
-        base.withValues(alpha: dark ? .26 : .24),
-        base.withValues(alpha: dark ? .10 : .09),
+        base.withValues(alpha: .62),
+        base.withValues(alpha: .62),
+        base.withValues(alpha: .50),
+        base.withValues(alpha: .34),
+        base.withValues(alpha: .18),
         base.withValues(alpha: 0),
       ],
     );
@@ -231,18 +224,35 @@ class _GlassHeaderWashState extends State<_GlassHeaderWash> {
       shaderCallback: (bounds) => const LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
-        colors: [
-          Color(0xFFFFFFFF),
-          Color(0xFFFFFFFF),
-          Color(0x99FFFFFF),
-          Color(0x00FFFFFF),
-        ],
-        stops: [0.0, 0.72, 0.90, 1.0],
+        colors: [Color(0xFFFFFFFF), Color(0xFFFFFFFF), Color(0x00FFFFFF)],
+        stops: [0.0, 0.55, 1.0],
       ).createShader(bounds),
       child: blurLayer,
     );
+    final band = Stack(fit: StackFit.expand, children: [masked, tintLayer]);
+    // 32dp progressive overhang below the app bar; the parent app bar paints
+    // above scrolling content so the band fades into it.
     return IgnorePointer(
-      child: Stack(fit: StackFit.expand, children: [masked, tintLayer]),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final height =
+              (constraints.hasBoundedHeight ? constraints.maxHeight : 0.0) +
+              32.0;
+          return Stack(
+            clipBehavior: Clip.none,
+            fit: StackFit.expand,
+            children: [
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                height: height,
+                child: band,
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 }
@@ -638,7 +648,7 @@ class RowGroup extends StatelessWidget {
           if (children.isNotEmpty)
             HolyGlassSurface(
               variant: HolyGlassVariant.card,
-              shape: const MiuixSquircleBorder(cornerRadius: Radii.md),
+              shape: const MiuixSquircleBorder(cornerRadius: Radii.card),
               fillColor: c.surfaceContainer,
               clip: true,
               child: Material(
@@ -891,18 +901,12 @@ Future<bool> confirmAction(
     context: context,
     animationStyle: Motion.menu(context),
     builder: (ctx) {
-      final dark = Theme.of(ctx).brightness == Brightness.dark;
       return AlertDialog(
-        backgroundColor: HolyGlass.fill(
-          ctx,
-          base: ctx.colors.surfaceContainer,
-          variant: HolyGlassVariant.overlay,
-          alpha: dark ? .88 : .92,
-        ),
-        shape: MiuixSquircleBorder(
-          cornerRadius: Radii.dialog,
-          side: BorderSide(color: HolyGlass.rimColor(ctx), width: .8),
-        ),
+        // Host PromptDialog: solid Miuix Card with 16dp corners.
+        backgroundColor: ctx.colors.surfaceContainer,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shape: const MiuixSquircleBorder(cornerRadius: Radii.dialog),
         title: Text(title),
         content:
             content ??

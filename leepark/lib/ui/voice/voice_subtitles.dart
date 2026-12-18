@@ -15,6 +15,7 @@ import '../kit/tokens.dart';
 import '../video/video_session.dart';
 import '../widgets/content_translation.dart';
 import '../widgets/error_view.dart';
+import '../kit/kit.dart';
 
 class VoiceSubtitles extends StatefulWidget {
   const VoiceSubtitles({
@@ -322,7 +323,7 @@ class _VoiceSubtitlesState extends State<VoiceSubtitles> {
                 ),
               ),
               if (_subtitles.length > 1)
-                PopupMenuButton<String>(
+                GlassMenuButton<String>(
                   tooltip: tr('字幕'),
                   initialValue: _subtitle,
                   onSelected: (value) {

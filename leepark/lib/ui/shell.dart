@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/app_log.dart';
+import '../core/content_scope.dart';
 import '../core/localization.dart';
 import '../core/settings.dart';
 import '../core/work_scheduler.dart';
@@ -50,6 +51,23 @@ class _ShellState extends State<Shell> {
   late final AppLifecycleListener _lifecycle;
   StreamSubscription<String>? _taps;
   StreamSubscription<void>? _subscriptionWakes;
+
+  // Keep one widget instance per tab so switching tabs updates the active
+  // markers without rebuilding every visited page.
+  late final HomePage _homePage = HomePage(
+    destination: _discovery,
+    onOpenHistory: _openHistory,
+  );
+  late final ShelfPage _shelfPage = ShelfPage(
+    segment: _shelf,
+    unseenUpdates: _unseenUpdates,
+  );
+  late final DownloadsPage _downloadsPage = DownloadsPage(key: _downloads);
+  static const SettingsPage _settingsPage = SettingsPage();
+
+  void _openHistory(ContentScope scope) {
+    if (mounted) Nav.push(context, HistoryPage(scope: scope));
+  }
 
   /// New chapters found since the updates segment was last opened (badge).
   final _unseenUpdates = ValueNotifier(0);
@@ -281,18 +299,10 @@ class _ShellState extends State<Shell> {
   }
 
   Widget _page(int i) => switch (i) {
-    0 => HomePage(
-      destination: _discovery,
-      onOpenHistory: (scope) {
-        Nav.push(context, HistoryPage(scope: scope));
-      },
-    ),
-    _shelfTab => ShelfPage(segment: _shelf, unseenUpdates: _unseenUpdates),
-    _downloadsTab => DownloadsPage(
-      key: _downloads,
-      active: _index == _downloadsTab,
-    ),
-    _ => const SettingsPage(),
+    0 => _homePage,
+    _shelfTab => _shelfPage,
+    _downloadsTab => _downloadsPage,
+    _ => _settingsPage,
   };
 
   late final Listenable _adult = AppSettings.instance.watch(const {

@@ -74,6 +74,8 @@ abstract class _ReaderBase extends State<ReaderPage> {
   late ReaderMode _mode = _settings.readerMode;
   bool _modeOverride = false;
   final Map<int, double> _aspects = {};
+  bool _routeSettled = true;
+  Animation<double>? _routeAnimation;
 
   final _itemScroll = ItemScrollController();
   var _positions = ItemPositionsListener.create();
@@ -93,6 +95,9 @@ abstract class _ReaderBase extends State<ReaderPage> {
       priority: ImagePriority.preload,
     );
     if (!mounted || token.isCancelled) return;
+    // Transition still running: only bytes for neighbors; decode/upload waits
+    // until the slide finishes (current visible page may decode right away).
+    if (!_routeSettled && index != _page) return;
     // 预载字节后再 precacheImage 解码，翻页少等一拍。
     try {
       await precacheImage(provider, context);
@@ -106,15 +111,41 @@ abstract class _ReaderBase extends State<ReaderPage> {
       _chapter == null ? -1 : _chapters.indexWhere((c) => c.id == _chapter!.id);
   bool get _paged => _mode != ReaderMode.vertical;
   bool get _rtl => _mode == ReaderMode.rightToLeft;
+  bool get _dualActive {
+    if (!_paged) return false;
+    return switch (_settings.readerDual) {
+      'always' => true,
+      'landscape' =>
+        MediaQuery.maybeSizeOf(context)?.let((s) => s.width > s.height) ??
+            false,
+      _ => false,
+    };
+  }
 
-  ParkImage _provider(int i) => ParkImage.page(
-    _source,
-    widget.work.id,
-    _chapterId,
-    i,
-    _pages![i],
-    crop: _settings.readerCrop,
-  );
+  ParkImage _provider(int i) {
+    final media = MediaQuery.maybeOf(context);
+    int? decodeWidth;
+    int? decodeHeight;
+    if (media != null) {
+      final dpr = media.devicePixelRatio;
+      var width = media.size.width;
+      if (_paged && _dualActive) width /= 2;
+      decodeWidth = (width * dpr).round().clamp(1, 1 << 20);
+      if (_paged) {
+        decodeHeight = (media.size.height * dpr).round().clamp(1, 1 << 20);
+      }
+    }
+    return ParkImage.page(
+      _source,
+      widget.work.id,
+      _chapterId,
+      i,
+      _pages![i],
+      crop: _settings.readerCrop,
+      decodeWidth: decodeWidth,
+      decodeHeight: decodeHeight,
+    );
+  }
 
   Future<void> _load({int startPage});
 }
@@ -152,11 +183,28 @@ class _ReaderPageState extends _ReaderBase
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final animation = ModalRoute.of(context)?.animation;
+    if (!identical(animation, _routeAnimation)) {
+      _routeAnimation?.removeStatusListener(_onRouteStatus);
+      _routeAnimation = animation;
+      _routeAnimation?.addStatusListener(_onRouteStatus);
+    }
+    final status = animation?.status;
+    _routeSettled =
+        status != AnimationStatus.forward && status != AnimationStatus.reverse;
     _configureDevice();
+  }
+
+  void _onRouteStatus(AnimationStatus status) {
+    final settled =
+        status != AnimationStatus.forward && status != AnimationStatus.reverse;
+    _routeSettled = settled;
+    if (settled && mounted) _preload();
   }
 
   @override
   void dispose() {
+    _routeAnimation?.removeStatusListener(_onRouteStatus);
     _loadGeneration++;
     _preloader.clear();
     _request?.cancel();
@@ -331,7 +379,7 @@ class _ReaderPageState extends _ReaderBase
             subtitle: _chapter?.title,
             subtitleNote: _offline ? tr('离线阅读') : null,
             actions: [
-              PopupMenuButton<ReaderMode>(
+              GlassMenuButton<ReaderMode>(
                 tooltip: tr('阅读模式（仅本作）'),
                 icon: Icon(_mode.icon, color: Scrims.onScrim),
                 initialValue: _mode,
@@ -369,6 +417,9 @@ class _ReaderPageState extends _ReaderBase
                 ? ValueListenableBuilder<int>(
                     valueListenable: _pageNotifier,
                     builder: (context, _, _) {
+                      // Controls hidden: skip building/updating the filmstrip
+                      // and progress; the parent rebuilds when controls show.
+                      if (!_overlay) return const SizedBox.shrink();
                       final pages = _pages!;
                       final progress = ReaderProgress(
                         value: _page.toDouble(),

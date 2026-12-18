@@ -217,7 +217,7 @@ class _SubscriptionUpdatesPageState extends State<SubscriptionUpdatesPage> {
       title: Text(tr('订阅更新')),
       actions: [
         const TranslationControls(),
-        PopupMenuButton<String>(
+        GlassMenuButton<String>(
           tooltip: tr('管理'),
           enabled: !_editing && events?.isNotEmpty == true,
           onSelected: _manage,
