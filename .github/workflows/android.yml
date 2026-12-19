@@ -328,7 +328,29 @@ jobs:
 
       - name: 安装 NDK
         if: env.RUN_TESTS == 'true' || env.ASSEMBLE_APK == 'true'
-        run: sdkmanager --install "ndk;28.2.13676358"
+        run: |
+          sdkmanager --install "ndk;28.2.13676358"
+          # 前面的清理步骤删除了 runner 预装的 NDK，但镜像设置的
+          # ANDROID_NDK_HOME、ANDROID_NDK、ANDROID_NDK_ROOT、ANDROID_NDK_LATEST_HOME
+          # 仍指向已被删除的 27.3.13750724。build-android.sh 和 build-quickjs.sh
+          # 优先使用 ANDROID_NDK_HOME，这里把四个变量改为指向新安装的 NDK。
+          android_sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -z "$android_sdk" ]]; then
+            echo "::error::ANDROID_HOME 和 ANDROID_SDK_ROOT 均为空，无法定位 Android SDK"
+            exit 1
+          fi
+          ndk_dir="$android_sdk/ndk/28.2.13676358"
+          llvm_ar="$ndk_dir/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
+          if [[ ! -x "$llvm_ar" ]]; then
+            echo "::error::NDK 28.2.13676358 不可用，找不到可执行文件：$llvm_ar"
+            exit 1
+          fi
+          {
+            echo "ANDROID_NDK_HOME=$ndk_dir"
+            echo "ANDROID_NDK=$ndk_dir"
+            echo "ANDROID_NDK_ROOT=$ndk_dir"
+            echo "ANDROID_NDK_LATEST_HOME=$ndk_dir"
+          } >> "$GITHUB_ENV"
 
       - name: 缓存 Robolectric 运行时 jar
         if: env.RUN_TESTS == 'true'
@@ -345,13 +367,17 @@ jobs:
         run: |
           mkdir -p "$HOME/.gradle"
           cat >> "$HOME/.gradle/gradle.properties" <<'EOF'
-          # 用户目录的 gradle.properties 优先于仓库里的 -Xmx2g。
-          # 守护进程仍是 2g：8 GB 的 runner 还要留堆给 Robolectric 测试进程。
+          # 用户目录的 gradle.properties 优先于仓库里的 -Xmx2g
+          # （run-gradle-with-retry.sh 也会通过命令行传入同一个值）。
+          # Gradle 守护进程保持 2g：8 GB 的 runner 还要留内存给 Kotlin 守护进程、
+          # Robolectric 测试进程（2g）和 native 编译。
           org.gradle.jvmargs=-Xmx2g -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8
           org.gradle.parallel=true
           org.gradle.workers.max=2
           org.gradle.vfs.watch=false
-          kotlin.daemon.jvmargs=-Xmx768m
+          # Kotlin 守护进程从 768m 调大到 1536m：768m 曾让 :app:compileDebugKotlin
+          # 在代码生成阶段报 GC overhead limit exceeded，:app:compileNodebugKotlin 同样需要足够堆。
+          kotlin.daemon.jvmargs=-Xmx1536m
           # Gradle 内部的 HTTP 重试。Maven Central 对 Robolectric 的 android-all 返回过 429。
           # 以后的 Gradle 如果删掉这些键，会把它们当成普通系统属性，不改变构建结果。
           systemProp.org.gradle.internal.http.connectionTimeout=120000
