@@ -4,10 +4,7 @@
 # - workflow_dispatch：在 Actions 页面手动触发，可选择分支、测试/打包开关和版本覆盖。
 #   run_tests 默认关闭；需要单元测试时手动勾选即可。打包开关 assemble_apk 默认开启。
 #   GitHub 要等这个文件进入默认分支 main 之后，Actions 页面才会出现「Run workflow」。
-# - push 到 main：自动触发，默认跳过单元测试，只打包 nodebug APK。
-# - pull_request 到 main：自动触发，默认跳过单元测试，只打包 nodebug APK。
-#   不读取 secrets，来自 fork 的 PR 也能运行；缓存写入在只读 token 下会降级为只读。
-# 纯文档/模板改动由 paths-ignore 跳过，不触发；本工作流文件本身的改动始终会触发。
+# 本工作流只支持手动触发（workflow_dispatch），提交 PR 或 push 都不会自动触发 CI。
 #
 # 工具链和任务按仓库现状：
 # - AGP 9.5.3，CI 运行 JDK 21；app 的 compileOptions / jvmTarget 仍是 17
@@ -30,8 +27,7 @@
 # android-ci.init.gradle 会为每条单元测试打一行通过、失败或跳过。
 # 检出、安装 JDK、安装 SDK、上传产物这些短步骤不打心跳。
 # 版本默认也按仓库现状。version_name 与 version_code 成对填写时，
-# 只在 runner 工作区临时覆盖，不提交回仓库。两个都留空则不覆盖；
-# 自动触发没有版本输入，因此总是按仓库现状构建。
+# 只在 runner 工作区临时覆盖，不提交回仓库。两个都留空则不覆盖。
 #
 # 签名：app/build.gradle.kts 里 nodebug 使用 debug 签名配置。
 # 本工作流不放入 keystore、密码或任何 secret，也不配置交付签名。
@@ -71,35 +67,16 @@ on:
         type: string
         required: false
         default: ""
-  push:
-    branches:
-      - main
-    paths-ignore:
-      - "docs/**"
-      - "README.md"
-      - "CONTRIBUTING.md"
-      - ".github/ISSUE_TEMPLATE/**"
-      - ".github/PULL_REQUEST_TEMPLATE.md"
-      - ".github/CODEOWNERS"
-  pull_request:
-    branches:
-      - main
-    paths-ignore:
-      - "docs/**"
-      - "README.md"
-      - "CONTRIBUTING.md"
-      - ".github/ISSUE_TEMPLATE/**"
-      - ".github/PULL_REQUEST_TEMPLATE.md"
-      - ".github/CODEOWNERS"
 
+# 仅支持手动触发：按所选分支互斥。同一非 main 分支再次手动触发时取消该分支上
+# 仍在进行的旧运行；main 分支不自动取消。
 concurrency:
-  group: "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
+  group: "${{ github.workflow }}-${{ github.ref }}"
   cancel-in-progress: "${{ github.ref != 'refs/heads/main' }}"
 
 permissions:
   # 只读即可。setup-java 推荐 contents: read；缓存由 Actions 缓存服务管理，
-  # 不需要 actions: write。fork PR 的只读 token 会让缓存写入降级为只读，
-  # 但不会导致工作流失败；本工作流不使用任何 secrets。
+  # 不需要 actions: write。本工作流不使用任何 secrets。
   contents: read
 
 jobs:
@@ -111,10 +88,10 @@ jobs:
     timeout-minutes: 150
     env:
       # boolean 输入在 shell 和 if 里统一成字符串 true/false。
-      # 自动触发（push / pull_request）不跑单元测试，只打包；只有手动触发且勾选 run_tests 时才跑测试。
-      # 打包开关在自动触发时固定为 true；workflow_dispatch 时尊重用户选择（包括显式选 false）。
-      RUN_TESTS: "${{ github.event_name == 'workflow_dispatch' && inputs.run_tests }}"
-      ASSEMBLE_APK: "${{ github.event_name != 'workflow_dispatch' || inputs.assemble_apk }}"
+      # 仅支持 workflow_dispatch 手动触发：run_tests 默认 false，勾选后才跑单元测试；
+      # assemble_apk 默认 true，尊重用户选择（包括显式选 false）。
+      RUN_TESTS: "${{ inputs.run_tests }}"
+      ASSEMBLE_APK: "${{ inputs.assemble_apk }}"
 
     steps:
       - name: 两个开关都关闭时直接失败
