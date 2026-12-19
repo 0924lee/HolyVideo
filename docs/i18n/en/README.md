@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+">
   <img src="https://img.shields.io/badge/UI-Compose%20%2B%20Miuix-3482FF?style=flat-square" alt="Compose + Miuix">
   <img src="https://img.shields.io/badge/inside-LeePark%20%2F%20Flutter-46B4E7?style=flat-square&logo=flutter&logoColor=white" alt="LeePark / Flutter">
-  <img src="https://img.shields.io/badge/license-MIT-2EA44F?style=flat-square" alt="MIT">
+  <img src="https://img.shields.io/badge/license-GPL--3.0-2EA44F?style=flat-square" alt="GPL-3.0">
 </p>
 
 > **The boring but necessary bit first**: this project is for adults only, and only where local law allows it. The repo hosts no videos, images, comics, or novels, and ships no API keys, cookies, or mp4s; everything comes from catalogs and sources you import yourself. HolyVideo is not affiliated with X, Telegram, PikPak, TikTok, or any content site.
@@ -57,7 +57,7 @@ The host is Compose + Miuix: light/dark themes, Android 12+ Monet colors, Androi
 
 ## Build
 
-Current development build: **1.7.260** (versionCode `285`), `minSdk 26`, and only `arm64-v8a` by default. It is not on any app store and there is no one-tap Release download; build it yourself or get a test build from someone you trust.
+Current development build: **1.7.261** (versionCode `286`), `minSdk 26`, and only `arm64-v8a` by default. It is not on any app store and there is no one-tap Release download; build it yourself or get a test build from someone you trust.
 
 Prerequisites: Android SDK (`compileSdk 37.2`, `targetSdk 36`) and JDK 17+; Flutter 3.50.x (Dart 3.14+) and Python 3; Rust / Cargo, Android NDK, and `bash` (use Git Bash or WSL on Windows).
 
@@ -89,11 +89,15 @@ Because Secret Base is LeePark. The host handles catalogs and playback; the Flut
 - Only import or generate content you have the right to access, and follow the target platform's terms. Don't treat this as a magic key to bypass paywalls or the law.
 - Content comes from third-party sites or catalogs and scripts you import. The repo hosts no media files or keys and takes no responsibility for third-party content, availability, or safety.
 - No affiliation or partnership with X, Telegram, PikPak, TikTok, or any content site; trademarks and content belong to their respective owners.
-- Provided "as is" under [MIT](../../../LICENSE). No guarantee you'll find what you're in the mood for, and no guarantee any site will still behave tomorrow. Found a bug? Open an [issue](https://github.com/0924lee/HolyVideo/issues) with the version and reproduction steps; fixed it yourself? Send a [PR](https://github.com/0924lee/HolyVideo/pulls).
+- Provided under [GPLv3](../../../LICENSE), with linking exceptions for OpenSSL and the Google Play services libraries (see LICENSE for details). No guarantee you'll find what you're in the mood for, and no guarantee any site will still behave tomorrow. Found a bug? Open an [issue](https://github.com/0924lee/HolyVideo/issues) with the version and reproduction steps; fixed it yourself? Send a [PR](https://github.com/0924lee/HolyVideo/pulls).
 
 ## Acknowledgements
 
 Thanks to the https://github.com/twobirdsfly/Hentai-Park project and the https://github.com/zxsos/HGhubX project for their efforts (it feels like a stitched-together monster, but it also has its own optimizations and innovations).
+
+<p align="center">
+  <img src="../../../assets/readme/thanks.svg" width="100%" alt="Acknowledgements diagram: HolyVideo thanks the Hentai-Park and HGhubX projects for their work and inspiration">
+</p>
 
 Changelog: [docs/CHANGELOG.md](../../../docs/CHANGELOG.md)
 

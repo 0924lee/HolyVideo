@@ -6,7 +6,7 @@ Upstream license: https://github.com/compose-miuix-ui/miuix/blob/v0.9.4/LICENSE
 
 The Apache 2.0 license text already in this repository is `third_party/miuix-liquid-example/LICENSE`.
 
-HolyVideo itself remains MIT. See the repository root `LICENSE`.
+HolyVideo itself is licensed under GNU GPLv3 with the linking exceptions in the repository root `LICENSE`.
 
 Copied into `app/src/main/java/com/holyvideo/app/ui/compose/effect/`, with the package renamed and the notes in each file:
 

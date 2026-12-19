@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+">
   <img src="https://img.shields.io/badge/UI-Compose%20%2B%20Miuix-3482FF?style=flat-square" alt="Compose + Miuix">
   <img src="https://img.shields.io/badge/inside-LeePark%20%2F%20Flutter-46B4E7?style=flat-square&logo=flutter&logoColor=white" alt="LeePark / Flutter">
-  <img src="https://img.shields.io/badge/license-MIT-2EA44F?style=flat-square" alt="MIT">
+  <img src="https://img.shields.io/badge/license-GPL--3.0-2EA44F?style=flat-square" alt="GPL-3.0">
 </p>
 
 > **先に念押し**：このプロジェクトは成人が現地の法律で認められる範囲内で使うものです。リポジトリは動画・画像・漫画・小説をホストせず、API キー、Cookie、mp4 も同梱しません。中身は自分でインポートしたカタログとソース次第です。HolyVideo は X、Telegram、PikPak、TikTok、その他のコンテンツサイトと一切関係ありません。
@@ -57,7 +57,7 @@ LeePark は独立した `:leepark` プロセスで動くので、メインプレ
 
 ## ビルド
 
-現在の開発版は **1.7.260**（versionCode `285`）、`minSdk 26`、既定では `arm64-v8a` のみビルド。どのストアにも載っておらず、ワンタップで落とせる公式 Release もありません。自分でビルドするか、信頼できる人からテスト版をもらってください。
+現在の開発版は **1.7.261**（versionCode `286`）、`minSdk 26`、既定では `arm64-v8a` のみビルド。どのストアにも載っておらず、ワンタップで落とせる公式 Release もありません。自分でビルドするか、信頼できる人からテスト版をもらってください。
 
 準備：Android SDK（`compileSdk 37.2`、`targetSdk 36`）と JDK 17 以上。Flutter 3.50.x（Dart 3.14+）と Python 3。Rust / Cargo、Android NDK、`bash`（Windows は Git Bash か WSL）。
 
@@ -89,11 +89,15 @@ X / Telegram / PikPak のルートはカタログとメタデータが中心で�
 - アクセスする権利のある内容だけをインポート・生成し、対象プラットフォームの規約を守ってください。課金や法律の抜け道にする魔法の鍵ではありません。
 - 内容は第三者サイト、または自分でインポートしたカタログとスクリプトに由来します。リポジトリはメディアファイルや鍵をホストせず、第三者の内容・可用性・安全性について責任を負いません。
 - X、Telegram、PikPak、TikTok、その他のコンテンツサイトとは提携・関係ありません。商標と内容は各権利者に帰属します。
-- [MIT](../../../LICENSE) のもと「現状有姿」で提供。見たいものが必ず見つかる保証も、どのサイトも明日まで無事という保証もありません。バグを見つけたらバージョンと再現手順を添えて [issue](https://github.com/0924lee/HolyVideo/issues) へ。直した方は [PR](https://github.com/0924lee/HolyVideo/pulls) をどうぞ。
+- [GPLv3](../../../LICENSE) のもとで提供し、OpenSSL と Google Play サービスライブラリのリンク例外を付しています（詳細は LICENSE）。見たいものが必ず見つかる保証も、どのサイトも明日まで無事という保証もありません。バグを見つけたらバージョンと再現手順を添えて [issue](https://github.com/0924lee/HolyVideo/issues) へ。直した方は [PR](https://github.com/0924lee/HolyVideo/pulls) をどうぞ。
 
 ## 謝辞
 
 https://github.com/twobirdsfly/Hentai-Parkプロジェクトとhttps://github.com/zxsos/HGhubXプロジェクトのご尽力に感謝します（継ぎ接ぎの怪物みたいな感じはありますが、独自の最適化と革新もあります）。
+
+<p align="center">
+  <img src="../../../assets/readme/thanks.svg" width="100%" alt="謝辞の図：HolyVideo は Hentai-Park と HGhubX の両プロジェクトの尽力と着想に感謝しています">
+</p>
 
 更新履歴：[docs/CHANGELOG.md](../../../docs/CHANGELOG.md)
 

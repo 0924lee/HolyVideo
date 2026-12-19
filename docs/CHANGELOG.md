@@ -1,9 +1,10 @@
 # 更新记录
 
-当前开发版本 **1.7.207**（尚未发布，不是对外正式 OTA）。这次测试包的 versionCode 是 232。
+当前开发版本 **1.7.261**（尚未发布，不是对外正式 OTA）。这次测试包的 versionCode 是 286。
 
 ## 1.7
 
+- **1.7.261**：测试版本 versionCode 286。项目许可证改为 GNU GPLv3，并在 `LICENSE` 末尾按第 7 条加入 OpenSSL 1.1.1w 与 Google Play 服务库的链接例外；各语言 README 同步协议说明、开发版本号与致谢图，简体 README 重新润色。设置「关于」页在版本号与开发者之间新增「项目仓库」和「使用条款与免责声明」入口，条款页沿用应用内标题栏与滚动。正式 OTA 不变。
 - **1.7.207**：测试版本 versionCode 232。插件封面仍先无 Referer 下载；只有失败时才用该插件站点 origin 作为 Referer 重试一次，已能显示的源不受影响。QuickJS JNI 字符串改为标准 UTF-8 ↔ UTF-16，页面里的补充平面字符（emoji）不再把 htmlQuery 弄成「选择器是空的」。正式 OTA 仍是 1.7.132 / 157。
 - **1.7.206**：插件宿主对齐 hghubx 公开约定（独立实现）：`__hvInvoke` 改为 `fn.call(exports, args, host)`；补 `host.fetchAsync` / `host.browserFetch`（后者走同源 HTTPS 线，不做隔离 WebView 渲染）；`host.auth.token` 按源保存 login/register 返回的 token；列表封面读取 `cover_fallbacks`。测试包 versionCode 231。
 - **1.7.205**：测试包，尚未对外发布，不是对外正式 OTA。1.7.204 在同一场景点击播放闪退：`CmsRangeCache` 是 accessOrder=true 的 LinkedHashMap，`prefix` 在遍历 entry 时执行 `order[key] = slice` 把该窗口挪到最近使用，缓存里超过一条时抛 ConcurrentModificationException。1.7.204 的 `awaitWarmHead` 在 `playback.open` 前调用 `prefix`，详情预热若已写入播放列表和分片，点击播放就崩。改为先快照 entries，遍历结束后再调整 LRU。`get` 同样改为快照后再触碰。测试包 versionCode 230。
