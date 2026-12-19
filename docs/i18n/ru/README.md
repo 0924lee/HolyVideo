@@ -91,6 +91,10 @@ APK появится в `app/build/outputs/apk/debug/app-debug.apk`. Для те
 - Никакой связи и партнёрства с X, Telegram, PikPak, TikTok и другими контент-сайтами; товарные знаки и контент принадлежат их владельцам.
 - Предоставляется «как есть» по [MIT](../../../LICENSE). Никто не гарантирует, что ты найдёшь нужное настроение, и что какой-нибудь сайт завтра не сломается. Нашёл баг? Открывай [issue](https://github.com/0924lee/HolyVideo/issues) с версией и шагами воспроизведения; починил сам? Присылай [PR](https://github.com/0924lee/HolyVideo/pulls).
 
+## Благодарности
+
+Спасибо проекту https://github.com/twobirdsfly/Hentai-Park и проекту https://github.com/zxsos/HGhubX за их усилия (ощущается как сшитый из кусков монстр, но есть и собственные оптимизации и инновации).
+
 История изменений: [docs/CHANGELOG.md](../../../docs/CHANGELOG.md)
 
 Copyright (c) 2026 [0924lee](https://github.com/0924lee)

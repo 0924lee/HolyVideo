@@ -91,6 +91,10 @@ X / Telegram / PikPak 這條路主要是目錄和中繼資料，不預設下載�
 - 與 X、Telegram、PikPak、TikTok 及任何內容站點無隸屬或合作關係，相關商標與內容歸各自主人。
 - 按 [MIT](../../../LICENSE) 授權「原樣」提供，不保證你能刷到想刷的內容，也不保證任何站點明天不抽風。發現 bug 歡迎帶著版本號和重現步驟來 [提 issue](https://github.com/0924lee/HolyVideo/issues)，修好了更歡迎直接甩 [PR](https://github.com/0924lee/HolyVideo/pulls)。
 
+## 致謝
+
+感謝https://github.com/twobirdsfly/Hentai-Park項目和https://github.com/zxsos/HGhubX項目的付出（感覺像個縫合怪，不過也有自己的優化和創新）
+
 更新記錄：[docs/CHANGELOG.md](../../../docs/CHANGELOG.md)
 
 Copyright (c) 2026 [0924lee](https://github.com/0924lee)
