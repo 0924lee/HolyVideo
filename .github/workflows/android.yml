@@ -12,8 +12,19 @@
 # - AGP 9.5.3，CI 运行 JDK 21；app 的 compileOptions / jvmTarget 仍是 17
 # - Gradle wrapper 9.9.3
 # - compileSdk 37.2（platforms;android-37.2），AGP 9.5.3 默认 Build-Tools 36.0.0
+# - Flutter 3.50.2 stable（Dart 3.14.2，满足 leepark 的 Dart >= 3.14.0）。
+#   build_aar.sh 优先用 FLUTTER_ROOT，CI 安装后写入 GITHUB_ENV / GITHUB_PATH。
+#   Flutter 3.50 默认 ndkVersion 为 28.2.13676358；模块构建脚本临时把
+#   compileSdk 改为 37，需要 platforms;android-37.0；host 模板是 compileSdk 36。
+#   构建 Flutter 模块的 Gradle 插件会强制要求对应 NDK，单元测试阶段就会用到。
+# - Rust 1.100.1（rust/cms-tls/rust-toolchain.toml），并装齐
+#   aarch64-linux-android、armv7-linux-androideabi、x86_64-linux-android。
+#   从仓库根目录跑 cargo 时 rustup 不会读取子目录里的 rust-toolchain.toml，
+#   所以 CI 显式把默认工具链设为 1.100.1。
 # - 单元测试 :app:testDebugUnitTest（Robolectric 4.14.1）
+#   会经 :app:preBuild 触发 :app:buildLeeParkAar，因此测试阶段也需要 Flutter、NDK 和平台包
 # - 打包 :app:assembleNodebug。nodebug 是不可调试的正式变体，不是 debug
+#   native 库由 :app:buildCmsTls / :app:buildQuickJs 在打包阶段交叉编译，需要 NDK 和 Rust Android 目标
 # 这两步经常要跑十几分钟。run-gradle-with-retry.sh 在 Gradle 运行期间大约每 30 秒打一条心跳。
 # android-ci.init.gradle 会为每条单元测试打一行通过、失败或跳过。
 # 检出、安装 JDK、安装 SDK、上传产物这些短步骤不打心跳。
@@ -123,17 +134,77 @@ jobs:
       - name: 安装 Android 命令行工具
         uses: android-actions/setup-android@v4
 
-      - name: 安装 compileSdk 37.2 与 Build-Tools 36.0.0
-        run: sdkmanager --install "platforms;android-37.2" "build-tools;36.0.0"
+      - name: 安装 Android SDK 组件
+        run: |
+          sdkmanager --install \
+            "platforms;android-36" \
+            "platforms;android-37.0" \
+            "platforms;android-37.2" \
+            "build-tools;36.0.0" \
+            "cmake;3.22.1"
 
-      - name: 安装 Rust
+      - name: 缓存 Flutter 3.50.2 SDK
+        if: env.RUN_TESTS == 'true' || env.ASSEMBLE_APK == 'true'
+        uses: actions/cache@v6
+        with:
+          path: ~/flutter-sdk/flutter
+          key: flutter-3.50.2-stable-linux-x64
+
+      - name: 缓存 Flutter pub 依赖
+        if: env.RUN_TESTS == 'true' || env.ASSEMBLE_APK == 'true'
+        uses: actions/cache@v6
+        with:
+          path: ~/.pub-cache
+          key: pub-cache-${{ runner.os }}-${{ hashFiles('leepark/pubspec.lock') }}
+          restore-keys: |
+            pub-cache-${{ runner.os }}-
+
+      - name: 安装 Flutter 3.50.2
+        if: env.RUN_TESTS == 'true' || env.ASSEMBLE_APK == 'true'
+        env:
+          FLUTTER_VERSION: "3.50.2"
+          FLUTTER_ARCHIVE_SHA256: "7a625ddf6a3370342e36e9a8b81092150f02455457ba81a17286e1ad0fd71462"
+        run: |
+          FLUTTER_ROOT="$HOME/flutter-sdk/flutter"
+          if [[ ! -x "$FLUTTER_ROOT/bin/flutter" ]]; then
+            archive="$RUNNER_TEMP/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz"
+            curl --proto '=https' --tlsv1.2 -fsSL \
+              "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz" \
+              -o "$archive"
+            echo "${FLUTTER_ARCHIVE_SHA256}  ${archive}" | sha256sum --check -
+            mkdir -p "$HOME/flutter-sdk"
+            tar -xJf "$archive" -C "$HOME/flutter-sdk"
+            rm -f "$archive"
+          fi
+          {
+            echo "FLUTTER_ROOT=$FLUTTER_ROOT"
+            echo "FLUTTER_SUPPRESS_ANALYTICS=true"
+          } >> "$GITHUB_ENV"
+          echo "$FLUTTER_ROOT/bin" >> "$GITHUB_PATH"
+          export FLUTTER_ROOT
+          export PATH="$FLUTTER_ROOT/bin:$PATH"
+          export FLUTTER_SUPPRESS_ANALYTICS=true
+          flutter config --no-analytics
+          flutter --version
+          flutter precache --android
+
+      - name: 安装 Rust 1.100.1 与 Android 目标
         if: env.RUN_TESTS == 'true' || env.ASSEMBLE_APK == 'true'
         run: |
-          if ! command -v cargo >/dev/null 2>&1; then
+          if ! command -v rustup >/dev/null 2>&1; then
             curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.100.1
           fi
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.cargo/bin:$PATH"
+          # runner 预装的通常是 stable；rust/cms-tls/rust-toolchain.toml 固定 1.100.1，
+          # 这里显式安装并设为默认，确保从仓库根目录调用的 cargo 也使用 1.100.1。
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+          rustup target add --toolchain 1.100.1 \
+            aarch64-linux-android \
+            armv7-linux-androideabi \
+            x86_64-linux-android
+          echo "RUSTUP_TOOLCHAIN=1.100.1" >> "$GITHUB_ENV"
           rustup show
 
       - name: 测试订阅 rustls 通道
@@ -141,8 +212,8 @@ jobs:
         run: cargo test --manifest-path rust/cms-tls/Cargo.toml -- --test-threads=8
 
       - name: 安装 NDK
-        if: env.ASSEMBLE_APK == 'true'
-        run: sdkmanager --install "ndk;27.2.12479018"
+        if: env.RUN_TESTS == 'true' || env.ASSEMBLE_APK == 'true'
+        run: sdkmanager --install "ndk;28.2.13676358"
 
       - name: 缓存 Robolectric 运行时 jar
         if: env.RUN_TESTS == 'true'
