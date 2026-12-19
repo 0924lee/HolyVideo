@@ -4,7 +4,8 @@ Copyright (c) 2026 0924lee
 
 The LeePark runtime (park_runtime.js) and the official source scripts under
 sources/ are included in HolyVideo under the MIT License, with the copyright
-holder's permission. HolyVideo itself remains MIT.
+holder's permission. HolyVideo itself is licensed under GNU GPLv3; see the
+repository root LICENSE and its section 7 linking exceptions.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

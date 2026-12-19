@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+">
   <img src="https://img.shields.io/badge/UI-Compose%20%2B%20Miuix-3482FF?style=flat-square" alt="Compose + Miuix">
   <img src="https://img.shields.io/badge/inside-LeePark%20%2F%20Flutter-46B4E7?style=flat-square&logo=flutter&logoColor=white" alt="LeePark / Flutter">
-  <img src="https://img.shields.io/badge/license-MIT-2EA44F?style=flat-square" alt="MIT">
+  <img src="https://img.shields.io/badge/license-GPL--3.0-2EA44F?style=flat-square" alt="GPL-3.0">
 </p>
 
 > **Сразу к важному**: проект только для взрослых и только там, где это разрешает местный закон. Репозиторий не хранит видео, картинки, комиксы или романы и не тащит в себе API-ключи, cookie или mp4; всё содержимое берётся из каталогов и источников, которые ты импортируешь сам. HolyVideo не связан с X, Telegram, PikPak, TikTok и любыми контент-сайтами.
@@ -57,7 +57,7 @@ LeePark работает в отдельном процессе `:leepark`, чт
 
 ## Сборка
 
-Текущая версия в разработке — **1.7.260** (versionCode `285`), `minSdk 26`, по умолчанию собирается только `arm64-v8a`. В магазинах её нет, готового Release в один клик тоже; собирай сам или бери тестовую сборку у того, кому доверяешь.
+Текущая версия в разработке — **1.7.261** (versionCode `286`), `minSdk 26`, по умолчанию собирается только `arm64-v8a`. В магазинах её нет, готового Release в один клик тоже; собирай сам или бери тестовую сборку у того, кому доверяешь.
 
 Что нужно: Android SDK (`compileSdk 37.2`, `targetSdk 36`) и JDK 17+; Flutter 3.50.x (Dart 3.14+) и Python 3; Rust / Cargo, Android NDK и `bash` (на Windows — Git Bash или WSL).
 
@@ -89,11 +89,15 @@ APK появится в `app/build/outputs/apk/debug/app-debug.apk`. Для те
 - Импортируй или генерируй только тот контент, к которому у тебя есть доступ, и соблюдай условия платформ. Это не волшебный ключ от платных стен и законов.
 - Контент приходит с третьих сайтов или из твоих каталогов и скриптов. Репозиторий не хранит медиафайлы и ключи и не отвечает за чужой контент, доступность и безопасность.
 - Никакой связи и партнёрства с X, Telegram, PikPak, TikTok и другими контент-сайтами; товарные знаки и контент принадлежат их владельцам.
-- Предоставляется «как есть» по [MIT](../../../LICENSE). Никто не гарантирует, что ты найдёшь нужное настроение, и что какой-нибудь сайт завтра не сломается. Нашёл баг? Открывай [issue](https://github.com/0924lee/HolyVideo/issues) с версией и шагами воспроизведения; починил сам? Присылай [PR](https://github.com/0924lee/HolyVideo/pulls).
+- Предоставляется по [GPLv3](../../../LICENSE), с исключениями для линковки с OpenSSL и библиотеками сервисов Google Play (подробности — в LICENSE). Никто не гарантирует, что ты найдёшь нужное настроение, и что какой-нибудь сайт завтра не сломается. Нашёл баг? Открывай [issue](https://github.com/0924lee/HolyVideo/issues) с версией и шагами воспроизведения; починил сам? Присылай [PR](https://github.com/0924lee/HolyVideo/pulls).
 
 ## Благодарности
 
 Спасибо проекту https://github.com/twobirdsfly/Hentai-Park и проекту https://github.com/zxsos/HGhubX за их усилия (ощущается как сшитый из кусков монстр, но есть и собственные оптимизации и инновации).
+
+<p align="center">
+  <img src="../../../assets/readme/thanks.svg" width="100%" alt="Схема благодарностей: HolyVideo благодарит проекты Hentai-Park и HGhubX за работу и вдохновение">
+</p>
 
 История изменений: [docs/CHANGELOG.md](../../../docs/CHANGELOG.md)
 

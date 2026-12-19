@@ -1,5 +1,6 @@
 package com.holyvideo.app.ui
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Looper
 import android.provider.Settings
@@ -18,6 +19,7 @@ import androidx.compose.ui.semantics.getOrNull
 import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.shell.ThemeChoice
+import com.holyvideo.app.ui.compose.AboutRepositoryUrl
 import com.holyvideo.app.ui.compose.AboutScreen
 import com.holyvideo.app.ui.compose.AboutWash
 import com.holyvideo.app.ui.compose.HolyTheme
@@ -103,6 +105,8 @@ class AboutHostTest {
         assertTrue("version=$version texts=$about", about.any { it == version })
         assertFalse(about.any { it.contains("3.3.1") })
         assertTrue(about.any { it == "开发者" })
+        assertTrue(about.any { it == "项目仓库" })
+        assertTrue(about.any { it == "使用条款与免责声明" })
         assertTrue(about.any { it == "HolyVideo" || it.contains("HolyVideo") })
         clickLabeled(aboutPage, "返回")
         shadowOf(Looper.getMainLooper()).idle()
@@ -124,6 +128,55 @@ class AboutHostTest {
         darkPage.setContent { }
         activity.finish()
         shadowOf(Looper.getMainLooper()).idleFor(40, TimeUnit.MILLISECONDS)
+    }
+
+    @Test
+    fun aboutEntriesOpenRepositoryAndTermsPage() {
+        val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
+        val page = ComposeView(activity)
+        activity.setContentView(page)
+        page.setContent {
+            HolyTheme(Appearance(choice = ThemeChoice.Light)) {
+                AboutScreen(onBack = {})
+            }
+        }
+        try {
+            layout(page, 1080, 2400)
+            clickLabeled(page, "项目仓库")
+            shadowOf(Looper.getMainLooper()).idle()
+            val intent = shadowOf(activity).nextStartedActivity
+            assertEquals(Intent.ACTION_VIEW, intent.action)
+            assertEquals(AboutRepositoryUrl, intent.dataString)
+
+            clickLabeled(page, "使用条款与免责声明")
+            shadowOf(Looper.getMainLooper()).idle()
+            layout(page, 1080, 2400)
+            val terms = texts(page)
+            listOf(
+                "1. 中国大陆下载与传播限制",
+                "2. 年龄与使用资格",
+                "3. 第三方内容与权利",
+                "4. 使用风险与责任",
+                "5. 免责边界",
+                "6. 协议确认",
+            ).forEach { section ->
+                assertTrue("missing $section, texts=$terms", terms.any { it == section })
+            }
+            assertTrue(terms.any { it.contains("禁止在中国大陆地区下载、复制、分享或传播 HolyVideo") })
+            assertTrue(terms.any { it.contains("本项目按 GPLv3 许可") })
+
+            clickLabeled(page, "返回")
+            shadowOf(Looper.getMainLooper()).idle()
+            layout(page, 1080, 2400)
+            val back = texts(page)
+            assertTrue(back.any { it == "项目仓库" })
+            assertTrue(back.any { it == "使用条款与免责声明" })
+            assertTrue(back.any { it == "开发者" })
+        } finally {
+            page.setContent { }
+            activity.finish()
+            shadowOf(Looper.getMainLooper()).idleFor(40, TimeUnit.MILLISECONDS)
+        }
     }
 
     @Test

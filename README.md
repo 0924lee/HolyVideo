@@ -10,18 +10,18 @@
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+">
   <img src="https://img.shields.io/badge/UI-Compose%20%2B%20Miuix-3482FF?style=flat-square" alt="Compose + Miuix">
   <img src="https://img.shields.io/badge/inside-LeePark%20%2F%20Flutter-46B4E7?style=flat-square&logo=flutter&logoColor=white" alt="LeePark / Flutter">
-  <img src="https://img.shields.io/badge/license-MIT-2EA44F?style=flat-square" alt="MIT">
+  <img src="https://img.shields.io/badge/license-GPL--3.0-2EA44F?style=flat-square" alt="GPL-3.0">
 </p>
 
 > 本项目仅供成年人在本地法律允许的范围内使用。仓库不托管视频、图片、漫画或小说，也不内置 API 密钥、Cookie 或 mp4；内容来自用户自己导入的目录和源。HolyVideo 与 X、Telegram、PikPak、TikTok 及其他内容站点无隶属关系。
 
 ## 能做什么
 
-应用的主要入口有三个：
+应用有三个主要入口：
 
 - 播放：导入的竖屏视频按一屏一条排列，上下滑切换。支持倍速、循环当前条、自动下一条、长按 2 倍速、滑到即播和记住播放进度。横屏视频在竖屏下按原始比例完整显示，不拉伸。
-- 资源：管理多份目录，可更新、改名、移除、批量处理和播放。来源包括 X、Telegram、PikPak、本地 Markdown / CSV / JSON、订阅清单、网站源和插件源。
-- 秘密基地：资源页右上角菜单的入口，打开内置的 LeePark。LeePark 是 Flutter 写的插件式多源客户端，漫画、视频、小说、音声、小游戏和站点插件都在这一侧处理。
+- 资源：管理多份目录，可以更新、改名、移除、批量处理和播放。来源包括 X、Telegram、PikPak、本地 Markdown / CSV / JSON、订阅清单、网站源和插件源。
+- 秘密基地：从资源页右上角菜单打开内置的 LeePark。LeePark 是 Flutter 写的插件式多源客户端，漫画、视频、小说、音声、小游戏和站点插件都在这里处理。
 
 ## 支持的来源
 
@@ -39,27 +39,27 @@
 2. 回到 **播放** 页上下滑。清晰度只列出目录中已有的地址。
 3. 需要浏览站点、看漫画或小说、安装插件时，进入 **资源 → 右上角菜单 → 秘密基地**。
 
-升级时只清理仍是原样预装的示例目录。用户自己导入、生成、改过名或更新过的目录会保留。
+升级只清理仍是原样预装的示例目录；自己导入、生成、改过名或更新过的目录会保留。
 
 ## 秘密基地（LeePark）
 
-**秘密基地** 就是内置的 LeePark。HolyVideo 本体用 Compose + Miuix 实现，LeePark 用 Flutter 实现，两者分工如下：
+**秘密基地** 就是内置的 LeePark。宿主 HolyVideo 用 Compose + Miuix 实现，LeePark 用 Flutter 实现，两者分工如下：
 
 <p align="center">
   <img src="./assets/readme/secret-base.svg" width="100%" alt="HolyVideo 宿主（Compose + Miuix）通过秘密基地入口连接独立 :leepark 进程中的 LeePark（Flutter）">
 </p>
 
-LeePark 运行在独立的 `:leepark` 进程中，与主播放进程分开。它处理站点首页、详情、搜索、筛选、订阅、漫画、视频、小说、音声和小游戏。具体能用哪些内容取决于安装的站点脚本和插件。LeePark 的主题由宿主同步，包括明暗、Monet 取色、模糊和液态玻璃设置。站点管理页提供按源选择更新和一键恢复内置源。更多说明见 [LeePark 开发说明](leepark/docs/DEVELOPMENT.md)。
+LeePark 运行在独立的 `:leepark` 进程中，和主播放进程分开，负责站点首页、详情、搜索、筛选、订阅、漫画、视频、小说、音声和小游戏。具体能用哪些内容，取决于安装的站点脚本和插件。宿主会把明暗、Monet 取色、模糊和液态玻璃设置同步给 LeePark；站点管理页可以按源选择更新，也能一键恢复内置源。更多说明见 [LeePark 开发说明](leepark/docs/DEVELOPMENT.md)。
 
 ## 外观
 
-宿主界面使用 Compose + Miuix，支持亮色和暗色主题。Android 12 及以上可以使用 Monet 取色，Android 13 及以上可以开启背景模糊和液态玻璃。底栏有迷你和固定两种形态，也可以设置自定义背景图。系统开启“移除动画”或进入性能降级时，效果会自动简化。
+宿主界面使用 Compose + Miuix，支持亮色和暗色主题。Android 12 及以上可以使用 Monet 取色，Android 13 及以上可以开启背景模糊和液态玻璃。底栏有迷你和固定两种形态，也可以设置自定义背景图。系统开启“移除动画”或进入性能降级后，效果会自动简化。
 
 宿主界面为简体中文。LeePark 界面和本仓库的 README 有八种语言版本：简体中文、繁体中文、英文、日语、韩语、西班牙语、俄语和阿拉伯语。
 
 ## 构建
 
-当前开发版 **1.7.260**（versionCode `285`），`minSdk 26`，默认只打 `arm64-v8a`。应用没有上架应用商店，仓库也没有官方 Release 包供直接下载。需要自行编译，或使用他人提供的测试包。
+当前开发版 **1.7.261**（versionCode `286`），`minSdk 26`，默认只打 `arm64-v8a`。应用没有上架应用商店，仓库也没有官方 Release 包供直接下载。需要自行编译，或使用他人提供的测试包。
 
 构建需要 Android SDK（`compileSdk 37.2`、`targetSdk 36`）和 JDK 17 或更高版本，还需要 Flutter 3.50.x（Dart 3.14 或更高版本）、Python 3、Rust / Cargo、Android NDK 和 `bash`。在 Windows 上请从 Git Bash 或 WSL 运行 Gradle。
 
@@ -88,13 +88,17 @@ X、Telegram 和 PikPak 这三种来源主要处理目录和元数据，默认�
 ## 免责声明与许可
 
 - 仅限成年人在当地法律允许的范围内使用。请自行确认有权观看相关内容，并遵守目标平台的服务条款。不得用它绕过付费墙，也不得违反当地法律。
-- 内容来自第三方站点，或用户导入的目录与脚本。仓库不托管媒体文件或密钥，也不负责第三方内容、可用性和安全性。
+- 内容来自第三方站点，或用户自己导入的目录与脚本；仓库不托管媒体文件或密钥，也不负责第三方内容、可用性和安全性。
 - 与 X、Telegram、PikPak、TikTok 及其他内容站点无隶属或合作关系。相关商标与内容归各自主人所有。
-- 本项目按 [MIT](LICENSE) 协议原样提供，不保证任何站点或内容持续可用。发现 bug 时请带上版本号和复现步骤提交 [issue](https://github.com/0924lee/HolyVideo/issues)；如果已经修好，可以直接提交 [PR](https://github.com/0924lee/HolyVideo/pulls)。
+- 本项目按 [GPLv3](LICENSE) 协议提供，并附有 OpenSSL 与 Google Play 服务库的链接例外，细节见 [LICENSE](LICENSE)。不保证任何站点或内容持续可用。发现 bug 时请带上版本号和复现步骤提交 [issue](https://github.com/0924lee/HolyVideo/issues)；如果已经修好，可以直接提交 [PR](https://github.com/0924lee/HolyVideo/pulls)。
 
 ## 致谢
 
 感谢https://github.com/twobirdsfly/Hentai-Park项目和https://github.com/zxsos/HGhubX项目的付出（感觉像个缝合怪，不过也有自己的优化和创新）
+
+<p align="center">
+  <img src="./assets/readme/thanks.svg" width="100%" alt="致谢图：HolyVideo 感谢 Hentai-Park 与 HGhubX 两个项目的付出、启发与参考">
+</p>
 
 更新记录：[docs/CHANGELOG.md](docs/CHANGELOG.md)
 

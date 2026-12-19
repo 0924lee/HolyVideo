@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+">
   <img src="https://img.shields.io/badge/UI-Compose%20%2B%20Miuix-3482FF?style=flat-square" alt="Compose + Miuix">
   <img src="https://img.shields.io/badge/inside-LeePark%20%2F%20Flutter-46B4E7?style=flat-square&logo=flutter&logoColor=white" alt="LeePark / Flutter">
-  <img src="https://img.shields.io/badge/license-MIT-2EA44F?style=flat-square" alt="MIT">
+  <img src="https://img.shields.io/badge/license-GPL--3.0-2EA44F?style=flat-square" alt="GPL-3.0">
 </p>
 
 > **먼저 할 말**: 이 프로젝트는 성인이 현지 법률이 허용하는 범위에서만 사용해야 합니다. 저장소는 영상, 이미지, 만화, 소설을 호스팅하지 않고 API 키, 쿠키, mp4도 넣지 않습니다. 모든 내용은 직접 가져온 카탈로그와 소스에서 나옵니다. HolyVideo는 X, Telegram, PikPak, TikTok 및 어떤 콘텐츠 사이트와도 제휴 관계가 없습니다.
@@ -57,7 +57,7 @@ LeePark은 별도의 `:leepark` 프로세스에서 돌아 메인 플레이어와
 
 ## 빌드
 
-현재 개발 버전은 **1.7.260**(versionCode `285`), `minSdk 26`이며 기본 빌드는 `arm64-v8a`만 담습니다. 어떤 앱 스토어에도 없고 한 번에 받는 공식 Release 패키지도 없습니다. 직접 빌드하거나 믿을 만한 사람에게 테스트 빌드를 받으세요.
+현재 개발 버전은 **1.7.261**(versionCode `286`), `minSdk 26`이며 기본 빌드는 `arm64-v8a`만 담습니다. 어떤 앱 스토어에도 없고 한 번에 받는 공식 Release 패키지도 없습니다. 직접 빌드하거나 믿을 만한 사람에게 테스트 빌드를 받으세요.
 
 준비물: Android SDK(`compileSdk 37.2`, `targetSdk 36`)와 JDK 17 이상, Flutter 3.50.x(Dart 3.14+)와 Python 3, Rust / Cargo, Android NDK, `bash`(Windows는 Git Bash 또는 WSL).
 
@@ -89,11 +89,15 @@ X / Telegram / PikPak 경로는 카탈로그와 메타데이터가 중심이고 
 - 접근 권리가 있는 내용만 가져오거나 생성하고 대상 플랫폼의 약관을 지키세요. 유료 장벽이나 법을 우회하는 만능 열쇠가 아닙니다.
 - 내용은 제3자 사이트 또는 직접 가져온 카탈로그와 스크립트에서 비롯됩니다. 저장소는 미디어 파일이나 키를 호스팅하지 않으며 제3자 내용, 가용성, 안전에 책임을 지지 않습니다.
 - X, Telegram, PikPak, TikTok 및 어떤 콘텐츠 사이트와도 제휴하거나 협력하지 않습니다. 상표와 내용은 각 소유자에게 있습니다.
-- [MIT](../../../LICENSE) 라이선스에 따라 "있는 그대로" 제공합니다. 보고 싶은 걸 꼭 찾는다는 보장도, 모든 사이트가 내일까지 멀쩡하다는 보장도 없습니다. 버그를 찾으면 버전과 재현 절차를 붙여 [이슈](https://github.com/0924lee/HolyVideo/issues)로 알려 주세요. 직접 고쳤다면 [PR](https://github.com/0924lee/HolyVideo/pulls)을 보내 주세요.
+- [GPLv3](../../../LICENSE) 라이선스로 제공하며, OpenSSL과 Google Play 서비스 라이브러리에 대한 링크 예외가 포함되어 있습니다(자세한 내용은 LICENSE 참고). 보고 싶은 걸 꼭 찾는다는 보장도, 모든 사이트가 내일까지 멀쩡하다는 보장도 없습니다. 버그를 찾으면 버전과 재현 절차를 붙여 [이슈](https://github.com/0924lee/HolyVideo/issues)로 알려 주세요. 직접 고쳤다면 [PR](https://github.com/0924lee/HolyVideo/pulls)을 보내 주세요.
 
 ## 감사의 말
 
 https://github.com/twobirdsfly/Hentai-Park 프로젝트와 https://github.com/zxsos/HGhubX 프로젝트의 노고에 감사드립니다 (뭔가 짜깁기 괴물 같지만 그래도 나름의 최적화와 혁신도 있습니다).
+
+<p align="center">
+  <img src="../../../assets/readme/thanks.svg" width="100%" alt="감사 다이어그램: HolyVideo는 Hentai-Park와 HGhubX 프로젝트의 노고와 영감에 감사드립니다">
+</p>
 
 변경 기록: [docs/CHANGELOG.md](../../../docs/CHANGELOG.md)
 

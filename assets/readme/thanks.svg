@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="352" viewBox="0 0 1200 352" role="img" aria-labelledby="thanks-title thanks-desc">
+  <title id="thanks-title">HolyVideo acknowledgements: Hentai-Park and HGhubX</title>
+  <desc id="thanks-desc">HolyVideo thanks the twobirdsfly/Hentai-Park and zxsos/HGhubX projects for their efforts, inspiration and reference. The two project cards connect to the central HolyVideo card with arrows labelled 感谢.</desc>
+  <defs>
+    <radialGradient id="left-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#FF625B" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#FF625B" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="right-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#3482FF" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#3482FF" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="holyvideo-icon-clip">
+      <rect x="450" y="110" width="64" height="64" rx="18"/>
+    </clipPath>
+  </defs>
+
+  <rect width="1200" height="352" rx="30" fill="#151311"/>
+  <rect x="1.5" y="1.5" width="1197" height="349" rx="28.5" fill="none" stroke="#2E2822" stroke-width="3"/>
+
+  <circle cx="290" cy="180" r="178" fill="url(#left-glow)"/>
+  <circle cx="910" cy="180" r="178" fill="url(#right-glow)"/>
+
+  <text x="64" y="62" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="19" font-weight="600" letter-spacing="2.2" fill="#FF8B84">THANKS · ACKNOWLEDGEMENTS</text>
+  <text x="1136" y="62" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" font-weight="500" letter-spacing="1.6" fill="#8F8578">HOLYVIDEO</text>
+
+  <!-- left: Hentai-Park -->
+  <g id="project-hentai-park">
+    <rect x="56" y="94" width="300" height="166" rx="26" fill="#1F1B17" stroke="#3A332C" stroke-width="2"/>
+    <circle cx="82" cy="126" r="5" fill="#FF625B"/>
+    <text x="98" y="132" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" font-weight="600" letter-spacing="1.5" fill="#FF8B84">PROJECT 01</text>
+    <text x="82" y="188" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="34" font-weight="700" fill="#FDFAF3">Hentai-Park</text>
+    <text x="82" y="228" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" font-weight="500" fill="#C9BFB3">twobirdsfly/Hentai-Park</text>
+  </g>
+
+  <!-- center: HolyVideo -->
+  <g id="holyvideo">
+    <rect x="420" y="78" width="360" height="198" rx="32" fill="#211D19" stroke="#3B342D" stroke-width="2"/>
+    <rect x="450" y="110" width="64" height="64" rx="18" fill="#FDFAF3"/>
+    <g clip-path="url(#holyvideo-icon-clip)">
+      <g transform="translate(482 142) scale(0.088) translate(-539 -510)">
+        <path d="M 294.00 333.72 L 294.00 339.30 L 387.07 393.76 C 384.31 392.14 381.17 391.29 377.98 391.29 L 429.50 391.29 C 441.65 391.29 451.50 401.14 451.50 413.29 L 451.50 490.50 C 451.50 491.60 452.40 492.50 453.50 492.50 L 550.50 492.50 C 551.60 492.50 552.50 491.60 552.50 490.50 L 552.50 433.50 C 552.50 417.21 565.71 404.00 582.00 404.00 C 598.29 404.00 611.50 417.21 611.50 433.50 L 611.50 603.00 C 611.50 619.29 598.29 632.50 582.00 632.50 C 565.71 632.50 552.50 619.29 552.50 603.00 L 552.50 548.50 C 552.50 547.40 551.60 546.50 550.50 546.50 L 453.50 546.50 C 452.40 546.50 451.50 547.40 451.50 548.50 L 451.50 576.00 C 451.50 604.00 438.20 613.23 427.30 630.00 C 410.50 652.40 359.25 671.20 351.20 687.30 C 351.92 669.31 347.82 658.57 355.25 640.00 C 373.31 599.88 405.27 475.33 383.36 452.00 C 361.60 428.82 333.63 412.39 302.78 404.67 C 295.99 402.97 299.99 405.50 294.00 405.80 L 294.00 683.54 C 294.00 718.61 312.89 750.96 343.43 768.19 C 373.97 785.43 411.42 784.87 441.44 766.75 L 739.64 586.69 C 767.54 569.84 784.50 539.54 784.28 506.95 C 784.05 474.36 766.68 444.30 738.55 427.84 L 437.28 251.55 C 407.84 234.32 371.43 234.16 341.84 251.13 C 312.25 268.10 294.00 299.60 294.00 333.72 Z" fill="#FF625B"/>
+        <path d="M 582.00 413.00 C 593.32 413.00 602.50 422.18 602.50 433.50 L 602.50 603.00 C 602.50 614.32 593.32 623.50 582.00 623.50 C 570.68 623.50 561.50 614.32 561.50 603.00 L 561.50 548.50 C 561.50 542.42 556.58 537.50 550.50 537.50 L 453.50 537.50 C 447.42 537.50 442.50 542.42 442.50 548.50 L 442.50 576.00 C 442.50 604.00 431.90 613.23 421.00 630.00 C 404.20 652.40 361.46 661.37 352.20 676.80 C 352.84 660.81 354.57 658.57 362.00 640.00 C 372.67 616.29 401.50 600.00 401.50 576.00 L 401.50 492.00 C 401.50 454.00 358.62 432.15 347.50 418.00 C 344.03 411.92 351.35 412.26 347.74 408.80 C 344.76 405.94 345.68 402.32 349.97 400.02 C 354.26 397.72 360.83 397.34 365.89 399.09 C 373.45 401.71 412.50 400.29 420.50 400.29 L 420.50 400.29 C 432.65 400.29 442.50 410.14 442.50 422.29 L 442.50 490.50 C 442.50 496.58 447.42 501.50 453.50 501.50 L 550.50 501.50 C 556.58 501.50 561.50 496.58 561.50 490.50 L 561.50 433.50 C 561.50 422.18 570.68 413.00 582.00 413.00 Z" fill="#FFFFFF"/>
+      </g>
+    </g>
+    <text x="530" y="142" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="34" font-weight="700" fill="#FDFAF3">HolyVideo</text>
+    <text x="530" y="169" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" font-weight="500" letter-spacing="0.8" fill="#B4AA9E">ANDROID CATALOG</text>
+    <rect x="444" y="202" width="312" height="44" rx="16" fill="#2A231D" stroke="#3A332C" stroke-width="2"/>
+    <circle cx="474" cy="224" r="5" fill="#FF625B"/>
+    <text x="490" y="231" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="21" font-weight="600" fill="#FDFAF3">感谢 · THANKS</text>
+  </g>
+
+  <!-- right: HGhubX -->
+  <g id="project-hghubx">
+    <rect x="844" y="94" width="300" height="166" rx="26" fill="#181B22" stroke="#344963" stroke-width="2"/>
+    <circle cx="870" cy="126" r="5" fill="#3482FF"/>
+    <text x="886" y="132" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" font-weight="600" letter-spacing="1.5" fill="#8FB8FF">PROJECT 02</text>
+    <text x="870" y="188" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="34" font-weight="700" fill="#FDFAF3">HGhubX</text>
+    <text x="870" y="228" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" font-weight="500" fill="#C9BFB3">zxsos/HGhubX</text>
+  </g>
+
+  <!-- thanks connectors from HolyVideo to the two projects -->
+  <g id="thanks-links">
+    <line x1="420" y1="180" x2="374" y2="180" stroke="#FF625B" stroke-width="2.5" stroke-dasharray="2 7" stroke-linecap="round"/>
+    <path d="M 382 172 L 372 180 L 382 188" fill="none" stroke="#FF625B" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="388" y="160" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="18" font-weight="600" fill="#C9BFB3">感谢</text>
+
+    <line x1="780" y1="180" x2="826" y2="180" stroke="#3482FF" stroke-width="2.5" stroke-dasharray="2 7" stroke-linecap="round"/>
+    <path d="M 818 172 L 828 180 L 818 188" fill="none" stroke="#3482FF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="812" y="160" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="18" font-weight="600" fill="#C9BFB3">感谢</text>
+  </g>
+
+  <text x="600" y="326" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="21" font-weight="500" fill="#8F8578">感谢 Hentai-Park 与 HGhubX 的付出 · 启发与参考</text>
+</svg>

@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+">
   <img src="https://img.shields.io/badge/UI-Compose%20%2B%20Miuix-3482FF?style=flat-square" alt="Compose + Miuix">
   <img src="https://img.shields.io/badge/inside-LeePark%20%2F%20Flutter-46B4E7?style=flat-square&logo=flutter&logoColor=white" alt="LeePark / Flutter">
-  <img src="https://img.shields.io/badge/license-MIT-2EA44F?style=flat-square" alt="MIT">
+  <img src="https://img.shields.io/badge/license-GPL--3.0-2EA44F?style=flat-square" alt="GPL-3.0">
 </p>
 
 > **نقولها بصراحة أولاً**: هذا المشروع للبالغين فقط، وفي الحدود التي يسمح بها القانون المحلي. المستودع لا يستضيف فيديوهات أو صوراً أو قصصاً مصورة أو روايات، ولا يحمل مفاتيح API أو كوكيز أو ملفات mp4؛ كل شيء يأتي من الفهارس والمصادر التي تستوردها بنفسك. لا علاقة لـ HolyVideo بـ X أو Telegram أو PikPak أو TikTok أو أي موقع محتوى.
@@ -57,7 +57,7 @@
 
 ## البناء
 
-نسخة التطوير الحالية **1.7.260** (versionCode `285`)، و`minSdk 26`، والبناء الافتراضي يدعم `arm64-v8a` فقط. ليست في أي متجر ولا يوجد ملف Release رسمي بنقرة واحدة؛ ابنِه بنفسك أو احصل على نسخة تجريبية من شخص تثق به.
+نسخة التطوير الحالية **1.7.261** (versionCode `286`)، و`minSdk 26`، والبناء الافتراضي يدعم `arm64-v8a` فقط. ليست في أي متجر ولا يوجد ملف Release رسمي بنقرة واحدة؛ ابنِه بنفسك أو احصل على نسخة تجريبية من شخص تثق به.
 
 المتطلبات: Android SDK (`compileSdk 37.2` و`targetSdk 36`) وJDK 17 أو أحدث؛ وFlutter 3.50.x (Dart 3.14+) وPython 3؛ وRust / Cargo وAndroid NDK و`bash` (على Windows استخدم Git Bash أو WSL).
 
@@ -89,11 +89,15 @@ export FLUTTER_ROOT="$HOME/flutter"   # غيّر هذا إلى مسار Flutter 
 - استورد أو أنشئ فقط محتوى تملك حق الوصول إليه، والتزم بشروط المنصات المستهدفة. هذا ليس مفتاحاً سحرياً لتجاوز الجدران المدفوعة أو القانون.
 - المحتوى يأتي من مواقع خارجية أو من الفهارس والسكربتات التي تستوردها. المستودع لا يستضيف ملفات وسائط أو مفاتيح ولا يتحمل مسؤولية محتوى الغير أو توفره أو سلامته.
 - لا توجد أي تبعية أو شراكة مع X أو Telegram أو PikPak أو TikTok أو أي موقع محتوى؛ العلامات والمحتوى ملك لأصحابها.
-- يُقدَّم «كما هو» تحت ترخيص [MIT](../../../LICENSE). لا ضمان بأن تجد ما تشتهيه ولا بأن يبقى أي موقع مهذباً غداً. وجدت خللاً؟ افتح [issue](https://github.com/0924lee/HolyVideo/issues) مع رقم النسخة وخطوات إعادة إنتاجه؛ أصلحته بنفسك؟ أرسل [PR](https://github.com/0924lee/HolyVideo/pulls).
+- يُقدَّم تحت ترخيص [GPLv3](../../../LICENSE)، مع استثناءات ربط لمكتبات OpenSSL وخدمات Google Play (التفاصيل في LICENSE). لا ضمان بأن تجد ما تشتهيه ولا بأن يبقى أي موقع مهذباً غداً. وجدت خللاً؟ افتح [issue](https://github.com/0924lee/HolyVideo/issues) مع رقم النسخة وخطوات إعادة إنتاجه؛ أصلحته بنفسك؟ أرسل [PR](https://github.com/0924lee/HolyVideo/pulls).
 
 ## شكر وتقدير
 
 شكراً لمشروع https://github.com/twobirdsfly/Hentai-Park ومشروع https://github.com/zxsos/HGhubX على جهودهما (يبدو كوحش مُخيَّط، لكن لديه أيضاً تحسيناته وابتكاراته الخاصة).
+
+<p align="center">
+  <img src="../../../assets/readme/thanks.svg" width="100%" alt="مخطط الشكر: يشكر HolyVideo مشروعَي Hentai-Park وHGhubX على عملهما وإلهامهما">
+</p>
 
 سجل التغييرات: [docs/CHANGELOG.md](../../../docs/CHANGELOG.md)
 

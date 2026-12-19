@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+">
   <img src="https://img.shields.io/badge/UI-Compose%20%2B%20Miuix-3482FF?style=flat-square" alt="Compose + Miuix">
   <img src="https://img.shields.io/badge/inside-LeePark%20%2F%20Flutter-46B4E7?style=flat-square&logo=flutter&logoColor=white" alt="LeePark / Flutter">
-  <img src="https://img.shields.io/badge/license-MIT-2EA44F?style=flat-square" alt="MIT">
+  <img src="https://img.shields.io/badge/license-GPL--3.0-2EA44F?style=flat-square" alt="GPL-3.0">
 </p>
 
 > **先把話說前頭**：本專案只適合成年人在當地法律允許的範圍內使用。倉庫不託管影片、圖片、漫畫或小說，也不內建 API 金鑰、Cookie 或 mp4；內容來自你自己匯入的目錄和源。HolyVideo 與 X、Telegram、PikPak、TikTok 以及各路內容站點沒有任何隸屬關係。
@@ -57,7 +57,7 @@ LeePark 跑在獨立的 `:leepark` 行程裡，和主播放器互不搶解碼器
 
 ## 建置
 
-目前開發版 **1.7.260**（versionCode `285`），`minSdk 26`，預設只打 `arm64-v8a`。它沒上架應用程式商店，也沒有現成的 Release 包可點；想用就自己編譯，或者找信得過的人要測試包。
+目前開發版 **1.7.261**（versionCode `286`），`minSdk 26`，預設只打 `arm64-v8a`。它沒上架應用程式商店，也沒有現成的 Release 包可點；想用就自己編譯，或者找信得過的人要測試包。
 
 準備：Android SDK（`compileSdk 37.2`、`targetSdk 36`）和 JDK 17+；Flutter 3.50.x（Dart 3.14+）與 Python 3；Rust / Cargo、Android NDK 和 `bash`（Windows 用 Git Bash 或 WSL）。
 
@@ -89,11 +89,15 @@ X / Telegram / PikPak 這條路主要是目錄和中繼資料，不預設下載�
 - 只匯入或產生你有權存取的內容，並遵守目標平台的服務條款；別拿它當繞過付費牆或法律限制的萬能鑰匙。
 - 內容來自第三方站點或你匯入的目錄與腳本；倉庫不託管媒體檔案或金鑰，也不對第三方內容、可用性、安全性負責。
 - 與 X、Telegram、PikPak、TikTok 及任何內容站點無隸屬或合作關係，相關商標與內容歸各自主人。
-- 按 [MIT](../../../LICENSE) 授權「原樣」提供，不保證你能刷到想刷的內容，也不保證任何站點明天不抽風。發現 bug 歡迎帶著版本號和重現步驟來 [提 issue](https://github.com/0924lee/HolyVideo/issues)，修好了更歡迎直接甩 [PR](https://github.com/0924lee/HolyVideo/pulls)。
+- 本專案按 [GPLv3](../../../LICENSE) 授權提供，並附有 OpenSSL 與 Google Play 服務函式庫的連結例外（細節見 LICENSE）。不保證你能刷到想刷的內容，也不保證任何站點明天不抽風。發現 bug 歡迎帶著版本號和重現步驟來 [提 issue](https://github.com/0924lee/HolyVideo/issues)，修好了更歡迎直接甩 [PR](https://github.com/0924lee/HolyVideo/pulls)。
 
 ## 致謝
 
 感謝https://github.com/twobirdsfly/Hentai-Park項目和https://github.com/zxsos/HGhubX項目的付出（感覺像個縫合怪，不過也有自己的優化和創新）
+
+<p align="center">
+  <img src="../../../assets/readme/thanks.svg" width="100%" alt="致謝圖：HolyVideo 感謝 Hentai-Park 與 HGhubX 兩個專案的付出、啟發與參考">
+</p>
 
 更新記錄：[docs/CHANGELOG.md](../../../docs/CHANGELOG.md)
 
