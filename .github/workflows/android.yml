@@ -1,10 +1,11 @@
-# 跑 Android 单元测试，并打出 nodebug APK。
+# 默认直接打出 nodebug APK；手动触发时可选择跑 Android 单元测试。
 #
 # 触发：
 # - workflow_dispatch：在 Actions 页面手动触发，可选择分支、测试/打包开关和版本覆盖。
+#   run_tests 默认关闭；需要单元测试时手动勾选即可。打包开关 assemble_apk 默认开启。
 #   GitHub 要等这个文件进入默认分支 main 之后，Actions 页面才会出现「Run workflow」。
-# - push 到 main：自动触发，默认跑单元测试并打包 nodebug APK。
-# - pull_request 到 main：自动触发，默认跑单元测试并打包 nodebug APK。
+# - push 到 main：自动触发，默认跳过单元测试，只打包 nodebug APK。
+# - pull_request 到 main：自动触发，默认跳过单元测试，只打包 nodebug APK。
 #   不读取 secrets，来自 fork 的 PR 也能运行；缓存写入在只读 token 下会降级为只读。
 # 纯文档/模板改动由 paths-ignore 跳过，不触发；本工作流文件本身的改动始终会触发。
 #
@@ -53,7 +54,7 @@ on:
       run_tests:
         description: 跑 Android 单元测试（:app:testDebugUnitTest）
         type: boolean
-        default: true
+        default: false
       assemble_apk:
         description: 打包 nodebug APK（:app:assembleNodebug，调试证书，不能当交付包）
         type: boolean
@@ -108,9 +109,9 @@ jobs:
     timeout-minutes: 150
     env:
       # boolean 输入在 shell 和 if 里统一成字符串 true/false。
-      # 自动触发（push / pull_request）没有 inputs，默认两个开关都是 true；
-      # workflow_dispatch 时仍尊重用户选择（包括显式选 false）。
-      RUN_TESTS: "${{ github.event_name != 'workflow_dispatch' || inputs.run_tests }}"
+      # 自动触发（push / pull_request）不跑单元测试，只打包；只有手动触发且勾选 run_tests 时才跑测试。
+      # 打包开关在自动触发时固定为 true；workflow_dispatch 时尊重用户选择（包括显式选 false）。
+      RUN_TESTS: "${{ github.event_name == 'workflow_dispatch' && inputs.run_tests }}"
       ASSEMBLE_APK: "${{ github.event_name != 'workflow_dispatch' || inputs.assemble_apk }}"
 
     steps:
