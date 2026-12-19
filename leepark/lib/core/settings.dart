@@ -717,8 +717,8 @@ class AppSettings extends ChangeNotifier {
   LogMode get logMode => LogMode.values.byName(_get('logMode', 'full'));
   set logMode(LogMode v) => _set('logMode', v.name);
 
-  /// Check official plugins at launch; installing requires user confirmation.
-  bool get autoSourceUpdates => _get('autoSourceUpdates', true);
+  /// Check official plugins at launch; default off, installing requires user confirmation.
+  bool get autoSourceUpdates => _get('autoSourceUpdates', false);
   set autoSourceUpdates(bool v) => _set('autoSourceUpdates', v);
 
   Map<String, String> get ignoredSourceUpdates => Map<String, String>.from(
