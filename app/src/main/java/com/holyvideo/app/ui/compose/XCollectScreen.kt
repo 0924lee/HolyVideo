@@ -43,6 +43,7 @@ fun XCollectScreen(
     var rememberLogin by remember { mutableStateOf(true) }
     var skipReplies by remember { mutableStateOf(false) }
     var includeRetweets by remember { mutableStateOf(false) }
+    var keepForeignVideos by remember { mutableStateOf(false) }
     var limit by remember { mutableStateOf("") }
     var seenClear by remember { mutableIntStateOf(0) }
     var help by remember { mutableStateOf(false) }
@@ -114,6 +115,7 @@ fun XCollectScreen(
                         remember = rememberLogin,
                         skipReplies = skipReplies,
                         includeRetweets = includeRetweets,
+                        keepForeignVideos = keepForeignVideos,
                         limit = limit.trim().toIntOrNull() ?: 0,
                     )
                     true
@@ -183,6 +185,8 @@ fun XCollectScreen(
             ToggleRow(XCollectCopy.skipReplies, "不收录回复", skipReplies) { skipReplies = it }
             Hairline()
             ToggleRow(XCollectCopy.includeRetweets, "默认关闭", includeRetweets) { includeRetweets = it }
+            Hairline()
+            ToggleRow(XCollectCopy.keepForeignVideos, "含他人视频和转帖", keepForeignVideos) { keepForeignVideos = it }
             Hairline()
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                 ImportGlassField(

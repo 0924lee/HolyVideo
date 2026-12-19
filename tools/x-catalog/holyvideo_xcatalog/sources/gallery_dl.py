@@ -17,7 +17,15 @@ class GalleryDlError(RuntimeError):
     pass
 
 
-def build_command(handle: str, cookie_file: Path, *, include_retweets: bool, skip_replies: bool, limit: int) -> list[str]:
+def build_command(
+    handle: str,
+    cookie_file: Path,
+    *,
+    include_retweets: bool,
+    skip_replies: bool,
+    limit: int,
+    keep_foreign_videos: bool = False,
+) -> list[str]:
     command = [
         sys.executable,
         "-m",
@@ -32,7 +40,7 @@ def build_command(handle: str, cookie_file: Path, *, include_retweets: bool, ski
             "--cookies",
             str(cookie_file),
             "-o",
-            f"extractor.twitter.retweets={'true' if include_retweets else 'false'}",
+            f"extractor.twitter.retweets={'true' if include_retweets or keep_foreign_videos else 'false'}",
             "-o",
             "extractor.twitter.quoted=false",
             "-o",
@@ -60,6 +68,7 @@ def collect(
     include_retweets: bool,
     skip_replies: bool,
     limit: int,
+    keep_foreign_videos: bool = False,
 ) -> tuple[list[dict], list[str]]:
     if _module_missing():
         raise GalleryDlError("没有安装 gallery-dl。在 tools/x-catalog 里执行 pip install -r requirements.txt")
@@ -73,6 +82,7 @@ def collect(
             include_retweets=include_retweets,
             skip_replies=skip_replies,
             limit=limit,
+            keep_foreign_videos=keep_foreign_videos,
         )
         completed = subprocess.run(command, capture_output=True, text=True, check=False)
     stderr = redact(completed.stderr or "", secrets)

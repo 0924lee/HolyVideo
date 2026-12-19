@@ -24,6 +24,7 @@ data class XCollectRequest(
     val session: XSession,
     val includeRetweets: Boolean = false,
     val skipReplies: Boolean = false,
+    val keepForeignVideos: Boolean = false,
     val limit: Int = 0,
 )
 
@@ -235,6 +236,7 @@ class XCollector(
             ownerId = profile.id,
             collectedAt = now(),
             includeRetweets = request.includeRetweets,
+            keepForeignVideos = request.keepForeignVideos,
             skipReplies = request.skipReplies,
         )
         warnings += "video.twimg.com / pbs.twimg.com 直链会过期或返回 403，需要时再生成一次。x.com 帖子链接可以长期打开。"

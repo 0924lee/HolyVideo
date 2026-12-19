@@ -44,6 +44,7 @@ def build_catalog(
     owner_id: str = "",
     include_retweets: bool = False,
     skip_replies: bool = False,
+    keep_foreign_videos: bool = False,
 ) -> CatalogBuild:
     account = account.lstrip("@").strip()
     build = CatalogBuild(
@@ -56,7 +57,7 @@ def build_catalog(
         post_id = str(raw.get("id") or "").strip()
         if not post_id or post_id in seen:
             continue
-        if raw.get("is_retweet") and not include_retweets:
+        if raw.get("is_retweet") and not include_retweets and not keep_foreign_videos:
             build.skipped_retweets += 1
             continue
         if raw.get("is_reply") and skip_replies:
@@ -68,7 +69,12 @@ def build_catalog(
             build.skipped_safety += 1
             build.safety_ids.append(post_id)
             continue
-        videos = _videos(raw, account=account, owner_id=owner_id, keep_foreign=bool(raw.get("is_retweet")))
+        videos = _videos(
+            raw,
+            account=account,
+            owner_id=owner_id,
+            keep_foreign=keep_foreign_videos or bool(raw.get("is_retweet")),
+        )
         if videos is None:
             build.skipped_not_original += 1
             continue

@@ -99,6 +99,42 @@ class XCollectTest {
     }
 
     @Test
+    fun foreignVideosStayFilteredByDefaultAndAreKeptWhenEnabled() {
+        val defaults = collect()
+        assertFalse(defaults.json.contains("1880000000000000009"))
+        assertFalse(defaults.json.contains("1880000000000000002"))
+        assertEquals(1, defaults.skippedForeign)
+        assertEquals(1, defaults.skippedRetweets)
+
+        val retweetsOnly = collect(includeRetweets = true)
+        assertTrue(retweetsOnly.json.contains("1880000000000000002"))
+        assertFalse(retweetsOnly.json.contains("1880000000000000009"))
+        assertEquals(1, retweetsOnly.skippedForeign)
+
+        val kept = collect(keepForeignVideos = true)
+        val root = kotlinx.serialization.json.Json.parseToJsonElement(kept.json).jsonObject
+        val byId = root.arr("posts")!!.associate { element ->
+            element.jsonObject.str("id") to element.jsonObject
+        }
+        assertTrue(byId.containsKey("1880000000000000002"))
+        assertTrue(byId.containsKey("1880000000000000009"))
+        assertEquals(0, kept.skippedForeign)
+        assertEquals(0, kept.skippedRetweets)
+        val embedded = byId.getValue("1880000000000000009").arr("videos")!!.first().jsonObject
+        assertEquals(
+            "https://video.twimg.com/ext_tw_video/9/pu/vid/640x360/foreign.mp4",
+            embedded.str("best_mp4_url"),
+        )
+        val retweet = byId.getValue("1880000000000000002").arr("videos")!!.first().jsonObject
+        assertEquals(
+            "https://video.twimg.com/ext_tw_video/2/pu/vid/640x360/rt.mp4",
+            retweet.str("best_mp4_url"),
+        )
+        assertTrue(kept.summary().contains("非原创 0"))
+        assertTrue(kept.summary().contains("跳过转帖 0"))
+    }
+
+    @Test
     fun flagsAndRateLimitKeepPartialCatalog() {
         val replies = collect(skipReplies = true)
         assertFalse(replies.json.contains("1880000000000000008"))
@@ -182,6 +218,7 @@ class XCollectTest {
     private fun collect(
         skipReplies: Boolean = false,
         includeRetweets: Boolean = false,
+        keepForeignVideos: Boolean = false,
     ): XCollectOutcome {
         var mediaCalls = 0
         val transport = XTransport { url, headers ->
@@ -204,6 +241,7 @@ class XCollectTest {
                 session = session,
                 skipReplies = skipReplies,
                 includeRetweets = includeRetweets,
+                keepForeignVideos = keepForeignVideos,
             ),
         )
     }

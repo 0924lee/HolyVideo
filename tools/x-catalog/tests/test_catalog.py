@@ -200,8 +200,32 @@ class ConvertTests(unittest.TestCase):
     def test_flags(self):
         kept = {post["id"] for post in _catalog(include_retweets=True).posts}
         self.assertIn("1880000000000000002", kept)
+        self.assertNotIn("1880000000000000009", kept)
         skipped = {post["id"] for post in _catalog(skip_replies=True).posts}
         self.assertNotIn("1880000000000000008", skipped)
+
+    def test_keep_foreign_videos_keeps_embedded_and_retweets(self):
+        defaults = _catalog()
+        default_ids = {post["id"] for post in defaults.posts}
+        self.assertNotIn("1880000000000000009", default_ids)
+        self.assertNotIn("1880000000000000002", default_ids)
+        self.assertEqual(defaults.skipped_not_original, 1)
+        self.assertEqual(defaults.skipped_retweets, 1)
+
+        kept = _catalog(keep_foreign_videos=True)
+        by_id = {post["id"]: post for post in kept.posts}
+        self.assertIn("1880000000000000002", by_id)
+        self.assertIn("1880000000000000009", by_id)
+        self.assertEqual(kept.skipped_not_original, 0)
+        self.assertEqual(kept.skipped_retweets, 0)
+        self.assertEqual(
+            by_id["1880000000000000009"]["videos"][0]["best_mp4_url"],
+            "https://video.twimg.com/ext_tw_video/9/pu/vid/640x360/foreign.mp4",
+        )
+        self.assertEqual(
+            by_id["1880000000000000002"]["videos"][0]["best_mp4_url"],
+            "https://video.twimg.com/ext_tw_video/2/pu/vid/640x360/rt.mp4",
+        )
 
 
 class MarkdownTests(unittest.TestCase):
@@ -283,6 +307,15 @@ class GalleryTests(unittest.TestCase):
         self.assertIn("extractor.twitter.replies=false", text)
         self.assertNotIn("cookies-from-browser", text)
         self.assertNotIn("ytdl", text)
+        foreign = build_command(
+            "DemoUser",
+            Path("/tmp/cookies.txt"),
+            include_retweets=False,
+            skip_replies=False,
+            limit=0,
+            keep_foreign_videos=True,
+        )
+        self.assertIn("extractor.twitter.retweets=true", " ".join(foreign))
 
 
 class TwscrapeMapTests(unittest.TestCase):
@@ -405,6 +438,38 @@ class CliTests(unittest.TestCase):
             )
             self.assertEqual(blocked.returncode, 1)
             self.assertIn("assets", blocked.stderr)
+
+    def test_convert_command_keep_foreign_videos(self):
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp) / "out"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "holyvideo_xcatalog",
+                    "convert",
+                    str(FIXTURE),
+                    "--out",
+                    str(out),
+                    "--account",
+                    "DemoUser",
+                    "--collected-at",
+                    "2026-11-20T00:00:00Z",
+                    "--owner-id",
+                    "111",
+                    "--keep-foreign-videos",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            data = json.loads((out / "DemoUser.json").read_text(encoding="utf-8"))
+            ids = {post["id"] for post in data["posts"]}
+            self.assertEqual(data["meta"]["post_count"], 11)
+            self.assertIn("1880000000000000002", ids)
+            self.assertIn("1880000000000000009", ids)
 
 
 if __name__ == "__main__":

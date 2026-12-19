@@ -17,7 +17,7 @@ from holyvideo_xcatalog.timeutil import parse_time
 
 _HANDLE = re.compile(r"[A-Za-z0-9_]{1,15}\Z")
 _REMINDER = (
-    "说明：只收集这个账号公开的原视频，转帖默认跳过。不下载 mp4。"
+    "说明：只收集这个账号公开的视频，转帖和他人来源视频默认跳过。不下载 mp4。"
     "X 会分页，部分时间线大约到 3200 条就停，也会限流。"
     "video.twimg.com / pbs.twimg.com 直链会过期或 403，需要时重新生成；"
     "JSON 里的 x.com 帖子链接可以长期打开。"
@@ -39,6 +39,11 @@ def main(argv: list[str] | None = None) -> int:
     live.add_argument("--limit", type=int, default=0, help="最多读多少条带视频的帖子，0 表示直到接口停")
     live.add_argument("--backend", choices=("auto", "twscrape", "gallery-dl"), default="auto")
     live.add_argument("--include-retweets", action="store_true", help="默认关闭。打开后才保留转帖")
+    live.add_argument(
+        "--keep-foreign-videos",
+        action="store_true",
+        help="默认关闭。打开后保留他人来源的视频，转帖视频也会导入（即使没有 --include-retweets）",
+    )
     live.add_argument("--skip-replies", action="store_true", help="跳过回复。默认保留这个账号自己的视频回复")
     live.add_argument("--name", help="目录名，默认用账号")
     live.add_argument("--split-after", type=int, default=400, help="Markdown 超过这么多条才按年拆开")
@@ -51,6 +56,11 @@ def main(argv: list[str] | None = None) -> int:
     offline.add_argument("--owner-id", default="")
     offline.add_argument("--collected-at", help="UTC 时间，测试或补跑时固定收集时间")
     offline.add_argument("--include-retweets", action="store_true")
+    offline.add_argument(
+        "--keep-foreign-videos",
+        action="store_true",
+        help="默认关闭。打开后保留他人来源的视频，转帖视频也会导入（即使没有 --include-retweets）",
+    )
     offline.add_argument("--skip-replies", action="store_true")
     offline.add_argument("--split-after", type=int, default=400)
 
@@ -100,6 +110,7 @@ def _live(args) -> int:
         handle=account if _HANDLE.fullmatch(account) else handle,
         include_retweets=args.include_retweets,
         skip_replies=args.skip_replies,
+        keep_foreign_videos=args.keep_foreign_videos,
         split_after=args.split_after,
         warnings=warnings,
         collected_at=None,
@@ -116,6 +127,7 @@ def _gallery(handle: str, pairs: dict[str, str], args):
             include_retweets=args.include_retweets,
             skip_replies=args.skip_replies,
             limit=max(0, args.limit),
+            keep_foreign_videos=args.keep_foreign_videos,
         )
     except GalleryDlError:
         raise
@@ -144,6 +156,7 @@ def _convert(args) -> int:
         handle=account,
         include_retweets=args.include_retweets,
         skip_replies=args.skip_replies,
+        keep_foreign_videos=args.keep_foreign_videos,
         split_after=args.split_after,
         warnings=[],
         collected_at=collected,
@@ -160,6 +173,7 @@ def _emit(
     handle: str,
     include_retweets: bool,
     skip_replies: bool,
+    keep_foreign_videos: bool,
     split_after: int,
     warnings: list[str],
     collected_at: datetime | None,
@@ -172,6 +186,7 @@ def _emit(
         owner_id=owner_id,
         include_retweets=include_retweets,
         skip_replies=skip_replies,
+        keep_foreign_videos=keep_foreign_videos,
     )
     paths = write_catalog(build, out_dir, handle, split_after=split_after)
     print(f"写入 {paths[0]}")
