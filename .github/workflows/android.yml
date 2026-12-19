@@ -120,6 +120,120 @@ jobs:
           echo "::error::run_tests 和 assemble_apk 都是 false，没有要跑的任务"
           exit 1
 
+      - name: 清理 runner 预装的无用大文件
+        # 上一次 CI 在单元测试阶段因 runner 磁盘满失败（No space left on device）。
+        # 这里在检出代码之前删掉 ubuntu-latest 预装、但本项目构建用不到的大块内容。
+        # 只删除明确用不到的目录；路径不存在、没有权限或某条命令失败都不影响本步骤，
+        # 兜底的 df -h 一定执行，便于从日志对比清理前后空间。
+        # 保留：JDK 21（setup-java 安装，并保留 tool cache 中与 21 相关的目录）、
+        # Android SDK 的 cmdline-tools / platform-tools / platforms;android-36 /
+        # platforms;android-37.0 / platforms;android-37.2 / build-tools;36.0.0 /
+        # cmake;3.22.1 / licenses；后续安装的 Flutter 3.50.2、Rust/cargo/rustup、
+        # Python 3、Git、curl、tar、xz，以及 /usr/bin、/usr/lib 下的系统库。
+        run: |
+          echo "== 清理前磁盘空间 =="
+          df -h
+
+          rm_paths=()
+
+          # 与 Android/Flutter/Rust 构建无关的预装大块内容。
+          # /usr/local/share/boost 也没有被本项目使用（项目里只有帧率 boost 功能，不依赖 Boost C++ 库）。
+          rm_paths+=(
+            /usr/share/dotnet
+            /opt/ghc
+            "$HOME/.ghcup"
+            /usr/local/share/powershell
+            /opt/hostedtoolcache/CodeQL
+            /usr/share/swift
+            /usr/share/miniconda
+            /opt/microsoft
+            /opt/google/chrome
+            /usr/local/share/boost
+          )
+          for julia_dir in /usr/local/julia*; do
+            [ -e "$julia_dir" ] || continue
+            rm_paths+=("$julia_dir")
+          done
+
+          # runner 预装的 JDK 8/11/17/25 等用不到，只保留名称含 21 的 JDK 目录；
+          # 符号链接保持不动，避免误删指向 JDK 21 的链接。
+          for jdk_dir in /usr/lib/jvm/*; do
+            [ -d "$jdk_dir" ] || continue
+            if [ -L "$jdk_dir" ]; then
+              continue
+            fi
+            case "$(basename "$jdk_dir")" in
+              *21*) ;;
+              *) rm_paths+=("$jdk_dir") ;;
+            esac
+          done
+          for java_root in /opt/hostedtoolcache/Java_*; do
+            [ -d "$java_root" ] || continue
+            for jdk_dir in "$java_root"/*; do
+              [ -d "$jdk_dir" ] || continue
+              case "$(basename "$jdk_dir")" in
+                *21*) ;;
+                *) rm_paths+=("$jdk_dir") ;;
+              esac
+            done
+          done
+
+          # Android SDK：保留 cmdline-tools、platform-tools、licenses、
+          # platforms;android-36、platforms;android-37.0、platforms;android-37.2、
+          # build-tools;36.0.0、cmake（含 cmake;3.22.1）。
+          # 删除其他平台（android-34、android-35、android-36.1、android-37.1、
+          # 各种 -ext*/beta/android-38.0-beta1 等）、其他 build-tools 版本和 extras。
+          android_sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          for platform_dir in "$android_sdk/platforms"/*; do
+            [ -d "$platform_dir" ] || continue
+            case "$(basename "$platform_dir")" in
+              android-36|android-37.0|android-37.2) ;;
+              *) rm_paths+=("$platform_dir") ;;
+            esac
+          done
+          for build_tools_dir in "$android_sdk/build-tools"/*; do
+            [ -d "$build_tools_dir" ] || continue
+            if [ "$(basename "$build_tools_dir")" != "36.0.0" ]; then
+              rm_paths+=("$build_tools_dir")
+            fi
+          done
+
+          # runner 预装的 NDK 27.3.13750724、29.0.14206865、30.0.16248370 用不到；
+          # 工作流后面会用 sdkmanager 安装 ndk;28.2.13676358，这里不动它。
+          for ndk_version in 27.3.13750724 29.0.14206865 30.0.16248370; do
+            ndk_dir="$android_sdk/ndk/$ndk_version"
+            if [ -e "$ndk_dir" ]; then
+              rm_paths+=("$ndk_dir")
+            fi
+          done
+          if [ -e "$android_sdk/extras" ]; then
+            rm_paths+=("$android_sdk/extras")
+          fi
+
+          echo "== 清理前将处理的路径及大小 =="
+          if [ "${#rm_paths[@]}" -gt 0 ]; then
+            for path in "${rm_paths[@]}"; do
+              du -sh "$path" 2>/dev/null || true
+            done
+          fi
+
+          echo "== 开始清理 =="
+          if [ "${#rm_paths[@]}" -gt 0 ]; then
+            for path in "${rm_paths[@]}"; do
+              sudo rm -rf -- "$path" || true
+            done
+          fi
+
+          # 清理预装的 Docker 镜像/构建缓存；未安装 docker 或没有权限时忽略。
+          if command -v docker >/dev/null 2>&1; then
+            docker system df 2>/dev/null || true
+            sudo docker image prune -af >/dev/null 2>&1 || true
+            sudo docker builder prune -af >/dev/null 2>&1 || true
+          fi
+
+          echo "== 清理后磁盘空间 =="
+          df -h
+
       - name: 检出代码
         id: checkout
         uses: actions/checkout@v7
