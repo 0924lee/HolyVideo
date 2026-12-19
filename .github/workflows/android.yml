@@ -35,7 +35,9 @@
 #
 # 签名：app/build.gradle.kts 里 nodebug 使用 debug 签名配置。
 # 本工作流不放入 keystore、密码或任何 secret，也不配置交付签名。
-# runner 上由 AGP 自动生成的默认调试证书（~/.android/debug.keystore）只用于这次构建产物。
+# runner 默认没有 ~/.android/debug.keystore，而 app/build.gradle.kts 显式指定了
+# storeFile，AGP 不会自动生成调试证书；因此打包前若找不到已有的任一调试 keystore，
+# 工作流会用 keytool 生成标准的 Android 调试证书（~/.android/debug.keystore），仅用于这次构建产物。
 # 因此这个 APK：
 # - 不能覆盖已经安装的交付包（证书不同，系统会拒绝覆盖安装）
 # - 不能写入 update.json
@@ -351,6 +353,33 @@ jobs:
             echo "ANDROID_NDK_ROOT=$ndk_dir"
             echo "ANDROID_NDK_LATEST_HOME=$ndk_dir"
           } >> "$GITHUB_ENV"
+
+      - name: 准备调试证书
+        # app/build.gradle.kts 的 debug 签名配置显式指定 storeFile，依次查找官方备份、
+        # ~/.android/holyvideo-debug.keystore、~/.android/debug.keystore；都找不到时
+        # AGP 不会自动生成，runner 镜像默认也没有 ~/.android/debug.keystore。
+        # 只在需要打包且三个 keystore 都不存在时，用 keytool 生成标准 Android 调试证书；
+        # 已有任一 keystore 时保持原样，不覆盖。放在单元测试之前，避免测试失败后继续打包时缺证书。
+        if: env.ASSEMBLE_APK == 'true'
+        run: |
+          official="/workspace/keystore-backup-2026-11-29/debug.keystore"
+          local_official="$HOME/.android/holyvideo-debug.keystore"
+          local_debug="$HOME/.android/debug.keystore"
+          if [[ -f "$official" || -f "$local_official" || -f "$local_debug" ]]; then
+            echo "已存在调试 keystore，跳过生成"
+            exit 0
+          fi
+          mkdir -p "$HOME/.android"
+          keytool -genkeypair \
+            -keystore "$local_debug" \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10950 \
+            -dname "CN=Android Debug,O=Android,C=US"
+          keytool -list -keystore "$local_debug" -storepass android -alias androiddebugkey
 
       - name: 缓存 Robolectric 运行时 jar
         if: env.RUN_TESTS == 'true'
