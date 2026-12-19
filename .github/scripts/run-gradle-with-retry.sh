@@ -78,10 +78,13 @@ start_heartbeat() {
 
 trap 'stop_heartbeat' EXIT
 
-# 命令行 -D 优先于仓库 gradle.properties。守护进程保持 2g，
-# 测试进程的 2g 由 android-ci.init.gradle 单独设置。
+# 命令行 -D 优先于仓库 gradle.properties。守护进程保持 2g 并限制 Metaspace 512m，
+# 与 android.yml 的 CI 参数保持一致；测试进程的 2g 由 android-ci.init.gradle 单独设置。
 # 不要把 -Djava.awt.headless 放进这段值：Gradle 会把它从守护进程参数里拆掉。
-jvmargs="-Xmx2g -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8"
+jvmargs="-Xmx2g -XX:MaxMetaspaceSize=512m -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8"
+
+# 与 android.yml 一致：命令行强制单 worker、关闭并行，
+# 降低 8 GB runner 上 R8 等阶段的并行峰值内存。
 
 for attempt in 1 2 3; do
   log="${RUNNER_TEMP:-/tmp}/android-ci-${label}-${attempt}.log"
@@ -91,7 +94,8 @@ for attempt in 1 2 3; do
     --stacktrace \
     --init-script "$init_script" \
     "-Dorg.gradle.jvmargs=${jvmargs}" \
-    "-Dorg.gradle.workers.max=2" \
+    "-Dorg.gradle.workers.max=1" \
+    "-Dorg.gradle.parallel=false" \
     2>&1 | tee "$log"
   code="${PIPESTATUS[0]}"
   set -e
