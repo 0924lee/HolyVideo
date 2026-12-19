@@ -1,15 +1,28 @@
-# 手动跑 Android 单元测试，并打出 nodebug APK。
+# 默认直接打出 nodebug APK；手动触发时可选择跑 Android 单元测试。
 #
-# 触发：只有 workflow_dispatch。不要在 pull_request 或 push 上自动跑这套重型任务。
-# GitHub 要等这个文件进入默认分支 main 之后，Actions 页面才会出现「Run workflow」。
-# 出现之后可以选分支再跑。
+# 触发：
+# - workflow_dispatch：在 Actions 页面手动触发，可选择分支、测试/打包开关和版本覆盖。
+#   run_tests 默认关闭；需要单元测试时手动勾选即可。打包开关 assemble_apk 默认开启。
+#   GitHub 要等这个文件进入默认分支 main 之后，Actions 页面才会出现「Run workflow」。
+# 本工作流只支持手动触发（workflow_dispatch），提交 PR 或 push 都不会自动触发 CI。
 #
 # 工具链和任务按仓库现状：
 # - AGP 9.5.3，CI 运行 JDK 21；app 的 compileOptions / jvmTarget 仍是 17
 # - Gradle wrapper 9.9.3
 # - compileSdk 37.2（platforms;android-37.2），AGP 9.5.3 默认 Build-Tools 36.0.0
+# - Flutter 3.50.2 stable（Dart 3.14.2，满足 leepark 的 Dart >= 3.14.0）。
+#   build_aar.sh 优先用 FLUTTER_ROOT，CI 安装后写入 GITHUB_ENV / GITHUB_PATH。
+#   Flutter 3.50 默认 ndkVersion 为 28.2.13676358；模块构建脚本临时把
+#   compileSdk 改为 37，需要 platforms;android-37.0；host 模板是 compileSdk 36。
+#   构建 Flutter 模块的 Gradle 插件会强制要求对应 NDK，单元测试阶段就会用到。
+# - Rust 1.100.1（rust/cms-tls/rust-toolchain.toml），并装齐
+#   aarch64-linux-android、armv7-linux-androideabi、x86_64-linux-android。
+#   从仓库根目录跑 cargo 时 rustup 不会读取子目录里的 rust-toolchain.toml，
+#   所以 CI 显式把默认工具链设为 1.100.1。
 # - 单元测试 :app:testDebugUnitTest（Robolectric 4.14.1）
+#   会经 :app:preBuild 触发 :app:buildLeeParkAar，因此测试阶段也需要 Flutter、NDK 和平台包
 # - 打包 :app:assembleNodebug。nodebug 是不可调试的正式变体，不是 debug
+#   native 库由 :app:buildCmsTls / :app:buildQuickJs 在打包阶段交叉编译，需要 NDK 和 Rust Android 目标
 # 这两步经常要跑十几分钟。run-gradle-with-retry.sh 在 Gradle 运行期间大约每 30 秒打一条心跳。
 # android-ci.init.gradle 会为每条单元测试打一行通过、失败或跳过。
 # 检出、安装 JDK、安装 SDK、上传产物这些短步骤不打心跳。
@@ -18,7 +31,9 @@
 #
 # 签名：app/build.gradle.kts 里 nodebug 使用 debug 签名配置。
 # 本工作流不放入 keystore、密码或任何 secret，也不配置交付签名。
-# runner 上由 AGP 自动生成的默认调试证书（~/.android/debug.keystore）只用于这次构建产物。
+# runner 默认没有 ~/.android/debug.keystore，而 app/build.gradle.kts 显式指定了
+# storeFile，AGP 不会自动生成调试证书；因此打包前若找不到已有的任一调试 keystore，
+# 工作流会用 keytool 生成标准的 Android 调试证书（~/.android/debug.keystore），仅用于这次构建产物。
 # 因此这个 APK：
 # - 不能覆盖已经安装的交付包（证书不同，系统会拒绝覆盖安装）
 # - 不能写入 update.json
@@ -37,7 +52,7 @@ on:
       run_tests:
         description: 跑 Android 单元测试（:app:testDebugUnitTest）
         type: boolean
-        default: true
+        default: false
       assemble_apk:
         description: 打包 nodebug APK（:app:assembleNodebug，调试证书，不能当交付包）
         type: boolean
@@ -53,10 +68,16 @@ on:
         required: false
         default: ""
 
+# 仅支持手动触发：按所选分支互斥。同一非 main 分支再次手动触发时取消该分支上
+# 仍在进行的旧运行；main 分支不自动取消。
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: "${{ github.ref != 'refs/heads/main' }}"
+
 permissions:
+  # 只读即可。setup-java 推荐 contents: read；缓存由 Actions 缓存服务管理，
+  # 不需要 actions: write。本工作流不使用任何 secrets。
   contents: read
-  # setup-java 的 Gradle 缓存和 Robolectric 缓存需要写入 Actions cache。
-  actions: write
 
 jobs:
   android:
@@ -67,8 +88,10 @@ jobs:
     timeout-minutes: 150
     env:
       # boolean 输入在 shell 和 if 里统一成字符串 true/false。
-      RUN_TESTS: ${{ inputs.run_tests }}
-      ASSEMBLE_APK: ${{ inputs.assemble_apk }}
+      # 仅支持 workflow_dispatch 手动触发：run_tests 默认 false，勾选后才跑单元测试；
+      # assemble_apk 默认 true，尊重用户选择（包括显式选 false）。
+      RUN_TESTS: "${{ inputs.run_tests }}"
+      ASSEMBLE_APK: "${{ inputs.assemble_apk }}"
 
     steps:
       - name: 两个开关都关闭时直接失败
@@ -76,6 +99,120 @@ jobs:
         run: |
           echo "::error::run_tests 和 assemble_apk 都是 false，没有要跑的任务"
           exit 1
+
+      - name: 清理 runner 预装的无用大文件
+        # 上一次 CI 在单元测试阶段因 runner 磁盘满失败（No space left on device）。
+        # 这里在检出代码之前删掉 ubuntu-latest 预装、但本项目构建用不到的大块内容。
+        # 只删除明确用不到的目录；路径不存在、没有权限或某条命令失败都不影响本步骤，
+        # 兜底的 df -h 一定执行，便于从日志对比清理前后空间。
+        # 保留：JDK 21（setup-java 安装，并保留 tool cache 中与 21 相关的目录）、
+        # Android SDK 的 cmdline-tools / platform-tools / platforms;android-36 /
+        # platforms;android-37.0 / platforms;android-37.2 / build-tools;36.0.0 /
+        # cmake;3.22.1 / licenses；后续安装的 Flutter 3.50.2、Rust/cargo/rustup、
+        # Python 3、Git、curl、tar、xz，以及 /usr/bin、/usr/lib 下的系统库。
+        run: |
+          echo "== 清理前磁盘空间 =="
+          df -h
+
+          rm_paths=()
+
+          # 与 Android/Flutter/Rust 构建无关的预装大块内容。
+          # /usr/local/share/boost 也没有被本项目使用（项目里只有帧率 boost 功能，不依赖 Boost C++ 库）。
+          rm_paths+=(
+            /usr/share/dotnet
+            /opt/ghc
+            "$HOME/.ghcup"
+            /usr/local/share/powershell
+            /opt/hostedtoolcache/CodeQL
+            /usr/share/swift
+            /usr/share/miniconda
+            /opt/microsoft
+            /opt/google/chrome
+            /usr/local/share/boost
+          )
+          for julia_dir in /usr/local/julia*; do
+            [ -e "$julia_dir" ] || continue
+            rm_paths+=("$julia_dir")
+          done
+
+          # runner 预装的 JDK 8/11/17/25 等用不到，只保留名称含 21 的 JDK 目录；
+          # 符号链接保持不动，避免误删指向 JDK 21 的链接。
+          for jdk_dir in /usr/lib/jvm/*; do
+            [ -d "$jdk_dir" ] || continue
+            if [ -L "$jdk_dir" ]; then
+              continue
+            fi
+            case "$(basename "$jdk_dir")" in
+              *21*) ;;
+              *) rm_paths+=("$jdk_dir") ;;
+            esac
+          done
+          for java_root in /opt/hostedtoolcache/Java_*; do
+            [ -d "$java_root" ] || continue
+            for jdk_dir in "$java_root"/*; do
+              [ -d "$jdk_dir" ] || continue
+              case "$(basename "$jdk_dir")" in
+                *21*) ;;
+                *) rm_paths+=("$jdk_dir") ;;
+              esac
+            done
+          done
+
+          # Android SDK：保留 cmdline-tools、platform-tools、licenses、
+          # platforms;android-36、platforms;android-37.0、platforms;android-37.2、
+          # build-tools;36.0.0、cmake（含 cmake;3.22.1）。
+          # 删除其他平台（android-34、android-35、android-36.1、android-37.1、
+          # 各种 -ext*/beta/android-38.0-beta1 等）、其他 build-tools 版本和 extras。
+          android_sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          for platform_dir in "$android_sdk/platforms"/*; do
+            [ -d "$platform_dir" ] || continue
+            case "$(basename "$platform_dir")" in
+              android-36|android-37.0|android-37.2) ;;
+              *) rm_paths+=("$platform_dir") ;;
+            esac
+          done
+          for build_tools_dir in "$android_sdk/build-tools"/*; do
+            [ -d "$build_tools_dir" ] || continue
+            if [ "$(basename "$build_tools_dir")" != "36.0.0" ]; then
+              rm_paths+=("$build_tools_dir")
+            fi
+          done
+
+          # runner 预装的 NDK 27.3.13750724、29.0.14206865、30.0.16248370 用不到；
+          # 工作流后面会用 sdkmanager 安装 ndk;28.2.13676358，这里不动它。
+          for ndk_version in 27.3.13750724 29.0.14206865 30.0.16248370; do
+            ndk_dir="$android_sdk/ndk/$ndk_version"
+            if [ -e "$ndk_dir" ]; then
+              rm_paths+=("$ndk_dir")
+            fi
+          done
+          if [ -e "$android_sdk/extras" ]; then
+            rm_paths+=("$android_sdk/extras")
+          fi
+
+          echo "== 清理前将处理的路径及大小 =="
+          if [ "${#rm_paths[@]}" -gt 0 ]; then
+            for path in "${rm_paths[@]}"; do
+              du -sh "$path" 2>/dev/null || true
+            done
+          fi
+
+          echo "== 开始清理 =="
+          if [ "${#rm_paths[@]}" -gt 0 ]; then
+            for path in "${rm_paths[@]}"; do
+              sudo rm -rf -- "$path" || true
+            done
+          fi
+
+          # 清理预装的 Docker 镜像/构建缓存；未安装 docker 或没有权限时忽略。
+          if command -v docker >/dev/null 2>&1; then
+            docker system df 2>/dev/null || true
+            sudo docker image prune -af >/dev/null 2>&1 || true
+            sudo docker builder prune -af >/dev/null 2>&1 || true
+          fi
+
+          echo "== 清理后磁盘空间 =="
+          df -h
 
       - name: 检出代码
         id: checkout
@@ -91,17 +228,77 @@ jobs:
       - name: 安装 Android 命令行工具
         uses: android-actions/setup-android@v4
 
-      - name: 安装 compileSdk 37.2 与 Build-Tools 36.0.0
-        run: sdkmanager --install "platforms;android-37.2" "build-tools;36.0.0"
+      - name: 安装 Android SDK 组件
+        run: |
+          sdkmanager --install \
+            "platforms;android-36" \
+            "platforms;android-37.0" \
+            "platforms;android-37.2" \
+            "build-tools;36.0.0" \
+            "cmake;3.22.1"
 
-      - name: 安装 Rust
+      - name: 缓存 Flutter 3.50.2 SDK
+        if: env.RUN_TESTS == 'true' || env.ASSEMBLE_APK == 'true'
+        uses: actions/cache@v6
+        with:
+          path: ~/flutter-sdk/flutter
+          key: flutter-3.50.2-stable-linux-x64
+
+      - name: 缓存 Flutter pub 依赖
+        if: env.RUN_TESTS == 'true' || env.ASSEMBLE_APK == 'true'
+        uses: actions/cache@v6
+        with:
+          path: ~/.pub-cache
+          key: pub-cache-${{ runner.os }}-${{ hashFiles('leepark/pubspec.lock') }}
+          restore-keys: |
+            pub-cache-${{ runner.os }}-
+
+      - name: 安装 Flutter 3.50.2
+        if: env.RUN_TESTS == 'true' || env.ASSEMBLE_APK == 'true'
+        env:
+          FLUTTER_VERSION: "3.50.2"
+          FLUTTER_ARCHIVE_SHA256: "7a625ddf6a3370342e36e9a8b81092150f02455457ba81a17286e1ad0fd71462"
+        run: |
+          FLUTTER_ROOT="$HOME/flutter-sdk/flutter"
+          if [[ ! -x "$FLUTTER_ROOT/bin/flutter" ]]; then
+            archive="$RUNNER_TEMP/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz"
+            curl --proto '=https' --tlsv1.2 -fsSL \
+              "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz" \
+              -o "$archive"
+            echo "${FLUTTER_ARCHIVE_SHA256}  ${archive}" | sha256sum --check -
+            mkdir -p "$HOME/flutter-sdk"
+            tar -xJf "$archive" -C "$HOME/flutter-sdk"
+            rm -f "$archive"
+          fi
+          {
+            echo "FLUTTER_ROOT=$FLUTTER_ROOT"
+            echo "FLUTTER_SUPPRESS_ANALYTICS=true"
+          } >> "$GITHUB_ENV"
+          echo "$FLUTTER_ROOT/bin" >> "$GITHUB_PATH"
+          export FLUTTER_ROOT
+          export PATH="$FLUTTER_ROOT/bin:$PATH"
+          export FLUTTER_SUPPRESS_ANALYTICS=true
+          flutter config --no-analytics
+          flutter --version
+          flutter precache --android
+
+      - name: 安装 Rust 1.100.1 与 Android 目标
         if: env.RUN_TESTS == 'true' || env.ASSEMBLE_APK == 'true'
         run: |
-          if ! command -v cargo >/dev/null 2>&1; then
+          if ! command -v rustup >/dev/null 2>&1; then
             curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.100.1
           fi
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.cargo/bin:$PATH"
+          # runner 预装的通常是 stable；rust/cms-tls/rust-toolchain.toml 固定 1.100.1，
+          # 这里显式安装并设为默认，确保从仓库根目录调用的 cargo 也使用 1.100.1。
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+          rustup target add --toolchain 1.100.1 \
+            aarch64-linux-android \
+            armv7-linux-androideabi \
+            x86_64-linux-android
+          echo "RUSTUP_TOOLCHAIN=1.100.1" >> "$GITHUB_ENV"
           rustup show
 
       - name: 测试订阅 rustls 通道
@@ -109,8 +306,57 @@ jobs:
         run: cargo test --manifest-path rust/cms-tls/Cargo.toml -- --test-threads=8
 
       - name: 安装 NDK
+        if: env.RUN_TESTS == 'true' || env.ASSEMBLE_APK == 'true'
+        run: |
+          sdkmanager --install "ndk;28.2.13676358"
+          # 前面的清理步骤删除了 runner 预装的 NDK，但镜像设置的
+          # ANDROID_NDK_HOME、ANDROID_NDK、ANDROID_NDK_ROOT、ANDROID_NDK_LATEST_HOME
+          # 仍指向已被删除的 27.3.13750724。build-android.sh 和 build-quickjs.sh
+          # 优先使用 ANDROID_NDK_HOME，这里把四个变量改为指向新安装的 NDK。
+          android_sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -z "$android_sdk" ]]; then
+            echo "::error::ANDROID_HOME 和 ANDROID_SDK_ROOT 均为空，无法定位 Android SDK"
+            exit 1
+          fi
+          ndk_dir="$android_sdk/ndk/28.2.13676358"
+          llvm_ar="$ndk_dir/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
+          if [[ ! -x "$llvm_ar" ]]; then
+            echo "::error::NDK 28.2.13676358 不可用，找不到可执行文件：$llvm_ar"
+            exit 1
+          fi
+          {
+            echo "ANDROID_NDK_HOME=$ndk_dir"
+            echo "ANDROID_NDK=$ndk_dir"
+            echo "ANDROID_NDK_ROOT=$ndk_dir"
+            echo "ANDROID_NDK_LATEST_HOME=$ndk_dir"
+          } >> "$GITHUB_ENV"
+
+      - name: 准备调试证书
+        # app/build.gradle.kts 的 debug 签名配置显式指定 storeFile，依次查找官方备份、
+        # ~/.android/holyvideo-debug.keystore、~/.android/debug.keystore；都找不到时
+        # AGP 不会自动生成，runner 镜像默认也没有 ~/.android/debug.keystore。
+        # 只在需要打包且三个 keystore 都不存在时，用 keytool 生成标准 Android 调试证书；
+        # 已有任一 keystore 时保持原样，不覆盖。放在单元测试之前，避免测试失败后继续打包时缺证书。
         if: env.ASSEMBLE_APK == 'true'
-        run: sdkmanager --install "ndk;27.2.12479018"
+        run: |
+          official="/workspace/keystore-backup-2026-11-29/debug.keystore"
+          local_official="$HOME/.android/holyvideo-debug.keystore"
+          local_debug="$HOME/.android/debug.keystore"
+          if [[ -f "$official" || -f "$local_official" || -f "$local_debug" ]]; then
+            echo "已存在调试 keystore，跳过生成"
+            exit 0
+          fi
+          mkdir -p "$HOME/.android"
+          keytool -genkeypair \
+            -keystore "$local_debug" \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10950 \
+            -dname "CN=Android Debug,O=Android,C=US"
+          keytool -list -keystore "$local_debug" -storepass android -alias androiddebugkey
 
       - name: 缓存 Robolectric 运行时 jar
         if: env.RUN_TESTS == 'true'
@@ -127,13 +373,29 @@ jobs:
         run: |
           mkdir -p "$HOME/.gradle"
           cat >> "$HOME/.gradle/gradle.properties" <<'EOF'
-          # 用户目录的 gradle.properties 优先于仓库里的 -Xmx2g。
-          # 守护进程仍是 2g：8 GB 的 runner 还要留堆给 Robolectric 测试进程。
-          org.gradle.jvmargs=-Xmx2g -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8
-          org.gradle.parallel=true
-          org.gradle.workers.max=2
+          # 用户目录的 gradle.properties 优先于仓库里的 -Xmx2g
+          # （run-gradle-with-retry.sh 也会通过命令行传入相同的 jvmargs）。
+          # 2026-12-19 run 50473504020（b96cc88）第 1、2 次 attempt 都在
+          # :app:minifyNodebugWithR8 开始后以退出码 143（SIGTERM）结束，没有 Gradle FAILURE，
+          # 像是 job/runner 被外部中断。当时 Gradle 守护进程（-Xmx2g）和独立 Kotlin
+          # 守护进程（-Xmx1536m）同时存在，怀疑 R8 峰值阶段双守护进程叠加，
+          # 超过 8 GB 私有 runner 的内存余量。
+          # 现在 Kotlin 编译走 Gradle 守护进程堆（in-process），避免 R8 阶段仍挂着
+          # 独立的 Kotlin 守护进程；Gradle 堆保持 2g 给 R8，并限制 Metaspace 上限。
+          # 不要把 -Xmx2g 盲目加大到 3g+：8 GB runner 还要给 Robolectric 测试进程（2g）
+          # 和 native 编译留内存。
+          org.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=512m -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8
+          # 关闭并行并把 worker 降为 1：减少 lintVital 等任务与 R8 并行叠加的峰值内存，
+          # 优先保证 8 GB runner 上的 R8 余量（构建会稍慢）。
+          org.gradle.parallel=false
+          org.gradle.workers.max=1
           org.gradle.vfs.watch=false
-          kotlin.daemon.jvmargs=-Xmx768m
+          # Kotlin 编译在 Gradle 守护进程内执行，避免再常驻独立的 1.5g Kotlin 守护进程。
+          kotlin.compiler.execution.strategy=in-process
+          # 兜底：若某些任务仍走 Kotlin 守护进程，最多 1g。
+          # 不要再降回 768m：768m 曾让 :app:compileDebugKotlin 在代码生成阶段报
+          # GC overhead limit exceeded，:app:compileNodebugKotlin 同样需要足够堆。
+          kotlin.daemon.jvmargs=-Xmx1g
           # Gradle 内部的 HTTP 重试。Maven Central 对 Robolectric 的 android-all 返回过 429。
           # 以后的 Gradle 如果删掉这些键，会把它们当成普通系统属性，不改变构建结果。
           systemProp.org.gradle.internal.http.connectionTimeout=120000
@@ -182,7 +444,12 @@ jobs:
             steps.unit_test.outcome == 'failure' ||
             (steps.unit_test.outcome == 'skipped' && success())
           )
-        run: bash .github/scripts/run-gradle-with-retry.sh assemble :app:assembleNodebug
+        # 开始前打印一次内存和磁盘，便于下次排查 R8 峰值/内存压力时对照。
+        run: |
+          echo "== 打包 nodebug APK 前内存与磁盘 =="
+          free -h
+          df -h
+          bash .github/scripts/run-gradle-with-retry.sh assemble :app:assembleNodebug
 
       - name: 确认 APK 使用的是调试证书
         if: always() && env.ASSEMBLE_APK == 'true' && steps.assemble.outcome == 'success'
@@ -225,8 +492,8 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
           HV_TEST_OUTCOME: ${{ steps.unit_test.outcome }}
           HV_ASSEMBLE_OUTCOME: ${{ steps.assemble.outcome }}
-          HV_RUN_TESTS: ${{ inputs.run_tests }}
-          HV_ASSEMBLE_APK: ${{ inputs.assemble_apk }}
+          HV_RUN_TESTS: ${{ env.RUN_TESTS }}
+          HV_ASSEMBLE_APK: ${{ env.ASSEMBLE_APK }}
           HV_GIT_REF: ${{ github.ref_name }}
           HV_GIT_SHA: ${{ github.sha }}
           HV_RUN_ID: ${{ github.run_id }}
