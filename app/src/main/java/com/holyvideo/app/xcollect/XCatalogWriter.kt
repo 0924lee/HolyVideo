@@ -44,6 +44,7 @@ internal object XCatalogWriter {
         collectedAt: Instant,
         includeRetweets: Boolean,
         skipReplies: Boolean,
+        keepForeignVideos: Boolean = false,
         splitAfter: Int = 400,
     ): XCatalogDraft {
         var skippedRetweets = 0
@@ -56,7 +57,7 @@ internal object XCatalogWriter {
         val seen = mutableSetOf<String>()
         for (raw in rawPosts) {
             if (raw.id.isBlank() || raw.id in seen) continue
-            if (raw.isRetweet && !includeRetweets) {
+            if (raw.isRetweet && !includeRetweets && !keepForeignVideos) {
                 skippedRetweets++
                 continue
             }
@@ -71,7 +72,7 @@ internal object XCatalogWriter {
                 safetyIds += raw.id
                 continue
             }
-            val videos = selectVideos(raw, ownerId)
+            val videos = selectVideos(raw, ownerId, keepForeignVideos)
             if (videos == null) {
                 skippedForeign++
                 continue
@@ -106,11 +107,11 @@ internal object XCatalogWriter {
         )
     }
 
-    private fun selectVideos(raw: XRawPost, ownerId: String): List<BuiltVideo>? {
+    private fun selectVideos(raw: XRawPost, ownerId: String, keepForeignVideos: Boolean): List<BuiltVideo>? {
         val videos = mutableListOf<BuiltVideo>()
         var foreign = false
         for (item in raw.videos) {
-            if (!raw.isRetweet && item.sourceUserId.isNotBlank() && ownerId.isNotBlank() && item.sourceUserId != ownerId) {
+            if (!keepForeignVideos && !raw.isRetweet && item.sourceUserId.isNotBlank() && ownerId.isNotBlank() && item.sourceUserId != ownerId) {
                 foreign = true
                 continue
             }

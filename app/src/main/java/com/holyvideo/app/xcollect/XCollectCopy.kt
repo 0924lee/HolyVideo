@@ -12,6 +12,7 @@ object XCollectCopy {
     const val remember = "记住登录状态"
     const val skipReplies = "跳过回复"
     const val includeRetweets = "包含转帖"
+    const val keepForeignVideos = "保留他人来源视频"
     const val limitHint = "条数，可空"
     const val handleHint = "用户名或链接"
     const val saved = "已记住，可留空。"
@@ -33,6 +34,8 @@ object XCollectCopy {
         "范围" to listOf(
             "条数留空则一直读，直到接口停止。",
             "包含转帖默认不要。需要登录。受保护的账号不采集。",
+            "保留他人来源视频默认不要。打开后保留挂在帖子里的他人视频，转帖里的视频也会导入。",
+            "只贴别人视频链接、本身没有附件的帖子，不会回头读取被链接的原帖。",
         ),
         "限制" to listOf(
             "X 会限流，时间线会分页。有的接口大约到 3200 条就停。",

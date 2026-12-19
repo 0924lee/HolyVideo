@@ -1,6 +1,6 @@
 # HolyVideo X 目录生成器
 
-这是仓库里的配套命令行，用来把一个 **公开 X 账号自己发的视频** 写成 HolyVideo 能导入的 JSON，并附一份中文 Markdown 目录。
+这是仓库里的配套命令行，用来把一个 **公开 X 账号的视频** 写成 HolyVideo 能导入的 JSON，并附一份中文 Markdown 目录。默认只保留这个账号自己的视频，可用 `--keep-foreign-videos` 保留他人来源视频和转帖。
 
 应用里的目录页也可以「从 X 生成」，规则和这里一样，登录状态由你在手机上填写。这个命令行仍然可以在电脑上跑。两边都不下载视频文件，也不把 cookie 写进仓库。Telegram 不在这个工具里。
 
@@ -55,6 +55,7 @@ python -m holyvideo_xcatalog x 用户名 --user-id 123456789 --cookies ./cookies
 - `--limit 50`：读到这么多条带视频的帖子就停。后面的过滤还可能再去掉一些，所以文件里可能更少。`0` 表示一直读到接口不再给。
 - `--skip-replies`：跳过回复。默认保留这个账号自己的视频回复。
 - `--include-retweets`：默认关闭。只有明确打开时才保留转帖，并且 README 里说明过这不是「该账号的原创」。
+- `--keep-foreign-videos`：默认关闭。打开后保留挂在帖子里的他人来源视频，并且转帖里的视频也会导入（即使没开 `--include-retweets`）。只贴别人视频链接、本身没有附件的帖子不会回头读取原帖。
 - `--backend twscrape` 或 `--backend gallery-dl`：指定采集器。默认 `auto`。
 - `--name 显示名`：JSON 里 `meta.name`，默认用账号。
 
@@ -77,7 +78,7 @@ python -m holyvideo_xcatalog convert raw.json --account 用户名 --out ./out
 
 有 `auth_token` 和 `ct0` 时默认用 **twscrape**。它走媒体时间线，能拿到每条视频里带码率的 MP4 变体，再由本工具重新排序。twscrape 会丢掉没有码率的变体，所以 HLS 播放列表通常不会出现；几乎所有普通视频仍有 MP4。调用前会设置 `TWS_TELEMETRY=0`，不让它把使用统计发到 PostHog。
 
-没有这两组 cookie、或指定 `--backend gallery-dl` 时，用 **gallery-dl** 的 `--simulate --dump-json` 读 `https://x.com/用户名/media`。`--simulate` 保证它不落盘视频。它每个媒体只留自己选出的那一个文件（按码率最高），因此 JSON 里往往只有一档。这一档的宽高如果 URL 里没有 `/宽x高/`，用的是接口给的原始画面尺寸。引用别人的媒体、转帖和图片会被丢掉。不要把 gallery-dl 设成 `videos=ytdl`，那会改走 yt-dlp，拿不到变体列表。
+没有这两组 cookie、或指定 `--backend gallery-dl` 时，用 **gallery-dl** 的 `--simulate --dump-json` 读 `https://x.com/用户名/media`。`--simulate` 保证它不落盘视频。它每个媒体只留自己选出的那一个文件（按码率最高），因此 JSON 里往往只有一档。这一档的宽高如果 URL 里没有 `/宽x高/`，用的是接口给的原始画面尺寸。图片会被丢掉；转帖只有在 `--include-retweets` 或 `--keep-foreign-videos` 打开后才采集，引用媒体取决于 gallery-dl 自己是否返回。不要把 gallery-dl 设成 `videos=ytdl`，那会改走 yt-dlp，拿不到变体列表。
 
 yt-dlp 只能按单条帖子工作，不能单独完成「整个账号」的收集，所以这里不用它做主采集器。
 
@@ -93,9 +94,10 @@ yt-dlp 只能按单条帖子工作，不能单独完成「整个账号」的收�
 
 ## 不会收进目录的内容
 
-- 转帖 / 转发别人的帖，除非加上 `--include-retweets`。
+- 转帖 / 转发别人的帖，除非加上 `--include-retweets` 或 `--keep-foreign-videos`。
 - 没有可播放视频的帖（纯文字、只有图片）。
-- 嵌了别人上传的视频，而这条不是你打开保留的转帖。
+- 嵌了别人上传的视频，除非加上 `--keep-foreign-videos`。
+- 正文只有指向别人 `/video/` 的链接、自己没有任何媒体附件的帖子：目前不会解析正文链接再读取被链接原帖的视频。
 - 涉及未成年人或看起来未满 21 岁的性、恋爱、剥削内容，以及萝莉、正太、幼女、loli、lolicon、shota、csam 这类标签。单独的「lolita」时装描述会保留；它和色情词一起出现才会去掉。未满 21 岁只有和色情词同时出现才去掉。带孩子去博物馆这类非性内容会保留。其他成人内容保留。
 - 被这条规则跳过的帖子只在终端打印 id，不打印正文。
 

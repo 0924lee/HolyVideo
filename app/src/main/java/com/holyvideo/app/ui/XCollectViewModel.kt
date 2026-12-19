@@ -81,6 +81,7 @@ class XCollectViewModel(app: Application) : AndroidViewModel(app) {
         remember: Boolean,
         skipReplies: Boolean,
         includeRetweets: Boolean,
+        keepForeignVideos: Boolean,
         limit: Int,
     ) {
         if (_ui.value.running) return
@@ -100,6 +101,7 @@ class XCollectViewModel(app: Application) : AndroidViewModel(app) {
                             session = session,
                             includeRetweets = includeRetweets,
                             skipReplies = skipReplies,
+                            keepForeignVideos = keepForeignVideos,
                             limit = limit,
                         ),
                     ) { line ->

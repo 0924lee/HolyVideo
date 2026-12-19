@@ -16,6 +16,7 @@ class XCollectCopyTest {
             XCollectCopy.remember,
             XCollectCopy.skipReplies,
             XCollectCopy.includeRetweets,
+            XCollectCopy.keepForeignVideos,
             XCollectCopy.limitHint,
             XCollectCopy.handleHint,
             XCollectCopy.saved,
@@ -27,6 +28,7 @@ class XCollectCopyTest {
             XCollectCopy.cookieHint,
             XCollectCopy.remember,
             XCollectCopy.includeRetweets,
+            XCollectCopy.keepForeignVideos,
             XCollectCopy.limitHint,
             XCollectCopy.saved,
         ).joinToString("\n")
@@ -58,6 +60,9 @@ class XCollectCopyTest {
         assertTrue(help.contains("ct0"))
         assertTrue(help.contains("加密存在这台手机"))
         assertTrue(help.contains("包含转帖默认不要"))
+        assertTrue(help.contains("保留他人来源视频默认不要"))
+        assertTrue(help.contains("只贴别人视频链接"))
+        assertTrue(help.contains("不会回头读取"))
         assertTrue(help.contains("直到接口停止"))
         assertTrue(help.contains("3200"))
         assertTrue(help.contains("403"))
