@@ -1,0 +1,67 @@
+name: Bug 报告
+description: 报告 HolyVideo 的问题或异常
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先搜索已有 Issue，确认问题没有被报告过。
+        使用问题请前往 Discussions，安全漏洞请不要公开提 Issue。
+
+  - type: input
+    id: version
+    attributes:
+      label: HolyVideo 版本号
+      description: 可在应用「设置 - 关于」中查看，例如 1.7.257。
+      placeholder: 例如 1.7.257
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: 设备型号与 Android/系统版本
+      description: 例如手机型号、系统版本。
+      placeholder: 例如 Xiaomi 15 / Android 16
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 请按顺序写清触发问题的操作步骤。
+      placeholder: |
+        1. 打开 ...
+        2. 点击 ...
+        3. 出现 ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果
+      description: 你期望应用表现出什么行为？
+      placeholder: 我期望……
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      description: 实际发生了什么？是否每次都出现？
+      placeholder: 实际上……
+    validations:
+      required: true
+
+  - type: textarea
+    id: attachments
+    attributes:
+      label: 截图或调试日志（可选）
+      description: 可拖入截图、录屏链接或粘贴日志；请先移除其中的账号、Cookie、密钥等敏感信息。
+      placeholder: 在此粘贴截图、链接或日志……
+    validations:
+      required: false

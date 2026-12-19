@@ -1,8 +1,12 @@
-# 手动跑 Android 单元测试，并打出 nodebug APK。
+# 跑 Android 单元测试，并打出 nodebug APK。
 #
-# 触发：只有 workflow_dispatch。不要在 pull_request 或 push 上自动跑这套重型任务。
-# GitHub 要等这个文件进入默认分支 main 之后，Actions 页面才会出现「Run workflow」。
-# 出现之后可以选分支再跑。
+# 触发：
+# - workflow_dispatch：在 Actions 页面手动触发，可选择分支、测试/打包开关和版本覆盖。
+#   GitHub 要等这个文件进入默认分支 main 之后，Actions 页面才会出现「Run workflow」。
+# - push 到 main：自动触发，默认跑单元测试并打包 nodebug APK。
+# - pull_request 到 main：自动触发，默认跑单元测试并打包 nodebug APK。
+#   不读取 secrets，来自 fork 的 PR 也能运行；缓存写入在只读 token 下会降级为只读。
+# 纯文档/模板改动由 paths-ignore 跳过，不触发；本工作流文件本身的改动始终会触发。
 #
 # 工具链和任务按仓库现状：
 # - AGP 9.5.3，CI 运行 JDK 21；app 的 compileOptions / jvmTarget 仍是 17
@@ -14,7 +18,8 @@
 # android-ci.init.gradle 会为每条单元测试打一行通过、失败或跳过。
 # 检出、安装 JDK、安装 SDK、上传产物这些短步骤不打心跳。
 # 版本默认也按仓库现状。version_name 与 version_code 成对填写时，
-# 只在 runner 工作区临时覆盖，不提交回仓库。两个都留空则不覆盖。
+# 只在 runner 工作区临时覆盖，不提交回仓库。两个都留空则不覆盖；
+# 自动触发没有版本输入，因此总是按仓库现状构建。
 #
 # 签名：app/build.gradle.kts 里 nodebug 使用 debug 签名配置。
 # 本工作流不放入 keystore、密码或任何 secret，也不配置交付签名。
@@ -52,11 +57,36 @@ on:
         type: string
         required: false
         default: ""
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "docs/**"
+      - "README.md"
+      - "CONTRIBUTING.md"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/PULL_REQUEST_TEMPLATE.md"
+      - ".github/CODEOWNERS"
+  pull_request:
+    branches:
+      - main
+    paths-ignore:
+      - "docs/**"
+      - "README.md"
+      - "CONTRIBUTING.md"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/PULL_REQUEST_TEMPLATE.md"
+      - ".github/CODEOWNERS"
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
+  cancel-in-progress: "${{ github.ref != 'refs/heads/main' }}"
 
 permissions:
+  # 只读即可。setup-java 推荐 contents: read；缓存由 Actions 缓存服务管理，
+  # 不需要 actions: write。fork PR 的只读 token 会让缓存写入降级为只读，
+  # 但不会导致工作流失败；本工作流不使用任何 secrets。
   contents: read
-  # setup-java 的 Gradle 缓存和 Robolectric 缓存需要写入 Actions cache。
-  actions: write
 
 jobs:
   android:
@@ -67,8 +97,10 @@ jobs:
     timeout-minutes: 150
     env:
       # boolean 输入在 shell 和 if 里统一成字符串 true/false。
-      RUN_TESTS: ${{ inputs.run_tests }}
-      ASSEMBLE_APK: ${{ inputs.assemble_apk }}
+      # 自动触发（push / pull_request）没有 inputs，默认两个开关都是 true；
+      # workflow_dispatch 时仍尊重用户选择（包括显式选 false）。
+      RUN_TESTS: "${{ github.event_name != 'workflow_dispatch' || inputs.run_tests }}"
+      ASSEMBLE_APK: "${{ github.event_name != 'workflow_dispatch' || inputs.assemble_apk }}"
 
     steps:
       - name: 两个开关都关闭时直接失败
@@ -225,8 +257,8 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
           HV_TEST_OUTCOME: ${{ steps.unit_test.outcome }}
           HV_ASSEMBLE_OUTCOME: ${{ steps.assemble.outcome }}
-          HV_RUN_TESTS: ${{ inputs.run_tests }}
-          HV_ASSEMBLE_APK: ${{ inputs.assemble_apk }}
+          HV_RUN_TESTS: ${{ env.RUN_TESTS }}
+          HV_ASSEMBLE_APK: ${{ env.ASSEMBLE_APK }}
           HV_GIT_REF: ${{ github.ref_name }}
           HV_GIT_SHA: ${{ github.sha }}
           HV_RUN_ID: ${{ github.run_id }}

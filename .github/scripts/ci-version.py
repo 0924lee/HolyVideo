@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# 手动 Android CI 的临时版本覆盖，以及 ci-metadata.json。
+# Android CI 的临时版本覆盖，以及 ci-metadata.json。
 #
 # apply：读出仓库里的 versionName / versionCode。两个输入都空则不改文件。
 #        两个都填写则只改 runner 工作区里钉住当前版本的位置，并写出
