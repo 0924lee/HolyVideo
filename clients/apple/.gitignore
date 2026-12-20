@@ -1,0 +1,17 @@
+# XcodeGen 生成产物
+*.xcodeproj
+Frameworks/
+*.xcframework
+
+# 构建与 SwiftPM 缓存
+build/
+DerivedData/
+.build/
+.swiftpm/
+*.ipa
+
+# Xcode 用户数据
+xcuserdata/
+*.xcuserstate
+*.xcuserdatad/
+.DS_Store

@@ -12,6 +12,8 @@
 
 环境：Rust 1.85+（本机验证 1.100.1）、C 编译器（`rusqlite` bundled SQLite 与 `rquickjs-sys` QuickJS 编译需要）、网络首次拉取 crates.io 依赖。
 
+> Apple 平台说明：`hv-plugin` 为 `rquickjs` 启用了 `bindgen` feature，用于给 `rquickjs-sys` 未预置绑定的 iOS 目标（`aarch64-apple-ios`、`aarch64-apple-ios-sim`）生成绑定；在 macOS 上交叉编译 iOS 需要 Xcode 自带 libclang（可设置 `LIBCLANG_PATH` 指向 `$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib`）。`hv-telegram` 在 iOS 上不动态加载 tdjson，调用 `telegram.tdjson_status` 会返回明确的未加载说明。
+
 ```bash
 cd core
 cargo check --workspace

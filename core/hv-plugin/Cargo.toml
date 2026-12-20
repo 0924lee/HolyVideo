@@ -23,4 +23,4 @@ hmac = "0.12"
 aes = "0.8"
 aes-gcm = "0.10"
 rand = "0.8"
-rquickjs = "0.15"
+rquickjs = { version = "0.15", features = ["bindgen"] }

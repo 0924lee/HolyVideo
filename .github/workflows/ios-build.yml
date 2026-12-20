@@ -1,0 +1,140 @@
+name: iOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/multiplatform-rust-core
+    paths:
+      - 'core/**'
+      - 'clients/apple/**'
+      - '.github/workflows/ios-build.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios:
+    name: iOS unsigned build and test
+    runs-on: macos-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust (stable, Apple targets)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Core cargo test
+        working-directory: core
+        run: cargo test --workspace
+
+      - name: Build hv_core for iOS device and simulator
+        working-directory: core
+        run: |
+          set -euo pipefail
+          # rquickjs-sys 需要 bindgen 为 iOS 目标生成绑定；显式指向 Xcode 自带 libclang。
+          LIBCLANG_DIR="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          if [ -d "$LIBCLANG_DIR" ]; then
+            export LIBCLANG_PATH="$LIBCLANG_DIR"
+          fi
+          export IPHONEOS_DEPLOYMENT_TARGET=16.0
+          cargo build --release -p hv-ffi --target aarch64-apple-ios
+          cargo build --release -p hv-ffi --target aarch64-apple-ios-sim
+
+      - name: Build host hv_core for Swift tests
+        working-directory: core
+        run: |
+          cargo build --release -p hv-ffi
+          # 只保留静态库目录，避免 macOS 的 -lhv_core 优先链接同目录的 libhv_core.dylib。
+          mkdir -p target/host-static
+          cp target/release/libhv_core.a target/host-static/libhv_core.a
+          ls -lh target/host-static/libhv_core.a
+
+      - name: Package HvCore.xcframework
+        run: |
+          set -euo pipefail
+          mkdir -p clients/apple/Frameworks
+          rm -rf clients/apple/Frameworks/HvCore.xcframework
+          xcodebuild -create-xcframework \
+            -library core/target/aarch64-apple-ios/release/libhv_core.a \
+            -headers core/hv-ffi/include \
+            -library core/target/aarch64-apple-ios-sim/release/libhv_core.a \
+            -headers core/hv-ffi/include \
+            -output clients/apple/Frameworks/HvCore.xcframework
+          find clients/apple/Frameworks/HvCore.xcframework -maxdepth 3 -type f
+
+      - name: Swift package tests against real libhv_core
+        working-directory: clients/apple/HvCoreKit
+        env:
+          HV_CORE_LIB_DIR: ${{ github.workspace }}/core/target/host-static
+        run: swift test -Xlinker -L"$HV_CORE_LIB_DIR"
+
+      - name: Generate Xcode project
+        working-directory: clients/apple
+        run: xcodegen generate
+
+      - name: Build unsigned iOS app
+        working-directory: clients/apple
+        run: |
+          set -o pipefail
+          mkdir -p build
+          xcodebuild -project HolyVideo.xcodeproj \
+            -scheme HolyVideo \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build | tee build/xcodebuild.log
+
+      - name: Package unsigned IPA
+        working-directory: clients/apple
+        run: |
+          set -euo pipefail
+          APP_PATH="$(find build/DerivedData/Build/Products/Release-iphoneos -maxdepth 1 -name 'HolyVideo.app' -type d | head -n 1)"
+          if [ -z "$APP_PATH" ]; then
+            echo "未找到 HolyVideo.app"
+            find build/DerivedData/Build/Products -maxdepth 3 -print || true
+            exit 1
+          fi
+          echo "APP_PATH=$APP_PATH"
+          test -f "$APP_PATH/Info.plist"
+          test -f "$APP_PATH/park_runtime.js"
+          test -f "$APP_PATH/leehaven.js"
+          FILE_INFO="$(file "$APP_PATH/HolyVideo")"
+          echo "$FILE_INFO"
+          case "$FILE_INFO" in
+            *Mach-O*) ;;
+            *) echo "可执行文件不是 Mach-O"; exit 1 ;;
+          esac
+          case "$FILE_INFO" in
+            *arm64*) ;;
+            *) echo "可执行文件不是 arm64"; exit 1 ;;
+          esac
+          rm -rf build/Payload HolyVideo-iOS-unsigned.ipa
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/HolyVideo.app
+          (cd build && zip -qry ../HolyVideo-iOS-unsigned.ipa Payload)
+          unzip -t HolyVideo-iOS-unsigned.ipa
+          unzip -l HolyVideo-iOS-unsigned.ipa > build/ipa-contents.txt
+          grep -q "Payload/HolyVideo.app/Info.plist" build/ipa-contents.txt
+          grep -q "Payload/HolyVideo.app/park_runtime.js" build/ipa-contents.txt
+          grep -q "Payload/HolyVideo.app/leehaven.js" build/ipa-contents.txt
+          ls -lh HolyVideo-iOS-unsigned.ipa
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: HolyVideo-iOS-unsigned
+          path: clients/apple/HolyVideo-iOS-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14

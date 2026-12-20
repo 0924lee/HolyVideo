@@ -75,28 +75,37 @@ impl DynamicTdJson {
 
     /// 尝试常见动态库文件名；可用 `HV_TDJSON_PATH` 指定绝对路径。
     pub fn load_default() -> Result<Self, TelegramError> {
-        if let Ok(path) = std::env::var("HV_TDJSON_PATH") {
-            if !path.trim().is_empty() {
-                return Self::load(path);
-            }
+        #[cfg(target_os = "ios")]
+        {
+            Err(TelegramError::Runtime(
+                "iOS 禁止应用动态加载未签名的 tdjson 动态库；请在宿主 Xcode 工程中静态集成 TDLib，并由平台壳持有 TdClientSession。".to_string(),
+            ))
         }
-        #[cfg(target_os = "windows")]
-        let names = ["tdjson.dll", "tdjson"];
-        #[cfg(target_os = "macos")]
-        let names = ["libtdjson.dylib", "libtdjson.dylib.1.8.0", "tdjson"];
-        #[cfg(all(unix, not(target_os = "macos")))]
-        let names = ["libtdjson.so", "libtdjson.so.1.8.0", "libtdjson"];
-        #[cfg(not(any(unix, target_os = "windows")))]
-        let names = ["tdjson"];
+        #[cfg(not(target_os = "ios"))]
+        {
+            if let Ok(path) = std::env::var("HV_TDJSON_PATH") {
+                if !path.trim().is_empty() {
+                    return Self::load(path);
+                }
+            }
+            #[cfg(target_os = "windows")]
+            let names = ["tdjson.dll", "tdjson"];
+            #[cfg(target_os = "macos")]
+            let names = ["libtdjson.dylib", "libtdjson.dylib.1.8.0", "tdjson"];
+            #[cfg(all(unix, not(target_os = "macos")))]
+            let names = ["libtdjson.so", "libtdjson.so.1.8.0", "libtdjson"];
+            #[cfg(not(any(unix, target_os = "windows")))]
+            let names = ["tdjson"];
 
-        let mut last_error = String::from("未尝试加载 TDLib。");
-        for name in names {
-            match Self::load(name) {
-                Ok(library) => return Ok(library),
-                Err(error) => last_error = error.to_string(),
+            let mut last_error = String::from("未尝试加载 TDLib。");
+            for name in names {
+                match Self::load(name) {
+                    Ok(library) => return Ok(library),
+                    Err(error) => last_error = error.to_string(),
+                }
             }
+            Err(TelegramError::Runtime(last_error))
         }
-        Err(TelegramError::Runtime(last_error))
     }
 
     pub fn detect() -> TdJsonStatus {

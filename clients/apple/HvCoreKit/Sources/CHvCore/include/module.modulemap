@@ -1,0 +1,4 @@
+module CHvCore {
+    header "hv_core.h"
+    export *
+}
