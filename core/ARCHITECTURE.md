@@ -6,6 +6,7 @@
 - **Windows（WinUI 3 / C#）、iOS（SwiftUI / Swift）、鸿蒙（ArkUI / ArkTS + ohos-rs）** 使用各自原生 UI，业务逻辑统一沉到 `core/`。
 - **Flutter leepark 保留**：现有 Flutter 代码保持原样；后续可按需通过 `dart:ffi` 或平台通道复用 `core/`。
 - **干净重写**：`core/` 代码对照 HolyVideo 自己的 `app/src/main/java/com/holyvideo/app/` 与 `rust/cms-tls/` 独立实现；未复制 HGhubX、Hentai-Park、FlClash/prism_ui、KernelSU 的源码或图标。
+- **许可证一致**：`core/` 与仓库根目录 `LICENSE` 一致，采用 **GPL-3.0-only**（`core/Cargo.toml` 的 `[workspace.package].license`，各 crate 继承）；从仓库内复制的 `park_runtime.js`、测试夹具与源码脚本同属本仓库 GPL-3.0-only 许可。
 - **真实可运行**：全部 crate 真实编译、真实执行测试（SQLite、rquickjs、真实本地 HTTP 代理、tdjson C-ABI 抽象、FFI v1 端到端）。
 
 ## 2. 分层与 Crate 依赖

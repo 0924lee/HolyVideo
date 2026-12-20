@@ -4,6 +4,10 @@
 
 详细架构、对照矩阵、平台能力边界与第 2 关接入方式见 [ARCHITECTURE.md](./ARCHITECTURE.md)。
 
+## 许可证
+
+`core/` 与 HolyVideo 仓库保持一致，采用 **GPL-3.0-only**（见仓库根目录 `LICENSE`），并已在 `core/Cargo.toml` 的 `[workspace.package]` 中声明，各 crate 通过 `license.workspace = true` 继承。
+
 ## 构建与测试
 
 环境：Rust 1.85+（本机验证 1.100.1）、C 编译器（`rusqlite` bundled SQLite 与 `rquickjs-sys` QuickJS 编译需要）、网络首次拉取 crates.io 依赖。
