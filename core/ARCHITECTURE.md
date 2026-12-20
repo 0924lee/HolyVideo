@@ -93,15 +93,15 @@
 
 ### 5.2 Windows（WinUI 3 / C#）
 
-- 将 `hv_ffi.dll`（`cdylib`）随 MSIX 分发，或用 `staticlib` 链接进 C++/WinRT 桥。
-- C#：`[DllImport("hv_ffi.dll", CallingConvention = CallingConvention.Cdecl)]` 声明 `hv_api_version/hv_session_create/hv_session_call/hv_string_free/...`；UTF-8 用 `Marshal.StringToCoTaskMemUTF8` / `Marshal.PtrToStringUTF8`；JSON 用 `System.Text.Json`；`hv_session_call` 的指针立即复制并释放。
+- 将 `hv_core.dll`（`cdylib`）随应用分发，或用 `staticlib` 链接进 C++/WinRT 桥。
+- C#：`[DllImport("hv_core.dll", CallingConvention = CallingConvention.Cdecl)]` 声明 `hv_api_version/hv_session_create/hv_session_call/hv_string_free/...`；UTF-8 用 `Marshal.StringToCoTaskMemUTF8` / `Marshal.PtrToStringUTF8`；JSON 用 `System.Text.Json`；`hv_session_call` 的指针立即复制并释放。
 - 第 2 关系统钥匙串：用 C#/C++ 实现 Credential Locker 并在 `hv-ffi` 增加桥接注入（或用本地加密文件 + DPAPI 作为过渡，但不能明文落盘）。
 - WebView2 负责需要浏览器验证的源；播放用 WinUI MediaPlayerElement / WebView2，本地地址来自 `proxy.add_route`。
 - UI 不直接做业务逻辑：目录/插件/收藏历史由 core 返回 JSON，C# ViewModel 渲染。
 
 ### 5.3 iOS（SwiftUI / Swift）
 
-- 将 `libhv_ffi.a` 做成 XCFramework 或通过 Swift Package 的 C target 暴露 `hv_core.h`；`import hv_core`。
+- 将 `libhv_core.a` 做成 XCFramework 或通过 Swift Package 的 C target 暴露 `hv_core.h`；`import hv_core`。
 - `OpaquePointer`/`UnsafePointer<CChar>` 调用 C 函数；`JSONDecoder` 解析信封；`Task.detached` 调同步接口或轮询 `hv_task_poll`；注意 Swift 字符串转 UTF-8 C 字符串（`strdup` + defer free）并释放返回指针。
 - Keychain 实现 `SecretStore`（service=`holyvideo.*`，account 用 SHA-256(账号) 或原始账号，值存 JSON/密钥字节）；第 2 关通过 FFI 桥接或 Swift 侧持有后注入。
 - `WKWebView` 负责 browser 模式；`AVPlayer` 播本地代理地址。SwiftUI 只负责界面与状态展示。
@@ -117,7 +117,7 @@
 ### 5.5 Flutter leepark
 
 - 保持现有 Flutter UI 与 Dart 逻辑不动；`core/` 与 `app/`、`leepark/` 在仓库中完全隔离。
-- 后续可通过 `dart:ffi`（`DynamicLibrary.open("libhv_ffi.so")` 等）调用同一 JSON 门面，或通过平台通道复用原生壳已初始化的 core。
+- 后续可通过 `dart:ffi`（`DynamicLibrary.open("libhv_core.so")` 等）调用同一 JSON 门面，或通过平台通道复用原生壳已初始化的 core。
 - Android 现有 `app/`（Miuix）与 `leepark/` 第 1 关零改动；若未来 Android 也接入 core，应新增桥接而非改动现有页面。
 
 ### 5.6 UniFFI 可选路线

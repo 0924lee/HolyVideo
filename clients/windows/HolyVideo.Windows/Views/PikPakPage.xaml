@@ -1,0 +1,126 @@
+<Page
+    x:Class="HolyVideo.Windows.Views.PikPakPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Padding="16" Spacing="10">
+            <StackPanel Spacing="2">
+                <TextBlock Text="PikPak" FontSize="24" FontWeight="SemiBold" />
+                <TextBlock
+                    Text="登录、分享链接解析、分享/文件详情 JSON 浏览、生成目录与直链播放。登录密码不会保存；会话令牌写入 Windows 凭据管理器。"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+            </StackPanel>
+
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="14">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="登录" FontWeight="SemiBold" />
+                    <Grid ColumnSpacing="10" RowSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <StackPanel Grid.Row="0" Grid.Column="0" Spacing="4">
+                            <TextBlock Text="clientId" />
+                            <TextBox x:Name="ClientIdBox" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="0" Grid.Column="1" Spacing="4">
+                            <TextBlock Text="clientSecret" />
+                            <PasswordBox x:Name="ClientSecretBox" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="1" Grid.Column="0" Spacing="4">
+                            <TextBlock Text="deviceId（可选）" />
+                            <TextBox x:Name="DeviceIdBox" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="1" Grid.Column="1" Spacing="4">
+                            <TextBlock Text="账号（邮箱/手机号）" />
+                            <TextBox x:Name="UsernameBox" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="2" Grid.Column="0" Spacing="4">
+                            <TextBlock Text="密码" />
+                            <PasswordBox x:Name="PasswordInputBox" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="2" Grid.Column="1" Spacing="4">
+                            <TextBlock Text="captchaToken（需要验证码时填写）" />
+                            <TextBox x:Name="CaptchaBox" />
+                        </StackPanel>
+                    </Grid>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="读取已保存配置" Click="OnLoadSavedClick" />
+                        <Button Content="登录" Click="OnSignInClick" />
+                    </StackPanel>
+                    <TextBlock x:Name="SignedInText" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </Border>
+
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="14">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="分享链接解析" FontWeight="SemiBold" />
+                    <TextBox x:Name="ShareInputBox" PlaceholderText="粘贴 https://mypikpak.com/s/... 链接" />
+                    <Button Content="解析分享链接" Click="OnParseShareClick" HorizontalAlignment="Left" />
+                    <TextBlock x:Name="ShareResultText" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="14">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="目录浏览（解析分享/文件 JSON）" FontWeight="SemiBold" />
+                    <TextBlock
+                        Text="v1 FFI 未暴露 PikPak 在线列表接口，这里解析从分享/文件接口得到的 JSON：分享信息、文件列表或文件详情。目录条目会显示在下方，可生成 HolyVideo 目录并导入主目录。"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <ComboBox x:Name="ParseKindCombo" Width="160" />
+                        <Button Content="解析 JSON" Click="OnParseJsonClick" />
+                    </StackPanel>
+                    <TextBox
+                        x:Name="JsonInputBox"
+                        AcceptsReturn="True"
+                        TextWrapping="Wrap"
+                        Height="110"
+                        PlaceholderText="粘贴 PikPak 分享/文件列表/文件详情响应 JSON" />
+                    <TextBlock x:Name="ListSummaryText" TextWrapping="Wrap" FontWeight="SemiBold" />
+                    <StackPanel x:Name="FilesPanel" Spacing="4" />
+                    <StackPanel x:Name="DetailPanel" Spacing="4" />
+
+                    <Grid ColumnSpacing="8" RowSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <StackPanel Grid.Row="0" Grid.Column="0" Spacing="4">
+                            <TextBlock Text="目录标题" />
+                            <TextBox x:Name="CatalogTitleBox" PlaceholderText="例如：片单名称" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="0" Grid.Column="1" Spacing="4">
+                            <TextBlock Text="账号/文件夹 id" />
+                            <TextBox x:Name="CatalogAccountBox" PlaceholderText="ownerId / 账号" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="1" Grid.Column="0" Spacing="4">
+                            <TextBlock Text="folderId" />
+                            <TextBox x:Name="CatalogFolderIdBox" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="1" Grid.Column="1" Spacing="4">
+                            <TextBlock Text="folderPath" />
+                            <TextBox x:Name="CatalogFolderPathBox" />
+                        </StackPanel>
+                    </Grid>
+                    <Button Content="用当前解析结果生成目录并导入主目录" Click="OnBuildCatalogClick" HorizontalAlignment="Left" />
+                </StackPanel>
+            </Border>
+
+            <TextBlock x:Name="StatusText" TextWrapping="Wrap" />
+            <TextBlock x:Name="ErrorText" TextWrapping="Wrap" Foreground="Red" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

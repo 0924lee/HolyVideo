@@ -31,7 +31,7 @@ cargo test -p hv-telegram
 cargo test -p hv-ffi
 ```
 
-`hv-ffi` 同时产出 `rlib`/`staticlib`/`cdylib`；C 头文件在 `hv-ffi/include/hv_core.h`。
+`hv-ffi` 同时产出 `rlib`/`staticlib`/`cdylib`（`[lib] name = "hv_core"`，因此 Windows 产物为 `hv_core.dll`、Linux 为 `libhv_core.so`）；C 头文件在 `hv-ffi/include/hv_core.h`。
 
 ## Crate 列表
 

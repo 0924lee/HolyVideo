@@ -1,0 +1,62 @@
+<Page
+    x:Class="HolyVideo.Windows.Views.PlayerPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+    <Grid Padding="16" RowSpacing="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Button Grid.Column="0" Content="返回" Click="OnBackClick" Margin="0,0,10,0" />
+            <StackPanel Grid.Column="1" Spacing="2">
+                <TextBlock x:Name="TitleText" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="SubtitleText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+            </StackPanel>
+        </Grid>
+
+        <Border Grid.Row="1" Background="Black" CornerRadius="6">
+            <Grid>
+                <MediaPlayerElement
+                    x:Name="PlayerElement"
+                    AreTransportControlsEnabled="False"
+                    AutoPlay="True"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch" />
+                <ProgressRing
+                    x:Name="LoadingRing"
+                    IsActive="False"
+                    Width="42"
+                    Height="42"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+
+        <StackPanel Grid.Row="2" Spacing="6">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="PositionText" Grid.Column="0" Text="00:00" VerticalAlignment="Center" Width="64" />
+                <Slider x:Name="ProgressSlider" Grid.Column="1" Minimum="0" Maximum="1" Value="0" Margin="8,0" />
+                <TextBlock x:Name="DurationText" Grid.Column="2" Text="00:00" VerticalAlignment="Center" Width="64" TextAlignment="Right" />
+                <ComboBox x:Name="RateCombo" Grid.Column="3" Width="92" Margin="10,0,0,0" SelectionChanged="OnRateChanged" />
+                <Button x:Name="FullScreenButton" Grid.Column="4" Content="全屏" Click="OnFullScreenClick" Margin="8,0,0,0" />
+            </Grid>
+            <TextBlock x:Name="StatusText" TextWrapping="Wrap" />
+            <TextBlock x:Name="ErrorText" TextWrapping="Wrap" Foreground="Red" />
+        </StackPanel>
+    </Grid>
+</Page>

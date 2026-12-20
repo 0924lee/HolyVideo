@@ -1,0 +1,76 @@
+<Page
+    x:Class="HolyVideo.Windows.Views.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Padding="16" Spacing="10">
+            <StackPanel Spacing="2">
+                <TextBlock Text="设置" FontSize="24" FontWeight="SemiBold" />
+                <TextBlock
+                    Text="主题、数据目录、日志导出、tdjson 与 LeePark 路径。敏感凭据由 Windows 凭据管理器保管，不在此处显示。"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+            </StackPanel>
+
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="14">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="外观" FontWeight="SemiBold" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="主题" VerticalAlignment="Center" />
+                        <ComboBox x:Name="ThemeCombo" Width="180" SelectionChanged="OnThemeChanged" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="14">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="数据目录" FontWeight="SemiBold" />
+                    <TextBlock
+                        Text="SQLite 数据库和导入的规范目录 JSON 会保存在此目录（默认 %LOCALAPPDATA%\HolyVideo\data）。修改后需要重启应用生效。"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        TextWrapping="Wrap" />
+                    <TextBox x:Name="DataDirBox" PlaceholderText="留空使用默认数据目录" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="保存数据目录" Click="OnSaveDataDirClick" />
+                    </StackPanel>
+                    <TextBlock x:Name="CurrentDataDirText" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </Border>
+
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="14">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="日志" FontWeight="SemiBold" />
+                    <TextBlock x:Name="LogPathText" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <Button Content="导出日志…" Click="OnExportLogClick" HorizontalAlignment="Left" />
+                </StackPanel>
+            </Border>
+
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="14">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="Telegram tdjson 路径" FontWeight="SemiBold" />
+                    <TextBox x:Name="TdJsonPathBox" PlaceholderText="tdjson.dll 完整路径（留空则搜索应用目录和 PATH）" />
+                    <Button Content="保存 tdjson 路径" Click="OnSaveTdJsonClick" HorizontalAlignment="Left" />
+                </StackPanel>
+            </Border>
+
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="14">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="LeePark（秘密基地）可执行文件路径" FontWeight="SemiBold" />
+                    <TextBox x:Name="LeeparkPathBox" PlaceholderText="leePark.exe 完整路径（留空则在应用同目录/leepark 子目录查找）" />
+                    <Button Content="保存 LeePark 路径" Click="OnSaveLeeparkClick" HorizontalAlignment="Left" />
+                </StackPanel>
+            </Border>
+
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="14">
+                <StackPanel Spacing="6">
+                    <TextBlock Text="关于 HolyVideo core" FontWeight="SemiBold" />
+                    <TextBlock x:Name="VersionText" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </Border>
+
+            <TextBlock x:Name="StatusText" TextWrapping="Wrap" />
+            <TextBlock x:Name="ErrorText" TextWrapping="Wrap" Foreground="Red" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

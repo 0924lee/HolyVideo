@@ -1,0 +1,10 @@
+bin/
+obj/
+**/bin/
+**/obj/
+publish/
+.vs/
+*.user
+native/win-x64/*.dll
+native/win-x64/*.lib
+native/win-x64/*.so

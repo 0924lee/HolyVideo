@@ -1,0 +1,98 @@
+<Page
+    x:Class="HolyVideo.Windows.Views.TelegramPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Padding="16" Spacing="10">
+            <StackPanel Spacing="2">
+                <TextBlock Text="Telegram" FontSize="24" FontWeight="SemiBold" />
+                <TextBlock
+                    Text="配置 tdjson 动态库路径，查看 tdjson 状态、登录授权状态机、链接解析与频道目录生成。"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+            </StackPanel>
+
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="14">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="tdjson 动态库" FontWeight="SemiBold" />
+                    <TextBox x:Name="TdJsonPathBox" PlaceholderText="例如 C:\Tools\tdjson\tdjson.dll（留空则搜索应用目录和 PATH）" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="保存路径" Click="OnSaveTdJsonClick" />
+                        <Button Content="检测 tdjson 状态" Click="OnDetectTdJsonClick" />
+                    </StackPanel>
+                    <TextBlock x:Name="TdJsonSummaryText" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </Border>
+
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="14">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="登录状态机（telegram.auth_phase）" FontWeight="SemiBold" />
+                    <TextBlock
+                        Text="v1 core 只提供 TDLib 状态机与解析（不包含真实 TDLib 会话驱动），因此这里展示阶段映射与流转，不接收手机号/验证码完成线上登录。真实会话由后续平台壳接入。"
+                        TextWrapping="Wrap"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock x:Name="StagesText" TextWrapping="Wrap" FontSize="12" Opacity="0.8" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <ComboBox x:Name="AuthPhaseCombo" Width="430" />
+                        <Button Content="转换阶段" Click="OnCheckPhaseClick" />
+                    </StackPanel>
+                    <TextBlock x:Name="AuthPhaseSummaryText" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="14">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="链接解析（telegram.links）" FontWeight="SemiBold" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBox x:Name="LinkInputBox" Width="360" PlaceholderText="https://t.me/频道/123 或 @username 或 t.me/c/..." />
+                        <Button Content="解析链接" Click="OnParseLinkClick" />
+                    </StackPanel>
+                    <TextBlock x:Name="LinkSummaryText" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="14">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="频道/媒体浏览与目录（telegram.catalog_document）" FontWeight="SemiBold" />
+                    <TextBlock
+                        Text="粘贴频道视频消息 JSON（数组），生成可导入主目录的 Telegram 目录。目录只保存 chat_id/message_id 引用，不含文件与登录信息；播放这些条目需要接入真实 TDLib 会话。"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        TextWrapping="Wrap" />
+                    <Grid ColumnSpacing="8" RowSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Spacing="4">
+                            <TextBlock Text="频道标题" />
+                            <TextBox x:Name="CatalogTitleBox" PlaceholderText="频道名" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock Text="username" />
+                            <TextBox x:Name="CatalogUsernameBox" PlaceholderText="demochan" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Spacing="4">
+                            <TextBlock Text="chatId" />
+                            <TextBox x:Name="CatalogChatIdBox" PlaceholderText="-1001234567890" />
+                        </StackPanel>
+                    </Grid>
+                    <TextBox
+                        x:Name="VideosJsonBox"
+                        AcceptsReturn="True"
+                        TextWrapping="Wrap"
+                        Height="170" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="生成目录" Click="OnBuildCatalogClick" />
+                        <Button Content="导入目录到主目录" Click="OnImportCatalogClick" />
+                    </StackPanel>
+                    <TextBlock x:Name="CatalogSummaryText" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <TextBlock x:Name="StatusText" TextWrapping="Wrap" />
+            <TextBlock x:Name="ErrorText" TextWrapping="Wrap" Foreground="Red" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>
