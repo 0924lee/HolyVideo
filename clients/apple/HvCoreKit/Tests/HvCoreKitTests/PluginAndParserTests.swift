@@ -153,7 +153,7 @@ final class PluginAndParserTests: XCTestCase {
         {"__typename":"Tweet","rest_id":"1880000000000000001","legacy":{"full_text":"hello","created_at":"Sun Feb 01 04:00:00 +0000 2026","extended_entities":{"media":[{"type":"video","id_str":"m1","media_url_https":"https://pbs.twimg.com/t.jpg","original_info":{"width":1280,"height":720},"video_info":{"duration_millis":15000,"variants":[{"bitrate":2000000,"content_type":"video/mp4","url":"https://video.twimg.com/a.mp4"}]}}]}}}
         """
         let timelineJSON = """
-        {"data":{"user":{"result":{"timeline_v2":{"timeline":{"instructions":[{"entries":[{"entryId":"tweet-1","content":{"itemContent":{"tweet_results":{"result":\(tweetResult)}}}},{"entryId":"cursor-bottom-1","content":{"cursorType":"Bottom","value":"cursor-2"}}]}]}}}}}
+        {"data":{"user":{"result":{"timeline_v2":{"timeline":{"instructions":[{"entries":[{"entryId":"tweet-1","content":{"itemContent":{"tweet_results":{"result":\(tweetResult)}}}},{"entryId":"cursor-bottom-1","content":{"cursorType":"Bottom","value":"cursor-2"}}]}]}}}}}}
         """
         let page = try await x.parseTimeline(json: timelineJSON)
         XCTAssertEqual(page.cursor, "cursor-2")
