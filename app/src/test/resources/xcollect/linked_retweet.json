@@ -1,0 +1,55 @@
+{
+  "data": {
+    "tweetResult": {
+      "result": {
+        "__typename": "Tweet",
+        "rest_id": "2115357184305647978",
+        "legacy": {
+          "id_str": "2115357184305647978",
+          "full_text": "RT @yymiao27: 被转推的视频",
+          "created_at": "Thu Nov 27 00:00:00 +0000 2025",
+          "retweeted_status_id_str": "2115357184000000001",
+          "entities": {
+            "urls": [],
+            "hashtags": []
+          },
+          "retweeted_status_result": {
+            "result": {
+              "__typename": "TweetWithVisibilityResults",
+              "tweet": {
+                "__typename": "Tweet",
+                "rest_id": "2115357184000000001",
+                "legacy": {
+                  "id_str": "2115357184000000001",
+                  "full_text": "被转推的视频",
+                  "created_at": "Thu Nov 27 00:00:00 +0000 2025",
+                  "extended_entities": {
+                    "media": [
+                      {
+                        "type": "video",
+                        "id_str": "2003",
+                        "source_user_id_str": "444",
+                        "media_url_https": "https://pbs.twimg.com/ext_tw_video_thumb/2003/pu/img/yymiao.jpg",
+                        "original_info": {"width": 1280, "height": 720},
+                        "video_info": {
+                          "duration_millis": 9000,
+                          "variants": [
+                            {
+                              "bitrate": 2176000,
+                              "content_type": "video/mp4",
+                              "url": "https://video.twimg.com/ext_tw_video/2003/pu/vid/1280x720/retweeted.mp4"
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

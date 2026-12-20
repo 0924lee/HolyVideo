@@ -1,0 +1,99 @@
+{
+  "data": {
+    "user": {
+      "result": {
+        "__typename": "User",
+        "rest_id": "111",
+        "timeline_v2": {
+          "timeline": {
+            "instructions": [
+              {
+                "type": "TimelineAddEntries",
+                "entries": [
+                  {
+                    "entryId": "tweet-2123000000000000003",
+                    "content": {
+                      "itemContent": {
+                        "tweet_results": {
+                          "result": {
+                            "__typename": "Tweet",
+                            "rest_id": "2123000000000000003",
+                            "legacy": {
+                              "id_str": "2123000000000000003",
+                              "full_text": "https://t.co/gone",
+                              "created_at": "Tue Dec 02 00:00:00 +0000 2025",
+                              "entities": {
+                                "urls": [
+                                  {
+                                    "url": "https://t.co/gone",
+                                    "expanded_url": "https://x.com/deleted/status/9000000000000000001/video/1"
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "entryId": "tweet-2123000000000000002",
+                    "content": {
+                      "itemContent": {
+                        "tweet_results": {
+                          "result": {
+                            "__typename": "Tweet",
+                            "rest_id": "2123000000000000002",
+                            "legacy": {
+                              "id_str": "2123000000000000002",
+                              "full_text": "https://t.co/locked",
+                              "created_at": "Tue Dec 02 01:00:00 +0000 2025",
+                              "entities": {
+                                "urls": [
+                                  {
+                                    "url": "https://t.co/locked",
+                                    "expanded_url": "https://x.com/protected/status/9000000000000000002/video/1"
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "entryId": "tweet-2123000000000000001",
+                    "content": {
+                      "itemContent": {
+                        "tweet_results": {
+                          "result": {
+                            "__typename": "Tweet",
+                            "rest_id": "2123000000000000001",
+                            "legacy": {
+                              "id_str": "2123000000000000001",
+                              "full_text": "https://t.co/oklink",
+                              "created_at": "Tue Dec 02 02:00:00 +0000 2025",
+                              "entities": {
+                                "urls": [
+                                  {
+                                    "url": "https://t.co/oklink",
+                                    "expanded_url": "https://x.com/_yvkqQAQ/status/2120515550933881154/video/1"
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

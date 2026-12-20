@@ -31,6 +31,13 @@ internal data class XRawPost(
     val possiblySensitive: Boolean,
     val hashtags: List<String>,
     val videos: List<XRawVideo>,
+    val linkStatusIds: List<String> = emptyList(),
+)
+
+internal data class XLinkedTweet(
+    val videos: List<XRawVideo>,
+    val caption: String,
+    val hashtags: List<String>,
 )
 
 internal data class XUserProfile(
@@ -45,6 +52,10 @@ internal data class XTimelinePage(
 )
 
 internal object XTimeline {
+    private val statusUrl = Regex(
+        """(?i)(?:https?://)?(?:www\.|mobile\.)?(?:x\.com|twitter\.com)/(?:[A-Za-z0-9_]{1,15}|i/web)/status(?:es)?/([0-9]+)""",
+    )
+
     fun user(root: JsonObject): XUserProfile? {
         val result = root.obj("data")?.obj("user")?.obj("result") ?: return null
         if (result.str("__typename") == "UserUnavailable") return null
@@ -58,7 +69,7 @@ internal object XTimeline {
         return XUserProfile(id, name.removePrefix("@"), locked)
     }
 
-    fun page(root: JsonElement): XTimelinePage {
+    fun page(root: JsonElement, keepForeignVideos: Boolean = false): XTimelinePage {
         val posts = mutableListOf<XRawPost>()
         var cursor: String? = null
         fun walk(element: JsonElement, insideQuote: Boolean) {
@@ -72,7 +83,7 @@ internal object XTimeline {
                         if (value.isNotBlank()) cursor = value
                     }
                     if (!insideQuote && looksLikeTweet(element)) {
-                        parseTweet(element)?.let { posts += it }
+                        parseTweet(element, keepForeignVideos)?.let { posts += it }
                         return
                     }
                     element.forEach { (key, child) ->
@@ -100,30 +111,27 @@ internal object XTimeline {
         return text.isNotBlank() || media
     }
 
-    private fun parseTweet(raw: JsonObject): XRawPost? {
+    private fun parseTweet(raw: JsonObject, keepForeignVideos: Boolean): XRawPost? {
         val tweet = if (raw.str("__typename") == "TweetWithVisibilityResults") raw.obj("tweet") ?: return null else raw
         val legacy = tweet.obj("legacy")
         val id = tweet.str("rest_id").ifBlank { legacy?.str("id_str").orEmpty() }
         if (id.isBlank()) return null
-        val note = tweet.obj("note_tweet")
-            ?.obj("note_tweet_results")
-            ?.obj("result")
-            ?.str("text")
-            .orEmpty()
+        val note = noteText(tweet)
         val caption = note.ifBlank { legacy?.str("full_text").orEmpty() }.ifBlank { tweet.str("full_text") }
         val created = legacy?.str("created_at").orEmpty().ifBlank { tweet.str("created_at") }
         val retweetId = legacy?.str("retweeted_status_id_str").orEmpty().ifBlank { tweet.str("retweeted_status_id_str") }
         val replyId = legacy?.str("in_reply_to_status_id_str").orEmpty().ifBlank { tweet.str("in_reply_to_status_id_str") }
         val hashtags = hashtagsOf(legacy?.obj("entities")) + hashtagsOf(tweet.obj("entities"))
         val own = videosOf(tweet)
-        val videos = if (own.isNotEmpty()) {
-            own
-        } else if (retweetId.isNotBlank()) {
-            val inner = tweet.obj("retweeted_status_result")?.obj("result")
-                ?: legacy?.obj("retweeted_status_result")?.obj("result")
-            if (inner == null) emptyList() else videosOf(inner)
-        } else {
-            emptyList()
+        val videos = when {
+            own.isNotEmpty() -> own
+            keepForeignVideos -> nestedVideos(tweet)
+            retweetId.isNotBlank() -> {
+                val inner = tweet.obj("retweeted_status_result")?.obj("result")
+                    ?: legacy?.obj("retweeted_status_result")?.obj("result")
+                if (inner == null) emptyList() else videosOf(inner)
+            }
+            else -> emptyList()
         }
         return XRawPost(
             id = id,
@@ -134,7 +142,120 @@ internal object XTimeline {
             possiblySensitive = legacy?.bool("possibly_sensitive") ?: tweet.bool("possibly_sensitive"),
             hashtags = hashtags.distinct(),
             videos = videos,
+            linkStatusIds = linkIdsOf(tweet, legacy),
         )
+    }
+
+    /**
+     * Unwrap a TweetResultByRestId response. The linked post may be wrapped in
+     * TweetWithVisibilityResults, be a retweet, or only quote the post with the video.
+     */
+    fun linkedTweet(root: JsonObject): XLinkedTweet? {
+        val result = root.obj("data")?.obj("tweetResult")?.obj("result") ?: return null
+        val tweet = unwrapTweet(result) ?: return null
+        if (isUnavailable(tweet)) return null
+        val legacy = tweet.obj("legacy")
+        val id = tweet.str("rest_id").ifBlank { legacy?.str("id_str").orEmpty() }
+        if (id.isBlank()) return null
+        val caption = noteText(tweet).ifBlank { legacy?.str("full_text").orEmpty() }.ifBlank { tweet.str("full_text") }
+        val hashtags = hashtagsOf(legacy?.obj("entities")) + hashtagsOf(tweet.obj("entities"))
+        return XLinkedTweet(
+            videos = videosFromResult(tweet, includeQuoted = true),
+            caption = caption,
+            hashtags = hashtags.distinct(),
+        )
+    }
+
+    private fun nestedVideos(tweet: JsonObject): List<XRawVideo> {
+        val legacy = tweet.obj("legacy")
+        val retweeted = resultObject(tweet.obj("retweeted_status_result") ?: legacy?.obj("retweeted_status_result"))
+        if (retweeted != null) {
+            val videos = videosFromResult(retweeted, includeQuoted = true, depth = 1)
+            if (videos.isNotEmpty()) return videos
+        }
+        val quoted = resultObject(
+            tweet.obj("quoted_status_result")
+                ?: legacy?.obj("quoted_status_result")
+                ?: tweet.obj("quoted_status"),
+        )
+        return if (quoted == null) emptyList() else videosFromResult(quoted, includeQuoted = true, depth = 1)
+    }
+
+    private fun videosFromResult(result: JsonObject?, includeQuoted: Boolean, depth: Int = 0): List<XRawVideo> {
+        if (result == null || depth > 4) return emptyList()
+        val tweet = unwrapTweet(result) ?: return emptyList()
+        if (isUnavailable(tweet)) return emptyList()
+        val own = videosOf(tweet)
+        if (own.isNotEmpty()) return own
+        val legacy = tweet.obj("legacy")
+        val retweeted = resultObject(tweet.obj("retweeted_status_result") ?: legacy?.obj("retweeted_status_result"))
+        if (retweeted != null) {
+            val nested = videosFromResult(retweeted, includeQuoted, depth + 1)
+            if (nested.isNotEmpty()) return nested
+        }
+        if (includeQuoted) {
+            val quoted = resultObject(
+                tweet.obj("quoted_status_result")
+                    ?: legacy?.obj("quoted_status_result")
+                    ?: tweet.obj("quoted_status"),
+            )
+            if (quoted != null) {
+                val nested = videosFromResult(quoted, includeQuoted, depth + 1)
+                if (nested.isNotEmpty()) return nested
+            }
+        }
+        return emptyList()
+    }
+
+    private fun resultObject(value: JsonObject?): JsonObject? {
+        if (value == null) return null
+        return value.obj("result") ?: value
+    }
+
+    private fun unwrapTweet(raw: JsonObject): JsonObject? {
+        return if (raw.str("__typename") == "TweetWithVisibilityResults") {
+            raw.obj("tweet")?.let { unwrapTweet(it) }
+        } else {
+            raw
+        }
+    }
+
+    private fun isUnavailable(tweet: JsonObject): Boolean {
+        val type = tweet.str("__typename")
+        return type == "TweetTombstone" || type == "TweetUnavailable"
+    }
+
+    private fun noteResult(tweet: JsonObject): JsonObject? =
+        tweet.obj("note_tweet")?.obj("note_tweet_results")?.obj("result")
+
+    private fun noteText(tweet: JsonObject): String = noteResult(tweet)?.str("text").orEmpty()
+
+    private fun linkIdsOf(tweet: JsonObject, legacy: JsonObject?): List<String> {
+        val ids = linkedSetOf<String>()
+        val entityUrls = listOfNotNull(
+            legacy?.obj("entities")?.arr("urls"),
+            tweet.obj("entities")?.arr("urls"),
+            noteResult(tweet)?.obj("entity_set")?.arr("urls"),
+        )
+        for (urls in entityUrls) {
+            for (element in urls) {
+                val expanded = (element as? JsonObject)?.str("expanded_url").orEmpty()
+                if (expanded.isNotBlank()) {
+                    statusUrl.findAll(expanded).forEach { ids += it.groupValues[1] }
+                }
+            }
+        }
+        if (ids.isEmpty()) {
+            val texts = listOf(
+                legacy?.str("full_text").orEmpty(),
+                tweet.str("full_text"),
+                noteText(tweet),
+            )
+            for (text in texts) {
+                statusUrl.findAll(text).forEach { ids += it.groupValues[1] }
+            }
+        }
+        return ids.toList()
     }
 
     private fun videosOf(tweet: JsonObject): List<XRawVideo> {
