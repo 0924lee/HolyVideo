@@ -344,6 +344,39 @@ public sealed class FfiSmokeTests
                 var bytes = Encoding.ASCII.GetBytes(response);
                 await stream.WriteAsync(bytes, timeout.Token);
                 await stream.FlushAsync(timeout.Token);
+
+                // 优雅半关闭：先发 FIN，再继续读取直到对端（ureq/代理）关闭或短暂超时，
+                // 避免 Windows 在接收缓冲区仍有未读数据时直接 Dispose 触发 RST，
+                // 导致代理或 HttpClient 读到 WSAECONNABORTED。
+                try
+                {
+                    tcp.Client.Shutdown(SocketShutdown.Send);
+                }
+                catch (SocketException)
+                {
+                    // 对端已经关闭时忽略。
+                }
+
+                try
+                {
+                    using var drainTimeout = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+                    drainTimeout.CancelAfter(TimeSpan.FromSeconds(2));
+                    var drain = new byte[256];
+                    while (await stream.ReadAsync(drain.AsMemory(0, drain.Length), drainTimeout.Token) > 0)
+                    {
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    // 对端未及时关闭连接时，超时后正常释放 socket。
+                }
+                catch (IOException)
+                {
+                    // 对端重置或关闭连接属于正常收尾。
+                }
+                catch (SocketException)
+                {
+                }
             }
             catch (OperationCanceledException)
             {
