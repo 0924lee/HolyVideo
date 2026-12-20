@@ -1,4 +1,5 @@
 using HolyVideo.Windows.Core.Services;
+using HolyVideo.Windows.Screenshot;
 using Microsoft.UI.Xaml;
 
 namespace HolyVideo.Windows;
@@ -20,6 +21,12 @@ public partial class App : Application
         CurrentWindow = new MainWindow();
         CurrentWindow.Activate();
         _ = ApplySavedThemeAsync();
+
+        var screenshotDirectory = ScreenshotOptions.GetScreenshotDirectory(Environment.GetCommandLineArgs());
+        if (!string.IsNullOrWhiteSpace(screenshotDirectory))
+        {
+            ScreenshotCoordinator.Start(CurrentWindow, screenshotDirectory);
+        }
     }
 
     private static async Task ApplySavedThemeAsync()

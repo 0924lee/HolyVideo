@@ -36,7 +36,16 @@ public sealed partial class MainWindow : Window
             SetPlayerFullScreen(false);
         }
 
-        Type pageType = tag switch
+        var pageType = PageTypeForTag(tag);
+        if (ContentFrame.CurrentSourcePageType != pageType)
+        {
+            ContentFrame.Navigate(pageType);
+        }
+    }
+
+    public static Type PageTypeForTag(string tag)
+    {
+        return tag switch
         {
             "favorites" => typeof(FavoritesPage),
             "history" => typeof(HistoryPage),
@@ -46,9 +55,29 @@ public sealed partial class MainWindow : Window
             "plugin" => typeof(PluginPage),
             "settings" => typeof(SettingsPage),
             "leepark" => typeof(LeeparkPage),
+            "catalog" => typeof(CatalogPage),
             _ => typeof(CatalogPage),
         };
+    }
 
+    /// <summary>截图模式使用：切换导航选中项并跳转到对应页面，不依赖用户点击事件。</summary>
+    public void NavigateForScreenshot(string tag)
+    {
+        if (_isPlayerFullScreen)
+        {
+            SetPlayerFullScreen(false);
+        }
+
+        foreach (var candidate in NavView.MenuItems.Concat(NavView.FooterMenuItems))
+        {
+            if (candidate is NavigationViewItem item && item.Tag is string itemTag && itemTag == tag)
+            {
+                NavView.SelectedItem = item;
+                break;
+            }
+        }
+
+        var pageType = PageTypeForTag(tag);
         if (ContentFrame.CurrentSourcePageType != pageType)
         {
             ContentFrame.Navigate(pageType);

@@ -1,0 +1,661 @@
+name: UI Screenshots
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios-screenshots:
+    name: iOS simulator UI screenshots
+    runs-on: macos-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust (stable, iOS targets)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Build hv_core for iOS and package HvCore.xcframework
+        run: |
+          set -euo pipefail
+          LIBCLANG_DIR="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          if [ -d "$LIBCLANG_DIR" ]; then
+            export LIBCLANG_PATH="$LIBCLANG_DIR"
+          fi
+          export IPHONEOS_DEPLOYMENT_TARGET=16.0
+          (cd core && cargo build --release -p hv-ffi --target aarch64-apple-ios-sim)
+          (cd core && cargo build --release -p hv-ffi --target aarch64-apple-ios)
+          mkdir -p clients/apple/Frameworks
+          rm -rf clients/apple/Frameworks/HvCore.xcframework
+          xcodebuild -create-xcframework \
+            -library core/target/aarch64-apple-ios/release/libhv_core.a \
+            -headers core/hv-ffi/include \
+            -library core/target/aarch64-apple-ios-sim/release/libhv_core.a \
+            -headers core/hv-ffi/include \
+            -output clients/apple/Frameworks/HvCore.xcframework
+          find clients/apple/Frameworks/HvCore.xcframework -maxdepth 3 -type f
+
+      - name: Generate Xcode project
+        working-directory: clients/apple
+        run: xcodegen generate
+
+      - name: Build unsigned iOS Simulator app
+        working-directory: clients/apple
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          xcodebuild -project HolyVideo.xcodeproj \
+            -scheme HolyVideo \
+            -configuration Release \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/DerivedData-sim \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build | tee build/xcodebuild-simulator.log
+          APP_PATH="$(find build/DerivedData-sim/Build/Products/Release-iphonesimulator -maxdepth 1 -name 'HolyVideo.app' -type d | head -n 1)"
+          if [ -z "$APP_PATH" ]; then
+            echo "未找到模拟器 HolyVideo.app"
+            find build/DerivedData-sim/Build/Products -maxdepth 3 -print || true
+            exit 1
+          fi
+          echo "APP_PATH=$APP_PATH"
+          test -f "$APP_PATH/Info.plist"
+          file "$APP_PATH/HolyVideo"
+          case "$(file "$APP_PATH/HolyVideo")" in
+            *arm64*) ;;
+            *) echo "模拟器可执行文件不是 arm64"; exit 1 ;;
+          esac
+
+      - name: Boot simulator, install app, capture screenshots
+        working-directory: clients/apple
+        run: |
+          set -euo pipefail
+          APP_PATH="$(find build/DerivedData-sim/Build/Products/Release-iphonesimulator -maxdepth 1 -name 'HolyVideo.app' -type d | head -n 1)"
+          if [ -z "$APP_PATH" ]; then
+            echo "未找到模拟器 HolyVideo.app"
+            exit 1
+          fi
+          BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist")"
+          if [ -z "$BUNDLE_ID" ]; then
+            echo "无法读取 CFBundleIdentifier"
+            exit 1
+          fi
+          echo "BUNDLE_ID=$BUNDLE_ID"
+          SIM_UDID="$(xcrun simctl list devices available -j | python3 -c '
+          import json
+          import sys
+
+          data = json.load(sys.stdin)
+          candidates = []
+          for runtime, devices in data.get("devices", {}).items():
+              if "iOS" not in runtime:
+                  continue
+              for device in devices:
+                  name = device.get("name", "")
+                  if device.get("isAvailable") and "iPhone" in name:
+                      candidates.append((runtime, name, device.get("udid", "")))
+          candidates.sort(reverse=True)
+          for runtime, name, udid in candidates:
+              print("候选模拟器: {} ({}, {})".format(name, udid, runtime), file=sys.stderr)
+          if not candidates:
+              sys.exit("未找到可用 iPhone 模拟器")
+          print(candidates[0][2])
+          ')"
+          if [ -z "$SIM_UDID" ]; then
+            echo "未选择到可用 iPhone 模拟器"
+            exit 1
+          fi
+          echo "SIM_UDID=$SIM_UDID"
+          xcrun simctl boot "$SIM_UDID" || true
+          xcrun simctl bootstatus "$SIM_UDID" -b
+          xcrun simctl install "$SIM_UDID" "$APP_PATH"
+
+          OUT_DIR="$GITHUB_WORKSPACE/screenshots/ios"
+          mkdir -p "$OUT_DIR"
+          LOG_FILE="$OUT_DIR/ios-screenshots.log"
+          : > "$LOG_FILE"
+          {
+            echo "BUNDLE_ID=$BUNDLE_ID"
+            echo "SIM_UDID=$SIM_UDID"
+            xcrun simctl list devices | grep -i "$SIM_UDID" || true
+          } >> "$LOG_FILE"
+
+          TABS=(library plugin collect leepark settings)
+          LABELS=("片库" "插件" "采集" "LeePark" "设置")
+          FAILED=0
+          for i in "${!TABS[@]}"; do
+            TAB="${TABS[$i]}"
+            LABEL="${LABELS[$i]}"
+            IDX="$(printf '%02d' $((i + 1)))"
+            PNG="$OUT_DIR/${IDX}-${TAB}.png"
+            echo "=== [${IDX}] ${TAB} (${LABEL}) ===" | tee -a "$LOG_FILE"
+            xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
+            sleep 1
+            if ! xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID" -hvScreenshotTab "$TAB" 2>&1 | tee -a "$LOG_FILE"; then
+              echo "launch 失败：$TAB" | tee -a "$LOG_FILE"
+              FAILED=$((FAILED + 1))
+              continue
+            fi
+            sleep 9
+            if ! xcrun simctl io "$SIM_UDID" screenshot "$PNG" 2>&1 | tee -a "$LOG_FILE"; then
+              echo "截图失败：$TAB" | tee -a "$LOG_FILE"
+              FAILED=$((FAILED + 1))
+              continue
+            fi
+            if [ ! -s "$PNG" ]; then
+              echo "截图文件为空：$PNG" | tee -a "$LOG_FILE"
+              FAILED=$((FAILED + 1))
+              continue
+            fi
+            ls -l "$PNG" | tee -a "$LOG_FILE"
+          done
+
+          xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
+          xcrun simctl shutdown "$SIM_UDID" >/dev/null 2>&1 || true
+
+          ls -lh "$OUT_DIR" | tee -a "$LOG_FILE"
+          if [ "$FAILED" -ne 0 ]; then
+            echo "有 ${FAILED} 个标签页截图失败" | tee -a "$LOG_FILE"
+            exit 1
+          fi
+
+      - name: Upload iOS UI screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-ui-screenshots
+          path: screenshots/ios/
+          if-no-files-found: warn
+          retention-days: 14
+
+  windows-screenshots:
+    name: Windows real-render UI screenshots
+    runs-on: windows-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust (stable, MSVC)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build hv_core.dll and place native artifacts
+        working-directory: core
+        shell: pwsh
+        run: |
+          cargo build --release -p hv-ffi
+          $releaseDir = Join-Path (Get-Location) 'target\release'
+          $source = Join-Path $releaseDir 'hv_core.dll'
+          if (-not (Test-Path $source)) {
+            $legacy = Join-Path $releaseDir 'hv_ffi.dll'
+            if (Test-Path $legacy) {
+              Copy-Item $legacy $source -Force
+            } else {
+              throw "未找到 hv_core.dll（或 hv_ffi.dll）：$releaseDir"
+            }
+          }
+          $nativeDir = Join-Path (Get-Location) '..\clients\windows\native\win-x64'
+          New-Item -ItemType Directory -Force -Path $nativeDir | Out-Null
+          $destination = Join-Path $nativeDir 'hv_core.dll'
+          Copy-Item $source $destination -Force
+          Get-FileHash $destination -Algorithm SHA256 | Format-List
+
+      - name: Publish self-contained Windows client
+        shell: pwsh
+        run: |
+          $publishDir = Join-Path (Get-Location) 'clients\windows\publish\win-x64'
+          if (Test-Path $publishDir) {
+            Remove-Item $publishDir -Recurse -Force
+          }
+          dotnet publish 'clients/windows/HolyVideo.Windows/HolyVideo.Windows.csproj' -c Release -r win-x64 --self-contained true -o $publishDir
+          $exe = Join-Path $publishDir 'HolyVideo.Windows.exe'
+          $native = Join-Path $publishDir 'hv_core.dll'
+          $runtimeAsset = Join-Path $publishDir 'Assets\park_runtime.js'
+          $sampleAsset = Join-Path $publishDir 'Assets\leehaven.js'
+          if (-not (Test-Path $exe)) { throw "发布目录缺少 HolyVideo.Windows.exe：$publishDir" }
+          if (-not (Test-Path $native)) { throw "发布目录缺少 hv_core.dll：$publishDir" }
+          if (-not (Test-Path $runtimeAsset)) { throw "发布目录缺少 Assets\park_runtime.js：$publishDir" }
+          if (-not (Test-Path $sampleAsset)) { throw "发布目录缺少 Assets\leehaven.js：$publishDir" }
+          Get-ChildItem $publishDir -Filter 'HolyVideo.Windows.exe' | Format-Table Name, Length
+          Get-ChildItem $publishDir -Filter 'hv_core.dll' | Format-Table Name, Length
+
+      - name: Capture Windows UI screenshots with diagnostics
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $workspace = (Get-Location).Path
+          $exe = Join-Path $workspace 'clients\windows\publish\win-x64\HolyVideo.Windows.exe'
+          $screenshotDir = Join-Path $workspace 'screenshots\windows'
+          if (Test-Path $screenshotDir) {
+            Remove-Item $screenshotDir -Recurse -Force
+          }
+          New-Item -ItemType Directory -Force -Path $screenshotDir | Out-Null
+          $diagLog = Join-Path $screenshotDir 'workflow-diagnostics.log'
+
+          function Write-Diag([string]$message) {
+            $line = "[{0}] {1}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff zzz'), $message
+            Add-Content -Path $diagLog -Value $line -Encoding UTF8
+            Write-Output $line
+          }
+
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -AssemblyName System.Windows.Forms
+
+          function Get-ScreenInfo {
+            try {
+              $parts = @()
+              foreach ($screen in [System.Windows.Forms.Screen]::AllScreens) {
+                $parts += ("{0} Bounds={1} WorkingArea={2} Primary={3}" -f $screen.DeviceName, $screen.Bounds, $screen.WorkingArea, $screen.Primary)
+              }
+              return ($parts -join '; ')
+            } catch {
+              return "Get-ScreenInfo failed: $($_.Exception.Message)"
+            }
+          }
+
+          function Get-PngStats([string]$path) {
+            $bitmap = $null
+            try {
+              $bitmap = New-Object -TypeName System.Drawing.Bitmap -ArgumentList $path
+              $w = $bitmap.Width
+              $h = $bitmap.Height
+              $stepX = [Math]::Max(1, [int]($w / 60))
+              $stepY = [Math]::Max(1, [int]($h / 40))
+              $samples = 0
+              $black = 0
+              $transparent = 0
+              $colors = New-Object 'System.Collections.Generic.Dictionary[long,int]'
+              for ($y = 0; $y -lt $h; $y += $stepY) {
+                for ($x = 0; $x -lt $w; $x += $stepX) {
+                  $c = $bitmap.GetPixel($x, $y)
+                  $samples++
+                  if ($c.A -eq 0) { $transparent++ }
+                  if ($c.R -lt 8 -and $c.G -lt 8 -and $c.B -lt 8) { $black++ }
+                  $key = ([long]$c.A * 16777216) + ([long]$c.R * 65536) + ([long]$c.G * 256) + [long]$c.B
+                  if ($colors.ContainsKey($key)) {
+                    $colors[$key] = $colors[$key] + 1
+                  } else {
+                    $colors[$key] = 1
+                  }
+                }
+              }
+              $dominant = 0
+              foreach ($value in $colors.Values) {
+                if ($value -gt $dominant) { $dominant = $value }
+              }
+              $dominantRatio = 1.0
+              $nonDominant = 0.0
+              $blackRatio = 1.0
+              $transparentRatio = 1.0
+              if ($samples -gt 0) {
+                $dominantRatio = $dominant / [double]$samples
+                $nonDominant = 1.0 - $dominantRatio
+                $blackRatio = $black / [double]$samples
+                $transparentRatio = $transparent / [double]$samples
+              }
+              $likelyBlank = ($samples -eq 0) -or ($colors.Count -le 1) -or ($nonDominant -lt 0.001) -or ($blackRatio -gt 0.999) -or ($transparentRatio -gt 0.999)
+              $bytes = (Get-Item $path).Length
+              return [pscustomobject]@{
+                Width = $w
+                Height = $h
+                Samples = $samples
+                UniqueColors = $colors.Count
+                DominantRatio = $dominantRatio
+                NonDominantRatio = $nonDominant
+                BlackRatio = $blackRatio
+                TransparentRatio = $transparentRatio
+                Bytes = $bytes
+                LikelyBlank = $likelyBlank
+                Error = ''
+              }
+            } catch {
+              return [pscustomobject]@{
+                Width = 0
+                Height = 0
+                Samples = 0
+                UniqueColors = 0
+                DominantRatio = 1.0
+                NonDominantRatio = 0.0
+                BlackRatio = 1.0
+                TransparentRatio = 1.0
+                Bytes = 0
+                LikelyBlank = $true
+                Error = $_.Exception.Message
+              }
+            } finally {
+              if ($bitmap -ne $null) { $bitmap.Dispose() }
+            }
+          }
+
+          function Format-PngStats($stats) {
+            $nonDominantPercent = [Math]::Round($stats.NonDominantRatio * 100.0, 3)
+            return ("{0}x{1} bytes={2} uniqueColors={3} nonBackground={4}% black={5:P2} transparent={6:P2} blank={7}" -f $stats.Width, $stats.Height, $stats.Bytes, $stats.UniqueColors, $nonDominantPercent, $stats.BlackRatio, $stats.TransparentRatio, $stats.LikelyBlank)
+          }
+
+          function Invoke-FallbackCapture([string]$exePath, [string]$outDir) {
+            Write-Diag "FALLBACK_BEGIN: launching app normally to capture current window via PrintWindow/CopyFromScreen"
+            $psi2 = New-Object System.Diagnostics.ProcessStartInfo
+            $psi2.FileName = $exePath
+            $psi2.Arguments = ''
+            $psi2.UseShellExecute = $false
+            $psi2.WorkingDirectory = Split-Path -Parent $exePath
+            $proc2 = [System.Diagnostics.Process]::Start($psi2)
+            if ($proc2 -eq $null) {
+              Write-Diag "FALLBACK_ERROR: failed to start process"
+              return
+            }
+            Write-Diag ("FALLBACK_START pid={0}" -f $proc2.Id)
+            $hwnd = [IntPtr]::Zero
+            $deadline = (Get-Date).AddSeconds(30)
+            while ((Get-Date) -lt $deadline) {
+              Start-Sleep -Milliseconds 500
+              try {
+                $proc2.Refresh()
+                if ($proc2.HasExited) {
+                  Write-Diag ("FALLBACK_ERROR: process exited early exitCode={0}" -f $proc2.ExitCode)
+                  break
+                }
+                if ($proc2.MainWindowHandle -ne [IntPtr]::Zero) {
+                  $hwnd = $proc2.MainWindowHandle
+                  break
+                }
+              } catch {}
+            }
+            if ($hwnd -eq [IntPtr]::Zero) {
+              Write-Diag "FALLBACK_ERROR: main window handle not found within 30s"
+              try { if (-not $proc2.HasExited) { $proc2.Kill() } } catch {}
+              return
+            }
+            Start-Sleep -Seconds 5
+            try { $proc2.Refresh() } catch {}
+            $windowTitle = ''
+            try { $windowTitle = $proc2.MainWindowTitle } catch {}
+            Write-Diag ("FALLBACK_WINDOW hwnd=0x{0:X} title='{1}'" -f $hwnd.ToInt64(), $windowTitle)
+
+            if (-not ('HolyVideoScreenCapture.NativeMethods' -as [type])) {
+              Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          namespace HolyVideoScreenCapture
+          {
+              public static class NativeMethods
+              {
+                  [StructLayout(LayoutKind.Sequential)]
+                  public struct RECT
+                  {
+                      public int Left;
+                      public int Top;
+                      public int Right;
+                      public int Bottom;
+                  }
+
+                  [DllImport("user32.dll")]
+                  public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+
+                  [DllImport("user32.dll")]
+                  public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint nFlags);
+
+                  [DllImport("user32.dll")]
+                  public static extern bool IsWindowVisible(IntPtr hWnd);
+              }
+          }
+          "@
+            }
+            $rect = New-Object HolyVideoScreenCapture.NativeMethods+RECT
+            $gotRect = [HolyVideoScreenCapture.NativeMethods]::GetWindowRect($hwnd, [ref]$rect)
+            if (-not $gotRect) {
+              Write-Diag "FALLBACK_ERROR: GetWindowRect failed"
+            } else {
+              $w = $rect.Right - $rect.Left
+              $h = $rect.Bottom - $rect.Top
+              $visible = $false
+              try { $visible = [HolyVideoScreenCapture.NativeMethods]::IsWindowVisible($hwnd) } catch {}
+              Write-Diag ("FALLBACK_RECT left={0} top={1} width={2} height={3} visible={4}" -f $rect.Left, $rect.Top, $w, $h, $visible)
+              if ($w -le 0 -or $h -le 0) {
+                Write-Diag "FALLBACK_ERROR: invalid window rect"
+              } else {
+                try {
+                  $bmp = New-Object -TypeName System.Drawing.Bitmap -ArgumentList $w, $h
+                  $graphics = [System.Drawing.Graphics]::FromImage($bmp)
+                  $hdc = $graphics.GetHdc()
+                  $printOk = [HolyVideoScreenCapture.NativeMethods]::PrintWindow($hwnd, $hdc, 2)
+                  $graphics.ReleaseHdc($hdc)
+                  $graphics.Dispose()
+                  $printPath = Join-Path $outDir 'fallback-printwindow.png'
+                  $bmp.Save($printPath, [System.Drawing.Imaging.ImageFormat]::Png)
+                  $bmp.Dispose()
+                  Write-Diag ("FALLBACK_PRINTWINDOW success={0} file={1}" -f $printOk, $printPath)
+                  if (Test-Path $printPath) {
+                    $stats = Get-PngStats $printPath
+                    Write-Diag ("FALLBACK_PRINTWINDOW_STATS {0}" -f (Format-PngStats $stats))
+                  }
+                } catch {
+                  Write-Diag ("FALLBACK_PRINTWINDOW_ERROR {0}" -f $_.Exception.Message)
+                }
+                try {
+                  $virtual = [System.Windows.Forms.SystemInformation]::VirtualScreen
+                  $srcLeft = [Math]::Max($virtual.Left, $rect.Left)
+                  $srcTop = [Math]::Max($virtual.Top, $rect.Top)
+                  $srcRight = [Math]::Min($virtual.Right, $rect.Right)
+                  $srcBottom = [Math]::Min($virtual.Bottom, $rect.Bottom)
+                  $srcW = $srcRight - $srcLeft
+                  $srcH = $srcBottom - $srcTop
+                  if ($srcW -gt 0 -and $srcH -gt 0) {
+                    $bmp2 = New-Object -TypeName System.Drawing.Bitmap -ArgumentList $srcW, $srcH
+                    $graphics2 = [System.Drawing.Graphics]::FromImage($bmp2)
+                    $graphics2.CopyFromScreen($srcLeft, $srcTop, 0, 0, (New-Object -TypeName System.Drawing.Size -ArgumentList $srcW, $srcH))
+                    $graphics2.Dispose()
+                    $copyPath = Join-Path $outDir 'fallback-copyscreen.png'
+                    $bmp2.Save($copyPath, [System.Drawing.Imaging.ImageFormat]::Png)
+                    $bmp2.Dispose()
+                    Write-Diag ("FALLBACK_COPYFROMSCREEN captured {0}x{1} from {2},{3} file={4}" -f $srcW, $srcH, $srcLeft, $srcTop, $copyPath)
+                    $stats2 = Get-PngStats $copyPath
+                    Write-Diag ("FALLBACK_COPYFROMSCREEN_STATS {0}" -f (Format-PngStats $stats2))
+                  } else {
+                    Write-Diag ("FALLBACK_COPYFROMSCREEN_ERROR: window is outside virtual screen {0}" -f $virtual)
+                  }
+                } catch {
+                  Write-Diag ("FALLBACK_COPYFROMSCREEN_ERROR {0}" -f $_.Exception.Message)
+                }
+              }
+            }
+            try {
+              if (-not $proc2.HasExited) {
+                $proc2.CloseMainWindow() | Out-Null
+                Start-Sleep -Seconds 2
+                $proc2.Refresh()
+                if (-not $proc2.HasExited) { $proc2.Kill() }
+              }
+            } catch {}
+            Write-Diag "FALLBACK_NOTE: fallback captured only the current initial page (CatalogPage), not per-page; see native per-page logs above."
+          }
+
+          Write-Diag ("PowerShellVersion={0}" -f $PSVersionTable.PSVersion)
+          Write-Diag ("User={0} Domain={1} SessionName={2}" -f $env:USERNAME, $env:USERDOMAIN, $env:SESSIONNAME)
+          try {
+            $currentProcess = [System.Diagnostics.Process]::GetCurrentProcess()
+            Write-Diag ("SessionId={0} UserInteractive={1}" -f $currentProcess.SessionId, [Environment]::UserInteractive)
+          } catch {
+            Write-Diag ("Read session info failed: {0}" -f $_.Exception.Message)
+          }
+          Write-Diag ("Screen: {0}" -f (Get-ScreenInfo))
+          try {
+            foreach ($gpu in (Get-CimInstance Win32_VideoController | Select-Object Name, CurrentHorizontalResolution, CurrentVerticalResolution, DriverVersion)) {
+              Write-Diag ("GPU: {0} {1}x{2} driver={3}" -f $gpu.Name, $gpu.CurrentHorizontalResolution, $gpu.CurrentVerticalResolution, $gpu.DriverVersion)
+            }
+          } catch {
+            Write-Diag ("Read GPU info failed: {0}" -f $_.Exception.Message)
+          }
+          if (-not (Test-Path $exe)) {
+            throw "Published executable not found: $exe"
+          }
+          Write-Diag ("EXE={0} size={1}" -f $exe, (Get-Item $exe).Length)
+
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          $psi.FileName = $exe
+          $psi.Arguments = ('--screenshot-dir "{0}"' -f $screenshotDir)
+          $psi.UseShellExecute = $false
+          $psi.RedirectStandardOutput = $true
+          $psi.RedirectStandardError = $true
+          $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+          $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+          $psi.WorkingDirectory = Split-Path -Parent $exe
+          $proc = New-Object System.Diagnostics.Process
+          $proc.StartInfo = $psi
+          $started = $proc.Start()
+          $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+          $stderrTask = $proc.StandardError.ReadToEndAsync()
+          Write-Diag ("NATIVE_START pid={0} args={1}" -f $proc.Id, $psi.Arguments)
+
+          $maxSeconds = 210
+          $nativeWatch = [System.Diagnostics.Stopwatch]::StartNew()
+          $nativeTimedOut = $false
+          $lastHandle = [IntPtr]::Zero
+          $nativeHandleObserved = $false
+          while (-not $proc.HasExited -and $nativeWatch.Elapsed.TotalSeconds -lt $maxSeconds) {
+            Start-Sleep -Seconds 2
+            try {
+              $proc.Refresh()
+              if (-not $proc.HasExited) {
+                $handle = $proc.MainWindowHandle
+                if ($handle -ne [IntPtr]::Zero -and $handle -ne $lastHandle) {
+                  $lastHandle = $handle
+                  $nativeHandleObserved = $true
+                  Write-Diag ("NATIVE_WINDOW hwnd=0x{0:X} title='{1}'" -f $handle.ToInt64(), $proc.MainWindowTitle)
+                }
+              }
+            } catch {
+              Write-Diag ("NATIVE_POLL_WARN {0}" -f $_.Exception.Message)
+            }
+          }
+          if (-not $nativeHandleObserved) {
+            Write-Diag "NATIVE_WINDOW hwnd=0 (MainWindowHandle was never non-zero; possible headless or non-interactive session)"
+          }
+          if (-not $proc.HasExited) {
+            $nativeTimedOut = $true
+            Write-Diag ("EXTERNAL_TIMEOUT native screenshot process exceeded {0}s, killing pid={1}" -f $maxSeconds, $proc.Id)
+            try { $proc.Kill() } catch { Write-Diag ("KILL_WARN {0}" -f $_.Exception.Message) }
+            Start-Sleep -Seconds 1
+            try { & taskkill.exe /PID $proc.Id /T /F 2>$null | Out-Null } catch {}
+            Start-Sleep -Seconds 2
+            try { $proc.Refresh() } catch {}
+            if (-not $proc.HasExited) {
+              try { $proc.Kill() } catch {}
+            }
+          }
+          try { $proc.WaitForExit(5000) | Out-Null } catch {}
+          $nativeExitCode = $null
+          try {
+            $nativeExitCode = $proc.ExitCode
+          } catch {
+            Write-Diag ("NATIVE_EXITCODE_WARN {0}" -f $_.Exception.Message)
+          }
+          try {
+            if ($stdoutTask.Wait(5000)) {
+              $stdoutText = $stdoutTask.Result
+              if ($stdoutText) { Set-Content -Path (Join-Path $screenshotDir 'process.stdout.log') -Value $stdoutText -Encoding UTF8 }
+            }
+          } catch {
+            Write-Diag ("STDOUT_COLLECT_WARN {0}" -f $_.Exception.Message)
+          }
+          try {
+            if ($stderrTask.Wait(5000)) {
+              $stderrText = $stderrTask.Result
+              if ($stderrText) { Set-Content -Path (Join-Path $screenshotDir 'process.stderr.log') -Value $stderrText -Encoding UTF8 }
+            }
+          } catch {
+            Write-Diag ("STDERR_COLLECT_WARN {0}" -f $_.Exception.Message)
+          }
+          $nativeExitCodeText = if ($nativeExitCode -eq $null) { 'null' } else { [string]$nativeExitCode }
+          Write-Diag ("NATIVE_DONE exitCode={0} timedOut={1} elapsed={2:n1}s" -f $nativeExitCodeText, $nativeTimedOut, $nativeWatch.Elapsed.TotalSeconds)
+          try {
+            $statusPath = Join-Path $screenshotDir 'screenshot-status.txt'
+            if (Test-Path $statusPath) {
+              $statusText = Get-Content -Path $statusPath -Raw -ErrorAction SilentlyContinue
+              if ($statusText) { Write-Diag ("APP_STATUS: {0}" -f ($statusText -replace "`r?`n", ' | ')) }
+            }
+          } catch {}
+
+          $nativePngs = @(Get-ChildItem -Path $screenshotDir -Filter '*.png' -File | Sort-Object Name)
+          $nativeAllBlank = $true
+          $nativeFailed = $false
+          if ($nativePngs.Count -eq 0) {
+            Write-Diag "NATIVE_PNG: none generated"
+            $nativeFailed = $true
+          } else {
+            foreach ($png in $nativePngs) {
+              $stats = Get-PngStats $png.FullName
+              if ($stats.Error) {
+                Write-Diag ("NATIVE_PNG {0}: stats failed: {1}" -f $png.Name, $stats.Error)
+                $nativeFailed = $true
+                continue
+              }
+              Write-Diag ("NATIVE_PNG {0}: {1}" -f $png.Name, (Format-PngStats $stats))
+              if (-not $stats.LikelyBlank) { $nativeAllBlank = $false }
+            }
+            if ($nativePngs.Count -lt 9) {
+              Write-Diag ("NATIVE_PNG_WARNING: expected 9 PNGs, found {0}" -f $nativePngs.Count)
+              $nativeFailed = $true
+            }
+          }
+
+          $needFallback = $nativeTimedOut -or $nativeFailed -or ($nativeExitCode -ne 0) -or $nativeAllBlank
+          if ($needFallback) {
+            Write-Diag ("FALLBACK_TRIGGERED timedOut={0} nativeExitCode={1} nativePngs={2} allBlank={3} failed={4}" -f $nativeTimedOut, $nativeExitCodeText, $nativePngs.Count, $nativeAllBlank, $nativeFailed)
+            Invoke-FallbackCapture $exe $screenshotDir
+          } else {
+            Write-Diag "NATIVE_RESULT_OK: all native RenderTargetBitmap screenshots look non-blank"
+          }
+
+          try {
+            $sessionText = (& query session 2>&1 | Out-String)
+            if ($sessionText) { Write-Diag ("QUERY_SESSION:`n{0}" -f $sessionText.Trim()) }
+          } catch {
+            Write-Diag ("QUERY_SESSION_WARN {0}" -f $_.Exception.Message)
+          }
+
+          $allPngs = @(Get-ChildItem -Path $screenshotDir -Filter '*.png' -File | Sort-Object Name)
+          $allOther = @(Get-ChildItem -Path $screenshotDir -File | Where-Object { $_.Name -ne 'workflow-diagnostics.log' })
+          $fileNames = (($allOther | ForEach-Object { $_.Name }) -join ',')
+          Write-Diag ("FINAL_SUMMARY totalPngs={0} timedOut={1} nativeExitCode={2} files={3}" -f $allPngs.Count, $nativeTimedOut, $nativeExitCodeText, $fileNames)
+
+          if ($nativeTimedOut) {
+            throw ("Screenshot process exceeded external timeout ({0}s); diagnostics written to {1}" -f $maxSeconds, $diagLog)
+          }
+          if ($allPngs.Count -eq 0) {
+            throw ("No PNG screenshots were produced; diagnostics written to {0}" -f $diagLog)
+          }
+          if ($nativeExitCode -eq 2) {
+            throw ("Native screenshot process reported timeout (exitCode=2); diagnostics written to {0}" -f $diagLog)
+          }
+          Write-Output ("CAPTURE_COMPLETE exitCode={0} pngs={1}" -f $nativeExitCodeText, $allPngs.Count)
+
+      - name: Upload Windows UI screenshots and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-ui-screenshots
+          path: screenshots/windows/
+          if-no-files-found: warn
+          retention-days: 14
