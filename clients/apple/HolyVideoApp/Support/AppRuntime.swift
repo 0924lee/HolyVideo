@@ -124,7 +124,7 @@ final class AppRuntime: ObservableObject {
 
     func collectDiagnostics() async -> String {
         var lines: [String] = []
-        lines.append("核心库：\(HvCoreClient.libraryName)（静态链接 hv_core）")
+        lines.append("核心库：\(HvCoreNative.libraryName)（静态链接 hv_core）")
         lines.append("hv_api_version：\(HvCoreNative.apiVersion())（期望 \(HvCoreNative.expectedApiVersion)）")
         lines.append("versionJson：\(versionJson)")
         if let client = client, let info = try? client.sessionInfo() {

@@ -37,20 +37,32 @@ public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
     public init() {}
 
     public func setSecret(_ secret: String, service: String, account: String) async throws {
-        try Self.validate(service: service, account: account)
-        lock.lock()
-        storage["\(service):\(account)"] = secret
-        lock.unlock()
+        try setSecretSync(secret, service: service, account: account)
     }
 
     public func getSecret(service: String, account: String) async throws -> String? {
+        try getSecretSync(service: service, account: account)
+    }
+
+    public func deleteSecret(service: String, account: String) async throws -> Bool {
+        try deleteSecretSync(service: service, account: account)
+    }
+
+    private func setSecretSync(_ secret: String, service: String, account: String) throws {
+        try Self.validate(service: service, account: account)
+        lock.lock()
+        defer { lock.unlock() }
+        storage["\(service):\(account)"] = secret
+    }
+
+    private func getSecretSync(service: String, account: String) throws -> String? {
         try Self.validate(service: service, account: account)
         lock.lock()
         defer { lock.unlock() }
         return storage["\(service):\(account)"]
     }
 
-    public func deleteSecret(service: String, account: String) async throws -> Bool {
+    private func deleteSecretSync(service: String, account: String) throws -> Bool {
         try Self.validate(service: service, account: account)
         lock.lock()
         defer { lock.unlock() }

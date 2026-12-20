@@ -306,11 +306,15 @@ struct XCollectView: View {
         taskState = "pending"
         collectTask = Task {
             do {
-                let collected = try await service.collect(request: request, pollInterval: 0.25) { state in
-                    _ = Task { @MainActor in
-                        self.taskState = state
+                let collected = try await service.collect(
+                    request: request,
+                    pollInterval: 0.25,
+                    onState: { state in
+                        _ = Task { @MainActor in
+                            self.taskState = state
+                        }
                     }
-                }
+                )
                 if Task.isCancelled {
                     throw CancellationError()
                 }

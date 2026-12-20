@@ -12,18 +12,60 @@ struct SniffedMedia: Identifiable, Equatable {
     var id: String { url }
 }
 
-@MainActor
-private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
-    weak var target: WebSniffModel?
+private final class WebSniffDelegate: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    weak var model: WebSniffModel?
 
     override init() {
         super.init()
     }
 
-    nonisolated func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        let target = model
         MainActor.assumeIsolated {
             if let target = target {
-                target.userContentController(userContentController, didReceive: message)
+                target.handleDidStart()
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        let target = model
+        MainActor.assumeIsolated {
+            if let target = target {
+                let url = webView.url?.absoluteString ?? ""
+                let title = webView.title ?? ""
+                target.handleDidFinish(url: url, title: title)
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        let target = model
+        let cancelled = (error as NSError).code == NSURLErrorCancelled
+        let message = error.localizedDescription
+        MainActor.assumeIsolated {
+            if let target = target {
+                target.handleFailure(message: message, cancelled: cancelled)
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        let target = model
+        let cancelled = (error as NSError).code == NSURLErrorCancelled
+        let message = error.localizedDescription
+        MainActor.assumeIsolated {
+            if let target = target {
+                target.handleFailure(message: message, cancelled: cancelled)
+            }
+        }
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        let target = model
+        MainActor.assumeIsolated {
+            if let target = target {
+                target.handleScriptMessage(message)
             }
         }
     }
@@ -31,9 +73,10 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
 
 /// WKWebView 封装与视频嗅探：注入脚本观察 DOM 媒体标签、fetch/XHR 与 performance resource entries。
 @MainActor
-final class WebSniffModel: NSObject, ObservableObject {
+final class WebSniffModel: ObservableObject {
     let webView: WKWebView
     private let contentController: WKUserContentController
+    private let delegate: WebSniffDelegate
 
     @Published var isLoading = false
     @Published var currentURL = ""
@@ -104,23 +147,23 @@ final class WebSniffModel: NSObject, ObservableObject {
     })();
     """#
 
-    override init() {
+    init() {
         let controller = WKUserContentController()
-        let handler = WeakScriptMessageHandler()
+        let delegate = WebSniffDelegate()
         controller.addUserScript(WKUserScript(
             source: WebSniffModel.injectedJS,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: false
         ))
-        controller.add(handler, name: "hvSniffer")
+        controller.add(delegate, name: "hvSniffer")
         let configuration = WKWebViewConfiguration()
         configuration.userContentController = controller
         configuration.allowsInlineMediaPlayback = true
         self.contentController = controller
+        self.delegate = delegate
         self.webView = WKWebView(frame: .zero, configuration: configuration)
-        super.init()
-        handler.target = self
-        self.webView.navigationDelegate = self
+        delegate.model = self
+        self.webView.navigationDelegate = delegate
         status = "在下方输入网页地址后点击“打开”；页面加载期间会持续观察候选媒体地址。"
     }
 
@@ -170,57 +213,27 @@ final class WebSniffModel: NSObject, ObservableObject {
         }
     }
 
-    nonisolated func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        MainActor.assumeIsolated {
-            handleDidStart()
-        }
-    }
-
-    nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        MainActor.assumeIsolated {
-            handleDidFinish(webView: webView)
-        }
-    }
-
-    nonisolated func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        MainActor.assumeIsolated {
-            handleFailure(error)
-        }
-    }
-
-    nonisolated func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        MainActor.assumeIsolated {
-            handleFailure(error)
-        }
-    }
-
-    nonisolated func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        MainActor.assumeIsolated {
-            handleScriptMessage(message)
-        }
-    }
-
-    private func handleDidStart() {
+    func handleDidStart() {
         isLoading = true
         status = "正在加载网页…"
     }
 
-    private func handleDidFinish(webView: WKWebView) {
+    func handleDidFinish(url: String, title: String) {
         isLoading = false
-        currentURL = webView.url?.absoluteString ?? ""
-        pageTitle = webView.title ?? ""
+        currentURL = url
+        pageTitle = title
         status = "网页已加载：\(currentURL)"
     }
 
-    private func handleFailure(_ error: Error) {
+    func handleFailure(message: String, cancelled: Bool) {
         isLoading = false
-        if (error as NSError).code == NSURLErrorCancelled {
+        if cancelled {
             return
         }
-        errorMessage = "网页加载失败：\(error.localizedDescription)"
+        errorMessage = "网页加载失败：\(message)"
     }
 
-    private func handleScriptMessage(_ message: WKScriptMessage) {
+    func handleScriptMessage(_ message: WKScriptMessage) {
         guard let body = message.body as? [String: Any] else { return }
         let url = (body["url"] as? String) ?? ""
         let contentType = (body["contentType"] as? String) ?? ""
@@ -241,8 +254,6 @@ final class WebSniffModel: NSObject, ObservableObject {
         status = "已嗅探到 \(sniffed.count) 个候选媒体地址。"
     }
 }
-
-extension WebSniffModel: WKNavigationDelegate, WKScriptMessageHandler {}
 
 @MainActor
 struct SnifferWebView: UIViewRepresentable {
