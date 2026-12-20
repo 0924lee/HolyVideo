@@ -241,7 +241,14 @@ class XCollector(
             val timeline = readUserTweets(request, profile.id, shouldContinue, onProgress, warnings)
             val merged = mergePosts(raw, timeline.posts)
                 .sortedByDescending { it.id.toLongOrNull() ?: 0L }
-            val lookedUp = resolveLinkedVideos(request.session, merged, shouldContinue, onProgress, warnings)
+            val lookedUp = resolveLinkedVideos(
+                request.session,
+                merged,
+                request.limit,
+                shouldContinue,
+                onProgress,
+                warnings,
+            )
             posts = lookedUp.posts
             complete = complete && timeline.complete && lookedUp.complete
         }
@@ -351,6 +358,7 @@ class XCollector(
     private fun resolveLinkedVideos(
         session: XSession,
         posts: List<XRawPost>,
+        limit: Int,
         shouldContinue: () -> Boolean,
         onProgress: (String) -> Unit,
         warnings: MutableList<String>,
@@ -358,12 +366,19 @@ class XCollector(
         val cache = mutableMapOf<String, XLinkedTweet?>()
         val out = mutableListOf<XRawPost>()
         var requests = 0
+        var foundVideos = 0
         var stopped = false
         var complete = true
         var warnedCap = false
         for (post in posts) {
-            if (stopped || post.videos.isNotEmpty()) {
+            if (stopped) {
                 out += post
+                continue
+            }
+            if (post.videos.isNotEmpty()) {
+                out += post
+                foundVideos++
+                if (limit > 0 && foundVideos >= limit) stopped = true
                 continue
             }
             val postTags = post.hashtags.joinToString(" ") { "#$it" }
@@ -455,6 +470,8 @@ class XCollector(
                 continue
             }
             out += post.copy(videos = linked.videos)
+            foundVideos++
+            if (limit > 0 && foundVideos >= limit) stopped = true
         }
         return LookupRead(posts = out, complete = complete)
     }
@@ -622,7 +639,9 @@ class XCollector(
 
     companion object {
         const val MAX_PAGES = 80
-        internal const val MAX_LINK_LOOKUPS = 80
+        // UserTweets reads up to MAX_PAGES pages of 20 posts, so allow looking up
+        // every linked post the timeline can contain while keeping a hard cap.
+        internal const val MAX_LINK_LOOKUPS = MAX_PAGES * 20
 
         private enum class TimelineStop {
             TimelineEnded,

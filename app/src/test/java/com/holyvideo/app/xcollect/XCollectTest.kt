@@ -487,6 +487,7 @@ class XCollectTest {
         var lookupCalls = 0
         var userTweetsCalls = 0
         val tweetsJson = manyLinkTweets(total)
+        val linkedJson = text("xcollect/linked_tweet.json")
         val transport = XTransport { url, _ ->
             when {
                 "UserByScreenName" in url -> XHttpResult(200, text("xcollect/user.json"))
@@ -497,7 +498,7 @@ class XCollectTest {
                 }
                 "TweetResultByRestId" in url -> {
                     lookupCalls++
-                    XHttpResult(200, text("xcollect/linked_tweet.json"))
+                    XHttpResult(200, linkedJson)
                 }
                 else -> throw AssertionError("unexpected request: $url")
             }
@@ -506,10 +507,46 @@ class XCollectTest {
             XCollectRequest(handle = "DemoUser", session = session, keepForeignVideos = true),
         )
         assertEquals(1, userTweetsCalls)
+        assertEquals(1600, XCollector.MAX_LINK_LOOKUPS)
         assertEquals(XCollector.MAX_LINK_LOOKUPS, lookupCalls)
         assertEquals(XCollector.MAX_LINK_LOOKUPS, outcome.kept)
-        assertTrue(outcome.warnings.any { it.contains("上限") })
+        assertTrue(outcome.warnings.any { it.contains("上限") && it.contains("1600") })
         assertFalse(outcome.complete)
+    }
+
+    @Test
+    fun limitStopsLinkedLookupOnceEnoughVideosAreFound() {
+        var lookupCalls = 0
+        val linkedJson = text("xcollect/linked_tweet.json")
+        val transport = XTransport { url, _ ->
+            when {
+                "UserByScreenName" in url -> XHttpResult(200, text("xcollect/user.json"))
+                "UserMedia" in url -> XHttpResult(200, emptyTimeline())
+                "UserTweets" in url -> XHttpResult(200, text("xcollect/user_tweets.json"))
+                "TweetResultByRestId" in url -> {
+                    lookupCalls++
+                    XHttpResult(200, linkedJson)
+                }
+                else -> throw AssertionError("unexpected request: $url")
+            }
+        }
+        val outcome = XCollector(transport) { Instant.parse("2026-11-20T00:00:00Z") }.collect(
+            XCollectRequest(
+                handle = "DemoUser",
+                session = session,
+                keepForeignVideos = true,
+                limit = 1,
+            ),
+        )
+        assertEquals(1, lookupCalls)
+        assertEquals(1, outcome.kept)
+        val root = kotlinx.serialization.json.Json.parseToJsonElement(outcome.json).jsonObject
+        val byId = root.arr("posts")!!.associate { element ->
+            element.jsonObject.str("id") to element.jsonObject
+        }
+        assertTrue(byId.containsKey("2123639726049779847"))
+        assertFalse(byId.containsKey("2123639726049779845"))
+        assertTrue(outcome.complete)
     }
 
     @Test
