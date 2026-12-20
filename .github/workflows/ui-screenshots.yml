@@ -648,11 +648,17 @@ jobs:
             Write-Diag "NATIVE_RESULT_OK: all native RenderTargetBitmap screenshots look non-blank"
           }
 
+          $querySessionExitCode = $null
           try {
             $sessionText = (& query session 2>&1 | Out-String)
+            $querySessionExitCode = $LASTEXITCODE
+            Write-Diag ("QUERY_SESSION_EXIT exitCode={0}" -f $querySessionExitCode)
             if ($sessionText) { Write-Diag ("QUERY_SESSION:`n{0}" -f $sessionText.Trim()) }
           } catch {
             Write-Diag ("QUERY_SESSION_WARN {0}" -f $_.Exception.Message)
+          } finally {
+            # query session 等原生命令会写入 $LASTEXITCODE；成功路径不能继承它的非零值。
+            $global:LASTEXITCODE = 0
           }
 
           $allPngs = @(Get-ChildItem -Path $screenshotDir -Filter '*.png' -File | Sort-Object Name)
@@ -669,7 +675,18 @@ jobs:
           if ($nativeExitCode -eq 2) {
             throw ("Native screenshot process reported timeout (exitCode=2); diagnostics written to {0}" -f $diagLog)
           }
+          if ($nativeExitCode -ne 0) {
+            throw ("Native screenshot process failed with exitCode={0}; diagnostics written to {1}" -f $nativeExitCodeText, $diagLog)
+          }
+          if ($nativeFailed) {
+            throw ("Native screenshot diagnostics reported failure (pngs={0}); diagnostics written to {1}" -f $allPngs.Count, $diagLog)
+          }
           Write-Output ("CAPTURE_COMPLETE exitCode={0} pngs={1}" -f $nativeExitCodeText, $allPngs.Count)
+
+          # GitHub Actions 的 powershell 包装在脚本结尾执行 `exit $LASTEXITCODE`；
+          # 这里显式清空并 exit 0，避免前面原生命令留下的退出码导致成功步骤被判失败。
+          $global:LASTEXITCODE = 0
+          exit 0
 
       - name: Upload Windows UI screenshots and diagnostics
         if: always()

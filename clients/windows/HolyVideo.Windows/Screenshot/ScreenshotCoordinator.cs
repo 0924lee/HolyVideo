@@ -4,6 +4,8 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics;
 using Windows.Graphics.Imaging;
@@ -199,6 +201,16 @@ internal static class ScreenshotCoordinator
         var saved = 0;
         var blank = 0;
         var failed = 0;
+        ElementTheme? appliedBackgroundTheme = null;
+        var windowHandle = IntPtr.Zero;
+        try
+        {
+            windowHandle = WinRT.Interop.WindowNative.GetWindowHandle(window);
+        }
+        catch (Exception exception)
+        {
+            log.Write("[WARN] 获取窗口句柄失败，跳过 PrintWindow 对照图：" + exception.Message);
+        }
 
         foreach (var (tag, fileName) in Pages)
         {
@@ -206,11 +218,14 @@ internal static class ScreenshotCoordinator
             log.Write($"[PAGE] {tag} 开始，目标文件 {fileName}");
             try
             {
+                // 截图模式临时铺设不透明主题背景，确保 WinUI 3 由系统合成器绘制的
+                // Mica/窗口底色不会在 RenderTargetBitmap 中变成透明。
+                ApplyScreenshotBackground(root, log, ref appliedBackgroundTheme);
                 window.NavigateForScreenshot(tag);
                 await Task.Delay(PageStabilizeMs);
 
                 var outputPath = Path.Combine(directory, fileName);
-                var captureTask = CaptureAndSaveAsync(root, outputPath, tag, log);
+                var captureTask = CaptureAndSaveAsync(root, windowHandle, outputPath, tag, log);
                 var completed = await Task.WhenAny(captureTask, Task.Delay(PerPageTimeoutMs));
                 if (completed != captureTask)
                 {
@@ -263,6 +278,7 @@ internal static class ScreenshotCoordinator
 
     private static async Task<CaptureResult> CaptureAndSaveAsync(
         FrameworkElement root,
+        IntPtr windowHandle,
         string outputPath,
         string tag,
         ScreenshotLog log)
@@ -288,16 +304,331 @@ internal static class ScreenshotCoordinator
             reader.ReadBytes(pixels);
         }
 
+        // RenderTargetBitmap 返回预乘 BGRA8；把仍带透明度的像素与不透明主题背景
+        // 做 alpha 合成，保证导航栏背景和文字在任何查看器里都清晰可见。
+        var background = GetThemeBackground(root.ActualTheme);
+        CompositeOntoOpaqueBackground(pixels, width, height, background);
+
         var stats = AnalyzePixels(pixels, width, height);
-        log.Write($"[PIXELS] {tag} {stats.ToLogString()}");
+        log.Write(
+            $"[PIXELS] {tag} background=rgb({background.R},{background.G},{background.B}) " +
+            stats.ToLogString());
 
         var png = await EncodePngAsync(pixels, width, height);
         await File.WriteAllBytesAsync(outputPath, png);
         var size = new FileInfo(outputPath).Length;
+
+        // 额外保存一份 PrintWindow(PW_RENDERFULLCONTENT) 对照图；失败不影响主流程。
+        var printWindowPath = Path.Combine(
+            Path.GetDirectoryName(outputPath) ?? ".",
+            Path.GetFileNameWithoutExtension(outputPath) + "-printwindow.png");
+        await TrySavePrintWindowAsync(windowHandle, printWindowPath, tag, log);
+
         return new CaptureResult(
             true,
             stats.Blank,
             $"png={outputPath} bytes={size} pixel={width}x{height} blank={stats.Blank}");
+    }
+
+    private readonly record struct ThemeBackground(byte R, byte G, byte B)
+    {
+        public global::Windows.UI.Color ToColor()
+        {
+            return new global::Windows.UI.Color { A = 255, R = R, G = G, B = B };
+        }
+    }
+
+    private static ThemeBackground GetThemeBackground(ElementTheme theme)
+    {
+        // 与 WinUI 3 浅色/深色主题 SolidBackgroundFillColorBase 一致，贴合 Mica 基色。
+        return theme == ElementTheme.Dark
+            ? new ThemeBackground(32, 32, 32)
+            : new ThemeBackground(243, 243, 243);
+    }
+
+    private static void ApplyScreenshotBackground(
+        FrameworkElement root,
+        ScreenshotLog log,
+        ref ElementTheme? appliedTheme)
+    {
+        var theme = root.ActualTheme;
+        if (appliedTheme == theme)
+        {
+            return;
+        }
+
+        try
+        {
+            var background = GetThemeBackground(theme);
+            var brush = new SolidColorBrush(background.ToColor());
+            switch (root)
+            {
+                case Panel panel:
+                    panel.Background = brush;
+                    break;
+                case Control control:
+                    control.Background = brush;
+                    break;
+                default:
+                    log.Write($"[WARN] 根元素 {root.GetType().Name} 不支持 Background，仅依赖 PNG alpha 合成。");
+                    break;
+            }
+
+            appliedTheme = theme;
+            log.Write(
+                $"[BACKGROUND] 截图模式临时设置不透明主题背景 " +
+                $"rgb({background.R},{background.G},{background.B}) actualTheme={theme}");
+        }
+        catch (Exception exception)
+        {
+            log.Write("[WARN] 设置截图背景失败，仅依赖 PNG alpha 合成：" + exception.Message);
+        }
+    }
+
+    private static void CompositeOntoOpaqueBackground(
+        byte[] pixels,
+        int width,
+        int height,
+        ThemeBackground background)
+    {
+        var pixelCount = Math.Min(width * height, pixels.Length / 4);
+        for (var index = 0; index < pixelCount; index++)
+        {
+            var offset = index * 4;
+            var alpha = pixels[offset + 3];
+            if (alpha == 255)
+            {
+                continue;
+            }
+
+            // pixels 为预乘 alpha：out = src + bg * (1 - alpha)。
+            var inverse = 255 - alpha;
+            var blue = pixels[offset] + (background.B * inverse + 127) / 255;
+            var green = pixels[offset + 1] + (background.G * inverse + 127) / 255;
+            var red = pixels[offset + 2] + (background.R * inverse + 127) / 255;
+            pixels[offset] = (byte)Math.Min(255, blue);
+            pixels[offset + 1] = (byte)Math.Min(255, green);
+            pixels[offset + 2] = (byte)Math.Min(255, red);
+            pixels[offset + 3] = 255;
+        }
+    }
+
+    private static async Task TrySavePrintWindowAsync(
+        IntPtr windowHandle,
+        string outputPath,
+        string tag,
+        ScreenshotLog log)
+    {
+        if (windowHandle == IntPtr.Zero)
+        {
+            return;
+        }
+
+        try
+        {
+            if (!NativePrintWindow.GetWindowRect(windowHandle, out var rect))
+            {
+                log.Write($"[PRINTWINDOW_WARN] {tag} GetWindowRect 失败，跳过对照图。");
+                return;
+            }
+
+            var width = rect.Right - rect.Left;
+            var height = rect.Bottom - rect.Top;
+            if (width <= 0 || height <= 0 || width > 8192 || height > 8192)
+            {
+                log.Write($"[PRINTWINDOW_WARN] {tag} 窗口尺寸无效 {width}x{height}，跳过对照图。");
+                return;
+            }
+
+            var screenDc = IntPtr.Zero;
+            var memDc = IntPtr.Zero;
+            var bitmap = IntPtr.Zero;
+            var previousObject = IntPtr.Zero;
+            try
+            {
+                screenDc = NativePrintWindow.GetDC(IntPtr.Zero);
+                if (screenDc == IntPtr.Zero)
+                {
+                    log.Write($"[PRINTWINDOW_WARN] {tag} GetDC 失败，跳过对照图。");
+                    return;
+                }
+
+                memDc = NativePrintWindow.CreateCompatibleDC(screenDc);
+                bitmap = NativePrintWindow.CreateCompatibleBitmap(screenDc, width, height);
+                if (memDc == IntPtr.Zero || bitmap == IntPtr.Zero)
+                {
+                    log.Write($"[PRINTWINDOW_WARN] {tag} 创建 GDI 位图失败，跳过对照图。");
+                    return;
+                }
+
+                previousObject = NativePrintWindow.SelectObject(memDc, bitmap);
+                var printed = NativePrintWindow.PrintWindow(
+                    windowHandle,
+                    memDc,
+                    NativePrintWindow.RenderFullContent);
+                if (previousObject != IntPtr.Zero)
+                {
+                    NativePrintWindow.SelectObject(memDc, previousObject);
+                    previousObject = IntPtr.Zero;
+                }
+
+                if (!printed)
+                {
+                    log.Write($"[PRINTWINDOW_WARN] {tag} PrintWindow 返回 false，跳过对照图。");
+                    return;
+                }
+
+                var stride = width * 4;
+                var pixels = new byte[stride * height];
+                var info = new NativePrintWindow.BITMAPINFO
+                {
+                    bmiHeader = new NativePrintWindow.BITMAPINFOHEADER
+                    {
+                        biSize = (uint)Marshal.SizeOf<NativePrintWindow.BITMAPINFOHEADER>(),
+                        biWidth = width,
+                        biHeight = height,
+                        biPlanes = 1,
+                        biBitCount = 32,
+                        biCompression = 0,
+                        biSizeImage = (uint)(stride * height),
+                    },
+                };
+
+                var lines = NativePrintWindow.GetDIBits(
+                    screenDc,
+                    bitmap,
+                    0,
+                    (uint)height,
+                    pixels,
+                    ref info,
+                    0);
+                if (lines != height)
+                {
+                    log.Write($"[PRINTWINDOW_WARN] {tag} GetDIBits 返回 {lines} 行（期望 {height}），跳过对照图。");
+                    return;
+                }
+
+                // GetDIBits 为自底向上 BGRX，翻转为自顶向下并补成不透明 BGRA。
+                var topDown = new byte[pixels.Length];
+                for (var y = 0; y < height; y++)
+                {
+                    var sourceOffset = (height - 1 - y) * stride;
+                    var targetOffset = y * stride;
+                    System.Buffer.BlockCopy(pixels, sourceOffset, topDown, targetOffset, stride);
+                    for (var x = 0; x < width; x++)
+                    {
+                        topDown[targetOffset + x * 4 + 3] = 255;
+                    }
+                }
+
+                var png = await EncodePngAsync(topDown, width, height);
+                await File.WriteAllBytesAsync(outputPath, png);
+                var stats = AnalyzePixels(topDown, width, height);
+                log.Write(
+                    $"[PRINTWINDOW] {tag} saved={outputPath} bytes={png.Length} " +
+                    $"pixel={width}x{height} {stats.ToLogString()}");
+            }
+            finally
+            {
+                if (memDc != IntPtr.Zero && previousObject != IntPtr.Zero)
+                {
+                    NativePrintWindow.SelectObject(memDc, previousObject);
+                }
+
+                if (bitmap != IntPtr.Zero)
+                {
+                    NativePrintWindow.DeleteObject(bitmap);
+                }
+
+                if (memDc != IntPtr.Zero)
+                {
+                    NativePrintWindow.DeleteDC(memDc);
+                }
+
+                if (screenDc != IntPtr.Zero)
+                {
+                    NativePrintWindow.ReleaseDC(IntPtr.Zero, screenDc);
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            log.Write($"[PRINTWINDOW_WARN] {tag} 对照图保存失败（不影响主截图）：{exception.Message}");
+        }
+    }
+
+    private static class NativePrintWindow
+    {
+        public const uint RenderFullContent = 2;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct BITMAPINFOHEADER
+        {
+            public uint biSize;
+            public int biWidth;
+            public int biHeight;
+            public ushort biPlanes;
+            public ushort biBitCount;
+            public uint biCompression;
+            public uint biSizeImage;
+            public int biXPelsPerMeter;
+            public int biYPelsPerMeter;
+            public uint biClrUsed;
+            public uint biClrImportant;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct BITMAPINFO
+        {
+            public BITMAPINFOHEADER bmiHeader;
+            public uint bmiColors;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern IntPtr GetDC(IntPtr hWnd);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+        [DllImport("gdi32.dll", SetLastError = true)]
+        public static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+
+        [DllImport("gdi32.dll", SetLastError = true)]
+        public static extern IntPtr CreateCompatibleBitmap(IntPtr hdc, int nWidth, int nHeight);
+
+        [DllImport("gdi32.dll", SetLastError = true)]
+        public static extern IntPtr SelectObject(IntPtr hdc, IntPtr hgdiobj);
+
+        [DllImport("gdi32.dll", SetLastError = true)]
+        public static extern bool DeleteObject(IntPtr hObject);
+
+        [DllImport("gdi32.dll", SetLastError = true)]
+        public static extern bool DeleteDC(IntPtr hdc);
+
+        [DllImport("gdi32.dll", SetLastError = true)]
+        public static extern int GetDIBits(
+            IntPtr hdc,
+            IntPtr hbm,
+            uint uStartScan,
+            uint cScanLines,
+            [Out] byte[] lpvBits,
+            ref BITMAPINFO lpbmi,
+            uint fuUsage);
     }
 
     private static async Task<byte[]> EncodePngAsync(byte[] pixels, int width, int height)
