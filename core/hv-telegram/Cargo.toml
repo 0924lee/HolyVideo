@@ -1,0 +1,16 @@
+[package]
+name = "hv-telegram"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "TDLib tdjson C-ABI abstraction, auth state machine and Telegram media models"
+
+[dependencies]
+hv-model = { path = "../hv-model" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+libloading = "0.8"
+regex.workspace = true

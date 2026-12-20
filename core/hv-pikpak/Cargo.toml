@@ -1,0 +1,16 @@
+[package]
+name = "hv-pikpak"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "PikPak share links, catalog/media parsing, auth and API client for HolyVideo"
+
+[dependencies]
+hv-model = { path = "../hv-model" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+regex.workspace = true
+url.workspace = true
+percent-encoding.workspace = true

@@ -1,0 +1,23 @@
+[package]
+name = "hv-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Cross-platform v1 facade API with JSON in/out, handles and C-ABI exports"
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+hv-model = { path = "../hv-model" }
+hv-storage = { path = "../hv-storage" }
+hv-xcollect = { path = "../hv-xcollect" }
+hv-pikpak = { path = "../hv-pikpak" }
+hv-plugin = { path = "../hv-plugin" }
+hv-proxy = { path = "../hv-proxy" }
+hv-telegram = { path = "../hv-telegram" }
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+ureq.workspace = true
