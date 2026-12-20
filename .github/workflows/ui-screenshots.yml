@@ -2,6 +2,13 @@ name: UI Screenshots
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feat/multiplatform-rust-core
+    paths:
+      - '.github/workflows/ui-screenshots.yml'
+      - 'clients/apple/**'
+      - 'clients/windows/**'
 
 permissions:
   contents: read
@@ -88,28 +95,41 @@ jobs:
             echo "未找到模拟器 HolyVideo.app"
             exit 1
           fi
-          BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist")"
+          BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist" 2>/dev/null || true)"
           if [ -z "$BUNDLE_ID" ]; then
             echo "无法读取 CFBundleIdentifier"
             exit 1
           fi
+          case "$BUNDLE_ID" in
+            *'$('*)
+              echo "CFBundleIdentifier 未展开：$BUNDLE_ID"
+              exit 1
+              ;;
+          esac
           echo "BUNDLE_ID=$BUNDLE_ID"
           SIM_UDID="$(xcrun simctl list devices available -j | python3 -c '
           import json
+          import re
           import sys
 
           data = json.load(sys.stdin)
           candidates = []
           for runtime, devices in data.get("devices", {}).items():
-              if "iOS" not in runtime:
+              match = re.search(r"iOS-(\d+)(?:-(\d+))?", runtime)
+              if not match:
                   continue
+              version = (int(match.group(1)), int(match.group(2) or 0))
               for device in devices:
                   name = device.get("name", "")
-                  if device.get("isAvailable") and "iPhone" in name:
-                      candidates.append((runtime, name, device.get("udid", "")))
-          candidates.sort(reverse=True)
-          for runtime, name, udid in candidates:
-              print("候选模拟器: {} ({}, {})".format(name, udid, runtime), file=sys.stderr)
+                  udid = device.get("udid", "")
+                  if not udid or not name.startswith("iPhone"):
+                      continue
+                  if not device.get("isAvailable", True):
+                      continue
+                  candidates.append((version, name, udid))
+          candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+          for version, name, udid in candidates:
+              print("候选模拟器: {} (iOS {}, {})".format(name, ".".join(str(part) for part in version), udid), file=sys.stderr)
           if not candidates:
               sys.exit("未找到可用 iPhone 模拟器")
           print(candidates[0][2])
