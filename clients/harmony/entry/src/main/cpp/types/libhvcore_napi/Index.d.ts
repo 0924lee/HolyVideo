@@ -1,0 +1,14 @@
+export const apiVersion: () => number;
+export const versionJson: () => string;
+export const lastError: () => string;
+export const sessionCreate: (configJson: string) => string;
+export const sessionDestroy: (handle: string) => boolean;
+export const sessionInfo: (handle: string) => string;
+export const sessionCall: (handle: string, method: string, payloadJson: string) => string;
+export const taskSubmit: (handle: string, method: string, payloadJson: string) => string;
+export const taskPoll: (taskHandle: string) => string;
+export const taskCancel: (taskHandle: string) => boolean;
+export const sessionInfoAsync: (handle: string) => Promise<string>;
+export const sessionCallAsync: (handle: string, method: string, payloadJson: string) => Promise<string>;
+export const taskSubmitAsync: (handle: string, method: string, payloadJson: string) => Promise<string>;
+export const taskPollAsync: (taskHandle: string) => Promise<string>;

@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "HolyVideo HarmonyOS entry module"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "HolyVideo ArkUI client"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "HolyVideo"
+    }
+  ]
+}

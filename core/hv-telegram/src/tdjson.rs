@@ -81,7 +81,13 @@ impl DynamicTdJson {
                 "iOS 禁止应用动态加载未签名的 tdjson 动态库；请在宿主 Xcode 工程中静态集成 TDLib，并由平台壳持有 TdClientSession。".to_string(),
             ))
         }
-        #[cfg(not(target_os = "ios"))]
+        #[cfg(target_env = "ohos")]
+        {
+            Err(TelegramError::Runtime(
+                "HarmonyOS NEXT 应用沙盒不允许动态加载未签名的 tdjson 动态库；请在宿主 HarmonyOS 工程中静态集成 TDLib，并由平台壳持有 TdClientSession。".to_string(),
+            ))
+        }
+        #[cfg(not(any(target_os = "ios", target_env = "ohos")))]
         {
             if let Ok(path) = std::env::var("HV_TDJSON_PATH") {
                 if !path.trim().is_empty() {

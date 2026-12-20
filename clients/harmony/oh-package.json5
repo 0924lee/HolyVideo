@@ -1,0 +1,13 @@
+{
+  "modelVersion": "6.1.1",
+  "name": "holyvideo-harmony",
+  "version": "1.0.0",
+  "description": "HolyVideo HarmonyOS NEXT ArkUI client (GPL-3.0-only)",
+  "main": "",
+  "author": "HolyVideo",
+  "license": "GPL-3.0-only",
+  "dependencies": {},
+  "devDependencies": {
+    "@ohos/hypium": "1.0.25"
+  }
+}

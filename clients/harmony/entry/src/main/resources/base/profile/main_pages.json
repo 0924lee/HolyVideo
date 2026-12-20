@@ -1,0 +1,10 @@
+{
+  "src": [
+    "pages/Index",
+    "pages/CatalogDetailPage",
+    "pages/PlayerPage",
+    "pages/FavoritesPage",
+    "pages/HistoryPage",
+    "pages/WebSniffPage"
+  ]
+}

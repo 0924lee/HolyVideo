@@ -1,0 +1,6 @@
+{
+  "name": "libhvcore_napi.so",
+  "types": "./Index.d.ts",
+  "version": "1.0.0",
+  "description": "HolyVideo hv_core N-API bridge"
+}

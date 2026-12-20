@@ -1,0 +1,20 @@
+# Build outputs / temporary files
+.hvigor/
+.cxx/
+build/
+entry/build/
+entry/.cxx/
+entry/.preview/
+oh_modules/
+entry/oh_modules/
+entry/oh-package-lock.json5
+.idea/
+local.properties
+
+# Prebuilt libhv_core.so is injected by CI / local build scripts, never committed
+entry/libs/*
+!entry/libs/.gitkeep
+
+# Local test outputs
+entry/.test/
+*.log

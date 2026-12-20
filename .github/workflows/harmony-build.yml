@@ -1,0 +1,227 @@
+name: HarmonyOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/multiplatform-rust-core
+    paths:
+      - 'core/**'
+      - 'clients/harmony/**'
+      - '.github/workflows/harmony-build.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-harmony:
+    name: HarmonyOS NEXT unsigned HAP build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24 (host logic tests)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Setup Rust (stable, OpenHarmony target)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-ohos
+
+      - name: Host pure-logic tests (Node)
+        working-directory: clients/harmony
+        run: |
+          set -euo pipefail
+          node --version
+          node --test tests/node/logic.test.mjs
+
+      - name: Core cargo test
+        working-directory: core
+        run: |
+          set -euo pipefail
+          cargo --version
+          cargo test --workspace
+
+      - name: Build host hv_core and run FFI smoke test
+        run: |
+          set -euo pipefail
+          (cd core && cargo build --release -p hv-ffi)
+          test -f core/target/release/libhv_core.so
+          gcc -std=c11 -Wall -Wextra \
+            -I core/hv-ffi/include \
+            clients/harmony/native-tests/hv_ffi_smoke.c \
+            -L core/target/release -lhv_core \
+            -Wl,-rpath,"$PWD/core/target/release" \
+            -o "$RUNNER_TEMP/hv_ffi_smoke"
+          "$RUNNER_TEMP/hv_ffi_smoke" \
+            clients/harmony/entry/src/main/resources/rawfile/leehaven.js
+
+      - name: Record HarmonyOS toolchain sources
+        run: |
+          echo "Action: isaced/setup-ohos@v1 (hvigor=true)"
+          echo "DevEco command-line-tools mirror: https://github.com/isaced/setup-ohos/releases/download/v1/commandline-tools-linux-x64-6.1.1.300.zip"
+          echo "Fallback reference: openharmony-rs/setup-ohos-sdk@v1 (SDK native/sysroot only) + DevEco command-line-tools"
+          echo "If the mirror is unavailable, this job fails at the next step instead of producing a fake HAP."
+
+      - name: Setup HarmonyOS toolchain (DevEco command-line-tools + API 24 SDK)
+        id: ohos
+        uses: isaced/setup-ohos@v1
+        with:
+          hvigor: true
+
+      - name: Verify HarmonyOS toolchain and record sources
+        run: |
+          set -euo pipefail
+          echo "Toolchain source: isaced/setup-ohos@v1 (hvigor=true, clt-version=6.1.1.300)"
+          echo "DevEco command-line-tools mirror: https://github.com/isaced/setup-ohos/releases/download/v1/commandline-tools-linux-x64-6.1.1.300.zip"
+          echo "OHOS_SDK=$OHOS_SDK"
+          echo "OHOS_NDK_HOME=$OHOS_NDK_HOME"
+          echo "DEVECO_ROOT=$DEVECO_ROOT"
+          echo "DEVECO_SDK_HOME=$DEVECO_SDK_HOME"
+          echo "OHOS_CMAKE_TOOLCHAIN=$OHOS_CMAKE_TOOLCHAIN"
+          test -x "$DEVECO_ROOT/bin/hvigorw"
+          test -x "$DEVECO_ROOT/bin/ohpm"
+          test -x "$OHOS_NDK_HOME/llvm/bin/clang"
+          test -d "$OHOS_NDK_HOME/sysroot"
+          test -f "$OHOS_CMAKE_TOOLCHAIN"
+          hvigorw --version 2>&1 | head -n 1 || true
+          ohpm -v 2>&1 | head -n 1 || true
+
+      - name: Configure Rust OpenHarmony cross-compilation toolchain
+        run: |
+          set -euo pipefail
+          TOOLCHAIN_DIR="$RUNNER_TEMP/ohos-clang"
+          mkdir -p "$TOOLCHAIN_DIR"
+          cat > "$TOOLCHAIN_DIR/clang" <<EOF
+          #!/bin/sh
+          exec "$OHOS_NDK_HOME/llvm/bin/clang" -target aarch64-linux-ohos --sysroot="$OHOS_NDK_HOME/sysroot" -D__MUSL__ "\$@"
+          EOF
+          cat > "$TOOLCHAIN_DIR/clang++" <<EOF
+          #!/bin/sh
+          exec "$OHOS_NDK_HOME/llvm/bin/clang++" -target aarch64-linux-ohos --sysroot="$OHOS_NDK_HOME/sysroot" -D__MUSL__ "\$@"
+          EOF
+          chmod +x "$TOOLCHAIN_DIR/clang" "$TOOLCHAIN_DIR/clang++"
+
+          LIBCLANG_SO="$(find "$OHOS_NDK_HOME/llvm" -name 'libclang.so*' -print -quit || true)"
+          if [ -z "$LIBCLANG_SO" ]; then
+            echo "::error::在 $OHOS_NDK_HOME/llvm 下找不到 libclang.so，rquickjs-sys 的 bindgen 无法生成 OHOS 绑定"
+            exit 1
+          fi
+          LIBCLANG_DIR="$(dirname "$LIBCLANG_SO")"
+          RANLIB_BIN="$OHOS_NDK_HOME/llvm/bin/llvm-ranlib"
+          if [ ! -x "$RANLIB_BIN" ]; then
+            RANLIB_BIN="$OHOS_NDK_HOME/llvm/bin/llvm-ar"
+          fi
+
+          {
+            echo "LIBCLANG_PATH=$LIBCLANG_DIR"
+            echo "CC_aarch64_unknown_linux_ohos=$TOOLCHAIN_DIR/clang"
+            echo "CXX_aarch64_unknown_linux_ohos=$TOOLCHAIN_DIR/clang++"
+            echo "AR_aarch64_unknown_linux_ohos=$OHOS_NDK_HOME/llvm/bin/llvm-ar"
+            echo "RANLIB_aarch64_unknown_linux_ohos=$RANLIB_BIN"
+            echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_LINKER=$TOOLCHAIN_DIR/clang"
+            echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_AR=$OHOS_NDK_HOME/llvm/bin/llvm-ar"
+            echo "BINDGEN_EXTRA_CLANG_ARGS=--target=aarch64-linux-ohos --sysroot=$OHOS_NDK_HOME/sysroot -D__MUSL__"
+          } >> "$GITHUB_ENV"
+          echo "Configured clang wrapper: $TOOLCHAIN_DIR/clang"
+          echo "LIBCLANG_PATH=$LIBCLANG_DIR"
+
+      - name: Build hv_core for aarch64-unknown-linux-ohos
+        working-directory: core
+        run: |
+          set -euo pipefail
+          cargo build --release -p hv-ffi --target aarch64-unknown-linux-ohos
+          ls -lh target/aarch64-unknown-linux-ohos/release/libhv_core.so \
+            target/aarch64-unknown-linux-ohos/release/libhv_core.a
+          FILE_INFO="$(file target/aarch64-unknown-linux-ohos/release/libhv_core.so)"
+          echo "$FILE_INFO"
+          case "$FILE_INFO" in
+            *ELF*shared\ object*ARM\ aarch64*) ;;
+            *) echo "::error::libhv_core.so 不是 aarch64 ELF 共享库"; exit 1 ;;
+          esac
+          readelf -Ws target/aarch64-unknown-linux-ohos/release/libhv_core.so | grep -q 'hv_api_version'
+
+      - name: Place native libhv_core.so into HarmonyOS module
+        run: |
+          set -euo pipefail
+          mkdir -p clients/harmony/entry/libs/arm64-v8a
+          cp core/target/aarch64-unknown-linux-ohos/release/libhv_core.so \
+            clients/harmony/entry/libs/arm64-v8a/libhv_core.so
+          ls -lh clients/harmony/entry/libs/arm64-v8a/libhv_core.so
+
+      - name: Install ohpm dependencies
+        working-directory: clients/harmony
+        run: |
+          set -euo pipefail
+          ohpm install
+
+      - name: Build unsigned HAP (hvigorw assembleHap)
+        working-directory: clients/harmony
+        run: |
+          set -euo pipefail
+          hvigorw assembleHap \
+            --mode module \
+            -p module=entry@default \
+            -p product=default \
+            -p buildMode=release \
+            --no-daemon
+
+      - name: Validate unsigned HAP contents
+        run: |
+          set -euo pipefail
+          HAP="$(find clients/harmony/entry/build -name '*.hap' -type f | head -n 1)"
+          if [ -z "$HAP" ]; then
+            echo "::error::未找到 hvigorw 生成的 HAP 文件"
+            find clients/harmony -maxdepth 5 -type f | sort || true
+            exit 1
+          fi
+          echo "HAP=$HAP"
+          unzip -t "$HAP"
+          unzip -l "$HAP" > "$RUNNER_TEMP/hap-contents.txt"
+          cat "$RUNNER_TEMP/hap-contents.txt"
+          grep -Eq '(^|[[:space:]/])module\.json5?$' "$RUNNER_TEMP/hap-contents.txt" \
+            || { echo "::error::HAP 内缺少 module.json/module.json5"; exit 1; }
+          grep -Eq '(^|[[:space:]/])rawfile/park_runtime\.js$' "$RUNNER_TEMP/hap-contents.txt" \
+            || { echo "::error::HAP rawfile 缺少 park_runtime.js"; exit 1; }
+          grep -Eq '(^|[[:space:]/])rawfile/leehaven\.js$' "$RUNNER_TEMP/hap-contents.txt" \
+            || { echo "::error::HAP rawfile 缺少 leehaven.js"; exit 1; }
+          grep -q 'libs/arm64-v8a/libhvcore_napi\.so' "$RUNNER_TEMP/hap-contents.txt" \
+            || { echo "::error::HAP libs/arm64-v8a 缺少 libhvcore_napi.so"; exit 1; }
+          grep -q 'libs/arm64-v8a/libhv_core\.so' "$RUNNER_TEMP/hap-contents.txt" \
+            || { echo "::error::HAP libs/arm64-v8a 缺少 libhv_core.so"; exit 1; }
+
+          mkdir -p "$RUNNER_TEMP/hap-libs"
+          unzip -p "$HAP" libs/arm64-v8a/libhvcore_napi.so > "$RUNNER_TEMP/hap-libs/libhvcore_napi.so"
+          unzip -p "$HAP" libs/arm64-v8a/libhv_core.so > "$RUNNER_TEMP/hap-libs/libhv_core.so"
+          for so in "$RUNNER_TEMP/hap-libs/libhvcore_napi.so" "$RUNNER_TEMP/hap-libs/libhv_core.so"; do
+            INFO="$(file "$so")"
+            echo "$INFO"
+            case "$INFO" in
+              *ELF*shared\ object*ARM\ aarch64*) ;;
+              *) echo "::error::HAP 内 $so 不是 aarch64 ELF 共享库"; exit 1 ;;
+            esac
+          done
+          cp "$HAP" HolyVideo-HarmonyOS-arm64-unsigned.hap
+          ls -lh HolyVideo-HarmonyOS-arm64-unsigned.hap
+          {
+            echo "## HolyVideo HarmonyOS 未签名 HAP"
+            echo
+            echo "- 产物：\`HolyVideo-HarmonyOS-arm64-unsigned.hap\`"
+            echo "- 来源：\`$HAP\`"
+            echo "- 原生库：\`libs/arm64-v8a/libhv_core.so\`、\`libs/arm64-v8a/libhvcore_napi.so\`（aarch64）"
+            echo "- 包内 rawfile：\`park_runtime.js\`、\`leehaven.js\`"
+            echo "- 这是未签名构建，侧载前需要自行签名，不能直接安装到普通 HarmonyOS NEXT 设备。"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload unsigned HAP
+        uses: actions/upload-artifact@v4
+        with:
+          name: HolyVideo-HarmonyOS-arm64-unsigned
+          path: HolyVideo-HarmonyOS-arm64-unsigned.hap
+          if-no-files-found: error
+          retention-days: 14

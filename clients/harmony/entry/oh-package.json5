@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "HolyVideo HarmonyOS entry module",
+  "main": "",
+  "author": "HolyVideo",
+  "license": "GPL-3.0-only",
+  "dependencies": {
+    "libhvcore_napi.so": "file:./src/main/cpp/types/libhvcore_napi"
+  }
+}
