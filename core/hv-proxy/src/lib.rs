@@ -360,6 +360,13 @@ fn accept_loop(listener: TcpListener, state: Arc<ProxyState>) {
     while !state.shutdown.load(Ordering::Relaxed) {
         match listener.accept() {
             Ok((stream, _peer)) => {
+                // Windows 的 accept 会让新连接继承监听 socket 的非阻塞模式（Unix 不会）。
+                // 监听 socket 为了轮询 shutdown 设为非阻塞，处理线程却依赖阻塞 read 与
+                // set_read_timeout/set_write_timeout；必须先显式切回阻塞模式，否则请求
+                // 字节尚未到达时 read 会立刻 WouldBlock 并提前丢弃连接（发出 RST）。
+                if stream.set_nonblocking(false).is_err() {
+                    continue;
+                }
                 let state = state.clone();
                 let _ = std::thread::Builder::new()
                     .name("hv-proxy-conn".to_string())

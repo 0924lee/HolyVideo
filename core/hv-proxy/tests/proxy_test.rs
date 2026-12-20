@@ -28,6 +28,9 @@ impl TestUpstream {
             while !shutdown_loop.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
+                        // 测试用监听 socket 同样是非阻塞的；Windows 上 accept 的连接会继承
+                        // 该模式，处理函数需要阻塞读写，因此显式切回阻塞。
+                        stream.set_nonblocking(false).unwrap();
                         let captured = captured_loop.clone();
                         let body = body.clone();
                         std::thread::spawn(move || {
@@ -310,6 +313,51 @@ fn streams_first_chunk_before_upstream_finishes() {
     let mut rest = vec![0u8; 32];
     stream.read_exact(&mut rest).unwrap();
     assert_eq!(rest, body[32..]);
+}
+
+#[test]
+fn delayed_client_request_is_served_after_accept() {
+    let body = b"delayed-response-body".to_vec();
+    let upstream = TestUpstream::start(body.clone(), None);
+    let proxy = ProxyServer::start(ProxyConfig::default()).unwrap();
+    let url = proxy
+        .add_route(&upstream.url("/delayed"), Vec::<(&str, &str)>::new())
+        .unwrap();
+    let path = format!("/{}", url.rsplit('/').next().unwrap());
+
+    let mut stream = TcpStream::connect(proxy.local_addr()).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+
+    // 建立连接后先不发送任何请求字节：若 Windows 上 accept 得到的连接继承了监听
+    // socket 的非阻塞模式，代理会立刻在 read 上 WouldBlock 并关闭连接，后续读写就会
+    // 失败或收到 RST（WSAECONNABORTED）。
+    std::thread::sleep(Duration::from_millis(300));
+    stream
+        .write_all(
+            format!(
+                "GET {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+                path,
+                proxy.local_addr()
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).unwrap();
+    let split = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("complete response head");
+    let head = String::from_utf8_lossy(&raw[..split]);
+    assert!(head.starts_with("HTTP/1.1 200 OK"), "unexpected response: {}", head);
+    assert_eq!(&raw[split + 4..], body.as_slice());
+    assert_eq!(
+        upstream.last_request().get("accept-encoding").map(String::as_str),
+        Some("identity")
+    );
 }
 
 #[test]
