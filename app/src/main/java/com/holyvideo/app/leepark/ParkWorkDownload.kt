@@ -184,12 +184,25 @@ object ParkWorkDownload {
         return androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.updates", target)
     }
 
-    fun shareFile(context: Context, file: File, title: String = "分享导出文件"): Boolean = runCatching {
-        val uri = shareableUri(context, file)
-        val intent = android.content.Intent(android.content.Intent.ACTION_SEND)
-            .setType("application/octet-stream")
-            .putExtra(android.content.Intent.EXTRA_STREAM, uri)
-            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    fun shareFile(context: Context, file: File, title: String = "分享导出文件"): Boolean =
+        shareFiles(context, listOf(file), title)
+
+    /** 一次分享多个导出产物（多集视频/多卷漫画）：优先 ACTION_SEND_MULTIPLE，单个时退回 ACTION_SEND。 */
+    fun shareFiles(context: Context, files: List<File>, title: String = "分享导出文件"): Boolean = runCatching {
+        val existing = files.filter { it.isFile }
+        require(existing.isNotEmpty()) { "没有可分享的导出文件" }
+        val uris = ArrayList<android.net.Uri>()
+        for (file in existing) uris.add(shareableUri(context, file))
+        val intent = if (uris.size == 1) {
+            android.content.Intent(android.content.Intent.ACTION_SEND)
+                .setType("application/octet-stream")
+                .putExtra(android.content.Intent.EXTRA_STREAM, uris[0])
+        } else {
+            android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE)
+                .setType("application/octet-stream")
+                .putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, uris)
+        }
+        intent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
         context.startActivity(android.content.Intent.createChooser(intent, title))
         true
     }.getOrDefault(false)
@@ -219,6 +232,30 @@ object ParkWorkDownload {
             runtime.withRequest { req ->
                 runtime.store.exportVideoEpisode(ChapterKey(source, work, chapterId), destinationDir.path, req)
             }
+        }
+    }
+
+    /** 导出全部已完成视频章节；单章失败不影响其余章节，返回 (成功路径, 失败数)。 */
+    suspend fun exportVideos(
+        runtime: LeeParkRuntime,
+        source: String,
+        work: String,
+        chapterIds: List<String>,
+        destinationDir: File,
+    ): Pair<List<String>, Int> {
+        return withContext(Dispatchers.IO) {
+            directory(destinationDir)
+            val ok = ArrayList<String>()
+            var failed = 0
+            for (chapterId in chapterIds.distinct()) {
+                runCatching {
+                    val path = runtime.withRequest { req ->
+                        runtime.store.exportVideoEpisode(ChapterKey(source, work, chapterId), destinationDir.path, req)
+                    }
+                    if (File(path).isFile) ok.add(path) else failed++
+                }.onFailure { failed++ }
+            }
+            ok to failed
         }
     }
 

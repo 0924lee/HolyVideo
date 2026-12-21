@@ -1,10 +1,14 @@
 package com.holyvideo.app.leepark
 
+import android.content.Context
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,19 +19,26 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -37,17 +48,77 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowDialog
 import uniffi.park_ffi.PluginChange
 import uniffi.park_ffi.PluginOffer
+import uniffi.park_ffi.Request
+import uniffi.park_ffi.SourceService
+
+/** 用户自建插件仓库列表（仅本地记录 URL/名称；安装仍经 Rust pluginRepository/previewRepositoryPlugin/confirmPlugin 校验）。 */
+object ParkRepositories {
+    private const val PREFS = "leepark_native_prefs"
+    private const val KEY = "plugin_repositories_v1"
+
+    fun load(context: Context): List<JSONObject> = runCatching {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "[]") ?: "[]"
+        JSONArray(raw).let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) } }
+    }.getOrDefault(emptyList())
+
+    fun save(context: Context, list: List<JSONObject>) {
+        val arr = JSONArray()
+        list.forEach { arr.put(JSONObject(it.toString())) }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, arr.toString()).apply()
+    }
+
+    fun upsert(context: Context, address: String, name: String): List<JSONObject> {
+        val url = address.trim()
+        val list = load(context).filter { it.optString("url") != url }.toMutableList()
+        list.add(0, JSONObject().put("url", url).put("name", name.trim().ifBlank { url }.take(120))
+            .put("updatedAt", System.currentTimeMillis()))
+        save(context, list)
+        return list
+    }
+
+    fun remove(context: Context, address: String): List<JSONObject> {
+        val list = load(context).filter { it.optString("url") != address }
+        save(context, list)
+        return list
+    }
+}
+
+private fun applyPluginOrder(service: SourceService, desired: List<String>, request: Request) {
+    if (desired.isEmpty()) return
+    val raw = service.pluginRegistry(request)
+    val array = JSONObject(raw).optJSONArray("sources") ?: return
+    val current = (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+        .sortedBy { it.optInt("order", Int.MAX_VALUE) }
+        .map { it.optString("key") }
+        .filter { it.isNotBlank() }
+        .toMutableList()
+    for (index in desired.indices) {
+        val key = desired[index]
+        if (index >= current.size) break
+        if (current[index] == key) continue
+        val from = current.indexOf(key)
+        if (from < 0) continue
+        if (index == 0) {
+            service.movePlugin(key, current[0], false, request)
+        } else {
+            service.movePlugin(key, current[index - 1], true, request)
+        }
+        current.removeAt(from)
+        current.add(index, key)
+    }
+}
 
 /**
- * 插件/站点管理：已安装插件启用/停用、排序、分类、恢复内置、卸载/原站更新；
- * 本地 .js 文件安装、URL/仓库（index.json）安装与关联；插件更新与可用性检查；
- * 应用版本检查（只展示版本说明与官方发布页，不自动下载安装以避开宿主 OTA 边界）。
+ * 插件/站点管理：
+ * - 已安装插件启用/停用、拖拽/上移下移排序、分类、恢复内置、卸载/原站更新、单站点设置页；
+ * - 批量多选/全选与批量启停、置顶/置底、分类；
+ * - 本地 .js 文件安装、URL 安装、仓库（index.json）列表管理与编辑页（仓库解析/关联/安装）；
+ * - 插件更新与可用性检查（支持忽略版本）；应用更新只检查版本说明并跳转官方发布页（不自动下载安装，避免覆盖宿主 OTA）；
+ * - 更新提醒设置：自动检查开关、忽略降级、已忽略版本管理。
  */
 @Composable
 fun PluginManagerScreen(
@@ -61,6 +132,7 @@ fun PluginManagerScreen(
     var rows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var busy by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
     var revision by remember { mutableIntStateOf(0) }
     var offer by remember { mutableStateOf<PluginOffer?>(null) }
     var offerTitle by remember { mutableStateOf("安装插件") }
@@ -71,6 +143,21 @@ fun PluginManagerScreen(
     var categoryTarget by remember { mutableStateOf<JSONObject?>(null) }
     var pendingUpdates by remember { mutableStateOf<List<PluginChange>?>(null) }
     var releaseInfo by remember { mutableStateOf<JSONObject?>(null) }
+    var settingsOpen by remember { mutableStateOf(false) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var batchCategoryOpen by remember { mutableStateOf(false) }
+    var settingsKey by remember { mutableStateOf<String?>(null) }
+    var repoAdminOpen by remember { mutableStateOf(false) }
+    var savedRepos by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var repoEditOpen by remember { mutableStateOf(false) }
+    var repoEditUrl by remember { mutableStateOf("") }
+    var repoEditName by remember { mutableStateOf("") }
+    var repoEditIsNew by remember { mutableStateOf(true) }
+    var dragAccum by remember { mutableFloatStateOf(0f) }
+    var dragKey by remember { mutableStateOf<String?>(null) }
+    val rowHeightPx = remember { mutableFloatStateOf(120f) }
+    val rowsState = rememberUpdatedState(rows)
 
     val appVersion = remember(context) {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
@@ -100,18 +187,24 @@ fun PluginManagerScreen(
     fun act(label: String, block: suspend () -> Unit) {
         if (busy != null) return
         busy = label
-        message = null
+        errorMessage = null
         scope.launch {
             try {
                 block()
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (t: Throwable) {
-                message = "${label}失败：${t.message ?: sourceErrorText(t)}"
+                errorMessage = "${label}失败：${t.message ?: sourceErrorText(t)}"
             } finally {
                 busy = null
             }
         }
+    }
+
+    fun installOfferText(candidate: PluginOffer): String {
+        val desc = runCatching { JSONObject(candidate.description()) }.getOrDefault(JSONObject())
+        val withdrawn = desc.optBoolean("withdrawn") || desc.optBoolean("personal")
+        return if (withdrawn) "已移除插件" else "插件已应用"
     }
 
     LaunchedEffect(revision) {
@@ -122,10 +215,13 @@ fun PluginManagerScreen(
                 (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
                     .sortedBy { it.optInt("order", Int.MAX_VALUE) }
             }
+            val valid = rows.map { it.optString("key") }.toSet()
+            selectedKeys = selectedKeys.filter { it in valid }.toSet()
+            if (repoAdminOpen) savedRepos = ParkRepositories.load(context)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (t: Throwable) {
-            message = "读取插件列表失败：${t.message ?: sourceErrorText(t)}"
+            errorMessage = "读取插件列表失败：${t.message ?: sourceErrorText(t)}"
         }
     }
 
@@ -204,9 +300,25 @@ fun PluginManagerScreen(
             if (items.isEmpty()) {
                 message = if (incomplete) "检查完成，但部分站点清单未取得" else "所有已安装插件均为最新版本"
             } else {
-                closeUpdates()
-                pendingUpdates = items
-                message = "发现 ${items.size} 个插件更新，请核对后应用"
+                val ignored = prefs.ignoredSourceUpdates
+                val kept = ArrayList<PluginChange>()
+                var skipped = 0
+                for (change in items) {
+                    val entry = runCatching { JSONObject(change.description()).optJSONObject("entry") }.getOrNull()
+                    val key = entry?.optString("key").orEmpty()
+                    val version = entry?.optString("version").orEmpty()
+                    if (key.isNotBlank() && version.isNotBlank() && ignored[key] == version) {
+                        skipped++
+                        runCatching { change.close() }
+                    } else kept.add(change)
+                }
+                if (kept.isEmpty()) {
+                    message = "发现 ${items.size} 个插件更新，均已在忽略版本列表中（可在「更新提醒」中清除）"
+                } else {
+                    closeUpdates()
+                    pendingUpdates = kept
+                    message = "发现 ${kept.size} 个插件更新" + if (skipped > 0) "（已忽略 $skipped 个版本）" else "，请核对后应用"
+                }
             }
         }
     }
@@ -221,23 +333,252 @@ fun PluginManagerScreen(
             } else {
                 val info = withContext(Dispatchers.IO) {
                     runCatching {
-                        val raw = release.description(true, Build.SUPPORTED_ABIS.toList())
-                        JSONObject(raw)
+                        JSONObject(release.description(true, Build.SUPPORTED_ABIS.toList()))
                     }.getOrNull()
                 }
                 runCatching { release.close() }
-                if (info == null) message = "更新清单解析失败" else releaseInfo = info
+                if (info == null) message = "更新清单解析失败" else {
+                    val downgrade = info.optBoolean("downgrade", false)
+                    if (downgrade && prefs.ignoreAppDowngrade) {
+                        message = "发现官方版本 ${info.optString("version")} 低于当前版本；已开启「不再提示版本降级」"
+                    } else {
+                        releaseInfo = info
+                    }
+                }
+            }
+        }
+    }
+
+    fun startRepoAdmin() {
+        savedRepos = ParkRepositories.load(context)
+        repoAdminOpen = true
+    }
+
+    fun fetchRepositoryEntries(url: String, openEntries: Boolean = true) {
+        val target = url.trim()
+        if (target.isBlank()) {
+            errorMessage = "请输入仓库地址"
+            return
+        }
+        act("正在获取插件仓库") {
+            val list = withContext(Dispatchers.IO) {
+                val raw = runtime.withRequest { req -> runtime.source.pluginRepository(target, req) }
+                JSONArray(raw).let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) } }
+            }
+            savedRepos = ParkRepositories.upsert(context, target, target)
+            if (openEntries) {
+                repoUrl = target
+                repoEntries = list
+            }
+            message = "仓库已加载（${list.size} 个条目）"
+        }
+    }
+
+    // 单站点插件设置页
+    settingsKey?.let { key ->
+        SourceOptionsScreen(
+            runtime = runtime,
+            prefs = prefs,
+            source = key,
+            onBack = { settingsKey = null; revision++ },
+            onSourceChanged = { revision++ },
+            managementMode = true,
+        )
+        return
+    }
+
+    // 仓库列表管理与编辑页
+    if (repoAdminOpen) {
+        ParkPage(
+            "插件仓库管理",
+            onBack = { repoAdminOpen = false; revision++ },
+            actions = {
+                ParkTextButton("添加仓库", {
+                    repoEditIsNew = true
+                    repoEditUrl = ""
+                    repoEditName = ""
+                    repoEditOpen = true
+                }, enabled = busy == null)
+                ParkTextButton("旧版", { LeeparkLegacyBridge.openLegacy(context) })
+            },
+        ) {
+            LazyColumn(
+                Modifier.fillMaxSize().navigationBarsPadding(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item("repo-notice") {
+                    ParkCard {
+                        Column(Modifier.padding(12.dp)) {
+                            Text("插件仓库（站点 index.json）", color = colors.onSurface, style = MiuixTheme.textStyles.body1)
+                            Text(
+                                "仓库列表保存在本机偏好中，可添加、编辑、删除与查看条目；条目安装经 Rust pluginRepository 解析 → previewRepositoryPlugin 校验（SHA-256/来源）→ confirmPlugin 确认安装；已安装站点可「关联仓库」写入 repositoryUrl 以便后续检查原站更新。仓库索引由 Rust 公共 HTTPS 校验，不支持明文/内网地址。",
+                                modifier = Modifier.padding(top = 4.dp),
+                                color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1,
+                            )
+                            busy?.let { Text(it, modifier = Modifier.padding(top = 4.dp), color = colors.primary, style = MiuixTheme.textStyles.footnote1) }
+                            message?.let { Text(it, modifier = Modifier.padding(top = 4.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1) }
+                            errorMessage?.let { Text(it, modifier = Modifier.padding(top = 4.dp), color = colors.error, style = MiuixTheme.textStyles.footnote1) }
+                        }
+                    }
+                }
+                if (savedRepos.isEmpty()) item("repo-empty") {
+                    Text("还没有保存的仓库。点击右上角「添加仓库」输入 index.json 地址。", modifier = Modifier.padding(8.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
+                }
+                items(savedRepos, key = { it.optString("url") }) { repo ->
+                    val url = repo.optString("url")
+                    ParkCard {
+                        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                            Text(repo.optString("name").ifBlank { url }, color = colors.onSurface, style = MiuixTheme.textStyles.body1, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(url, modifier = Modifier.padding(top = 2.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            val updated = repo.optLong("updatedAt", 0L)
+                            if (updated > 0) Text("更新于 ${formatTime(updated)}", modifier = Modifier.padding(top = 2.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ParkTextButton("查看条目", { fetchRepositoryEntries(url, openEntries = true) }, enabled = busy == null)
+                                ParkTextButton("编辑", {
+                                    repoEditIsNew = false
+                                    repoEditUrl = url
+                                    repoEditName = repo.optString("name")
+                                    repoEditOpen = true
+                                }, enabled = busy == null)
+                                ParkTextButton("删除", {
+                                    savedRepos = ParkRepositories.remove(context, url)
+                                    message = "已删除仓库：$url"
+                                }, enabled = busy == null, color = colors.error)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // 编辑/添加仓库
+        ParkBottomSheet(
+            show = repoEditOpen,
+            onDismiss = { if (busy == null) repoEditOpen = false },
+            title = if (repoEditIsNew) "添加插件仓库" else "编辑插件仓库",
+        ) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                ParkTextField(repoEditUrl, { repoEditUrl = it; errorMessage = null }, label = "仓库 index.json 地址（https://…）", enabled = busy == null)
+                ParkTextField(repoEditName, { repoEditName = it }, Modifier.padding(top = 6.dp), label = "名称（可留空）", enabled = busy == null)
+                errorMessage?.let { Text(it, modifier = Modifier.padding(top = 4.dp), color = colors.error, style = MiuixTheme.textStyles.footnote1) }
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ParkButton(if (busy != null) "获取中…" else "验证并保存", {
+                        val target = repoEditUrl.trim()
+                        val name = repoEditName.trim()
+                        if (target.isBlank()) errorMessage = "请输入仓库地址" else act("正在验证仓库") {
+                            val list = withContext(Dispatchers.IO) {
+                                val raw = runtime.withRequest { req -> runtime.source.pluginRepository(target, req) }
+                                JSONArray(raw).let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) } }
+                            }
+                            savedRepos = ParkRepositories.upsert(context, target, name.ifBlank { target })
+                            repoEditOpen = false
+                            message = "仓库已保存（${list.size} 个条目）"
+                            if (repoAdminOpen) {
+                                repoUrl = target
+                                repoEntries = list
+                            }
+                        }
+                    }, Modifier.height(42.dp), enabled = busy == null && repoEditUrl.isNotBlank())
+                    ParkButton("取消", { if (busy == null) repoEditOpen = false }, Modifier.height(42.dp), enabled = busy == null, primary = false)
+                }
+            }
+        }
+        // 仓库条目弹窗（维护页内也可打开）
+        PluginRepoEntriesSheet(
+            entries = repoEntries,
+            repoUrl = repoUrl,
+            busy = busy,
+            onDismiss = { if (busy == null) repoEntries = null },
+            onLink = { url, keys ->
+                act("正在关联仓库") {
+                    withContext(Dispatchers.IO) {
+                        runtime.withRequest { req -> runtime.source.linkPluginRepository(url, keys, req) }
+                    }
+                    repoEntries = null
+                    message = "已关联仓库，可继续检查插件更新"
+                }
+            },
+            onPreview = { entry, url ->
+                act("正在获取仓库插件信息") {
+                    val downloadUrl = entry.optString("url")
+                    if (downloadUrl.isBlank()) throw IllegalStateException("条目缺少下载地址")
+                    val acquired = withContext(Dispatchers.IO) {
+                        runtime.withRequest { req ->
+                            runtime.source.previewRepositoryPlugin(
+                                downloadUrl,
+                                entry.optString("sha256").takeIf { it.isNotBlank() && !entry.isNull("sha256") },
+                                entry.optString("repositoryUrl").ifBlank { url },
+                                entry.optString("key").takeIf { it.isNotBlank() },
+                                appVersion, req,
+                            )
+                        }
+                    }
+                    closeOffer()
+                    repoEntries = null
+                    offer = acquired
+                    offerTitle = "安装仓库插件：${entry.optString("name").ifBlank { entry.optString("key") }}"
+                }
+            },
+            onRefresh = { url -> fetchRepositoryEntries(url, openEntries = true) },
+        )
+        return
+    }
+
+    // 批量分类选择
+    ParkBottomSheet(
+        show = batchCategoryOpen,
+        onDismiss = { if (busy == null) batchCategoryOpen = false },
+        title = "批量设置分类（${selectedKeys.size}）",
+    ) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            val options = listOf<Pair<String?, String>>(null to "默认（清除分类）") +
+                parkDomainNames.entries.map { (k, v) -> Pair<String?, String>(k, v) }
+            options.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    pair.forEach { (value, label) ->
+                        ParkChip(label, false, Modifier.weight(1f)) {
+                            val keys = selectedKeys.toList()
+                            act("正在批量设置分类") {
+                                withContext(Dispatchers.IO) {
+                                    runtime.withRequest { req ->
+                                        runtime.source.editPlugins(keys, "category", value, req)
+                                    }
+                                }
+                                batchCategoryOpen = false
+                                message = "已为 ${keys.size} 个插件设置分类：$label"
+                                revision++
+                            }
+                        }
+                    }
+                    if (pair.size == 1) Column(Modifier.weight(1f)) {}
+                }
             }
         }
     }
 
     ParkPage(
         title = "插件管理",
-        onBack = onBack,
+        onBack = {
+            if (selectionMode) {
+                selectionMode = false
+                selectedKeys = emptySet()
+            } else onBack()
+        },
         actions = {
-            ParkTextButton("本地文件", { runCatching { pickFile.launch(arrayOf("*/*")) } }, enabled = busy == null)
-            ParkTextButton("添加", { showAdd = true; address = "" }, enabled = busy == null)
-            ParkTextButton("旧版", { LeeparkLegacyBridge.openLegacy(context) })
+            if (selectionMode) {
+                val allSelected = rows.isNotEmpty() && selectedKeys.size == rows.size
+                ParkTextButton(if (allSelected) "取消全选" else "全选", {
+                    selectedKeys = if (allSelected) emptySet() else rows.map { it.optString("key") }.toSet()
+                }, enabled = busy == null)
+                ParkTextButton("完成", { selectionMode = false; selectedKeys = emptySet() })
+            } else {
+                ParkTextButton("本地文件", { runCatching { pickFile.launch(arrayOf("*/*")) } }, enabled = busy == null)
+                ParkTextButton("添加", { showAdd = true; address = "" }, enabled = busy == null)
+                ParkTextButton("批量", { selectionMode = true; selectedKeys = emptySet() }, enabled = busy == null && rows.isNotEmpty())
+                ParkTextButton("仓库", { startRepoAdmin() }, enabled = busy == null)
+                ParkTextButton("更新提醒", { settingsOpen = true }, enabled = busy == null)
+                ParkTextButton("旧版", { LeeparkLegacyBridge.openLegacy(context) })
+            }
         },
     ) {
         LazyColumn(
@@ -261,6 +602,8 @@ fun PluginManagerScreen(
                         ) {
                             ParkButton("检查插件更新", { checkPluginUpdates() }, Modifier.height(40.dp), enabled = busy == null)
                             ParkButton("检查应用更新", { checkAppUpdate() }, Modifier.height(40.dp), enabled = busy == null, primary = false)
+                            ParkButton("仓库管理", { startRepoAdmin() }, Modifier.height(40.dp), primary = false, enabled = busy == null)
+                            ParkButton("更新提醒设置", { settingsOpen = true }, Modifier.height(40.dp), primary = false, enabled = busy == null)
                             ParkButton("旧版站点管理", { LeeparkLegacyBridge.openLegacy(context) }, Modifier.height(40.dp), primary = false)
                         }
                         busy?.let {
@@ -269,15 +612,80 @@ fun PluginManagerScreen(
                         message?.let {
                             Text(it, modifier = Modifier.padding(top = 6.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
                         }
+                        errorMessage?.let {
+                            Text(it, modifier = Modifier.padding(top = 6.dp), color = colors.error, style = MiuixTheme.textStyles.footnote1)
+                        }
+                        val ignoredCount = prefs.ignoredSourceUpdates.size + if (prefs.ignoredAppUpdate.isNotBlank()) 1 else 0
+                        if (ignoredCount > 0) {
+                            Text(
+                                "已忽略版本记录 $ignoredCount 条（应用 ${prefs.ignoredAppUpdate.ifBlank { "无" }}；插件 ${prefs.ignoredSourceUpdates.size} 个）",
+                                modifier = Modifier.padding(top = 4.dp),
+                                color = colors.onSurfaceVariantSummary,
+                                style = MiuixTheme.textStyles.footnote2,
+                            )
+                        }
                     }
                 }
             }
-            item("title") { SmallTitle("已安装站点与插件（${rows.size}）", textColor = colors.primary) }
+            if (selectionMode) {
+                item("selection-bar") {
+                    ParkCard {
+                        Column(Modifier.padding(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("已选择 ${selectedKeys.size}/${rows.size}", modifier = Modifier.weight(1f), color = colors.onSurface, style = MiuixTheme.textStyles.body2)
+                                ParkTextButton("清空", { selectedKeys = emptySet() })
+                            }
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                ParkTextButton("启用所选", {
+                                    val keys = selectedKeys.toList()
+                                    act("正在批量启用") {
+                                        withContext(Dispatchers.IO) {
+                                            runtime.withRequest { req -> runtime.source.editPlugins(keys, "enable", null, req) }
+                                        }
+                                        message = "已启用 ${keys.size} 个插件"; revision++
+                                    }
+                                }, enabled = busy == null && selectedKeys.isNotEmpty())
+                                ParkTextButton("停用所选", {
+                                    val keys = selectedKeys.toList()
+                                    act("正在批量停用") {
+                                        withContext(Dispatchers.IO) {
+                                            runtime.withRequest { req -> runtime.source.editPlugins(keys, "disable", null, req) }
+                                        }
+                                        message = "已停用 ${keys.size} 个插件"; revision++
+                                    }
+                                }, enabled = busy == null && selectedKeys.isNotEmpty())
+                                ParkTextButton("置顶", {
+                                    val keys = selectedKeys.toList()
+                                    act("正在批量置顶") {
+                                        withContext(Dispatchers.IO) {
+                                            runtime.withRequest { req -> runtime.source.editPlugins(keys, "first", null, req) }
+                                        }
+                                        message = "已置顶 ${keys.size} 个插件"; revision++
+                                    }
+                                }, enabled = busy == null && selectedKeys.isNotEmpty())
+                                ParkTextButton("置底", {
+                                    val keys = selectedKeys.toList()
+                                    act("正在批量置底") {
+                                        withContext(Dispatchers.IO) {
+                                            runtime.withRequest { req -> runtime.source.editPlugins(keys, "last", null, req) }
+                                        }
+                                        message = "已置底 ${keys.size} 个插件"; revision++
+                                    }
+                                }, enabled = busy == null && selectedKeys.isNotEmpty())
+                                ParkTextButton("分类", { batchCategoryOpen = true }, enabled = busy == null && selectedKeys.isNotEmpty())
+                            }
+                        }
+                    }
+                }
+            }
+            item("title") { ParkSectionTitle("已安装站点与插件（${rows.size}）") }
             if (rows.isEmpty()) item("empty") {
                 Text("暂无已安装插件脚本。可点右上角「添加」输入脚本/仓库 URL 或选择本地 .js 文件。", modifier = Modifier.padding(8.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
             } else {
-                items(rows.size, key = { "plugin:${rows[it].optString("key")}" }) { index ->
-                    val row = rows[index]
+                items(rows, key = { it.optString("key") }) { row ->
                     val key = row.optString("key")
                     val origin = row.optString("origin", "builtin")
                     val managed = origin in setOf("builtin", "official")
@@ -287,58 +695,131 @@ fun PluginManagerScreen(
                         "url" -> "URL/仓库安装"
                         else -> "第三方站点"
                     }
-                    ParkCard {
-                        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                    val selected = key in selectedKeys
+                    ParkCard(modifier = Modifier.onSizeChanged { rowHeightPx.value = it.height.coerceAtLeast(72).toFloat() }) {
+                        Column(Modifier.fillMaxWidth().padding(10.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
+                                if (selectionMode) {
+                                    ParkCheckboxRow(
+                                        title = "",
+                                        checked = selected,
+                                        onCheckedChange = { checked ->
+                                            selectedKeys = if (checked) selectedKeys + key else selectedKeys - key
+                                        },
+                                        modifier = Modifier.size(48.dp),
+                                    )
+                                } else {
+                                    Box(
+                                        Modifier.size(34.dp).clip(RoundedCornerShape(8.dp))
+                                            .background(colors.surfaceContainerHigh)
+                                            .pointerInput(key, busy) {
+                                                if (busy != null) return@pointerInput
+                                                detectDragGesturesAfterLongPress(
+                                                    onDragStart = {
+                                                        dragKey = key
+                                                        dragAccum = 0f
+                                                    },
+                                                    onDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        if (dragKey != key) return@detectDragGesturesAfterLongPress
+                                                        dragAccum += dragAmount.y
+                                                        val step = (dragAccum / rowHeightPx.value.coerceAtLeast(48f)).toInt()
+                                                        if (step != 0) {
+                                                            val current = rowsState.value.toMutableList()
+                                                            val index = current.indexOfFirst { it.optString("key") == key }
+                                                            if (index >= 0) {
+                                                                val target = (index + step).coerceIn(0, current.lastIndex)
+                                                                if (target != index) {
+                                                                    val item = current.removeAt(index)
+                                                                    current.add(target, item)
+                                                                    rows = current
+                                                                    dragAccum -= step * rowHeightPx.value.coerceAtLeast(48f)
+                                                                } else dragAccum = 0f
+                                                            }
+                                                        }
+                                                    },
+                                                    onDragEnd = {
+                                                        if (dragKey == key) {
+                                                            dragKey = null
+                                                            dragAccum = 0f
+                                                            val desired = rows.map { it.optString("key") }
+                                                            act("正在保存排序") {
+                                                                withContext(Dispatchers.IO) {
+                                                                    runtime.withRequest { req -> applyPluginOrder(runtime.source, desired, req) }
+                                                                }
+                                                                message = "插件排序已保存"
+                                                                revision++
+                                                            }
+                                                        }
+                                                    },
+                                                    onDragCancel = {
+                                                        dragKey = null
+                                                        dragAccum = 0f
+                                                        revision++
+                                                    },
+                                                )
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        ParkIcon("list", colors.onSurfaceVariantSummary, Modifier.size(18.dp))
+                                    }
+                                }
+                                Column(Modifier.weight(1f).padding(start = 8.dp)) {
                                     Text(key, color = colors.onSurface, style = MiuixTheme.textStyles.body1, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
-                                        listOfNotNull(row.optString("version").takeIf { it.isNotBlank() }, originLabel.ifBlank { null }, if (row.optBoolean("enabled", true)) "已启用" else "已停用")
+                                        listOfNotNull(row.optString("version").takeIf { it.isNotBlank() }, originLabel, if (row.optBoolean("enabled", true)) "已启用" else "已停用")
                                             .filter { it.isNotBlank() }.joinToString(" · "),
                                         modifier = Modifier.padding(top = 2.dp),
                                         color = colors.onSurfaceVariantSummary,
                                         style = MiuixTheme.textStyles.footnote2,
                                     )
                                 }
-                                ParkSwitch(row.optBoolean("enabled", true), { enabled ->
-                                    act(if (enabled) "正在启用插件" else "正在停用插件") {
-                                        withContext(Dispatchers.IO) {
-                                            runtime.withRequest { req -> runtime.source.setPluginEnabled(key, enabled, req) }
+                                if (!selectionMode) {
+                                    ParkSwitch(row.optBoolean("enabled", true), { enabled ->
+                                        act(if (enabled) "正在启用插件" else "正在停用插件") {
+                                            withContext(Dispatchers.IO) {
+                                                runtime.withRequest { req -> runtime.source.setPluginEnabled(key, enabled, req) }
+                                            }
+                                            revision++
                                         }
-                                        revision++
-                                    }
-                                })
+                                    })
+                                }
                             }
-                            Row(
-                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                ParkTextButton("上移", {
-                                    val anchor = rows.getOrNull(index - 1)?.optString("key") ?: return@ParkTextButton
-                                    act("正在上移插件") {
-                                        withContext(Dispatchers.IO) {
-                                            runtime.withRequest { req -> runtime.source.movePlugin(key, anchor, false, req) }
+                            if (!selectionMode) {
+                                Row(
+                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    ParkTextButton("设置", { settingsKey = key }, enabled = busy == null)
+                                    ParkTextButton("上移", {
+                                        val index = rows.indexOfFirst { it.optString("key") == key }
+                                        val anchor = rows.getOrNull(index - 1)?.optString("key") ?: return@ParkTextButton
+                                        act("正在上移插件") {
+                                            withContext(Dispatchers.IO) {
+                                                runtime.withRequest { req -> runtime.source.movePlugin(key, anchor, false, req) }
+                                            }
+                                            revision++
                                         }
-                                        revision++
-                                    }
-                                }, enabled = busy == null && index > 0)
-                                ParkTextButton("下移", {
-                                    val anchor = rows.getOrNull(index + 1)?.optString("key") ?: return@ParkTextButton
-                                    act("正在下移插件") {
-                                        withContext(Dispatchers.IO) {
-                                            runtime.withRequest { req -> runtime.source.movePlugin(key, anchor, true, req) }
+                                    }, enabled = busy == null && rows.indexOfFirst { it.optString("key") == key } > 0)
+                                    ParkTextButton("下移", {
+                                        val index = rows.indexOfFirst { it.optString("key") == key }
+                                        val anchor = rows.getOrNull(index + 1)?.optString("key") ?: return@ParkTextButton
+                                        act("正在下移插件") {
+                                            withContext(Dispatchers.IO) {
+                                                runtime.withRequest { req -> runtime.source.movePlugin(key, anchor, true, req) }
+                                            }
+                                            revision++
                                         }
-                                        revision++
+                                    }, enabled = busy == null && rows.indexOfFirst { it.optString("key") == key } in 0 until rows.lastIndex)
+                                    ParkTextButton("分类", { categoryTarget = row }, enabled = busy == null)
+                                    if (managed) {
+                                        ParkTextButton("恢复内置", { previewInstalled(row, "restore") }, enabled = busy == null)
+                                    } else {
+                                        if (row.optString("url").isNotBlank()) {
+                                            ParkTextButton("原站更新", { previewInstalled(row, "update") }, enabled = busy == null)
+                                        }
+                                        ParkTextButton("卸载", { previewInstalled(row, "uninstall") }, enabled = busy == null, color = colors.error)
                                     }
-                                }, enabled = busy == null && index < rows.lastIndex)
-                                ParkTextButton("分类", { categoryTarget = row }, enabled = busy == null)
-                                if (managed) {
-                                    ParkTextButton("恢复内置", { previewInstalled(row, "restore") }, enabled = busy == null)
-                                } else {
-                                    if (row.optString("url").isNotBlank()) {
-                                        ParkTextButton("原站更新", { previewInstalled(row, "update") }, enabled = busy == null)
-                                    }
-                                    ParkTextButton("卸载", { previewInstalled(row, "uninstall") }, enabled = busy == null, color = colors.error)
                                 }
                             }
                         }
@@ -349,24 +830,26 @@ fun PluginManagerScreen(
     }
 
     // 添加 URL / 仓库
-    WindowDialog(
+    ParkBottomSheet(
         show = showAdd,
+        onDismiss = { if (busy == null) showAdd = false },
         title = "添加站点脚本 / 仓库",
-        summary = "输入站点脚本（.js）或站点仓库（index.json）的地址；仓库会先列出可用条目。",
-        onDismissRequest = { if (busy == null) showAdd = false },
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ParkTextField(address, { address = it; message = null }, label = "https://…")
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            Text("输入站点脚本（.js）或站点仓库（index.json）的地址；仓库会先列出可用条目并保存到仓库列表。", color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
+            ParkTextField(address, { address = it; errorMessage = null }, Modifier.padding(top = 6.dp), label = "https://…", enabled = busy == null)
+            errorMessage?.let { Text(it, modifier = Modifier.padding(top = 4.dp), color = colors.error, style = MiuixTheme.textStyles.footnote1) }
+            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ParkButton("取消", { if (busy == null) showAdd = false }, Modifier.weight(1f).height(40.dp), enabled = busy == null, primary = false)
                 ParkButton("预览", {
                     val target = address.trim()
-                    if (target.isBlank()) message = "请输入地址" else act("正在获取插件信息") {
+                    if (target.isBlank()) errorMessage = "请输入地址" else act("正在获取插件信息") {
                         if (android.net.Uri.parse(target).lastPathSegment?.endsWith(".json", ignoreCase = true) == true) {
                             val raw = withContext(Dispatchers.IO) {
                                 runtime.withRequest { req -> runtime.source.pluginRepository(target, req) }
                             }
                             val list = JSONArray(raw).let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) } }
+                            savedRepos = ParkRepositories.upsert(context, target, target)
                             showAdd = false
                             repoUrl = target
                             repoEntries = list
@@ -385,82 +868,64 @@ fun PluginManagerScreen(
         }
     }
 
-    // 仓库条目列表
-    repoEntries?.let { entries ->
-        WindowDialog(
-            show = true,
-            title = "站点仓库（${entries.size}）",
-            summary = repoUrl,
-            onDismissRequest = { if (busy == null) repoEntries = null },
-        ) {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val linked = entries.filterNot { it.isNull("linkVersion") }.mapNotNull { it.optString("key").takeIf { k -> k.isNotBlank() } }
-                if (linked.isNotEmpty()) {
-                    Text("已安装关联：${linked.joinToString(" · ")}", color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
-                    ParkButton("关联已安装站点并检查更新", {
-                        act("正在关联仓库") {
-                            withContext(Dispatchers.IO) {
-                                runtime.withRequest { req -> runtime.source.linkPluginRepository(repoUrl, linked, req) }
-                            }
-                            repoEntries = null
-                            message = "已关联仓库，可继续检查插件更新"
-                        }
-                    }, Modifier.height(38.dp), enabled = busy == null, primary = false)
+    // 仓库条目列表（主流程）
+    PluginRepoEntriesSheet(
+        entries = repoEntries,
+        repoUrl = repoUrl,
+        busy = busy,
+        onDismiss = { if (busy == null) repoEntries = null },
+        onLink = { url, keys ->
+            act("正在关联仓库") {
+                withContext(Dispatchers.IO) {
+                    runtime.withRequest { req -> runtime.source.linkPluginRepository(url, keys, req) }
                 }
-                if (entries.isEmpty()) Text("仓库没有可用条目", color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
-                entries.take(40).forEach { entry ->
-                    val name = entry.optString("name").ifBlank { entry.optString("key") }
-                    val ver = entry.optString("version")
-                    ParkCard(onClick = {
-                        if (busy == null) act("正在获取仓库插件信息") {
-                            val url = entry.optString("url")
-                            if (url.isBlank()) throw IllegalStateException("条目缺少下载地址")
-                            val acquired = withContext(Dispatchers.IO) {
-                                runtime.withRequest { req ->
-                                    runtime.source.previewRepositoryPlugin(
-                                        url, entry.optString("sha256").takeIf { it.isNotBlank() && !entry.isNull("sha256") },
-                                        entry.optString("repositoryUrl").ifBlank { repoUrl },
-                                        entry.optString("key").takeIf { it.isNotBlank() },
-                                        appVersion, req,
-                                    )
-                                }
-                            }
-                            closeOffer()
-                            repoEntries = null
-                            offer = acquired
-                            offerTitle = "安装仓库插件：$name"
-                        }
-                    }) {
-                        Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(name.ifBlank { "未命名插件" }, color = colors.onSurface, style = MiuixTheme.textStyles.body2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    listOfNotNull(entry.optString("key").takeIf { it.isNotBlank() }, ver.takeIf { it.isNotBlank() }?.let { "v$it" }).joinToString(" · "),
-                                    color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2,
-                                )
-                            }
-                            ParkIcon("download", colors.primary, Modifier.size(18.dp))
-                        }
+                repoEntries = null
+                message = "已关联仓库，可继续检查插件更新"
+            }
+        },
+        onPreview = { entry, url ->
+            act("正在获取仓库插件信息") {
+                val downloadUrl = entry.optString("url")
+                if (downloadUrl.isBlank()) throw IllegalStateException("条目缺少下载地址")
+                val acquired = withContext(Dispatchers.IO) {
+                    runtime.withRequest { req ->
+                        runtime.source.previewRepositoryPlugin(
+                            downloadUrl,
+                            entry.optString("sha256").takeIf { it.isNotBlank() && !entry.isNull("sha256") },
+                            entry.optString("repositoryUrl").ifBlank { url },
+                            entry.optString("key").takeIf { it.isNotBlank() },
+                            appVersion, req,
+                        )
                     }
                 }
+                closeOffer()
+                repoEntries = null
+                offer = acquired
+                offerTitle = "安装仓库插件：${entry.optString("name").ifBlank { entry.optString("key") }}"
             }
-        }
-    }
+        },
+        onRefresh = { url -> fetchRepositoryEntries(url, openEntries = true) },
+    )
 
-    // 分类选择
-    categoryTarget?.let { target ->
-        ParkBottomSheet(true, { if (busy == null) categoryTarget = null }, title = "设置分类：${target.optString("key")}") {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    // 分类选择（单站点）
+    val catTarget = categoryTarget
+    ParkBottomSheet(
+        show = catTarget != null,
+        onDismiss = { if (busy == null) categoryTarget = null },
+        title = "设置分类：${catTarget?.optString("key").orEmpty()}",
+    ) {
+        if (catTarget != null) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 val options = listOf<Pair<String?, String>>(null to "默认（不改分类）") +
                     parkDomainNames.entries.map { (k, v) -> Pair<String?, String>(k, v) }
                 options.chunked(2).forEach { pair ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         pair.forEach { (value, label) ->
-                            ParkChip(label, target.optString("category") == value.orEmpty(), Modifier.weight(1f)) {
+                            ParkChip(label, catTarget.optString("category") == value.orEmpty(), Modifier.weight(1f)) {
                                 act("正在保存分类") {
                                     withContext(Dispatchers.IO) {
                                         runtime.withRequest { req ->
-                                            runtime.source.editPlugins(listOf(target.optString("key")), "category", value, req)
+                                            runtime.source.editPlugins(listOf(catTarget.optString("key")), "category", value, req)
                                         }
                                     }
                                     categoryTarget = null
@@ -476,29 +941,46 @@ fun PluginManagerScreen(
         }
     }
 
-    // 插件更新确认
-    pendingUpdates?.let { updates ->
-        val lines = remember(updates) {
-            updates.mapNotNull { change ->
-                runCatching {
-                    val desc = JSONObject(change.description())
+    // 插件更新确认（支持忽略版本）
+    val updates = pendingUpdates
+    ParkBottomSheet(
+        show = updates != null,
+        onDismiss = { if (busy == null) closeUpdates() },
+        title = "发现 ${updates?.size ?: 0} 个插件更新",
+    ) {
+        if (updates != null) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                Text("确认前请核对插件来源与版本。更新将逐个预览并确认安装；失败条目保持原版本。", color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
+                updates.forEach { change ->
+                    val desc = remember(change) { runCatching { JSONObject(change.description()) }.getOrDefault(JSONObject()) }
                     val entry = desc.optJSONObject("entry")
                     val old = desc.optJSONObject("existing")
-                    "${old?.optString("version").orEmpty()} → ${entry?.optString("version").orEmpty()} · ${entry?.optString("key").orEmpty()}"
-                }.getOrNull()
-            }
-        }
-        WindowDialog(
-            show = true,
-            title = "发现 ${updates.size} 个插件更新",
-            summary = "确认前请核对插件来源与版本。更新将逐个预览并确认安装；失败条目保持原版本。",
-            onDismissRequest = { if (busy == null) closeUpdates() },
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (lines.isNotEmpty()) {
-                    Text(lines.joinToString("\n"), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(8.dp))
+                            .background(colors.surfaceContainerHigh).padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(entry?.optString("name")?.ifBlank { entry.optString("key") } ?: entry?.optString("key").orEmpty(), color = colors.onSurface, style = MiuixTheme.textStyles.body2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "${old?.optString("version").orEmpty()} → ${entry?.optString("version").orEmpty()} · ${entry?.optString("key").orEmpty()}",
+                                color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2,
+                            )
+                        }
+                        ParkTextButton("忽略此版本", {
+                            val key = entry?.optString("key").orEmpty()
+                            val version = entry?.optString("version").orEmpty()
+                            if (key.isNotBlank() && version.isNotBlank()) {
+                                prefs.ignoreSourceUpdates(mapOf(key to version))
+                                pendingUpdates = pendingUpdates?.filterNot { it === change }
+                                runCatching { change.close() }
+                                message = "已忽略 ${entry?.optString("name")?.ifBlank { key } ?: key} v$version 的更新提醒"
+                            }
+                        }, enabled = busy == null)
+                    }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                errorMessage?.let { Text(it, modifier = Modifier.padding(top = 4.dp), color = colors.error, style = MiuixTheme.textStyles.footnote1) }
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ParkButton("取消", { if (busy == null) closeUpdates() }, Modifier.weight(1f).height(40.dp), enabled = busy == null, primary = false)
                     ParkButton("更新全部", {
                         val target = updates
@@ -536,37 +1018,37 @@ fun PluginManagerScreen(
 
     // 插件安装/替换/卸载确认
     val candidate = offer
-    val desc = remember(candidate) { candidate?.let { runCatching { JSONObject(it.description()) }.getOrNull() } }
-    WindowDialog(
+    val offerDesc = remember(candidate) { candidate?.let { runCatching { JSONObject(it.description()) }.getOrNull() } }
+    ParkBottomSheet(
         show = candidate != null,
+        onDismiss = { if (busy == null) closeOffer() },
         title = offerTitle,
-        summary = null,
-        onDismissRequest = { if (busy == null) closeOffer() },
     ) {
-        if (candidate != null && desc != null) {
-            val manifest = desc.optJSONObject("manifest")
-            val existing = desc.optJSONObject("existing")
-            val withdraw = desc.optBoolean("withdrawn") || desc.optBoolean("personal")
-            val reset = desc.optBoolean("resetPrivateState")
+        if (candidate != null && offerDesc != null) {
+            val manifest = offerDesc.optJSONObject("manifest")
+            val existing = offerDesc.optJSONObject("existing")
+            val withdraw = offerDesc.optBoolean("withdrawn") || offerDesc.optBoolean("personal")
+            val reset = offerDesc.optBoolean("resetPrivateState")
             val name = manifest?.optString("name").orEmpty().ifBlank { existing?.optString("key").orEmpty().ifBlank { "站点插件" } }
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 Text(name, color = colors.onSurface, style = MiuixTheme.textStyles.body1)
                 val key = manifest?.optString("key").orEmpty().ifBlank { existing?.optString("key").orEmpty() }
                 if (key.isNotBlank()) Text("key: $key", color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
                 val versionLine = listOfNotNull(existing?.optString("version")?.takeIf { it.isNotBlank() }, manifest?.optString("version")?.takeIf { it.isNotBlank() }).joinToString(" → ")
                 if (versionLine.isNotBlank()) Text("版本：$versionLine", color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
                 manifest?.optString("description")?.takeIf { it.isNotBlank() }?.let {
-                    Text(it, color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
+                    Text(it, modifier = Modifier.padding(top = 2.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
                 }
-                if (reset) Text("无法核实文件来源：替换后将清除该站点的设置、登录信息、Cookie 与私有数据，需重新登录（书库与下载保留）。", color = colors.error, style = MiuixTheme.textStyles.footnote1)
-                if (withdraw) Text("将移除该站点脚本及其设置/登录/Cookie；书库中的收藏与下载不受影响。", color = colors.error, style = MiuixTheme.textStyles.footnote1)
+                if (reset) Text("无法核实文件来源：替换后将清除该站点的设置、登录信息、Cookie 与私有数据，需重新登录（书库与下载保留）。", modifier = Modifier.padding(top = 4.dp), color = colors.error, style = MiuixTheme.textStyles.footnote1)
+                if (withdraw) Text("将移除该站点脚本及其设置/登录/Cookie；书库中的收藏与下载不受影响。", modifier = Modifier.padding(top = 4.dp), color = colors.error, style = MiuixTheme.textStyles.footnote1)
                 else {
-                    desc.optString("sha256").takeIf { it.isNotBlank() }?.let {
-                        Text("SHA-256: ${it.take(32)}…", color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    offerDesc.optString("sha256").takeIf { it.isNotBlank() }?.let {
+                        Text("SHA-256: ${it.take(32)}…", modifier = Modifier.padding(top = 2.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Text("站点脚本会以你的身份访问所声明的域名。只安装可信来源。", color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
+                    Text("站点脚本会以你的身份访问所声明的域名。只安装可信来源。", modifier = Modifier.padding(top = 2.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
                 }
-                Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                errorMessage?.let { Text(it, modifier = Modifier.padding(top = 4.dp), color = colors.error, style = MiuixTheme.textStyles.footnote1) }
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ParkButton("取消", { if (busy == null) closeOffer() }, Modifier.weight(1f).height(40.dp), enabled = busy == null, primary = false)
                     ParkButton(if (withdraw) "移除/卸载" else if (reset) "替换并重置" else "确认安装", {
                         applyOffer(candidate, if (withdraw) "已移除插件" else "插件已应用")
@@ -576,35 +1058,139 @@ fun PluginManagerScreen(
         }
     }
 
+    // 更新提醒/忽略版本设置
+    ParkBottomSheet(
+        show = settingsOpen,
+        onDismiss = { settingsOpen = false },
+        title = "更新提醒与忽略版本",
+    ) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            ParkSwitchRow("启动/后台自动检查插件更新", "打开时可在启动或手动进入更新页时按官方仓库检查；不会自动安装", prefs.autoSourceUpdates) { prefs.changeAutoSourceUpdates(it) }
+            ParkSwitchRow("启动时检查应用更新", "应用更新只提示版本说明并跳转官方发布页，不自动下载/安装（避免与宿主 OTA 冲突）", prefs.autoAppUpdates) { prefs.changeAutoAppUpdates(it) }
+            ParkSwitchRow("不再提示版本降级", "官方版本号低于当前版本时不弹提示", prefs.ignoreAppDowngrade) { prefs.changeIgnoreAppDowngrade(it) }
+            ParkDivider()
+            Text("已忽略的应用版本：${prefs.ignoredAppUpdate.ifBlank { "无" }}", modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = colors.onSurface, style = MiuixTheme.textStyles.footnote1)
+            val ignoredPlugins = prefs.ignoredSourceUpdates
+            if (ignoredPlugins.isNotEmpty()) {
+                Text(
+                    "已忽略的插件版本：\n" + ignoredPlugins.entries.joinToString("\n") { "${it.key} → ${it.value}" },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2,
+                )
+            }
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ParkButton("清除全部忽略记录", { prefs.clearIgnoredUpdates(); message = "已清除忽略版本记录" }, Modifier.height(40.dp), enabled = ignoredPlugins.isNotEmpty() || prefs.ignoredAppUpdate.isNotBlank(), primary = false)
+                ParkButton("关闭", { settingsOpen = false }, Modifier.height(40.dp), primary = false)
+            }
+            Text(
+                "说明：自动检查开关保存到原生偏好并同步 park/settings.json 的 autoSourceUpdates/autoAppUpdates/ignoreAppDowngrade/ignoredSourceUpdates/ignoredAppUpdate；当前原生版本在插件管理页手动检查时同样遵循忽略列表，应用更新不会自动安装 APK。",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2,
+            )
+        }
+    }
+
     // 应用更新信息（仅展示，不自动下载安装）
-    releaseInfo?.let { info ->
-        WindowDialog(
-            show = true,
-            title = if (info.optBoolean("downgrade", false)) "发现官方最新版本" else "发现应用新版本",
-            summary = "当前版本 $appVersion · 最新版本 ${info.optString("version")}",
-            onDismissRequest = { releaseInfo = null },
-        ) {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (info.optBoolean("downgrade", false)) {
-                    Text("官方最新版本的版本号低于当前版本，请确认后再决定是否更新。", color = colors.error, style = MiuixTheme.textStyles.footnote1)
+    val rel = releaseInfo
+    ParkBottomSheet(
+        show = rel != null,
+        onDismiss = { releaseInfo = null },
+        title = if (rel?.optBoolean("downgrade", false) == true) "发现官方最新版本" else "发现应用新版本",
+    ) {
+        if (rel != null) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                Text("当前版本 $appVersion · 最新版本 ${rel.optString("version")}", color = colors.onSurface, style = MiuixTheme.textStyles.body2)
+                if (rel.optBoolean("downgrade", false)) {
+                    Text("官方最新版本的版本号低于当前版本，请确认后再决定是否更新。", modifier = Modifier.padding(top = 4.dp), color = colors.error, style = MiuixTheme.textStyles.footnote1)
                 }
-                info.optString("notes").takeIf { it.isNotBlank() }?.let {
-                    Text(it, color = colors.onSurface, style = MiuixTheme.textStyles.body2)
+                rel.optString("notes").takeIf { it.isNotBlank() }?.let {
+                    Text(it, modifier = Modifier.padding(top = 6.dp), color = colors.onSurface, style = MiuixTheme.textStyles.footnote1)
                 }
                 Text(
                     "原生界面不自动下载或覆盖安装 APK：宿主 HolyVideo 的更新机制负责应用安装与 OTA，避免 :leepark 进程与宿主互相覆盖。可打开官方发布页手动更新。",
+                    modifier = Modifier.padding(top = 6.dp),
                     color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1,
                 )
-                Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val url = info.optString("url").ifBlank { info.optString("releaseUrl") }.ifBlank { "https://github.com" }
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val version = rel.optString("version")
+                    ParkButton("忽略此版本", {
+                        if (version.isNotBlank()) {
+                            prefs.ignoreAppVersion(version)
+                            message = "已忽略应用版本：$version"
+                        }
+                        releaseInfo = null
+                    }, Modifier.height(40.dp), enabled = version.isNotBlank(), primary = false)
+                    val url = rel.optString("url").ifBlank { rel.optString("releaseUrl") }.ifBlank { "https://github.com" }
                     ParkButton("官方发布页", {
                         runCatching {
                             context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
-                        }.onFailure { message = "无法打开浏览器" }
+                        }.onFailure { errorMessage = "无法打开浏览器" }
                         releaseInfo = null
-                    }, Modifier.weight(1f).height(40.dp), primary = false)
-                    ParkButton("关闭", { releaseInfo = null }, Modifier.weight(1f).height(40.dp))
+                    }, Modifier.height(40.dp), primary = false)
+                    ParkButton("关闭", { releaseInfo = null }, Modifier.height(40.dp))
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PluginRepoEntriesSheet(
+    entries: List<JSONObject>?,
+    repoUrl: String,
+    busy: String?,
+    onDismiss: () -> Unit,
+    onLink: (String, List<String>) -> Unit,
+    onPreview: (JSONObject, String) -> Unit,
+    onRefresh: ((String) -> Unit)? = null,
+) {
+    val colors = MiuixTheme.colorScheme
+    ParkBottomSheet(
+        show = entries != null,
+        onDismiss = onDismiss,
+        title = "站点仓库（${entries?.size ?: 0}）",
+    ) {
+        val rows = entries ?: emptyList()
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            Text(repoUrl, color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val linked = rows.filterNot { it.isNull("linkVersion") }.mapNotNull { it.optString("key").takeIf { k -> k.isNotBlank() } }
+            if (linked.isNotEmpty()) {
+                Text("已安装可关联：${linked.joinToString(" · ")}", modifier = Modifier.padding(top = 4.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
+                ParkButton("关联已安装站点并检查更新", {
+                    val url = rows.firstOrNull { it.optString("repositoryUrl").isNotBlank() }?.optString("repositoryUrl")?.ifBlank { repoUrl } ?: repoUrl
+                    onLink(url, linked)
+                }, Modifier.padding(top = 4.dp).height(38.dp), enabled = busy == null, primary = false)
+            }
+            if (rows.isEmpty()) Text("仓库没有可用条目", modifier = Modifier.padding(top = 6.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
+            rows.take(60).forEach { entry ->
+                val name = entry.optString("name").ifBlank { entry.optString("key") }
+                val ver = entry.optString("version")
+                ParkCard(modifier = Modifier.padding(top = 6.dp), onClick = {
+                    if (busy == null) {
+                        val url = entry.optString("repositoryUrl").ifBlank { repoUrl }
+                        onPreview(entry, url)
+                    }
+                }) {
+                    Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(name.ifBlank { "未命名插件" }, color = colors.onSurface, style = MiuixTheme.textStyles.body2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                listOfNotNull(entry.optString("key").takeIf { it.isNotBlank() }, ver.takeIf { it.isNotBlank() }?.let { "v$it" }).joinToString(" · "),
+                                color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2,
+                            )
+                        }
+                        ParkIcon("download", colors.primary, Modifier.size(18.dp))
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onRefresh != null) {
+                    ParkButton("刷新条目", {
+                        val url = rows.firstOrNull { it.optString("repositoryUrl").isNotBlank() }?.optString("repositoryUrl")?.ifBlank { repoUrl } ?: repoUrl
+                        if (url.isNotBlank()) onRefresh(url)
+                    }, Modifier.weight(1f).height(38.dp), enabled = busy == null, primary = false)
+                }
+                ParkButton("关闭", onDismiss, Modifier.weight(1f).height(38.dp), primary = false)
             }
         }
     }

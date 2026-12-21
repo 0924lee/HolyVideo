@@ -66,18 +66,19 @@ object WebVideoState {
         } catch (_) { return JSON.stringify({position: 0, paused: true, error: true}); }
     })()"""
 
-    /** 媒体/方向键到页面媒体操作的映射（不可处理返回 null，交给 WebView 正常处理）。 */
+    /**
+     * 仅媒体键映射到页面媒体操作；方向键（DPAD_LEFT/RIGHT/UP/DOWN 等）和普通按键
+     * 一律返回 null，不拦截，交回 WebView/网页自身处理（例如游戏/表单/快进 UI）。
+     */
     fun mediaKeyAction(keyCode: Int): String? = when (keyCode) {
         android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
         android.view.KeyEvent.KEYCODE_MEDIA_PLAY,
         android.view.KeyEvent.KEYCODE_MEDIA_PAUSE,
         android.view.KeyEvent.KEYCODE_HEADSETHOOK -> "toggle"
         android.view.KeyEvent.KEYCODE_MEDIA_REWIND,
-        android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS,
-        android.view.KeyEvent.KEYCODE_DPAD_LEFT -> "rewind"
+        android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS -> "rewind"
         android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
-        android.view.KeyEvent.KEYCODE_MEDIA_NEXT,
-        android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> "forward"
+        android.view.KeyEvent.KEYCODE_MEDIA_NEXT -> "forward"
         android.view.KeyEvent.KEYCODE_MEDIA_STOP -> "pause"
         else -> null
     }

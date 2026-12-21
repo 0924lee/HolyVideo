@@ -536,6 +536,11 @@ fun CommentsScreen(
     var replyHasNext by remember { mutableStateOf(false) }
     var replyLoading by remember { mutableStateOf(false) }
     var replyError by remember { mutableStateOf<String?>(null) }
+    var translateComments by remember { mutableStateOf(false) }
+    val translations = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
+    var translatingComments by remember { mutableStateOf(false) }
+    var translationError by remember { mutableStateOf<String?>(null) }
+    var translationAttempt by remember { mutableIntStateOf(0) }
     val replySeen = remember { mutableSetOf<String>() }
     val seen = remember { mutableSetOf<String>() }
     val siteUrl = remember(work.rawJson) {
@@ -651,6 +656,50 @@ fun CommentsScreen(
 
     LaunchedEffect(work.source, work.id, sort) { load(true) }
 
+    // 评论翻译：可翻译当前已加载评论及嵌套回复；写入本页缓存（不持久化），失败可重试。
+    LaunchedEffect(translateComments, rows, replyRows, prefs.novelTranslateLocale, translationAttempt) {
+        if (!translateComments) {
+            translatingComments = false
+            return@LaunchedEffect
+        }
+        translationError = null
+        val all = ArrayList<Pair<String, JSONObject>>()
+        fun collect(list: List<JSONObject>) {
+            for (row in list) {
+                val key = commentKey(row)
+                if (key.isNotBlank()) all.add(key to row)
+                row.optJSONArray("replies")?.let { arr ->
+                    collect((0 until arr.length()).mapNotNull { arr.optJSONObject(it) })
+                }
+            }
+        }
+        collect(rows); collect(replyRows)
+        val pending = all.filter { (key, row) -> commentBodyText(row).first.isNotBlank() && translations[key] == null }
+        if (pending.isEmpty()) {
+            translatingComments = false
+            return@LaunchedEffect
+        }
+        translatingComments = true
+        try {
+            val locale = prefs.novelTranslateLocale
+            for ((key, row) in pending) {
+                val text = commentBodyText(row).first
+                if (text.isBlank()) continue
+                try {
+                    val translated = ParkTranslate.translateLong(runtime, text, locale)
+                    translations[key] = translated
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (t: Throwable) {
+                    translationError = "评论翻译失败：${t.message ?: sourceErrorText(t)}"
+                    break
+                }
+            }
+        } finally {
+            translatingComments = false
+        }
+    }
+
     if (webOpen && siteUrl.isNotBlank()) {
         SiteDocumentContent(
             runtime = runtime,
@@ -674,10 +723,35 @@ fun CommentsScreen(
                     android.widget.Toast.makeText(context, "该作品没有原站链接，无法打开发表/点赞页面（插件也未提供评论写入接口）", android.widget.Toast.LENGTH_LONG).show()
                 }
             })
+            ParkTextButton(
+                when {
+                    translatingComments -> "翻译中…"
+                    translateComments -> "关闭翻译"
+                    else -> "翻译评论"
+                },
+                {
+                    translateComments = !translateComments
+                    translationError = null
+                },
+                enabled = !translatingComments,
+            )
             ParkTextButton("旧版", { LeeparkLegacyBridge.openLegacy(context) })
         },
     ) {
         Column(Modifier.fillMaxSize()) {
+            if (translateComments && translationError != null) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "$translationError（目标语言 ${translationLocaleLabels[prefs.novelTranslateLocale] ?: prefs.novelTranslateLocale}）",
+                        modifier = Modifier.weight(1f),
+                        color = colors.error, style = MiuixTheme.textStyles.footnote1,
+                    )
+                    ParkTextButton("重试", { translationAttempt++ })
+                }
+            }
             if (sorts.size > 1) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -711,7 +785,13 @@ fun CommentsScreen(
                 ) {
                     items(rows.size, key = { rows[it].optString("id").ifBlank { "comment-$it" } }) { index ->
                         val row = rows[index]
-                        CommentRow(row, onOpenReplies = { openReplies(row) })
+                        CommentRow(
+                            row,
+                            translations = translations,
+                            translateEnabled = translateComments,
+                            translating = translatingComments,
+                            onOpenReplies = { openReplies(row) },
+                        )
                     }
                     if (error != null) item("error") {
                         Text(error ?: "", modifier = Modifier.fillMaxWidth().padding(10.dp), color = colors.error, style = MiuixTheme.textStyles.footnote1)
@@ -728,10 +808,17 @@ fun CommentsScreen(
                 }
             }
         }
-        replyRoot?.let { root ->
-            ParkBottomSheet(true, { replyRoot = null }, title = "评论回复") {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    CommentRow(root)
+        val replySheetRoot = replyRoot
+        ParkBottomSheet(replySheetRoot != null, { replyRoot = null }, title = "评论回复") {
+            if (replySheetRoot != null) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    CommentRow(
+                        replySheetRoot,
+                        translations = translations,
+                        translateEnabled = translateComments,
+                        translating = translatingComments,
+                        onOpenReplies = { openReplies(replySheetRoot) },
+                    )
                     replyError?.let {
                         Text(it, modifier = Modifier.padding(top = 6.dp), color = colors.error, style = MiuixTheme.textStyles.footnote1)
                     }
@@ -739,7 +826,15 @@ fun CommentsScreen(
                         Text("正在加载回复…", modifier = Modifier.padding(top = 8.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
                     }
                     replyRows.forEach { child ->
-                        Box(Modifier.padding(top = 6.dp)) { CommentRow(child, onOpenReplies = { openReplies(child) }) }
+                        Box(Modifier.padding(top = 6.dp)) {
+                            CommentRow(
+                                child,
+                                translations = translations,
+                                translateEnabled = translateComments,
+                                translating = translatingComments,
+                                onOpenReplies = { openReplies(child) },
+                            )
+                        }
                     }
                     if (!replyLoading && replyRows.isEmpty() && replyError == null) {
                         Text("暂无可见回复（部分站点需要登录后由原站网页查看）", modifier = Modifier.padding(top = 8.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
@@ -748,10 +843,13 @@ fun CommentsScreen(
                         Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
                             ParkButton(
                                 if (replyLoading) "加载中…" else "加载更多回复",
-                                { scope.launch { loadReplies(root, false) } },
+                                { scope.launch { loadReplies(replySheetRoot, false) } },
                                 Modifier.width(170.dp), enabled = !replyLoading, primary = false,
                             )
                         }
+                    }
+                    if (!replyLoading && replyHasNext == false) {
+                        ParkButton("关闭", { replyRoot = null }, Modifier.fillMaxWidth().padding(top = 8.dp).height(40.dp), primary = false)
                     }
                 }
             }
@@ -759,14 +857,14 @@ fun CommentsScreen(
     }
 }
 
-@Composable
-private fun CommentRow(row: JSONObject, onOpenReplies: (() -> Unit)? = null) {
-    val colors = MiuixTheme.colorScheme
-    val author = row.optJSONObject("author")
-    val name = author?.optString("name").orEmpty().ifBlank {
-        row.optString("author").ifBlank { row.optString("userName").ifBlank { row.optString("name") } }
-    }
-    val date = row.optString("date").ifBlank { row.optString("time").ifBlank { row.optString("createdAt") } }
+private fun commentKey(row: JSONObject): String {
+    val id = row.optString("id")
+    if (id.isNotBlank()) return id
+    val content = row.optString("content").ifBlank { row.optString("text") }
+    return "anon:${row.optString("author").ifBlank { row.optJSONObject("author")?.optString("name").orEmpty() }}:${content.hashCode()}"
+}
+
+private fun commentBodyText(row: JSONObject): Pair<String, List<String>> {
     val parts = row.optJSONArray("body")
     val images = ArrayList<String>()
     val text = buildString {
@@ -788,10 +886,34 @@ private fun CommentRow(row: JSONObject, onOpenReplies: (() -> Unit)? = null) {
             append(row.optString("content").ifBlank { row.optString("text") })
         }
     }.trim()
+    return text to images
+}
+
+@Composable
+private fun CommentRow(
+    row: JSONObject,
+    translations: Map<String, String> = emptyMap(),
+    translateEnabled: Boolean = false,
+    translating: Boolean = false,
+    depth: Int = 0,
+    onOpenReplies: (() -> Unit)? = null,
+) {
+    val colors = MiuixTheme.colorScheme
+    val author = row.optJSONObject("author")
+    val name = author?.optString("name").orEmpty().ifBlank {
+        row.optString("author").ifBlank { row.optString("userName").ifBlank { row.optString("name") } }
+    }
+    val date = row.optString("date").ifBlank { row.optString("time").ifBlank { row.optString("createdAt") } }
+    val (text, images) = commentBodyText(row)
+    val translated = if (translateEnabled) translations[commentKey(row)] else null
     val replies = row.optInt("replyCount", 0).takeIf { it > 0 } ?: (row.optJSONArray("replies")?.length() ?: 0)
     val likes = (row.opt("likes") as? Number)?.toInt() ?: (row.optJSONObject("score")?.opt("value") as? Number)?.toInt()
     val rating = row.optDouble("rating", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
-    ParkCard {
+    val nested = row.optJSONArray("replies")?.let { arr ->
+        (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+    }.orEmpty()
+    var showAllNested by remember(commentKey(row)) { mutableStateOf(false) }
+    ParkCard(modifier = if (depth > 0) Modifier.padding(start = (depth * 10).coerceAtMost(40).dp) else Modifier) {
         Column(Modifier.fillMaxWidth().padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -807,11 +929,21 @@ private fun CommentRow(row: JSONObject, onOpenReplies: (() -> Unit)? = null) {
                 }
             }
             Text(
-                text.ifBlank { "（空评论）" },
+                if (translated != null && translated.isNotBlank()) translated else text.ifBlank { "（空评论）" },
                 modifier = Modifier.padding(top = 5.dp),
                 color = colors.onSurface,
                 style = MiuixTheme.textStyles.body2,
             )
+            if (translated != null && translated.isNotBlank() && text.isNotBlank()) {
+                Text(
+                    "原文：${text.take(160)}${if (text.length > 160) "…" else ""}",
+                    modifier = Modifier.padding(top = 2.dp),
+                    color = colors.onSurfaceVariantSummary,
+                    style = MiuixTheme.textStyles.footnote2,
+                )
+            } else if (translateEnabled && translating && translated == null && text.isNotBlank()) {
+                Text("正在翻译…", modifier = Modifier.padding(top = 2.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
+            }
             if (images.isNotEmpty()) {
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp),
@@ -840,6 +972,26 @@ private fun CommentRow(row: JSONObject, onOpenReplies: (() -> Unit)? = null) {
                     )
                     if (onOpenReplies != null && (replies > 0 || row.optBoolean("repliesAvailable", false))) {
                         ParkTextButton("查看回复", onOpenReplies)
+                    }
+                }
+            }
+            if (nested.isNotEmpty() && depth < 4) {
+                val shown = if (showAllNested) nested else nested.take(2)
+                Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    shown.forEach { child ->
+                        CommentRow(
+                            child,
+                            translations = translations,
+                            translateEnabled = translateEnabled,
+                            translating = translating,
+                            depth = depth + 1,
+                            onOpenReplies = onOpenReplies,
+                        )
+                    }
+                    if (nested.size > 2) {
+                        ParkTextButton(if (showAllNested) "收起嵌套回复" else "展开全部 ${nested.size} 条嵌套回复", {
+                            showAllNested = !showAllNested
+                        })
                     }
                 }
             }

@@ -45,10 +45,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
@@ -73,6 +76,7 @@ sealed interface ParkScreen {
     data object PluginManager : ParkScreen
     data object Migration : ParkScreen
     data object Settings : ParkScreen
+    data object Dictionary : ParkScreen
     data object History : ParkScreen
     data object Subscriptions : ParkScreen
     data object Legacy : ParkScreen
@@ -190,6 +194,52 @@ class ParkPrefs(context: Context) {
     var translateBase by mutableStateOf(sp.getString("translateBase", "") ?: "")
         private set
     var translateModel by mutableStateOf(sp.getString("translateModel", "") ?: "")
+        private set
+    // 更新提醒忽略版本（对齐旧版/上游 settings：autoSourceUpdates / autoAppUpdates / ignoredSourceUpdates / ignoredAppUpdate / ignoreAppDowngrade）。
+    var autoSourceUpdates by mutableStateOf(
+        sp.getBoolean("autoSourceUpdates", initialLegacy.optBoolean("autoSourceUpdates", false))
+    )
+        private set
+    var autoAppUpdates by mutableStateOf(
+        sp.getBoolean("autoAppUpdates", initialLegacy.optBoolean("autoAppUpdates", false))
+    )
+        private set
+    var ignoreAppDowngrade by mutableStateOf(
+        sp.getBoolean("ignoreAppDowngrade", initialLegacy.optBoolean("ignoreAppDowngrade", false))
+    )
+        private set
+    var ignoredAppUpdate by mutableStateOf(
+        sp.getString("ignoredAppUpdate", initialLegacy.optString("ignoredAppUpdate", "")) ?: ""
+    )
+        private set
+    var ignoredSourceUpdates by mutableStateOf<Map<String, String>>(
+        runCatching {
+            val o = sp.getString("ignoredSourceUpdates", null)?.let { JSONObject(it) }
+                ?: initialLegacy.optJSONObject("ignoredSourceUpdates")
+            o?.let { obj -> obj.keys().asSequence().associateWith { obj.optString(it) } }.orEmpty()
+        }.getOrDefault(emptyMap())
+    )
+        private set
+    // 备份范围配置：手动/自动备份均可用；自动备份固定低范围（不含凭据）。
+    var backupLibrary by mutableStateOf(sp.getBoolean("backupLibrary", true))
+        private set
+    var backupSettings by mutableStateOf(sp.getBoolean("backupSettings", true))
+        private set
+    var backupSources by mutableStateOf(sp.getBoolean("backupSources", true))
+        private set
+    var backupCredentials by mutableStateOf(sp.getBoolean("backupCredentials", false))
+        private set
+    var backupEncrypted by mutableStateOf(sp.getBoolean("backupEncrypted", true))
+        private set
+    // 词典提醒（翻译词库）：旧版设置键 dictionaryReminders / ignoredDictionaries。
+    var dictionaryReminders by mutableStateOf(
+        sp.getBoolean("dictionaryReminders", initialLegacy.optBoolean("dictionaryReminders", true))
+    )
+        private set
+    var ignoredDictionaries by mutableStateOf(
+        runCatching { JSONArray(sp.getString("ignoredDictionaries", null) ?: initialLegacy.optJSONArray("ignoredDictionaries")?.toString() ?: "[]") }
+            .getOrNull()?.let { arr -> (0 until arr.length()).map { arr.optString(it) }.toSet() }.orEmpty()
+    )
         private set
 
     private fun translationKeyName(base: String): String {
@@ -332,6 +382,66 @@ class ParkPrefs(context: Context) {
     }
     fun changeSubscriptionNotificationPreview(value: Boolean) {
         subscriptionNotificationPreview = value; sp.edit().putBoolean("subscriptionNotificationPreview", value).apply(); legacyUpdate("subscriptionNotificationPreview", value)
+    }
+    fun changeAutoSourceUpdates(value: Boolean) {
+        autoSourceUpdates = value; sp.edit().putBoolean("autoSourceUpdates", value).apply(); legacyUpdate("autoSourceUpdates", value)
+    }
+    fun changeAutoAppUpdates(value: Boolean) {
+        autoAppUpdates = value; sp.edit().putBoolean("autoAppUpdates", value).apply(); legacyUpdate("autoAppUpdates", value)
+    }
+    fun changeIgnoreAppDowngrade(value: Boolean) {
+        ignoreAppDowngrade = value; sp.edit().putBoolean("ignoreAppDowngrade", value).apply(); legacyUpdate("ignoreAppDowngrade", value)
+    }
+    fun ignoreAppVersion(version: String) {
+        ignoredAppUpdate = version
+        sp.edit().putString("ignoredAppUpdate", version).apply()
+        legacyUpdate("ignoredAppUpdate", version)
+    }
+    fun ignoreSourceUpdates(versions: Map<String, String>) {
+        if (versions.isEmpty()) return
+        val merged = ignoredSourceUpdates + versions
+        ignoredSourceUpdates = merged
+        val obj = JSONObject().apply { merged.forEach { (k, v) -> put(k, v) } }
+        sp.edit().putString("ignoredSourceUpdates", obj.toString()).apply()
+        legacyUpdate("ignoredSourceUpdates", obj)
+    }
+    fun clearIgnoredUpdates() {
+        ignoredAppUpdate = ""
+        ignoredSourceUpdates = emptyMap()
+        sp.edit().remove("ignoredAppUpdate").remove("ignoredSourceUpdates").apply()
+        runCatching {
+            val json = if (file.isFile) JSONObject(file.readText()) else JSONObject()
+            json.remove("ignoredAppUpdate")
+            json.put("ignoredSourceUpdates", JSONObject())
+            file.writeText(json.toString())
+        }
+    }
+    fun changeBackupLibrary(value: Boolean) { backupLibrary = value; sp.edit().putBoolean("backupLibrary", value).apply() }
+    fun changeBackupSettings(value: Boolean) { backupSettings = value; sp.edit().putBoolean("backupSettings", value).apply() }
+    fun changeBackupSources(value: Boolean) {
+        backupSources = value
+        if (!value) backupCredentials = false
+        sp.edit().putBoolean("backupSources", value).apply()
+        if (!value) sp.edit().putBoolean("backupCredentials", false).apply()
+    }
+    fun changeBackupCredentials(value: Boolean) {
+        val v = value && backupSources
+        backupCredentials = v
+        sp.edit().putBoolean("backupCredentials", v).apply()
+    }
+    fun changeBackupEncrypted(value: Boolean) { backupEncrypted = value; sp.edit().putBoolean("backupEncrypted", value).apply() }
+    fun changeDictionaryReminders(value: Boolean) {
+        dictionaryReminders = value
+        sp.edit().putBoolean("dictionaryReminders", value).apply()
+        legacyUpdate("dictionaryReminders", value)
+    }
+    fun ignoreDictionarySource(source: String) {
+        if (source.isBlank()) return
+        val next = ignoredDictionaries + source
+        ignoredDictionaries = next
+        val arr = JSONArray().apply { next.forEach { put(it) } }
+        sp.edit().putString("ignoredDictionaries", arr.toString()).apply()
+        legacyUpdate("ignoredDictionaries", arr)
     }
     fun changeShortRetain(value: Int) {
         val v = value.coerceIn(0, 5)
@@ -491,15 +601,17 @@ private fun ParkShell(runtime: LeeParkRuntime, db: ParkDb, prefs: ParkPrefs) {
         withContext(Dispatchers.IO) {
             runCatching { runtime.source.setAppVersion(parkAppVersion(context)) }
             runCatching {
-                val dir = java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "backups").apply { mkdirs() }
+                val dir = ParkSubscriptionBackground.backupDirectory(context)
                 val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.ROOT).format(java.util.Date())
                 runtime.withRequest { req -> runtime.store.automaticBackupIfDue(dir.path, stamp, req) }
             }
             runCatching {
                 com.Leepark.Lee_park.SubscriptionJob.schedule(context, prefs.subscriptionUpdateHours)
+                com.Leepark.Lee_park.SubscriptionJob.scheduleBackup(context, prefs.autoBackupHours)
             }
         }
     }
+    val barBackdrop = rememberLayerBackdrop()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val stack = remember { mutableStateListOf<ParkScreen>() }
     var lastBackAt by remember { mutableLongStateOf(0L) }
@@ -532,6 +644,7 @@ private fun ParkShell(runtime: LeeParkRuntime, db: ParkDb, prefs: ParkPrefs) {
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { _ ->
         Box(Modifier.fillMaxSize().background(colors.background)) {
+            Box(Modifier.fillMaxSize().layerBackdrop(barBackdrop)) {
             val top = stack.lastOrNull()
             if (top != null) {
                 ParkScreenHost(
@@ -587,22 +700,26 @@ private fun ParkShell(runtime: LeeParkRuntime, db: ParkDb, prefs: ParkPrefs) {
                             onRefresh = { refreshTick++ },
                         )
                     }
-                    ParkFloatingBar(
-                        items = listOf(
-                            "发现" to "discover",
-                            "收藏" to "favorite",
-                            "下载" to "download",
-                            "我的" to "profile",
-                        ),
-                        selected = tab,
-                        badges = remember(refreshTick) {
-                            val counts = runCatching { db.counts() }.getOrDefault(Triple(0, 0, 0))
-                            listOf(0, counts.first, counts.third, 0)
-                        },
-                        onSelect = { tab = it },
-                        modifier = Modifier.align(Alignment.BottomCenter),
-                    )
                 }
+            }
+            }
+            if (stack.isEmpty()) {
+                ParkFloatingBar(
+                    items = listOf(
+                        "发现" to "discover",
+                        "收藏" to "favorite",
+                        "下载" to "download",
+                        "我的" to "profile",
+                    ),
+                    selected = tab,
+                    badges = remember(refreshTick) {
+                        val counts = runCatching { db.counts() }.getOrDefault(Triple(0, 0, 0))
+                        listOf(0, counts.first, counts.third, 0)
+                    },
+                    onSelect = { tab = it },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    backdrop = barBackdrop,
+                )
             }
         }
     }
@@ -664,7 +781,8 @@ private fun ParkScreenHost(
         ParkScreen.Migration -> MigrationScreen(db, runtime, prefs, onBack, onRefresh)
         ParkScreen.Settings -> SettingsScreen(prefs, db, runtime, onBack, onPush)
         ParkScreen.History -> HistoryScreen(db, prefs, onBack, onOpenWork)
-        ParkScreen.Subscriptions -> SubscriptionsScreen(runtime, db, prefs, onBack)
+        ParkScreen.Subscriptions -> SubscriptionsScreen(runtime, db, prefs, onBack, onOpenWork)
+        ParkScreen.Dictionary -> DictionaryManagerScreen(runtime, prefs, onBack)
         ParkScreen.Legacy -> LegacyScreen(prefs, onBack, onRefresh)
     }
 }

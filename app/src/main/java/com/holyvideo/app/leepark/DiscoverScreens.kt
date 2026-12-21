@@ -38,6 +38,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -52,6 +53,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import uniffi.park_ffi.BrowseMethod
@@ -134,6 +136,7 @@ fun DiscoverScreen(
 ) {
     val colors = MiuixTheme.colorScheme
     val context = LocalContext.current
+    val scrollBehavior = MiuixScrollBehavior()
     var sites by remember { mutableStateOf<List<SourceSite>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -179,6 +182,7 @@ fun DiscoverScreen(
                         ParkIcon("search", colors.onSurface, Modifier.size(22.dp))
                     }
                 },
+                scrollBehavior = scrollBehavior,
             )
             Row(
                 Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -207,7 +211,7 @@ fun DiscoverScreen(
                 shown.isEmpty() -> ParkEmpty("这个分类下没有可用站点")
                 else -> {
                     LazyColumn(
-                        Modifier.fillMaxSize(),
+                        Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 104.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
@@ -308,14 +312,18 @@ fun SourceBrowseScreen(
     screen: ParkScreen.SourceBrowse,
     onBack: () -> Unit,
     onOpenWork: (ParkWork) -> Unit,
+    initialSearch: String = "",
+    initialFilters: String = "{}",
+    initialSearching: Boolean = false,
 ) {
     val colors = MiuixTheme.colorScheme
     val context = LocalContext.current
     var manifest by remember { mutableStateOf<JSONObject?>(null) }
     var feeds by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var feedKey by remember { mutableStateOf("") }
-    var query by remember { mutableStateOf("") }
-    var searching by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf(initialSearch) }
+    var searching by remember { mutableStateOf(initialSearching || initialSearch.isNotBlank()) }
+    var searchFilters by remember { mutableStateOf(initialFilters) }
     var items by remember { mutableStateOf<List<ParkWork>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var loadingMore by remember { mutableStateOf(false) }
@@ -351,7 +359,7 @@ fun SourceBrowseScreen(
                         put("options", JSONObject())
                         put("common", JSONObject())
                         put("keyword", query.trim())
-                        put("filters", JSONObject())
+                        put("filters", runCatching { JSONObject(searchFilters) }.getOrDefault(JSONObject()))
                     }
                     args = JSONArray().put(option).toString()
                 } else {
@@ -427,7 +435,7 @@ fun SourceBrowseScreen(
             feeds = list
             feedKey = obj.optString("defaultFeed").takeIf { key -> list.any { it.first == key } }
                 ?: list.firstOrNull()?.first ?: "browse"
-            searching = false
+            if (initialSearching || initialSearch.isNotBlank()) searching = true else searching = false
         } catch (t: Throwable) {
             manifest = null
             error = sourceErrorText(t)
@@ -600,7 +608,8 @@ fun SourceBrowseScreen(
                 }
             }
         }
-        if (accountOpen) AccountSheet(
+        AccountSheet(
+            show = accountOpen,
             runtime = runtime,
             source = screen.source,
             onOpenSiteDocument = { address, login, title ->
@@ -614,6 +623,7 @@ fun SourceBrowseScreen(
 
 @Composable
 private fun AccountSheet(
+    show: Boolean,
     runtime: LeeParkRuntime,
     source: String,
     onOpenSiteDocument: (address: String, login: Boolean, title: String) -> Unit = { _, _, _ -> },
@@ -631,6 +641,7 @@ private fun AccountSheet(
     var signingBusy by remember { mutableStateOf(false) }
     var managedChecked by remember { mutableStateOf(false) }
     var managedBusy by remember { mutableStateOf(false) }
+    var confirmManaged by remember { mutableStateOf(false) }
     var clipboardWarning by remember { mutableStateOf<String?>(null) }
     val fieldValues = remember(source) { androidx.compose.runtime.mutableStateMapOf<String, String>() }
     LaunchedEffect(source, reload) {
@@ -658,7 +669,7 @@ private fun AccountSheet(
             error = sourceErrorText(t)
         } finally { loading = false }
     }
-    ParkBottomSheet(true, onDismiss, title = "站点账号") {
+    ParkBottomSheet(show, onDismiss, title = "站点账号") {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             when {
                 loading -> Text("正在读取账号状态…", color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
@@ -714,31 +725,94 @@ private fun AccountSheet(
                         }
                     }
                     val managedSupported = accountSpec?.optBoolean("managedAccount", false) == true
+                    val managedActive = managedSupported && managedChecked
                     if (managedSupported && !signed) {
+                        if (managedActive) {
+                            Text(
+                                "专用账号尚未就绪。重试会继续使用已保存的账号，不会重复创建；手动账号不会被替换。",
+                                modifier = Modifier.padding(top = 6.dp),
+                                color = colors.onSurfaceVariantSummary,
+                                style = MiuixTheme.textStyles.footnote1,
+                            )
+                            ParkButton(
+                                if (managedBusy) "正在准备专用账号…" else "重试专用账号",
+                                {
+                                    if (!managedBusy) {
+                                        managedBusy = true; message = null
+                                        scope.launch {
+                                            try {
+                                                withContext(Dispatchers.IO) {
+                                                    runtime.withRequest { req -> runtime.source.setManagedAccount(source, true, req) }
+                                                }
+                                                message = "已重新请求准备/重试专用账号（复用已保存账号）"
+                                                reload++
+                                            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                                                throw cancel
+                                            } catch (t: Throwable) {
+                                                message = "重试专用账号失败：${t.message ?: sourceErrorText(t)}"
+                                            } finally { managedBusy = false }
+                                        }
+                                    }
+                                },
+                                Modifier.padding(top = 6.dp).height(40.dp),
+                                enabled = !managedBusy,
+                            )
+                        }
                         ParkSwitchRow(
                             "托管专用账号",
-                            "启用后由站点插件自动维护/重试专用账号；不会替换已有手动账号",
+                            "启用后由站点插件自动注册并维护专用账号（先确认）；不会替换已有手动账号",
                             managedChecked,
                             enabled = !managedBusy,
                         ) { enable ->
                             if (!managedBusy) {
-                                managedBusy = true; message = null
-                                scope.launch {
-                                    try {
-                                        withContext(Dispatchers.IO) {
-                                            runtime.withRequest { req -> runtime.source.setManagedAccount(source, enable, req) }
-                                        }
-                                        managedChecked = enable
-                                        message = if (enable) "已请求启用托管账号（按插件流程自动准备）" else "已关闭托管账号"
-                                        reload++
-                                    } catch (cancel: kotlinx.coroutines.CancellationException) {
-                                        throw cancel
-                                    } catch (t: Throwable) {
-                                        message = "托管账号操作失败：${t.message ?: sourceErrorText(t)}"
-                                    } finally { managedBusy = false }
+                                if (enable) {
+                                    confirmManaged = true
+                                } else {
+                                    managedBusy = true; message = null
+                                    scope.launch {
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                runtime.withRequest { req -> runtime.source.setManagedAccount(source, false, req) }
+                                            }
+                                            managedChecked = false
+                                            message = "已关闭托管账号"
+                                            reload++
+                                        } catch (cancel: kotlinx.coroutines.CancellationException) {
+                                            throw cancel
+                                        } catch (t: Throwable) {
+                                            message = "托管账号操作失败：${t.message ?: sourceErrorText(t)}"
+                                        } finally { managedBusy = false }
+                                    }
                                 }
                             }
                         }
+                        ParkDialog(
+                            title = "启用专用自动维护账号？",
+                            message = "启用后将由站点插件自动注册并维护专用账号；账号和密码只保存在本机，登录过期后自动重新登录，失败重试会复用同一账号。已有手动账号不会被替换。",
+                            confirm = "确认并注册",
+                            onConfirm = {
+                                confirmManaged = false
+                                if (!managedBusy) {
+                                    managedBusy = true; message = null
+                                    scope.launch {
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                runtime.withRequest { req -> runtime.source.setManagedAccount(source, true, req) }
+                                            }
+                                            managedChecked = true
+                                            message = "已提交确认：托管专用账号已启用"
+                                            reload++
+                                        } catch (cancel: kotlinx.coroutines.CancellationException) {
+                                            throw cancel
+                                        } catch (t: Throwable) {
+                                            message = "托管账号操作失败：${t.message ?: sourceErrorText(t)}"
+                                        } finally { managedBusy = false }
+                                    }
+                                }
+                            },
+                            onDismiss = { confirmManaged = false },
+                            show = confirmManaged,
+                        )
                         ParkDivider()
                     }
                     if (!signed && fields.isNotEmpty()) {

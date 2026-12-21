@@ -120,3 +120,56 @@ fun readerTapAction(
         ReaderTapLayout.AUTO -> ReaderTapAction.MENU
     }
 }
+
+/** 单页缩放/平移状态（按页记忆）。 */
+data class ReaderZoom(val scale: Float = 1f, val panX: Float = 0f, val panY: Float = 0f)
+
+/**
+ * 图片阅读器缩放/平移纯逻辑：缩放范围 1x..4x，放大后平移限制在当前页面可移动范围；
+ * 从放大还原为 1x 时清空平移；旋转/尺寸变化后用新视口尺寸重新 clamp。
+ */
+object ReaderZoomLogic {
+    const val MAX_SCALE = 4f
+    const val DOUBLE_TAP_SCALE = 2f
+
+    private fun maxPan(scale: Float, widthPx: Float, heightPx: Float): Pair<Float, Float> {
+        val s = scale.coerceIn(1f, MAX_SCALE)
+        return (widthPx * 0.5f * (s - 1f)).coerceAtLeast(0f) to
+            (heightPx * 0.5f * (s - 1f)).coerceAtLeast(0f)
+    }
+
+    fun clamp(zoom: ReaderZoom, widthPx: Float, heightPx: Float): ReaderZoom {
+        if (!zoom.scale.isFinite() || zoom.scale <= 1.001f) return ReaderZoom()
+        val scale = zoom.scale.coerceIn(1f, MAX_SCALE)
+        val (mx, my) = maxPan(scale, widthPx.coerceAtLeast(1f), heightPx.coerceAtLeast(1f))
+        return ReaderZoom(
+            scale = scale,
+            panX = (if (zoom.panX.isFinite()) zoom.panX else 0f).coerceIn(-mx, mx),
+            panY = (if (zoom.panY.isFinite()) zoom.panY else 0f).coerceIn(-my, my),
+        )
+    }
+
+    fun transform(
+        current: ReaderZoom,
+        zoomDelta: Float,
+        pan: androidx.compose.ui.geometry.Offset,
+        widthPx: Float,
+        heightPx: Float,
+    ): ReaderZoom {
+        val base = clamp(current, widthPx, heightPx)
+        val nextScale = (base.scale * (if (zoomDelta.isFinite() && zoomDelta > 0f) zoomDelta else 1f))
+            .coerceIn(1f, MAX_SCALE)
+        if (nextScale <= 1.001f) return ReaderZoom()
+        val proposed = ReaderZoom(
+            scale = nextScale,
+            panX = base.panX + (if (pan.x.isFinite()) pan.x else 0f) * 0.5f,
+            panY = base.panY + (if (pan.y.isFinite()) pan.y else 0f) * 0.5f,
+        )
+        return clamp(proposed, widthPx, heightPx)
+    }
+
+    fun toggle(current: ReaderZoom, widthPx: Float, heightPx: Float): ReaderZoom {
+        val base = clamp(current, widthPx, heightPx)
+        return if (base.scale > 1.001f) ReaderZoom() else clamp(ReaderZoom(DOUBLE_TAP_SCALE), widthPx, heightPx)
+    }
+}

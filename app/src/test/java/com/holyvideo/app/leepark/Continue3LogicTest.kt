@@ -97,7 +97,9 @@ class Continue3LogicTest {
     @Test
     fun mapsWebVideoMediaKeysAndChallengeStates() {
         assertEquals("toggle", WebVideoState.mediaKeyAction(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
-        assertEquals("rewind", WebVideoState.mediaKeyAction(android.view.KeyEvent.KEYCODE_DPAD_LEFT))
+        // 方向键必须保留给网页自身（不抢走 DPAD_LEFT/RIGHT）
+        assertEquals(null, WebVideoState.mediaKeyAction(android.view.KeyEvent.KEYCODE_DPAD_LEFT))
+        assertEquals(null, WebVideoState.mediaKeyAction(android.view.KeyEvent.KEYCODE_DPAD_RIGHT))
         assertEquals("forward", WebVideoState.mediaKeyAction(android.view.KeyEvent.KEYCODE_MEDIA_NEXT))
         assertEquals("pause", WebVideoState.mediaKeyAction(android.view.KeyEvent.KEYCODE_MEDIA_STOP))
         assertEquals(null, WebVideoState.mediaKeyAction(android.view.KeyEvent.KEYCODE_A))

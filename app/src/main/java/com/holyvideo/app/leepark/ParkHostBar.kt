@@ -59,6 +59,9 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.blur
+import top.yukonga.miuix.kmp.blur.drawBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.abs
 import kotlin.math.cos
@@ -500,6 +503,7 @@ fun ParkFloatingBar(
     badges: List<Int> = emptyList(),
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    backdrop: Backdrop? = null,
 ) {
     if (items.isEmpty()) return
     val colors = MiuixTheme.colorScheme
@@ -524,6 +528,33 @@ fun ParkFloatingBar(
     val fill = ParkSurfaces.card(colors)
     val pill = if (fill.red + fill.green + fill.blue > 1.5f) colors.surfaceContainerHigh else colors.surfaceContainerHighest
     val glyph = colors.onSurface
+    val glassActive = (appearance.glass || appearance.blur) && backdrop != null && Build.VERSION.SDK_INT >= 33
+    val blurRadiusPx = with(density) { 16.dp.toPx() }
+    val capsuleSurface = if (glassActive) {
+        Modifier
+            .drawBackdrop(
+                backdrop = backdrop!!,
+                shape = { CircleShape },
+                effects = { blur(blurRadiusPx, blurRadiusPx) },
+                onDrawSurface = {
+                    drawRect(fill.copy(alpha = if (appearance.glass) 0.58f else 0.68f))
+                },
+            )
+            .border(
+                width = 1.dp,
+                color = Color.White.copy(alpha = if (appearance.glass) 0.16f else 0.10f),
+                shape = CircleShape,
+            )
+    } else {
+        Modifier
+            .clip(CircleShape)
+            .background(fill)
+            .border(
+                width = 1.dp,
+                color = Color.White.copy(alpha = 0.10f),
+                shape = CircleShape,
+            )
+    }
     val labelDp = parkWidestLabelDp(items)
     Column(
         modifier.fillMaxWidth().padding(bottom = bottomPad),
@@ -541,13 +572,7 @@ fun ParkFloatingBar(
                     .align(Alignment.Center)
                     .width(metrics.capsuleDp.dp)
                     .height(face.capsule)
-                    .clip(CircleShape)
-                    .background(fill)
-                    .border(
-                        width = 1.dp,
-                        color = Color.White.copy(alpha = if (appearance.glass && Build.VERSION.SDK_INT >= 33) 0.16f else 0.10f),
-                        shape = CircleShape,
-                    ),
+                    .then(capsuleSurface),
             ) {
                 Box(
                     Modifier

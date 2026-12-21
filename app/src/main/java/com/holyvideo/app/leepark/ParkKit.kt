@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -66,6 +67,7 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
@@ -84,8 +86,8 @@ import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
 import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowBottomSheet
-import top.yukonga.miuix.kmp.window.WindowDialog
+import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
+import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import kotlin.math.abs
 
 /** 页面与卡片层次：与宿主 GroupedSurface 一致，浅色/暗黑/莫奈取色均跟随 MiuixTheme。 */
@@ -126,6 +128,8 @@ fun ParkPage(
 ) {
     val colors = MiuixTheme.colorScheme
     val pageColor = ParkSurfaces.page(colors)
+    val defaultBehavior = MiuixScrollBehavior()
+    val behavior = scrollBehavior ?: defaultBehavior
     Column(
         Modifier
             .fillMaxSize()
@@ -145,9 +149,12 @@ fun ParkPage(
             actions = {
                 if (actions != null) actions()
             },
-            scrollBehavior = scrollBehavior,
+            scrollBehavior = behavior,
         )
-        Column(Modifier.fillMaxWidth().weight(1f), content = content)
+        Column(
+            Modifier.fillMaxWidth().weight(1f).nestedScroll(behavior.nestedScrollConnection),
+            content = content,
+        )
     }
 }
 
@@ -321,6 +328,7 @@ fun ParkSwitchRow(
     summary: String? = null,
     checked: Boolean,
     enabled: Boolean = true,
+    modifier: Modifier = Modifier,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     SwitchPreference(
@@ -329,6 +337,7 @@ fun ParkSwitchRow(
         title = title,
         summary = summary,
         enabled = enabled,
+        modifier = modifier,
     )
 }
 
@@ -363,6 +372,7 @@ fun ParkCheckboxRow(
     onCheckedChange: ((Boolean) -> Unit)?,
     summary: String? = null,
     enabled: Boolean = true,
+    modifier: Modifier = Modifier,
 ) {
     CheckboxPreference(
         title = title,
@@ -370,6 +380,7 @@ fun ParkCheckboxRow(
         onCheckedChange = onCheckedChange,
         summary = summary,
         enabled = enabled,
+        modifier = modifier,
     )
 }
 
@@ -547,7 +558,10 @@ fun ParkError(message: String, onRetry: (() -> Unit)? = null, modifier: Modifier
     }
 }
 
-/** Miuix WindowBottomSheet：不依赖 Scaffold host 的独立窗口层底部面板。 */
+/**
+ * Miuix OverlayBottomSheet：挂在根 Scaffold 的 Miuix popup host 上（ParkShell 提供），
+ * 调用方必须保持组件常驻并用 [show] 切换，这样退出动画与遮罩回收才能完整播放。
+ */
 @Composable
 fun ParkBottomSheet(
     show: Boolean,
@@ -555,7 +569,7 @@ fun ParkBottomSheet(
     title: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    WindowBottomSheet(
+    OverlayBottomSheet(
         show = show,
         title = title,
         onDismissRequest = onDismiss,
@@ -565,7 +579,10 @@ fun ParkBottomSheet(
     }
 }
 
-/** Miuix WindowDialog：标题/摘要/按钮使用标准组件与配色。 */
+/**
+ * Miuix OverlayDialog：同样依赖根 Scaffold popup host；调用方保持常驻，
+ * 用 [show] 切换，避免条件挂载截断退出动画。
+ */
 @Composable
 fun ParkDialog(
     title: String,
@@ -574,9 +591,10 @@ fun ParkDialog(
     dismiss: String? = "取消",
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    show: Boolean = true,
 ) {
-    WindowDialog(
-        show = true,
+    OverlayDialog(
+        show = show,
         title = title,
         summary = message,
         onDismissRequest = onDismiss,

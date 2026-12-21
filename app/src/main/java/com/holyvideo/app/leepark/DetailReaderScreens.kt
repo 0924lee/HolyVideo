@@ -51,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -71,6 +72,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import uniffi.park_ffi.BrowseMethod
 import uniffi.park_ffi.ChapterImages
@@ -107,6 +109,7 @@ fun DetailScreen(
 ) {
     val colors = MiuixTheme.colorScheme
     val context = LocalContext.current
+    val scrollBehavior = MiuixScrollBehavior()
     var detail by remember(work.source, work.id) { mutableStateOf<JSONObject?>(null) }
     var loading by remember(work.source, work.id) { mutableStateOf(true) }
     var error by remember(work.source, work.id) { mutableStateOf<String?>(null) }
@@ -261,7 +264,7 @@ fun DetailScreen(
 
     Box(Modifier.fillMaxSize().background(ParkSurfaces.page(colors))) {
         LazyColumn(
-            Modifier.fillMaxSize(),
+            Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
             contentPadding = PaddingValues(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -270,6 +273,7 @@ fun DetailScreen(
                     title = currentWork.title,
                     color = ParkSurfaces.page(colors),
                     titleColor = colors.onSurface,
+                    scrollBehavior = scrollBehavior,
                     navigationIcon = {
                         top.yukonga.miuix.kmp.basic.IconButton(onClick = onBack) {
                             ParkIcon("back", colors.onSurface, Modifier.size(22.dp))
@@ -481,12 +485,12 @@ fun DetailScreen(
                 }
             }
         }
-        if (downloadSheetOpen) {
-            ParkBottomSheet(true, {
-                downloadSheetOpen = false
-                runCatching { downloadLines?.close() }
-                downloadLines = null
-            }, title = "下载：${currentWork.title}") {
+        ParkBottomSheet(downloadSheetOpen, {
+            downloadSheetOpen = false
+            runCatching { downloadLines?.close() }
+            downloadLines = null
+        }, title = "下载：${currentWork.title}") {
+            if (downloadSheetOpen) {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     if (downloadLineLoading) {
                         Text("正在读取可用下载线路…", color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
@@ -677,10 +681,29 @@ private fun KeyedReader(
     var mode by remember { mutableIntStateOf(prefs.readerMode) }
     var chrome by remember { mutableStateOf(true) }
     var settingsOpen by remember { mutableStateOf(false) }
-    var scale by remember(key) { mutableFloatStateOf(1f) }
-    var panX by remember(key) { mutableFloatStateOf(0f) }
-    var panY by remember(key) { mutableFloatStateOf(0f) }
+    val zoomStates = remember(key) { androidx.compose.runtime.mutableStateMapOf<Int, ReaderZoom>() }
+    var currentZoom by remember(key) { mutableStateOf(ReaderZoom()) }
     val configuration = LocalConfiguration.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val viewportWidthPx = with(density) { configuration.screenWidthDp.dp.toPx() }.coerceAtLeast(1f)
+    val viewportHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }.coerceAtLeast(1f)
+    fun setZoomAt(page: Int, zoom: ReaderZoom) {
+        zoomStates[page] = zoom
+        if (page == currentPage) currentZoom = zoom
+    }
+    fun zoomAt(page: Int): ReaderZoom = zoomStates[page] ?: ReaderZoom()
+    LaunchedEffect(currentPage) {
+        currentZoom = zoomStates[currentPage] ?: ReaderZoom()
+    }
+    // 旋转/窗口尺寸变化后按新视口重新限制所有页面的平移，保留每页缩放比例。
+    LaunchedEffect(configuration.orientation, configuration.screenWidthDp, configuration.screenHeightDp) {
+        val keys = zoomStates.keys.toList()
+        for (page in keys) {
+            val z = zoomStates[page] ?: continue
+            zoomStates[page] = ReaderZoomLogic.clamp(z, viewportWidthPx, viewportHeightPx)
+        }
+        currentZoom = zoomStates[currentPage] ?: ReaderZoom()
+    }
     val dualActive = mode != 0 && (
         prefs.readerDual == "always" ||
             (prefs.readerDual == "landscape" && configuration.screenWidthDp > configuration.screenHeightDp)
@@ -782,17 +805,14 @@ private fun KeyedReader(
                         currentPage = currentPage,
                         onPageVisible = { if (it != currentPage) currentPage = it },
                         onTap = { chrome = !chrome },
-                        scale = scale, panX = panX, panY = panY,
-                        onTransform = { zoom, pan ->
-                            scale = (scale * zoom).coerceIn(1f, 4f)
-                            if (scale > 1f) {
-                                panX = (panX + pan.x * 0.5f).coerceIn(-600f, 600f)
-                                panY = (panY + pan.y * 0.5f).coerceIn(-800f, 800f)
-                            } else { panX = 0f; panY = 0f }
+                        zoomAt = { page -> if (page == currentPage) currentZoom else zoomAt(page) },
+                        onTransformAt = { page, zoom, pan ->
+                            val base = if (page == currentPage) currentZoom else zoomAt(page)
+                            setZoomAt(page, ReaderZoomLogic.transform(base, zoom, pan, viewportWidthPx, viewportHeightPx))
                         },
-                        onResetZoom = { scale = 1f; panX = 0f; panY = 0f },
-                        onToggleZoom = {
-                            if (scale > 1f) { scale = 1f; panX = 0f; panY = 0f } else scale = 2f
+                        onToggleZoomAt = { page ->
+                            val base = if (page == currentPage) currentZoom else zoomAt(page)
+                            setZoomAt(page, ReaderZoomLogic.toggle(base, viewportWidthPx, viewportHeightPx))
                         },
                         volumeKeyPaging = prefs.volumeKeyPaging,
                         tapLayout = prefs.readerTapLayout,
@@ -805,17 +825,13 @@ private fun KeyedReader(
                         jumpToSpread = jumpSpread,
                         onJumpHandled = { jumpSpread = null },
                         onTap = { chrome = !chrome },
-                        scale = scale, panX = panX, panY = panY,
+                        scale = currentZoom.scale, panX = currentZoom.panX, panY = currentZoom.panY,
                         onTransform = { zoom, pan ->
-                            scale = (scale * zoom).coerceIn(1f, 4f)
-                            if (scale > 1f) {
-                                panX = (panX + pan.x * 0.5f).coerceIn(-600f, 600f)
-                                panY = (panY + pan.y * 0.5f).coerceIn(-800f, 800f)
-                            } else { panX = 0f; panY = 0f }
+                            setZoomAt(currentPage, ReaderZoomLogic.transform(currentZoom, zoom, pan, viewportWidthPx, viewportHeightPx))
                         },
-                        onResetZoom = { scale = 1f; panX = 0f; panY = 0f },
+                        onResetZoom = { setZoomAt(currentPage, ReaderZoom()) },
                         onToggleZoom = {
-                            if (scale > 1f) { scale = 1f; panX = 0f; panY = 0f } else scale = 2f
+                            setZoomAt(currentPage, ReaderZoomLogic.toggle(currentZoom, viewportWidthPx, viewportHeightPx))
                         },
                         volumeKeyPaging = prefs.volumeKeyPaging,
                         tapLayout = prefs.readerTapLayout,
@@ -889,8 +905,8 @@ private fun KeyedReader(
                         }
                     }
                 }
-                if (settingsOpen) {
-                    ParkBottomSheet(true, { settingsOpen = false }, title = "阅读设置") {
+                ParkBottomSheet(settingsOpen, { settingsOpen = false }, title = "阅读设置") {
+                    if (settingsOpen) {
                         Text("阅读模式", color = colors.onSurface, style = MiuixTheme.textStyles.body1)
                         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ParkChip("上下滚动", mode == 0) { mode = 0; prefs.changeReaderMode(0) }
@@ -952,12 +968,9 @@ private fun VerticalReader(
     currentPage: Int,
     onPageVisible: (Int) -> Unit,
     onTap: () -> Unit,
-    scale: Float,
-    panX: Float,
-    panY: Float,
-    onTransform: (Float, Offset) -> Unit,
-    onResetZoom: () -> Unit,
-    onToggleZoom: () -> Unit = onResetZoom,
+    zoomAt: (Int) -> ReaderZoom,
+    onTransformAt: (Int, Float, Offset) -> Unit,
+    onToggleZoomAt: (Int) -> Unit,
     volumeKeyPaging: Boolean = true,
     tapLayout: Int = 0,
 ) {
@@ -1002,15 +1015,17 @@ private fun VerticalReader(
             Box(
                 Modifier.fillMaxWidth()
                     .pointerInput(index) {
-                        detectTransformGestures { _, pan, zoom, _ -> onTransform(zoom, pan) }
+                        detectTransformGestures { _, pan, zoom, _ -> onTransformAt(index, zoom, pan) }
                     }
-                    .pointerInput(index) { detectTapGestures(onDoubleTap = { onToggleZoom() }) },
+                    .pointerInput(index) { detectTapGestures(onDoubleTap = { onToggleZoomAt(index) }) },
                 contentAlignment = Alignment.Center,
             ) {
+                val pageZoom = zoomAt(index)
                 Box(
                     Modifier.fillMaxWidth().aspectRatio(1f / aspect)
                         .graphicsLayer {
-                            scaleX = scale; scaleY = scale; translationX = panX; translationY = panY
+                            scaleX = pageZoom.scale; scaleY = pageZoom.scale
+                            translationX = pageZoom.panX; translationY = pageZoom.panY
                         },
                 ) {
                     val path = paths.getOrNull(index)
@@ -1057,7 +1072,6 @@ private fun PagedReader(
     LaunchedEffect(pagerState.currentPage) {
         onSpreadChanged(pagerState.currentPage)
         effectiveSpreads.getOrNull(pagerState.currentPage)?.let { onPageChanged(it.first) }
-        if (scale > 1f) onResetZoom()
     }
     LaunchedEffect(currentPage, effectiveSpreads, pageCount) {
         if (currentPage !in 0 until pageCount) return@LaunchedEffect

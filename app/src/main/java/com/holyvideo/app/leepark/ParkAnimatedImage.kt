@@ -14,6 +14,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
@@ -29,36 +30,50 @@ fun ParkAnimatedGif(
     url: String,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Fit,
+    runtime: LeeParkRuntime? = null,
+    sourceKey: String? = null,
 ) {
-    if ((Build.VERSION.SDK_INT < 28) || !(url.startsWith("https://") || url.startsWith("http://"))) {
+    if ((Build.VERSION.SDK_INT < 28) || !(url.startsWith("https://") || url.startsWith("http://")) || url.startsWith("file://")) {
         ParkCover(url, modifier, placeholder = "动图", contentScale = contentScale)
         return
     }
     val context = LocalContext.current
-    var drawable by remember(url) { mutableStateOf<Drawable?>(null) }
-    LaunchedEffect(url) {
+    var drawable by remember(url, runtime, sourceKey) { mutableStateOf<Drawable?>(null) }
+    LaunchedEffect(url, runtime, sourceKey) {
         val loaded = withContext(Dispatchers.IO) {
             runCatching {
-                val conn = URL(url).openConnection() as HttpURLConnection
-                conn.connectTimeout = 10_000
-                conn.readTimeout = 15_000
-                conn.instanceFollowRedirects = true
-                conn.inputStream.use { input ->
-                    val out = ByteArrayOutputStream()
-                    val buf = ByteArray(16384)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        require(out.size() + n <= 12 * 1024 * 1024) { "动图超过大小限制" }
-                        out.write(buf, 0, n)
+                // 优先经 Rust 图片代理/解密缓存取得本地文件（复用 Cookie/Referer/解密与缓存），失败再回退直连。
+                val bytes = runBlocking {
+                    val cached = if (runtime != null && !sourceKey.isNullOrBlank()) {
+                        runCatching { runtime.coverPath(sourceKey, url) }.getOrNull()
+                    } else null
+                    if (cached != null) {
+                        runCatching { java.io.File(cached).readBytes() }.getOrNull()?.takeIf { it.isNotEmpty() && it.size <= 12 * 1024 * 1024 }
+                    } else null
+                } ?: run {
+                    val conn = URL(url).openConnection() as HttpURLConnection
+                    conn.connectTimeout = 10_000
+                    conn.readTimeout = 15_000
+                    conn.instanceFollowRedirects = true
+                    conn.inputStream.use { input ->
+                        val out = ByteArrayOutputStream()
+                        val buf = ByteArray(16384)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            require(out.size() + n <= 12 * 1024 * 1024) { "动图超过大小限制" }
+                            out.write(buf, 0, n)
+                        }
+                        out.toByteArray()
                     }
-                    val source = if (Build.VERSION.SDK_INT >= 28) {
-                        android.graphics.ImageDecoder.createSource(ByteBuffer.wrap(out.toByteArray()))
-                    } else null
-                    if (Build.VERSION.SDK_INT >= 28 && source != null) {
-                        android.graphics.ImageDecoder.decodeDrawable(source)
-                    } else null
                 }
+                require(bytes.size <= 12 * 1024 * 1024) { "动图超过大小限制" }
+                val source = if (Build.VERSION.SDK_INT >= 28) {
+                    android.graphics.ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+                } else null
+                if (Build.VERSION.SDK_INT >= 28 && source != null) {
+                    android.graphics.ImageDecoder.decodeDrawable(source)
+                } else null
             }.getOrNull()
         }
         drawable = loaded
