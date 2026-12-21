@@ -226,44 +226,102 @@ if missing:
         '缺少必需的 XCFramework：' + ', '.join(missing) + '\n实际产物：' + ', '.join(actual)
     )
 
-def slices(xcf):
-    info = plistlib.loads((xcf / 'Info.plist').read_bytes())
+def load_info(xcf):
+    info_path = xcf / 'Info.plist'
+    if not info_path.is_file():
+        raise SystemExit(f'缺少 {xcf.name}/Info.plist：{info_path}')
+    info = plistlib.loads(info_path.read_bytes())
+    libraries = info.get('AvailableLibraries', [])
+    print(f'{xcf.name} AvailableLibraries 摘要：')
+    if not libraries:
+        print('  （无）')
+    for lib in libraries:
+        identifier = lib.get('LibraryIdentifier', '?')
+        library_path = lib.get('LibraryPath', '?')
+        archs = ', '.join(lib.get('SupportedArchitectures', [])) or '?'
+        variant = lib.get('SupportedPlatformVariant') or 'device'
+        platform = lib.get('SupportedPlatform', '?')
+        print(
+            f'  - platform={platform} variant={variant} '
+            f'LibraryIdentifier={identifier} LibraryPath={library_path} archs={archs}'
+        )
+    return info
+
+def select_ios_slices(name, xcf, info):
     device = None
     simulator = None
     for lib in info.get('AvailableLibraries', []):
         if lib.get('SupportedPlatform') != 'ios':
             continue
         archs = lib.get('SupportedArchitectures', [])
-        binary = xcf / lib['LibraryIdentifier'] / lib['LibraryPath']
-        if lib.get('SupportedPlatformVariant') == 'simulator':
+        variant = lib.get('SupportedPlatformVariant')
+        if variant == 'simulator':
             if 'arm64' in archs:
-                simulator = binary
-        elif 'arm64' in archs:
-            device = binary
-    return device, simulator
-
-for name in required:
-    xcf = release_dir / f'{name}.xcframework'
-    device, simulator = slices(xcf)
+                simulator = lib
+        elif variant in (None, '', 'device') and 'arm64' in archs:
+            device = lib
     if device is None:
         raise SystemExit(f'{name}.xcframework 缺少真机 arm64 slice')
     if simulator is None:
         raise SystemExit(f'{name}.xcframework 缺少模拟器 arm64 slice')
-    for label, binary in (('真机', device), ('模拟器', simulator)):
-        if not binary.is_file() or binary.stat().st_size == 0:
-            raise SystemExit(f'{name}.xcframework {label}二进制缺失：{binary}')
+    return device, simulator
+
+def verify_library(xcf, name, label, lib):
+    identifier = lib.get('LibraryIdentifier', '')
+    library_path = lib.get('LibraryPath', '')
+    if not identifier or not library_path:
+        raise SystemExit(
+            f'{name}.xcframework {label} slice 的 AvailableLibraries 缺少 LibraryIdentifier/LibraryPath：{lib}'
+        )
+    resolved = xcf / identifier / library_path
+    if resolved.is_dir():
+        # .framework / .appex 是目录 bundle，LibraryPath 指向 bundle 本身，
+        # 真正的 Mach-O 二进制位于 bundle 内部且通常与去掉扩展名的 bundle 同名。
+        bundle_name = resolved.name
+        executable_name = bundle_name
+        for suffix in ('.framework', '.appex'):
+            if bundle_name.endswith(suffix):
+                executable_name = bundle_name[: -len(suffix)]
+                break
+        bundle_plist = resolved / 'Info.plist'
+        if not bundle_plist.is_file() or bundle_plist.stat().st_size == 0:
+            raise SystemExit(f'{name}.xcframework {label} bundle 缺少非空 Info.plist：{bundle_plist}')
+        executable = resolved / executable_name
+        if not executable.is_file() or executable.stat().st_size == 0:
+            raise SystemExit(
+                f'{name}.xcframework {label}二进制缺失：{resolved}'
+                f'（bundle 内缺少非空可执行文件 {executable_name}）'
+            )
+        return resolved
+    if resolved.is_file():
+        if resolved.stat().st_size == 0:
+            raise SystemExit(f'{name}.xcframework {label}二进制为空：{resolved}')
+        return resolved
+    raise SystemExit(f'{name}.xcframework {label}二进制缺失：{resolved}')
+
+infos = {}
+for name in actual:
+    xcf = release_dir / f'{name}.xcframework'
+    infos[name] = load_info(xcf)
+
+for name in required:
+    xcf = release_dir / f'{name}.xcframework'
+    device_lib, simulator_lib = select_ios_slices(name, xcf, infos[name])
+    device = verify_library(xcf, name, '真机', device_lib)
+    simulator = verify_library(xcf, name, '模拟器', simulator_lib)
     print(f'OK {name}.xcframework（device={device.relative_to(xcf)}, simulator={simulator.relative_to(xcf)}）')
 
-# 检查 App.xcframework 两个 slice 都包含 flutter_assets/NativeAssetsManifest.json，
+# 检查 App.xcframework 两个 iOS slice 都包含 flutter_assets/NativeAssetsManifest.json，
 # 并确认 native assets（sqlite3 / objective_c）已被收集。
+# LibraryPath 可能指向 App.framework 目录，也可能指向其内部二进制，需分别处理。
 app_xcf = release_dir / 'App.xcframework'
-info = plistlib.loads((app_xcf / 'Info.plist').read_bytes())
 seen = {'device': False, 'simulator': False}
-for lib in info.get('AvailableLibraries', []):
+for lib in infos['App'].get('AvailableLibraries', []):
     if lib.get('SupportedPlatform') != 'ios':
         continue
     kind = 'simulator' if lib.get('SupportedPlatformVariant') == 'simulator' else 'device'
-    framework_dir = (app_xcf / lib['LibraryIdentifier'] / lib['LibraryPath']).parent
+    resolved = app_xcf / lib['LibraryIdentifier'] / lib['LibraryPath']
+    framework_dir = resolved if resolved.is_dir() else resolved.parent
     manifest = framework_dir / 'flutter_assets' / 'NativeAssetsManifest.json'
     if not manifest.is_file():
         raise SystemExit(f'App.xcframework {kind} slice 缺少 NativeAssetsManifest.json：{manifest}')
