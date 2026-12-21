@@ -1,0 +1,517 @@
+package com.holyvideo.app.leepark
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import org.json.JSONObject
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.io.File
+
+/** 原生页面路由。 */
+sealed interface ParkScreen {
+    data class SourceBrowse(val source: String, val name: String, val type: String = "", val category: String = "") : ParkScreen
+    data class Search(val source: String? = null) : ParkScreen
+    data class Detail(val work: ParkWork) : ParkScreen
+    data class Reader(val work: ParkWork, val chapterId: String? = null) : ParkScreen
+    data class Video(val work: ParkWork, val chapterId: String? = null) : ParkScreen
+    data class ShortVideo(val work: ParkWork? = null, val source: String? = null) : ParkScreen
+    data class Novel(val work: ParkWork, val chapterId: String? = null) : ParkScreen
+    data class Voice(val work: ParkWork? = null, val source: String? = null) : ParkScreen
+    data class Game(val work: ParkWork) : ParkScreen
+    data class Album(val work: ParkWork? = null, val source: String? = null) : ParkScreen
+    data object Tavern : ParkScreen
+    data class Web(val url: String, val title: String = "网页") : ParkScreen
+    data object Migration : ParkScreen
+    data object Settings : ParkScreen
+    data object History : ParkScreen
+    data object Subscriptions : ParkScreen
+    data object Legacy : ParkScreen
+}
+
+/**
+ * 原生首版偏好：独立 SharedPreferences 保存 UI 状态，并把旧 LeePark 认的键同步写回
+ * `park/settings.json`（明文 JSON），保证切回旧 Flutter 界面时阅读模式/列数/下载设置延续。
+ */
+class ParkPrefs(context: Context) {
+    private val sp = context.getSharedPreferences("leepark_native_prefs", Context.MODE_PRIVATE)
+    private val file = File(context.filesDir, "park/settings.json")
+    private val initialLegacy: JSONObject = runCatching {
+        if (file.isFile) JSONObject(file.readText()) else JSONObject()
+    }.getOrDefault(JSONObject())
+
+    var readerMode by mutableIntStateOf(sp.getInt("readerMode", initialLegacy.optInt("readerMode", 0).coerceIn(0, 2)))
+        private set
+    var gridColumns by mutableIntStateOf(sp.getInt("gridColumns", initialLegacy.optInt("gridColumns", 0).coerceIn(0, 6)))
+        private set
+    var preloadPages by mutableIntStateOf(sp.getInt("preloadPages", initialLegacy.optInt("preloadPages", 4).coerceIn(0, 10)))
+        private set
+    var shortPreload by mutableIntStateOf(sp.getInt("shortVideoPreloadCount", initialLegacy.optInt("shortVideoPreloadCount", 2).coerceIn(0, 20)))
+        private set
+    var danmakuOn by mutableStateOf(sp.getBoolean("danmakuOn", true))
+        private set
+    var danmakuArea by mutableStateOf(sp.getString("danmakuArea", initialLegacy.optString("danmakuArea", "topHalf")) ?: "topHalf")
+        private set
+    var playbackSpeed by mutableStateOf(sp.getFloat("playbackSpeed", 1f))
+        private set
+    var readerCrop by mutableStateOf(sp.getBoolean("readerCrop", false))
+        private set
+    var wifiOnly by mutableStateOf(sp.getBoolean("downloadWifiOnly", initialLegacy.optBoolean("downloadWifiOnly", false)))
+        private set
+    var adultConfirmed by mutableStateOf(sp.getBoolean("adultConfirmed", initialLegacy.optBoolean("adultConfirmed", false)))
+        private set
+    var onboarded by mutableStateOf(sp.getBoolean("onboarded", initialLegacy.optBoolean("onboarded", false)))
+        private set
+    var novelFontSize by mutableStateOf(sp.getFloat("novelFontSize", initialLegacy.optDouble("novelFontSize", 20.0).toFloat().coerceIn(12f, 42f)))
+        private set
+    var novelLineHeight by mutableStateOf(sp.getFloat("novelLineHeight", initialLegacy.optDouble("novelLineHeight", 1.8).toFloat().coerceIn(1.2f, 2.8f)))
+        private set
+    var novelTheme by mutableStateOf(sp.getString("novelTheme", initialLegacy.optString("novelTheme", "paper")) ?: "paper")
+        private set
+    var keepScreenOn by mutableStateOf(sp.getBoolean("keepScreenOn", true))
+        private set
+    var volumeKeyPaging by mutableStateOf(sp.getBoolean("volumeKeyPaging", true))
+        private set
+    var tapToPage by mutableStateOf(sp.getBoolean("tapToPage", true))
+        private set
+    var shortMuted by mutableStateOf(sp.getBoolean("shortVideoMuted", true))
+        private set
+
+    private fun legacyUpdate(key: String, value: Any?) {
+        runCatching {
+            val json = if (file.isFile) JSONObject(file.readText()) else JSONObject()
+            json.put(key, value)
+            file.parentFile?.mkdirs()
+            file.writeText(json.toString())
+        }
+    }
+
+    private fun saveInt(key: String, value: Int, legacy: Boolean = true) {
+        sp.edit().putInt(key, value).apply()
+        if (legacy) legacyUpdate(key, value)
+    }
+
+    fun changeReaderMode(value: Int) {
+        val v = value.coerceIn(0, 2)
+        readerMode = v; saveInt("readerMode", v)
+    }
+    fun changeGridColumns(value: Int) {
+        val v = value.coerceIn(0, 6)
+        gridColumns = v; saveInt("gridColumns", v)
+    }
+    fun changePreload(value: Int) {
+        val v = value.coerceIn(0, 10)
+        preloadPages = v; saveInt("preloadPages", v)
+    }
+    fun changeShortPreload(value: Int) {
+        val v = value.coerceIn(0, 20)
+        shortPreload = v; saveInt("shortVideoPreloadCount", v)
+    }
+    fun changeDanmaku(on: Boolean) {
+        danmakuOn = on; sp.edit().putBoolean("danmakuOn", on).apply()
+    }
+    fun changeDanmakuArea(area: String) {
+        danmakuArea = area; sp.edit().putString("danmakuArea", area).apply(); legacyUpdate("danmakuArea", area)
+    }
+    fun changePlaybackSpeed(speed: Float) {
+        playbackSpeed = speed; sp.edit().putFloat("playbackSpeed", speed).apply()
+    }
+    fun changeReaderCrop(value: Boolean) {
+        readerCrop = value; sp.edit().putBoolean("readerCrop", value).apply()
+    }
+    fun changeWifiOnly(value: Boolean) {
+        wifiOnly = value; sp.edit().putBoolean("downloadWifiOnly", value).apply(); legacyUpdate("downloadWifiOnly", value)
+    }
+    fun confirmAdult() {
+        adultConfirmed = true
+        sp.edit().putBoolean("adultConfirmed", true).putBoolean("onboarded", true).apply()
+        legacyUpdate("adultConfirmed", true); legacyUpdate("onboarded", true)
+    }
+    fun changeNovelFontSize(value: Float) {
+        val v = value.coerceIn(12f, 42f)
+        novelFontSize = v; sp.edit().putFloat("novelFontSize", v).apply(); legacyUpdate("novelFontSize", v.toDouble())
+    }
+    fun changeNovelLineHeight(value: Float) {
+        val v = value.coerceIn(1.2f, 2.8f)
+        novelLineHeight = v; sp.edit().putFloat("novelLineHeight", v).apply(); legacyUpdate("novelLineHeight", v.toDouble())
+    }
+    fun changeNovelTheme(value: String) {
+        novelTheme = value; sp.edit().putString("novelTheme", value).apply(); legacyUpdate("novelTheme", value)
+    }
+    fun changeKeepScreenOn(value: Boolean) {
+        keepScreenOn = value; sp.edit().putBoolean("keepScreenOn", value).apply(); legacyUpdate("keepScreenOn", value)
+    }
+    fun changeVolumeKeyPaging(value: Boolean) {
+        volumeKeyPaging = value; sp.edit().putBoolean("volumeKeyPaging", value).apply(); legacyUpdate("volumeKeyPaging", value)
+    }
+    fun changeTapToPage(value: Boolean) {
+        tapToPage = value; sp.edit().putBoolean("tapToPage", value).apply(); legacyUpdate("tapToPage", value)
+    }
+    fun changeShortMuted(value: Boolean) {
+        shortMuted = value; sp.edit().putBoolean("shortVideoMuted", value).apply()
+    }
+}
+
+@Composable
+fun LeeParkApp() {
+    val context = LocalContext.current
+    val activity = context as? Activity
+    var runtime by remember { mutableStateOf<LeeParkRuntime?>(null) }
+    var initError by remember { mutableStateOf<String?>(null) }
+    var database by remember { mutableStateOf<ParkDb?>(null) }
+    val prefs = remember { ParkPrefs(context) }
+
+    LaunchedEffect(Unit) {
+        try {
+            val opened = LeeParkRuntime.open(context)
+            runtime = opened
+            database = ParkDb(context)
+        } catch (error: Throwable) {
+            initError = error.message ?: "初始化失败"
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { database?.close() }
+            runCatching { runtime?.close() }
+        }
+    }
+
+    val colors = MiuixTheme.colorScheme
+    when {
+        initError != null -> ParkInitFailure(initError!!, onRetry = {
+            initError = null
+            // 重新进入 Activity 会重新打开核心；这里直接重建页面状态。
+            activity?.recreate()
+        })
+        runtime == null || database == null -> ParkLoading("正在打开 LeePark 书库…")
+        !prefs.adultConfirmed -> AdultGate(prefs)
+        else -> ParkShell(runtime!!, database!!, prefs)
+    }
+}
+
+@Composable
+private fun ParkInitFailure(message: String, onRetry: () -> Unit) {
+    val colors = MiuixTheme.colorScheme
+    val context = LocalContext.current
+    Column(
+        Modifier.fillMaxSize().background(colors.background).statusBarsPadding().padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        ParkIcon("web", colors.error, Modifier.size(48.dp))
+        Text(
+            "LeePark 打开失败",
+            modifier = Modifier.padding(top = 16.dp),
+            color = colors.onSurface,
+            style = MiuixTheme.textStyles.title2,
+        )
+        Text(
+            message,
+            modifier = Modifier.padding(top = 8.dp, bottom = 16.dp),
+            color = colors.onSurfaceVariantSummary,
+            style = MiuixTheme.textStyles.body2,
+            textAlign = TextAlign.Center,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ParkButton("重试", onRetry, Modifier.size(width = 120.dp, height = 44.dp))
+            ParkButton("打开旧版界面", { LeeparkLegacyBridge.openLegacy(context) }, Modifier.height(44.dp), primary = false)
+        }
+    }
+}
+
+/** 首次进入的成人内容确认（保持旧 LeePark 引导的关键语义）。 */
+@Composable
+private fun AdultGate(prefs: ParkPrefs) {
+    val colors = MiuixTheme.colorScheme
+    val context = LocalContext.current
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(colors.background, colors.surfaceContainer)))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 32.dp),
+    ) {
+        Spacer(Modifier.height(28.dp))
+        Text("LeePark", color = colors.onSurface, style = MiuixTheme.textStyles.title1)
+        Text(
+            "本地资源与聚合浏览",
+            modifier = Modifier.padding(top = 6.dp),
+            color = colors.primary,
+            style = MiuixTheme.textStyles.body1,
+        )
+        Text(
+            "LeePark 可打开第三方站点与本地导入内容，其中可能包含仅限成年人观看或阅读的内容。继续前请确认你已达到所在地区的成年年龄，并自行承担浏览责任。",
+            modifier = Modifier.padding(top = 20.dp),
+            color = colors.onSurfaceVariantSummary,
+            style = MiuixTheme.textStyles.body1,
+        )
+        Card(
+            modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
+            colors = CardDefaults.defaultColors(color = colors.surfaceContainer),
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Text("数据与升级说明", color = colors.onSurface, style = MiuixTheme.textStyles.title4)
+                Text(
+                    "沿用原 LeePark 的 park/park.db 书库。旧站点标识 Leeasmr / Leehaven / eLee / eLee_reverse / nLee 会自动映射为 hentaiasmr / hentaihaven / ehentai / ehentai_reverse / nhentai，收藏与阅读进度随之保留。",
+                    modifier = Modifier.padding(top = 8.dp),
+                    color = colors.onSurfaceVariantSummary,
+                    style = MiuixTheme.textStyles.body2,
+                )
+            }
+        }
+        Spacer(Modifier.height(28.dp))
+        ParkButton("我已满 18 岁，进入 LeePark", { prefs.confirmAdult() }, Modifier.fillMaxWidth().height(52.dp))
+        Spacer(Modifier.height(12.dp))
+        ParkButton("打开旧版 Flutter 界面", { LeeparkLegacyBridge.openLegacy(context) }, Modifier.fillMaxWidth().height(48.dp), primary = false)
+    }
+}
+
+@Composable
+private fun ParkShell(runtime: LeeParkRuntime, db: ParkDb, prefs: ParkPrefs) {
+    val context = LocalContext.current
+    val colors = MiuixTheme.colorScheme
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val stack = remember { mutableStateListOf<ParkScreen>() }
+    var lastBackAt by remember { mutableLongStateOf(0L) }
+    var searchSeed by remember { mutableStateOf("") }
+    var refreshTick by remember { mutableIntStateOf(0) }
+
+    fun push(screen: ParkScreen) { stack.add(screen) }
+    fun openWork(work: ParkWork, detail: Boolean = true) {
+        if (detail) push(ParkScreen.Detail(work)) else openByMedia(runtime, db, prefs, work, ::push)
+    }
+
+    BackHandler {
+        if (stack.isNotEmpty()) {
+            stack.removeAt(stack.lastIndex)
+        } else if (tab != 0) {
+            tab = 0
+        } else {
+            val now = System.currentTimeMillis()
+            if (now - lastBackAt < 2000) {
+                (context as? Activity)?.finish()
+            } else {
+                lastBackAt = now
+                Toast.makeText(context, "再按一次返回退出 LeePark", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    Scaffold(
+        containerColor = colors.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+    ) { _ ->
+        Box(Modifier.fillMaxSize().background(colors.background)) {
+            val top = stack.lastOrNull()
+            if (top != null) {
+                ParkScreenHost(
+                    screen = top,
+                    runtime = runtime,
+                    db = db,
+                    prefs = prefs,
+                    onBack = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) },
+                    onPush = ::push,
+                    onOpenWork = { work -> push(ParkScreen.Detail(work)) },
+                    onOpenSource = { source, name, type, category ->
+                        push(ParkScreen.SourceBrowse(source, name, type, category))
+                    },
+                    onRefresh = { refreshTick++ },
+                )
+            } else {
+                Box(Modifier.fillMaxSize()) {
+                    when (tab) {
+                        0 -> DiscoverScreen(
+                            runtime = runtime,
+                            prefs = prefs,
+                            refreshTick = refreshTick,
+                            onOpenSource = { source, name, type, category ->
+                                push(ParkScreen.SourceBrowse(source, name, type, category))
+                            },
+                            onSearch = { query ->
+                                searchSeed = query
+                                push(ParkScreen.Search(null))
+                            },
+                            onOpenWork = { work -> push(ParkScreen.Detail(work)) },
+                        )
+                        1 -> LibraryScreen(
+                            db = db,
+                            prefs = prefs,
+                            runtime = runtime,
+                            refreshTick = refreshTick,
+                            onOpenDetail = { work -> push(ParkScreen.Detail(work)) },
+                            onOpenReader = { work, chapter -> push(ParkScreen.Reader(work, chapter)) },
+                            onSearch = { push(ParkScreen.Search(null)) },
+                        )
+                        2 -> DownloadsScreen(db = db, prefs = prefs, onOpenLegacy = { push(ParkScreen.Legacy) }, onOpenMigration = { push(ParkScreen.Migration) })
+                        else -> ProfileScreen(
+                            db = db, prefs = prefs,
+                            onOpenSettings = { push(ParkScreen.Settings) },
+                            onOpenHistory = { push(ParkScreen.History) },
+                            onOpenSubscriptions = { push(ParkScreen.Subscriptions) },
+                            onOpenShortVideo = { push(ParkScreen.ShortVideo()) },
+                            onOpenVoice = { push(ParkScreen.Voice()) },
+                            onOpenTavern = { push(ParkScreen.Tavern) },
+                            onOpenMigration = { push(ParkScreen.Migration) },
+                            onOpenLegacy = { push(ParkScreen.Legacy) },
+                            onOpenWeb = { push(ParkScreen.Web("https://example.com")) },
+                            onRefresh = { refreshTick++ },
+                        )
+                    }
+                    ParkFloatingBar(
+                        items = listOf(
+                            "发现" to "discover",
+                            "收藏" to "favorite",
+                            "下载" to "download",
+                            "我的" to "profile",
+                        ),
+                        selected = tab,
+                        badges = remember(refreshTick) {
+                            val counts = runCatching { db.counts() }.getOrDefault(Triple(0, 0, 0))
+                            listOf(0, counts.first, counts.third, 0)
+                        },
+                        onSelect = { tab = it },
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 根据来源类型把详情页的“继续”/章节点击分派到对应阅读器或播放器。 */
+fun openByMedia(
+    runtime: LeeParkRuntime,
+    db: ParkDb,
+    prefs: ParkPrefs,
+    work: ParkWork,
+    push: (ParkScreen) -> Unit,
+    chapterId: String? = null,
+) {
+    val sourceType = runCatching {
+        JSONObject(runtime.sourceManifestJson(work.source)).optString("type")
+    }.getOrDefault(work.mediaKind)
+    val kind = work.mediaKind.ifBlank { sourceType }
+    when {
+        kind == "voice" || kind == "asmr" -> push(ParkScreen.Voice(work, work.source))
+        kind == "novel" -> push(ParkScreen.Novel(work, chapterId))
+        kind == "shortVideo" || work.category == "shortvideo" -> push(ParkScreen.ShortVideo(work, work.source))
+        kind == "video" || kind == "anime" || work.category == "anime" || work.category == "jav" -> push(ParkScreen.Video(work, chapterId))
+        kind == "onlineGame" || kind == "game" -> push(ParkScreen.Game(work))
+        kind == "album" || work.category == "gallery" || work.category == "illustration" -> push(ParkScreen.Album(work, work.source))
+        else -> push(ParkScreen.Reader(work, chapterId))
+    }
+}
+
+@Composable
+private fun ParkScreenHost(
+    screen: ParkScreen,
+    runtime: LeeParkRuntime,
+    db: ParkDb,
+    prefs: ParkPrefs,
+    onBack: () -> Unit,
+    onPush: (ParkScreen) -> Unit,
+    onOpenWork: (ParkWork) -> Unit,
+    onOpenSource: (String, String, String, String) -> Unit,
+    onRefresh: () -> Unit,
+) {
+    when (screen) {
+        is ParkScreen.SourceBrowse -> SourceBrowseScreen(runtime, db, prefs, screen, onBack, onOpenWork)
+        is ParkScreen.Search -> SearchScreen(runtime, db, prefs, screen, onBack, onOpenWork)
+        is ParkScreen.Detail -> DetailScreen(runtime, db, prefs, screen.work, onBack, onPush, onOpenWork)
+        is ParkScreen.Reader -> ReaderScreen(runtime, db, prefs, screen.work, screen.chapterId, onBack, onPush)
+        is ParkScreen.Video -> VideoScreen(runtime, db, prefs, screen.work, screen.chapterId, onBack)
+        is ParkScreen.ShortVideo -> ShortVideoScreen(runtime, db, prefs, screen, onBack)
+        is ParkScreen.Novel -> NovelScreen(runtime, db, prefs, screen.work, screen.chapterId, onBack)
+        is ParkScreen.Voice -> VoiceScreen(runtime, db, prefs, screen, onBack)
+        is ParkScreen.Game -> GameScreen(runtime, prefs, screen.work, onBack)
+        is ParkScreen.Album -> AlbumScreen(runtime, db, prefs, screen, onBack, onOpenWork)
+        ParkScreen.Tavern -> TavernScreen(db, prefs, onBack)
+        is ParkScreen.Web -> WebScreen(runtime, screen.url, screen.title, onBack)
+        ParkScreen.Migration -> MigrationScreen(db, runtime, prefs, onBack, onRefresh)
+        ParkScreen.Settings -> SettingsScreen(prefs, db, runtime, onBack, onPush)
+        ParkScreen.History -> HistoryScreen(db, prefs, onBack, onOpenWork)
+        ParkScreen.Subscriptions -> SubscriptionsScreen(db, prefs, onBack)
+        ParkScreen.Legacy -> LegacyScreen(prefs, onBack, onRefresh)
+    }
+}
+
+/** 旧 Flutter 界面的回退入口（独立 Activity，仍运行于 :leepark）。 */
+@Composable
+fun LegacyScreen(prefs: ParkPrefs, onBack: () -> Unit, onRefresh: () -> Unit) {
+    val context = LocalContext.current
+    ParkPage("旧版界面（Flutter 回退）", onBack = onBack) {
+        Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
+            ParkCard {
+                Column(Modifier.padding(16.dp)) {
+                    Text("原生界面已接入 Rust 核心", color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.title4)
+                    Text(
+                        "壳、发现、收藏、下载、设置、搜索、详情、图片阅读器、视频播放器、短视频、小说、音声、游戏、相册、酒馆、网页与迁移入口已改为 Compose + Miuix。\n\n以下旧版能力在原生首版未完全覆盖：浏览器模式/验证码站点、部分登录与弹幕后端、酒馆对话流式生成、旧 Flutter 备份恢复。需要这些功能时可临时打开旧界面，它的书库、收藏与设置沿用同一套文件。",
+                        modifier = Modifier.padding(top = 8.dp),
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        style = MiuixTheme.textStyles.body2,
+                    )
+                }
+            }
+            ParkSpacer(16.dp)
+            ParkButton("打开旧版 Flutter LeePark", { LeeparkLegacyBridge.openLegacy(context) }, Modifier.fillMaxWidth().height(48.dp))
+        }
+    }
+}
+
+
+/** 打开旧 Flutter LeePark 界面（仍在 :leepark 进程），仅作为原生未覆盖功能的回退。 */
+object LeeparkLegacyBridge {
+    fun openLegacy(context: Context) {
+        val intent = Intent(context, com.Leepark.Lee_park.MainActivity::class.java)
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        context.startActivity(intent)
+    }
+
+    fun openLegacyNow(context: Context) = openLegacy(context)
+}

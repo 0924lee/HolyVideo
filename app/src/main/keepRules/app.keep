@@ -86,3 +86,13 @@
 -keep class androidx.media3.exoplayer.source.ProgressiveMediaSource$Factory {
     public <init>(androidx.media3.datasource.DataSource$Factory);
 }
+
+# Hentai-Park Rust 核心（uniffi 0.32 + JNA）通过反射按名字查找 UniffiLib 方法与
+# JNA 回调接口，R8 不得重命名或裁掉这些成员；原生库 libpark_ffi.so 由 JNA 加载。
+-keep class uniffi.** { *; }
+-keep class com.sun.jna.** { *; }
+-keepclassmembers class * extends com.sun.jna.Structure { <fields>; }
+-keepclassmembers class * implements com.sun.jna.Library { <methods>; }
+-keepclassmembers class * implements com.sun.jna.Callback { <methods>; }
+-dontwarn java.awt.**
+-keep class com.holyvideo.app.leepark.** { *; }

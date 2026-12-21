@@ -9,7 +9,9 @@ import android.content.Intent
 internal fun openLeePark(context: Context) {
     // Compose 的 Context 可能包了一层。两个进程不能共用播放器，先在主进程放掉解码器。
     feedActivity(context)?.releasePlayersForBackground()
-    val intent = Intent(context, com.Leepark.Lee_park.MainActivity::class.java)
+    // 原生 Compose + Miuix 界面（Rust 核心），仍运行在 :leepark 独立进程。
+    // 旧 Flutter MainActivity 保留为未覆盖功能的回退入口，不删 leepark/android。
+    val intent = Intent(context, com.holyvideo.app.leepark.LeeParkNativeActivity::class.java)
     if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     context.startActivity(intent)
 }

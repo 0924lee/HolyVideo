@@ -115,7 +115,19 @@
             android:exported="false"
             android:theme="@style/Theme.HolyVideo" />
 
-        <!-- LeePark 单独进程，不和首页共用主线程与 GC。预测性返回只关这一页。 -->
+        <!-- LeePark 原生 Compose + Miuix 界面，继续独立运行在 :leepark 进程。
+             enableOnBackInvokedCallback=false 保持旧的返回键策略（由页面自行处理两次返回）。 -->
+        <activity
+            android:name="com.holyvideo.app.leepark.LeeParkNativeActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:enableOnBackInvokedCallback="false"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:process=":leepark"
+            android:theme="@style/Theme.HolyVideo"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- 旧 Flutter LeePark 界面保留作为原生未覆盖功能的回退入口，仍在 :leepark 进程。 -->
         <activity
             android:name="com.Leepark.Lee_park.MainActivity"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
