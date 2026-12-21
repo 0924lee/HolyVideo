@@ -57,7 +57,7 @@
             <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="14">
                 <StackPanel Spacing="8">
                     <TextBlock Text="LeePark（秘密基地）可执行文件路径" FontWeight="SemiBold" />
-                    <TextBox x:Name="LeeparkPathBox" PlaceholderText="leePark.exe 完整路径（留空则在应用同目录/leepark 子目录查找）" />
+                    <TextBox x:Name="LeeparkPathBox" PlaceholderText="leepark.exe 完整路径（留空则在应用同目录/leepark 子目录查找）" />
                     <Button Content="保存 LeePark 路径" Click="OnSaveLeeparkClick" HorizontalAlignment="Left" />
                 </StackPanel>
             </Border>

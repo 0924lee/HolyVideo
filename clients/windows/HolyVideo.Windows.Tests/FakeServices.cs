@@ -474,6 +474,7 @@ internal sealed class FakeLeeparkLauncher : ILeeparkLauncher
     public LeeparkResolution Resolution { get; set; } = new(false, null, "未找到 LeePark");
     public LeeparkResolution LaunchResult { get; set; } = new(false, null, "未找到 LeePark");
     public string? LastPath { get; private set; }
+    public string? LastSharedDataDirectory { get; private set; }
     public bool LaunchCalled { get; private set; }
 
     public LeeparkResolution Resolve(string? configuredPath, string? baseDirectory = null)
@@ -482,10 +483,11 @@ internal sealed class FakeLeeparkLauncher : ILeeparkLauncher
         return Resolution;
     }
 
-    public LeeparkResolution Launch(string? configuredPath, string? baseDirectory = null)
+    public LeeparkResolution Launch(string? configuredPath, string? baseDirectory = null, string? sharedDataDirectory = null)
     {
         LaunchCalled = true;
         LastPath = configuredPath;
+        LastSharedDataDirectory = sharedDataDirectory;
         return LaunchResult;
     }
 }

@@ -8,6 +8,7 @@ on:
     paths:
       - 'core/**'
       - 'clients/windows/**'
+      - 'leepark/**'
       - '.github/workflows/windows-build.yml'
 
 permissions:
@@ -32,6 +33,19 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+
+      - name: Setup Flutter 3.50.2
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+          cache: true
+
+      - name: Verify Flutter toolchain
+        shell: pwsh
+        run: |
+          flutter --version
+          dart --version
 
       - name: Core cargo test
         working-directory: core
@@ -86,6 +100,43 @@ jobs:
           Get-ChildItem $publishDir -Filter 'HolyVideo.Windows.exe' | Format-Table Name, Length
           Get-ChildItem $publishDir -Filter 'hv_core.dll' | Format-Table Name, Length
           Get-ChildItem (Join-Path $publishDir 'Assets') | Format-Table Name, Length
+
+      - name: Build LeePark Flutter Windows app
+        working-directory: leepark
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          flutter pub get
+          flutter build windows --release
+          $releaseDir = Join-Path (Get-Location) 'build\windows\x64\runner\Release'
+          $exe = Join-Path $releaseDir 'leepark.exe'
+          $flutterDll = Join-Path $releaseDir 'flutter_windows.dll'
+          $assetsDir = Join-Path $releaseDir 'data\flutter_assets'
+          if (-not (Test-Path $exe)) { throw "LeePark 构建产物缺少 leepark.exe：$releaseDir" }
+          if (-not (Test-Path $flutterDll)) { throw "LeePark 构建产物缺少 flutter_windows.dll：$releaseDir" }
+          if (-not (Test-Path $assetsDir)) { throw "LeePark 构建产物缺少 data\flutter_assets：$releaseDir" }
+          Get-ChildItem $releaseDir | Format-Table Name, Length
+
+      - name: Bundle LeePark Flutter app into publish directory
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sourceDir = Join-Path (Get-Location) 'leepark\build\windows\x64\runner\Release'
+          $publishDir = Join-Path (Get-Location) 'clients\windows\publish\win-x64'
+          $targetDir = Join-Path $publishDir 'leepark'
+          if (Test-Path $targetDir) {
+            Remove-Item $targetDir -Recurse -Force
+          }
+          New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
+          Copy-Item -Path (Join-Path $sourceDir '*') -Destination $targetDir -Recurse -Force
+          $exe = Join-Path $targetDir 'leepark.exe'
+          $flutterDll = Join-Path $targetDir 'flutter_windows.dll'
+          $assetsDir = Join-Path $targetDir 'data\flutter_assets'
+          if (-not (Test-Path $exe)) { throw "发布目录缺少 leepark\leepark.exe：$targetDir" }
+          if (-not (Test-Path $flutterDll)) { throw "发布目录缺少 leepark\flutter_windows.dll：$targetDir" }
+          if (-not (Test-Path $assetsDir)) { throw "发布目录缺少 leepark\data\flutter_assets：$targetDir" }
+          Write-Host "LeePark bundled:"
+          Get-ChildItem $targetDir | Format-Table Name, Length
 
       - name: Package portable zip
         shell: pwsh

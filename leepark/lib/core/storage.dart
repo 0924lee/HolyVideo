@@ -42,7 +42,18 @@ class AppPaths {
   downloadRoot; // new downloads and exports (user-visible on Android)
 
   static Future<void> init() async {
-    final support = await getApplicationSupportDirectory();
+    Directory? configuredSupport;
+    if (Platform.isWindows) {
+      // Windows 宿主可通过 HV_LEEPARK_DATA_DIR 共享数据目录；其他平台保持原路径。
+      final configured = Platform.environment['HV_LEEPARK_DATA_DIR']?.trim();
+      if (configured != null &&
+          configured.isNotEmpty &&
+          p.isAbsolute(configured)) {
+        configuredSupport = Directory(configured);
+      }
+    }
+    final support =
+        configuredSupport ?? await getApplicationSupportDirectory();
     final temp = await getApplicationCacheDirectory();
     data = Directory(p.join(support.path, 'park'));
     cache = Directory(p.join(temp.path, 'park_cache'));

@@ -480,16 +480,18 @@ public sealed class ViewModelTests
             Resolution = new LeeparkResolution(true, "C:\\LeePark\\leepark.exe", "已找到 LeePark"),
             LaunchResult = new LeeparkResolution(true, "C:\\LeePark\\leepark.exe", "已启动 LeePark"),
         };
-        var vm = new LeeparkViewModel(launcher, settings);
+        var vm = new LeeparkViewModel(launcher, settings, "C:\\Shared\\leepark");
 
         await vm.LoadAsync();
         Assert.True(vm.Found);
         Assert.Equal("C:\\LeePark\\leepark.exe", vm.DetectedPath);
         Assert.Equal("C:\\LeePark\\leepark.exe", launcher.LastPath);
+        Assert.Equal("C:\\Shared\\leepark", vm.SharedDataDirectory);
 
         vm.LeeparkPath = "D:\\leepark.exe";
         Assert.True(vm.Launch());
         Assert.True(launcher.LaunchCalled);
+        Assert.Equal("C:\\Shared\\leepark", launcher.LastSharedDataDirectory);
         Assert.Contains("已启动", vm.StatusMessage);
 
         launcher.LaunchResult = new LeeparkResolution(false, null, "未找到 LeePark");

@@ -8,35 +8,38 @@
             <StackPanel Spacing="2">
                 <TextBlock Text="LeePark（秘密基地）" FontSize="24" FontWeight="SemiBold" />
                 <TextBlock
-                    Text="LeePark 是独立构建的 Flutter Windows 应用。这里只负责检测并启动它，不修改仓库里的 leepark/ 源码目录。"
+                    Text="已集成随包分发的 Flutter Windows 版 LeePark 独立桌面模块：本页自动探测随包 leepark 目录，并可一键启动或激活独立窗口。"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     TextWrapping="Wrap" />
             </StackPanel>
 
             <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="14">
                 <StackPanel Spacing="8">
-                    <TextBlock Text="可执行文件路径" FontWeight="SemiBold" />
+                    <TextBlock Text="LeePark 集成状态" FontWeight="SemiBold" />
+                    <TextBlock x:Name="IntegrationBadgeText" Text="正在检测 LeePark 模块…" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <TextBlock x:Name="DetectionText" Text="正在检测随包 leepark 模块…" TextWrapping="Wrap" />
+                    <TextBlock x:Name="DetectedPathText" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock x:Name="ModuleInfoText" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock x:Name="SharedDataDirText" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="LaunchButton" Content="启动 / 激活 LeePark" Click="OnLaunchClick" />
+                        <Button x:Name="RefreshButton" Content="重新检测" Click="OnDetectClick" />
+                        <Button x:Name="OpenDataButton" Content="打开共享数据目录" Click="OnOpenDataClick" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="14">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="手动指定可执行文件（可选）" FontWeight="SemiBold" />
                     <TextBlock
-                        Text="留空时会在本程序同目录及 leepark 子目录中查找 leepark.exe / LeePark.exe / Park.App.exe；也可以填写完整路径。"
+                        Text="默认检测程序目录下的 leepark\leepark.exe（兼容 leepark.exe / LeePark.exe / Lee_park.exe / Park.App.exe）；也可以填写其他位置的 leepark.exe 完整路径。"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         TextWrapping="Wrap" />
                     <TextBox x:Name="LeeparkPathBox" PlaceholderText="例如 C:\Apps\LeePark\leepark.exe" />
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <Button Content="保存路径" Click="OnSaveClick" />
-                        <Button Content="检测" Click="OnDetectClick" />
-                        <Button x:Name="LaunchButton" Content="启动 LeePark" Click="OnLaunchClick" />
                     </StackPanel>
-                    <TextBlock x:Name="DetectionText" TextWrapping="Wrap" />
-                </StackPanel>
-            </Border>
-
-            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="8" Padding="14">
-                <StackPanel Spacing="6">
-                    <TextBlock Text="如何单独构建 Flutter Windows 版 leepark" FontWeight="SemiBold" />
-                    <TextBlock
-                        Text="在 leepark/ 目录（仓库原目录，本程序不会改动）使用 Flutter Windows 桌面工具链执行 flutter build windows --release，产物通常位于 build\windows\x64\runner\Release\。把生成的 Release 目录放到本程序目录旁的 leepark\ 子目录，或在设置页填写 leepark.exe 的完整路径即可。"
-                        TextWrapping="Wrap"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 </StackPanel>
             </Border>
 

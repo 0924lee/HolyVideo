@@ -315,19 +315,44 @@ public sealed class UtilityTests
             Assert.True(resolvedByConfiguredDirectory.Found);
 
             System.Diagnostics.ProcessStartInfo? started = null;
-            var launching = new LeeparkLauncher(startProcess: info => started = info);
-            var launchResult = launching.Launch(null, directory);
+            var sharedDirectory = Path.Combine(directory, "shared-data");
+            var launching = new LeeparkLauncher(
+                startProcess: info => started = info,
+                tryActivateExisting: _ => false);
+            var launchResult = launching.Launch(null, directory, sharedDirectory);
             Assert.True(launchResult.Found);
             Assert.NotNull(started);
             Assert.Equal(Path.GetFullPath(exePath), started!.FileName);
-            Assert.True(started.UseShellExecute);
+            Assert.False(started.UseShellExecute);
             Assert.Equal(Path.GetDirectoryName(Path.GetFullPath(exePath)), started.WorkingDirectory);
+            Assert.Equal(
+                Path.GetFullPath(sharedDirectory),
+                started.Environment[LeeparkLauncher.SharedDataDirectoryEnvironmentVariable]);
+            Assert.True(Directory.Exists(sharedDirectory));
+            Assert.Contains("共享数据目录", launchResult.Message);
+
+            var activationStarted = false;
+            var activating = new LeeparkLauncher(
+                startProcess: _ => activationStarted = true,
+                tryActivateExisting: _ => true);
+            var activated = activating.Launch(null, directory);
+            Assert.True(activated.Found);
+            Assert.False(activationStarted);
+            Assert.Contains("激活", activated.Message);
 
             var emptyDirectory = Path.Combine(directory, "empty");
             Directory.CreateDirectory(emptyDirectory);
             var failed = new LeeparkLauncher(startProcess: info => throw new InvalidOperationException("should not start")).Launch(null, emptyDirectory);
             Assert.False(failed.Found);
             Assert.Contains("未找到", failed.Message);
+
+            var defaultNameDirectory = Path.Combine(directory, "default-name");
+            Directory.CreateDirectory(defaultNameDirectory);
+            var defaultNameExe = Path.Combine(defaultNameDirectory, "Lee_park.exe");
+            File.WriteAllText(defaultNameExe, "fake");
+            var resolvedDefaultName = new LeeparkLauncher().Resolve(null, defaultNameDirectory);
+            Assert.True(resolvedDefaultName.Found);
+            Assert.Equal(Path.GetFullPath(defaultNameExe), resolvedDefaultName.ExecutablePath);
         }
         finally
         {

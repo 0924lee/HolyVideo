@@ -46,7 +46,7 @@ clients/windows/
 - **PikPak**：账号登录（`pikpak.sign_in`，密码不保存，会话与客户端配置保存到 Credential Locker）、分享链接解析（`pikpak.parse_share_link`）、解析分享信息/文件列表/文件详情 JSON 展示节点列表、直链/清晰度播放（经本地代理）、由当前视频节点调用 `pikpak.catalog_document` 生成目录并导入主目录。
 - **Telegram**：配置 `tdjson.dll` 路径（通过 `HV_TDJSON_PATH` 传给核心）并检测状态（`telegram.tdjson_status`，未安装时显示清晰说明不崩溃）；完整登录状态机阶段表与阶段转换展示（`telegram.auth_phase`）；链接/`@username`/chatId 解析（`telegram.links`）；粘贴频道媒体 JSON 调用 `telegram.catalog_document` 生成并导入目录。
 - **插件源**：选择或粘贴 Park 插件脚本（可一键载入随包示例 `Assets/leehaven.js`，并显示随包 `Assets/park_runtime.js`），由 core 的 rquickjs 执行 `plugin.load/manifest/feed/search/detail/videos/unload`；展示首页/搜索条目、详情、章节与播放地址（含自定义请求头）；播放时走本地代理。内置 **WebView2 嗅探桥**：在 `Microsoft.UI.Xaml.Controls.WebView2` 中打开页面，监听 `WebResourceResponseReceived` 中形如 `.mp4/.m3u8/.webm/.ts` 或 `video/*`/`mpegurl` 的响应，点击播放时附带当前 Referer 与 WebView2 Cookie（经本地代理转发）。
-- **LeePark（秘密基地）**：导航栏底部入口，检测设置路径、同目录及 `leepark/`、`LeePark/` 子目录下的 `leepark.exe`/`LeePark.exe`/`Park.App.exe`，用 `Process.Start` 启动；缺失时显示配置说明，不修改 `leepark/` 源码。
+- **LeePark（秘密基地）**：导航栏底部入口，自动检测随包 `leepark\leepark.exe` 及设置路径、同目录与 `leepark/`、`LeePark/` 子目录下的 `leepark.exe`/`LeePark.exe`/`Lee_park.exe`/`Park.App.exe`；可一键启动，检测到已运行窗口时直接激活；通过 `HV_LEEPARK_DATA_DIR` 将宿主数据目录下的 `leepark\` 共享为 LeePark 数据目录；缺失时显示清晰状态与配置入口，不修改 `leepark/` 源码。
 - **收藏 / 历史**：本地 SQLite（`storage.*`）列表，支持继续播放与删除；不回写外部站点。
 - **设置**：主题（跟随系统/浅色/深色，立即应用并保存）、数据目录（`windows-settings.json` 引导配置，下次启动生效）、日志导出（`FileSavePicker`）、tdjson 路径、LeePark 路径、core 版本/数据库信息展示。
 - **日志**：写入 `%LOCALAPPDATA%\HolyVideo\logs\holyvideo-yyyyMMdd.log`，设置页可导出最近日志。
@@ -83,7 +83,7 @@ dotnet publish clients\windows\HolyVideo.Windows\HolyVideo.Windows.csproj -c Rel
 
 在 Linux 上也可以用 .NET 8 SDK 对 `HolyVideo.Windows.Core` / `HolyVideo.Windows.Tests` 做离线验证（需要先 `cargo build --release -p hv-ffi` 得到 `libhv_core.so`）：`HV_CORE_LIB=core/target/release/libhv_core.so dotnet test clients/windows/HolyVideo.Windows.Tests/HolyVideo.Windows.Tests.csproj -c Release`。WinUI 3 应用本身仍需在 Windows 上完成 XAML 编译与发布。
 
-发布目录应包含 `HolyVideo.Windows.exe`、`hv_core.dll`、`Assets\park_runtime.js` 与 `Assets\leehaven.js`（以及 Windows App SDK 自包含运行时文件）。仓库不提交 `hv_core.dll`：`.github/workflows/windows-build.yml` 会在 windows-latest 上先 `cargo test --workspace`、`cargo build --release -p hv-ffi`，复制 DLL 后再运行真实 FFI 冒烟测试与发布，最后上传 `HolyVideo-Windows-x64-portable.zip`。
+发布目录应包含 `HolyVideo.Windows.exe`、`hv_core.dll`、`Assets\park_runtime.js`、`Assets\leehaven.js` 与随包 LeePark 模块 `leepark\leepark.exe`/`leepark\flutter_windows.dll`/`leepark\data\flutter_assets`（以及 Windows App SDK 自包含运行时文件）。仓库不提交二进制：`.github/workflows/windows-build.yml` 会在 windows-latest 上先 `cargo test --workspace`、`cargo build --release -p hv-ffi`，复制 DLL 后再运行真实 FFI 冒烟测试，并用 Flutter 3.50.2 在 `leepark/` 执行 `flutter build windows --release`，把产物复制到发布目录的 `leepark\` 子目录，最后上传 `HolyVideo-Windows-x64-portable.zip`。
 
 ### 数据与日志位置
 
@@ -102,7 +102,7 @@ dotnet publish clients\windows\HolyVideo.Windows\HolyVideo.Windows.csproj -c Rel
 5. **播放器能力**：仅支持 http/https 流（经本地代理）、本地 `file://`/路径；不包含 DRM/CENC 解密、HLS 预取、画中画、后台音频、弹幕/评论；`MediaPlayer` 对 HLS/TS 的支持取决于 Windows 媒体组件。
 6. **插件宿主限制**：core 的 `hv-plugin` 只执行 Park 脚本与内嵌 `park_runtime.js`，宿主 HTTP 使用 core 原生 `ureq`，不内置真实浏览器验证/Cloudflare 过挑战逻辑；需要浏览器验证的源可以在插件页用 WebView2 打开并通过嗅探播放，但 v1 未把 WebView2 响应/Cookie 回填给插件宿主。旧式 QuickJS 插件未迁移到 v1。
 7. **安全与权限边界**：Credential Locker 仅在 Windows 生效（测试使用内存实现）；不实现外部站点登录/关注/点赞/评论/置顶，收藏与历史仅保存在本地。WebView2 嗅探播放时会把当前 Cookie 交给本地回环代理转发给媒体请求，请只在可信页面使用。
-8. **LeePark 独立构建**：仓库内不包含 Flutter Windows 产物；需要在 `leepark/` 原目录之外单独执行 Flutter Windows 构建，并把 `leepark.exe` 放到应用同目录/子目录或在设置中填写完整路径。本客户端不修改 `leepark/` 目录。
+8. **LeePark 为独立 Flutter Windows 进程**：仓库仅提交 `leepark/windows/` 运行壳，不提交 Flutter 构建产物；CI 用 Flutter 3.50.2 构建 Release 并随便携包放入 `leepark\leepark.exe` 及全部 Flutter DLL 与 `data\flutter_assets`。宿主 `LeeparkLauncher` 通过 `HV_LEEPARK_DATA_DIR` 共享数据目录并支持激活已有窗口；LeePark 在 Windows 上仍按 Dart 平台守卫禁用内置视频、网页播放/在线游戏等移动端能力，WebView2 插件为 beta 且无按源 Profile 隔离。
 9. **应用标识与更新**：unpackaged 自包含部署，不含 MSIX 安装器、代码签名、自动更新/OTA。
 
 ## 许可证
