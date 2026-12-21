@@ -155,6 +155,12 @@
             android:process=":leepark"
             android:stopWithTask="true" />
         <service
+            android:name="com.holyvideo.app.leepark.ParkCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync"
+            android:process=":leepark"
+            android:stopWithTask="false" />
+        <service
             android:name="com.Leepark.Lee_park.VoicePlaybackService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback"

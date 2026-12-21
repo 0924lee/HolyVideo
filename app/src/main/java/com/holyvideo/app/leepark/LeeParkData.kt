@@ -142,6 +142,7 @@ class ParkDb(context: Context) : AutoCloseable {
             db = runCatching {
                 SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).also {
                     it.execSQL("PRAGMA busy_timeout = 3000")
+                    runCatching { it.execSQL("PRAGMA foreign_keys = ON") }
                 }
             }.onFailure { android.util.Log.e("LeeParkNative", "open park.db failed", it) }.getOrNull()
         }
@@ -386,19 +387,92 @@ class ParkDb(context: Context) : AutoCloseable {
     }
 
 
+
+    data class TavernResourceRow(val uid: String, val kind: String, val title: String, val cardJson: String)
+    data class TavernSessionRow(val id: String, val resourceUid: String, val title: String, val dataJson: String, val updatedAt: Long)
+
+    fun tavernResources(): List<TavernResourceRow> = readOr(emptyList()) { db ->
+        val out = mutableListOf<TavernResourceRow>()
+        db.rawQuery("SELECT uid,kind,COALESCE(json_extract(item_json,'$.title'),uid),card_json FROM tavern_resources ORDER BY saved_at DESC", null).use { c ->
+            while (c.moveToNext()) out.add(TavernResourceRow(c.getString(0), c.getString(1), c.getString(2) ?: c.getString(0), c.getString(3) ?: "{}"))
+        }
+        out
+    }
+
+    fun updateTavernCard(uid: String, cardJson: String): Boolean = write { db ->
+        db.execSQL("UPDATE tavern_resources SET card_json=?, saved_at=? WHERE uid=?", arrayOf<Any?>(cardJson, System.currentTimeMillis(), uid))
+    }
+
+    fun tavernSessionsFull(): List<TavernSessionRow> = readOr(emptyList()) { db ->
+        val out = mutableListOf<TavernSessionRow>()
+        db.rawQuery("SELECT id,resource_uid,data_json,updated_at FROM tavern_sessions ORDER BY updated_at DESC", null).use { c ->
+            while (c.moveToNext()) {
+                val data = c.getString(2) ?: "{}"
+                val title = runCatching { JSONObject(data).optString("title") }.getOrDefault("").ifBlank { c.getString(0).take(12) }
+                out.add(TavernSessionRow(c.getString(0), c.getString(1), title, data, c.getLong(3)))
+            }
+        }
+        out
+    }
+
+    fun updateTavernSession(id: String, dataJson: String): Boolean = write { db ->
+        db.execSQL("UPDATE tavern_sessions SET data_json=?, updated_at=? WHERE id=?", arrayOf<Any?>(dataJson, System.currentTimeMillis(), id))
+    }
+
+    fun upsertSubscription(source: String, dimension: String, target: String, label: String, notify: Boolean, identity: String): Boolean = write { db ->
+        val now = System.currentTimeMillis()
+        db.execSQL(
+            "INSERT OR IGNORE INTO subscriptions(identity,source,dimension,target,label,enabled,notify,created_at) VALUES(?,?,?,?,?,1,?,?)",
+            arrayOf<Any?>(identity, source, dimension, target, label, if (notify) 1 else 0, now),
+        )
+        db.execSQL(
+            "UPDATE subscriptions SET label=?, notify=? WHERE identity=?",
+            arrayOf<Any?>(label, if (notify) 1 else 0, identity),
+        )
+        db.execSQL("INSERT OR IGNORE INTO subscription_checks(identity) VALUES(?)", arrayOf<Any?>(identity))
+    }
+
+    fun updateSubscription(identity: String, label: String, enabled: Boolean, notify: Boolean): Boolean = write { db ->
+        db.execSQL(
+            "UPDATE subscriptions SET label=?, enabled=?, notify=? WHERE identity=?",
+            arrayOf<Any?>(label, if (enabled) 1 else 0, if (notify) 1 else 0, identity),
+        )
+    }
+
+    fun deleteSubscription(identity: String): Boolean = write { db ->
+        db.execSQL("DELETE FROM subscription_event_targets WHERE identity=?", arrayOf<Any?>(identity))
+        db.execSQL("DELETE FROM subscription_seen WHERE identity=?", arrayOf<Any?>(identity))
+        db.execSQL("DELETE FROM subscription_checks WHERE identity=?", arrayOf<Any?>(identity))
+        db.execSQL("DELETE FROM subscriptions WHERE identity=?", arrayOf<Any?>(identity))
+    }
+
+    fun deleteWorkTask(source: String, workId: String): Boolean = write { db ->
+        db.execSQL("DELETE FROM download_tasks WHERE source=? AND uid=?", arrayOf<Any?>(source, workId))
+    }
+
+    data class TavernSummaryRow(val uid: String, val kind: String, val title: String, val format: String)
+
+    fun tavernResourceList(): List<TavernSummaryRow> = readOr(emptyList()) { db ->
+        val out = mutableListOf<TavernSummaryRow>()
+        db.rawQuery("SELECT uid,kind,COALESCE(json_extract(item_json,'$.title'),uid),format FROM tavern_resources ORDER BY saved_at DESC", null).use { c ->
+            while (c.moveToNext()) out.add(TavernSummaryRow(c.getString(0), c.getString(1), c.getString(2) ?: c.getString(0), c.getString(3) ?: ""))
+        }
+        out
+    }
+
     data class SubscriptionRow(
         val identity: String, val source: String, val dimension: String,
-        val target: String, val label: String, val enabled: Boolean,
+        val target: String, val label: String, val enabled: Boolean, val notify: Boolean = true,
     )
 
     fun subscriptions(): List<SubscriptionRow> = readOr(emptyList()) { db ->
         val out = mutableListOf<SubscriptionRow>()
         db.rawQuery(
-            "SELECT identity,source,dimension,target,label,enabled FROM subscriptions ORDER BY created_at DESC",
+            "SELECT identity,source,dimension,target,label,enabled,notify FROM subscriptions ORDER BY created_at DESC",
             null,
         ).use { c ->
             while (c.moveToNext()) out.add(SubscriptionRow(c.getString(0), c.getString(1),
-                c.getString(2), c.getString(3), c.getString(4), c.getInt(5) == 1))
+                c.getString(2), c.getString(3), c.getString(4), c.getInt(5) == 1, c.getInt(6) == 1))
         }
         out
     }

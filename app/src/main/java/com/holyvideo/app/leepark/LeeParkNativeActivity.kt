@@ -3,6 +3,7 @@ package com.holyvideo.app.leepark
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.DisposableEffect
@@ -47,6 +48,11 @@ class LeeParkNativeActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         applyRefreshPreference()
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (event != null && event.repeatCount == 0 && ParkKeyRouter.dispatch(keyCode)) return true
+        return super.onKeyDown(keyCode, event)
     }
 
     /** 沿用旧 LeePark 的刷新率偏好（park/settings.json 的 refreshRate，0 表示取最高）。 */

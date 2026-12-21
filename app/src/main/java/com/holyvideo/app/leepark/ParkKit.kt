@@ -194,6 +194,7 @@ fun ParkTextField(
     singleLine: Boolean = true,
     enabled: Boolean = true,
     keyboardType: KeyboardType = KeyboardType.Text,
+    maxLines: Int = if (singleLine) 1 else 8,
 ) {
     val colors = MiuixTheme.colorScheme
     TextField(
@@ -209,6 +210,7 @@ fun ParkTextField(
         label = label,
         enabled = enabled,
         singleLine = singleLine,
+        maxLines = maxLines,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
     )
 }

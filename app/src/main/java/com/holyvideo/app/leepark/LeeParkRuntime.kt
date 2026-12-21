@@ -39,6 +39,8 @@ class LeeParkRuntime private constructor(
     val app: Context,
     val store: ProgressStore,
     val source: SourceService,
+    val polyfills: String,
+    private val sourceBrowser: ParkSourceBrowser?,
 ) : AutoCloseable {
     private var closed = false
     private val coverCache = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -120,6 +122,7 @@ class LeeParkRuntime private constructor(
         coverCache.clear()
         runCatching { source.close() }
         runCatching { store.close() }
+        runCatching { sourceBrowser?.close() }
     }
 
     companion object {
@@ -140,13 +143,13 @@ class LeeParkRuntime private constructor(
                 throw LeeParkInitException("本机密钥库不可用，无法打开书库", error)
             }
             val store = try {
-                ProgressStore.openLibrary(app.filesDir.absolutePath)
+                ProgressStore.openLibraryWithBrowser(app.filesDir.absolutePath, ParkRecoveryBrowser)
             } catch (error: Throwable) {
                 throw LeeParkInitException(storageMessage(error), error)
             }
             try {
                 val polyfills = app.assets.open("park_polyfills.js").use { it.readBytes().decodeToString() }
-                val browser = UnsupportedSourceBrowser()
+                var activeBrowser: ParkSourceBrowser? = ParkSourceBrowser(app)
                 val source = try {
                     SourceService.newWithBrowser(
                         app.filesDir.absolutePath,
@@ -154,9 +157,11 @@ class LeeParkRuntime private constructor(
                         polyfills,
                         "",
                         systemRootsOf(app),
-                        browser,
+                        activeBrowser!!,
                     )
                 } catch (error: Throwable) {
+                    runCatching { activeBrowser?.close() }
+                    activeBrowser = null
                     SourceService(
                         app.filesDir.absolutePath,
                         app.cacheDir.absolutePath,
@@ -177,7 +182,7 @@ class LeeParkRuntime private constructor(
                 } finally {
                     request.close()
                 }
-                LeeParkRuntime(app.applicationContext, store, source)
+                LeeParkRuntime(app.applicationContext, store, source, polyfills, activeBrowser)
             } catch (error: Throwable) {
                 runCatching { store.close() }
                 throw LeeParkInitException("站点核心初始化失败：${error.message ?: error.javaClass.simpleName}", error)
@@ -244,22 +249,6 @@ private class AssetScripts(private val app: Context) : BundledScripts {
         app.assets.open("sources/$name").use { it.readBytes() }
     } catch (_: java.io.IOException) {
         null
-    }
-}
-
-/**
- * `SourceBrowser` 的移动端最小实现。
- *
- * Rust 的普通网络请求走自己的 HTTP 栈，只有声明了浏览器模式/验证码挑战的站点才会
- * 回调这里。原生首版不伪装支持：明确返回 UNSUPPORTED，由 UI 提示用户回退旧界面。
- */
-private class UnsupportedSourceBrowser : SourceBrowser {
-    override fun request(source: String, payload: String): String {
-        val input = runCatching { JSONObject(payload) }.getOrNull()
-        if (input != null && (input.has("closeSession") || input.has("cancelRequest"))) {
-            return "{}"
-        }
-        return "{\"error\":\"UNSUPPORTED\"}"
     }
 }
 

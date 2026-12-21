@@ -3,6 +3,7 @@ package com.holyvideo.app.leepark
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -45,15 +46,19 @@ import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -104,6 +109,8 @@ fun DetailScreen(
     var sourceType by remember(work.source) { mutableStateOf(work.mediaKind) }
     var retry by remember(work.source, work.id) { mutableIntStateOf(0) }
     var chapters by remember(work.source, work.id) { mutableStateOf<List<ParkChapter>>(emptyList()) }
+    var downloadBusy by remember(work.source, work.id) { mutableStateOf(false) }
+    val downloadScope = rememberCoroutineScope()
 
     LaunchedEffect(work.source, work.id, retry) {
         loading = true
@@ -257,6 +264,32 @@ fun DetailScreen(
                         Modifier.weight(1f).height(46.dp),
                     )
                     ParkButton(
+                        if (downloadBusy) "下载中…" else "下载",
+                        {
+                            if (!downloadBusy) {
+                                downloadBusy = true
+                                downloadScope.launch {
+                                    try {
+                                        val message = ParkWorkDownload.downloadWork(
+                                            runtime, currentWork, detail?.toString(),
+                                            ParkWorkDownload.downloadDirectory(context),
+                                        )
+                                        android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+                                    } catch (cancel: CancellationException) {
+                                        throw cancel
+                                    } catch (t: Throwable) {
+                                        android.widget.Toast.makeText(context, "下载失败：${sourceErrorText(t)}", android.widget.Toast.LENGTH_LONG).show()
+                                    } finally {
+                                        downloadBusy = false
+                                    }
+                                }
+                            }
+                        },
+                        Modifier.height(46.dp),
+                        enabled = !downloadBusy,
+                        primary = false,
+                    )
+                    ParkButton(
                         "同站搜索",
                         { onPush(ParkScreen.Search(work.source)) },
                         Modifier.height(46.dp),
@@ -266,6 +299,24 @@ fun DetailScreen(
                         "旧版",
                         { LeeparkLegacyBridge.openLegacy(context) },
                         Modifier.height(46.dp),
+                        primary = false,
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ParkButton(
+                        "作者播单",
+                        { onPush(ParkScreen.AuthorPlaylist(currentWork)) },
+                        Modifier.weight(1f).height(42.dp),
+                        primary = false,
+                    )
+                    ParkButton(
+                        "评论",
+                        { onPush(ParkScreen.Comments(currentWork)) },
+                        Modifier.weight(1f).height(42.dp),
                         primary = false,
                     )
                 }
@@ -431,6 +482,23 @@ private fun KeyedReader(
     var scale by remember(key) { mutableFloatStateOf(1f) }
     var panX by remember(key) { mutableFloatStateOf(0f) }
     var panY by remember(key) { mutableFloatStateOf(0f) }
+    val configuration = LocalConfiguration.current
+    val dualActive = mode != 0 && (
+        prefs.readerDual == "always" ||
+            (prefs.readerDual == "landscape" && configuration.screenWidthDp > configuration.screenHeightDp)
+        )
+    val spreads = remember(mode, pageCount, aspects, dualActive, prefs.readerCoverSingle, prefs.readerSplitWide) {
+        if (mode == 0) emptyList() else buildReaderSpreads(
+            count = pageCount,
+            aspects = aspects.withIndex().associate { it.index to it.value },
+            dual = dualActive,
+            coverSingle = prefs.readerCoverSingle,
+            splitWide = prefs.readerSplitWide,
+            rtl = mode == 2,
+        )
+    }
+    var currentSpread by remember(key) { mutableIntStateOf(-1) }
+    var jumpSpread by remember(key) { mutableStateOf<Int?>(null) }
 
     fun loadPage(index: Int, preload: Boolean = false) {
         val loader = images ?: return
@@ -480,6 +548,10 @@ private fun KeyedReader(
         val preload = prefs.preloadPages
         for (i in 1..preload) loadPage(currentPage + i, preload = true)
         if (currentPage > 0) loadPage(currentPage - 1, preload = true)
+        // 胶片条缩略图：前后各 3 页独立于正文预加载设置（对应旧版 reader_filmstrip 的缩略图策略）。
+        for (i in maxOf(0, currentPage - 3)..minOf(pageCount - 1, currentPage + 3)) {
+            if (i != currentPage) loadPage(i, preload = true)
+        }
         withContext(Dispatchers.IO) {
             db.saveProgress(
                 work = work, chapterId = chapterId, chapterTitle = chapterTitle,
@@ -521,11 +593,18 @@ private fun KeyedReader(
                             } else { panX = 0f; panY = 0f }
                         },
                         onResetZoom = { scale = 1f; panX = 0f; panY = 0f },
+                        onToggleZoom = {
+                            if (scale > 1f) { scale = 1f; panX = 0f; panY = 0f } else scale = 2f
+                        },
+                        volumeKeyPaging = prefs.volumeKeyPaging,
                     )
                     else -> PagedReader(
                         paths = paths, aspects = aspects, pageCount = pageCount,
-                        rtl = mode == 2, currentPage = currentPage,
+                        spreads = spreads, rtl = mode == 2, currentPage = currentPage,
                         onPageChanged = { currentPage = it },
+                        onSpreadChanged = { currentSpread = it },
+                        jumpToSpread = jumpSpread,
+                        onJumpHandled = { jumpSpread = null },
                         onTap = { chrome = !chrome },
                         scale = scale, panX = panX, panY = panY,
                         onTransform = { zoom, pan ->
@@ -536,6 +615,10 @@ private fun KeyedReader(
                             } else { panX = 0f; panY = 0f }
                         },
                         onResetZoom = { scale = 1f; panX = 0f; panY = 0f },
+                        onToggleZoom = {
+                            if (scale > 1f) { scale = 1f; panX = 0f; panY = 0f } else scale = 2f
+                        },
+                        volumeKeyPaging = prefs.volumeKeyPaging,
                     )
                 }
                 if (chrome) {
@@ -575,9 +658,16 @@ private fun KeyedReader(
                                 .navigationBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            val spreadIndex = if (mode == 0) -1 else readerSpreadIndexOf(spreads, currentPage)
+                            val activeSpread = if (spreadIndex >= 0) (if (currentSpread >= 0) currentSpread else spreadIndex) else -1
                             ParkTextButton("上一页", {
-                                if (currentPage > 0) currentPage--
-                            }, enabled = currentPage > 0, color = Color.White)
+                                if (mode == 0) {
+                                    if (currentPage > 0) currentPage--
+                                } else {
+                                    val target = activeSpread - 1
+                                    if (target >= 0) jumpSpread = target
+                                }
+                            }, enabled = if (mode == 0) currentPage > 0 else activeSpread > 0, color = Color.White)
                             Text(
                                 "${currentPage + 1}/$pageCount",
                                 modifier = Modifier.weight(1f),
@@ -586,8 +676,13 @@ private fun KeyedReader(
                                 textAlign = TextAlign.Center,
                             )
                             ParkTextButton("下一页", {
-                                if (currentPage < pageCount - 1) currentPage++
-                            }, enabled = currentPage < pageCount - 1, color = Color.White)
+                                if (mode == 0) {
+                                    if (currentPage < pageCount - 1) currentPage++
+                                } else {
+                                    val target = activeSpread + 1
+                                    if (target <= spreads.lastIndex) jumpSpread = target
+                                }
+                            }, enabled = if (mode == 0) currentPage < pageCount - 1 else activeSpread < spreads.lastIndex, color = Color.White)
                             if (chapters.size > 1) {
                                 ParkTextButton("章节", { settingsOpen = true }, color = Color.White)
                             }
@@ -602,6 +697,14 @@ private fun KeyedReader(
                             ParkChip("左到右", mode == 1) { mode = 1; prefs.changeReaderMode(1) }
                             ParkChip("右到左", mode == 2) { mode = 2; prefs.changeReaderMode(2) }
                         }
+                        Text("双页分栏（左右翻页模式）", modifier = Modifier.padding(top = 10.dp), color = colors.onSurface, style = MiuixTheme.textStyles.body1)
+                        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ParkChip("关闭", prefs.readerDual == "off") { prefs.changeReaderDual("off") }
+                            ParkChip("横屏", prefs.readerDual == "landscape") { prefs.changeReaderDual("landscape") }
+                            ParkChip("始终", prefs.readerDual == "always") { prefs.changeReaderDual("always") }
+                        }
+                        ParkSwitchRow("首图单页", "双页时第一页（封面）单独显示", prefs.readerCoverSingle) { prefs.changeReaderCoverSingle(it) }
+                        ParkSwitchRow("宽图切半", "单页模式下宽图按阅读方向切成两屏", prefs.readerSplitWide) { prefs.changeReaderSplitWide(it) }
                         ParkSwitchRow(
                             "裁切页面留白",
                             "重新加载后按裁切后的页面显示",
@@ -654,8 +757,25 @@ private fun VerticalReader(
     panY: Float,
     onTransform: (Float, Offset) -> Unit,
     onResetZoom: () -> Unit,
+    onToggleZoom: () -> Unit = onResetZoom,
+    volumeKeyPaging: Boolean = true,
 ) {
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    fun scrollToPage(target: Int): Boolean {
+        if (pageCount <= 0) return false
+        val clamped = target.coerceIn(0, pageCount - 1)
+        if (clamped == listState.firstVisibleItemIndex) return true
+        scope.launch { listState.scrollToItem(clamped) }
+        return true
+    }
+    RegisterVolumeKeys(volumeKeyPaging) { key ->
+        when (key) {
+            android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> scrollToPage(listState.firstVisibleItemIndex + 1)
+            android.view.KeyEvent.KEYCODE_VOLUME_UP -> scrollToPage(listState.firstVisibleItemIndex - 1)
+            else -> false
+        }
+    }
     LaunchedEffect(currentPage, pageCount) {
         if (listState.firstVisibleItemIndex != currentPage && currentPage in 0 until pageCount) {
             listState.scrollToItem(currentPage)
@@ -666,7 +786,15 @@ private fun VerticalReader(
     }
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onTap() } },
+        modifier = Modifier.fillMaxSize().pointerInput(pageCount) {
+            detectTapGestures { offset ->
+                when (readerTapAction(offset.x / size.width.coerceAtLeast(1), offset.y / size.height.coerceAtLeast(1), vertical = true)) {
+                    ReaderTapAction.PREV -> scrollToPage(listState.firstVisibleItemIndex - 1)
+                    ReaderTapAction.NEXT -> scrollToPage(listState.firstVisibleItemIndex + 1)
+                    ReaderTapAction.MENU -> onTap()
+                }
+            }
+        },
     ) {
         listItems((0 until pageCount).toList(), key = { it }) { index ->
             val aspect = aspects.getOrNull(index)?.toFloat()?.takeIf { it > 0.1f } ?: 1.45f
@@ -675,7 +803,7 @@ private fun VerticalReader(
                     .pointerInput(index) {
                         detectTransformGestures { _, pan, zoom, _ -> onTransform(zoom, pan) }
                     }
-                    .pointerInput(index) { detectTapGestures(onDoubleTap = { onResetZoom() }) },
+                    .pointerInput(index) { detectTapGestures(onDoubleTap = { onToggleZoom() }) },
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
@@ -703,68 +831,143 @@ private fun PagedReader(
     paths: SnapshotStateList<String?>,
     aspects: List<Double>,
     pageCount: Int,
+    spreads: List<ReaderSpread>,
     rtl: Boolean,
     currentPage: Int,
     onPageChanged: (Int) -> Unit,
+    onSpreadChanged: (Int) -> Unit,
+    jumpToSpread: Int?,
+    onJumpHandled: () -> Unit,
     onTap: () -> Unit,
     scale: Float,
     panX: Float,
     panY: Float,
     onTransform: (Float, Offset) -> Unit,
     onResetZoom: () -> Unit,
+    onToggleZoom: () -> Unit,
+    volumeKeyPaging: Boolean = true,
 ) {
-    val pagerState = rememberPagerState(initialPage = currentPage.coerceIn(0, (pageCount - 1).coerceAtLeast(0))) { pageCount }
-    LaunchedEffect(pagerState.currentPage) { onPageChanged(pagerState.currentPage) }
-    LaunchedEffect(currentPage) {
-        if (pagerState.currentPage != currentPage && currentPage in 0 until pageCount) {
-            pagerState.scrollToPage(currentPage)
+    val effectiveSpreads = if (spreads.isEmpty()) listOf(ReaderSpread((0 until pageCount).toList())) else spreads
+    val pagerState = rememberPagerState(
+        initialPage = readerSpreadIndexOf(effectiveSpreads, currentPage).coerceIn(0, (effectiveSpreads.size - 1).coerceAtLeast(0)),
+    ) { effectiveSpreads.size }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(pagerState.currentPage) {
+        onSpreadChanged(pagerState.currentPage)
+        effectiveSpreads.getOrNull(pagerState.currentPage)?.let { onPageChanged(it.first) }
+    }
+    LaunchedEffect(currentPage, effectiveSpreads, pageCount) {
+        if (currentPage !in 0 until pageCount) return@LaunchedEffect
+        val pageSpread = effectiveSpreads.getOrNull(pagerState.currentPage)
+        if (pageSpread == null || currentPage !in pageSpread.pages) {
+            pagerState.scrollToPage(readerSpreadIndexOf(effectiveSpreads, currentPage))
         }
     }
-    val scope = rememberCoroutineScope()
+    LaunchedEffect(jumpToSpread, effectiveSpreads.size) {
+        val target = jumpToSpread ?: return@LaunchedEffect
+        pagerState.scrollToPage(target.coerceIn(0, (effectiveSpreads.size - 1).coerceAtLeast(0)))
+        onJumpHandled()
+    }
+    fun goSpread(delta: Int) {
+        val target = (pagerState.currentPage + delta).coerceIn(0, (effectiveSpreads.size - 1).coerceAtLeast(0))
+        if (target != pagerState.currentPage) scope.launch { pagerState.animateScrollToPage(target) }
+    }
+    RegisterVolumeKeys(volumeKeyPaging) { key ->
+        when (key) {
+            android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> { goSpread(1); true }
+            android.view.KeyEvent.KEYCODE_VOLUME_UP -> { goSpread(-1); true }
+            else -> false
+        }
+    }
     Box(Modifier.fillMaxSize()) {
         HorizontalPager(
             state = pagerState,
             reverseLayout = rtl,
             modifier = Modifier.fillMaxSize(),
-        ) { page ->
-            Box(
-                Modifier.fillMaxSize()
-                    .pointerInput(page) {
-                        detectTransformGestures { _, pan, zoom, _ -> onTransform(zoom, pan) }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = scale; scaleY = scale; translationX = panX; translationY = panY
-                }) {
+            beyondViewportPageCount = 1,
+        ) { spreadIndex ->
+            val spread = effectiveSpreads.getOrNull(spreadIndex) ?: return@HorizontalPager
+            val layer = Modifier.fillMaxSize().graphicsLayer {
+                scaleX = scale; scaleY = scale; translationX = panX; translationY = panY
+            }
+            when {
+                spread.half != null -> {
+                    val page = spread.first
                     val path = paths.getOrNull(page)
-                    if (path != null) {
-                        ParkLocalImage(path, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                    } else {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxSize().clipToBounds(), contentAlignment = Alignment.Center) {
+                        if (path != null) {
+                            ParkLocalImage(
+                                path,
+                                Modifier.fillMaxSize().graphicsLayer {
+                                    scaleX = scale * 2f
+                                    scaleY = scale
+                                    transformOrigin = TransformOrigin(0f, 0.5f)
+                                    translationX = (if (spread.half == SpreadHalf.RIGHT) -size.width else 0f) + panX
+                                    translationY = panY
+                                },
+                                contentScale = ContentScale.Fit,
+                            )
+                        } else {
                             Text("第 ${page + 1} 页加载中…", color = Color.White.copy(alpha = 0.7f), style = MiuixTheme.textStyles.footnote1)
+                        }
+                    }
+                }
+                spread.pages.size >= 2 -> {
+                    val ordered = if (rtl) spread.pages.reversed() else spread.pages
+                    Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                        ordered.forEach { page ->
+                            Box(Modifier.weight(1f).fillMaxHeight().then(layer), contentAlignment = Alignment.Center) {
+                                val path = paths.getOrNull(page)
+                                if (path != null) {
+                                    ParkLocalImage(path, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                                } else {
+                                    Text(
+                                        "第 ${page + 1} 页加载中…",
+                                        color = Color.White.copy(alpha = 0.7f),
+                                        style = MiuixTheme.textStyles.footnote1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    val page = spread.first
+                    Box(Modifier.fillMaxSize().then(layer), contentAlignment = Alignment.Center) {
+                        val path = paths.getOrNull(page)
+                        if (path != null) {
+                            ParkLocalImage(path, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                        } else {
+                            Text(
+                                "第 ${page + 1} 页加载中…",
+                                color = Color.White.copy(alpha = 0.7f),
+                                style = MiuixTheme.textStyles.footnote1,
+                            )
                         }
                     }
                 }
             }
         }
-        // 点击左右区域翻页，中间切换控制栏。
+        // 阅读点击区（左右翻页/菜单），双击切换 1x/2x 缩放；滑动翻页事件不被消费。
         Box(
-            Modifier.fillMaxSize().pointerInput(rtl, currentPage, pageCount) {
-                detectTapGestures { offset ->
-                    val w = size.width.toFloat()
-                    when {
-                        offset.x < w * 0.24f -> {
-                            val target = if (rtl) currentPage + 1 else currentPage - 1
-                            if (target in 0 until pageCount) scope.launch { pagerState.animateScrollToPage(target) }
+            Modifier.fillMaxSize().pointerInput(rtl, pagerState.currentPage, effectiveSpreads) {
+                detectTapGestures(
+                    onTap = { offset ->
+                        when (
+                            readerTapAction(
+                                offset.x / size.width.coerceAtLeast(1),
+                                offset.y / size.height.coerceAtLeast(1),
+                                vertical = false,
+                                rtl = rtl,
+                            )
+                        ) {
+                            ReaderTapAction.PREV -> goSpread(-1)
+                            ReaderTapAction.NEXT -> goSpread(1)
+                            ReaderTapAction.MENU -> onTap()
                         }
-                        offset.x > w * 0.76f -> {
-                            val target = if (rtl) currentPage - 1 else currentPage + 1
-                            if (target in 0 until pageCount) scope.launch { pagerState.animateScrollToPage(target) }
-                        }
-                        else -> onTap()
-                    }
-                }
+                    },
+                    onDoubleTap = { onToggleZoom() },
+                )
             },
         )
     }

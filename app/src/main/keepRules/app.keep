@@ -96,3 +96,8 @@
 -keepclassmembers class * implements com.sun.jna.Callback { <methods>; }
 -dontwarn java.awt.**
 -keep class com.holyvideo.app.leepark.** { *; }
+
+# WebView JS bridges added by the native LeePark source browser / pages.
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}

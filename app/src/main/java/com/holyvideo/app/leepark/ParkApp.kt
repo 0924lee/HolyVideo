@@ -65,6 +65,9 @@ sealed interface ParkScreen {
     data class Album(val work: ParkWork? = null, val source: String? = null) : ParkScreen
     data object Tavern : ParkScreen
     data class Web(val url: String, val title: String = "网页") : ParkScreen
+    data class AuthorPlaylist(val work: ParkWork, val authorUrl: String? = null, val author: String? = null) : ParkScreen
+    data class Comments(val work: ParkWork) : ParkScreen
+    data object PluginUpdates : ParkScreen
     data object Migration : ParkScreen
     data object Settings : ParkScreen
     data object History : ParkScreen
@@ -118,6 +121,28 @@ class ParkPrefs(context: Context) {
     var tapToPage by mutableStateOf(sp.getBoolean("tapToPage", true))
         private set
     var shortMuted by mutableStateOf(sp.getBoolean("shortVideoMuted", true))
+        private set
+    var shortRetain by mutableIntStateOf(sp.getInt("shortVideoRetainedCount", initialLegacy.optInt("shortVideoRetainedCount", 2).coerceIn(0, 5)))
+        private set
+    var readerDual by mutableStateOf(
+        sp.getString("readerDual", initialLegacy.optString("readerDual", "off"))?.takeIf { it in setOf("off", "landscape", "always") } ?: "off"
+    )
+        private set
+    var readerCoverSingle by mutableStateOf(sp.getBoolean("readerCoverSingle", true))
+        private set
+    var readerSplitWide by mutableStateOf(sp.getBoolean("readerSplitWide", false))
+        private set
+    var novelMode by mutableStateOf(
+        sp.getString("novelMode", initialLegacy.optString("novelMode", "scroll"))?.takeIf { it in setOf("scroll", "paged") } ?: "scroll"
+    )
+        private set
+    var novelAutoScroll by mutableStateOf(
+        sp.getFloat("novelAutoScroll", initialLegacy.optDouble("novelAutoScroll", 30.0).toFloat().coerceIn(10f, 100f))
+    )
+        private set
+    var novelTranslation by mutableStateOf(sp.getBoolean("novelTranslation", false))
+        private set
+    var voiceBackground by mutableStateOf(sp.getBoolean("voiceBackgroundPlayback", initialLegacy.optBoolean("voiceBackgroundPlayback", false)))
         private set
 
     private fun legacyUpdate(key: String, value: Any?) {
@@ -192,6 +217,34 @@ class ParkPrefs(context: Context) {
     }
     fun changeShortMuted(value: Boolean) {
         shortMuted = value; sp.edit().putBoolean("shortVideoMuted", value).apply()
+    }
+    fun changeShortRetain(value: Int) {
+        val v = value.coerceIn(0, 5)
+        shortRetain = v; sp.edit().putInt("shortVideoRetainedCount", v).apply(); legacyUpdate("shortVideoRetainedCount", v)
+    }
+    fun changeReaderDual(value: String) {
+        val v = value.takeIf { it in setOf("off", "landscape", "always") } ?: "off"
+        readerDual = v; sp.edit().putString("readerDual", v).apply(); legacyUpdate("readerDual", v)
+    }
+    fun changeReaderCoverSingle(value: Boolean) {
+        readerCoverSingle = value; sp.edit().putBoolean("readerCoverSingle", value).apply(); legacyUpdate("readerCoverSingle", value)
+    }
+    fun changeReaderSplitWide(value: Boolean) {
+        readerSplitWide = value; sp.edit().putBoolean("readerSplitWide", value).apply(); legacyUpdate("readerSplitWide", value)
+    }
+    fun changeNovelMode(value: String) {
+        val v = if (value == "paged") "paged" else "scroll"
+        novelMode = v; sp.edit().putString("novelMode", v).apply(); legacyUpdate("novelMode", v)
+    }
+    fun changeNovelAutoScroll(value: Float) {
+        val v = value.coerceIn(10f, 100f)
+        novelAutoScroll = v; sp.edit().putFloat("novelAutoScroll", v).apply(); legacyUpdate("novelAutoScroll", v.toDouble())
+    }
+    fun changeNovelTranslation(value: Boolean) {
+        novelTranslation = value; sp.edit().putBoolean("novelTranslation", value).apply(); legacyUpdate("novelTranslation", value)
+    }
+    fun changeVoiceBackground(value: Boolean) {
+        voiceBackground = value; sp.edit().putBoolean("voiceBackgroundPlayback", value).apply(); legacyUpdate("voiceBackgroundPlayback", value)
     }
 }
 
@@ -388,7 +441,7 @@ private fun ParkShell(runtime: LeeParkRuntime, db: ParkDb, prefs: ParkPrefs) {
                             onOpenReader = { work, chapter -> push(ParkScreen.Reader(work, chapter)) },
                             onSearch = { push(ParkScreen.Search(null)) },
                         )
-                        2 -> DownloadsScreen(db = db, prefs = prefs, onOpenLegacy = { push(ParkScreen.Legacy) }, onOpenMigration = { push(ParkScreen.Migration) })
+                        2 -> DownloadsScreen(runtime = runtime, db = db, prefs = prefs, onOpenLegacy = { push(ParkScreen.Legacy) }, onOpenMigration = { push(ParkScreen.Migration) })
                         else -> ProfileScreen(
                             db = db, prefs = prefs,
                             onOpenSettings = { push(ParkScreen.Settings) },
@@ -465,18 +518,21 @@ private fun ParkScreenHost(
         is ParkScreen.Search -> SearchScreen(runtime, db, prefs, screen, onBack, onOpenWork)
         is ParkScreen.Detail -> DetailScreen(runtime, db, prefs, screen.work, onBack, onPush, onOpenWork)
         is ParkScreen.Reader -> ReaderScreen(runtime, db, prefs, screen.work, screen.chapterId, onBack, onPush)
-        is ParkScreen.Video -> VideoScreen(runtime, db, prefs, screen.work, screen.chapterId, onBack)
-        is ParkScreen.ShortVideo -> ShortVideoScreen(runtime, db, prefs, screen, onBack)
+        is ParkScreen.Video -> VideoScreen(runtime, db, prefs, screen.work, screen.chapterId, onBack, onPush)
+        is ParkScreen.ShortVideo -> ShortVideoScreen(runtime, db, prefs, screen, onBack) { work -> onOpenWork(work) }
         is ParkScreen.Novel -> NovelScreen(runtime, db, prefs, screen.work, screen.chapterId, onBack)
         is ParkScreen.Voice -> VoiceScreen(runtime, db, prefs, screen, onBack)
         is ParkScreen.Game -> GameScreen(runtime, prefs, screen.work, onBack)
         is ParkScreen.Album -> AlbumScreen(runtime, db, prefs, screen, onBack, onOpenWork)
-        ParkScreen.Tavern -> TavernScreen(db, prefs, onBack)
+        ParkScreen.Tavern -> TavernScreen(runtime, db, prefs, onBack)
         is ParkScreen.Web -> WebScreen(runtime, screen.url, screen.title, onBack)
+        is ParkScreen.AuthorPlaylist -> AuthorPlaylistScreen(runtime, prefs, screen.work, screen.authorUrl, screen.author, onBack) { work -> onOpenWork(work) }
+        is ParkScreen.Comments -> CommentsScreen(runtime, prefs, screen.work, onBack)
+        ParkScreen.PluginUpdates -> PluginUpdatesScreen(runtime, prefs, onBack)
         ParkScreen.Migration -> MigrationScreen(db, runtime, prefs, onBack, onRefresh)
         ParkScreen.Settings -> SettingsScreen(prefs, db, runtime, onBack, onPush)
         ParkScreen.History -> HistoryScreen(db, prefs, onBack, onOpenWork)
-        ParkScreen.Subscriptions -> SubscriptionsScreen(db, prefs, onBack)
+        ParkScreen.Subscriptions -> SubscriptionsScreen(runtime, db, prefs, onBack)
         ParkScreen.Legacy -> LegacyScreen(prefs, onBack, onRefresh)
     }
 }

@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items as listItems
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -322,13 +323,16 @@ fun SourceBrowseScreen(
     var page by remember { mutableIntStateOf(1) }
     var cursor by remember { mutableStateOf<String?>(null) }
     var hasNext by remember { mutableStateOf(false) }
+    var rankingMode by remember { mutableStateOf(false) }
+    var rankOffset by remember { mutableIntStateOf(0) }
+    var accountOpen by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val gridColumns = if (prefs.gridColumns > 0) prefs.gridColumns
     else if (context.resources.configuration.screenWidthDp >= 600) 4 else 2
 
     suspend fun load(reset: Boolean) {
         if (reset) {
-            loading = true; error = null; items = emptyList(); page = 1; cursor = null; hasNext = false
+            loading = true; error = null; items = emptyList(); page = 1; cursor = null; hasNext = false; rankOffset = 0
         } else {
             if (!hasNext || loadingMore) return
             loadingMore = true
@@ -349,12 +353,13 @@ fun SourceBrowseScreen(
                     }
                     args = JSONArray().put(option).toString()
                 } else {
-                    method = BrowseMethod.FEED
+                    method = if (rankingMode) BrowseMethod.RANKING else BrowseMethod.FEED
                     val option = JSONObject().apply {
                         put("page", page)
                         if (cursor != null) put("cursor", cursor!!) else put("cursor", JSONObject.NULL)
                         put("options", JSONObject())
                         put("common", JSONObject())
+                        if (rankingMode) put("offset", rankOffset)
                     }
                     args = JSONArray().put(feedKey).put(option).toString()
                 }
@@ -370,6 +375,10 @@ fun SourceBrowseScreen(
                 cursor = nextCursor
             }
             items = if (reset) parsed else (items + parsed).distinctBy { it.id }
+            if (rankingMode) {
+                if (reset) rankOffset = 0
+                rankOffset += parsed.size
+            }
             if (parsed.isNotEmpty()) page += 1
         } catch (t: Throwable) {
             error = sourceErrorText(t)
@@ -394,6 +403,19 @@ fun SourceBrowseScreen(
                     if (key.isNotBlank()) list.add(key to f.optString("label").ifBlank { key })
                 }
             }
+            var boardMode = false
+            if (list.isEmpty()) {
+                val rankings = obj.optJSONArray("rankings")
+                if (rankings != null) {
+                    for (i in 0 until rankings.length()) {
+                        val f = rankings.optJSONObject(i) ?: continue
+                        val key = f.optString("key")
+                        if (key.isNotBlank()) list.add(key to f.optString("label").ifBlank { key })
+                    }
+                    boardMode = list.isNotEmpty()
+                }
+            }
+            rankingMode = boardMode
             feeds = list
             feedKey = obj.optString("defaultFeed").takeIf { key -> list.any { it.first == key } }
                 ?: list.firstOrNull()?.first ?: "browse"
@@ -420,8 +442,10 @@ fun SourceBrowseScreen(
                     scope.launch { load(true) }
                 }
             })
+            ParkTextButton("账号", { accountOpen = true })
         },
     ) {
+        Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             if (searching) {
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -488,6 +512,76 @@ fun SourceBrowseScreen(
                         }
                     }
                 }
+            }
+        }
+        if (accountOpen) AccountSheet(runtime, screen.source) { accountOpen = false }
+        }
+    }
+}
+
+@Composable
+private fun AccountSheet(runtime: LeeParkRuntime, source: String, onDismiss: () -> Unit) {
+    val colors = MiuixTheme.colorScheme
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var account by remember { mutableStateOf<uniffi.park_ffi.SiteAccount?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var reload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(source, reload) {
+        loading = true; error = null
+        try {
+            account = withContext(Dispatchers.IO) {
+                runtime.withRequest { req -> runtime.source.siteAccount(source, req) }
+            }
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (t: Throwable) {
+            error = sourceErrorText(t)
+        } finally { loading = false }
+    }
+    ParkBottomSheet(true, onDismiss, title = "站点账号") {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            when {
+                loading -> Text("正在读取账号状态…", color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
+                error != null -> Text(error ?: "", color = colors.error, style = MiuixTheme.textStyles.footnote1)
+                else -> {
+                    val acc = account
+                    if (acc == null) Text("该站点未提供账号接口", color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
+                    else {
+                        Text(
+                            if (acc.loggedIn) "已登录${if (acc.name.isNotBlank()) "：${acc.name}" else ""}" else "当前未登录",
+                            color = colors.onSurface,
+                            style = MiuixTheme.textStyles.body1,
+                        )
+                        Text(
+                            if (acc.configured) "该站点已声明账号能力；原生提供状态查看与退出登录，表单登录/验证码仍由旧版界面完成。" else "该站点未声明账号配置。",
+                            modifier = Modifier.padding(top = 4.dp),
+                            color = colors.onSurfaceVariantSummary,
+                            style = MiuixTheme.textStyles.footnote1,
+                        )
+                    }
+                }
+            }
+            message?.let { Text("✓ $it", modifier = Modifier.padding(top = 6.dp), color = colors.primary, style = MiuixTheme.textStyles.footnote1) }
+            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val acc = account
+                if (acc?.loggedIn == true) {
+                    ParkButton("退出登录", {
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    runtime.withRequest { req -> runtime.source.signOut(source, req) }
+                                }
+                                message = "已退出登录"; reload++
+                            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                            catch (t: Throwable) { message = "退出失败：${sourceErrorText(t)}" }
+                        }
+                    }, Modifier.height(42.dp), primary = false)
+                }
+                ParkButton("旧版登录/管理", { LeeparkLegacyBridge.openLegacy(context) }, Modifier.height(42.dp), primary = false)
+                ParkButton("关闭", onDismiss, Modifier.height(42.dp), primary = false)
             }
         }
     }
