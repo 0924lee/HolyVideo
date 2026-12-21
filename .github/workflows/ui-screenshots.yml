@@ -919,6 +919,396 @@ jobs:
             Write-Diag "FALLBACK_NOTE: fallback captured only the current initial page (CatalogPage), not per-page; see native per-page logs above."
           }
 
+          function Write-LeeparkFlutterLog([string]$logPath, [string]$message) {
+            $line = "[{0}] {1}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff zzz'), $message
+            Add-Content -Path $logPath -Value $line -Encoding UTF8
+            Write-Diag ("LEEPARK_FLUTTER " + $message)
+          }
+
+          function Write-LeeparkProcessOutput($proc, $stdoutTask, $stderrTask, [string]$logPath) {
+            try {
+              if ($stdoutTask -ne $null -and $stdoutTask.Wait(5000)) {
+                $text = $stdoutTask.Result
+                $shown = if ($text -and $text.Trim().Length -gt 0) { $text.TrimEnd() } else { '（空）' }
+                Write-LeeparkFlutterLog $logPath ("--- leepark stdout ---`n" + $shown)
+              } else {
+                Write-LeeparkFlutterLog $logPath "--- leepark stdout ---`n（5 秒内未读到输出或为空）"
+              }
+            } catch {
+              Write-LeeparkFlutterLog $logPath ("读取 leepark stdout 失败：" + $_.Exception.Message)
+            }
+            try {
+              if ($stderrTask -ne $null -and $stderrTask.Wait(5000)) {
+                $text = $stderrTask.Result
+                $shown = if ($text -and $text.Trim().Length -gt 0) { $text.TrimEnd() } else { '（空）' }
+                Write-LeeparkFlutterLog $logPath ("--- leepark stderr ---`n" + $shown)
+              } else {
+                Write-LeeparkFlutterLog $logPath "--- leepark stderr ---`n（5 秒内未读到输出或为空）"
+              }
+            } catch {
+              Write-LeeparkFlutterLog $logPath ("读取 leepark stderr 失败：" + $_.Exception.Message)
+            }
+          }
+
+          function Write-LeeparkEventLog([string]$logPath, [datetime]$since) {
+            try {
+              $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $since } -ErrorAction SilentlyContinue |
+                Where-Object { $_.Message -and ($_.Message -match 'leepark|flutter_windows|Flutter') } |
+                Select-Object -First 20)
+              if ($events.Count -eq 0) {
+                Write-LeeparkFlutterLog $logPath "--- Application 事件日志 ---`n（无匹配 leepark/Flutter 的事件）"
+                return
+              }
+              $lines = @()
+              foreach ($ev in $events) {
+                $message = ($ev.Message -replace "`r?`n", ' | ')
+                $lines += ("[{0}] {1} {2} ({3}): {4}" -f $ev.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss'), $ev.LevelDisplayName, $ev.ProviderName, $ev.Id, $message)
+              }
+              Write-LeeparkFlutterLog $logPath ("--- Application 事件日志 ---`n" + ($lines -join "`n"))
+            } catch {
+              Write-LeeparkFlutterLog $logPath ("读取 Application 事件日志失败：" + $_.Exception.Message)
+            }
+          }
+
+          function Stop-LeeparkProcessAndCollect($proc, $stdoutTask, $stderrTask, [string]$logPath, [datetime]$startedAt) {
+            $wasAlive = $false
+            try { $proc.Refresh(); $wasAlive = -not $proc.HasExited } catch {}
+            Write-LeeparkFlutterLog $logPath ("关闭前 leepark.exe 仍在运行：{0}" -f $wasAlive)
+            if ($wasAlive) {
+              try {
+                $closed = $proc.CloseMainWindow()
+                Write-LeeparkFlutterLog $logPath ("CloseMainWindow 请求已发送={0}" -f $closed)
+                $exitedGracefully = $proc.WaitForExit(3000)
+                if (-not $exitedGracefully) {
+                  Write-LeeparkFlutterLog $logPath "leepark.exe 未在 3 秒内响应关闭，执行 Kill"
+                  try { $proc.Kill() } catch { Write-LeeparkFlutterLog $logPath ("Kill 失败：" + $_.Exception.Message) }
+                  try { [void]$proc.WaitForExit(3000) } catch {}
+                }
+              } catch {
+                Write-LeeparkFlutterLog $logPath ("关闭 leepark.exe 失败：" + $_.Exception.Message)
+                try { if (-not $proc.HasExited) { $proc.Kill() } } catch {}
+              }
+              try {
+                $proc.Refresh()
+                if (-not $proc.HasExited) {
+                  & taskkill.exe /PID $proc.Id /T /F 2>$null | Out-Null
+                  $global:LASTEXITCODE = 0
+                  Start-Sleep -Milliseconds 500
+                }
+              } catch {
+                Write-LeeparkFlutterLog $logPath ("taskkill 清理失败：" + $_.Exception.Message)
+                $global:LASTEXITCODE = 0
+              }
+            }
+            $finalAlive = $false
+            $finalExitCode = $null
+            try {
+              $proc.Refresh()
+              $finalAlive = -not $proc.HasExited
+              if (-not $finalAlive) { $finalExitCode = $proc.ExitCode }
+            } catch {}
+            $exitText = if ($finalExitCode -eq $null) { 'null' } else { [string]$finalExitCode }
+            $elapsed = ((Get-Date) - $startedAt).TotalSeconds
+            Write-LeeparkFlutterLog $logPath ("leepark.exe 最终状态：仍在运行={0} exitCode={1} 总耗时={2:n1}s" -f $finalAlive, $exitText, $elapsed)
+            Write-LeeparkProcessOutput $proc $stdoutTask $stderrTask $logPath
+            Write-LeeparkEventLog $logPath $startedAt
+            try { $proc.Dispose() } catch {}
+          }
+
+          function Invoke-LeeparkFlutterCapture([string]$hostExePath, [string]$outDir) {
+            $logPath = Join-Path $outDir 'leepark-flutter-launch.log'
+            if (Test-Path $logPath) { Remove-Item $logPath -Force }
+            $leeparkDir = Join-Path (Split-Path -Parent $hostExePath) 'leepark'
+            $leeparkExe = Join-Path $leeparkDir 'leepark.exe'
+
+            # 与宿主 LeeparkPage/LeeparkLauncher 一致：读取 windows-settings.json 的 dataDirectory，
+            # 空白则回落到 %LOCALAPPDATA%\HolyVideo\data，再拼接 leepark。
+            $localAppData = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+            $hostDataDir = Join-Path $localAppData 'HolyVideo\data'
+            $settingsPath = Join-Path $localAppData 'HolyVideo\windows-settings.json'
+            if (Test-Path $settingsPath) {
+              try {
+                $settings = Get-Content -Path $settingsPath -Raw | ConvertFrom-Json
+                $configured = $settings.dataDirectory
+                if ($configured -and $configured.Trim().Length -gt 0) {
+                  $expanded = [Environment]::ExpandEnvironmentVariables($configured.Trim())
+                  $resolved = [System.IO.Path]::GetFullPath($expanded)
+                  if ($resolved) { $hostDataDir = $resolved }
+                }
+              } catch {
+                Write-LeeparkFlutterLog $logPath ("读取宿主 windows-settings.json 失败，使用默认数据目录：" + $_.Exception.Message)
+              }
+            }
+            $sharedDataDir = Join-Path $hostDataDir 'leepark'
+            Write-LeeparkFlutterLog $logPath ("开始捕获独立 Flutter LeePark：exe={0} sharedDataDir={1}" -f $leeparkExe, $sharedDataDir)
+            if (-not (Test-Path $leeparkExe)) {
+              throw "随包 LeePark 可执行文件不存在：$leeparkExe"
+            }
+            New-Item -ItemType Directory -Force -Path $sharedDataDir | Out-Null
+
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $leeparkExe
+            $psi.UseShellExecute = $false
+            $psi.WorkingDirectory = $leeparkDir
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+            $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+            if ($psi.EnvironmentVariables.ContainsKey('HV_LEEPARK_DATA_DIR')) {
+              $psi.EnvironmentVariables['HV_LEEPARK_DATA_DIR'] = $sharedDataDir
+            } else {
+              $psi.EnvironmentVariables.Add('HV_LEEPARK_DATA_DIR', $sharedDataDir)
+            }
+            $proc = New-Object System.Diagnostics.Process
+            $proc.StartInfo = $psi
+            $startWatch = [System.Diagnostics.Stopwatch]::StartNew()
+            $startedAt = Get-Date
+            if (-not $proc.Start()) {
+              throw "启动 LeePark 失败：$leeparkExe"
+            }
+            $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+            $stderrTask = $proc.StandardError.ReadToEndAsync()
+            Write-LeeparkFlutterLog $logPath ("已启动 leepark.exe pid={0} HV_LEEPARK_DATA_DIR={1}" -f $proc.Id, $sharedDataDir)
+
+            $hwnd = [IntPtr]::Zero
+            $exitedEarly = $false
+            $windowDeadlineSeconds = 25
+            while ($startWatch.Elapsed.TotalSeconds -lt $windowDeadlineSeconds) {
+              Start-Sleep -Milliseconds 500
+              try {
+                $proc.Refresh()
+                if ($proc.HasExited) {
+                  $exitedEarly = $true
+                  break
+                }
+                if ($proc.MainWindowHandle -ne [IntPtr]::Zero) {
+                  $hwnd = $proc.MainWindowHandle
+                  break
+                }
+              } catch {}
+            }
+
+            if ($exitedEarly) {
+              Write-LeeparkFlutterLog $logPath ("leepark.exe 在窗口出现前已退出，耗时 {0:n1}s" -f $startWatch.Elapsed.TotalSeconds)
+              Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt
+              throw "LeePark Flutter 进程提前退出，输出与日志已保留：$logPath"
+            }
+            if ($hwnd -eq [IntPtr]::Zero) {
+              $stillAlive = $false
+              try { $proc.Refresh(); $stillAlive = -not $proc.HasExited } catch {}
+              Write-LeeparkFlutterLog $logPath ("leepark.exe 在 {0} 秒内未出现可捕获窗口，进程存活={1}" -f $windowDeadlineSeconds, $stillAlive)
+              Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt
+              throw "未找到 LeePark Flutter 窗口，日志已保留：$logPath"
+            }
+
+            try { $proc.Refresh() } catch {}
+            $windowTitle = ''
+            try { $windowTitle = $proc.MainWindowTitle } catch {}
+            $rect = New-Object HolyVideoLeeparkCapture.NativeMethods+RECT
+            $gotRect = [HolyVideoLeeparkCapture.NativeMethods]::GetWindowRect($hwnd, [ref]$rect)
+            $initialW = if ($gotRect) { $rect.Right - $rect.Left } else { 0 }
+            $initialH = if ($gotRect) { $rect.Bottom - $rect.Top } else { 0 }
+            Write-LeeparkFlutterLog $logPath ("检测到 Flutter 窗口 hwnd=0x{0:X} 标题='{1}' 尺寸={2}x{3} 进程存活={4}" -f $hwnd.ToInt64(), $windowTitle, $initialW, $initialH, (-not $proc.HasExited))
+
+            try {
+              $workArea = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+              $targetW = if ($workArea.Width -gt 80) { [Math]::Min(1280, $workArea.Width - 40) } else { 1280 }
+              $targetH = if ($workArea.Height -gt 80) { [Math]::Min(800, $workArea.Height - 40) } else { 800 }
+              $targetX = if ($workArea.Width -gt 80) { $workArea.X + 20 } else { 0 }
+              $targetY = if ($workArea.Height -gt 80) { $workArea.Y + 20 } else { 0 }
+              [void][HolyVideoLeeparkCapture.NativeMethods]::MoveWindow($hwnd, $targetX, $targetY, $targetW, $targetH, $true)
+              Write-LeeparkFlutterLog $logPath ("已将 LeePark 窗口调整到 {0}x{1} @ {2},{3} 以便完整抓取" -f $targetW, $targetH, $targetX, $targetY)
+            } catch {
+              Write-LeeparkFlutterLog $logPath ("调整 LeePark 窗口尺寸失败（按原始尺寸抓取）：" + $_.Exception.Message)
+            }
+            try {
+              [void][HolyVideoLeeparkCapture.NativeMethods]::ShowWindow($hwnd, 9)
+              [void][HolyVideoLeeparkCapture.NativeMethods]::SetForegroundWindow($hwnd)
+            } catch {}
+
+            # 等待 Flutter 首帧渲染与本地数据库初始化完成。
+            $frameWaitSeconds = 15
+            $exitDuringWait = $false
+            for ($i = 0; $i -lt $frameWaitSeconds; $i++) {
+              Start-Sleep -Seconds 1
+              try {
+                $proc.Refresh()
+                if ($proc.HasExited) { $exitDuringWait = $true; break }
+              } catch {}
+            }
+            if ($exitDuringWait) {
+              Write-LeeparkFlutterLog $logPath "等待 Flutter 首帧期间 leepark.exe 已退出"
+              Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt
+              throw "LeePark Flutter 进程在等待首帧期间退出，日志已保留：$logPath"
+            }
+
+            try { $proc.Refresh() } catch {}
+            $aliveBeforeCapture = $false
+            try { $aliveBeforeCapture = -not $proc.HasExited } catch {}
+            if (-not $aliveBeforeCapture) {
+              Write-LeeparkFlutterLog $logPath "抓取前 leepark.exe 已不在运行"
+              Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt
+              throw "LeePark Flutter 进程在抓取前退出，日志已保留：$logPath"
+            }
+
+            $captureTitle = ''
+            try { $captureTitle = $proc.MainWindowTitle } catch {}
+            $rect = New-Object HolyVideoLeeparkCapture.NativeMethods+RECT
+            $gotRect = [HolyVideoLeeparkCapture.NativeMethods]::GetWindowRect($hwnd, [ref]$rect)
+            if (-not $gotRect) {
+              Write-LeeparkFlutterLog $logPath "GetWindowRect 失败，无法抓取窗口"
+              Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt
+              throw "LeePark Flutter 窗口尺寸读取失败，日志已保留：$logPath"
+            }
+            $w = $rect.Right - $rect.Left
+            $h = $rect.Bottom - $rect.Top
+            $visible = $false
+            try { $visible = [HolyVideoLeeparkCapture.NativeMethods]::IsWindowVisible($hwnd) } catch {}
+            Write-LeeparkFlutterLog $logPath ("抓取窗口状态：进程存活=yes 标题='{0}' hwnd=0x{1:X} 尺寸={2}x{3} visible={4} 位置={5},{6}" -f $captureTitle, $hwnd.ToInt64(), $w, $h, $visible, $rect.Left, $rect.Top)
+            if ($w -le 0 -or $h -le 0) {
+              Write-LeeparkFlutterLog $logPath ("窗口尺寸无效：{0}x{1}" -f $w, $h)
+              Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt
+              throw "LeePark Flutter 窗口尺寸无效，日志已保留：$logPath"
+            }
+
+            $printPath = Join-Path $outDir '10-leepark-flutter-printwindow.png'
+            $screenPath = Join-Path $outDir '10-leepark-flutter-screen.png'
+            $primaryPng = Join-Path $outDir '10-leepark-flutter.png'
+            Remove-Item $printPath, $screenPath, $primaryPng -ErrorAction SilentlyContinue
+
+            try {
+              $bmp = New-Object -TypeName System.Drawing.Bitmap -ArgumentList $w, $h
+              $graphics = [System.Drawing.Graphics]::FromImage($bmp)
+              $hdc = $graphics.GetHdc()
+              $printOk = [HolyVideoLeeparkCapture.NativeMethods]::PrintWindow($hwnd, $hdc, 2)
+              $graphics.ReleaseHdc($hdc)
+              $graphics.Dispose()
+              $bmp.Save($printPath, [System.Drawing.Imaging.ImageFormat]::Png)
+              $bmp.Dispose()
+              Write-LeeparkFlutterLog $logPath ("PrintWindow(PW_RENDERFULLCONTENT) 完成 success={0} file={1}" -f $printOk, $printPath)
+            } catch {
+              Write-LeeparkFlutterLog $logPath ("PrintWindow 抓取失败：" + $_.Exception.Message)
+            }
+
+            try {
+              $virtual = [System.Windows.Forms.SystemInformation]::VirtualScreen
+              $srcLeft = [Math]::Max($virtual.Left, $rect.Left)
+              $srcTop = [Math]::Max($virtual.Top, $rect.Top)
+              $srcRight = [Math]::Min($virtual.Right, $rect.Right)
+              $srcBottom = [Math]::Min($virtual.Bottom, $rect.Bottom)
+              $srcW = $srcRight - $srcLeft
+              $srcH = $srcBottom - $srcTop
+              if ($srcW -gt 0 -and $srcH -gt 0) {
+                $bmp2 = New-Object -TypeName System.Drawing.Bitmap -ArgumentList $srcW, $srcH
+                $graphics2 = [System.Drawing.Graphics]::FromImage($bmp2)
+                $graphics2.CopyFromScreen($srcLeft, $srcTop, 0, 0, (New-Object -TypeName System.Drawing.Size -ArgumentList $srcW, $srcH))
+                $graphics2.Dispose()
+                $bmp2.Save($screenPath, [System.Drawing.Imaging.ImageFormat]::Png)
+                $bmp2.Dispose()
+                Write-LeeparkFlutterLog $logPath ("CopyFromScreen 完成 {0}x{1} from {2},{3} file={4}" -f $srcW, $srcH, $srcLeft, $srcTop, $screenPath)
+              } else {
+                Write-LeeparkFlutterLog $logPath ("CopyFromScreen 跳过：窗口不在虚拟屏幕范围内 virtual={0}" -f $virtual)
+              }
+            } catch {
+              Write-LeeparkFlutterLog $logPath ("CopyFromScreen 抓取失败：" + $_.Exception.Message)
+            }
+
+            $printStats = $null
+            $screenStats = $null
+            if (Test-Path $printPath) {
+              $printStats = Get-PngStats $printPath
+              Write-LeeparkFlutterLog $logPath ("PrintWindow 像素统计：" + (Format-PngStats $printStats))
+            }
+            if (Test-Path $screenPath) {
+              $screenStats = Get-PngStats $screenPath
+              Write-LeeparkFlutterLog $logPath ("屏幕截图像素统计：" + (Format-PngStats $screenStats))
+            }
+            $printUsable = ($printStats -ne $null) -and (-not $printStats.LikelyBlank) -and (-not $printStats.Error)
+            $screenUsable = ($screenStats -ne $null) -and (-not $screenStats.LikelyBlank) -and (-not $screenStats.Error)
+            $primaryPath = $null
+            $primarySource = ''
+            if ($printUsable -and $screenUsable) {
+              if ($screenStats.NonDominantRatio -gt $printStats.NonDominantRatio) {
+                $primaryPath = $screenPath
+                $primarySource = 'screen'
+              } else {
+                $primaryPath = $printPath
+                $primarySource = 'printwindow'
+              }
+            } elseif ($printUsable) {
+              $primaryPath = $printPath
+              $primarySource = 'printwindow'
+            } elseif ($screenUsable) {
+              $primaryPath = $screenPath
+              $primarySource = 'screen'
+            } elseif (Test-Path $printPath) {
+              $primaryPath = $printPath
+              $primarySource = 'printwindow(blank)'
+            } elseif (Test-Path $screenPath) {
+              $primaryPath = $screenPath
+              $primarySource = 'screen(blank)'
+            }
+
+            $primaryStats = $null
+            if ($primaryPath) {
+              Copy-Item -Path $primaryPath -Destination $primaryPng -Force
+              $primaryStats = Get-PngStats $primaryPng
+              Write-LeeparkFlutterLog $logPath ("主图已保存：{0}（来源={1}）{2}" -f $primaryPng, $primarySource, (Format-PngStats $primaryStats))
+            } else {
+              Write-LeeparkFlutterLog $logPath "未生成任何 LeePark Flutter 截图文件"
+            }
+
+            Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt
+
+            if (-not $primaryPath -or $primaryStats -eq $null) {
+              throw "未捕获到 LeePark Flutter 截图，日志已保留：$logPath"
+            }
+            if ($primaryStats.Error -or $primaryStats.LikelyBlank) {
+              Write-LeeparkFlutterLog $logPath "LeePark Flutter 截图判定为空白/黑屏，验收失败（已保留图片与日志）"
+              throw "LeePark Flutter 截图为空白/黑屏，已保留图片与日志：$logPath"
+            }
+            Write-LeeparkFlutterLog $logPath "LeePark Flutter 首帧截图验收通过"
+          }
+
+          if (-not ('HolyVideoLeeparkCapture.NativeMethods' -as [type])) {
+            Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          namespace HolyVideoLeeparkCapture
+          {
+              public static class NativeMethods
+              {
+                  [StructLayout(LayoutKind.Sequential)]
+                  public struct RECT
+                  {
+                      public int Left;
+                      public int Top;
+                      public int Right;
+                      public int Bottom;
+                  }
+
+                  [DllImport("user32.dll")]
+                  public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+
+                  [DllImport("user32.dll")]
+                  public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint nFlags);
+
+                  [DllImport("user32.dll")]
+                  public static extern bool IsWindowVisible(IntPtr hWnd);
+
+                  [DllImport("user32.dll")]
+                  public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+                  [DllImport("user32.dll")]
+                  public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+                  [DllImport("user32.dll")]
+                  public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
+              }
+          }
+          "@
+          }
+
           Write-Diag ("PowerShellVersion={0}" -f $PSVersionTable.PSVersion)
           Write-Diag ("User={0} Domain={1} SessionName={2}" -f $env:USERNAME, $env:USERDOMAIN, $env:SESSIONNAME)
           try {
@@ -1068,6 +1458,13 @@ jobs:
             # query session 等原生命令会写入 $LASTEXITCODE；成功路径不能继承它的非零值。
             $global:LASTEXITCODE = 0
           }
+
+          # 09-leepark.png 只是 WinUI 宿主的集成状态页；这里在宿主截图完成后真正启动
+          # 随包的独立 Flutter LeePark，抓取首帧作为 10-leepark-flutter.png 验收图。
+          Write-Diag "LEEPARK_FLUTTER_BEGIN: launching bundled leepark.exe to capture real Flutter UI"
+          Invoke-LeeparkFlutterCapture $exe $screenshotDir
+          Write-Diag "LEEPARK_FLUTTER_DONE: captured real Flutter UI"
+          $global:LASTEXITCODE = 0
 
           $allPngs = @(Get-ChildItem -Path $screenshotDir -Filter '*.png' -File | Sort-Object Name)
           $allOther = @(Get-ChildItem -Path $screenshotDir -File | Where-Object { $_.Name -ne 'workflow-diagnostics.log' })
