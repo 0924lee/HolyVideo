@@ -40,6 +40,7 @@ final class LeeparkNativeChannels {
             }
             self.handleDownloadsCall(call, result: result)
         }
+        NSLog("[LeePark] native channels installed")
     }
 
     // MARK: - Lee_park/platform
@@ -48,6 +49,7 @@ final class LeeparkNativeChannels {
         switch call.method {
         case "claimSourceEngine":
             // iOS 启动序列无 try/catch 调用该方法；当前同步引擎即源引擎，直接成功返回。
+            NSLog("[LeePark] claimSourceEngine")
             result(nil)
 
         case "excludeFromBackup":

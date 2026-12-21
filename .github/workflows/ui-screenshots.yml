@@ -180,12 +180,172 @@ jobs:
           OUT_DIR="$GITHUB_WORKSPACE/screenshots/ios"
           mkdir -p "$OUT_DIR"
           LOG_FILE="$OUT_DIR/ios-screenshots.log"
+          LEEPARK_CRASH_LOG="$OUT_DIR/leepark-crash.log"
+          HOME_REFERENCE="$OUT_DIR/homescreen-reference.png"
+          LEEPARK_CONSOLE_FILE="$OUT_DIR/leepark-console.log"
+          LOG_STREAM_FILE="$OUT_DIR/leepark-logstream.log"
+          CHECKER="$GITHUB_WORKSPACE/clients/apple/scripts/check_ios_screenshot.py"
           : > "$LOG_FILE"
+          : > "$LEEPARK_CRASH_LOG"
+          rm -f "$HOME_REFERENCE" "$LEEPARK_CONSOLE_FILE" "$LOG_STREAM_FILE"
           {
             echo "BUNDLE_ID=$BUNDLE_ID"
             echo "SIM_UDID=$SIM_UDID"
             xcrun simctl list devices | grep -i "$SIM_UDID" || true
           } >> "$LOG_FILE"
+
+          APP_PID=""
+          LOG_STREAM_PID=""
+          LAUNCH_SUPERVISOR_PID=""
+          LEEPARK_FINALIZED=0
+
+          launch_pid_from_output() {
+            local output="$1"
+            printf '%s\n' "$output" \
+              | awk -v id="$BUNDLE_ID" 'index($0, id ":") == 1 { print $2 }' \
+              | tail -n 1
+          }
+
+          launch_pid_from_file() {
+            local file="$1"
+            launch_pid_from_output "$(cat "$file" 2>/dev/null || true)"
+          }
+
+          app_pid_from_launchctl() {
+            xcrun simctl spawn "$SIM_UDID" launchctl list 2>/dev/null \
+              | awk -v id="$BUNDLE_ID" '$1 ~ /^[0-9]+$/ && index($0, id) { print $1; exit }'
+          }
+
+          app_running_via_launchctl() {
+            xcrun simctl spawn "$SIM_UDID" launchctl list 2>/dev/null \
+              | awk -v id="$BUNDLE_ID" '
+                  $1 ~ /^[0-9]+$/ && index($0, id) { found = 1 }
+                  END { exit(found ? 0 : 1) }
+                '
+          }
+
+          app_is_alive() {
+            local pid="${1:-}"
+            if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+              return 0
+            fi
+            if [ -n "${LAUNCH_SUPERVISOR_PID:-}" ] && kill -0 "$LAUNCH_SUPERVISOR_PID" 2>/dev/null; then
+              return 0
+            fi
+            app_running_via_launchctl
+          }
+
+          list_crash_reports() {
+            local dir
+            for dir in \
+              "$HOME/Library/Logs/DiagnosticReports" \
+              "$HOME/Library/Logs/CoreSimulator/$SIM_UDID/DiagnosticReports" \
+              "$HOME/Library/Logs/CoreSimulator/$SIM_UDID" \
+              "$HOME/Library/Developer/CoreSimulator/Devices/$SIM_UDID/data/Library/Logs/CrashReporter" \
+              "$HOME/Library/Developer/CoreSimulator/Devices/$SIM_UDID/data/Library/Logs/CrashReporter/DiagnosticLogs"; do
+              [ -d "$dir" ] || continue
+              find "$dir" -maxdepth 2 -type f \
+                \( -iname '*HolyVideo*' -o -name '*.ips' -o -name '*.crash' \) \
+                -print 2>/dev/null || true
+            done | sort -u
+          }
+
+          collect_new_crashes() {
+            local before_list="$1"
+            local after_list
+            local path
+            after_list="$(mktemp)"
+            list_crash_reports > "$after_list"
+            while IFS= read -r path; do
+              [ -n "$path" ] || continue
+              if ! grep -Fqx -e "$path" "$before_list" 2>/dev/null; then
+                {
+                  echo "===== 新的崩溃报告：$path ====="
+                  cat "$path" 2>/dev/null || echo "（无法读取）"
+                  echo
+                } >> "$LEEPARK_CRASH_LOG"
+                echo "发现新的崩溃报告：$path" | tee -a "$LOG_FILE"
+              fi
+            done < "$after_list"
+            rm -f "$after_list"
+          }
+
+          stop_log_stream() {
+            if [ -n "${LOG_STREAM_PID:-}" ]; then
+              kill "$LOG_STREAM_PID" 2>/dev/null || true
+              sleep 1
+              kill -9 "$LOG_STREAM_PID" 2>/dev/null || true
+              wait "$LOG_STREAM_PID" 2>/dev/null || true
+              LOG_STREAM_PID=""
+            fi
+          }
+
+          start_log_stream() {
+            : > "$LOG_STREAM_FILE"
+            xcrun simctl spawn "$SIM_UDID" log stream --level debug --style compact \
+              --predicate 'process == "HolyVideo" OR process == "ReportCrash" OR process == "diagnosticd" OR eventMessage CONTAINS[c] "HolyVideo" OR eventMessage CONTAINS[c] "Flutter" OR eventMessage CONTAINS[c] "Lee_park"' \
+              > "$LOG_STREAM_FILE" 2>&1 &
+            LOG_STREAM_PID=$!
+            sleep 1
+            if ! kill -0 "$LOG_STREAM_PID" 2>/dev/null; then
+              echo "警告：模拟器 log stream 未能保持运行，将依赖 log show 与崩溃报告" | tee -a "$LOG_FILE"
+              cat "$LOG_STREAM_FILE" >> "$LEEPARK_CRASH_LOG" 2>/dev/null || true
+              LOG_STREAM_PID=""
+            else
+              echo "已启动模拟器 log stream（pid=$LOG_STREAM_PID）" | tee -a "$LOG_FILE"
+            fi
+          }
+
+          finalize_leepark_capture() {
+            local crash_before="${1:-}"
+            if [ "$LEEPARK_FINALIZED" -eq 1 ]; then
+              return 0
+            fi
+            LEEPARK_FINALIZED=1
+            stop_log_stream
+            {
+              echo ""
+              echo "================ LeePark 捕获结束 $(date -u '+%Y-%m-%dT%H:%M:%SZ') ================"
+              echo "launch supervisor pid：${LAUNCH_SUPERVISOR_PID:-无}"
+              echo "app pid：${APP_PID:-未知}"
+              if app_is_alive "${APP_PID:-}"; then
+                echo "进程存活：yes"
+              else
+                echo "进程存活：no"
+              fi
+              echo "--- launchctl 中的 App 条目 ---"
+              xcrun simctl spawn "$SIM_UDID" launchctl list 2>/dev/null | grep -F "$BUNDLE_ID" || echo "（无）"
+              echo "--- LeePark console/stdout/stderr ---"
+              cat "$LEEPARK_CONSOLE_FILE" 2>/dev/null || true
+              echo "--- simctl log stream ---"
+              cat "$LOG_STREAM_FILE" 2>/dev/null || true
+              echo "--- 最近 2 分钟 HolyVideo 系统日志（log show 兜底） ---"
+              xcrun simctl spawn "$SIM_UDID" log show --last 2m --style compact \
+                --predicate 'process == "HolyVideo" OR process == "ReportCrash" OR eventMessage CONTAINS[c] "HolyVideo" OR eventMessage CONTAINS[c] "Flutter" OR eventMessage CONTAINS[c] "Lee_park"' \
+                2>/dev/null || true
+              echo ""
+            } >> "$LEEPARK_CRASH_LOG"
+            if [ -n "$crash_before" ] && [ -f "$crash_before" ]; then
+              # 给 ReportCrash 留出写入崩溃报告的时间再收集。
+              sleep 2
+              collect_new_crashes "$crash_before"
+              rm -f "$crash_before"
+            fi
+            if [ -n "${LAUNCH_SUPERVISOR_PID:-}" ]; then
+              kill "$LAUNCH_SUPERVISOR_PID" 2>/dev/null || true
+              wait "$LAUNCH_SUPERVISOR_PID" 2>/dev/null || true
+              LAUNCH_SUPERVISOR_PID=""
+            fi
+          }
+
+          # 启动任何 App 之前记录系统主屏幕基准图，用于识别后台误截的主屏幕。
+          sleep 2
+          if xcrun simctl io "$SIM_UDID" screenshot "$HOME_REFERENCE" >/dev/null 2>&1 && [ -s "$HOME_REFERENCE" ]; then
+            echo "已保存系统主屏幕基准截图：$HOME_REFERENCE" | tee -a "$LOG_FILE"
+          else
+            rm -f "$HOME_REFERENCE"
+            echo "警告：无法截取系统主屏幕基准图，LeePark 截图将仅做空白页检查" | tee -a "$LOG_FILE"
+          fi
 
           TABS=(library plugin collect leepark settings)
           LABELS=("片库" "插件" "采集" "LeePark" "设置")
@@ -195,31 +355,172 @@ jobs:
             LABEL="${LABELS[$i]}"
             IDX="$(printf '%02d' $((i + 1)))"
             PNG="$OUT_DIR/${IDX}-${TAB}.png"
+            rm -f "$PNG"
             echo "=== [${IDX}] ${TAB} (${LABEL}) ===" | tee -a "$LOG_FILE"
             xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
             sleep 1
-            if ! xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID" -hvScreenshotTab "$TAB" 2>&1 | tee -a "$LOG_FILE"; then
-              echo "launch 失败：$TAB" | tee -a "$LOG_FILE"
-              FAILED=$((FAILED + 1))
-              continue
-            fi
+            APP_PID=""
+            CRASH_BEFORE_LIST=""
+            IS_LEEPARK=0
             if [ "$TAB" = "leepark" ]; then
-              # Flutter 引擎首次启动、本地数据库初始化和首页首帧需要更长时间。
-              sleep 22
-            else
-              sleep 9
+              IS_LEEPARK=1
             fi
+
+            if [ "$IS_LEEPARK" -eq 1 ]; then
+              echo "--- [leepark] 记录启动前崩溃报告并启动 log stream ---" | tee -a "$LOG_FILE"
+              CRASH_BEFORE_LIST="$(mktemp)"
+              list_crash_reports > "$CRASH_BEFORE_LIST"
+              : > "$LEEPARK_CONSOLE_FILE"
+              start_log_stream
+              xcrun simctl launch --console-pty "$SIM_UDID" "$BUNDLE_ID" -hvScreenshotTab "$TAB" \
+                </dev/null >"$LEEPARK_CONSOLE_FILE" 2>&1 &
+              LAUNCH_SUPERVISOR_PID=$!
+              for _ in 1 2 3 4 5 6 7 8 9 10; do
+                APP_PID="$(launch_pid_from_file "$LEEPARK_CONSOLE_FILE")"
+                if [ -z "$APP_PID" ]; then
+                  APP_PID="$(app_pid_from_launchctl || true)"
+                fi
+                if [ -n "$APP_PID" ]; then
+                  break
+                fi
+                if ! kill -0 "$LAUNCH_SUPERVISOR_PID" 2>/dev/null; then
+                  break
+                fi
+                sleep 1
+              done
+              if [ -z "$APP_PID" ]; then
+                echo "console-pty 未返回 PID（可能 CI 无 TTY），改用普通 simctl launch 并记录输出" | tee -a "$LOG_FILE"
+                if kill -0 "$LAUNCH_SUPERVISOR_PID" 2>/dev/null; then
+                  kill "$LAUNCH_SUPERVISOR_PID" 2>/dev/null || true
+                fi
+                wait "$LAUNCH_SUPERVISOR_PID" 2>/dev/null || true
+                LAUNCH_SUPERVISOR_PID=""
+                FALLBACK_OUT_FILE="$(mktemp)"
+                if xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID" -hvScreenshotTab "$TAB" >"$FALLBACK_OUT_FILE" 2>&1; then
+                  cat "$FALLBACK_OUT_FILE" >> "$LEEPARK_CONSOLE_FILE"
+                  APP_PID="$(launch_pid_from_file "$FALLBACK_OUT_FILE")"
+                else
+                  cat "$FALLBACK_OUT_FILE" >> "$LEEPARK_CONSOLE_FILE" || true
+                  cat "$FALLBACK_OUT_FILE" | tee -a "$LOG_FILE" || true
+                  echo "LeePark launch 失败" | tee -a "$LOG_FILE"
+                  FAILED=$((FAILED + 1))
+                  rm -f "$FALLBACK_OUT_FILE"
+                  finalize_leepark_capture "$CRASH_BEFORE_LIST"
+                  continue
+                fi
+                rm -f "$FALLBACK_OUT_FILE"
+              fi
+              echo "LeePark 已启动：app pid=${APP_PID:-未知}，console supervisor=${LAUNCH_SUPERVISOR_PID:-无}" | tee -a "$LOG_FILE"
+
+              # Flutter 引擎首次启动、本地数据库初始化和首页首帧需要更长时间；
+              # 轮询 35 秒，期间一旦进程退出立即失败，不再把主屏幕当成功。
+              LEEPARK_WAIT_SECONDS=35
+              LEEPARK_ALIVE=1
+              for ((s = 1; s <= LEEPARK_WAIT_SECONDS; s++)); do
+                sleep 1
+                if [ "$s" -ge 8 ] && ! app_is_alive "$APP_PID"; then
+                  echo "LeePark 进程在第 ${s} 秒已退出" | tee -a "$LOG_FILE"
+                  LEEPARK_ALIVE=0
+                  break
+                fi
+              done
+              if [ "$LEEPARK_ALIVE" -eq 1 ] && ! app_is_alive "$APP_PID"; then
+                echo "LeePark 等待结束后进程已退出" | tee -a "$LOG_FILE"
+                LEEPARK_ALIVE=0
+              fi
+              if [ "$LEEPARK_ALIVE" -ne 1 ]; then
+                FAILED=$((FAILED + 1))
+                finalize_leepark_capture "$CRASH_BEFORE_LIST"
+                continue
+              fi
+            else
+              LAUNCH_OUTPUT=""
+              if ! LAUNCH_OUTPUT="$(xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID" -hvScreenshotTab "$TAB" 2>&1)"; then
+                printf '%s\n' "$LAUNCH_OUTPUT" | tee -a "$LOG_FILE"
+                echo "launch 失败：$TAB" | tee -a "$LOG_FILE"
+                FAILED=$((FAILED + 1))
+                continue
+              fi
+              printf '%s\n' "$LAUNCH_OUTPUT" | tee -a "$LOG_FILE"
+              APP_PID="$(launch_pid_from_output "$LAUNCH_OUTPUT")"
+              sleep 9
+              if ! app_is_alive "${APP_PID:-}"; then
+                echo "等待后 App 进程已退出：$TAB" | tee -a "$LOG_FILE"
+                FAILED=$((FAILED + 1))
+                continue
+              fi
+            fi
+
+            if [ "$IS_LEEPARK" -eq 1 ]; then
+              # 截图前再次激活（保留标签参数，若系统重建进程也能回到 LeePark），
+              # 并确认原进程仍在运行、没有退回主屏幕。
+              PID_BEFORE_ACTIVATE="${APP_PID:-}"
+              ACTIVATE_OUTPUT="$(xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID" -hvScreenshotTab "$TAB" 2>&1 || true)"
+              printf '%s\n' "$ACTIVATE_OUTPUT" | tee -a "$LOG_FILE"
+              ACTIVATED_PID="$(launch_pid_from_output "$ACTIVATE_OUTPUT")"
+              if [ -n "$ACTIVATED_PID" ]; then
+                APP_PID="$ACTIVATED_PID"
+              fi
+              if [ -n "$PID_BEFORE_ACTIVATE" ] && [ -n "$ACTIVATED_PID" ] && [ "$PID_BEFORE_ACTIVATE" != "$ACTIVATED_PID" ]; then
+                echo "警告：再次激活时进程号变化（${PID_BEFORE_ACTIVATE} -> ${ACTIVATED_PID}），等待重新渲染" | tee -a "$LOG_FILE"
+                sleep 22
+                if ! app_is_alive "$APP_PID"; then
+                  echo "重新激活后的 LeePark 进程已退出" | tee -a "$LOG_FILE"
+                  FAILED=$((FAILED + 1))
+                  finalize_leepark_capture "$CRASH_BEFORE_LIST"
+                  continue
+                fi
+              fi
+              if ! app_is_alive "${APP_PID:-}"; then
+                echo "截图前 LeePark 进程已不在运行" | tee -a "$LOG_FILE"
+                FAILED=$((FAILED + 1))
+                finalize_leepark_capture "$CRASH_BEFORE_LIST"
+                continue
+              fi
+            fi
+
             if ! xcrun simctl io "$SIM_UDID" screenshot "$PNG" 2>&1 | tee -a "$LOG_FILE"; then
               echo "截图失败：$TAB" | tee -a "$LOG_FILE"
               FAILED=$((FAILED + 1))
+              if [ "$IS_LEEPARK" -eq 1 ]; then
+                finalize_leepark_capture "$CRASH_BEFORE_LIST"
+              fi
               continue
             fi
             if [ ! -s "$PNG" ]; then
               echo "截图文件为空：$PNG" | tee -a "$LOG_FILE"
               FAILED=$((FAILED + 1))
+              if [ "$IS_LEEPARK" -eq 1 ]; then
+                finalize_leepark_capture "$CRASH_BEFORE_LIST"
+              fi
               continue
             fi
             ls -l "$PNG" | tee -a "$LOG_FILE"
+
+            if ! app_is_alive "${APP_PID:-}"; then
+              echo "截图后 App 进程已退出：$TAB" | tee -a "$LOG_FILE"
+              FAILED=$((FAILED + 1))
+              if [ "$IS_LEEPARK" -eq 1 ]; then
+                finalize_leepark_capture "$CRASH_BEFORE_LIST"
+              fi
+              continue
+            fi
+
+            if [ "$IS_LEEPARK" -eq 1 ]; then
+              echo "--- [leepark] 检查截图是否为空白页或误截主屏幕 ---" | tee -a "$LOG_FILE"
+              LEEPARK_CHECK_OK=1
+              if python3 "$CHECKER" --label "04-leepark" --image "$PNG" --reference "$HOME_REFERENCE" 2>&1 | tee -a "$LOG_FILE"; then
+                echo "LeePark 截图启发式检查通过" | tee -a "$LOG_FILE"
+              else
+                echo "LeePark 截图启发式检查失败（空白页或疑似系统主屏幕）" | tee -a "$LOG_FILE"
+                LEEPARK_CHECK_OK=0
+              fi
+              finalize_leepark_capture "$CRASH_BEFORE_LIST"
+              if [ "$LEEPARK_CHECK_OK" -ne 1 ]; then
+                FAILED=$((FAILED + 1))
+                continue
+              fi
+            fi
           done
 
           xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
