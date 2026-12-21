@@ -36,3 +36,13 @@ internal fun albumEntryPreview(entry: AlbumDisplayEntry): String =
     entry.media.previewUrl.ifBlank {
         if (entry.media.kind.equals("image", true)) entry.work.cover else ""
     }
+
+/** 相册滚动位置内存记忆：进入详情后返回仍恢复上次网格位置。 */
+object ParkAlbumScrollMemory {
+    private val positions = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Int>>()
+    fun read(key: String): Pair<Int, Int> = positions[key] ?: (0 to 0)
+    fun save(key: String, index: Int, offset: Int) {
+        if (key.isNotBlank()) positions[key] = index.coerceAtLeast(0) to offset.coerceAtLeast(0)
+    }
+    fun clear(key: String) { positions.remove(key) }
+}

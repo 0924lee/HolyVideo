@@ -53,12 +53,19 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import uniffi.park_ffi.BrowseMethod
 import uniffi.park_ffi.PluginChange
 import uniffi.park_ffi.PluginOffer
 import uniffi.park_ffi.Request
@@ -110,7 +117,7 @@ internal fun batchPluginCandidates(
     return eligible to (chosen.size - eligible.size)
 }
 
-private fun bundledScriptBytes(context: Context, key: String): ByteArray? = runCatching {
+internal fun bundledScriptBytes(context: Context, key: String): ByteArray? = runCatching {
     val index = context.assets.open("sources/index.json").bufferedReader().use { it.readText() }
     val file = JSONObject(index).optJSONArray("sources")?.let { arr ->
         (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
@@ -198,6 +205,11 @@ fun PluginManagerScreen(
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     var confirmBatchAction by remember { mutableStateOf<String?>(null) }
+    var domainOrderOpen by remember { mutableStateOf(false) }
+    var domainOrderDraft by remember { mutableStateOf<List<String>>(emptyList()) }
+    var probeResults by remember { mutableStateOf<Map<String, ParkProbeResult>>(emptyMap()) }
+    var probeBusy by remember { mutableStateOf(false) }
+    var probeApplied by remember { mutableStateOf(false) }
 
     val appVersion = remember(context) {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
@@ -452,6 +464,82 @@ fun PluginManagerScreen(
         }
     }
 
+    fun runProbe() {
+        if (probeBusy) return
+        probeBusy = true; message = "正在测速站点列表（并发 4，单站 8 秒超时）…"; errorMessage = null
+        val targets = rows.map { it.optString("key") to it.optString("category") }.filter { it.first.isNotBlank() }
+        scope.launch {
+            try {
+                val results = withContext(Dispatchers.IO) {
+                    coroutineScope {
+                        val gate = Semaphore(4)
+                        targets.map { (key, _) ->
+                            async {
+                                gate.withPermit {
+                                    val start = android.os.SystemClock.elapsedRealtime()
+                                    val outcome = withTimeoutOrNull(8000L) {
+                                        runCatching {
+                                            val manifest = runCatching { JSONObject(runtime.sourceManifestJson(key)) }.getOrDefault(JSONObject())
+                                            val feed = manifest.optString("defaultFeed").ifBlank {
+                                                manifest.optJSONArray("feeds")?.optJSONObject(0)?.optString("key").orEmpty()
+                                            }.ifBlank { "browse" }
+                                            val option = JSONObject().apply {
+                                                put("page", 1); put("cursor", JSONObject.NULL)
+                                                put("options", JSONObject()); put("common", JSONObject())
+                                            }
+                                            runtime.browse(key, BrowseMethod.FEED, JSONArray().put(feed).put(option).toString())
+                                        }
+                                    }
+                                    val elapsed = android.os.SystemClock.elapsedRealtime() - start
+                                    val result = when {
+                                        outcome == null -> ParkProbeResult("timeout", null, "测速超时")
+                                        outcome.isSuccess -> ParkProbeResult("available", elapsed, "可用 · ${elapsed}ms")
+                                        else -> {
+                                            val msg = sourceErrorText(outcome.exceptionOrNull() ?: IllegalStateException())
+                                            val state = when {
+                                                msg.contains("登录") -> "login"
+                                                msg.contains("验证") || msg.contains("Cloudflare") || msg.contains("挑战") -> "verification"
+                                                msg.contains("不支持") -> "unsupported"
+                                                else -> "unavailable"
+                                            }
+                                            val label = when (state) {
+                                                "login" -> "需要登录"
+                                                "verification" -> "需要站点验证"
+                                                "unsupported" -> "无列表入口/未测速"
+                                                else -> "不可用"
+                                            }
+                                            ParkProbeResult(state, null, label)
+                                        }
+                                    }
+                                    key to result
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                }.toMap()
+                probeResults = results
+                probeApplied = false
+                message = "测速完成：${results.count { it.value.state == "available" }} 个可用 / 共 ${results.size} 个站点（结果仅本次运行有效）"
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (t: Throwable) {
+                errorMessage = "站点测速失败：${t.message ?: sourceErrorText(t)}"
+            } finally {
+                probeBusy = false
+            }
+        }
+    }
+
+    fun applyProbeOrder() {
+        if (probeResults.isEmpty()) return
+        val groupMap = rows.associate { it.optString("key") to it.optString("category").takeIf { c -> c.isNotBlank() } }
+        val ordered = ParkProbeLogic.sortWithinGroups(rows.map { it.optString("key") }, { groupMap[it] }, probeResults)
+        val byKey = rows.associateBy { it.optString("key") }
+        rows = ordered.mapNotNull { byKey[it] }
+        probeApplied = true
+        message = "已按测速结果临时显示排序（不修改已保存顺序；刷新或重新进入恢复）"
+    }
+
     fun startRepoAdmin() {
         savedRepos = ParkRepositories.load(context)
         repoAdminOpen = true
@@ -679,7 +767,6 @@ fun PluginManagerScreen(
                 ParkTextButton("批量", { selectionMode = true; selectedKeys = emptySet() }, enabled = busy == null && rows.isNotEmpty())
                 ParkTextButton("仓库", { startRepoAdmin() }, enabled = busy == null)
                 ParkTextButton("更新提醒", { settingsOpen = true }, enabled = busy == null)
-                ParkTextButton("旧版", { LeeparkLegacyBridge.openLegacy(context) })
             }
         },
     ) {
@@ -711,7 +798,11 @@ fun PluginManagerScreen(
                             ParkButton("检查应用更新", { checkAppUpdate() }, Modifier.height(40.dp), enabled = busy == null, primary = false)
                             ParkButton("仓库管理", { startRepoAdmin() }, Modifier.height(40.dp), primary = false, enabled = busy == null)
                             ParkButton("更新提醒设置", { settingsOpen = true }, Modifier.height(40.dp), primary = false, enabled = busy == null)
-                            ParkButton("旧版站点管理", { LeeparkLegacyBridge.openLegacy(context) }, Modifier.height(40.dp), primary = false)
+                            ParkButton("分类顺序", { domainOrderDraft = prefs.domainOrder; domainOrderOpen = true }, Modifier.height(40.dp), primary = false, enabled = busy == null)
+                            ParkButton(if (probeBusy) "测速中…" else "站点测速", { runProbe() }, Modifier.height(40.dp), primary = false, enabled = !probeBusy && rows.isNotEmpty())
+                            if (probeResults.isNotEmpty()) {
+                                ParkButton(if (probeApplied) "测速排序已应用" else "应用测速排序", { applyProbeOrder() }, Modifier.height(40.dp), primary = false, enabled = !probeApplied)
+                            }
                         }
                         busy?.let {
                             Text(it, modifier = Modifier.padding(top = 8.dp), color = colors.primary, style = MiuixTheme.textStyles.footnote1)
@@ -896,8 +987,12 @@ fun PluginManagerScreen(
                                 Column(Modifier.weight(1f).padding(start = 8.dp)) {
                                     Text(key, color = colors.onSurface, style = MiuixTheme.textStyles.body1, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
-                                        listOfNotNull(row.optString("version").takeIf { it.isNotBlank() }, originLabel, if (row.optBoolean("enabled", true)) "已启用" else "已停用")
-                                            .filter { it.isNotBlank() }.joinToString(" · "),
+                                        listOfNotNull(
+                                            row.optString("version").takeIf { it.isNotBlank() },
+                                            originLabel,
+                                            if (row.optBoolean("enabled", true)) "已启用" else "已停用",
+                                            probeResults[key]?.label,
+                                        ).filter { it.isNotBlank() }.joinToString(" · "),
                                         modifier = Modifier.padding(top = 2.dp),
                                         color = colors.onSurfaceVariantSummary,
                                         style = MiuixTheme.textStyles.footnote2,
@@ -1035,6 +1130,55 @@ fun PluginManagerScreen(
         },
         onRefresh = { url -> fetchRepositoryEntries(url, openEntries = true) },
     )
+
+    // 站点分类顺序
+    ParkBottomSheet(domainOrderOpen, { if (busy == null) domainOrderOpen = false }, title = "站点分类顺序") {
+        if (domainOrderOpen) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                Text(
+                    "拖动或上/下移动调整分类顺序；发现页、分类栏按此顺序排列。旧版排序结果保存在 park/settings.json 的 domainOrder。",
+                    color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1,
+                )
+                domainOrderDraft.forEachIndexed { index, key ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(8.dp))
+                            .background(colors.surfaceContainer).padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("${index + 1}. ${parkDomainNames[key] ?: key}", modifier = Modifier.weight(1f), color = colors.onSurface, style = MiuixTheme.textStyles.body2)
+                        ParkTextButton("上移", {
+                            if (index > 0) {
+                                val list = domainOrderDraft.toMutableList()
+                                val item = list.removeAt(index); list.add(index - 1, item)
+                                domainOrderDraft = list
+                            }
+                        }, enabled = index > 0)
+                        ParkTextButton("下移", {
+                            if (index < domainOrderDraft.lastIndex) {
+                                val list = domainOrderDraft.toMutableList()
+                                val item = list.removeAt(index); list.add(index + 1, item)
+                                domainOrderDraft = list
+                            }
+                        }, enabled = index < domainOrderDraft.lastIndex)
+                    }
+                }
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ParkButton("恢复默认顺序", {
+                        prefs.resetDomainOrder()
+                        domainOrderDraft = prefs.domainOrder
+                        message = "已恢复默认分类顺序"
+                        revision++
+                    }, Modifier.height(40.dp), primary = false, enabled = busy == null)
+                    ParkButton("保存顺序", {
+                        prefs.changeDomainOrder(domainOrderDraft)
+                        domainOrderOpen = false
+                        message = "分类顺序已保存"
+                        revision++
+                    }, Modifier.height(40.dp), enabled = busy == null)
+                }
+            }
+        }
+    }
 
     // 分类选择（单站点）
     val catTarget = categoryTarget

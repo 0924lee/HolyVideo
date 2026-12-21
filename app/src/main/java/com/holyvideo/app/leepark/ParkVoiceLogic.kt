@@ -100,3 +100,36 @@ object VoiceFilterLogic {
         return trackLanguage(node, siblings, inheritedLanguage) == languageFilter
     }
 }
+
+/** 作品级筛选（对齐旧 voice_work_filters.dart：媒体形态 / 语言状态）。 */
+object VoiceWorkFilterLogic {
+    fun form(workJson: JSONObject): String = workJson.optString("voiceMediaForm").ifBlank { "unknown" }
+    fun language(workJson: JSONObject): String = workJson.optString("voiceLanguageStatus").ifBlank { "unknown" }
+    fun formLabel(form: String): String? = when (form) {
+        "audioOnly" -> "纯音频"
+        "videoOnly" -> "带视频"
+        "mixed" -> "音画混合"
+        else -> null
+    }
+    fun languageLabel(code: String): String? = when (code) {
+        "chineseSpoken" -> "中文配音"
+        "chineseSubtitled" -> "中文字幕"
+        "foreignOriginal" -> "外语原版"
+        else -> null
+    }
+    fun included(workJson: JSONObject, formFilter: String, languageFilter: String): Boolean {
+        val form = form(workJson)
+        val language = language(workJson)
+        val formOk = when (formFilter) {
+            "all" -> true
+            "unknown" -> form == "unknown"
+            else -> form == formFilter
+        }
+        val languageOk = when (languageFilter) {
+            "all" -> true
+            "unknown" -> language == "unknown"
+            else -> language == languageFilter
+        }
+        return formOk && languageOk
+    }
+}

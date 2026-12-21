@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
@@ -268,6 +269,7 @@ fun AuthorPlaylistScreen(
     authorHint: String?,
     onBack: () -> Unit,
     onOpenWork: (ParkWork) -> Unit,
+    onPush: (ParkScreen) -> Unit = {},
 ) {
     val colors = MiuixTheme.colorScheme
     val context = LocalContext.current
@@ -406,8 +408,9 @@ fun AuthorPlaylistScreen(
                         append("来源 ${work.source}")
                         if (info.first != null) append(" · 已关联作者页")
                         else if (info.second != null) append(" · 按作者名搜索")
-                        if (data != null) append(" · 已收集 ${data!!.items.size} 条")
+                        if (data != null) append(" · 已收集 ${data!!.items.size} 条 · 队列自动续播")
                         else if (progress > 0) append(" · 已找到 $progress 条")
+                        if (prefs.incognito) append(" · 无痕（不记录进度与当前项）")
                     },
                     modifier = Modifier.padding(top = 4.dp),
                     color = colors.onSurfaceVariantSummary,
@@ -427,11 +430,20 @@ fun AuthorPlaylistScreen(
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val saved = data
                     if (saved != null && saved.items.isNotEmpty()) {
-                        val current = saved.items[saved.currentIndex.coerceIn(0, saved.items.lastIndex)]
+                        val idx = saved.currentIndex.coerceIn(0, saved.items.lastIndex)
+                        val current = saved.items[idx]
                         ParkButton("继续播放", {
-                            persist { it.copy(currentIndex = it.currentIndex.coerceIn(0, it.items.lastIndex), updatedAt = System.currentTimeMillis()) }
-                            onOpenWork(current)
+                            if (!prefs.incognito) {
+                                persist { it.copy(currentIndex = idx, updatedAt = System.currentTimeMillis()) }
+                            }
+                            onPush(ParkScreen.Video(
+                                current, playlist = saved.items, playlistIndex = idx,
+                                incognito = prefs.incognito,
+                            ))
                         }, Modifier.height(42.dp))
+                        ParkTextButton(if (prefs.incognito) "无痕播放：开" else "无痕播放：关", {
+                            prefs.changeIncognito(!prefs.incognito)
+                        })
                     }
                     ParkButton("重新收集", { collect() }, Modifier.height(42.dp), primary = false, enabled = !loading)
                     ParkButton("旧版", { LeeparkLegacyBridge.openLegacy(context) }, Modifier.height(42.dp), primary = false)
@@ -450,10 +462,15 @@ fun AuthorPlaylistScreen(
                     items(saved.items, key = { it.id }) { item ->
                         val index = saved.items.indexOfFirst { it.id == item.id }
                         ParkCard(onClick = {
-                            persist {
-                                it.copy(currentIndex = index.coerceAtLeast(0), updatedAt = System.currentTimeMillis())
+                            if (!prefs.incognito) {
+                                persist {
+                                    it.copy(currentIndex = index.coerceAtLeast(0), updatedAt = System.currentTimeMillis())
+                                }
                             }
-                            onOpenWork(item)
+                            onPush(ParkScreen.Video(
+                                item, playlist = saved.items, playlistIndex = index.coerceAtLeast(0),
+                                incognito = prefs.incognito,
+                            ))
                         }) {
                             Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 ParkCover(item.cover, Modifier.size(width = 54.dp, height = 72.dp).clip(RoundedCornerShape(10.dp)), item.title)
@@ -735,7 +752,6 @@ fun CommentsScreen(
                 },
                 enabled = !translatingComments,
             )
-            ParkTextButton("旧版", { LeeparkLegacyBridge.openLegacy(context) })
         },
     ) {
         Column(Modifier.fillMaxSize()) {
@@ -865,28 +881,8 @@ private fun commentKey(row: JSONObject): String {
 }
 
 private fun commentBodyText(row: JSONObject): Pair<String, List<String>> {
-    val parts = row.optJSONArray("body")
-    val images = ArrayList<String>()
-    val text = buildString {
-        if (parts != null && parts.length() > 0) {
-            for (i in 0 until parts.length()) {
-                val p = parts.optJSONObject(i) ?: continue
-                when (p.optString("type")) {
-                    "link", "url" -> append(p.optString("url").ifBlank { p.optString("text") })
-                    "image" -> {
-                        val url = p.optString("url").ifBlank { p.optString("src") }
-                        if (url.isNotBlank()) images.add(url)
-                        append("[图片]")
-                    }
-                    else -> append(p.optString("text"))
-                }
-                if (i < parts.length() - 1) append(" ")
-            }
-        } else {
-            append(row.optString("content").ifBlank { row.optString("text") })
-        }
-    }.trim()
-    return text to images
+    val parts = CommentDisplayLogic.parseParts(row)
+    return CommentDisplayLogic.plainText(parts) to CommentDisplayLogic.previewImages(parts)
 }
 
 @Composable
@@ -899,12 +895,16 @@ private fun CommentRow(
     onOpenReplies: (() -> Unit)? = null,
 ) {
     val colors = MiuixTheme.colorScheme
+    val context = androidx.compose.ui.platform.LocalContext.current
     val author = row.optJSONObject("author")
     val name = author?.optString("name").orEmpty().ifBlank {
         row.optString("author").ifBlank { row.optString("userName").ifBlank { row.optString("name") } }
     }
     val date = row.optString("date").ifBlank { row.optString("time").ifBlank { row.optString("createdAt") } }
-    val (text, images) = commentBodyText(row)
+    val parts = remember(row.toString()) { CommentDisplayLogic.parseParts(row) }
+    val badges = remember(row.toString()) { CommentDisplayLogic.badges(row) }
+    val text = remember(parts) { CommentDisplayLogic.plainText(parts) }
+    val images = remember(parts) { CommentDisplayLogic.previewImages(parts) }
     val translated = if (translateEnabled) translations[commentKey(row)] else null
     val replies = row.optInt("replyCount", 0).takeIf { it > 0 } ?: (row.optJSONArray("replies")?.length() ?: 0)
     val likes = (row.opt("likes") as? Number)?.toInt() ?: (row.optJSONObject("score")?.opt("value") as? Number)?.toInt()
@@ -912,45 +912,139 @@ private fun CommentRow(
     val nested = row.optJSONArray("replies")?.let { arr ->
         (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
     }.orEmpty()
+    val spoiler = row.optBoolean("spoiler", false)
+    var revealed by remember(commentKey(row)) { mutableStateOf(false) }
+    var expanded by remember(commentKey(row)) { mutableStateOf(false) }
     var showAllNested by remember(commentKey(row)) { mutableStateOf(false) }
+
+    fun openUrl(url: String) {
+        if (url.isBlank()) return
+        runCatching {
+            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure {
+            android.widget.Toast.makeText(context, "无法打开链接", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    fun copyText() {
+        val content = text.ifBlank { translated.orEmpty() }
+        runCatching {
+            val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+            cm?.setPrimaryClip(android.content.ClipData.newPlainText("comment", content))
+            android.widget.Toast.makeText(context, "已复制评论", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
     ParkCard(modifier = if (depth > 0) Modifier.padding(start = (depth * 10).coerceAtMost(40).dp) else Modifier) {
         Column(Modifier.fillMaxWidth().padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     name.ifBlank { "匿名" },
-                    modifier = Modifier.weight(1f),
                     color = colors.primary,
                     style = MiuixTheme.textStyles.footnote1,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (date.isNotBlank()) {
-                    Text(date, color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2, maxLines = 1)
+                badges.take(3).forEach { badge ->
+                    ParkBadge(badge, colors.primary, Modifier.padding(start = 4.dp))
                 }
-            }
-            Text(
-                if (translated != null && translated.isNotBlank()) translated else text.ifBlank { "（空评论）" },
-                modifier = Modifier.padding(top = 5.dp),
-                color = colors.onSurface,
-                style = MiuixTheme.textStyles.body2,
-            )
-            if (translated != null && translated.isNotBlank() && text.isNotBlank()) {
                 Text(
-                    "原文：${text.take(160)}${if (text.length > 160) "…" else ""}",
-                    modifier = Modifier.padding(top = 2.dp),
+                    date,
+                    modifier = Modifier.weight(1f).padding(start = 6.dp),
                     color = colors.onSurfaceVariantSummary,
                     style = MiuixTheme.textStyles.footnote2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-            } else if (translateEnabled && translating && translated == null && text.isNotBlank()) {
-                Text("正在翻译…", modifier = Modifier.padding(top = 2.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
+                ParkTextButton("复制", { copyText() })
             }
-            if (images.isNotEmpty()) {
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    images.take(4).forEach { url ->
-                        ParkCover(url, Modifier.size(84.dp).clip(RoundedCornerShape(8.dp)), "评论图片")
+            if (spoiler && !revealed) {
+                ParkTextButton("显示剧透评论", { revealed = true })
+            } else {
+                if (translated != null && translated.isNotBlank()) {
+                    Text(
+                        translated,
+                        modifier = Modifier.padding(top = 5.dp),
+                        color = colors.onSurface,
+                        style = MiuixTheme.textStyles.body2,
+                    )
+                    if (text.isNotBlank()) {
+                        Text(
+                            "原文：${text.take(160)}${if (text.length > 160) "…" else ""}",
+                            modifier = Modifier.padding(top = 2.dp),
+                            color = colors.onSurfaceVariantSummary,
+                            style = MiuixTheme.textStyles.footnote2,
+                        )
+                    }
+                } else if (translateEnabled && translating && text.isNotBlank()) {
+                    Text("正在翻译…", modifier = Modifier.padding(top = 2.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
+                } else if (text.length > 800 && !expanded) {
+                    Text(
+                        text.take(800) + "…",
+                        modifier = Modifier.padding(top = 5.dp),
+                        color = colors.onSurface,
+                        style = MiuixTheme.textStyles.body2,
+                    )
+                    ParkTextButton("展开全文", { expanded = true })
+                } else {
+                    val rich = parts.any { it.kind == "link" || it.kind == "url" }
+                    if (rich) {
+                        Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            parts.forEach { part ->
+                                when (part.kind) {
+                                    "image" -> if (part.url != null) {
+                                        ParkCover(
+                                            part.url, Modifier.height(140.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { openUrl(part.url) },
+                                            "评论图片", contentScale = ContentScale.Fit,
+                                        )
+                                    }
+                                    "link", "url" -> {
+                                        val url = part.url.orEmpty()
+                                        if (url.startsWith("http://") || url.startsWith("https://")) {
+                                            Text(
+                                                part.text.ifBlank { url },
+                                                modifier = Modifier.clickable { openUrl(url) }.padding(vertical = 2.dp),
+                                                color = colors.primary,
+                                                style = MiuixTheme.textStyles.body2,
+                                            )
+                                        } else if (part.text.isNotBlank()) {
+                                            Text(part.text, color = colors.onSurface, style = MiuixTheme.textStyles.body2)
+                                        }
+                                    }
+                                    "quote" -> Text(
+                                        part.text,
+                                        modifier = Modifier.padding(start = 8.dp),
+                                        color = colors.onSurfaceVariantSummary,
+                                        style = MiuixTheme.textStyles.body2,
+                                    )
+                                    else -> if (part.text.isNotBlank()) {
+                                        Text(part.text, color = colors.onSurface, style = MiuixTheme.textStyles.body2)
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Text(
+                            text.ifBlank { "（空评论）" },
+                            modifier = Modifier.padding(top = 5.dp),
+                            color = colors.onSurface,
+                            style = MiuixTheme.textStyles.body2,
+                        )
+                    }
+                    if (text.length > 800) ParkTextButton("收起", { expanded = false })
+                }
+                if (images.isNotEmpty() && (translated == null || translated.isBlank())) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        images.take(4).forEach { url ->
+                            ParkCover(
+                                url,
+                                Modifier.size(84.dp).clip(RoundedCornerShape(8.dp)).clickable { openUrl(url) },
+                                "评论图片",
+                                contentScale = ContentScale.Crop,
+                            )
+                        }
                     }
                 }
             }
@@ -1087,7 +1181,7 @@ fun PluginUpdatesScreen(runtime: LeeParkRuntime, prefs: ParkPrefs, onBack: () ->
     ) {
         Column(Modifier.fillMaxSize()) {
             Text(
-                "通过 Rust 核心检查已安装站点脚本的仓库更新；安装经 previewPluginRepository + confirmPlugin 校验（Cookie 恢复走 ParkRecoveryBrowser）。\n应用自身更新、导入本地文件与仓库链接管理仍在旧版设置。",
+                "通过 Rust 核心检查已安装站点脚本的仓库更新；安装经 previewPluginRepository + confirmPlugin 校验（Cookie 恢复走 ParkRecoveryBrowser）。应用自身更新仅检查版本并跳转官方发布页，不自动安装 APK；本地文件与仓库管理在插件管理页。",
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
                 color = colors.onSurfaceVariantSummary,
                 style = MiuixTheme.textStyles.footnote1,

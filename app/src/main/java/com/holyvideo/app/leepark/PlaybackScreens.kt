@@ -46,6 +46,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
@@ -61,6 +64,8 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -246,14 +251,42 @@ fun VideoScreen(
     chapterId: String?,
     onBack: () -> Unit,
     onPush: (ParkScreen) -> Unit,
+    playlist: List<ParkWork>? = null,
+    initialPlaylistIndex: Int = 0,
+    incognito: Boolean = false,
 ) {
     val colors = MiuixTheme.colorScheme
-    var chapters by remember(work.source, work.id) { mutableStateOf<List<ParkChapter>>(emptyList()) }
-    var ready by remember(work.source, work.id) { mutableStateOf(false) }
-    LaunchedEffect(work.source, work.id) {
-        val loaded = resolveChapters(runtime, db, work).toMutableList()
-        if (chapterId != null && chapterId.isNotBlank() && loaded.none { it.id == chapterId }) {
-            loaded.add(0, ParkChapter(chapterId, chapterId, -1, false, 0, 0, 0, 0))
+    val queue = remember(playlist) { playlist.orEmpty() }
+    val startIndex = initialPlaylistIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
+    var queueIndex by remember(work.source, work.id) { mutableIntStateOf(startIndex) }
+    var currentWork by remember(work.source, work.id) {
+        mutableStateOf(if (queue.isNotEmpty() && startIndex in queue.indices) queue[startIndex] else work)
+    }
+    var activeChapterId by remember(work.source, work.id) { mutableStateOf(chapterId) }
+    fun selectQueue(index: Int) {
+        if (index !in queue.indices) return
+        if (index == queueIndex) return
+        queueIndex = index
+        activeChapterId = null
+        currentWork = queue[index]
+    }
+    var chapters by remember(currentWork.source, currentWork.id) { mutableStateOf<List<ParkChapter>>(emptyList()) }
+    var ready by remember(currentWork.source, currentWork.id) { mutableStateOf(false) }
+    LaunchedEffect(currentWork.source, currentWork.id) {
+        val loaded = resolveChapters(runtime, db, currentWork).toMutableList()
+        var cid = activeChapterId
+        if (cid.isNullOrBlank()) {
+            val history = withContext(Dispatchers.IO) {
+                runCatching { db.history(200).firstOrNull { it.work.source == currentWork.source && it.work.id == currentWork.id } }.getOrNull()
+            }
+            val savedId = history?.chapterId?.takeIf { id -> loaded.any { it.id == id } }
+            if (savedId != null) {
+                cid = savedId
+                activeChapterId = savedId
+            }
+        }
+        if (cid != null && cid.isNotBlank() && loaded.none { it.id == cid }) {
+            loaded.add(0, ParkChapter(cid, cid, -1, false, 0, 0, 0, 0))
         }
         if (loaded.isEmpty()) loaded.add(ParkChapter("_", "正片", 0, false, 0, 0, 0, 0))
         chapters = loaded
@@ -265,7 +298,7 @@ fun VideoScreen(
         }
         return
     }
-    val initialIndex = chapters.indexOfFirst { it.id == chapterId }.let { if (it >= 0) it else 0 }
+    val initialIndex = chapters.indexOfFirst { it.id == activeChapterId }.let { if (it >= 0) it else 0 }
     val pagerState = rememberPagerState(initialPage = initialIndex) { chapters.size }
     val scope = rememberCoroutineScope()
     // 分集使用垂直 Pager（对应旧版 video_episode_pager.dart）：只在吸附完成后提交切换，
@@ -283,7 +316,7 @@ fun VideoScreen(
                     runtime = runtime,
                     db = db,
                     prefs = prefs,
-                    work = work,
+                    work = currentWork,
                     chapters = chapters,
                     chapterIndex = index,
                     chapterTitle = chapter.title,
@@ -292,6 +325,12 @@ fun VideoScreen(
                     },
                     onBack = onBack,
                     onPush = onPush,
+                    playlist = queue,
+                    playlistIndex = queueIndex,
+                    incognito = incognito,
+                    onPlaylistSelect = { selectQueue(it) },
+                    onPlaylistNext = if (queueIndex < queue.lastIndex) ({ selectQueue(queueIndex + 1) }) else null,
+                    onPlaylistPrevious = if (queueIndex > 0) ({ selectQueue(queueIndex - 1) }) else null,
                 )
             }
         } else {
@@ -366,6 +405,12 @@ private fun VideoEpisodePlayer(
     onSelectChapter: (Int) -> Unit,
     onBack: () -> Unit,
     onPush: (ParkScreen) -> Unit,
+    playlist: List<ParkWork> = emptyList(),
+    playlistIndex: Int = 0,
+    incognito: Boolean = false,
+    onPlaylistSelect: (Int) -> Unit = {},
+    onPlaylistNext: (() -> Unit)? = null,
+    onPlaylistPrevious: (() -> Unit)? = null,
 ) {
     val colors = MiuixTheme.colorScheme
     val context = LocalContext.current
@@ -403,6 +448,10 @@ private fun VideoEpisodePlayer(
     var fullscreen by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var episodesOpen by remember { mutableStateOf(false) }
+    var playlistOpen by remember { mutableStateOf(false) }
+    var seriesWorks by remember(work.source, work.id) { mutableStateOf<List<ParkWork>>(emptyList()) }
+    var displayLandscape by remember(work.source, work.id) { mutableStateOf(false) }
+    val backgroundLease = remember(work.source, work.id, activeChapter) { "video:${work.source}:${work.id}:$activeChapter" }
     var playing by remember { mutableStateOf(false) }
     var position by remember { mutableStateOf(0L) }
     var duration by remember { mutableStateOf(0L) }
@@ -418,6 +467,48 @@ private fun VideoEpisodePlayer(
     val player = remember { ExoPlayer.Builder(context).build() }
     DisposableEffect(player) {
         onDispose { runCatching { player.release() } }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+        }
+    }
+    fun setDisplayLandscape(landscape: Boolean) {
+        displayLandscape = landscape
+        runCatching {
+            activity?.requestedOrientation = if (landscape) {
+                android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+        }
+    }
+    LaunchedEffect(work.source, work.id) {
+        seriesWorks = withContext(Dispatchers.IO) {
+            runCatching {
+                val raw = runtime.browse(work.source, BrowseMethod.DETAIL, JSONArray().put(work.id).toString()).content.orEmpty()
+                ParkDetailExtras.parseRelatedWorks(work.source, JSONObject(raw).optJSONArray("series"))
+            }.getOrDefault(emptyList())
+        }
+    }
+    DisposableEffect(prefs.voiceBackground, videoUrl, activeChapter) {
+        val lease = backgroundLease
+        if (prefs.voiceBackground && videoUrl != null) {
+            runCatching {
+                VoicePlaybackService.start(
+                    context, lease, work.title, "播放", "暂停", noopChannelResult,
+                ) { action ->
+                    when (action) {
+                        "play" -> player.play()
+                        "pause", "stop" -> player.pause()
+                    }
+                }
+                VoicePlaybackService.setPlaying(lease, player.isPlaying, true)
+            }
+        }
+        onDispose {
+            if (prefs.voiceBackground) runCatching { VoicePlaybackService.stop(context, lease) }
+        }
     }
     DisposableEffect(Unit) {
         onDispose {
@@ -491,6 +582,7 @@ private fun VideoEpisodePlayer(
     LaunchedEffect(videoUrl) {
         while (isActive && videoUrl != null) {
             playing = player.isPlaying
+            if (prefs.voiceBackground) runCatching { VoicePlaybackService.setPlaying(backgroundLease, playing, true) }
             position = player.currentPosition.coerceAtLeast(0L)
             val d = player.duration
             duration = if (d > 0) d else 0L
@@ -500,7 +592,7 @@ private fun VideoEpisodePlayer(
                     lastSavedSecond = sec
                     val title = chapters.firstOrNull { it.id == activeChapter }?.title ?: chapterTitle
                     val total = (duration / 1000L).toInt()
-                    scope.launch(Dispatchers.IO) {
+                    if (!incognito) scope.launch(Dispatchers.IO) {
                         runCatching { db.saveMediaPosition(work, activeChapter, title, sec, total.takeIf { it > 0 }) }
                     }
                 }
@@ -508,6 +600,7 @@ private fun VideoEpisodePlayer(
             if (player.playbackState == Player.STATE_ENDED) {
                 playing = false
                 if (chapterIndex < chapters.lastIndex) onSelectChapter(chapterIndex + 1)
+                else onPlaylistNext?.invoke()
             }
             delay(300)
         }
@@ -516,7 +609,7 @@ private fun VideoEpisodePlayer(
     // 离开章节/页面时保存最终播放秒数。
     DisposableEffect(activeChapter) {
         onDispose {
-            if (videoUrl != null && !isLive) {
+            if (videoUrl != null && !isLive && !incognito) {
                 val sec = (position / 1000L).toInt()
                 if (sec > 0) {
                     val title = chapters.firstOrNull { it.id == activeChapter }?.title ?: chapterTitle
@@ -559,7 +652,7 @@ private fun VideoEpisodePlayer(
             .putFloat("pos_$webKey", position.toFloat())
             .putBoolean("paused_$webKey", webLastPaused)
             .apply()
-        if (forceDb) {
+        if (forceDb && !incognito) {
             scope.launch(Dispatchers.IO) {
                 runCatching {
                     db.saveMediaPosition(work, activeChapter, chapterTitle, position.toInt())
@@ -951,7 +1044,7 @@ private fun VideoEpisodePlayer(
                         }
                     }
                     if (options.size > 1) {
-                        StageAction("线路") { episodesOpen = true }
+                        StageAction("清晰度") { episodesOpen = true }
                     }
                     if (chapters.size > 1) {
                         StageAction("选集") { episodesOpen = true }
@@ -1055,13 +1148,30 @@ private fun VideoEpisodePlayer(
                                 ParkButton("下一集", { onSelectChapter(chapterIndex + 1) }, Modifier.height(42.dp), enabled = chapterIndex < chapters.lastIndex, primary = false)
                                 ParkButton("选集", { episodesOpen = true }, Modifier.height(42.dp), primary = false)
                             }
-                            if (options.size > 1) ParkButton("线路", { episodesOpen = true }, Modifier.height(42.dp), primary = false)
+                            if (options.size > 1) ParkButton("清晰度", { episodesOpen = true }, Modifier.height(42.dp), primary = false)
                             ParkButton("作者播单", { onPush(ParkScreen.AuthorPlaylist(work)) }, Modifier.height(42.dp), primary = false)
                             ParkButton("评论", { onPush(ParkScreen.Comments(work)) }, Modifier.height(42.dp), primary = false)
                             ParkButton(if (recording) "停止录制" else "录制", {
                                 if (recording) ParkCaptureService.stop(context, work.source, work.id)
                                 else ParkCaptureService.start(context, work.source, work.id, work.title)
                             }, Modifier.height(42.dp), primary = recording)
+                            ParkButton(
+                                if (prefs.voiceBackground) "后台播放：开" else "后台播放：关",
+                                { prefs.changeVoiceBackground(!prefs.voiceBackground) },
+                                Modifier.height(42.dp),
+                                primary = prefs.voiceBackground,
+                            )
+                            ParkButton(
+                                if (displayLandscape) "竖屏" else "横屏",
+                                { setDisplayLandscape(!displayLandscape) },
+                                Modifier.height(42.dp),
+                                primary = false,
+                            )
+                            if (playlist.isNotEmpty()) {
+                                ParkButton("播单 ${playlistIndex + 1}/${playlist.size}", { playlistOpen = true }, Modifier.height(42.dp), primary = false)
+                                if (onPlaylistPrevious != null) ParkButton("播单上一集", { onPlaylistPrevious() }, Modifier.height(42.dp), primary = false)
+                                if (onPlaylistNext != null) ParkButton("播单下一集", { onPlaylistNext() }, Modifier.height(42.dp), primary = false)
+                            }
                             ParkButton("旧版", { LeeparkLegacyBridge.openLegacy(context) }, Modifier.height(42.dp), primary = false)
                         }
                     }
@@ -1090,9 +1200,30 @@ private fun VideoEpisodePlayer(
                             }
                         }
                     }
+                    if (seriesWorks.isNotEmpty()) item("series") {
+                        Column(Modifier.fillMaxWidth()) {
+                            Text("同系列", color = colors.onSurface, style = MiuixTheme.textStyles.body1)
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                seriesWorks.distinctBy { "${it.source}:${it.id}" }.take(20).forEach { itemWork ->
+                                    Column(
+                                        Modifier.width(104.dp).clip(RoundedCornerShape(10.dp))
+                                            .background(colors.surfaceContainer)
+                                            .clickable { onPush(ParkScreen.Detail(itemWork)) }
+                                            .padding(6.dp),
+                                    ) {
+                                        ParkCover(itemWork.cover, Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(8.dp)), itemWork.title)
+                                        Text(itemWork.title, modifier = Modifier.padding(top = 4.dp), color = colors.onSurface, style = MiuixTheme.textStyles.footnote2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     item("tip") {
                         Text(
-                            "手势：单击显隐控制栏 · 双击播放/暂停 · 左右拖动快进 · 上下拖动调亮度/音量（左半亮度、右半音量） · 上下滑动画面切换分集",
+                            "手势：单击显隐控制栏 · 双击播放/暂停 · 左右拖动快进 · 上下拖动调亮度/音量（左半亮度、右半音量） · 上下滑动画面切换分集 · 长按倍速按钮临时 2x 快进并松手恢复",
                             color = colors.onSurfaceVariantSummary,
                             style = MiuixTheme.textStyles.footnote2,
                         )
@@ -1102,7 +1233,25 @@ private fun VideoEpisodePlayer(
         }
     }
 
-    ParkBottomSheet(episodesOpen, { episodesOpen = false }, title = "选集与线路") {
+    ParkBottomSheet(playlistOpen, { playlistOpen = false }, title = "播放列表（${playlistIndex + 1}/${playlist.size}）") {
+        if (playlistOpen) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                playlist.forEachIndexed { idx, item ->
+                    val selected = idx == playlistIndex
+                    ParkRow(
+                        title = item.title,
+                        summary = item.source + if (selected) " · 当前" else "",
+                        enabled = !selected,
+                        onClick = {
+                            playlistOpen = false
+                            onPlaylistSelect(idx)
+                        },
+                    )
+                }
+            }
+        }
+    }
+    ParkBottomSheet(episodesOpen, { episodesOpen = false }, title = "选集与清晰度") {
         if (episodesOpen) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (chapters.size > 1) {
@@ -1122,7 +1271,7 @@ private fun VideoEpisodePlayer(
                     }
                 }
                 if (options.isNotEmpty()) {
-                    Text("播放线路", color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body1)
+                    Text("清晰度 / 线路（当前：${options.getOrNull(selectedLine)?.label ?: "默认"}）", color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body1)
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         options.forEachIndexed { index, line ->
                             ParkChip(line.label.ifBlank { "线路 ${index + 1}" }, selectedLine == index) {
@@ -1236,12 +1385,16 @@ fun ShortVideoScreen(
     onOpenDetail: (ParkWork) -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onOpenSourceSettings: (String) -> Unit = {},
+    onOpenSearch: (String) -> Unit = {},
 ) {
     val colors = MiuixTheme.colorScheme
     val context = LocalContext.current
     val view = LocalView.current
     val activity = context as? Activity
     val scope = rememberCoroutineScope()
+    var showBlocked by remember { mutableStateOf(false) }
+    var translateOn by remember { mutableStateOf(false) }
+    var blockSettings by remember { mutableStateOf(JSONObject()) }
     var items by remember { mutableStateOf<List<ParkWork>>(emptyList()) }
     var sources by remember { mutableStateOf<List<SourceSite>>(emptyList()) }
     var selectedSource by remember(screen.source) { mutableStateOf(screen.source) }
@@ -1264,6 +1417,17 @@ fun ShortVideoScreen(
             controller?.isAppearanceLightStatusBars = isLightBackground(colors.background)
             controller?.isAppearanceLightNavigationBars = isLightBackground(colors.background)
         }
+    }
+
+    LaunchedEffect(Unit) {
+        blockSettings = withContext(Dispatchers.IO) {
+            runCatching { JSONObject(java.io.File(context.filesDir, "park/settings.json").readText()) }.getOrDefault(JSONObject())
+        }
+    }
+    val canSearch = remember(selectedSource) {
+        selectedSource != null && runCatching {
+            JSONObject(runtime.sourceManifestJson(selectedSource!!)).optJSONObject("capabilities")?.optBoolean("search", false) == true
+        }.getOrDefault(false)
     }
 
     fun releaseSlot(slot: ShortSlot) {
@@ -1290,12 +1454,12 @@ fun ShortVideoScreen(
         }
     }
 
-    fun ensureSlot(index: Int) {
+    fun ensureSlot(index: Int, retryAttempt: Int = 0) {
         if (index !in items.indices) return
         if (slots.containsKey(index)) return
         val work = items[index]
         val player = ExoPlayer.Builder(context).build()
-        val slot = ShortSlot(work, player)
+        val slot = ShortSlot(work, player).also { it.retries = retryAttempt }
         slots[index] = slot
         scope.launch {
             val result = runCatching {
@@ -1330,6 +1494,15 @@ fun ShortVideoScreen(
                 slot.error = sourceErrorText(t)
                 runCatching { player.release() }
                 if (slots[index] === slot) slots.remove(index)
+                if (retryAttempt < 2) {
+                    delay(1200L * (retryAttempt + 1))
+                    val window = ShortVideoPoolLogic.window(
+                        pagerState.currentPage, items.size, prefs.shortPreload, prefs.shortRetain,
+                    )
+                    if (index in window && items.getOrNull(index)?.let { "${it.source}:${it.id}" } == "${work.source}:${work.id}") {
+                        ensureSlot(index, retryAttempt + 1)
+                    }
+                }
             }
         }
     }
@@ -1371,11 +1544,14 @@ fun ShortVideoScreen(
                 val next = root?.optBoolean("hasNext", false) ?: false
                 FeedSlice(parseBrowseItems(key, content), next && nextCursor != null && nextCursor != cursor, nextCursor)
             }
-            items = if (reset) loaded.items else (items + loaded.items).distinctBy { "${it.source}:${it.id}" }
+            val visible = loaded.items.filter { item ->
+                showBlocked || !ParkBlocklist.isBlocked(blockSettings, item)
+            }
+            items = if (reset) visible else (items + visible).distinctBy { "${it.source}:${it.id}" }
             hasNext = loaded.hasNext
             cursor = loaded.nextCursor
             if (loaded.items.isNotEmpty() || reset) page += 1
-            if (items.isEmpty() && loading) error = "没有可播放的短视频"
+            if (items.isEmpty() && loading) error = if (loaded.items.isNotEmpty() && !showBlocked) "当前屏蔽规则隐藏了全部短视频" else "没有可播放的短视频"
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (t: Throwable) {
@@ -1396,22 +1572,18 @@ fun ShortVideoScreen(
         }.getOrDefault(emptyList())
         sources = sites
     }
-    LaunchedEffect(selectedSource, retry) {
+    LaunchedEffect(selectedSource, retry, showBlocked, blockSettings) {
         loadFeed(true)
     }
     // 当前页/预加载数/保留数变化：预取后续项、释放远离当前页的播放器与 Rust 播放会话。
     LaunchedEffect(pagerState.currentPage, items.size, prefs.shortPreload, prefs.shortRetain, items) {
         if (items.isEmpty()) return@LaunchedEffect
         val current = pagerState.currentPage.coerceIn(0, items.lastIndex)
-        val preload = prefs.shortPreload.coerceIn(0, 6)
-        val retain = prefs.shortRetain.coerceIn(0, 5)
-        for (offset in 0..preload) {
-            val target = current + offset
-            if (target in items.indices) ensureSlot(target)
-        }
-        val keepFrom = (current - retain).coerceAtLeast(0)
-        val keepTo = (current + preload).coerceAtMost(items.lastIndex)
-        val toRemove = slots.keys.filter { it < keepFrom || it > keepTo }
+        val window = ShortVideoPoolLogic.window(
+            current, items.size, prefs.shortPreload.coerceIn(0, 6), prefs.shortRetain.coerceIn(0, 5),
+        )
+        for (target in window) ensureSlot(target)
+        val toRemove = slots.keys.filter { it !in window }
         for (index in toRemove) {
             slots.remove(index)?.let(::releaseSlot)
         }
@@ -1436,7 +1608,6 @@ fun ShortVideoScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ParkButton("重试", { retry++ }, Modifier.height(44.dp))
                     ParkButton("返回", onBack, Modifier.height(44.dp), primary = false)
-                    ParkButton("旧版", { LeeparkLegacyBridge.openLegacy(context) }, Modifier.height(44.dp), primary = false)
                 }
             }
             items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1455,6 +1626,8 @@ fun ShortVideoScreen(
                         active = pagerState.currentPage == index,
                         prefs = prefs,
                         db = db,
+                        runtime = runtime,
+                        translateOn = translateOn,
                         onToggleMute = {
                             prefs.changeShortMuted(!prefs.shortMuted)
                             applyPlaybackState()
@@ -1462,6 +1635,10 @@ fun ShortVideoScreen(
                         onOpenDetail = { detailWork = work },
                         onOpenFullDetail = { onOpenDetail(work) },
                         onRefresh = { retry++ },
+                        onRetry = {
+                            slots.remove(index)?.let(::releaseSlot)
+                            ensureSlot(index)
+                        },
                         onOpenSettings = onOpenSettings,
                         onOpenSourceSettings = { onOpenSourceSettings(work.source) },
                     )
@@ -1510,6 +1687,14 @@ fun ShortVideoScreen(
                 } else {
                     Spacer(Modifier.weight(1f))
                 }
+                if (canSearch) {
+                    ParkTextButton("搜索", {
+                        val key = selectedSource
+                        if (key != null) onOpenSearch(key)
+                    }, color = Color.White)
+                }
+                ParkTextButton(if (translateOn) "原文" else "翻译", { translateOn = !translateOn }, color = Color.White)
+                ParkTextButton(if (showBlocked) "隐藏屏蔽" else "显示屏蔽", { showBlocked = !showBlocked }, color = Color.White)
             }
         }
     }
@@ -1532,6 +1717,7 @@ fun ShortVideoScreen(
 private data class FeedSlice(val items: List<ParkWork>, val hasNext: Boolean, val nextCursor: String?)
 
 private class ShortSlot(val work: ParkWork, val player: ExoPlayer) {
+    var retries: Int = 0
     var session: PlaybackSession? = null
     var lines: VideoLines? = null
     var url: String? = null
@@ -1546,16 +1732,29 @@ private fun ShortVideoItem(
     active: Boolean,
     prefs: ParkPrefs,
     db: ParkDb,
+    runtime: LeeParkRuntime,
+    translateOn: Boolean,
     onToggleMute: () -> Unit,
     onOpenDetail: () -> Unit,
     onOpenFullDetail: () -> Unit,
     onRefresh: () -> Unit = {},
+    onRetry: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onOpenSourceSettings: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val colors = MiuixTheme.colorScheme
     var moreOpen by remember(work.source, work.id) { mutableStateOf(false) }
+    var translatedTitle by remember(work.source, work.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(translateOn, work.title) {
+        if (!translateOn) {
+            translatedTitle = null
+        } else if (translatedTitle == null && work.title.isNotBlank()) {
+            translatedTitle = withContext(Dispatchers.IO) {
+                runCatching { ParkTranslate.translateLong(runtime, work.title, prefs.novelTranslateLocale) }.getOrNull()
+            }
+        }
+    }
     var playing by remember(work.source, work.id) { mutableStateOf(false) }
     var position by remember(work.source, work.id) { mutableStateOf(0L) }
     var duration by remember(work.source, work.id) { mutableStateOf(0L) }
@@ -1594,7 +1793,7 @@ private fun ShortVideoItem(
                 ParkCover(coverPath ?: work.cover, Modifier.size(width = 150.dp, height = 200.dp).clip(RoundedCornerShape(16.dp)), work.title)
                 Text(slot.error ?: "", modifier = Modifier.padding(top = 14.dp), color = Color.White, style = MiuixTheme.textStyles.body2, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(10.dp))
-                ParkButton("旧版播放", { LeeparkLegacyBridge.openLegacy(context) }, Modifier.height(42.dp), primary = false)
+                ParkButton("重试播放", { onRetry() }, Modifier.height(42.dp))
             }
         } else {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1656,12 +1855,21 @@ private fun ShortVideoItem(
                 if (duration > 0) slot?.player?.seekTo((duration * fraction).toLong())
             }
             Text(
-                work.title,
+                translatedTitle?.takeIf { it.isNotBlank() } ?: work.title,
                 color = Color.White,
                 style = MiuixTheme.textStyles.body1,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (translatedTitle?.isNotBlank() == true) {
+                Text(
+                    "原文：${work.title}",
+                    color = Color.White.copy(alpha = 0.72f),
+                    style = MiuixTheme.textStyles.footnote2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Text(
                 "${work.source} · ${parkDomainNames[work.mediaKind] ?: work.mediaKind.ifBlank { "短视频" }} · " +
                     (if (playing) "播放中" else if (slot?.url != null) "已暂停/缓冲" else "预加载中") +
@@ -1761,7 +1969,6 @@ private fun ShortDetailSheet(
             }
             Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ParkButton("进入详情页", onOpenDetail, Modifier.height(40.dp))
-                ParkButton("旧版详情", { LeeparkLegacyBridge.openLegacy(sheetContext) }, Modifier.height(40.dp), primary = false)
             }
             Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("评论（${comments.size}）", modifier = Modifier.weight(1f), color = colors.onSurface, style = MiuixTheme.textStyles.body1)
@@ -1804,6 +2011,11 @@ fun NovelScreen(
     val context = LocalContext.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
+    val activity = remember(context) {
+        var c: android.content.Context? = context
+        while (c != null && c !is android.app.Activity) c = (c as? android.content.ContextWrapper)?.baseContext
+        c as? android.app.Activity
+    }
     var chapters by remember(work.source, work.id) { mutableStateOf<List<ParkChapter>>(emptyList()) }
     var activeChapter by remember(work.source, work.id, chapterId) { mutableStateOf(chapterId ?: "") }
     var document by remember { mutableStateOf<NovelDocument?>(null) }
@@ -1842,9 +2054,55 @@ fun NovelScreen(
     var translateProgress by remember { mutableStateOf("") }
     var translateError by remember { mutableStateOf<String?>(null) }
     var pageBlocks by remember(activeChapter) { mutableStateOf<List<List<NovelBlock>>>(emptyList()) }
+    var offlineBusy by remember { mutableStateOf(false) }
+    var offlineMessage by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+            runCatching {
+                val window = activity?.window
+                if (window != null) {
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    window.attributes = window.attributes.apply {
+                        screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(prefs.novelOrientation) {
+        runCatching {
+            activity?.requestedOrientation = when (prefs.novelOrientation) {
+                "portrait" -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                "landscape" -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                else -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+    }
+    LaunchedEffect(prefs.novelKeepScreenOn) {
+        runCatching {
+            val window = activity?.window ?: return@LaunchedEffect
+            if (prefs.novelKeepScreenOn) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+    LaunchedEffect(prefs.novelBrightness) {
+        runCatching {
+            val window = activity?.window ?: return@LaunchedEffect
+            window.attributes = window.attributes.apply {
+                screenBrightness = if (prefs.novelBrightness < 0f) android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                else prefs.novelBrightness.coerceIn(0.01f, 1f)
+            }
+        }
+    }
+    LaunchedEffect(prefs.novelSpeechRate) {
+        runCatching { tts?.setSpeechRate(prefs.novelSpeechRate.coerceIn(0.2f, 0.8f)) }
+    }
 
     DisposableEffect(Unit) {
         val engine = TextToSpeech(context) { }
+        runCatching { engine.setSpeechRate(prefs.novelSpeechRate.coerceIn(0.2f, 0.8f)) }
         tts = engine
         onDispose {
             speaking = false
@@ -1919,8 +2177,13 @@ fun NovelScreen(
     }
     val accent = if (prefs.novelTheme == "dark" || prefs.novelTheme == "system") colors.primary else Color(0xFF8A5A2B)
 
+    val displayText = remember(document, prefs.novelTranslation, prefs.novelIndent, prefs.novelParagraphGap) {
+        val doc = document
+        if (doc == null) "" else if (prefs.novelTranslation && doc.translation.isNotEmpty()) doc.text
+        else NovelStyleLogic.formatParagraphs(doc.text, prefs.novelIndent, prefs.novelParagraphGap)
+    }
     // 富文本图片（Markdown/HTML 图片标记经 NovelRichText 内联到 BasicText inlineContent）与内联译文。
-    val novelImages = remember(document) { document?.let { NovelRichText.findImages(it.text) } ?: emptyList() }
+    val novelImages = remember(displayText) { NovelRichText.findImages(displayText) }
     val inlineContent = remember(novelImages) {
         novelImages.mapIndexed { index, image ->
             "novel_img_$index" to InlineTextContent(
@@ -1936,19 +2199,35 @@ fun NovelScreen(
             }
         }.toMap()
     }
-    val annotatedBody = remember(document, prefs.novelTranslation, ink, accent, novelImages) {
+    val annotatedBody = remember(displayText, document, prefs.novelTranslation, ink, accent, novelImages) {
         val doc = document ?: return@remember AnnotatedString("")
-        NovelRichText.buildAnnotated(doc.text, novelImages, doc.translation, prefs.novelTranslation, accent)
+        NovelRichText.buildAnnotated(
+            displayText, novelImages,
+            if (displayText == doc.text) doc.translation else emptyList(),
+            prefs.novelTranslation, accent,
+        )
     }
-    val paragraphText = remember(document, prefs.novelTranslation, novelImages) {
+    val paragraphText = remember(displayText, document, prefs.novelTranslation, novelImages) {
         val doc = document ?: return@remember ""
-        NovelRichText.paragraphText(doc.text, novelImages, doc.translation, prefs.novelTranslation)
+        NovelRichText.paragraphText(
+            displayText, novelImages,
+            if (displayText == doc.text) doc.translation else emptyList(),
+            prefs.novelTranslation,
+        )
     }
 
     val novelTextStyle = TextStyle(
         color = ink,
         fontSize = prefs.novelFontSize.sp,
         lineHeight = (prefs.novelFontSize * prefs.novelLineHeight).sp,
+        letterSpacing = prefs.novelLetterSpacing.sp,
+        fontFamily = when (prefs.novelFont) {
+            "serif" -> FontFamily.Serif
+            "monospace" -> FontFamily.Monospace
+            else -> FontFamily.SansSerif
+        },
+        fontWeight = if (prefs.novelBold) FontWeight.Bold else FontWeight.Normal,
+        textAlign = if (prefs.novelJustify) TextAlign.Justify else TextAlign.Start,
     )
     val paged = prefs.novelMode == "paged"
     val pagerState = rememberPagerState { pages.size.coerceAtLeast(1) }
@@ -1983,6 +2262,34 @@ fun NovelScreen(
             }
         }
     }
+    fun addBookmark() {
+        if (notesBusy) return
+        notesBusy = true
+        noteError = null
+        val now = System.currentTimeMillis()
+        val uid = "${work.source}:${work.id}"
+        scope.launch {
+            try {
+                val offset = currentNoteOffset().coerceAtLeast(0L)
+                val entry = uniffi.park_ffi.NovelNote(
+                    java.util.UUID.randomUUID().toString(), uid, activeChapter, offset,
+                    noteQuoteAt(offset), "书签", now,
+                )
+                notes = withContext(Dispatchers.IO) {
+                    runtime.store.changeNovelNote(ChapterKey(work.source, work.id, activeChapter), entry, null, false)
+                    runtime.store.novelWorkNotes(work.source, work.id)
+                }
+                notesOpen = true
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (t: Throwable) {
+                noteError = "书签保存失败：${novelNoteError(t)}"
+            } finally {
+                notesBusy = false
+            }
+        }
+    }
+
     fun writeNovelNote(existing: uniffi.park_ffi.NovelNote?, remove: Boolean) {
         if (notesBusy) return
         val content = noteDraft.trim()
@@ -2152,20 +2459,22 @@ fun NovelScreen(
     fun turnPage(delta: Int, byKey: Boolean = false): Boolean {
         if (paged) {
             val target = (pagerState.currentPage + delta).coerceIn(0, (pages.size - 1).coerceAtLeast(0))
-            if (target != pagerState.currentPage) scope.launch { pagerState.animateScrollToPage(target) }
+            if (target != pagerState.currentPage) scope.launch {
+                if (prefs.novelAnimate) pagerState.animateScrollToPage(target) else pagerState.scrollToPage(target)
+            }
             return true
         } else {
             val step = maxOf(120f, viewportHeightPx * 0.82f)
             scope.launch {
                 val target = (scrollState.value + delta * step).coerceIn(0f, scrollState.maxValue.toFloat())
-                scrollState.animateScrollTo(target.toInt())
+                if (prefs.novelAnimate) scrollState.animateScrollTo(target.toInt()) else scrollState.scrollTo(target.toInt())
             }
             return true
         }
     }
 
-    // 音量键翻页（沿用旧版 volumeKeyPaging 语义）。
-    RegisterVolumeKeys(prefs.volumeKeyPaging) { key ->
+    // 音量键翻页（沿用旧版 novelVolumeKeys 语义）。
+    RegisterVolumeKeys(prefs.novelVolumeKeys) { key ->
         when (key) {
             android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> turnPage(1)
             android.view.KeyEvent.KEYCODE_VOLUME_UP -> turnPage(-1)
@@ -2235,7 +2544,12 @@ fun NovelScreen(
                     )
                     val chapterTitle = chapters.firstOrNull { it.id == activeChapter }?.title
                     if (!chapterTitle.isNullOrBlank()) {
-                        Text(chapterTitle, color = ink.copy(alpha = 0.65f), style = MiuixTheme.textStyles.footnote2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            chapterTitle + if (prefs.novelShowStatus) {
+                                " · 已读 ${if (savedPageCount > 0) "${savedPage + 1}/$savedPageCount" else "${savedPage + 1}"}"
+                            } else "",
+                            color = ink.copy(alpha = 0.65f), style = MiuixTheme.textStyles.footnote2, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
                 ParkTextButton(if (speaking) "停止" else "朗读", {
@@ -2275,12 +2589,11 @@ fun NovelScreen(
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ParkButton("重试", { retry++ }, Modifier.height(42.dp))
-                        ParkButton("旧版阅读", { LeeparkLegacyBridge.openLegacy(context) }, Modifier.height(42.dp), primary = false)
                     }
                 }
                 paged -> Column(Modifier.fillMaxSize()) {
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                        val availableWidthPx = with(density) { (maxWidth - 40.dp).toPx().coerceAtLeast(1f) }
+                        val availableWidthPx = with(density) { (maxWidth - (prefs.novelMargin * 2f).dp).toPx().coerceAtLeast(1f) }
                         val availableHeightPx = with(density) { (maxHeight - 24.dp).toPx().coerceAtLeast(1f) }
                         val lineHeightPx = with(density) { (prefs.novelFontSize * prefs.novelLineHeight).sp.toPx() }.coerceAtLeast(1f)
                         val linesPerPage = (availableHeightPx / lineHeightPx).toInt().coerceAtLeast(1)
@@ -2289,7 +2602,11 @@ fun NovelScreen(
                         val imageLines = kotlin.math.ceil(imageHeightPx / lineHeightPx).toInt().coerceAtLeast(1)
                         val novelBlocks = remember(document, prefs.novelTranslation, novelImages, textMeasurer) {
                             val doc = document
-                            if (doc == null) emptyList() else buildNovelBlocks(doc.text, novelImages, doc.translation, prefs.novelTranslation)
+                            if (doc == null) emptyList() else buildNovelBlocks(
+                                displayText, novelImages,
+                                if (displayText == doc.text) doc.translation else emptyList(),
+                                prefs.novelTranslation,
+                            )
                         }
                         val measuredBlocks = remember(novelBlocks, novelTextStyle, availableWidthPx, linesPerPage, imageLines, density, textMeasurer) {
                             paginateBlocks(novelBlocks, linesPerPage, { chunk ->
@@ -2326,15 +2643,19 @@ fun NovelScreen(
                             Box(
                                 Modifier.fillMaxSize().pointerInput(index, pages) {
                                     detectTapGestures { offset ->
-                                        val action = readerTapAction(
+                                        val action = if (!prefs.novelTapToPage) ReaderTapAction.MENU else readerTapAction(
                                             offset.x / size.width.coerceAtLeast(1),
                                             offset.y / size.height.coerceAtLeast(1),
                                             vertical = false,
                                             layoutIndex = prefs.readerTapLayout,
                                         )
                                         when (action) {
-                                            ReaderTapAction.PREV -> if (pagerState.currentPage > 0) scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
-                                            ReaderTapAction.NEXT -> if (pagerState.currentPage < pages.lastIndex) scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+                                            ReaderTapAction.PREV -> if (pagerState.currentPage > 0) scope.launch {
+                                                if (prefs.novelAnimate) pagerState.animateScrollToPage(pagerState.currentPage - 1) else pagerState.scrollToPage(pagerState.currentPage - 1)
+                                            }
+                                            ReaderTapAction.NEXT -> if (pagerState.currentPage < pages.lastIndex) scope.launch {
+                                                if (prefs.novelAnimate) pagerState.animateScrollToPage(pagerState.currentPage + 1) else pagerState.scrollToPage(pagerState.currentPage + 1)
+                                            }
                                             ReaderTapAction.MENU -> settingsOpen = true
                                         }
                                     }
@@ -2344,12 +2665,12 @@ fun NovelScreen(
                                 if (blocks.isEmpty()) {
                                     BasicText(
                                         "（本章没有可显示的正文）",
-                                        modifier = Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
+                                        modifier = Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = prefs.novelMargin.dp, vertical = 12.dp),
                                         style = novelTextStyle,
                                     )
                                 } else {
                                     Column(
-                                        Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
+                                        Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = prefs.novelMargin.dp, vertical = 12.dp),
                                     ) {
                                         blocks.forEach { block ->
                                             when (block.kind) {
@@ -2396,7 +2717,7 @@ fun NovelScreen(
                         Modifier.weight(1f).fillMaxWidth().onSizeChanged { viewportHeightPx = it.height.coerceAtLeast(1) }
                             .pointerInput(paged) {
                                 detectTapGestures { offset ->
-                                    val action = readerTapAction(
+                                    val action = if (!prefs.novelTapToPage) ReaderTapAction.MENU else readerTapAction(
                                         offset.x / size.width.coerceAtLeast(1),
                                         offset.y / size.height.coerceAtLeast(1),
                                         vertical = true,
@@ -2410,7 +2731,7 @@ fun NovelScreen(
                                 }
                             }
                             .verticalScroll(scrollState)
-                            .navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
+                            .navigationBarsPadding().padding(horizontal = prefs.novelMargin.dp, vertical = 12.dp),
                     ) {
                         Text(
                             if (document == null) "" else if (annotatedBody.isNotEmpty()) " " else "（本章没有可显示的正文）",
@@ -2453,6 +2774,9 @@ fun NovelScreen(
                     }
                 }
             }
+        }
+        if (prefs.novelDim > 0f) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = prefs.novelDim.coerceIn(0f, 0.7f))))
         }
         ParkBottomSheet(settingsOpen, { settingsOpen = false }, title = "小说设置") {
             if (settingsOpen) {
@@ -2525,7 +2849,91 @@ fun NovelScreen(
                             ParkChip("${speed.toInt()}", kotlin.math.abs(prefs.novelAutoScroll - speed) < 0.5f) { prefs.changeNovelAutoScroll(speed) }
                         }
                     }
-                    ParkSwitchRow("音量键翻页", "音量上/下键翻页或滚动（设置中可关闭）", prefs.volumeKeyPaging) { prefs.changeVolumeKeyPaging(it) }
+                    ParkSwitchRow("音量键翻页", "音量上/下键翻页或滚动（设置中可关闭）", prefs.novelVolumeKeys) { prefs.changeNovelVolumeKeys(it) }
+                    Text("字体", modifier = Modifier.padding(top = 8.dp), color = colors.onSurface, style = MiuixTheme.textStyles.body1)
+                    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("system" to "系统字体", "serif" to "衬线", "monospace" to "等宽").forEach { (key, label) ->
+                            ParkChip(label, prefs.novelFont == key) { prefs.changeNovelFont(key) }
+                        }
+                    }
+                    Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("字距 ${"%.1f".format(prefs.novelLetterSpacing)}", modifier = Modifier.weight(1f), color = colors.onSurface, style = MiuixTheme.textStyles.body2)
+                        ParkSlider(value = prefs.novelLetterSpacing, onValueChange = { prefs.changeNovelLetterSpacing(it) }, valueRange = 0f..4f, modifier = Modifier.width(150.dp))
+                    }
+                    Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("页边距 ${"%.0f".format(prefs.novelMargin)}", modifier = Modifier.weight(1f), color = colors.onSurface, style = MiuixTheme.textStyles.body2)
+                        ParkSlider(value = prefs.novelMargin, onValueChange = { prefs.changeNovelMargin(it) }, valueRange = 8f..48f, modifier = Modifier.width(150.dp))
+                    }
+                    Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("段间距 ${"%.0f".format(prefs.novelParagraphGap)}", modifier = Modifier.weight(1f), color = colors.onSurface, style = MiuixTheme.textStyles.body2)
+                        ParkSlider(value = prefs.novelParagraphGap, onValueChange = { prefs.changeNovelParagraphGap(it) }, valueRange = 0f..36f, modifier = Modifier.width(150.dp))
+                    }
+                    Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("亮度遮罩 ${"%.0f".format(prefs.novelDim * 100)}%", modifier = Modifier.weight(1f), color = colors.onSurface, style = MiuixTheme.textStyles.body2)
+                        ParkSlider(value = prefs.novelDim, onValueChange = { prefs.changeNovelDim(it) }, valueRange = 0f..0.7f, modifier = Modifier.width(150.dp))
+                    }
+                    ParkSwitchRow(
+                        "亮度跟随系统",
+                        if (prefs.novelBrightness < 0f) "使用系统亮度" else "当前亮度 ${(prefs.novelBrightness * 100).toInt()}%",
+                        prefs.novelBrightness >= 0f,
+                    ) { on -> prefs.changeNovelBrightness(if (on) 0.5f else -1f) }
+                    if (prefs.novelBrightness >= 0f) {
+                        Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("屏幕亮度 ${(prefs.novelBrightness * 100).toInt()}%", modifier = Modifier.weight(1f), color = colors.onSurface, style = MiuixTheme.textStyles.body2)
+                            ParkSlider(value = prefs.novelBrightness, onValueChange = { prefs.changeNovelBrightness(it) }, valueRange = 0f..1f, modifier = Modifier.width(150.dp))
+                        }
+                    }
+                    Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("朗读速度 ${"%.1f".format(prefs.novelSpeechRate)}", modifier = Modifier.weight(1f), color = colors.onSurface, style = MiuixTheme.textStyles.body2)
+                        ParkSlider(value = prefs.novelSpeechRate, onValueChange = { prefs.changeNovelSpeechRate(it) }, valueRange = 0.2f..0.8f, modifier = Modifier.width(150.dp))
+                    }
+                    ParkSwitchRow("粗体", null, prefs.novelBold) { prefs.changeNovelBold(it) }
+                    ParkSwitchRow("两端对齐", null, prefs.novelJustify) { prefs.changeNovelJustify(it) }
+                    ParkSwitchRow("首行缩进", "无译文时对段落首行缩进", prefs.novelIndent) { prefs.changeNovelIndent(it) }
+                    ParkSwitchRow("显示阅读状态", null, prefs.novelShowStatus) { prefs.changeNovelShowStatus(it) }
+                    ParkSwitchRow("保持屏幕常亮", null, prefs.novelKeepScreenOn) { prefs.changeNovelKeepScreenOn(it) }
+                    ParkSwitchRow("点击翻页", null, prefs.novelTapToPage) { prefs.changeNovelTapToPage(it) }
+                    ParkSwitchRow("翻页动画", null, prefs.novelAnimate) { prefs.changeNovelAnimate(it) }
+                    Text("屏幕方向", modifier = Modifier.padding(top = 8.dp), color = colors.onSurface, style = MiuixTheme.textStyles.body1)
+                    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ParkChip("自动", prefs.novelOrientation == "auto") { prefs.changeNovelOrientation("auto") }
+                        ParkChip("竖屏", prefs.novelOrientation == "portrait") { prefs.changeNovelOrientation("portrait") }
+                        ParkChip("横屏", prefs.novelOrientation == "landscape") { prefs.changeNovelOrientation("landscape") }
+                    }
+                    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ParkButton(if (offlineBusy) "离线中…" else "整本离线", {
+                            if (!offlineBusy && chapters.isNotEmpty()) {
+                                offlineBusy = true; offlineMessage = null
+                                scope.launch {
+                                    try {
+                                        val detail = JSONObject().apply {
+                                            put("id", work.id); put("title", work.title)
+                                            put("contentDomain", work.category.ifBlank { "novel" })
+                                            put("chapters", JSONArray().apply {
+                                                chapters.forEach { ch ->
+                                                    put(JSONObject().put("id", ch.id).put("title", ch.title))
+                                                }
+                                            })
+                                        }
+                                        offlineMessage = ParkWorkDownload.downloadWork(
+                                            runtime, work, detail.toString(),
+                                            ParkWorkDownload.downloadDirectory(context),
+                                        )
+                                    } catch (cancel: CancellationException) {
+                                        throw cancel
+                                    } catch (t: Throwable) {
+                                        offlineMessage = "整本离线失败：${t.message ?: sourceErrorText(t)}"
+                                    } finally {
+                                        offlineBusy = false
+                                    }
+                                }
+                            }
+                        }, Modifier.height(38.dp), enabled = !offlineBusy && chapters.isNotEmpty(), primary = false)
+                        ParkButton("添加书签", { addBookmark() }, Modifier.height(38.dp), enabled = !notesBusy, primary = false)
+                    }
+                    offlineMessage?.let {
+                        Text(it, modifier = Modifier.padding(top = 4.dp), color = colors.primary, style = MiuixTheme.textStyles.footnote1)
+                    }
                     if (chapters.size > 1) {
                         Text("章节", modifier = Modifier.padding(top = 12.dp), color = colors.onSurface, style = MiuixTheme.textStyles.body1)
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2538,8 +2946,6 @@ fun NovelScreen(
                             }
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    ParkButton("旧版阅读器", { LeeparkLegacyBridge.openLegacy(context) }, Modifier.height(42.dp), primary = false)
                 }
             }
         }
@@ -2788,6 +3194,10 @@ private fun VoiceDirectoryScreen(
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
+    var formFilter by remember { mutableStateOf("all") }
+    var languageFilter by remember { mutableStateOf("all") }
+    var formOptions by remember { mutableStateOf(listOf("all", "audioOnly", "videoOnly", "mixed", "unknown")) }
+    var languageOptions by remember { mutableStateOf(listOf("all", "chineseSpoken", "chineseSubtitled", "foreignOriginal", "unknown")) }
 
     LaunchedEffect(retry) {
         try {
@@ -2827,36 +3237,65 @@ private fun VoiceDirectoryScreen(
         }
     }
 
-    ParkPage("音声", onBack = onBack, actions = {
-        ParkTextButton("旧版", { LeeparkLegacyBridge.openLegacy(context) })
-    }) {
+    ParkPage("音声", onBack = onBack) {
         Column(Modifier.fillMaxSize()) {
             if (sources.isNotEmpty()) {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     sources.forEach { site -> ParkChip(site.name, selected == site.key) { selected = site.key } }
                 }
             }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val labels = mapOf(
+                    "all" to "全部", "audioOnly" to "纯音频", "videoOnly" to "带视频", "mixed" to "音画混合", "unknown" to "未标注",
+                )
+                formOptions.forEach { value ->
+                    ParkChip(labels[value] ?: value, formFilter == value) { formFilter = value }
+                }
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val labels = mapOf(
+                    "all" to "全部语言", "chineseSpoken" to "中文配音", "chineseSubtitled" to "中文字幕", "foreignOriginal" to "外语原版", "unknown" to "未标注",
+                )
+                languageOptions.forEach { value ->
+                    ParkChip(labels[value] ?: value, languageFilter == value) { languageFilter = value }
+                }
+            }
             Text(
-                "目录层级：站点 → 作品 → 轨道（章节） / 字幕轨（详情页的 voiceSubtitles 声明）；播放页内可切换轨道与字幕。",
+                "依据站点提供的标签筛选，未标注的作品可单独查看。目录层级：站点 → 作品 → 轨道（章节） / 字幕轨（详情页的 voiceSubtitles 声明）；播放页内可切换轨道与字幕。",
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
                 color = colors.onSurfaceVariantSummary,
                 style = MiuixTheme.textStyles.footnote1,
             )
+            val shownItems = remember(items, formFilter, languageFilter) {
+                items.filter { work ->
+                    val raw = runCatching { JSONObject(work.rawJson) }.getOrDefault(JSONObject())
+                    VoiceWorkFilterLogic.included(raw, formFilter, languageFilter)
+                }
+            }
             when {
                 loading -> ParkLoading("正在加载音声目录…")
                 error != null -> ParkError(error ?: "", onRetry = { retry++ })
                 items.isEmpty() -> ParkEmpty("这个站点暂时没有音声作品")
+                shownItems.isEmpty() -> ParkEmpty("当前筛选条件下没有匹配的音声作品")
                 else -> LazyColumn(
                     Modifier.fillMaxSize().navigationBarsPadding(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    listItems(items, key = { "${it.source}:${it.id}" }) { work ->
+                    listItems(shownItems, key = { "${it.source}:${it.id}" }) { work ->
                         ParkCard(onClick = { onOpenWork(work) }) {
                             Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 ParkCover(work.cover, Modifier.size(width = 64.dp, height = 64.dp).clip(RoundedCornerShape(12.dp)), work.title)
                                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
                                     Text(work.title, color = colors.onSurface, style = MiuixTheme.textStyles.body1, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    val raw = remember(work.rawJson) { runCatching { JSONObject(work.rawJson) }.getOrDefault(JSONObject()) }
+                                    val labels = listOfNotNull(
+                                        VoiceWorkFilterLogic.formLabel(VoiceWorkFilterLogic.form(raw)),
+                                        VoiceWorkFilterLogic.languageLabel(VoiceWorkFilterLogic.language(raw)),
+                                    )
+                                    if (labels.isNotEmpty()) {
+                                        Text(labels.joinToString(" · "), modifier = Modifier.padding(top = 2.dp), color = colors.primary, style = MiuixTheme.textStyles.footnote2, maxLines = 1)
+                                    }
                                     Text(
                                         work.summary.ifBlank { work.source }.take(80),
                                         modifier = Modifier.padding(top = 3.dp),
@@ -2906,6 +3345,10 @@ private fun VoicePlayerScreen(
     var subtitleError by remember { mutableStateOf<String?>(null) }
     var listOpen by remember { mutableStateOf(false) }
     var autoNext by remember { mutableStateOf(true) }
+    var joined by remember { mutableStateOf(false) }
+    var sequenceOpen by remember { mutableStateOf(false) }
+    var pendingSeekMs by remember { mutableStateOf(0L) }
+    val trackDurations = remember { androidx.compose.runtime.mutableStateMapOf<String, Long>() }
     var backgroundEnabled by remember { mutableStateOf(prefs.voiceBackground) }
     val player = remember { ExoPlayer.Builder(context).build() }
     val sessionId = "leepark-voice-${work.source}-${work.id}"
@@ -2949,6 +3392,7 @@ private fun VoicePlayerScreen(
     LaunchedEffect(work.source, work.id, retry) {
         tracks = resolveChapters(runtime, db, work)
         if (tracks.isEmpty()) tracks = listOf(ParkChapter("_", "单篇", 0, false, 0, 0, 0, 0))
+        tracks.forEach { ch -> if (ch.duration > 0) trackDurations[ch.id] = ch.duration * 1000L }
         detail = withContext(Dispatchers.IO) {
             runCatching {
                 JSONObject(runtime.browse(work.source, BrowseMethod.DETAIL, JSONArray().put(work.id).toString()).content.orEmpty())
@@ -2957,6 +3401,15 @@ private fun VoicePlayerScreen(
         if (activeTrack.isBlank()) activeTrack = tracks.firstOrNull { !it.read }?.id ?: tracks.first().id
     }
 
+    LaunchedEffect(detail) {
+        val chapters = detail?.optJSONArray("chapters") ?: return@LaunchedEffect
+        for (i in 0 until chapters.length()) {
+            val c = chapters.optJSONObject(i) ?: continue
+            val id = c.optString("id")
+            val dur = c.optLong("duration", 0L)
+            if (id.isNotBlank() && dur > 0L) trackDurations[id] = dur * 1000L
+        }
+    }
     LaunchedEffect(activeTrack, detail) {
         activeSubtitleIds = emptyList()
     }
@@ -3086,6 +3539,10 @@ private fun VoicePlayerScreen(
             player.setMediaItem(MediaItem.fromUri(targetUrl!!))
             player.setPlaybackSpeed(prefs.playbackSpeed)
             player.prepare()
+            if (pendingSeekMs > 0) {
+                runCatching { player.seekTo(pendingSeekMs) }
+                pendingSeekMs = 0L
+            }
             player.playWhenReady = true
             if (backgroundEnabled) {
                 VoicePlaybackService.start(
@@ -3148,12 +3605,16 @@ private fun VoicePlayerScreen(
             position = player.currentPosition.coerceAtLeast(0L)
             val d = player.duration
             duration = if (d > 0) d else 0L
+            if (duration > 0) trackDurations[activeTrack] = duration
             runCatching {
                 if (backgroundEnabled) VoicePlaybackService.setPlaying(sessionId, playing, true)
             }
-            if (player.playbackState == Player.STATE_ENDED && autoNext) {
+            if (player.playbackState == Player.STATE_ENDED && (autoNext || joined)) {
                 val index = tracks.indexOfFirst { it.id == activeTrack }
-                if (index in 0 until tracks.lastIndex) activeTrack = tracks[index + 1].id
+                if (index in 0 until tracks.lastIndex) {
+                    activeTrack = tracks[index + 1].id
+                    pendingSeekMs = 0L
+                }
             }
             delay(500)
         }
@@ -3266,10 +3727,15 @@ private fun VoicePlayerScreen(
         return
     }
 
+    val durationList = tracks.map { ch -> trackDurations[ch.id] ?: (ch.duration * 1000L).coerceAtLeast(0L) }
+    val joinedTotal = VoiceTimelineLogic.total(durationList)
+    val trackIndex = tracks.indexOfFirst { it.id == activeTrack }.coerceAtLeast(0)
+    val joinedPosition = VoiceTimelineLogic.position(trackIndex, position, durationList)
+    val allDurationsKnown = tracks.isNotEmpty() && durationList.all { it > 0L }
     ParkPage(work.title, onBack = onBack, actions = {
         ParkTextButton("离线整轨", { enqueueOffline(folderStack.lastOrNull()?.let { folderNodes[it.optString("id")] ?: it }) }, enabled = !offlineBusy)
         ParkTextButton("目录", { listOpen = true })
-        ParkTextButton("旧版", { LeeparkLegacyBridge.openLegacy(context) })
+        ParkTextButton("序列", { sequenceOpen = true })
     }) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(16.dp),
@@ -3344,14 +3810,35 @@ private fun VoicePlayerScreen(
                 )
             }
             Spacer(Modifier.height(8.dp))
+            val useJoinedTimeline = joined && allDurationsKnown
             ParkProgressBar(
-                position = position, duration = duration,
+                position = if (useJoinedTimeline) joinedPosition else position,
+                duration = if (useJoinedTimeline) joinedTotal else duration,
                 modifier = Modifier.fillMaxWidth(),
-                enabled = url != null && duration > 0,
-            ) { fraction -> if (duration > 0) player.seekTo((duration * fraction).toLong()) }
+                enabled = url != null && ((useJoinedTimeline && joinedTotal > 0) || duration > 0),
+            ) { fraction ->
+                if (useJoinedTimeline && joinedTotal > 0) {
+                    val target = VoiceTimelineLogic.locate((joinedTotal * fraction).toLong(), durationList)
+                    val targetTrack = tracks.getOrNull(target.trackIndex)
+                    if (targetTrack != null) {
+                        if (target.trackIndex == trackIndex) {
+                            runCatching { player.seekTo(target.trackOffsetMs) }
+                        } else {
+                            pendingSeekMs = target.trackOffsetMs
+                            activeTrack = targetTrack.id
+                        }
+                    }
+                } else if (duration > 0) {
+                    runCatching { player.seekTo((duration * fraction).toLong()) }
+                }
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatDuration(position), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
-                Text(formatDuration(duration), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
+                Text(
+                    formatDuration(if (useJoinedTimeline) joinedPosition else position) +
+                        if (joined) " · ${if (useJoinedTimeline) "拼接播放" else "拼接准备"}" else "",
+                    color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2,
+                )
+                Text(formatDuration(if (useJoinedTimeline) joinedTotal else duration), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
             }
             Spacer(Modifier.height(6.dp))
             Row(
@@ -3379,6 +3866,8 @@ private fun VoicePlayerScreen(
                     player.setPlaybackSpeed(next)
                 }
                 ParkChip("自动连播", autoNext) { autoNext = !autoNext }
+                ParkChip("拼接播放", joined) { joined = !joined }
+                ParkChip("序列面板", false) { sequenceOpen = true }
                 ParkChip("后台播放", backgroundEnabled) {
                     backgroundEnabled = !backgroundEnabled
                     prefs.changeVoiceBackground(backgroundEnabled)
@@ -3565,6 +4054,34 @@ private fun VoicePlayerScreen(
                 }
             }
         }
+        ParkBottomSheet(sequenceOpen, { sequenceOpen = false }, title = "播放序列") {
+            if (sequenceOpen) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ParkChip("分集播放", !joined) { joined = false }
+                        ParkChip("拼接播放", joined) { joined = true }
+                    }
+                    Text(
+                        "总时长 ${formatDuration(joinedTotal)} · 已播放 ${formatDuration(joinedPosition)}",
+                        modifier = Modifier.padding(top = 6.dp),
+                        color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2,
+                    )
+                    tracks.forEachIndexed { idx, ch ->
+                        val dur = trackDurations[ch.id] ?: (ch.duration * 1000L)
+                        ParkRow(
+                            title = ch.title,
+                            summary = (if (dur > 0) formatDuration(dur) else "时长未知") + if (ch.id == activeTrack) " · 当前" else "",
+                            enabled = ch.id != activeTrack,
+                            onClick = {
+                                pendingSeekMs = 0L
+                                activeTrack = ch.id
+                                sequenceOpen = false
+                            },
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -3677,7 +4194,6 @@ private fun VoiceAttachmentPreviewScreen(
         onBack = onBack,
         actions = {
             ParkTextButton("保存附件", onSave)
-            ParkTextButton("旧版", { LeeparkLegacyBridge.openLegacy(context) })
         },
     ) {
         when {
@@ -3941,11 +4457,30 @@ fun GameScreen(runtime: LeeParkRuntime, prefs: ParkPrefs, work: ParkWork, onBack
     var saveStatus by remember { mutableStateOf<String?>(null) }
     var pendingSaveImport by remember { mutableStateOf<JSONObject?>(null) }
     var replyConfirm by remember { mutableStateOf<Pair<JSONObject, JSONObject>?>(null) }
+    var replyRemember by remember { mutableStateOf(false) }
+    var copiedField by remember { mutableStateOf<String?>(null) }
     var showVirtualKeys by remember { mutableStateOf(false) }
     var entriesFromCache by remember { mutableStateOf(false) }
     var versionNotice by remember { mutableStateOf<String?>(null) }
     var cachedResources by remember { mutableStateOf<Map<String, GameResourceCache.Entry>>(emptyMap()) }
     val downloadDir = remember { java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "downloads").apply { mkdirs() } }
+    fun copyGameText(label: String, value: String) {
+        if (value.isBlank()) return
+        runCatching {
+            val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+            cm?.setPrimaryClip(android.content.ClipData.newPlainText(label, value))
+            copiedField = label
+            android.widget.Toast.makeText(context, "已复制$label", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    fun openGameUrl(url: String) {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return
+        runCatching {
+            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure {
+            android.widget.Toast.makeText(context, "无法打开链接，请复制后手动打开", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
     val flashHtml = remember(game) {
         val current = game ?: return@remember null
         runCatching {
@@ -4217,8 +4752,9 @@ fun GameScreen(runtime: LeeParkRuntime, prefs: ParkPrefs, work: ParkWork, onBack
                 resolveError = "该渠道需要原站回复确认，缺少回复文本"
                 return
             }
-            if (confirmedReply == null) {
+            if (confirmedReply == null && work.source !in prefs.replyWithoutAsking) {
                 // 需要原站回复确认：先展示将提交的回复文本，用户确认后再解析。
+                replyRemember = false
                 replyConfirm = entry to channel
                 return
             }
@@ -4343,7 +4879,6 @@ fun GameScreen(runtime: LeeParkRuntime, prefs: ParkPrefs, work: ParkWork, onBack
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ParkButton("重试", { retry++ }, Modifier.height(44.dp))
                     ParkButton("游戏资源", { resourceOpen = true; loadResources() }, Modifier.height(44.dp), primary = false)
-                    ParkButton("旧版", { LeeparkLegacyBridge.openLegacy(context) }, Modifier.height(44.dp), primary = false)
                     ParkButton("返回", onBack, Modifier.height(44.dp), primary = false)
                 }
             }
@@ -4421,7 +4956,6 @@ fun GameScreen(runtime: LeeParkRuntime, prefs: ParkPrefs, work: ParkWork, onBack
                         ParkTextButton("资源", { resourceOpen = true; loadResources() }, color = Color.White)
                         ParkTextButton("存档", { saveMenu = true }, enabled = webReady && !saveBusy, color = Color.White)
                         ParkTextButton("按键", { showVirtualKeys = !showVirtualKeys }, color = if (showVirtualKeys) colors.primary else Color.White)
-                        ParkTextButton("旧版", { LeeparkLegacyBridge.openLegacy(context) }, color = Color.White)
                         ParkTextButton("隐藏", { showBar = false }, color = Color.White)
                     }
                 } else {
@@ -4570,17 +5104,62 @@ fun GameScreen(runtime: LeeParkRuntime, prefs: ParkPrefs, work: ParkWork, onBack
                     if (resolveLoading) Text("正在解析下载链接…", color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1, modifier = Modifier.padding(top = 8.dp))
                     resolveError?.let { Text(it, color = colors.error, style = MiuixTheme.textStyles.footnote1, modifier = Modifier.padding(top = 8.dp)) }
                     actionMessage?.let { Text("✓ $it", color = colors.primary, style = MiuixTheme.textStyles.footnote1, modifier = Modifier.padding(top = 8.dp)) }
-                    resolvedDetails?.let { details ->
+                    val detailsText = resolvedDetails
+                    if (detailsText != null) {
+                        val parsed = remember(detailsText) { GameLinkLogic.parse(detailsText) }
                         Text("已解析资源详情", modifier = Modifier.padding(top = 10.dp), color = colors.onSurface, style = MiuixTheme.textStyles.body1)
-                        Text(
-                            details.take(2500),
-                            modifier = Modifier.padding(top = 4.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(colors.secondaryContainer).padding(8.dp),
-                            color = colors.onSecondaryContainer,
-                            style = MiuixTheme.textStyles.footnote2,
-                        )
-                        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ParkButton(if (actionBusy) "处理中…" else "后台下载队列", { queueDownload() }, Modifier.height(42.dp), enabled = !actionBusy)
-                            ParkButton("导出到本地", { exportDownload() }, Modifier.height(42.dp), enabled = !actionBusy, primary = false)
+                        if (parsed.urls.isNotEmpty()) {
+                            parsed.urls.forEachIndexed { idx, url ->
+                                Column(
+                                    Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(8.dp))
+                                        .background(colors.secondaryContainer).padding(8.dp),
+                                ) {
+                                    Text("链接 ${idx + 1}" + if (parsed.direct) "（直链）" else "", color = colors.onSecondaryContainer, style = MiuixTheme.textStyles.footnote2)
+                                    Text(url, modifier = Modifier.padding(top = 2.dp), color = colors.onSurface, style = MiuixTheme.textStyles.footnote2)
+                                    val code = parsed.codeAt(idx)
+                                    if (code.isNotBlank()) {
+                                        Text("提取码：$code", modifier = Modifier.padding(top = 2.dp), color = colors.onSurface, style = MiuixTheme.textStyles.footnote2)
+                                    }
+                                    Row(Modifier.padding(top = 2.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        ParkTextButton("复制链接", { copyGameText("链接", url) })
+                                        if (url.startsWith("http://") || url.startsWith("https://")) {
+                                            ParkTextButton("打开链接", { openGameUrl(url) })
+                                        }
+                                        if (code.isNotBlank()) ParkTextButton("复制提取码", { copyGameText("提取码", code) })
+                                    }
+                                }
+                            }
+                            if (parsed.archivePassword.isNotBlank()) {
+                                Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "解压密码：${parsed.archivePassword}",
+                                        modifier = Modifier.weight(1f), color = colors.onSurface, style = MiuixTheme.textStyles.footnote1,
+                                    )
+                                    ParkTextButton("复制解压密码", { copyGameText("解压密码", parsed.archivePassword) })
+                                }
+                            }
+                            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ParkTextButton("复制全部链接与密码", {
+                                    copyGameText("全部链接与密码", parsed.allText(selectedEntry?.optString("title").orEmpty().ifBlank { work.title }))
+                                })
+                                copiedField?.let { Text("已复制：$it", color = colors.primary, style = MiuixTheme.textStyles.footnote2) }
+                            }
+                            if (!parsed.direct) {
+                                Text("该渠道为外部链接：复制链接和密码后可在电脑浏览器下载。", modifier = Modifier.padding(top = 4.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
+                            }
+                        } else {
+                            Text(
+                                detailsText.take(2500),
+                                modifier = Modifier.padding(top = 4.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(colors.secondaryContainer).padding(8.dp),
+                                color = colors.onSecondaryContainer,
+                                style = MiuixTheme.textStyles.footnote2,
+                            )
+                        }
+                        if (parsed.urls.isEmpty() || parsed.direct) {
+                            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ParkButton(if (actionBusy) "处理中…" else "后台下载队列", { queueDownload() }, Modifier.height(42.dp), enabled = !actionBusy)
+                                ParkButton("导出到本地", { exportDownload() }, Modifier.height(42.dp), enabled = !actionBusy, primary = false)
+                            }
                         }
                     }
                     Text("已保存/下载中的游戏资源（${downloads.size}）", modifier = Modifier.padding(top = 12.dp), color = colors.onSurface, style = MiuixTheme.textStyles.body1)
@@ -4648,8 +5227,6 @@ fun GameScreen(runtime: LeeParkRuntime, prefs: ParkPrefs, work: ParkWork, onBack
                         modifier = Modifier.padding(top = 8.dp),
                         color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2,
                     )
-                    Spacer(Modifier.height(8.dp))
-                    ParkButton("旧版游戏资源页", { LeeparkLegacyBridge.openLegacy(context) }, Modifier.height(42.dp), primary = false)
                 }
             }
         }
@@ -4712,20 +5289,36 @@ fun GameScreen(runtime: LeeParkRuntime, prefs: ParkPrefs, work: ParkWork, onBack
             onDismiss = { pendingSaveImport = null },
         )
         val replyPair = replyConfirm
-        ParkDialog(
-            show = replyPair != null,
-            title = "需要原站回复确认",
-            message = "该渠道要求先提交回复内容：\n${replyPair?.second?.optString("replyText")?.take(500).orEmpty()}\n\n确认后将携带此回复解析下载链接。",
-            confirm = "确认并解析",
-            onConfirm = {
-                val pair = replyPair
-                if (pair != null) {
-                    replyConfirm = null
-                    resolveEntry(pair.first, pair.second, pair.second.optString("replyText"))
+        ParkBottomSheet(replyPair != null, { replyConfirm = null }, title = "需要原站回复确认") {
+            if (replyPair != null) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    Text(
+                        "该渠道要求先提交回复内容：\n${replyPair.second.optString("replyText").take(500)}\n\n确认后将携带此回复解析下载链接。",
+                        color = colors.onSurface, style = MiuixTheme.textStyles.body2,
+                    )
+                    ParkCheckboxRow(
+                        title = "这个站点不再询问",
+                        summary = "仅记住本机偏好；仍会在点击渠道时公开回复",
+                        checked = replyRemember,
+                        onCheckedChange = { replyRemember = it },
+                    )
+                    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ParkButton("取消", { replyConfirm = null }, Modifier.weight(1f).height(40.dp), primary = false)
+                        ParkButton("确认并解析", {
+                            val pair = replyPair
+                            replyConfirm = null
+                            if (replyRemember) {
+                                prefs.rememberReplyWithoutAsking(work.source)
+                                scope.launch(Dispatchers.IO) {
+                                    runCatching { runtime.store.rememberGameReply(work.source) }
+                                }
+                            }
+                            resolveEntry(pair.first, pair.second, pair.second.optString("replyText"))
+                        }, Modifier.weight(1f).height(40.dp))
+                    }
                 }
-            },
-            onDismiss = { replyConfirm = null },
-        )
+            }
+        }
     }
 }
 
@@ -4735,6 +5328,8 @@ internal data class AlbumMediaItem(
     val previewUrl: String,
     val resourceJson: String?,
     val fallbackWorkResource: Boolean = false,
+    val previewOnly: Boolean = false,
+    val locked: Boolean = false,
 )
 
 internal fun parseAlbumMedia(work: ParkWork): List<AlbumMediaItem> {
@@ -4756,12 +5351,27 @@ internal fun parseAlbumMedia(work: ParkWork): List<AlbumMediaItem> {
             .firstOrNull().orEmpty()
         val resource = m.optJSONObject("previewResource")?.toString()
         if (preview.isNotBlank() || resource != null) {
-            out.add(AlbumMediaItem(id, type, preview, resource))
+            out.add(
+                AlbumMediaItem(
+                    id, type, preview, resource,
+                    previewOnly = m.optBoolean("previewOnly", false) || obj.optBoolean("previewOnly", false),
+                    locked = m.optBoolean("locked", false) || obj.optBoolean("locked", false),
+                ),
+            )
         }
     }
     if (out.isEmpty()) {
-        if (work.cover.isNotBlank()) out.add(AlbumMediaItem("cover", "image", work.cover, null))
-        else out.add(AlbumMediaItem("_", "image", "", null, fallbackWorkResource = true))
+        if (work.cover.isNotBlank()) out.add(
+            AlbumMediaItem("cover", "image", work.cover, null,
+                previewOnly = obj.optBoolean("previewOnly", false),
+                locked = obj.optBoolean("locked", false),
+            ),
+        ) else out.add(
+            AlbumMediaItem("_", "image", "", null, fallbackWorkResource = true,
+                previewOnly = obj.optBoolean("previewOnly", false),
+                locked = obj.optBoolean("locked", false),
+            ),
+        )
     }
     return out
 }
@@ -4875,6 +5485,21 @@ fun AlbumScreen(
     var dateToMs by remember { mutableStateOf<Long?>(null) }
     var collapseGroups by remember { mutableStateOf(prefs.albumCollapsed) }
     var datePickerTarget by remember { mutableStateOf<String?>(null) }
+    var showBlocked by remember { mutableStateOf(false) }
+    var blockSettings by remember { mutableStateOf(JSONObject()) }
+    val scrollKey = "album:${screen.source ?: ""}:${screen.work?.let { it.source + ":" + it.id } ?: ""}"
+    val scrollStart = remember(scrollKey) { ParkAlbumScrollMemory.read(scrollKey) }
+    val gridState = rememberLazyGridState(scrollStart.first, scrollStart.second)
+    LaunchedEffect(Unit) {
+        blockSettings = withContext(Dispatchers.IO) {
+            runCatching { JSONObject(java.io.File(context.filesDir, "park/settings.json").readText()) }.getOrDefault(JSONObject())
+        }
+    }
+    DisposableEffect(gridState, scrollKey) {
+        onDispose {
+            ParkAlbumScrollMemory.save(scrollKey, gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset)
+        }
+    }
 
     fun parsePage(key: String, content: String): Triple<List<ParkWork>, String, Boolean> {
         val root = runCatching { JSONObject(content) }.getOrNull()
@@ -4976,8 +5601,12 @@ fun AlbumScreen(
         }
     }
 
-    val displayItems = remember(visibleItems, collapseGroups, mediaFilter) {
-        buildAlbumEntries(visibleItems, mediaFilter, collapseGroups)
+    val shownWorks = remember(visibleItems, showBlocked, blockSettings) {
+        if (showBlocked || blockSettings.length() == 0) visibleItems
+        else visibleItems.filter { !ParkBlocklist.isBlocked(blockSettings, it) }
+    }
+    val displayItems = remember(shownWorks, collapseGroups, mediaFilter) {
+        buildAlbumEntries(shownWorks, mediaFilter, collapseGroups)
     }
 
     Box(Modifier.fillMaxSize().background(ParkSurfaces.page(colors))) {
@@ -4989,7 +5618,6 @@ fun AlbumScreen(
             ParkPage(
                 title = if (sourceKey != null) "相册 · $sourceKey" else "相册",
                 onBack = onBack,
-                actions = { ParkTextButton("旧版", { LeeparkLegacyBridge.openLegacy(context) }) },
             ) {
                 when {
                     loading -> ParkLoading("正在加载相册列表…")
@@ -5011,6 +5639,7 @@ fun AlbumScreen(
                             ParkChip("每行 ${prefs.albumColumns} 个", false) {
                                 prefs.changeAlbumColumns(if (prefs.albumColumns >= 6) 1 else prefs.albumColumns + 1)
                             }
+                            ParkChip(if (showBlocked) "已显示屏蔽" else "显示屏蔽", showBlocked) { showBlocked = !showBlocked }
                         }
                         Row(
                             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 2.dp),
@@ -5041,7 +5670,7 @@ fun AlbumScreen(
                             }
                         }
                         Text(
-                            "已加载 ${items.size} 项 · 匹配 ${visibleItems.size} 项" +
+                            "已加载 ${items.size} 项 · 匹配 ${shownWorks.size} 项" + 
                                 if (dateQuick == "custom") " · 日期 ${albumFormatDay(dateFromMs)} ~ ${albumFormatDay(dateToMs)}" else "" +
                                 if (hasNext) " · 还有下一页" else " · 已到末尾",
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
@@ -5052,7 +5681,14 @@ fun AlbumScreen(
                             Text(it, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp), color = colors.error, style = MiuixTheme.textStyles.footnote2)
                         }
                         val columns = prefs.albumColumns.coerceIn(1, 6)
+                        val gridLastIndex = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                        LaunchedEffect(gridLastIndex, gridState.layoutInfo.totalItemsCount, hasNext, loadingMore, loading) {
+                            if (gridLastIndex >= 0 && gridLastIndex >= gridState.layoutInfo.totalItemsCount - 6 && hasNext && !loadingMore && !loading) {
+                                loadMore()
+                            }
+                        }
                         LazyVerticalGrid(
+                            state = gridState,
                             columns = GridCells.Fixed(columns),
                             modifier = Modifier.fillMaxSize().navigationBarsPadding(),
                             contentPadding = PaddingValues(10.dp),
@@ -5073,9 +5709,13 @@ fun AlbumScreen(
                                 displayItems,
                                 key = { "${it.work.source}:${it.work.id}:${it.mediaIndex}:${it.media.id}:${it.count}:${collapseGroups}" },
                             ) { entry ->
-                                AlbumGridTile(entry, collapseGroups, colors) {
-                                    selected = entry.work
-                                    selectedIndex = entry.mediaIndex
+                                AlbumGridTile(entry, collapseGroups, colors, runtime) {
+                                    if (screen.work != null) {
+                                        selected = entry.work
+                                        selectedIndex = entry.mediaIndex
+                                    } else {
+                                        onOpenWork(entry.work)
+                                    }
                                 }
                             }
                             if (hasNext) {
@@ -5166,10 +5806,19 @@ internal fun AlbumGridTile(
     entry: AlbumDisplayEntry,
     collapsed: Boolean,
     colors: top.yukonga.miuix.kmp.theme.Colors,
+    runtime: LeeParkRuntime? = null,
     onClick: () -> Unit,
 ) {
     val preview = albumEntryPreview(entry)
     val isVideo = entry.media.kind.equals("video", true)
+    var resourcePath by remember(entry.work.source, entry.media.id, entry.media.resourceJson) { mutableStateOf<String?>(null) }
+    LaunchedEffect(preview, entry.media.resourceJson, runtime) {
+        if (preview.isBlank() && entry.media.resourceJson != null && runtime != null) {
+            resourcePath = withContext(Dispatchers.IO) {
+                runCatching { runtime.albumPreview(entry.work.source, entry.media.resourceJson).path() }.getOrNull()
+            }
+        }
+    }
     Box(
         Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(10.dp))
             .background(colors.surfaceContainerHigh).clickable(onClick = onClick),
@@ -5177,6 +5826,8 @@ internal fun AlbumGridTile(
     ) {
         if (preview.isNotBlank()) {
             ParkCover(preview, Modifier.fillMaxSize(), entry.work.title.ifBlank { if (isVideo) "视频" else "图片" })
+        } else if (resourcePath != null) {
+            ParkLocalImage(resourcePath, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         } else {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 ParkIcon(if (isVideo) "play" else "image", colors.onSurfaceVariantSummary, Modifier.size(28.dp))
@@ -5195,6 +5846,13 @@ internal fun AlbumGridTile(
                 Modifier.size(38.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.42f)),
                 contentAlignment = Alignment.Center,
             ) { ParkIcon("play", Color.White, Modifier.size(20.dp)) }
+        }
+        if (entry.media.previewOnly || entry.media.locked) {
+            Box(
+                Modifier.align(Alignment.TopStart).padding(6.dp).size(24.dp).clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center,
+            ) { ParkIcon("lock", Color.White, Modifier.size(14.dp)) }
         }
         if (collapsed && entry.count > 1) {
             Box(
@@ -5331,7 +5989,6 @@ internal fun AlbumPreview(
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ParkButton("重试", { retry++ }, Modifier.height(42.dp))
-                        ParkButton("旧版", { LeeparkLegacyBridge.openLegacy(context) }, Modifier.height(42.dp), primary = false)
                     }
                 }
             } else {
@@ -5361,7 +6018,6 @@ internal fun AlbumPreview(
                 ParkTextButton("筛选", {
                     mediaFilter = when (mediaFilter) { "all" -> "image"; "image" -> "video"; else -> "all" }
                 }, color = Color.White)
-                ParkTextButton("旧版", { LeeparkLegacyBridge.openLegacy(context) }, color = Color.White)
             }
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
                 // 底部缩略图胶片/画廊条：已预加载的预览图或页码

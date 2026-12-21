@@ -379,6 +379,29 @@ class ParkDb(context: Context) : AutoCloseable {
         )
     }
 
+    /** 标记章节已读/未读（对齐 Rust markChaptersRead：未读时清零 last_page 与播放位置）。 */
+    fun setChaptersRead(source: String, workId: String, chapterIds: List<String>, read: Boolean): Boolean = write { db ->
+        if (chapterIds.isEmpty()) return@write
+        val now = System.currentTimeMillis()
+        val placeholders = chapterIds.joinToString(",") { "?" }
+        val args = mutableListOf<Any?>(if (read) 1 else 0)
+        args.add(if (read) now else null)
+        if (!read) args.add(0)
+        args.add(if (!read) 0 else null)
+        args.add(source); args.add(workId)
+        chapterIds.forEach { args.add(it) }
+        db.execSQL(
+            "UPDATE chapters SET read=?, date_read=?" +
+                (if (!read) ", last_page=?" else "") +
+                (if (!read) ", position=?" else "") +
+                " WHERE source=? AND work_id=? AND chapter_id IN ($placeholders)",
+            args.toTypedArray(),
+        )
+    }
+
+    fun setChapterRead(source: String, workId: String, chapterId: String, read: Boolean): Boolean =
+        setChaptersRead(source, workId, listOf(chapterId), read)
+
     fun saveDownload(entry: ParkDownloadEntry): Boolean = write { db ->
         db.execSQL(
             "INSERT OR REPLACE INTO download_tasks(uid,source,json,dir,created_at) VALUES(?,?,?,?,?)",

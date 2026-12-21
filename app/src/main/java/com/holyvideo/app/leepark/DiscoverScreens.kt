@@ -157,9 +157,10 @@ fun DiscoverScreen(
         }
     }
 
-    val categories = remember(sites) {
+    val categories = remember(sites, prefs.domainOrder) {
+        val order = prefs.domainOrder
         sites.map { it.category }.filter { it.isNotBlank() }.distinct()
-            .sortedBy { parkDomainNames[it] ?: it }
+            .sortedWith(compareBy<String>({ key -> order.indexOf(key).let { if (it < 0) Int.MAX_VALUE else it } }, { parkDomainNames[it] ?: it }))
     }
     val shown = remember(sites, domain) {
         sites.filter { (domain == null || it.category == domain) && it.enabled }
@@ -992,20 +993,20 @@ fun SearchScreen(
     onOpenWork: (ParkWork) -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
-    var query by remember { mutableStateOf("") }
+    var query by remember(screen.keyword) { mutableStateOf(screen.keyword) }
     var localResults by remember { mutableStateOf<List<ParkWork>>(emptyList()) }
     var results by remember { mutableStateOf<List<Pair<String, ParkWork>>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var searched by remember { mutableStateOf(false) }
     var sites by remember { mutableStateOf<List<SourceSite>>(emptyList()) }
-    var selectedSource by remember { mutableStateOf<String?>(null) }
+    var selectedSource by remember(screen.source) { mutableStateOf(screen.source) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
         sites = runCatching { withContext(Dispatchers.IO) { SourceSite.parseArray(runtime.discoverySourcesJson()) } }
             .getOrDefault(emptyList())
-            .filter { it.search && it.enabled && !it.unavailable && !it.browserOnly }
+            .filter { it.search && it.enabled && !it.unavailable }
     }
 
     fun runSearch() {
@@ -1028,7 +1029,7 @@ fun SearchScreen(
                                         put("options", JSONObject())
                                         put("common", JSONObject())
                                         put("keyword", word)
-                                        put("filters", JSONObject())
+                                        put("filters", screen.filters ?: JSONObject())
                                     }
                                     val raw = runtime.browse(site.key, BrowseMethod.SEARCH, JSONArray().put(option).toString())
                                     parseBrowseItems(site.key, raw.content.orEmpty()).map { site.name to it }
@@ -1045,6 +1046,10 @@ fun SearchScreen(
                 loading = false
             }
         }
+    }
+
+    LaunchedEffect(screen.keyword, screen.source) {
+        if (screen.keyword.isNotBlank() && !searched && !loading) runSearch()
     }
 
     ParkPage("搜索", onBack = onBack) {

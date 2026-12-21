@@ -63,10 +63,16 @@ import java.io.File
 /** 原生页面路由。 */
 sealed interface ParkScreen {
     data class SourceBrowse(val source: String, val name: String, val type: String = "", val category: String = "") : ParkScreen
-    data class Search(val source: String? = null) : ParkScreen
+    data class Search(val source: String? = null, val keyword: String = "", val filters: JSONObject? = null) : ParkScreen
     data class Detail(val work: ParkWork) : ParkScreen
     data class Reader(val work: ParkWork, val chapterId: String? = null) : ParkScreen
-    data class Video(val work: ParkWork, val chapterId: String? = null) : ParkScreen
+    data class Video(
+        val work: ParkWork,
+        val chapterId: String? = null,
+        val playlist: List<ParkWork>? = null,
+        val playlistIndex: Int = 0,
+        val incognito: Boolean = false,
+    ) : ParkScreen
     data class ShortVideo(val work: ParkWork? = null, val source: String? = null) : ParkScreen
     data class Novel(val work: ParkWork, val chapterId: String? = null) : ParkScreen
     data class Voice(val work: ParkWork? = null, val source: String? = null) : ParkScreen
@@ -97,6 +103,11 @@ val translationLocaleLabels = mapOf(
  * 原生首版偏好：独立 SharedPreferences 保存 UI 状态，并把旧 LeePark 认的键同步写回
  * `park/settings.json`（明文 JSON），保证切回旧 Flutter 界面时阅读模式/列数/下载设置延续。
  */
+val PARK_DOMAIN_ORDER_DEFAULT = listOf(
+    "feed", "doujin", "anime", "aiDrama", "jav", "adult", "shortvideo", "recording",
+    "gallery", "illustration", "game", "onlineGame", "other", "live", "novel", "tavern", "asmr",
+)
+
 class ParkPrefs(context: Context) {
     private val appContext = context.applicationContext
     private val sp = context.getSharedPreferences("leepark_native_prefs", Context.MODE_PRIVATE)
@@ -260,6 +271,85 @@ class ParkPrefs(context: Context) {
     var albumCollapsed by mutableStateOf(sp.getBoolean("albumCollapsed", initialLegacy.optBoolean("albumCollapsed", false)))
         private set
     var albumColumns by mutableIntStateOf(sp.getInt("albumColumns", initialLegacy.optInt("albumColumns", 3)).coerceIn(1, 6))
+        private set
+    // 图片/小说/漫画高级设置：键名与旧 LeePark AppSettings / Rust settings-rules.json 一致。
+    var readerAnimate by mutableStateOf(sp.getBoolean("readerAnimate", initialLegacy.optBoolean("readerAnimate", true)))
+        private set
+    var readerGap by mutableStateOf(sp.getFloat("readerGap", initialLegacy.optDouble("readerGap", 12.0).toFloat()).coerceIn(0f, 100f))
+        private set
+    var readerTapInvertH by mutableStateOf(sp.getBoolean("readerTapInvertH", initialLegacy.optBoolean("readerTapInvertH", false)))
+        private set
+    var readerTapInvertV by mutableStateOf(sp.getBoolean("readerTapInvertV", initialLegacy.optBoolean("readerTapInvertV", false)))
+        private set
+    var readerBackground by mutableStateOf(
+        sp.getString("readerBackground", initialLegacy.optString("readerBackground", "black"))?.takeIf { it in setOf("black", "gray", "white") } ?: "black"
+    )
+        private set
+    var readerOrientation by mutableStateOf(
+        sp.getString("readerOrientation", initialLegacy.optString("readerOrientation", "auto"))?.takeIf { it in setOf("auto", "portrait", "landscape") } ?: "auto"
+    )
+        private set
+    var readerShowPageNumber by mutableStateOf(sp.getBoolean("readerShowPageNumber", initialLegacy.optBoolean("readerShowPageNumber", true)))
+        private set
+    var readerDim by mutableStateOf(sp.getFloat("readerDim", initialLegacy.optDouble("readerDim", 0.0).toFloat()).coerceIn(0f, 0.8f))
+        private set
+    var readerWarm by mutableStateOf(sp.getFloat("readerWarm", initialLegacy.optDouble("readerWarm", 0.0).toFloat()).coerceIn(0f, 0.5f))
+        private set
+    var readerGrayscale by mutableStateOf(sp.getBoolean("readerGrayscale", initialLegacy.optBoolean("readerGrayscale", false)))
+        private set
+    var readerInvert by mutableStateOf(sp.getBoolean("readerInvert", initialLegacy.optBoolean("readerInvert", false)))
+        private set
+    var novelFont by mutableStateOf(
+        sp.getString("novelFont", initialLegacy.optString("novelFont", "serif"))?.takeIf { it in setOf("system", "serif", "monospace") } ?: "serif"
+    )
+        private set
+    var novelLetterSpacing by mutableStateOf(sp.getFloat("novelLetterSpacing", initialLegacy.optDouble("novelLetterSpacing", 0.0).toFloat()).coerceIn(0f, 4f))
+        private set
+    var novelParagraphGap by mutableStateOf(sp.getFloat("novelParagraphGap", initialLegacy.optDouble("novelParagraphGap", 12.0).toFloat()).coerceIn(0f, 36f))
+        private set
+    var novelIndent by mutableStateOf(sp.getBoolean("novelIndent", initialLegacy.optBoolean("novelIndent", true)))
+        private set
+    var novelJustify by mutableStateOf(sp.getBoolean("novelJustify", initialLegacy.optBoolean("novelJustify", false)))
+        private set
+    var novelMargin by mutableStateOf(sp.getFloat("novelMargin", initialLegacy.optDouble("novelMargin", 20.0).toFloat()).coerceIn(8f, 48f))
+        private set
+    var novelBrightness by mutableStateOf(sp.getFloat("novelBrightness", initialLegacy.optDouble("novelBrightness", -1.0).toFloat()).coerceIn(-1f, 1f))
+        private set
+    var novelOrientation by mutableStateOf(
+        sp.getString("novelOrientation", initialLegacy.optString("novelOrientation", "auto"))?.takeIf { it in setOf("auto", "portrait", "landscape") } ?: "auto"
+    )
+        private set
+    var novelBold by mutableStateOf(sp.getBoolean("novelBold", initialLegacy.optBoolean("novelBold", false)))
+        private set
+    var novelDim by mutableStateOf(sp.getFloat("novelDim", initialLegacy.optDouble("novelDim", 0.0).toFloat()).coerceIn(0f, 0.7f))
+        private set
+    var novelAnimate by mutableStateOf(sp.getBoolean("novelAnimate", initialLegacy.optBoolean("novelAnimate", true)))
+        private set
+    var novelShowStatus by mutableStateOf(sp.getBoolean("novelShowStatus", initialLegacy.optBoolean("novelShowStatus", true)))
+        private set
+    var novelKeepScreenOn by mutableStateOf(sp.getBoolean("novelKeepScreenOn", initialLegacy.optBoolean("novelKeepScreenOn", true)))
+        private set
+    var novelVolumeKeys by mutableStateOf(sp.getBoolean("novelVolumeKeys", initialLegacy.optBoolean("novelVolumeKeys", false)))
+        private set
+    var novelTapToPage by mutableStateOf(sp.getBoolean("novelTapToPage", initialLegacy.optBoolean("novelTapToPage", true)))
+        private set
+    var novelSpeechRate by mutableStateOf(sp.getFloat("novelSpeechRate", initialLegacy.optDouble("novelSpeechRate", 0.5).toFloat()).coerceIn(0.2f, 0.8f))
+        private set
+    var incognito by mutableStateOf(sp.getBoolean("incognito", initialLegacy.optBoolean("incognito", false)))
+        private set
+    var domainOrder by mutableStateOf(
+        runCatching {
+            val arr = initialLegacy.optJSONArray("domainOrder")
+            if (arr != null && arr.length() > 0) (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+            else PARK_DOMAIN_ORDER_DEFAULT
+        }.getOrDefault(PARK_DOMAIN_ORDER_DEFAULT)
+    )
+        private set
+    var replyWithoutAsking by mutableStateOf(
+        runCatching {
+            initialLegacy.optJSONArray("replyWithoutAsking")?.let { arr -> (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }.toSet() }.orEmpty()
+        }.getOrDefault(emptySet())
+    )
         private set
 
     private fun translationKeyName(base: String): String {
@@ -516,6 +606,93 @@ class ParkPrefs(context: Context) {
     }
     fun changeVoiceBackground(value: Boolean) {
         voiceBackground = value; sp.edit().putBoolean("voiceBackgroundPlayback", value).apply(); legacyUpdate("voiceBackgroundPlayback", value)
+    }
+    fun changeReaderAnimate(value: Boolean) { readerAnimate = value; sp.edit().putBoolean("readerAnimate", value).apply(); legacyUpdate("readerAnimate", value) }
+    fun changeReaderGap(value: Float) {
+        val v = value.coerceIn(0f, 100f)
+        readerGap = v; sp.edit().putFloat("readerGap", v).apply(); legacyUpdate("readerGap", v.toDouble())
+    }
+    fun changeReaderTapInvertH(value: Boolean) { readerTapInvertH = value; sp.edit().putBoolean("readerTapInvertH", value).apply(); legacyUpdate("readerTapInvertH", value) }
+    fun changeReaderTapInvertV(value: Boolean) { readerTapInvertV = value; sp.edit().putBoolean("readerTapInvertV", value).apply(); legacyUpdate("readerTapInvertV", value) }
+    fun changeReaderBackground(value: String) {
+        val v = value.takeIf { it in setOf("black", "gray", "white") } ?: "black"
+        readerBackground = v; sp.edit().putString("readerBackground", v).apply(); legacyUpdate("readerBackground", v)
+    }
+    fun changeReaderOrientation(value: String) {
+        val v = value.takeIf { it in setOf("auto", "portrait", "landscape") } ?: "auto"
+        readerOrientation = v; sp.edit().putString("readerOrientation", v).apply(); legacyUpdate("readerOrientation", v)
+    }
+    fun changeReaderShowPageNumber(value: Boolean) { readerShowPageNumber = value; sp.edit().putBoolean("readerShowPageNumber", value).apply(); legacyUpdate("readerShowPageNumber", value) }
+    fun changeReaderDim(value: Float) {
+        val v = value.coerceIn(0f, 0.8f)
+        readerDim = v; sp.edit().putFloat("readerDim", v).apply(); legacyUpdate("readerDim", v.toDouble())
+    }
+    fun changeReaderWarm(value: Float) {
+        val v = value.coerceIn(0f, 0.5f)
+        readerWarm = v; sp.edit().putFloat("readerWarm", v).apply(); legacyUpdate("readerWarm", v.toDouble())
+    }
+    fun changeReaderGrayscale(value: Boolean) { readerGrayscale = value; sp.edit().putBoolean("readerGrayscale", value).apply(); legacyUpdate("readerGrayscale", value) }
+    fun changeReaderInvert(value: Boolean) { readerInvert = value; sp.edit().putBoolean("readerInvert", value).apply(); legacyUpdate("readerInvert", value) }
+    fun resetReaderFilters() {
+        readerDim = 0f; readerWarm = 0f; readerGrayscale = false; readerInvert = false
+        sp.edit().putFloat("readerDim", 0f).putFloat("readerWarm", 0f).putBoolean("readerGrayscale", false).putBoolean("readerInvert", false).apply()
+        legacyUpdate("readerDim", 0.0); legacyUpdate("readerWarm", 0.0); legacyUpdate("readerGrayscale", false); legacyUpdate("readerInvert", false)
+    }
+    fun changeNovelFont(value: String) {
+        val v = value.takeIf { it in setOf("system", "serif", "monospace") } ?: "serif"
+        novelFont = v; sp.edit().putString("novelFont", v).apply(); legacyUpdate("novelFont", v)
+    }
+    fun changeNovelLetterSpacing(value: Float) {
+        val v = value.coerceIn(0f, 4f)
+        novelLetterSpacing = v; sp.edit().putFloat("novelLetterSpacing", v).apply(); legacyUpdate("novelLetterSpacing", v.toDouble())
+    }
+    fun changeNovelParagraphGap(value: Float) {
+        val v = value.coerceIn(0f, 36f)
+        novelParagraphGap = v; sp.edit().putFloat("novelParagraphGap", v).apply(); legacyUpdate("novelParagraphGap", v.toDouble())
+    }
+    fun changeNovelIndent(value: Boolean) { novelIndent = value; sp.edit().putBoolean("novelIndent", value).apply(); legacyUpdate("novelIndent", value) }
+    fun changeNovelJustify(value: Boolean) { novelJustify = value; sp.edit().putBoolean("novelJustify", value).apply(); legacyUpdate("novelJustify", value) }
+    fun changeNovelMargin(value: Float) {
+        val v = value.coerceIn(8f, 48f)
+        novelMargin = v; sp.edit().putFloat("novelMargin", v).apply(); legacyUpdate("novelMargin", v.toDouble())
+    }
+    fun changeNovelBrightness(value: Float) {
+        val v = value.coerceIn(-1f, 1f)
+        novelBrightness = v; sp.edit().putFloat("novelBrightness", v).apply(); legacyUpdate("novelBrightness", v.toDouble())
+    }
+    fun changeNovelOrientation(value: String) {
+        val v = value.takeIf { it in setOf("auto", "portrait", "landscape") } ?: "auto"
+        novelOrientation = v; sp.edit().putString("novelOrientation", v).apply(); legacyUpdate("novelOrientation", v)
+    }
+    fun changeNovelBold(value: Boolean) { novelBold = value; sp.edit().putBoolean("novelBold", value).apply(); legacyUpdate("novelBold", value) }
+    fun changeNovelDim(value: Float) {
+        val v = value.coerceIn(0f, 0.7f)
+        novelDim = v; sp.edit().putFloat("novelDim", v).apply(); legacyUpdate("novelDim", v.toDouble())
+    }
+    fun changeNovelAnimate(value: Boolean) { novelAnimate = value; sp.edit().putBoolean("novelAnimate", value).apply(); legacyUpdate("novelAnimate", value) }
+    fun changeNovelShowStatus(value: Boolean) { novelShowStatus = value; sp.edit().putBoolean("novelShowStatus", value).apply(); legacyUpdate("novelShowStatus", value) }
+    fun changeNovelKeepScreenOn(value: Boolean) { novelKeepScreenOn = value; sp.edit().putBoolean("novelKeepScreenOn", value).apply(); legacyUpdate("novelKeepScreenOn", value) }
+    fun changeNovelVolumeKeys(value: Boolean) { novelVolumeKeys = value; sp.edit().putBoolean("novelVolumeKeys", value).apply(); legacyUpdate("novelVolumeKeys", value) }
+    fun changeNovelTapToPage(value: Boolean) { novelTapToPage = value; sp.edit().putBoolean("novelTapToPage", value).apply(); legacyUpdate("novelTapToPage", value) }
+    fun changeNovelSpeechRate(value: Float) {
+        val v = value.coerceIn(0.2f, 0.8f)
+        novelSpeechRate = v; sp.edit().putFloat("novelSpeechRate", v).apply(); legacyUpdate("novelSpeechRate", v.toDouble())
+    }
+    fun changeIncognito(value: Boolean) { incognito = value; sp.edit().putBoolean("incognito", value).apply(); legacyUpdate("incognito", value) }
+    fun changeDomainOrder(ordered: List<String>) {
+        val known = ordered.filter { it in PARK_DOMAIN_ORDER_DEFAULT }.distinct()
+        val next = known + PARK_DOMAIN_ORDER_DEFAULT.filter { it !in known }
+        domainOrder = next
+        val arr = JSONArray().apply { next.forEach { put(it) } }
+        sp.edit().putString("domainOrder", arr.toString()).apply()
+        legacyUpdate("domainOrder", arr)
+    }
+    fun resetDomainOrder() = changeDomainOrder(PARK_DOMAIN_ORDER_DEFAULT)
+    fun rememberReplyWithoutAsking(source: String) {
+        if (source.isBlank()) return
+        val next = replyWithoutAsking + source
+        replyWithoutAsking = next
+        legacyUpdate("replyWithoutAsking", JSONArray().apply { next.forEach { put(it) } })
     }
 }
 
@@ -934,12 +1111,18 @@ private fun ParkScreenHost(
         is ParkScreen.Search -> SearchScreen(runtime, db, prefs, screen, onBack, onOpenWork)
         is ParkScreen.Detail -> DetailScreen(runtime, db, prefs, screen.work, onBack, onPush, onOpenWork)
         is ParkScreen.Reader -> ReaderScreen(runtime, db, prefs, screen.work, screen.chapterId, onBack, onPush)
-        is ParkScreen.Video -> VideoScreen(runtime, db, prefs, screen.work, screen.chapterId, onBack, onPush)
+        is ParkScreen.Video -> VideoScreen(
+            runtime, db, prefs, screen.work, screen.chapterId, onBack, onPush,
+            playlist = screen.playlist,
+            initialPlaylistIndex = screen.playlistIndex,
+            incognito = screen.incognito,
+        )
         is ParkScreen.ShortVideo -> ShortVideoScreen(
             runtime, db, prefs, screen, onBack,
             onOpenDetail = { work -> onOpenWork(work) },
             onOpenSettings = { onPush(ParkScreen.Settings) },
             onOpenSourceSettings = { key -> onPush(ParkScreen.SourceOptions(key)) },
+            onOpenSearch = { key -> onPush(ParkScreen.Search(key)) },
         )
         is ParkScreen.Novel -> NovelScreen(runtime, db, prefs, screen.work, screen.chapterId, onBack)
         is ParkScreen.Voice -> VoiceScreen(runtime, db, prefs, screen, onBack)
@@ -947,7 +1130,11 @@ private fun ParkScreenHost(
         is ParkScreen.Album -> AlbumScreen(runtime, db, prefs, screen, onBack, onOpenWork)
         ParkScreen.Tavern -> TavernScreen(runtime, db, prefs, onBack)
         is ParkScreen.Web -> WebScreen(runtime, screen.url, screen.title, onBack)
-        is ParkScreen.AuthorPlaylist -> AuthorPlaylistScreen(runtime, prefs, screen.work, screen.authorUrl, screen.author, onBack) { work -> onOpenWork(work) }
+        is ParkScreen.AuthorPlaylist -> AuthorPlaylistScreen(
+            runtime, prefs, screen.work, screen.authorUrl, screen.author, onBack,
+            onOpenWork = { work -> onOpenWork(work) },
+            onPush = onPush,
+        )
         is ParkScreen.Comments -> CommentsScreen(runtime, prefs, screen.work, onBack)
         ParkScreen.PluginUpdates -> PluginUpdatesScreen(runtime, prefs, onBack)
         ParkScreen.PluginManager -> PluginManagerScreen(runtime, prefs, onBack)
@@ -974,7 +1161,7 @@ fun LegacyScreen(prefs: ParkPrefs, onBack: () -> Unit, onRefresh: () -> Unit) {
                 Column(Modifier.padding(16.dp)) {
                     Text("原生界面已接入 Rust 核心", color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.title4)
                     Text(
-                        "壳、发现、收藏、下载、设置、搜索、详情、图片阅读器、视频播放器、短视频、小说、音声、游戏、相册、酒馆、网页与迁移入口已改为 Compose + Miuix，并接通 Rust 核心。\n\n以下旧版次级能力仍未完全原生复刻，需临时切回旧界面：标签/作品屏蔽与站点分类顺序、排行榜与以图搜源、作品其他版本/关联内容、阅读器与小说/音声高级设置及音声拼接播放、视频后台/清晰度/播放列表队列、酒馆无痕/摘要/提示词与关联资源导入、跨站收藏迁移、订阅帖子短视频模式与屏蔽预览、备份删除；旧界面仍共享同一 park 书库与设置文件。",
+                        "壳、发现、收藏、下载、设置、搜索、详情、图片阅读器、视频播放器、短视频、小说、音声、游戏、相册、酒馆、网页与迁移入口已改为 Compose + Miuix，并接通 Rust 核心。小说/音声/游戏/相册/短视频/插件管理/单站设置/备份迁移/评论展示与酒馆 AI 等已补齐。\n\n仍保留旧版回退入口的少量次级能力：详情页的更多操作/缩略图/标签屏蔽、阅读器按页保存分享与按作品覆盖阅读模式、订阅帖子的完整媒体画廊缩放与下载、酒馆来源插件资源详情与旧 API Key、作者播单独立总览页、视频播放器少量次级交互；旧界面仍共享同一 park 书库与设置文件。",
                         modifier = Modifier.padding(top = 8.dp),
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         style = MiuixTheme.textStyles.body2,

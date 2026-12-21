@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,8 +21,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -507,18 +511,82 @@ private fun SubscriptionPostsScreen(
     var filter by remember { mutableStateOf("all") }
     var webUrl by remember { mutableStateOf<String?>(null) }
     var albumOpen by remember { mutableStateOf(false) }
-    val supportsAlbum = remember(source) {
-        runCatching {
-            val manifest = JSONObject(runtime.sourceManifestJson(source))
-            manifest.optJSONObject("capabilities")?.optBoolean("album", false) == true
-        }.getOrDefault(false)
+    var shortVideoOpen by remember { mutableStateOf(false) }
+    var settingsOpen by remember { mutableStateOf(false) }
+    var hidePreviews by remember { mutableStateOf(false) }
+    var showBlocked by remember { mutableStateOf(false) }
+    var translateOn by remember { mutableStateOf(false) }
+    var translating by remember { mutableStateOf(false) }
+    var translationError by remember { mutableStateOf<String?>(null) }
+    var translations by remember { mutableStateOf<Map<String, Pair<String, String>>>(emptyMap()) }
+    var blockSettings by remember { mutableStateOf(JSONObject()) }
+    val manifestObj = remember(source) {
+        runCatching { JSONObject(runtime.sourceManifestJson(source)) }.getOrDefault(JSONObject())
+    }
+    val supportsAlbum = remember(manifestObj) {
+        manifestObj.optJSONObject("capabilities")?.optBoolean("album", false) == true
+    }
+    val supportsShortVideoMode = remember(manifestObj) {
+        manifestObj.optString("category") == "other" && manifestObj.optBoolean("postShortVideos", false)
+    }
+    fun reloadBlockSettings() {
+        scope.launch(Dispatchers.IO) {
+            val settings = runCatching { JSONObject(java.io.File(context.filesDir, "park/settings.json").readText()) }.getOrDefault(JSONObject())
+            withContext(Dispatchers.Main) { blockSettings = settings }
+        }
+    }
+    LaunchedEffect(Unit) { reloadBlockSettings() }
+    LaunchedEffect(translateOn, posts) {
+        if (!translateOn || translating || translations.isNotEmpty()) return@LaunchedEffect
+        translating = true; translationError = null
+        try {
+            val map = LinkedHashMap<String, Pair<String, String>>()
+            withContext(Dispatchers.IO) {
+                for (post in posts) {
+                    val t = runCatching {
+                        ParkTranslate.translateLong(runtime, post.title.ifBlank { post.text }, prefs.novelTranslateLocale)
+                    }.getOrNull().orEmpty()
+                    val body = if (post.text.isNotBlank()) runCatching {
+                        ParkTranslate.translateLong(runtime, post.text, prefs.novelTranslateLocale)
+                    }.getOrNull().orEmpty() else ""
+                    if (t.isNotBlank() || body.isNotBlank()) map[post.id] = t to body
+                }
+            }
+            translations = map
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (t: Throwable) {
+            translationError = "帖子翻译失败：${t.message ?: sourceErrorText(t)}"
+        } finally {
+            translating = false
+        }
     }
 
+    if (settingsOpen) {
+        SourceOptionsScreen(
+            runtime = runtime, prefs = prefs, source = source,
+            onBack = { settingsOpen = false; reloadBlockSettings(); reload++ },
+            onSourceChanged = { reload++ },
+        )
+        return
+    }
     if (albumOpen) {
         SubscriptionAlbumScreen(
             runtime = runtime, db = db, prefs = prefs,
             source = source, title = title, target = target,
             onBack = { albumOpen = false },
+            onOpenWork = onOpenWork,
+        )
+        return
+    }
+    if (shortVideoOpen) {
+        SubscriptionPostVideoScreen(
+            runtime = runtime, prefs = prefs, source = source, target = target, title = title,
+            initialPosts = posts,
+            onBack = {
+                shortVideoOpen = false
+                cursor = null; hasNext = false; posts = emptyList(); reload++
+            },
         )
         return
     }
@@ -550,8 +618,15 @@ private fun SubscriptionPostsScreen(
         cursor = null; hasNext = false; posts = emptyList(); reload++
     }
 
-    val visible = remember(posts, filter) {
+    val visible = remember(posts, filter, hidePreviews, showBlocked, blockSettings) {
         posts.filter { post ->
+            val work = ParkWork(
+                source = source, id = post.id, title = post.title, cover = post.media.firstOrNull()?.preview.orEmpty(),
+                mediaKind = "album", rawJson = post.json.toString(),
+            )
+            val blocked = !showBlocked && ParkBlocklist.isBlocked(blockSettings, work)
+            val previewHidden = hidePreviews && SubscriptionExtras.isPreviewOnlyPost(work)
+            if (blocked || previewHidden) return@filter false
             when (filter) {
                 "image" -> post.media.any { it.type == "image" }
                 "video" -> post.media.any { it.type == "video" }
@@ -578,8 +653,11 @@ private fun SubscriptionPostsScreen(
             if (supportsAlbum) {
                 ParkTextButton("相册", { albumOpen = true })
             }
-            ParkTextButton("刷新", { refresh() }, enabled = !loading)
-            ParkTextButton("旧版", { LeeparkLegacyBridge.openLegacy(context) })
+            if (supportsShortVideoMode) {
+                ParkTextButton("短视频", { shortVideoOpen = true })
+            }
+            ParkTextButton("站点设置", { settingsOpen = true })
+            ParkTextButton("刷新", { refresh(); reloadBlockSettings() }, enabled = !loading)
         },
     ) {
         Column(Modifier.fillMaxSize()) {
@@ -590,6 +668,25 @@ private fun SubscriptionPostsScreen(
                 listOf("all" to "全部", "image" to "图片", "video" to "视频", "media" to "含媒体", "text" to "纯文字").forEach { (key, label) ->
                     ParkChip(label, filter == key) { filter = key }
                 }
+                ParkChip(if (hidePreviews) "显示预览" else "隐藏预览", hidePreviews) { hidePreviews = !hidePreviews }
+                ParkChip(if (showBlocked) "屏蔽已显示" else "显示屏蔽", showBlocked) { showBlocked = !showBlocked }
+                ParkChip(
+                    when {
+                        translating -> "翻译中…"
+                        translateOn -> "关闭翻译"
+                        else -> "翻译正文"
+                    },
+                    translateOn,
+                ) {
+                    if (!translating) {
+                        translateOn = !translateOn
+                        if (!translateOn) translations = emptyMap()
+                        translationError = null
+                    }
+                }
+            }
+            translationError?.let {
+                Text(it, modifier = Modifier.padding(horizontal = 20.dp, vertical = 3.dp), color = colors.error, style = MiuixTheme.textStyles.footnote1)
             }
             error?.let {
                 Text(it, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp), color = colors.error, style = MiuixTheme.textStyles.footnote1)
@@ -605,8 +702,13 @@ private fun SubscriptionPostsScreen(
                     items(visible, key = { it.id }) { post ->
                         ParkCard {
                             Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                                if (post.title.isNotBlank()) {
-                                    Text(post.title, color = colors.onSurface, style = MiuixTheme.textStyles.title4)
+                                val translated = if (translateOn) translations[post.id] else null
+                                val shownTitle = translated?.first?.takeIf { it.isNotBlank() } ?: post.title
+                                if (shownTitle.isNotBlank()) {
+                                    Text(shownTitle, color = colors.onSurface, style = MiuixTheme.textStyles.title4)
+                                    if (translated?.first?.isNotBlank() == true && post.title.isNotBlank()) {
+                                        Text("原文：${post.title}", modifier = Modifier.padding(top = 2.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
+                                    }
                                 }
                                 if (post.date.isNotBlank()) {
                                     Text(post.date, modifier = Modifier.padding(top = 2.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
@@ -617,8 +719,12 @@ private fun SubscriptionPostsScreen(
                                         modifier = Modifier.padding(top = 4.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2,
                                     )
                                 }
-                                if (post.text.isNotBlank()) {
-                                    Text(post.text, modifier = Modifier.padding(top = 6.dp), color = colors.onSurface, style = MiuixTheme.textStyles.body2)
+                                val shownText = translated?.second?.takeIf { it.isNotBlank() } ?: post.text
+                                if (shownText.isNotBlank()) {
+                                    Text(shownText, modifier = Modifier.padding(top = 6.dp), color = colors.onSurface, style = MiuixTheme.textStyles.body2)
+                                }
+                                if (translated?.second?.isNotBlank() == true && post.text.isNotBlank()) {
+                                    Text("原文：${post.text.take(160)}", modifier = Modifier.padding(top = 2.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
                                 }
                                 val filteredMedia = post.media.filter { filter == "all" || filter == "media" || it.type == filter || (filter == "image" && it.type != "video") }
                                 if (filteredMedia.isNotEmpty()) {
@@ -713,6 +819,205 @@ private fun SubscriptionMediaTile(
     }
 }
 
+/** 订阅帖子短视频模式：把帖子内 video 媒体展开为竖滑流，使用 openPostVideo 或直链播放。 */
+@Composable
+private fun SubscriptionPostVideoScreen(
+    runtime: LeeParkRuntime,
+    prefs: ParkPrefs,
+    source: String,
+    target: String,
+    title: String,
+    initialPosts: List<SubscriptionPost> = emptyList(),
+    onBack: () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var posts by remember { mutableStateOf(initialPosts) }
+    var cursor by remember { mutableStateOf<String?>(null) }
+    var hasNext by remember { mutableStateOf(true) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val videos = remember(posts) { SubscriptionExtras.flattenPostVideos(source, posts.map { p ->
+        ParkWork(source, p.id, p.title, p.media.firstOrNull()?.preview.orEmpty(), mediaKind = "video", rawJson = p.json.toString())
+    }) }
+    val pagerState = rememberPagerState { videos.size }
+
+    fun loadMore(reset: Boolean) {
+        if (loading) return
+        if (!reset && !hasNext) return
+        if (reset) { cursor = null; hasNext = true; if (videos.isEmpty()) posts = emptyList() }
+        loading = true; error = null
+        scope.launch {
+            try {
+                val params = JSONObject().put("cursor", if (reset) JSONObject.NULL else (cursor ?: JSONObject.NULL))
+                val loaded = withContext(Dispatchers.IO) {
+                    val result = runtime.browse(source, BrowseMethod.SUBSCRIPTION_POSTS, JSONArray().put(target).put(params).toString())
+                    parseSubscriptionPosts(result.content.orEmpty())
+                }
+                posts = if (reset) loaded.first else (posts + loaded.first).distinctBy { it.id }
+                cursor = loaded.second
+                hasNext = loaded.third && cursor != null
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (t: Throwable) {
+                error = sourceErrorText(t)
+            } finally {
+                loading = false
+            }
+        }
+    }
+    LaunchedEffect(initialPosts.isEmpty()) { if (initialPosts.isEmpty()) loadMore(true) }
+    LaunchedEffect(pagerState.currentPage, videos.size, hasNext, loading) {
+        if (videos.isNotEmpty() && pagerState.currentPage >= videos.size - 2 && hasNext && !loading) loadMore(false)
+    }
+    if (videos.isEmpty()) {
+        ParkPage(title.ifBlank { "订阅短视频" }, onBack = onBack) {
+            Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+                if (error != null) ParkError(error ?: "加载失败", onRetry = { loadMore(true) })
+                else if (loading) ParkLoading("正在读取帖子视频…")
+                else ParkEmpty("该订阅目标暂无帖子视频")
+            }
+        }
+        return
+    }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        VerticalPager(state = pagerState, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 0) { index ->
+            val item = videos.getOrNull(index)
+            if (item == null) Box(Modifier.fillMaxSize().background(Color.Black))
+            else SubscriptionShortItem(runtime, prefs, source, item, active = pagerState.currentPage == index)
+        }
+        Row(
+            Modifier.align(Alignment.TopStart).fillMaxWidth().statusBarsPadding().padding(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(42.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color.Black.copy(alpha = 0.4f))
+                    .clickable(onClick = onBack),
+                contentAlignment = Alignment.Center,
+            ) { ParkIcon("back", Color.White, Modifier.size(22.dp)) }
+            Text(
+                "$title · 短视频 ${pagerState.currentPage + 1}/${videos.size}",
+                modifier = Modifier.weight(1f).padding(start = 8.dp),
+                color = Color.White, style = MiuixTheme.textStyles.body2, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SubscriptionShortItem(
+    runtime: LeeParkRuntime,
+    prefs: ParkPrefs,
+    source: String,
+    item: ParkWork,
+    active: Boolean,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val attachment = remember(item.rawJson) {
+        runCatching { JSONObject(item.rawJson).optJSONArray("media")?.optJSONObject(0) ?: JSONObject() }.getOrDefault(JSONObject())
+    }
+    val postId = remember(item.rawJson) { runCatching { JSONObject(item.rawJson).optString("postId").ifBlank { item.id } }.getOrDefault(item.id) }
+    val mediaIndex = remember(item.rawJson) { runCatching { JSONObject(item.rawJson).optInt("postVideoMediaIndex", 0) }.getOrDefault(0) }
+    val episodeId = attachment.optString("episodeId").ifBlank { "media:$mediaIndex" }
+    val directUrl = attachment.optString("url").takeIf { it.startsWith("http://") || it.startsWith("https://") }
+    var location by remember(item.id) { mutableStateOf<String?>(null) }
+    var status by remember(item.id) { mutableStateOf("正在解析帖子视频…") }
+    var playing by remember(item.id) { mutableStateOf(false) }
+    var position by remember(item.id) { mutableStateOf(0L) }
+    var duration by remember(item.id) { mutableStateOf(0L) }
+    var muted by remember { mutableStateOf(prefs.shortMuted) }
+    val player = remember(item.id) { ExoPlayer.Builder(context).build() }
+    DisposableEffect(item.id) {
+        onDispose { runCatching { player.release() } }
+    }
+    LaunchedEffect(item.id, active) {
+        if (!active) {
+            runCatching { player.pause() }
+            return@LaunchedEffect
+        }
+        if (location == null) {
+            status = "正在解析帖子视频…"
+            val resolved = withContext(Dispatchers.IO) {
+                runCatching {
+                    val payload = JSONObject(attachment.toString()).apply {
+                        put("type", "video")
+                        if (optJSONObject("resource") == null && optString("url").isBlank()) put("url", directUrl ?: "")
+                        if (optString("episodeId").isBlank()) put("episodeId", episodeId)
+                    }
+                    val opened = runtime.withRequest { req -> runtime.source.openPostVideo(source, postId, episodeId, payload.toString(), req) }
+                    val loc = opened.location()
+                    runCatching { opened.close() }
+                    loc
+                }.getOrNull()?.takeIf { it.isNotBlank() } ?: directUrl
+            }
+            location = resolved
+            if (resolved == null) {
+                status = "该帖子媒体没有可播放地址"
+                return@LaunchedEffect
+            }
+        }
+        val loc = location ?: return@LaunchedEffect
+        runCatching {
+            if (player.mediaItemCount == 0) {
+                player.setMediaItem(MediaItem.fromUri(loc))
+                player.repeatMode = Player.REPEAT_MODE_ONE
+                player.volume = if (muted) 0f else 1f
+                player.prepare()
+            }
+            player.playWhenReady = true
+        }
+    }
+    LaunchedEffect(active, muted) {
+        runCatching { player.volume = if (muted) 0f else 1f }
+    }
+    LaunchedEffect(item.id) {
+        while (true) {
+            playing = player.isPlaying
+            position = player.currentPosition.coerceAtLeast(0L)
+            duration = player.duration.coerceAtLeast(0L)
+            if (!active && player.isPlaying) runCatching { player.pause() }
+            kotlinx.coroutines.delay(300)
+        }
+    }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        val loc = location
+        if (loc != null) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx -> android.view.SurfaceView(ctx).also { player.setVideoSurfaceView(it) } },
+                update = { player.setVideoSurfaceView(it) },
+            )
+            Box(Modifier.fillMaxSize().clickable {
+                if (player.isPlaying) player.pause() else player.play()
+            })
+            Column(
+                Modifier.align(Alignment.BottomStart).fillMaxWidth().navigationBarsPadding()
+                    .background(Color.Black.copy(alpha = 0.45f)).padding(12.dp),
+            ) {
+                ParkProgressBar(position, duration, Modifier.fillMaxWidth(), enabled = duration > 0) { fraction ->
+                    if (duration > 0) player.seekTo((duration * fraction).toLong())
+                }
+                Text(item.title, color = Color.White, style = MiuixTheme.textStyles.body1, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("$source · 帖子视频", modifier = Modifier.weight(1f), color = Color.White.copy(alpha = 0.8f), style = MiuixTheme.textStyles.footnote2)
+                    ParkTextButton(if (muted) "静音" else "声音", { muted = !muted; prefs.changeShortMuted(muted) }, color = Color.White)
+                    Box(
+                        Modifier.size(42.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color.White.copy(alpha = 0.16f))
+                            .clickable { if (player.isPlaying) player.pause() else player.play() },
+                        contentAlignment = Alignment.Center,
+                    ) { ParkIcon(if (playing) "pause" else "play", Color.White, Modifier.size(20.dp)) }
+                }
+            }
+        } else {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(status, color = Color.White, style = MiuixTheme.textStyles.body2, textAlign = TextAlign.Center)
+            }
+        }
+    }
+}
+
 /** 订阅相册（Rust BrowseMethod.SUBSCRIPTION_MEDIA）：旧版 openMediaAlbum 订阅模式的原生实现。 */
 @Composable
 private fun SubscriptionAlbumScreen(
@@ -723,8 +1028,10 @@ private fun SubscriptionAlbumScreen(
     title: String,
     target: String,
     onBack: () -> Unit,
+    onOpenWork: (ParkWork) -> Unit = {},
 ) {
     val colors = MiuixTheme.colorScheme
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var works by remember { mutableStateOf<List<ParkWork>>(emptyList()) }
     var page by remember { mutableIntStateOf(0) }
@@ -740,8 +1047,21 @@ private fun SubscriptionAlbumScreen(
     var dateFromMs by remember { mutableStateOf<Long?>(null) }
     var dateToMs by remember { mutableStateOf<Long?>(null) }
     var datePickerTarget by remember { mutableStateOf<String?>(null) }
-    var selectedWork by remember { mutableStateOf<ParkWork?>(null) }
-    var selectedIndex by remember { mutableIntStateOf(0) }
+    var showBlocked by remember { mutableStateOf(false) }
+    var blockSettings by remember { mutableStateOf(JSONObject()) }
+    val scrollKey = "subalbum:$source:$target"
+    val scrollStart = remember(scrollKey) { ParkAlbumScrollMemory.read(scrollKey) }
+    val gridState = rememberLazyGridState(scrollStart.first, scrollStart.second)
+    DisposableEffect(gridState, scrollKey) {
+        onDispose {
+            ParkAlbumScrollMemory.save(scrollKey, gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset)
+        }
+    }
+    LaunchedEffect(Unit) {
+        blockSettings = withContext(Dispatchers.IO) {
+            runCatching { JSONObject(java.io.File(context.filesDir, "park/settings.json").readText()) }.getOrDefault(JSONObject())
+        }
+    }
     val seenCursors = remember { mutableSetOf<String>() }
 
     fun load(reset: Boolean) {
@@ -789,14 +1109,12 @@ private fun SubscriptionAlbumScreen(
             }
         }
     }
-    val displayEntries = remember(visibleWorks, mediaFilter, collapseGroups) {
-        buildAlbumEntries(visibleWorks, mediaFilter, collapseGroups)
+    val shownWorks = remember(visibleWorks, showBlocked, blockSettings) {
+        if (showBlocked || blockSettings.length() == 0) visibleWorks
+        else visibleWorks.filter { !ParkBlocklist.isBlocked(blockSettings, it) }
     }
-
-    val previewWork = selectedWork
-    if (previewWork != null) {
-        AlbumPreview(runtime, db, prefs, previewWork, onBack = { selectedWork = null }, initialIndex = selectedIndex)
-        return
+    val displayEntries = remember(shownWorks, mediaFilter, collapseGroups) {
+        buildAlbumEntries(shownWorks, mediaFilter, collapseGroups)
     }
 
     ParkPage(
@@ -819,6 +1137,7 @@ private fun SubscriptionAlbumScreen(
                     collapseGroups = !collapseGroups
                     prefs.changeAlbumCollapsed(collapseGroups)
                 }
+                ParkChip(if (showBlocked) "已显示屏蔽" else "显示屏蔽", showBlocked) { showBlocked = !showBlocked }
             }
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 2.dp),
@@ -845,7 +1164,14 @@ private fun SubscriptionAlbumScreen(
                     if (displayEntries.isEmpty()) {
                         Text("当前筛选条件下没有匹配媒体", modifier = Modifier.padding(16.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.body2)
                     }
+                    val gridLastIndex = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                    LaunchedEffect(gridLastIndex, gridState.layoutInfo.totalItemsCount, hasNext, loadingMore, loading) {
+                        if (gridLastIndex >= 0 && gridLastIndex >= gridState.layoutInfo.totalItemsCount - 6 && hasNext && !loadingMore && !loading) {
+                            load(false)
+                        }
+                    }
                     LazyVerticalGrid(
+                        state = gridState,
                         columns = GridCells.Fixed(prefs.albumColumns.coerceIn(1, 6)),
                         modifier = Modifier.fillMaxSize().navigationBarsPadding(),
                         contentPadding = PaddingValues(10.dp),
@@ -856,9 +1182,8 @@ private fun SubscriptionAlbumScreen(
                             displayEntries,
                             key = { "${it.work.id}:${it.mediaIndex}:${it.media.id}:${it.count}:${collapseGroups}" },
                         ) { entry ->
-                            AlbumGridTile(entry, collapseGroups, colors) {
-                                selectedWork = entry.work
-                                selectedIndex = entry.mediaIndex
+                            AlbumGridTile(entry, collapseGroups, colors, runtime) {
+                                onOpenWork(entry.work)
                             }
                         }
                         if (hasNext || loadingMore) {

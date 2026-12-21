@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -66,6 +67,12 @@ fun SourceOptionsScreen(
     var editSpec by remember { mutableStateOf<JSONObject?>(null) }
     var editDraft by remember { mutableStateOf("") }
     var clipboardWarning by remember { mutableStateOf<String?>(null) }
+    var registryRow by remember(source) { mutableStateOf<JSONObject?>(null) }
+    var confirmRestore by remember(source) { mutableStateOf(false) }
+    var confirmUninstall by remember(source) { mutableStateOf(false) }
+    val appVersion = remember(context) {
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
+    }
     val fieldValues = remember(source) { androidx.compose.runtime.mutableStateMapOf<String, String>() }
 
     suspend fun refreshOptions(updateAccount: Boolean = true) {
@@ -119,6 +126,27 @@ fun SourceOptionsScreen(
         }
     }
 
+    LaunchedEffect(source, retry) {
+        registryRow = withContext(Dispatchers.IO) {
+            runCatching {
+                val raw = runtime.withRequest { req -> runtime.source.pluginRegistry(req) }
+                JSONArray(raw).let { arr ->
+                    (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+                        .firstOrNull { it.optString("key") == source }
+                }
+            }.getOrNull()
+        }
+    }
+
+    fun openOriginalSite(url: String) {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return
+        runCatching {
+            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure {
+            android.widget.Toast.makeText(context, "无法打开原站，请稍后重试", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
     fun perform(label: String, block: suspend () -> Unit) {
         if (busy != null) return
         busy = label; message = null; error = null
@@ -132,6 +160,69 @@ fun SourceOptionsScreen(
             } finally {
                 busy = null
             }
+        }
+    }
+
+    fun restoreBuiltinVersion() {
+        val row = registryRow ?: return
+        perform("正在恢复内置版本") {
+            val bytes = withContext(Dispatchers.IO) { bundledScriptBytes(context, source) }
+                ?: throw IllegalStateException("未找到内置脚本")
+            val offer = withContext(Dispatchers.IO) {
+                runtime.withRequest { req ->
+                    runtime.source.previewInstalledPlugin(row.toString(), "restore", bytes, appVersion, req)
+                }
+            }
+            try {
+                withContext(Dispatchers.IO) {
+                    runtime.withRequest { req -> runtime.source.confirmPlugin(offer, ParkRecoveryBrowser, req) }
+                }
+            } finally {
+                runCatching { offer.close() }
+            }
+            refreshOptions()
+            onSourceChanged()
+            message = "已恢复内置版本"
+        }
+    }
+
+    fun updateFromOriginal(address: String) {
+        if (address.isBlank()) return
+        perform("正在从原地址更新") {
+            val offer = withContext(Dispatchers.IO) {
+                runtime.withRequest { req -> runtime.source.previewPluginUrl(address, null, appVersion, req) }
+            }
+            try {
+                withContext(Dispatchers.IO) {
+                    runtime.withRequest { req -> runtime.source.confirmPlugin(offer, ParkRecoveryBrowser, req) }
+                }
+            } finally {
+                runCatching { offer.close() }
+            }
+            refreshOptions()
+            onSourceChanged()
+            message = "已从原地址更新并应用"
+        }
+    }
+
+    fun uninstallSource() {
+        val row = registryRow ?: return
+        perform("正在卸载站点") {
+            val offer = withContext(Dispatchers.IO) {
+                runtime.withRequest { req ->
+                    runtime.source.previewInstalledPlugin(row.toString(), "uninstall", null, appVersion, req)
+                }
+            }
+            try {
+                withContext(Dispatchers.IO) {
+                    runtime.withRequest { req -> runtime.source.confirmPlugin(offer, ParkRecoveryBrowser, req) }
+                }
+            } finally {
+                runCatching { offer.close() }
+            }
+            message = "已卸载站点"
+            onSourceChanged()
+            onBack()
         }
     }
 
@@ -177,13 +268,17 @@ fun SourceOptionsScreen(
             address = doc.first,
             login = doc.second,
             title = doc.third,
-            onBack = { documentTarget = null },
+            onBack = {
+                documentTarget = null
+                runCatching { ParkCookieBridge.flush() }
+            },
             onCompleted = {
                 documentTarget = null
+                runCatching { ParkCookieBridge.flush() }
                 scope.launch {
                     runCatching { refreshOptions() }
                     onSourceChanged()
-                    message = if (doc.second) "网页登录已完成并同步会话" else "站点页面已关闭"
+                    message = if (doc.second) "网页登录已完成并同步会话" else "站点验证/页面已关闭并同步 Cookie"
                 }
             },
         )
@@ -202,8 +297,15 @@ fun SourceOptionsScreen(
         title = m?.optString("name").orEmpty().ifBlank { source } + " · 设置",
         onBack = onBack,
         actions = {
+            val originalUrl = listOfNotNull(
+                m?.optString("origin"),
+                m?.optString("homepage"),
+                registryRow?.optString("url"),
+            ).firstOrNull { it.startsWith("http://") || it.startsWith("https://") }.orEmpty()
+            if (originalUrl.isNotBlank()) {
+                ParkTextButton("原站", { openOriginalSite(originalUrl) })
+            }
             ParkTextButton("刷新", { retry++ }, enabled = !runtimeBusy)
-            ParkTextButton("旧版", { LeeparkLegacyBridge.openLegacy(context) })
         },
     ) {
         Column(
@@ -346,8 +448,55 @@ fun SourceOptionsScreen(
                     }
                 }
             }
+            val originUrl = listOfNotNull(
+                m?.optString("origin"),
+                m?.optString("homepage"),
+                registryRow?.optString("url"),
+            ).firstOrNull { it.startsWith("http://") || it.startsWith("https://") }.orEmpty()
+            ParkCard {
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("站点与网络", color = colors.onSurface, style = MiuixTheme.textStyles.body1)
+                    ParkRow(
+                        title = "后台自动处理站点验证",
+                        summary = if (originUrl.isNotBlank()) "打开原站页面完成验证并同步 Cookie（不绕过 CAPTCHA）；原站：$originUrl" else "站点清单未提供原站地址",
+                        onClick = { if (originUrl.isNotBlank()) documentTarget = Triple(originUrl, false, "站点验证") },
+                        enabled = !runtimeBusy && originUrl.isNotBlank(),
+                    )
+                    if (originUrl.isNotBlank()) {
+                        ParkButton("打开原站", { openOriginalSite(originUrl) }, Modifier.height(38.dp), enabled = !runtimeBusy, primary = false)
+                    }
+                }
+            }
+            val row = registryRow
+            if (row != null) {
+                val origin = row.optString("origin", "builtin")
+                val managed = origin in setOf("builtin", "official")
+                val canRestore = origin == "builtin"
+                val sourceUrl = row.optString("url")
+                if (canRestore || !managed) {
+                    ParkCard {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("站点维护", color = colors.onSurface, style = MiuixTheme.textStyles.body1)
+                            Text(
+                                "来源：$origin · 版本：${row.optString("version").ifBlank { "未知" }}",
+                                color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2,
+                            )
+                            if (canRestore) {
+                                ParkButton("恢复内置版本", { confirmRestore = true }, Modifier.height(38.dp), enabled = !runtimeBusy, primary = false)
+                            }
+                            if (!managed && sourceUrl.isNotBlank()) {
+                                ParkButton("从原地址更新", { updateFromOriginal(sourceUrl) }, Modifier.height(38.dp), enabled = !runtimeBusy, primary = false)
+                                Text(sourceUrl, color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (!managed) {
+                                ParkButton("卸载此站点", { confirmUninstall = true }, Modifier.height(38.dp), enabled = !runtimeBusy, primary = false)
+                            }
+                        }
+                    }
+                }
+            }
             if (m == null && !loading) {
-                Text("无法读取该站点清单；可尝试刷新或在旧版中管理。", color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
+                Text("无法读取该站点清单；可尝试刷新。", color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
             }
         }
     }
@@ -360,6 +509,22 @@ fun SourceOptionsScreen(
         onConfirm = { changeManaged(true) },
         onDismiss = { confirmManaged = false },
         show = confirmManaged,
+    )
+    ParkDialog(
+        show = confirmRestore,
+        title = "恢复内置版本",
+        message = "将使用安装包内置的站点插件替换当前脚本，账号与设置保留。是否继续？",
+        confirm = "恢复",
+        onConfirm = { confirmRestore = false; restoreBuiltinVersion() },
+        onDismiss = { confirmRestore = false },
+    )
+    ParkDialog(
+        show = confirmUninstall,
+        title = "卸载此站点？",
+        message = "该站点的设置、登录信息与 Cookie 都会被删除；书库中的收藏与下载不受影响。是否继续？",
+        confirm = "卸载",
+        onConfirm = { confirmUninstall = false; uninstallSource() },
+        onDismiss = { confirmUninstall = false },
     )
 
     // 原生登录表单

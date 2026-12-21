@@ -1,5 +1,7 @@
 package com.holyvideo.app.leepark
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -53,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -98,6 +101,35 @@ private fun parseChaptersFromDetail(detail: JSONObject): List<ParkChapter> {
 }
 
 @Composable
+private fun DetailRelatedStrip(
+    items: List<ParkWork>,
+    colors: top.yukonga.miuix.kmp.theme.Colors,
+    onOpenWork: (ParkWork) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items.distinctBy { "${it.source}:${it.id}" }.take(20).forEach { item ->
+            Column(
+                Modifier.width(104.dp).clip(RoundedCornerShape(10.dp)).clickable { onOpenWork(item) }
+                    .background(colors.surfaceContainer).padding(6.dp),
+            ) {
+                ParkCover(item.cover, Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(8.dp)), item.title)
+                Text(
+                    item.title,
+                    modifier = Modifier.padding(top = 4.dp),
+                    color = colors.onSurface,
+                    style = MiuixTheme.textStyles.footnote2,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun DetailScreen(
     runtime: LeeParkRuntime,
     db: ParkDb,
@@ -127,7 +159,15 @@ fun DetailScreen(
     var downloadLineLoading by remember { mutableStateOf(false) }
     var interactions by remember(work.source, work.id) { mutableStateOf<Map<String, JSONObject>>(emptyMap()) }
     var interactionBusy by remember { mutableStateOf(false) }
+    var relatedRemote by remember(work.source, work.id) { mutableStateOf<List<ParkWork>>(emptyList()) }
+    var relatedLoading by remember { mutableStateOf(false) }
+    var relatedError by remember { mutableStateOf<String?>(null) }
+    var relatedCursor by remember { mutableStateOf<String?>(null) }
+    var relatedHasNext by remember { mutableStateOf(false) }
+    var relatedLoaded by remember { mutableStateOf(false) }
+    var relatedPage by remember { mutableIntStateOf(0) }
     val downloadScope = rememberCoroutineScope()
+    val readScope = rememberCoroutineScope()
     DisposableEffect(Unit) {
         onDispose { runCatching { downloadLines?.close() } }
     }
@@ -152,7 +192,11 @@ fun DetailScreen(
                 if (merged.optString("cover").isBlank()) merged.put("cover", work.cover)
                 val coverValue = merged.optString("cover")
                 val loadedCover = if (coverValue.isNotBlank()) runtime.coverPath(work.source, coverValue) else null
-                val loadedChapters = parseChaptersFromDetail(obj).ifEmpty { parseChaptersFromDetail(merged) }
+                val localChapters = db.chapters(work.source, work.id)
+                val loadedChapters = ParkDetailExtras.mergeChapterReadStates(
+                    parseChaptersFromDetail(obj).ifEmpty { parseChaptersFromDetail(merged) },
+                    localChapters,
+                )
                 val local = db.work(work.source, work.id)
                 Quad(merged, loadedCover, loadedChapters, local?.favorite ?: work.favorite)
             }
@@ -209,6 +253,104 @@ fun DetailScreen(
     val chapterList = if (chapters.isNotEmpty()) chapters else db.chapters(work.source, work.id)
     val coverValue = coverPath ?: currentWork.cover
     val kindLabel = parkDomainNames[currentWork.mediaKind] ?: currentWork.mediaKind
+    val manifestObj = remember(work.source) { runCatching { JSONObject(runtime.sourceManifestJson(work.source)) }.getOrDefault(JSONObject()) }
+    val supportsRelated = remember(manifestObj) {
+        manifestObj.optJSONObject("capabilities")?.optBoolean("related", false) == true
+    }
+    val variants = remember(detail, work.source, work.id) {
+        ParkDetailExtras.parseVariantWorks(work.source, work.id, detail?.optJSONArray("variants"))
+    }
+    val seriesWorks = remember(detail, work.source) {
+        ParkDetailExtras.parseRelatedWorks(work.source, detail?.optJSONArray("series"))
+    }
+    val staticRelated = remember(detail, work.source) {
+        ParkDetailExtras.parseRelatedWorks(work.source, detail?.optJSONArray("related"))
+    }
+    val relatedSections = remember(detail, work.source) {
+        ParkDetailExtras.parseRelatedSections(work.source, detail?.optJSONArray("relatedSections"))
+    }
+    val workCode = remember(detail, currentWork) {
+        detail?.optString("workCode").orEmpty().ifBlank {
+            runCatching { JSONObject(currentWork.rawJson).optString("workCode") }.getOrDefault("")
+        }.trim()
+    }
+    val originalUrl = remember(detail, work) {
+        listOfNotNull(
+            detail?.optString("url"),
+            work.toJson().optString("url"),
+        ).map { it.trim() }.firstOrNull { it.startsWith("https://") || it.startsWith("http://") }.orEmpty()
+    }
+    fun openExternal(url: String) {
+        if (url.isBlank()) return
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure {
+            android.widget.Toast.makeText(context, "无法打开原站，请稍后重试", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    fun toggleChaptersRead(ids: Collection<String>, read: Boolean) {
+        if (ids.isEmpty()) return
+        val idSet = ids.toSet()
+        chapters = chapters.map { ch ->
+            if (ch.id in idSet) ch.copy(
+                read = read,
+                lastPage = if (read) ch.lastPage else 0,
+                position = if (read) ch.position else 0,
+            ) else ch
+        }
+        val titles = chapterList.filter { it.id in idSet }.associate { it.id to it.title }
+        readScope.launch(Dispatchers.IO) {
+            runCatching { db.setChaptersRead(work.source, work.id, idSet.toList(), read) }
+            runCatching {
+                runtime.store.markChaptersRead(
+                    work.source, work.id,
+                    idSet.map { id -> uniffi.park_ffi.OfflineChapter(id, titles[id] ?: id) },
+                    read,
+                )
+            }
+        }
+    }
+    fun loadRelated(reset: Boolean) {
+        if (relatedLoading) return
+        if (!reset && !relatedHasNext) return
+        relatedLoading = true; relatedError = null
+        downloadScope.launch {
+            try {
+                val nextPage = if (reset) 1 else relatedPage + 1
+                val cur = if (reset) null else relatedCursor
+                val loaded = withContext(Dispatchers.IO) {
+                    val args = JSONArray()
+                        .put(work.id)
+                        .put(JSONObject().apply {
+                            put("page", nextPage)
+                            put("cursor", cur ?: JSONObject.NULL)
+                        })
+                    val response = runtime.browse(work.source, BrowseMethod.RELATED, args.toString())
+                    val content = response.content.orEmpty()
+                    val root = runCatching { JSONObject(content) }.getOrNull()
+                    val items = parseBrowseItems(work.source, content)
+                    val next = root?.optString("nextCursor").orEmpty().ifBlank { root?.optString("cursor").orEmpty() }
+                        .takeIf { it.isNotBlank() && root?.isNull("cursor") != true }
+                    Triple(items, next, root?.optBoolean("hasNext", false) ?: false)
+                }
+                relatedRemote = if (reset) loaded.first else (relatedRemote + loaded.first).distinctBy { "${it.source}:${it.id}" }
+                relatedPage = nextPage
+                relatedCursor = loaded.second
+                relatedHasNext = loaded.third && loaded.second != null
+                relatedLoaded = true
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (t: Throwable) {
+                relatedError = sourceErrorText(t)
+                if (reset) relatedLoaded = true
+            } finally {
+                relatedLoading = false
+            }
+        }
+    }
+    LaunchedEffect(detail, supportsRelated) {
+        if (supportsRelated && detail != null && !relatedLoaded) loadRelated(true)
+    }
 
     fun openDownloadSheet() {
         if (downloadBusy) return
@@ -348,7 +490,7 @@ fun DetailScreen(
             }
             item("actions") {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -370,6 +512,14 @@ fun DetailScreen(
                         Modifier.height(46.dp),
                         primary = false,
                     )
+                    if (originalUrl.isNotBlank()) {
+                        ParkButton(
+                            "外部浏览器",
+                            { openExternal(originalUrl) },
+                            Modifier.height(46.dp),
+                            primary = false,
+                        )
+                    }
                     ParkButton(
                         "旧版",
                         { LeeparkLegacyBridge.openLegacy(context) },
@@ -425,6 +575,65 @@ fun DetailScreen(
                     }
                 }
             }
+            if (variants.isNotEmpty() || workCode.isNotBlank()) {
+                item("variants") {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                        Text("其他版本", color = colors.onSurface, style = MiuixTheme.textStyles.body1)
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            variants.forEach { variant ->
+                                ParkChip(ParkDetailExtras.variantLabel(variant).take(40), false) {
+                                    onOpenWork(variant)
+                                }
+                            }
+                            if (workCode.isNotBlank()) {
+                                ParkChip("站内查找版本", false) {
+                                    onPush(ParkScreen.Search(work.source, workCode))
+                                }
+                                ParkChip("跨站查找版本", false) {
+                                    onPush(ParkScreen.Search(null, workCode))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            val hasRelated = staticRelated.isNotEmpty() || relatedSections.isNotEmpty() ||
+                seriesWorks.isNotEmpty() || relatedRemote.isNotEmpty() || supportsRelated
+            if (hasRelated) {
+                item("related") {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                        if (seriesWorks.isNotEmpty()) {
+                            Text("同系列", color = colors.onSurface, style = MiuixTheme.textStyles.body1)
+                            DetailRelatedStrip(seriesWorks, colors) { onOpenWork(it) }
+                        }
+                        relatedSections.forEach { (title, works) ->
+                            Text(title, modifier = Modifier.padding(top = 8.dp), color = colors.onSurface, style = MiuixTheme.textStyles.body1)
+                            DetailRelatedStrip(works, colors) { onOpenWork(it) }
+                        }
+                        val mergedRelated = (staticRelated + relatedRemote).distinctBy { "${it.source}:${it.id}" }
+                            .filter { it.id != work.id }
+                        if (mergedRelated.isNotEmpty() || supportsRelated) {
+                            Text("相关推荐", modifier = Modifier.padding(top = 8.dp), color = colors.onSurface, style = MiuixTheme.textStyles.body1)
+                            if (mergedRelated.isNotEmpty()) {
+                                DetailRelatedStrip(mergedRelated, colors) { onOpenWork(it) }
+                            }
+                            relatedError?.let {
+                                Text(it, modifier = Modifier.padding(top = 4.dp), color = colors.error, style = MiuixTheme.textStyles.footnote2)
+                            }
+                            if (relatedHasNext && !relatedLoading) {
+                                ParkTextButton("加载更多相关推荐", { loadRelated(false) })
+                            } else if (relatedLoading) {
+                                Text("正在加载相关推荐…", modifier = Modifier.padding(top = 4.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
+                            } else if (relatedError != null && mergedRelated.isEmpty()) {
+                                ParkTextButton("重试相关推荐", { loadRelated(true) })
+                            }
+                        }
+                    }
+                }
+            }
             if (loading) item("loading") {
                 Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.Center) {
                     Text("正在读取详情…", color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
@@ -435,12 +644,24 @@ fun DetailScreen(
             }
             if (chapterList.isNotEmpty()) {
                 item("chapters-title") {
-                    Text(
-                        "章节（${chapterList.size}）",
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                        color = colors.primary,
-                        style = MiuixTheme.textStyles.footnote1,
-                    )
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "章节（${chapterList.size}） · 已读 ${chapterList.count { it.read }}",
+                            modifier = Modifier.weight(1f),
+                            color = colors.primary,
+                            style = MiuixTheme.textStyles.footnote1,
+                        )
+                        ParkTextButton("全部已读", {
+                            toggleChaptersRead(chapterList.map { it.id }, true)
+                        })
+                        ParkTextButton("全部未读", {
+                            toggleChaptersRead(chapterList.map { it.id }, false)
+                        })
+                    }
                 }
                 listItems(chapterList, key = { it.id }) { chapter ->
                     ParkCard(
@@ -470,6 +691,10 @@ fun DetailScreen(
                                     )
                                 }
                             }
+                            ParkTextButton(
+                                if (chapter.read) "标未读" else "标已读",
+                                { toggleChaptersRead(listOf(chapter.id), !chapter.read) },
+                            )
                             ParkIcon("chevron", colors.onSurfaceVariantSummary, Modifier.size(18.dp))
                         }
                     }
@@ -663,6 +888,45 @@ fun ReaderScreen(
     )
 }
 
+private fun Modifier.readerColorFilter(grayscale: Boolean, invert: Boolean): Modifier {
+    if (!grayscale && !invert) return this
+    val base = floatArrayOf(
+        0.2126f, 0.7152f, 0.0722f, 0f, 0f,
+        0.2126f, 0.7152f, 0.0722f, 0f, 0f,
+        0.2126f, 0.7152f, 0.0722f, 0f, 0f,
+        0f, 0f, 0f, 1f, 0f,
+    )
+    val invertOnly = floatArrayOf(
+        -1f, 0f, 0f, 0f, 255f,
+        0f, -1f, 0f, 0f, 255f,
+        0f, 0f, -1f, 0f, 255f,
+        0f, 0f, 0f, 1f, 0f,
+    )
+    val matrix = when {
+        grayscale && invert -> floatArrayOf(
+            -0.2126f, -0.7152f, -0.0722f, 0f, 255f,
+            -0.2126f, -0.7152f, -0.0722f, 0f, 255f,
+            -0.2126f, -0.7152f, -0.0722f, 0f, 255f,
+            0f, 0f, 0f, 1f, 0f,
+        )
+        grayscale -> base
+        else -> invertOnly
+    }
+    return this.drawWithCache {
+        val paint = androidx.compose.ui.graphics.Paint().apply {
+            colorFilter = androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+                androidx.compose.ui.graphics.ColorMatrix(matrix),
+            )
+        }
+        val bounds = androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height)
+        onDrawWithContent {
+            drawContext.canvas.saveLayer(bounds, paint)
+            drawContent()
+            drawContext.canvas.restore()
+        }
+    }
+}
+
 @Composable
 private fun KeyedReader(
     runtime: LeeParkRuntime,
@@ -679,6 +943,30 @@ private fun KeyedReader(
     val colors = MiuixTheme.colorScheme
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val activity = remember(context) {
+        var c: android.content.Context? = context
+        while (c != null && c !is android.app.Activity) c = (c as? android.content.ContextWrapper)?.baseContext
+        c as? android.app.Activity
+    }
+    val pageBackground = when (prefs.readerBackground) {
+        "white" -> Color.White
+        "gray" -> Color(0xFF7A7A7A)
+        else -> Color.Black
+    }
+    val pageInk = if (prefs.readerBackground == "white") Color.Black else Color.White
+    DisposableEffect(Unit) {
+        onDispose { runCatching { activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED } }
+    }
+    LaunchedEffect(prefs.readerOrientation) {
+        runCatching {
+            activity?.requestedOrientation = when (prefs.readerOrientation) {
+                "portrait" -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                "landscape" -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                else -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+    }
+    val filterModifier = Modifier.readerColorFilter(prefs.readerGrayscale, prefs.readerInvert)
     val key = remember(work.source, work.id, chapterId) { ChapterKey(work.source, work.id, chapterId) }
     var images by remember(key) { mutableStateOf<ChapterImages?>(null) }
     var loading by remember(key) { mutableStateOf(true) }
@@ -792,17 +1080,18 @@ private fun KeyedReader(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(Modifier.fillMaxSize().background(pageBackground)) {
+        Box(Modifier.fillMaxSize().then(filterModifier)) {
         when {
             loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("正在解析章节图片…", color = Color.White, style = MiuixTheme.textStyles.body2)
+                Text("正在解析章节图片…", color = pageInk, style = MiuixTheme.textStyles.body2)
             }
             error != null -> Column(
                 Modifier.fillMaxSize().padding(24.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(error ?: "", color = Color.White, style = MiuixTheme.textStyles.body1, textAlign = TextAlign.Center)
+                Text(error ?: "", color = pageInk, style = MiuixTheme.textStyles.body1, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ParkButton("重试", { retry++ }, Modifier.height(44.dp))
@@ -827,6 +1116,9 @@ private fun KeyedReader(
                         },
                         volumeKeyPaging = prefs.volumeKeyPaging,
                         tapLayout = prefs.readerTapLayout,
+                        tapInvertH = prefs.readerTapInvertH,
+                        tapInvertV = prefs.readerTapInvertV,
+                        gapDp = prefs.readerGap,
                     )
                     else -> PagedReader(
                         paths = paths, aspects = aspects, pageCount = pageCount,
@@ -846,6 +1138,9 @@ private fun KeyedReader(
                         },
                         volumeKeyPaging = prefs.volumeKeyPaging,
                         tapLayout = prefs.readerTapLayout,
+                        tapInvertH = prefs.readerTapInvertH,
+                        tapInvertV = prefs.readerTapInvertV,
+                        animate = prefs.readerAnimate,
                     )
                 }
                 if (chrome) {
@@ -962,10 +1257,67 @@ private fun KeyedReader(
                                 }
                             }
                         }
+                        Text("翻页与点击", modifier = Modifier.padding(top = 12.dp), color = colors.onSurface, style = MiuixTheme.textStyles.body1)
+                        ParkSwitchRow("翻页动画", "双页/横向翻页使用动画", prefs.readerAnimate) { prefs.changeReaderAnimate(it) }
+                        ParkSwitchRow("点击翻页", null, prefs.tapToPage) { prefs.changeTapToPage(it) }
+                        ParkSwitchRow("左右反转点击区域", null, prefs.readerTapInvertH, enabled = prefs.tapToPage) { prefs.changeReaderTapInvertH(it) }
+                        ParkSwitchRow("上下反转点击区域", null, prefs.readerTapInvertV, enabled = prefs.tapToPage) { prefs.changeReaderTapInvertV(it) }
+                        ParkSwitchRow("显示页码", null, prefs.readerShowPageNumber) { prefs.changeReaderShowPageNumber(it) }
+                        ParkSwitchRow("保持屏幕常亮", null, prefs.keepScreenOn) { prefs.changeKeepScreenOn(it) }
+                        ParkSwitchRow("音量键翻页", null, prefs.volumeKeyPaging) { prefs.changeVolumeKeyPaging(it) }
+                        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("页间距 ${"%.0f".format(prefs.readerGap)}", modifier = Modifier.weight(1f), color = colors.onSurface, style = MiuixTheme.textStyles.body2)
+                            ParkSlider(
+                                value = prefs.readerGap,
+                                onValueChange = { prefs.changeReaderGap(it) },
+                                valueRange = 0f..32f,
+                                modifier = Modifier.width(150.dp),
+                            )
+                        }
+                        Text("背景颜色", modifier = Modifier.padding(top = 8.dp), color = colors.onSurface, style = MiuixTheme.textStyles.body1)
+                        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ParkChip("黑", prefs.readerBackground == "black") { prefs.changeReaderBackground("black") }
+                            ParkChip("灰", prefs.readerBackground == "gray") { prefs.changeReaderBackground("gray") }
+                            ParkChip("白", prefs.readerBackground == "white") { prefs.changeReaderBackground("white") }
+                        }
+                        Text("屏幕方向", modifier = Modifier.padding(top = 8.dp), color = colors.onSurface, style = MiuixTheme.textStyles.body1)
+                        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ParkChip("跟随系统", prefs.readerOrientation == "auto") { prefs.changeReaderOrientation("auto") }
+                            ParkChip("竖屏", prefs.readerOrientation == "portrait") { prefs.changeReaderOrientation("portrait") }
+                            ParkChip("横屏", prefs.readerOrientation == "landscape") { prefs.changeReaderOrientation("landscape") }
+                        }
+                        Text("滤镜", modifier = Modifier.padding(top = 12.dp), color = colors.onSurface, style = MiuixTheme.textStyles.body1)
+                        Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("调暗 ${"%.0f".format(prefs.readerDim * 100)}%", modifier = Modifier.weight(1f), color = colors.onSurface, style = MiuixTheme.textStyles.body2)
+                            ParkSlider(value = prefs.readerDim, onValueChange = { prefs.changeReaderDim(it) }, valueRange = 0f..0.8f, modifier = Modifier.width(150.dp))
+                        }
+                        Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("护眼暖色 ${"%.0f".format(prefs.readerWarm * 200)}%", modifier = Modifier.weight(1f), color = colors.onSurface, style = MiuixTheme.textStyles.body2)
+                            ParkSlider(value = prefs.readerWarm, onValueChange = { prefs.changeReaderWarm(it) }, valueRange = 0f..0.5f, modifier = Modifier.width(150.dp))
+                        }
+                        ParkSwitchRow("灰度", null, prefs.readerGrayscale) { prefs.changeReaderGrayscale(it) }
+                        ParkSwitchRow("反色", null, prefs.readerInvert) { prefs.changeReaderInvert(it) }
+                        ParkTextButton("重置滤镜", { prefs.resetReaderFilters() })
                         Spacer(Modifier.height(8.dp))
                         ParkButton("旧版阅读器", { LeeparkLegacyBridge.openLegacy(context) }, Modifier.height(42.dp), primary = false)
                     }
                 }
+            }
+        }
+        }
+        if (prefs.readerDim > 0f) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = prefs.readerDim.coerceIn(0f, 0.8f))))
+        }
+        if (prefs.readerWarm > 0f) {
+            Box(Modifier.fillMaxSize().background(Color(0xFFFF9800).copy(alpha = (prefs.readerWarm.coerceIn(0f, 0.5f)) * 0.55f)))
+        }
+        if (prefs.readerShowPageNumber && pageCount > 0 && !settingsOpen) {
+            Box(
+                Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = if (chrome) 120.dp else 24.dp)
+                    .clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.45f))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            ) {
+                Text("${currentPage + 1} / $pageCount", color = Color.White, style = MiuixTheme.textStyles.footnote2)
             }
         }
     }
@@ -984,6 +1336,9 @@ private fun VerticalReader(
     onToggleZoomAt: (Int) -> Unit,
     volumeKeyPaging: Boolean = true,
     tapLayout: Int = 0,
+    tapInvertH: Boolean = false,
+    tapInvertV: Boolean = false,
+    gapDp: Float = 12f,
 ) {
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -1013,13 +1368,14 @@ private fun VerticalReader(
         state = listState,
         modifier = Modifier.fillMaxSize().pointerInput(pageCount) {
             detectTapGestures { offset ->
-                when (readerTapAction(offset.x / size.width.coerceAtLeast(1), offset.y / size.height.coerceAtLeast(1), vertical = true, layoutIndex = tapLayout)) {
+                when (readerTapAction(offset.x / size.width.coerceAtLeast(1), offset.y / size.height.coerceAtLeast(1), vertical = true, layoutIndex = tapLayout, invertH = tapInvertH, invertV = tapInvertV)) {
                     ReaderTapAction.PREV -> scrollToPage(listState.firstVisibleItemIndex - 1)
                     ReaderTapAction.NEXT -> scrollToPage(listState.firstVisibleItemIndex + 1)
                     ReaderTapAction.MENU -> onTap()
                 }
             }
         },
+        verticalArrangement = Arrangement.spacedBy(gapDp.coerceIn(0f, 100f).dp),
     ) {
         listItems((0 until pageCount).toList(), key = { it }) { index ->
             val aspect = aspects.getOrNull(index)?.toFloat()?.takeIf { it > 0.1f } ?: 1.45f
@@ -1074,6 +1430,9 @@ private fun PagedReader(
     onToggleZoom: () -> Unit,
     volumeKeyPaging: Boolean = true,
     tapLayout: Int = 0,
+    tapInvertH: Boolean = false,
+    tapInvertV: Boolean = false,
+    animate: Boolean = true,
 ) {
     val effectiveSpreads = if (spreads.isEmpty()) listOf(ReaderSpread((0 until pageCount).toList())) else spreads
     val pagerState = rememberPagerState(
@@ -1098,7 +1457,9 @@ private fun PagedReader(
     }
     fun goSpread(delta: Int) {
         val target = (pagerState.currentPage + delta).coerceIn(0, (effectiveSpreads.size - 1).coerceAtLeast(0))
-        if (target != pagerState.currentPage) scope.launch { pagerState.animateScrollToPage(target) }
+        if (target != pagerState.currentPage) scope.launch {
+            if (animate) pagerState.animateScrollToPage(target) else pagerState.scrollToPage(target)
+        }
     }
     RegisterVolumeKeys(volumeKeyPaging) { key ->
         when (key) {
@@ -1208,6 +1569,8 @@ private fun PagedReader(
                                 vertical = false,
                                 rtl = rtl,
                                 layoutIndex = tapLayout,
+                                invertH = tapInvertH,
+                                invertV = tapInvertV,
                             )
                         ) {
                             ReaderTapAction.PREV -> goSpread(-1)

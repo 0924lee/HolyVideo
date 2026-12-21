@@ -725,6 +725,10 @@ fun ParkIcon(kind: String, tint: Color, modifier: Modifier = Modifier, filled: B
                 seg(0.32f, 0.52f, 0.48f, 0.52f); seg(0.40f, 0.42f, 0.40f, 0.62f)
                 drawCircle(tint, s * 0.05f, p(0.64f, 0.48f)); drawCircle(tint, s * 0.05f, p(0.72f, 0.58f))
             }
+            "lock" -> {
+                drawRoundRect(tint, p(0.24f, 0.44f), Size(s * 0.52f, s * 0.38f), CornerRadius(s * 0.07f), style = line)
+                drawArc(tint, 180f, 180f, false, p(0.34f, 0.26f), Size(s * 0.32f, s * 0.36f), style = line)
+            }
             "image" -> {
                 drawRoundRect(tint, p(0.16f, 0.20f), Size(s * 0.68f, s * 0.60f), CornerRadius(s * 0.08f), style = line)
                 drawCircle(tint, s * 0.055f, p(0.36f, 0.38f))
