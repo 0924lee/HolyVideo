@@ -1,0 +1,12 @@
+{
+  "data": {
+    "tweetResult": {
+      "result": {
+        "__typename": "TweetTombstone",
+        "tombstone": {
+          "text": "This Post is from an account that no longer exists."
+        }
+      }
+    }
+  }
+}

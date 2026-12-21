@@ -1,0 +1,52 @@
+{
+  "data": {
+    "tweetResult": {
+      "result": {
+        "__typename": "Tweet",
+        "rest_id": "2121244921789284471",
+        "legacy": {
+          "id_str": "2121244921789284471",
+          "full_text": "引用了一个视频",
+          "created_at": "Wed Nov 26 00:00:00 +0000 2025",
+          "entities": {
+            "urls": [],
+            "hashtags": []
+          },
+          "quoted_status_id_str": "2121244921000000001"
+        },
+        "quoted_status_result": {
+          "result": {
+            "__typename": "Tweet",
+            "rest_id": "2121244921000000001",
+            "legacy": {
+              "id_str": "2121244921000000001",
+              "full_text": "被引用的视频",
+              "created_at": "Wed Nov 26 00:00:00 +0000 2025",
+              "extended_entities": {
+                "media": [
+                  {
+                    "type": "video",
+                    "id_str": "2002",
+                    "source_user_id_str": "333",
+                    "media_url_https": "https://pbs.twimg.com/ext_tw_video_thumb/2002/pu/img/rou.jpg",
+                    "original_info": {"width": 720, "height": 1280},
+                    "video_info": {
+                      "duration_millis": 8000,
+                      "variants": [
+                        {
+                          "bitrate": 832000,
+                          "content_type": "video/mp4",
+                          "url": "https://video.twimg.com/ext_tw_video/2002/pu/vid/720x1280/quoted.mp4"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -33,4 +33,6 @@ class XCollectException(
     message: String,
     val invalidatesLogin: Boolean = false,
     val cancelled: Boolean = false,
+    val rateLimited: Boolean = false,
+    val httpStatus: Int = 0,
 ) : Exception(message)
