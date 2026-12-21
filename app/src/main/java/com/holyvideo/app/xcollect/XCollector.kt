@@ -71,13 +71,16 @@ data class XCollectOutcome(
  * There is no HolyVideo API key. The bearer is the public web client token.
  */
 object XEndpoints {
-    const val USER_BY_SCREEN_NAME = "AMIBMjtxEEATh4z8V9GtRg/UserByScreenName"
-    const val USER_BY_REST_ID = "mxaYWwt52eAb6OAzYHMVzg/UserByRestId"
-    const val USER_MEDIA = "iTSlWbsmD00dAE7Sk9xvIw/UserMedia"
+    // Query ids follow gallery-dl's current X extractor (checked 2026-12-21).
+    // Live guest requests verified UserByScreenName, UserTweets and
+    // TweetResultByRestId. UserMedia and UserByRestId require authenticated
+    // cookies (guests receive HTTP 404), so those ids follow gallery-dl.
+    const val USER_BY_SCREEN_NAME = "ck5KkZ8t5cOmoLssopN99Q/UserByScreenName"
+    const val USER_BY_REST_ID = "8r5oa_2vD0WkhIAOkY4TTA/UserByRestId"
+    const val USER_MEDIA = "jCRhbOzdgOHp6u9H4g2tEg/UserMedia"
 
-    // Query ids follow gallery-dl's current X extractor (2026-12). X rotates these
-    // occasionally; if UserTweets starts returning 404 we keep the media timeline
-    // result and warn instead of failing the whole collection.
+    // X rotates these occasionally; if UserTweets starts returning 404 we keep
+    // the media timeline result and warn instead of failing the whole collection.
     const val USER_TWEETS = "E8Wq-_jFSaU7hxVcuOPR9g/UserTweets"
     const val TWEET_RESULT_BY_REST_ID = "qxWQxcMLiTPcavz9Qy5hwQ/TweetResultByRestId"
     const val BEARER = "Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA"
@@ -181,6 +184,7 @@ class XCollector(
             throw XCollectException("用户 id 对应的是 @${profile.screenName}，和输入的 @$handle 不一致。")
         }
         val account = profile.screenName
+        val includeReposts = request.includeRetweets || request.keepForeignVideos
         val warnings = mutableListOf<String>()
         val raw = mutableListOf<XRawPost>()
         var cursor: String? = null
@@ -213,7 +217,7 @@ class XCollector(
                 }
                 throw error
             }
-            val page = XTimeline.page(body)
+            val page = XTimeline.page(body, includeNestedReposts = includeReposts)
             if (page.posts.isEmpty()) {
                 emptyPages++
                 if (page.cursor.isNullOrBlank() || emptyPages >= 3) {
@@ -237,7 +241,7 @@ class XCollector(
         }
         var complete = stop == TimelineStop.TimelineEnded || stop == TimelineStop.RequestLimit
         var posts: List<XRawPost> = raw
-        if (request.keepForeignVideos) {
+        if (includeReposts) {
             val timeline = readUserTweets(request, profile.id, shouldContinue, onProgress, warnings)
             val merged = mergePosts(raw, timeline.posts)
                 .sortedByDescending { it.id.toLongOrNull() ?: 0L }
@@ -253,7 +257,7 @@ class XCollector(
             complete = complete && timeline.complete && lookedUp.complete
         }
         val limited = limitPosts(posts, request.limit)
-        if (request.keepForeignVideos && request.limit > 0 && limited.count { it.videos.isNotEmpty() } >= request.limit) {
+        if (includeReposts && request.limit > 0 && limited.count { it.videos.isNotEmpty() } >= request.limit) {
             complete = true
         }
         val draft = XCatalogWriter.build(
@@ -322,15 +326,15 @@ class XCollector(
             } catch (error: XCollectException) {
                 if (error.cancelled) throw error
                 val message = when {
-                    error.rateLimited -> "读取帖子时间线时 X 限流了。已拿到的媒体页结果会保留，可以稍后再生成一次。"
-                    error.httpStatus == 404 -> "读取帖子时间线返回 404，这一版读不到只贴链接的转发视频，仅保留媒体页结果。"
-                    error.invalidatesLogin -> "读取帖子时间线时登录已失效。已拿到的媒体页结果会保留。"
+                    error.rateLimited -> "读取帖子时间线时 X 限流了。已拿到的结果会保留，可以稍后再生成一次。"
+                    error.httpStatus == 404 -> "读取帖子时间线返回 404，这一版读不到转帖、引用和只贴链接转发的视频，仅保留媒体页结果。"
+                    error.invalidatesLogin -> "读取帖子时间线时登录已失效。已拿到的结果会保留。"
                     else -> "读取帖子时间线失败（${error.message.orEmpty().ifBlank { "未知错误" }}），已保留媒体页结果。"
                 }
                 warnings += message
                 return TimelineRead(posts, complete = false)
             }
-            val page = XTimeline.page(body, keepForeignVideos = true)
+            val page = XTimeline.page(body, includeNestedReposts = true)
             if (page.posts.isEmpty()) {
                 emptyPages++
                 if (page.cursor.isNullOrBlank() || emptyPages >= 3) {
@@ -469,7 +473,8 @@ class XCollector(
                 out += post
                 continue
             }
-            out += post.copy(videos = linked.videos)
+            // A pure-link forward counts as reposted content for filtering.
+            out += post.copy(isRetweet = true, videos = linked.videos)
             foundVideos++
             if (limit > 0 && foundVideos >= limit) stopped = true
         }
@@ -617,7 +622,6 @@ class XCollector(
         put("withClientEventToken", false)
         put("withBirdwatchNotes", false)
         put("withVoice", true)
-        put("withV2Timeline", true)
         if (!cursor.isNullOrBlank()) put("cursor", cursor)
     }
 

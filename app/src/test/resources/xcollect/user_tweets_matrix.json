@@ -1,0 +1,263 @@
+{
+  "data": {
+    "user": {
+      "result": {
+        "__typename": "User",
+        "rest_id": "111",
+        "timeline": {
+          "timeline": {
+            "instructions": [
+              {
+                "type": "TimelineClearCache"
+              },
+              {
+                "type": "TimelineAddEntries",
+                "entries": [
+                  {
+                    "entryId": "tweet-2134762268575359192",
+                    "content": {
+                      "itemContent": {
+                        "tweet_results": {
+                          "result": {
+                            "__typename": "Tweet",
+                            "rest_id": "2134762268575359192",
+                            "legacy": {
+                              "id_str": "2134762268575359192",
+                              "full_text": "RT @other: 转帖里的视频",
+                              "created_at": "Sat Dec 19 16:00:00 +0000 2026",
+                              "user_id_str": "111",
+                              "entities": {"hashtags": []},
+                              "retweeted_status_result": {
+                                "result": {
+                                  "__typename": "Tweet",
+                                  "rest_id": "2134756778826990060",
+                                  "legacy": {
+                                    "id_str": "2134756778826990060",
+                                    "full_text": "转帖原视频",
+                                    "created_at": "Sat Dec 19 15:50:00 +0000 2026",
+                                    "user_id_str": "555",
+                                    "extended_entities": {
+                                      "media": [
+                                        {
+                                          "type": "video",
+                                          "id_str": "rtmedia",
+                                          "source_user_id_str": "555",
+                                          "media_url_https": "https://pbs.twimg.com/ext_tw_video_thumb/501/pu/img/rt.jpg",
+                                          "original_info": {"width": 1280, "height": 720},
+                                          "video_info": {
+                                            "duration_millis": 7000,
+                                            "variants": [
+                                              {
+                                                "bitrate": 832000,
+                                                "content_type": "video/mp4",
+                                                "url": "https://video.twimg.com/ext_tw_video/501/pu/vid/1280x720/rt.mp4"
+                                              }
+                                            ]
+                                          }
+                                        }
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "entryId": "tweet-2134322845324808310",
+                    "content": {
+                      "itemContent": {
+                        "tweet_results": {
+                          "result": {
+                            "__typename": "Tweet",
+                            "rest_id": "2134322845324808310",
+                            "legacy": {
+                              "id_str": "2134322845324808310",
+                              "full_text": "引用一个视频",
+                              "created_at": "Sat Dec 19 16:20:00 +0000 2026",
+                              "user_id_str": "111",
+                              "is_quote_status": true,
+                              "quoted_status_id_str": "2134303024361390398",
+                              "entities": {"hashtags": []}
+                            },
+                            "quoted_status_result": {
+                              "result": {
+                                "__typename": "Tweet",
+                                "rest_id": "2134303024361390398",
+                                "legacy": {
+                                  "id_str": "2134303024361390398",
+                                  "full_text": "被引用的视频",
+                                  "created_at": "Sat Dec 19 16:10:00 +0000 2026",
+                                  "user_id_str": "666",
+                                  "extended_entities": {
+                                    "media": [
+                                      {
+                                        "type": "video",
+                                        "id_str": "quotemedia",
+                                        "source_user_id_str": "666",
+                                        "media_url_https": "https://pbs.twimg.com/ext_tw_video_thumb/601/pu/img/quote.jpg",
+                                        "original_info": {"width": 1280, "height": 720},
+                                        "video_info": {
+                                          "duration_millis": 8000,
+                                          "variants": [
+                                            {
+                                              "bitrate": 832000,
+                                              "content_type": "video/mp4",
+                                              "url": "https://video.twimg.com/ext_tw_video/601/pu/vid/1280x720/quote.mp4"
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "entryId": "tweet-2123639726049779845",
+                    "content": {
+                      "itemContent": {
+                        "tweet_results": {
+                          "result": {
+                            "__typename": "Tweet",
+                            "rest_id": "2123639726049779845",
+                            "legacy": {
+                              "id_str": "2123639726049779845",
+                              "full_text": "https://t.co/abc123",
+                              "created_at": "Mon Dec 01 00:00:00 +0000 2025",
+                              "user_id_str": "111",
+                              "entities": {
+                                "urls": [
+                                  {
+                                    "url": "https://t.co/abc123",
+                                    "expanded_url": "https://x.com/_yvkqQAQ/status/2120515550933881154/video/1",
+                                    "display_url": "x.com/_yvkqQAQ/stat…"
+                                  }
+                                ],
+                                "hashtags": []
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "entryId": "tweet-1820685675899072930",
+                    "content": {
+                      "itemContent": {
+                        "tweet_results": {
+                          "result": {
+                            "__typename": "Tweet",
+                            "rest_id": "1820685675899072930",
+                            "legacy": {
+                              "id_str": "1820685675899072930",
+                              "full_text": "https://t.co/FMCQKSB2u6",
+                              "created_at": "Fri Dec 18 00:00:00 +0000 2026",
+                              "user_id_str": "111",
+                              "entities": {
+                                "hashtags": [],
+                                "media": [
+                                  {
+                                    "type": "video",
+                                    "id_str": "embeddedforeign",
+                                    "source_user_id_str": "1389913567671975937",
+                                    "media_url_https": "https://pbs.twimg.com/amplify_video_thumb/702/img/embedded.jpg",
+                                    "original_info": {"width": 1280, "height": 720},
+                                    "video_info": {
+                                      "duration_millis": 9000,
+                                      "variants": [
+                                        {
+                                          "bitrate": 832000,
+                                          "content_type": "video/mp4",
+                                          "url": "https://video.twimg.com/amplify_video/702/vid/1280x720/embedded.mp4"
+                                        }
+                                      ]
+                                    }
+                                  }
+                                ]
+                              },
+                              "extended_entities": {
+                                "media": [
+                                  {
+                                    "type": "video",
+                                    "id_str": "embeddedforeign",
+                                    "source_user_id_str": "1389913567671975937",
+                                    "media_url_https": "https://pbs.twimg.com/amplify_video_thumb/702/img/embedded.jpg",
+                                    "original_info": {"width": 1280, "height": 720},
+                                    "video_info": {
+                                      "duration_millis": 9000,
+                                      "variants": [
+                                        {
+                                          "bitrate": 832000,
+                                          "content_type": "video/mp4",
+                                          "url": "https://video.twimg.com/amplify_video/702/vid/1280x720/embedded.mp4"
+                                        }
+                                      ]
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "entryId": "tweet-1880000000000000100",
+                    "content": {
+                      "itemContent": {
+                        "tweet_results": {
+                          "result": {
+                            "__typename": "Tweet",
+                            "rest_id": "1880000000000000100",
+                            "legacy": {
+                              "id_str": "1880000000000000100",
+                              "full_text": "时间线里的本人原创视频",
+                              "created_at": "Fri Dec 18 01:00:00 +0000 2026",
+                              "user_id_str": "111",
+                              "entities": {"hashtags": []},
+                              "extended_entities": {
+                                "media": [
+                                  {
+                                    "type": "video",
+                                    "id_str": "timelineown",
+                                    "media_url_https": "https://pbs.twimg.com/ext_tw_video_thumb/201/pu/img/timeline.jpg",
+                                    "original_info": {"width": 640, "height": 360},
+                                    "video_info": {
+                                      "duration_millis": 4000,
+                                      "variants": [
+                                        {
+                                          "bitrate": 256000,
+                                          "content_type": "video/mp4",
+                                          "url": "https://video.twimg.com/ext_tw_video/201/pu/vid/640x360/timeline-own.mp4"
+                                        }
+                                      ]
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

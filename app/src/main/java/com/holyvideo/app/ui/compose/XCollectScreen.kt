@@ -184,7 +184,7 @@ fun XCollectScreen(
             Hairline()
             ToggleRow(XCollectCopy.skipReplies, "不收录回复", skipReplies) { skipReplies = it }
             Hairline()
-            ToggleRow(XCollectCopy.includeRetweets, "默认关闭", includeRetweets) { includeRetweets = it }
+            ToggleRow(XCollectCopy.includeRetweets, "含引用和链接转发", includeRetweets) { includeRetweets = it }
             Hairline()
             ToggleRow(XCollectCopy.keepForeignVideos, "含他人视频和转帖", keepForeignVideos) { keepForeignVideos = it }
             Hairline()

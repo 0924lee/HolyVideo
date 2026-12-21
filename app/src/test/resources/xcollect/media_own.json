@@ -1,0 +1,60 @@
+{
+  "data": {
+    "user": {
+      "result": {
+        "__typename": "User",
+        "rest_id": "111",
+        "timeline_v2": {
+          "timeline": {
+            "instructions": [
+              {
+                "type": "TimelineAddEntries",
+                "entries": [
+                  {
+                    "entryId": "tweet-1880000000000000200",
+                    "content": {
+                      "itemContent": {
+                        "tweet_results": {
+                          "result": {
+                            "__typename": "Tweet",
+                            "rest_id": "1880000000000000200",
+                            "legacy": {
+                              "id_str": "1880000000000000200",
+                              "full_text": "本人的原创视频",
+                              "created_at": "Fri Dec 18 00:00:00 +0000 2026",
+                              "entities": {"hashtags": []},
+                              "extended_entities": {
+                                "media": [
+                                  {
+                                    "type": "video",
+                                    "id_str": "ownmedia",
+                                    "media_url_https": "https://pbs.twimg.com/ext_tw_video_thumb/200/pu/img/own.jpg",
+                                    "original_info": {"width": 1280, "height": 720},
+                                    "video_info": {
+                                      "duration_millis": 6000,
+                                      "variants": [
+                                        {
+                                          "bitrate": 832000,
+                                          "content_type": "video/mp4",
+                                          "url": "https://video.twimg.com/ext_tw_video/200/pu/vid/1280x720/media-own.mp4"
+                                        }
+                                      ]
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

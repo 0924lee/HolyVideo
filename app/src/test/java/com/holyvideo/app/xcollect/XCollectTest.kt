@@ -550,6 +550,185 @@ class XCollectTest {
     }
 
     @Test
+    fun includeRetweetsOnlyImportsRepostsQuotesAndLinkForwardsButNotEmbeddedForeignVideos() {
+        val (outcome, calls) = matrixCollect(includeRetweets = true, keepForeignVideos = false)
+        assertEquals(listOf("UserMedia", "UserTweets", "TweetResultByRestId"), calls)
+        val byId = postsById(outcome)
+        assertEquals(
+            setOf(
+                "1880000000000000200",
+                "1880000000000000100",
+                "2134762268575359192",
+                "2134322845324808310",
+                "2123639726049779845",
+            ),
+            byId.keys,
+        )
+        assertFalse(byId.containsKey("1820685675899072930"))
+        assertEquals(
+            "https://video.twimg.com/ext_tw_video/501/pu/vid/1280x720/rt.mp4",
+            firstVideoUrl(byId.getValue("2134762268575359192")),
+        )
+        assertEquals(
+            "https://video.twimg.com/ext_tw_video/601/pu/vid/1280x720/quote.mp4",
+            firstVideoUrl(byId.getValue("2134322845324808310")),
+        )
+        assertEquals(
+            "https://video.twimg.com/ext_tw_video/2001/pu/vid/1280x720/original.mp4",
+            firstVideoUrl(byId.getValue("2123639726049779845")),
+        )
+        assertEquals("https://t.co/abc123", byId.getValue("2123639726049779845").str("caption"))
+        assertEquals(
+            "https://video.twimg.com/ext_tw_video/200/pu/vid/1280x720/media-own.mp4",
+            firstVideoUrl(byId.getValue("1880000000000000200")),
+        )
+        assertEquals(
+            "https://video.twimg.com/ext_tw_video/201/pu/vid/640x360/timeline-own.mp4",
+            firstVideoUrl(byId.getValue("1880000000000000100")),
+        )
+        assertEquals(5, outcome.kept)
+        assertEquals(1, outcome.skippedForeign)
+        assertEquals(0, outcome.skippedRetweets)
+        assertTrue(outcome.complete)
+    }
+
+    @Test
+    fun keepForeignVideosOnlyImportsAllScenariosIncludingEmbeddedForeignVideo() {
+        val (outcome, calls) = matrixCollect(includeRetweets = false, keepForeignVideos = true)
+        assertEquals(listOf("UserMedia", "UserTweets", "TweetResultByRestId"), calls)
+        val byId = postsById(outcome)
+        assertEquals(
+            setOf(
+                "1880000000000000200",
+                "1880000000000000100",
+                "2134762268575359192",
+                "2134322845324808310",
+                "2123639726049779845",
+                "1820685675899072930",
+            ),
+            byId.keys,
+        )
+        assertEquals(
+            "https://video.twimg.com/amplify_video/702/vid/1280x720/embedded.mp4",
+            firstVideoUrl(byId.getValue("1820685675899072930")),
+        )
+        assertEquals(
+            "https://video.twimg.com/ext_tw_video/501/pu/vid/1280x720/rt.mp4",
+            firstVideoUrl(byId.getValue("2134762268575359192")),
+        )
+        assertEquals(
+            "https://video.twimg.com/ext_tw_video/601/pu/vid/1280x720/quote.mp4",
+            firstVideoUrl(byId.getValue("2134322845324808310")),
+        )
+        assertEquals(
+            "https://video.twimg.com/ext_tw_video/2001/pu/vid/1280x720/original.mp4",
+            firstVideoUrl(byId.getValue("2123639726049779845")),
+        )
+        assertEquals(6, outcome.kept)
+        assertEquals(0, outcome.skippedForeign)
+        assertEquals(0, outcome.skippedRetweets)
+        assertTrue(outcome.complete)
+    }
+
+    @Test
+    fun bothSwitchesOnImportsEverything() {
+        val (outcome, calls) = matrixCollect(includeRetweets = true, keepForeignVideos = true)
+        assertEquals(listOf("UserMedia", "UserTweets", "TweetResultByRestId"), calls)
+        val byId = postsById(outcome)
+        assertEquals(
+            setOf(
+                "1880000000000000200",
+                "1880000000000000100",
+                "2134762268575359192",
+                "2134322845324808310",
+                "2123639726049779845",
+                "1820685675899072930",
+            ),
+            byId.keys,
+        )
+        assertEquals(
+            "https://video.twimg.com/amplify_video/702/vid/1280x720/embedded.mp4",
+            firstVideoUrl(byId.getValue("1820685675899072930")),
+        )
+        assertEquals(6, outcome.kept)
+        assertEquals(0, outcome.skippedForeign)
+        assertEquals(0, outcome.skippedRetweets)
+        assertTrue(outcome.complete)
+    }
+
+    @Test
+    fun bothSwitchesOffReadOnlyMediaAndKeepOnlyOwnOriginalVideo() {
+        val (outcome, calls) = matrixCollect(includeRetweets = false, keepForeignVideos = false)
+        assertEquals(listOf("UserMedia"), calls)
+        val byId = postsById(outcome)
+        assertEquals(setOf("1880000000000000200"), byId.keys)
+        assertEquals(
+            "https://video.twimg.com/ext_tw_video/200/pu/vid/1280x720/media-own.mp4",
+            firstVideoUrl(byId.getValue("1880000000000000200")),
+        )
+        assertEquals(1, outcome.kept)
+        assertEquals(0, outcome.skippedForeign)
+        assertEquals(0, outcome.skippedRetweets)
+        assertTrue(outcome.complete)
+    }
+
+    private fun matrixCollect(
+        includeRetweets: Boolean,
+        keepForeignVideos: Boolean,
+    ): Pair<XCollectOutcome, List<String>> {
+        val calls = mutableListOf<String>()
+        val mediaJson = text("xcollect/media_own.json")
+        val tweetsJson = text("xcollect/user_tweets_matrix.json")
+        val linkedJson = text("xcollect/linked_tweet.json")
+        val transport = XTransport { url, headers ->
+            assertFalse(url.contains(session.authToken) || url.contains(session.ct0))
+            assertEquals(session.ct0, headers["x-csrf-token"])
+            when {
+                "UserByScreenName" in url -> XHttpResult(200, text("xcollect/user.json"))
+                "UserMedia" in url -> {
+                    calls += "UserMedia"
+                    XHttpResult(200, mediaJson)
+                }
+                "UserTweets" in url -> {
+                    calls += "UserTweets"
+                    val decoded = URLDecoder.decode(url, Charsets.UTF_8)
+                    assertTrue(decoded.contains("\"userId\":\"111\""))
+                    assertTrue(decoded.contains("\"withQuickPromoteEligibilityTweetFields\":true"))
+                    assertTrue(decoded.contains("\"withVoice\":true"))
+                    assertTrue(decoded.contains("\"withArticlePlainText\":false"))
+                    XHttpResult(200, tweetsJson)
+                }
+                "TweetResultByRestId" in url -> {
+                    calls += "TweetResultByRestId"
+                    val decoded = URLDecoder.decode(url, Charsets.UTF_8)
+                    assertTrue(decoded.contains("\"tweetId\":\"2120515550933881154\""))
+                    XHttpResult(200, linkedJson)
+                }
+                else -> throw AssertionError("unexpected request: $url")
+            }
+        }
+        val outcome = XCollector(transport) { Instant.parse("2026-11-20T00:00:00Z") }.collect(
+            XCollectRequest(
+                handle = "DemoUser",
+                session = session,
+                includeRetweets = includeRetweets,
+                keepForeignVideos = keepForeignVideos,
+            ),
+        )
+        return outcome to calls
+    }
+
+    private fun postsById(outcome: XCollectOutcome): Map<String, kotlinx.serialization.json.JsonObject> {
+        val root = kotlinx.serialization.json.Json.parseToJsonElement(outcome.json).jsonObject
+        return root.arr("posts")!!.associate { element ->
+            element.jsonObject.str("id") to element.jsonObject
+        }
+    }
+
+    private fun firstVideoUrl(post: kotlinx.serialization.json.JsonObject): String =
+        post.arr("videos")!!.first().jsonObject.str("best_mp4_url")
+
+    @Test
     fun cancellationStopsBeforeLinkedLookup() {
         var allowed = true
         var lookupCalls = 0
@@ -616,7 +795,8 @@ class XCollectTest {
                 keepForeignVideos = keepForeignVideos,
             ),
         )
-        if (!keepForeignVideos) assertEquals(0, userTweetsCalls)
+        if (!keepForeignVideos && !includeRetweets) assertEquals(0, userTweetsCalls)
+        else assertEquals(1, userTweetsCalls)
         return outcome
     }
 

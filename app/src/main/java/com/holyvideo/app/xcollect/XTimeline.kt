@@ -69,7 +69,7 @@ internal object XTimeline {
         return XUserProfile(id, name.removePrefix("@"), locked)
     }
 
-    fun page(root: JsonElement, keepForeignVideos: Boolean = false): XTimelinePage {
+    fun page(root: JsonElement, includeNestedReposts: Boolean = false): XTimelinePage {
         val posts = mutableListOf<XRawPost>()
         var cursor: String? = null
         fun walk(element: JsonElement, insideQuote: Boolean) {
@@ -79,11 +79,10 @@ internal object XTimeline {
                     val cursorType = element.str("cursorType")
                     val entryId = element.str("entryId")
                     if (cursorType.equals("Bottom", true) || entryId.startsWith("cursor-bottom")) {
-                        val value = element.str("value")
-                        if (value.isNotBlank()) cursor = value
+                        cursorValue(element)?.let { cursor = it }
                     }
                     if (!insideQuote && looksLikeTweet(element)) {
-                        parseTweet(element, keepForeignVideos)?.let { posts += it }
+                        parseTweet(element, includeNestedReposts)?.let { posts += it }
                         return
                     }
                     element.forEach { (key, child) ->
@@ -96,6 +95,15 @@ internal object XTimeline {
         }
         walk(root, false)
         return XTimelinePage(posts.distinctBy { it.id }, cursor)
+    }
+
+    private fun cursorValue(element: JsonObject): String? {
+        val content = element.obj("content")
+        return sequenceOf(element, content, content?.obj("itemContent"))
+            .mapNotNull { candidate ->
+                candidate?.str("value")?.takeIf { it.isNotBlank() }
+            }
+            .firstOrNull()
     }
 
     private fun looksLikeTweet(obj: JsonObject): Boolean {
@@ -111,7 +119,7 @@ internal object XTimeline {
         return text.isNotBlank() || media
     }
 
-    private fun parseTweet(raw: JsonObject, keepForeignVideos: Boolean): XRawPost? {
+    private fun parseTweet(raw: JsonObject, includeNestedReposts: Boolean): XRawPost? {
         val tweet = if (raw.str("__typename") == "TweetWithVisibilityResults") raw.obj("tweet") ?: return null else raw
         val legacy = tweet.obj("legacy")
         val id = tweet.str("rest_id").ifBlank { legacy?.str("id_str").orEmpty() }
@@ -120,12 +128,17 @@ internal object XTimeline {
         val caption = note.ifBlank { legacy?.str("full_text").orEmpty() }.ifBlank { tweet.str("full_text") }
         val created = legacy?.str("created_at").orEmpty().ifBlank { tweet.str("created_at") }
         val retweetId = legacy?.str("retweeted_status_id_str").orEmpty().ifBlank { tweet.str("retweeted_status_id_str") }
+        val retweetResult = tweet.obj("retweeted_status_result") ?: legacy?.obj("retweeted_status_result")
+        val quotedResult = tweet.obj("quoted_status_result") ?: legacy?.obj("quoted_status_result")
+        val quotedId = legacy?.str("quoted_status_id_str").orEmpty().ifBlank { tweet.str("quoted_status_id_str") }
+        val classicRetweet = retweetId.isNotBlank() || retweetResult != null
+        val quote = quotedResult != null || quotedId.isNotBlank()
         val replyId = legacy?.str("in_reply_to_status_id_str").orEmpty().ifBlank { tweet.str("in_reply_to_status_id_str") }
         val hashtags = hashtagsOf(legacy?.obj("entities")) + hashtagsOf(tweet.obj("entities"))
         val own = videosOf(tweet)
         val videos = when {
             own.isNotEmpty() -> own
-            keepForeignVideos -> nestedVideos(tweet)
+            includeNestedReposts -> nestedVideos(tweet)
             retweetId.isNotBlank() -> {
                 val inner = tweet.obj("retweeted_status_result")?.obj("result")
                     ?: legacy?.obj("retweeted_status_result")?.obj("result")
@@ -137,7 +150,7 @@ internal object XTimeline {
             id = id,
             caption = caption,
             createdAt = created,
-            isRetweet = retweetId.isNotBlank() || tweet["retweeted_status_result"] is JsonObject,
+            isRetweet = classicRetweet || (includeNestedReposts && quote),
             isReply = replyId.isNotBlank(),
             possiblySensitive = legacy?.bool("possibly_sensitive") ?: tweet.bool("possibly_sensitive"),
             hashtags = hashtags.distinct(),
@@ -282,6 +295,14 @@ internal object XTimeline {
             }
             if (variants.isEmpty()) return@mapNotNull null
             val original = item.obj("original_info")
+            val sourceUserId = item.str("source_user_id_str").ifBlank {
+                item.obj("additional_media_info")
+                    ?.obj("source_user")
+                    ?.obj("user_results")
+                    ?.obj("result")
+                    ?.str("rest_id")
+                    .orEmpty()
+            }
             XRawVideo(
                 mediaType = type,
                 mediaKey = item.str("id_str"),
@@ -289,7 +310,7 @@ internal object XTimeline {
                 width = original?.longNumber("width") ?: 0,
                 height = original?.longNumber("height") ?: 0,
                 preview = item.str("media_url_https"),
-                sourceUserId = item.str("source_user_id_str"),
+                sourceUserId = sourceUserId,
                 variants = variants,
             )
         }
