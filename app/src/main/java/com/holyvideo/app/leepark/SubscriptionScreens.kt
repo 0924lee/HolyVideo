@@ -3,6 +3,9 @@ package com.holyvideo.app.leepark
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -503,6 +506,22 @@ private fun SubscriptionPostsScreen(
     var reload by remember { mutableIntStateOf(0) }
     var filter by remember { mutableStateOf("all") }
     var webUrl by remember { mutableStateOf<String?>(null) }
+    var albumOpen by remember { mutableStateOf(false) }
+    val supportsAlbum = remember(source) {
+        runCatching {
+            val manifest = JSONObject(runtime.sourceManifestJson(source))
+            manifest.optJSONObject("capabilities")?.optBoolean("album", false) == true
+        }.getOrDefault(false)
+    }
+
+    if (albumOpen) {
+        SubscriptionAlbumScreen(
+            runtime = runtime, db = db, prefs = prefs,
+            source = source, title = title, target = target,
+            onBack = { albumOpen = false },
+        )
+        return
+    }
 
     LaunchedEffect(reload) {
         if (loading) return@LaunchedEffect
@@ -556,6 +575,9 @@ private fun SubscriptionPostsScreen(
         title = "$title · 帖子",
         onBack = onBack,
         actions = {
+            if (supportsAlbum) {
+                ParkTextButton("相册", { albumOpen = true })
+            }
             ParkTextButton("刷新", { refresh() }, enabled = !loading)
             ParkTextButton("旧版", { LeeparkLegacyBridge.openLegacy(context) })
         },
@@ -685,6 +707,235 @@ private fun SubscriptionMediaTile(
             if (media.type == "video" || hasResource) {
                 Box(Modifier.size(44.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
                     ParkIcon("play", Color.White, Modifier.size(22.dp))
+                }
+            }
+        }
+    }
+}
+
+/** 订阅相册（Rust BrowseMethod.SUBSCRIPTION_MEDIA）：旧版 openMediaAlbum 订阅模式的原生实现。 */
+@Composable
+private fun SubscriptionAlbumScreen(
+    runtime: LeeParkRuntime,
+    db: ParkDb,
+    prefs: ParkPrefs,
+    source: String,
+    title: String,
+    target: String,
+    onBack: () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    var works by remember { mutableStateOf<List<ParkWork>>(emptyList()) }
+    var page by remember { mutableIntStateOf(0) }
+    var cursor by remember { mutableStateOf<String?>(null) }
+    var hasNext by remember { mutableStateOf(true) }
+    var loading by remember { mutableStateOf(false) }
+    var loadingMore by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var retry by remember { mutableIntStateOf(0) }
+    var mediaFilter by remember { mutableStateOf("all") }
+    var collapseGroups by remember { mutableStateOf(prefs.albumCollapsed) }
+    var dateQuick by remember { mutableStateOf("all") }
+    var dateFromMs by remember { mutableStateOf<Long?>(null) }
+    var dateToMs by remember { mutableStateOf<Long?>(null) }
+    var datePickerTarget by remember { mutableStateOf<String?>(null) }
+    var selectedWork by remember { mutableStateOf<ParkWork?>(null) }
+    var selectedIndex by remember { mutableIntStateOf(0) }
+    val seenCursors = remember { mutableSetOf<String>() }
+
+    fun load(reset: Boolean) {
+        if (loading || loadingMore) return
+        if (reset) {
+            loading = true; error = null; page = 0; cursor = null; hasNext = true; seenCursors.clear(); works = emptyList()
+        } else {
+            if (!hasNext) return
+            loadingMore = true
+        }
+        scope.launch {
+            try {
+                val nextPage = if (reset) 1 else page + 1
+                val args = buildSubscriptionAlbumArgs(target, nextPage, cursor)
+                val loaded = withContext(Dispatchers.IO) {
+                    val raw = runtime.browse(source, BrowseMethod.SUBSCRIPTION_MEDIA, args).content.orEmpty()
+                    parseSubscriptionAlbumPage(source, raw)
+                }
+                works = mergeSubscriptionAlbumWorks(source, if (reset) emptyList() else works, loaded.works)
+                page = nextPage
+                val next = loaded.nextCursor
+                val nextOk = loaded.hasNext && next != null && seenCursors.add(next)
+                if (loaded.hasNext && !nextOk) error = "分页链接无效"
+                cursor = next
+                hasNext = nextOk
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (t: Throwable) {
+                error = t.message ?: sourceErrorText(t)
+            } finally {
+                loading = false
+                loadingMore = false
+            }
+        }
+    }
+    LaunchedEffect(source, target, retry) { load(true) }
+
+    val visibleWorks = remember(works, dateFromMs, dateToMs) {
+        val from = dateFromMs
+        val to = dateToMs
+        works.filter { work ->
+            if (from == null && to == null) true else {
+                val ts = albumWorkTimestamp(work) ?: return@filter false
+                (from == null || ts >= from) && (to == null || ts <= to)
+            }
+        }
+    }
+    val displayEntries = remember(visibleWorks, mediaFilter, collapseGroups) {
+        buildAlbumEntries(visibleWorks, mediaFilter, collapseGroups)
+    }
+
+    val previewWork = selectedWork
+    if (previewWork != null) {
+        AlbumPreview(runtime, db, prefs, previewWork, onBack = { selectedWork = null }, initialIndex = selectedIndex)
+        return
+    }
+
+    ParkPage(
+        title = "$title · 相册",
+        onBack = onBack,
+        actions = {
+            ParkTextButton("刷新", { retry++ }, enabled = !loading && !loadingMore)
+        },
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ParkChip("全部", mediaFilter == "all") { mediaFilter = "all" }
+                ParkChip("照片", mediaFilter == "image") { mediaFilter = "image" }
+                ParkChip("视频", mediaFilter == "video") { mediaFilter = "video" }
+                ParkChip("收起同作品媒体", collapseGroups) {
+                    collapseGroups = !collapseGroups
+                    prefs.changeAlbumCollapsed(collapseGroups)
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val now = System.currentTimeMillis()
+                ParkChip("全部时间", dateQuick == "all") { dateQuick = "all"; dateFromMs = null; dateToMs = null }
+                ParkChip("近7天", dateQuick == "7d") { dateQuick = "7d"; dateFromMs = now - 7L * 24 * 3600 * 1000; dateToMs = null }
+                ParkChip("近30天", dateQuick == "30d") { dateQuick = "30d"; dateFromMs = now - 30L * 24 * 3600 * 1000; dateToMs = null }
+                ParkChip("起始 ${albumFormatDay(dateFromMs)}", dateQuick == "custom" && dateFromMs != null) { datePickerTarget = "from" }
+                ParkChip("结束 ${albumFormatDay(dateToMs)}", dateQuick == "custom" && dateToMs != null) { datePickerTarget = "to" }
+                if (dateFromMs != null || dateToMs != null) {
+                    ParkTextButton("清除", { dateFromMs = null; dateToMs = null; dateQuick = "all" })
+                }
+            }
+            error?.let {
+                Text(it, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp), color = colors.error, style = MiuixTheme.textStyles.footnote1)
+            }
+            when {
+                loading && works.isEmpty() -> ParkLoading("正在加载订阅相册…")
+                works.isEmpty() && !loading -> ParkEmpty("订阅相册没有内容" + if (error != null) "，可重试" else "")
+                else -> {
+                    if (displayEntries.isEmpty()) {
+                        Text("当前筛选条件下没有匹配媒体", modifier = Modifier.padding(16.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.body2)
+                    }
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(prefs.albumColumns.coerceIn(1, 6)),
+                        modifier = Modifier.fillMaxSize().navigationBarsPadding(),
+                        contentPadding = PaddingValues(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        gridItems(
+                            displayEntries,
+                            key = { "${it.work.id}:${it.mediaIndex}:${it.media.id}:${it.count}:${collapseGroups}" },
+                        ) { entry ->
+                            AlbumGridTile(entry, collapseGroups, colors) {
+                                selectedWork = entry.work
+                                selectedIndex = entry.mediaIndex
+                            }
+                        }
+                        if (hasNext || loadingMore) {
+                            item(key = "album-more", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                                Box(Modifier.fillMaxWidth().padding(10.dp), contentAlignment = Alignment.Center) {
+                                    ParkButton(
+                                        if (loadingMore) "加载中…" else "加载更多",
+                                        { load(false) },
+                                        Modifier.width(160.dp).height(40.dp),
+                                        enabled = !loadingMore,
+                                        primary = false,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val dateTarget = datePickerTarget
+        val calendar = remember { java.util.Calendar.getInstance() }
+        val currentYear = calendar.get(java.util.Calendar.YEAR)
+        var pickerYear by remember(dateTarget) { mutableIntStateOf(currentYear) }
+        var pickerMonth by remember(dateTarget) {
+            mutableIntStateOf(when (dateTarget) {
+                "from" -> dateFromMs?.let { ms -> java.util.Calendar.getInstance().apply { timeInMillis = ms }.get(java.util.Calendar.MONTH) } ?: calendar.get(java.util.Calendar.MONTH)
+                else -> dateToMs?.let { ms -> java.util.Calendar.getInstance().apply { timeInMillis = ms }.get(java.util.Calendar.MONTH) } ?: calendar.get(java.util.Calendar.MONTH)
+            })
+        }
+        var pickerDay by remember(dateTarget) {
+            mutableIntStateOf(when (dateTarget) {
+                "from" -> dateFromMs?.let { ms -> java.util.Calendar.getInstance().apply { timeInMillis = ms }.get(java.util.Calendar.DAY_OF_MONTH) } ?: calendar.get(java.util.Calendar.DAY_OF_MONTH)
+                else -> dateToMs?.let { ms -> java.util.Calendar.getInstance().apply { timeInMillis = ms }.get(java.util.Calendar.DAY_OF_MONTH) } ?: calendar.get(java.util.Calendar.DAY_OF_MONTH)
+            })
+        }
+        val yearChoices = remember(currentYear) { (currentYear - 10..currentYear + 1).toList() }
+        val monthChoices = remember { (1..12).toList() }
+        val maxDay = remember(pickerYear, pickerMonth) {
+            java.util.Calendar.getInstance().apply { set(pickerYear, pickerMonth, 1) }
+                .getActualMaximum(java.util.Calendar.DAY_OF_MONTH).coerceAtLeast(1)
+        }
+        val dayChoices = remember(maxDay) { (1..maxDay).toList() }
+        ParkBottomSheet(
+            show = dateTarget != null,
+            onDismiss = { datePickerTarget = null },
+            title = if (dateTarget == "from") "选择起始日期" else "选择结束日期",
+        ) {
+            if (dateTarget != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ParkDropdownRow(
+                        title = "年份",
+                        items = yearChoices.map { "$it 年" },
+                        selectedIndex = yearChoices.indexOf(pickerYear).coerceAtLeast(0),
+                        onSelectedIndexChange = { pickerYear = yearChoices.getOrElse(it) { currentYear } },
+                    )
+                    ParkDropdownRow(
+                        title = "月份",
+                        items = monthChoices.map { "$it 月" },
+                        selectedIndex = pickerMonth.coerceIn(0, 11),
+                        onSelectedIndexChange = { pickerMonth = it },
+                    )
+                    ParkDropdownRow(
+                        title = "日期",
+                        items = dayChoices.map { "$it 日" },
+                        selectedIndex = (pickerDay - 1).coerceIn(0, dayChoices.lastIndex),
+                        onSelectedIndexChange = { pickerDay = it + 1 },
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ParkButton("取消", { datePickerTarget = null }, Modifier.weight(1f).height(40.dp), primary = false)
+                        ParkButton("确定", {
+                            val safeDay = pickerDay.coerceIn(1, maxDay)
+                            if (dateTarget == "from") dateFromMs = albumStartOfDay(pickerYear, pickerMonth, safeDay)
+                            else dateToMs = albumEndOfDay(pickerYear, pickerMonth, safeDay)
+                            dateQuick = "custom"
+                            datePickerTarget = null
+                        }, Modifier.weight(1f).height(40.dp))
+                    }
                 }
             }
         }

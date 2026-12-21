@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,12 +40,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -86,6 +95,30 @@ object ParkRepositories {
         return list
     }
 }
+
+/** 批量插件操作候选：restore 仅适用内置/官方插件，uninstall 仅适用非官方/内置的第三方插件；返回 (可处理, 跳过数)。 */
+internal fun batchPluginCandidates(
+    rows: List<JSONObject>,
+    selectedKeys: Set<String>,
+    action: String,
+): Pair<List<JSONObject>, Int> {
+    val chosen = rows.filter { it.optString("key") in selectedKeys }
+    val eligible = chosen.filter { row ->
+        val managed = row.optString("origin", "builtin") in setOf("builtin", "official")
+        if (action == "restore") managed else !managed
+    }
+    return eligible to (chosen.size - eligible.size)
+}
+
+private fun bundledScriptBytes(context: Context, key: String): ByteArray? = runCatching {
+    val index = context.assets.open("sources/index.json").bufferedReader().use { it.readText() }
+    val file = JSONObject(index).optJSONArray("sources")?.let { arr ->
+        (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+            .firstOrNull { it.optString("key") == key }?.optString("file")
+    }.orEmpty()
+    if (file.isBlank() || file.contains('/') || !file.endsWith(".js")) null
+    else context.assets.open("sources/$file").use { it.readBytes() }
+}.getOrNull()
 
 private fun applyPluginOrder(service: SourceService, desired: List<String>, request: Request) {
     if (desired.isEmpty()) return
@@ -156,8 +189,15 @@ fun PluginManagerScreen(
     var repoEditIsNew by remember { mutableStateOf(true) }
     var dragAccum by remember { mutableFloatStateOf(0f) }
     var dragKey by remember { mutableStateOf<String?>(null) }
+    var dragAutoVelocity by remember { mutableFloatStateOf(0f) }
+    var listTop by remember { mutableFloatStateOf(0f) }
+    var listBottom by remember { mutableFloatStateOf(0f) }
     val rowHeightPx = remember { mutableFloatStateOf(120f) }
     val rowsState = rememberUpdatedState(rows)
+    val listState = rememberLazyListState()
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    var confirmBatchAction by remember { mutableStateOf<String?>(null) }
 
     val appVersion = remember(context) {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
@@ -225,18 +265,42 @@ fun PluginManagerScreen(
         }
     }
 
+    LaunchedEffect(dragKey, dragAutoVelocity) {
+        val key = dragKey ?: return@LaunchedEffect
+        if (dragAutoVelocity == 0f) return@LaunchedEffect
+        var accumulated = 0f
+        while (dragKey == key && dragAutoVelocity != 0f) {
+            val consumed = listState.scrollBy(dragAutoVelocity * 0.016f)
+            if (consumed == 0f) {
+                delay(16)
+                continue
+            }
+            accumulated += consumed
+            val stepPx = rowHeightPx.value.coerceAtLeast(48f)
+            val steps = (accumulated / stepPx).toInt()
+            if (steps != 0) {
+                val current = rowsState.value.toMutableList()
+                val index = current.indexOfFirst { it.optString("key") == key }
+                if (index >= 0) {
+                    val target = (index + steps).coerceIn(0, current.lastIndex)
+                    if (target != index) {
+                        val item = current.removeAt(index)
+                        current.add(target, item)
+                        rows = current
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                }
+                accumulated -= steps * stepPx
+            }
+            delay(16)
+        }
+    }
+
     fun previewInstalled(row: JSONObject, action: String) {
         act(if (action == "uninstall") "正在准备卸载" else if (action == "restore") "正在读取内置脚本" else "正在检查更新") {
             val key = row.optString("key")
             val bytes = if (action == "restore") {
-                withContext(Dispatchers.IO) {
-                    val index = context.assets.open("sources/index.json").bufferedReader().use { it.readText() }
-                    val file = JSONObject(index).optJSONArray("sources")?.let { arr ->
-                        (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.firstOrNull { it.optString("key") == key }?.optString("file")
-                    }.orEmpty()
-                    if (file.isBlank() || file.contains('/') || !file.endsWith(".js")) null
-                    else context.assets.open("sources/$file").use { it.readBytes() }
-                }
+                withContext(Dispatchers.IO) { bundledScriptBytes(context, key) }
             } else null
             val acquired = withContext(Dispatchers.IO) {
                 runtime.withRequest { req ->
@@ -250,6 +314,45 @@ fun PluginManagerScreen(
                 "restore" -> "恢复内置版本"
                 else -> "从原地址更新插件"
             }
+        }
+    }
+
+    fun performBatch(action: String) {
+        if (busy != null) return
+        val (eligible, skipped) = batchPluginCandidates(rows, selectedKeys, action)
+        if (eligible.isEmpty()) {
+            message = if (action == "restore") "所选插件中没有可恢复内置的官方/内置插件" else "所选插件中没有可卸载的第三方插件"
+            confirmBatchAction = null
+            return
+        }
+        act(if (action == "restore") "正在批量恢复内置" else "正在批量卸载") {
+            var ok = 0
+            var failed = 0
+            withContext(Dispatchers.IO) {
+                runtime.withRequest { req ->
+                    for (row in eligible) {
+                        try {
+                            val key = row.optString("key")
+                            val bytes = if (action == "restore") bundledScriptBytes(context, key) else null
+                            val offer = runtime.source.previewInstalledPlugin(row.toString(), action, bytes, appVersion, req)
+                            try {
+                                runtime.source.confirmPlugin(offer, ParkRecoveryBrowser, req)
+                                ok++
+                            } finally {
+                                runCatching { offer.close() }
+                            }
+                        } catch (_: Throwable) {
+                            failed++
+                        }
+                    }
+                }
+            }
+            confirmBatchAction = null
+            selectionMode = false
+            selectedKeys = emptySet()
+            message = (if (action == "restore") "批量恢复内置完成" else "批量卸载完成") +
+                "：成功 $ok，失败 $failed" + if (skipped > 0) "，跳过 $skipped 个不适用项" else ""
+            revision++
         }
     }
 
@@ -399,7 +502,6 @@ fun PluginManagerScreen(
                     repoEditName = ""
                     repoEditOpen = true
                 }, enabled = busy == null)
-                ParkTextButton("旧版", { LeeparkLegacyBridge.openLegacy(context) })
             },
         ) {
             LazyColumn(
@@ -582,7 +684,12 @@ fun PluginManagerScreen(
         },
     ) {
         LazyColumn(
-            Modifier.fillMaxSize().navigationBarsPadding(),
+            state = listState,
+            modifier = Modifier.fillMaxSize().navigationBarsPadding().onGloballyPositioned { coords ->
+                val bounds = coords.boundsInRoot()
+                listTop = bounds.top
+                listBottom = bounds.bottom
+            },
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -676,6 +783,8 @@ fun PluginManagerScreen(
                                     }
                                 }, enabled = busy == null && selectedKeys.isNotEmpty())
                                 ParkTextButton("分类", { batchCategoryOpen = true }, enabled = busy == null && selectedKeys.isNotEmpty())
+                                ParkTextButton("恢复内置", { confirmBatchAction = "restore" }, enabled = busy == null && selectedKeys.isNotEmpty())
+                                ParkTextButton("批量卸载", { confirmBatchAction = "uninstall" }, enabled = busy == null && selectedKeys.isNotEmpty(), color = colors.error)
                             }
                         }
                     }
@@ -696,6 +805,7 @@ fun PluginManagerScreen(
                         else -> "第三方站点"
                     }
                     val selected = key in selectedKeys
+                    var handleCoords by remember(key) { mutableStateOf<LayoutCoordinates?>(null) }
                     ParkCard(modifier = Modifier.onSizeChanged { rowHeightPx.value = it.height.coerceAtLeast(72).toFloat() }) {
                         Column(Modifier.fillMaxWidth().padding(10.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -712,16 +822,32 @@ fun PluginManagerScreen(
                                     Box(
                                         Modifier.size(34.dp).clip(RoundedCornerShape(8.dp))
                                             .background(colors.surfaceContainerHigh)
+                                            .onGloballyPositioned { handleCoords = it }
                                             .pointerInput(key, busy) {
                                                 if (busy != null) return@pointerInput
                                                 detectDragGesturesAfterLongPress(
                                                     onDragStart = {
                                                         dragKey = key
                                                         dragAccum = 0f
+                                                        dragAutoVelocity = 0f
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                                     },
                                                     onDrag = { change, dragAmount ->
                                                         change.consume()
                                                         if (dragKey != key) return@detectDragGesturesAfterLongPress
+                                                        val pointerRootY = handleCoords?.localToRoot(change.position)?.y ?: listTop
+                                                        val edge = with(density) { 96.dp.toPx() }.coerceAtLeast(1f)
+                                                        dragAutoVelocity = when {
+                                                            pointerRootY < listTop + edge -> {
+                                                                val strength = ((listTop + edge - pointerRootY) / edge).coerceIn(0f, 1f)
+                                                                -strength * 1400f
+                                                            }
+                                                            pointerRootY > listBottom - edge -> {
+                                                                val strength = ((pointerRootY - (listBottom - edge)) / edge).coerceIn(0f, 1f)
+                                                                strength * 1400f
+                                                            }
+                                                            else -> 0f
+                                                        }
                                                         dragAccum += dragAmount.y
                                                         val step = (dragAccum / rowHeightPx.value.coerceAtLeast(48f)).toInt()
                                                         if (step != 0) {
@@ -734,6 +860,7 @@ fun PluginManagerScreen(
                                                                     current.add(target, item)
                                                                     rows = current
                                                                     dragAccum -= step * rowHeightPx.value.coerceAtLeast(48f)
+                                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                                 } else dragAccum = 0f
                                                             }
                                                         }
@@ -742,6 +869,7 @@ fun PluginManagerScreen(
                                                         if (dragKey == key) {
                                                             dragKey = null
                                                             dragAccum = 0f
+                                                            dragAutoVelocity = 0f
                                                             val desired = rows.map { it.optString("key") }
                                                             act("正在保存排序") {
                                                                 withContext(Dispatchers.IO) {
@@ -755,6 +883,7 @@ fun PluginManagerScreen(
                                                     onDragCancel = {
                                                         dragKey = null
                                                         dragAccum = 0f
+                                                        dragAutoVelocity = 0f
                                                         revision++
                                                     },
                                                 )
@@ -1128,6 +1257,35 @@ fun PluginManagerScreen(
                         releaseInfo = null
                     }, Modifier.height(40.dp), primary = false)
                     ParkButton("关闭", { releaseInfo = null }, Modifier.height(40.dp))
+                }
+            }
+        }
+    }
+
+    val batchAction = confirmBatchAction
+    val (batchEligible, batchSkipped) = batchPluginCandidates(rows, selectedKeys, batchAction.orEmpty())
+    ParkBottomSheet(
+        show = batchAction != null,
+        onDismiss = { if (busy == null) confirmBatchAction = null },
+        title = if (batchAction == "restore") "批量恢复内置版本" else "批量卸载插件",
+    ) {
+        if (batchAction != null) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                Text(
+                    if (batchAction == "restore")
+                        "将从内置脚本恢复 ${batchEligible.size} 个官方/内置插件的脚本版本（保留站点数据；不适用于第三方插件，跳过的 $batchSkipped 个）。请确认继续。"
+                    else
+                        "将卸载 ${batchEligible.size} 个第三方插件及其设置/登录/Cookie（书库收藏与下载保留；不适用于官方/内置插件，跳过的 $batchSkipped 个）。请确认继续。",
+                    color = colors.onSurface,
+                    style = MiuixTheme.textStyles.body2,
+                )
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ParkButton("取消", { if (busy == null) confirmBatchAction = null }, Modifier.weight(1f).height(40.dp), enabled = busy == null, primary = false)
+                    ParkButton("确认", {
+                        val action = batchAction
+                        confirmBatchAction = null
+                        performBatch(action)
+                    }, Modifier.weight(1f).height(40.dp), enabled = busy == null && batchEligible.isNotEmpty())
                 }
             }
         }

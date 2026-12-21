@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -62,6 +63,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -246,6 +248,7 @@ fun SiteDocumentContent(
     val colors = MiuixTheme.colorScheme
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val scrollBehavior = MiuixScrollBehavior()
     var attempt by remember { mutableIntStateOf(0) }
     var session by remember { mutableStateOf<SiteDocumentSession?>(null) }
     var sessionLoading by remember { mutableStateOf(true) }
@@ -570,9 +573,10 @@ fun SiteDocumentContent(
         }
     }
 
-    Column(Modifier.fillMaxSize().background(colors.background)) {
+    Column(Modifier.fillMaxSize().background(colors.background).nestedScroll(scrollBehavior.nestedScrollConnection)) {
         SmallTopAppBar(
             title = pageTitle.ifBlank { title.ifBlank { "站点页面" } },
+            scrollBehavior = scrollBehavior,
             subtitle = when {
                 login -> "网页登录 · 登录会话保存在本机隔离站点分区"
                 verification -> "人工验证 · 完成后将同步站点 Cookie 并重试"

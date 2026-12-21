@@ -262,6 +262,17 @@ fun DetailScreen(
         }
     }
 
+    val guideSourceName = remember(work.source) {
+        runCatching { JSONObject(runtime.sourceManifestJson(work.source)).optString("name") }.getOrDefault(work.source)
+    }
+    DictionaryGuideHost(
+        runtime = runtime,
+        prefs = prefs,
+        source = work.source,
+        sourceName = guideSourceName.ifBlank { work.source },
+        active = !loading && detail != null,
+        localeKey = prefs.novelTranslateLocale,
+    )
     Box(Modifier.fillMaxSize().background(ParkSurfaces.page(colors))) {
         LazyColumn(
             Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),

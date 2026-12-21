@@ -32,6 +32,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,7 +44,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -77,6 +81,7 @@ sealed interface ParkScreen {
     data object Migration : ParkScreen
     data object Settings : ParkScreen
     data object Dictionary : ParkScreen
+    data class SourceOptions(val source: String) : ParkScreen
     data object History : ParkScreen
     data object Subscriptions : ParkScreen
     data object Legacy : ParkScreen
@@ -231,15 +236,30 @@ class ParkPrefs(context: Context) {
         private set
     var backupEncrypted by mutableStateOf(sp.getBoolean("backupEncrypted", true))
         private set
-    // 词典提醒（翻译词库）：旧版设置键 dictionaryReminders / ignoredDictionaries。
+    // 词典提醒（标签翻译词库）：旧 LeePark / 上游键 tagDownloadReminders / tagDownloadIgnoredSources，兼容旧原生键。
     var dictionaryReminders by mutableStateOf(
-        sp.getBoolean("dictionaryReminders", initialLegacy.optBoolean("dictionaryReminders", true))
+        sp.getBoolean(
+            "tagDownloadReminders",
+            sp.getBoolean("dictionaryReminders", initialLegacy.optBoolean("tagDownloadReminders", initialLegacy.optBoolean("dictionaryReminders", true)))
+        )
     )
         private set
     var ignoredDictionaries by mutableStateOf(
-        runCatching { JSONArray(sp.getString("ignoredDictionaries", null) ?: initialLegacy.optJSONArray("ignoredDictionaries")?.toString() ?: "[]") }
-            .getOrNull()?.let { arr -> (0 until arr.length()).map { arr.optString(it) }.toSet() }.orEmpty()
+        runCatching {
+            val raw = sp.getString("tagDownloadIgnoredSources", null)
+                ?: sp.getString("ignoredDictionaries", null)
+                ?: initialLegacy.optJSONArray("tagDownloadIgnoredSources")?.toString()
+                ?: initialLegacy.optJSONArray("ignoredDictionaries")?.toString()
+                ?: "[]"
+            JSONArray(raw).let { arr -> (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }.toSet() }
+        }.getOrDefault(emptySet())
     )
+        private set
+    var lastSourceUpdate by mutableIntStateOf(sp.getInt("lastSourceUpdate", initialLegacy.optInt("lastSourceUpdate", 0)))
+        private set
+    var albumCollapsed by mutableStateOf(sp.getBoolean("albumCollapsed", initialLegacy.optBoolean("albumCollapsed", false)))
+        private set
+    var albumColumns by mutableIntStateOf(sp.getInt("albumColumns", initialLegacy.optInt("albumColumns", 3)).coerceIn(1, 6))
         private set
 
     private fun translationKeyName(base: String): String {
@@ -432,7 +452,16 @@ class ParkPrefs(context: Context) {
     fun changeBackupEncrypted(value: Boolean) { backupEncrypted = value; sp.edit().putBoolean("backupEncrypted", value).apply() }
     fun changeDictionaryReminders(value: Boolean) {
         dictionaryReminders = value
-        sp.edit().putBoolean("dictionaryReminders", value).apply()
+        if (value) {
+            // 与旧版 settings_connection.dart 一致：重新开启词典提醒时清空已忽略站点。
+            ignoredDictionaries = emptySet()
+            val empty = JSONArray().toString()
+            sp.edit().putString("tagDownloadIgnoredSources", empty).putString("ignoredDictionaries", empty).apply()
+            legacyUpdate("tagDownloadIgnoredSources", JSONArray())
+            legacyUpdate("ignoredDictionaries", JSONArray())
+        }
+        sp.edit().putBoolean("tagDownloadReminders", value).putBoolean("dictionaryReminders", value).apply()
+        legacyUpdate("tagDownloadReminders", value)
         legacyUpdate("dictionaryReminders", value)
     }
     fun ignoreDictionarySource(source: String) {
@@ -440,8 +469,25 @@ class ParkPrefs(context: Context) {
         val next = ignoredDictionaries + source
         ignoredDictionaries = next
         val arr = JSONArray().apply { next.forEach { put(it) } }
-        sp.edit().putString("ignoredDictionaries", arr.toString()).apply()
+        sp.edit().putString("tagDownloadIgnoredSources", arr.toString()).putString("ignoredDictionaries", arr.toString()).apply()
+        legacyUpdate("tagDownloadIgnoredSources", arr)
         legacyUpdate("ignoredDictionaries", arr)
+    }
+    fun recordSourceUpdateCheck(time: Long = System.currentTimeMillis()) {
+        lastSourceUpdate = time.toInt()
+        sp.edit().putInt("lastSourceUpdate", time.toInt()).apply()
+        legacyUpdate("lastSourceUpdate", time)
+    }
+    fun changeAlbumCollapsed(value: Boolean) {
+        albumCollapsed = value
+        sp.edit().putBoolean("albumCollapsed", value).apply()
+        legacyUpdate("albumCollapsed", value)
+    }
+    fun changeAlbumColumns(value: Int) {
+        val v = value.coerceIn(1, 6)
+        albumColumns = v
+        sp.edit().putInt("albumColumns", v).apply()
+        legacyUpdate("albumColumns", v)
     }
     fun changeShortRetain(value: Int) {
         val v = value.coerceIn(0, 5)
@@ -612,6 +658,58 @@ private fun ParkShell(runtime: LeeParkRuntime, db: ParkDb, prefs: ParkPrefs) {
         }
     }
     val barBackdrop = rememberLayerBackdrop()
+    val shellScope = rememberCoroutineScope()
+    var startupUpdates by remember { mutableStateOf<List<uniffi.park_ffi.PluginChange>?>(null) }
+    var startupUpdatesSelected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var startupUpdatesBusy by remember { mutableStateOf(false) }
+    var startupUpdatesError by remember { mutableStateOf<String?>(null) }
+    var startupUpdatesResult by remember { mutableStateOf<String?>(null) }
+    fun closeStartupUpdates() {
+        startupUpdates?.forEach { runCatching { it.close() } }
+        startupUpdates = null
+        startupUpdatesSelected = emptySet()
+        startupUpdatesError = null
+    }
+    DisposableEffect(runtime) {
+        onDispose { startupUpdates?.forEach { runCatching { it.close() } } }
+    }
+    LaunchedEffect(runtime) {
+        if (!prefs.autoSourceUpdates) return@LaunchedEffect
+        delay(2200)
+        try {
+            val version = parkAppVersion(context)
+            val changes = withContext(Dispatchers.IO) {
+                val updates = runtime.withRequest { req -> runtime.source.checkAllPluginUpdates(version, req) }
+                val items = runCatching { updates.items() }.getOrDefault(emptyList())
+                runCatching { updates.close() }
+                items
+            }
+            prefs.recordSourceUpdateCheck()
+            val ignored = prefs.ignoredSourceUpdates
+            val kept = ArrayList<uniffi.park_ffi.PluginChange>()
+            val selected = HashSet<String>()
+            for (change in changes) {
+                val (key, versionNew) = pluginChangeIdentity(change.description()) ?: ("" to "")
+                if (isIgnoredSourceUpdate(key, versionNew, ignored)) {
+                    runCatching { change.close() }
+                } else {
+                    kept.add(change)
+                    if (key.isNotBlank()) selected.add(key)
+                }
+            }
+            if (kept.isNotEmpty()) {
+                startupUpdatesSelected = selected
+                startupUpdates = kept
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Throwable) {
+            // 启动自动检查失败静默，仍可在插件管理页手动检查
+        }
+    }
+    LaunchedEffect(prefs.autoSourceUpdates) {
+        if (!prefs.autoSourceUpdates && startupUpdates != null) closeStartupUpdates()
+    }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val stack = remember { mutableStateListOf<ParkScreen>() }
     var lastBackAt by remember { mutableLongStateOf(0L) }
@@ -722,6 +820,76 @@ private fun ParkShell(runtime: LeeParkRuntime, db: ParkDb, prefs: ParkPrefs) {
                 )
             }
         }
+        StartupPluginUpdatesSheet(
+            updates = startupUpdates,
+            selectedKeys = startupUpdatesSelected,
+            busy = startupUpdatesBusy,
+            message = startupUpdatesError,
+            onToggle = { key, checked ->
+                startupUpdatesSelected = if (checked) startupUpdatesSelected + key else startupUpdatesSelected - key
+            },
+            onLater = { if (!startupUpdatesBusy) closeStartupUpdates() },
+            onIgnoreAll = {
+                if (!startupUpdatesBusy) {
+                    val versions = HashMap<String, String>()
+                    startupUpdates.orEmpty().forEach { change ->
+                        pluginChangeIdentity(change.description())?.let { (key, version) ->
+                            versions[key] = version
+                        }
+                    }
+                    if (versions.isNotEmpty()) prefs.ignoreSourceUpdates(versions)
+                    closeStartupUpdates()
+                }
+            },
+            onApply = { chosen ->
+                if (!startupUpdatesBusy) {
+                    startupUpdatesBusy = true
+                    startupUpdatesError = null
+                    shellScope.launch {
+                        try {
+                            val version = parkAppVersion(context)
+                            var ok = 0
+                            var failed = 0
+                            withContext(Dispatchers.IO) {
+                                runtime.withRequest { req ->
+                                    for (change in chosen) {
+                                        try {
+                                            val offer = runtime.source.previewPluginChange(change, version, req)
+                                            try {
+                                                runtime.source.confirmPlugin(offer, ParkRecoveryBrowser, req)
+                                                ok++
+                                            } finally {
+                                                runCatching { offer.close() }
+                                            }
+                                        } catch (_: Throwable) {
+                                            failed++
+                                        }
+                                    }
+                                }
+                            }
+                            closeStartupUpdates()
+                            startupUpdatesResult = "插件更新完成：成功 $ok，失败 $failed"
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (t: Throwable) {
+                            startupUpdatesError = "插件更新失败：${t.message ?: sourceErrorText(t)}"
+                        } finally {
+                            startupUpdatesBusy = false
+                        }
+                    }
+                }
+            },
+        )
+        val startupMessage = startupUpdatesResult
+        ParkDialog(
+            show = startupMessage != null,
+            title = "插件更新完成",
+            message = startupMessage.orEmpty(),
+            confirm = "好",
+            dismiss = null,
+            onConfirm = { startupUpdatesResult = null },
+            onDismiss = { startupUpdatesResult = null },
+        )
     }
 }
 
@@ -767,7 +935,12 @@ private fun ParkScreenHost(
         is ParkScreen.Detail -> DetailScreen(runtime, db, prefs, screen.work, onBack, onPush, onOpenWork)
         is ParkScreen.Reader -> ReaderScreen(runtime, db, prefs, screen.work, screen.chapterId, onBack, onPush)
         is ParkScreen.Video -> VideoScreen(runtime, db, prefs, screen.work, screen.chapterId, onBack, onPush)
-        is ParkScreen.ShortVideo -> ShortVideoScreen(runtime, db, prefs, screen, onBack) { work -> onOpenWork(work) }
+        is ParkScreen.ShortVideo -> ShortVideoScreen(
+            runtime, db, prefs, screen, onBack,
+            onOpenDetail = { work -> onOpenWork(work) },
+            onOpenSettings = { onPush(ParkScreen.Settings) },
+            onOpenSourceSettings = { key -> onPush(ParkScreen.SourceOptions(key)) },
+        )
         is ParkScreen.Novel -> NovelScreen(runtime, db, prefs, screen.work, screen.chapterId, onBack)
         is ParkScreen.Voice -> VoiceScreen(runtime, db, prefs, screen, onBack)
         is ParkScreen.Game -> GameScreen(runtime, prefs, screen.work, onBack)
@@ -783,6 +956,10 @@ private fun ParkScreenHost(
         ParkScreen.History -> HistoryScreen(db, prefs, onBack, onOpenWork)
         ParkScreen.Subscriptions -> SubscriptionsScreen(runtime, db, prefs, onBack, onOpenWork)
         ParkScreen.Dictionary -> DictionaryManagerScreen(runtime, prefs, onBack)
+        is ParkScreen.SourceOptions -> SourceOptionsScreen(
+            runtime = runtime, prefs = prefs, source = screen.source,
+            onBack = onBack,
+        )
         ParkScreen.Legacy -> LegacyScreen(prefs, onBack, onRefresh)
     }
 }
@@ -797,7 +974,7 @@ fun LegacyScreen(prefs: ParkPrefs, onBack: () -> Unit, onRefresh: () -> Unit) {
                 Column(Modifier.padding(16.dp)) {
                     Text("原生界面已接入 Rust 核心", color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.title4)
                     Text(
-                        "壳、发现、收藏、下载、设置、搜索、详情、图片阅读器、视频播放器、短视频、小说、音声、游戏、相册、酒馆、网页与迁移入口已改为 Compose + Miuix。\n\n以下旧版能力在原生首版未完全覆盖：浏览器模式/验证码站点、部分登录与弹幕后端、酒馆对话流式生成、旧 Flutter 备份恢复。需要这些功能时可临时打开旧界面，它的书库、收藏与设置沿用同一套文件。",
+                        "壳、发现、收藏、下载、设置、搜索、详情、图片阅读器、视频播放器、短视频、小说、音声、游戏、相册、酒馆、网页与迁移入口已改为 Compose + Miuix，并接通 Rust 核心。\n\n以下旧版次级能力仍未完全原生复刻，需临时切回旧界面：标签/作品屏蔽与站点分类顺序、排行榜与以图搜源、作品其他版本/关联内容、阅读器与小说/音声高级设置及音声拼接播放、视频后台/清晰度/播放列表队列、酒馆无痕/摘要/提示词与关联资源导入、跨站收藏迁移、订阅帖子短视频模式与屏蔽预览、备份删除；旧界面仍共享同一 park 书库与设置文件。",
                         modifier = Modifier.padding(top = 8.dp),
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         style = MiuixTheme.textStyles.body2,

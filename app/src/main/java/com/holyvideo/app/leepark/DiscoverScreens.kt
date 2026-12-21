@@ -911,7 +911,7 @@ private fun AccountSheet(
                     }
                     if (accountSpec == null) {
                         Text(
-                            "该站点未提供账号清单，无法显示登录表单；网页登录或人工验证入口仍可在上方/旧版中使用。",
+                            "该站点未提供账号清单，无法显示原生登录表单；可使用上方的网页登录或站点页面完成登录。",
                             modifier = Modifier.padding(top = 4.dp),
                             color = colors.onSurfaceVariantSummary,
                             style = MiuixTheme.textStyles.footnote2,
@@ -935,7 +935,6 @@ private fun AccountSheet(
                         }
                     }, Modifier.height(42.dp), primary = false)
                 }
-                ParkButton("旧版账号管理", { LeeparkLegacyBridge.openLegacy(context) }, Modifier.height(42.dp), primary = false)
                 ParkButton("关闭", onDismiss, Modifier.height(42.dp), primary = false)
             }
         }

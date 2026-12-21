@@ -1234,6 +1234,8 @@ fun ShortVideoScreen(
     screen: ParkScreen.ShortVideo,
     onBack: () -> Unit,
     onOpenDetail: (ParkWork) -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onOpenSourceSettings: (String) -> Unit = {},
 ) {
     val colors = MiuixTheme.colorScheme
     val context = LocalContext.current
@@ -1459,6 +1461,9 @@ fun ShortVideoScreen(
                         },
                         onOpenDetail = { detailWork = work },
                         onOpenFullDetail = { onOpenDetail(work) },
+                        onRefresh = { retry++ },
+                        onOpenSettings = onOpenSettings,
+                        onOpenSourceSettings = { onOpenSourceSettings(work.source) },
                     )
                 }
             }
@@ -1544,9 +1549,13 @@ private fun ShortVideoItem(
     onToggleMute: () -> Unit,
     onOpenDetail: () -> Unit,
     onOpenFullDetail: () -> Unit,
+    onRefresh: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onOpenSourceSettings: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val colors = MiuixTheme.colorScheme
+    var moreOpen by remember(work.source, work.id) { mutableStateOf(false) }
     var playing by remember(work.source, work.id) { mutableStateOf(false) }
     var position by remember(work.source, work.id) { mutableStateOf(0L) }
     var duration by remember(work.source, work.id) { mutableStateOf(0L) }
@@ -1622,7 +1631,7 @@ private fun ShortVideoItem(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(
                     Modifier.size(46.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f))
-                        .clickable { LeeparkLegacyBridge.openLegacy(context) },
+                        .clickable { moreOpen = true },
                     contentAlignment = Alignment.Center,
                 ) { ParkIcon("more", Color.White, Modifier.size(22.dp)) }
                 Text("更多", color = Color.White, style = MiuixTheme.textStyles.footnote2)
@@ -1663,6 +1672,25 @@ private fun ShortVideoItem(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+        ParkBottomSheet(moreOpen, { moreOpen = false }, title = "更多") {
+            if (moreOpen) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    ParkButton("刷新短视频", {
+                        moreOpen = false
+                        onRefresh()
+                    }, Modifier.fillMaxWidth().height(42.dp))
+                    ParkButton("短视频设置", {
+                        moreOpen = false
+                        onOpenSettings()
+                    }, Modifier.fillMaxWidth().padding(top = 6.dp).height(42.dp), primary = false)
+                    ParkButton("站点设置 · ${work.source}", {
+                        moreOpen = false
+                        onOpenSourceSettings()
+                    }, Modifier.fillMaxWidth().padding(top = 6.dp).height(42.dp), primary = false)
+                    ParkButton("关闭", { moreOpen = false }, Modifier.fillMaxWidth().padding(top = 6.dp).height(40.dp), primary = false)
+                }
+            }
         }
     }
 }
@@ -2177,6 +2205,17 @@ fun NovelScreen(
         }
     }
 
+    val novelGuideName = remember(work.source) {
+        runCatching { JSONObject(runtime.sourceManifestJson(work.source)).optString("name") }.getOrDefault(work.source)
+    }
+    DictionaryGuideHost(
+        runtime = runtime,
+        prefs = prefs,
+        source = work.source,
+        sourceName = novelGuideName.ifBlank { work.source },
+        active = !loading && document != null,
+        localeKey = prefs.novelTranslateLocale,
+    )
     Box(Modifier.fillMaxSize().background(paper)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Row(
@@ -4690,7 +4729,7 @@ fun GameScreen(runtime: LeeParkRuntime, prefs: ParkPrefs, work: ParkWork, onBack
     }
 }
 
-private data class AlbumMediaItem(
+internal data class AlbumMediaItem(
     val id: String,
     val kind: String,
     val previewUrl: String,
@@ -4698,7 +4737,7 @@ private data class AlbumMediaItem(
     val fallbackWorkResource: Boolean = false,
 )
 
-private fun parseAlbumMedia(work: ParkWork): List<AlbumMediaItem> {
+internal fun parseAlbumMedia(work: ParkWork): List<AlbumMediaItem> {
     val obj = runCatching { JSONObject(work.rawJson) }.getOrDefault(JSONObject())
     val mediaArray = obj.optJSONArray("media")
     val rows = ArrayList<JSONObject>()
@@ -4728,7 +4767,7 @@ private fun parseAlbumMedia(work: ParkWork): List<AlbumMediaItem> {
 }
 
 /** 解析相册作品时间戳（date/createdAt/updatedAt/ISO/秒或毫秒），用于日期范围筛选。 */
-private fun albumWorkTimestamp(work: ParkWork): Long? {
+internal fun albumWorkTimestamp(work: ParkWork): Long? {
     val obj = runCatching { JSONObject(work.rawJson) }.getOrNull() ?: return null
     val raw = listOf("date", "createdAt", "updatedAt", "publishedAt", "timestamp", "time")
         .firstNotNullOfOrNull { key -> obj.opt(key)?.takeUnless { it == JSONObject.NULL } } ?: return null
@@ -4790,19 +4829,19 @@ private fun albumWorkMediaCount(work: ParkWork, mediaFilter: String): Int {
     return count.coerceAtLeast(1)
 }
 
-private fun albumStartOfDay(year: Int, month0: Int, day: Int): Long =
+internal fun albumStartOfDay(year: Int, month0: Int, day: Int): Long =
     java.util.Calendar.getInstance().apply {
         set(year, month0, day, 0, 0, 0)
         set(java.util.Calendar.MILLISECOND, 0)
     }.timeInMillis
 
-private fun albumEndOfDay(year: Int, month0: Int, day: Int): Long =
+internal fun albumEndOfDay(year: Int, month0: Int, day: Int): Long =
     java.util.Calendar.getInstance().apply {
         set(year, month0, day, 23, 59, 59)
         set(java.util.Calendar.MILLISECOND, 999)
     }.timeInMillis
 
-private fun albumFormatDay(millis: Long?): String =
+internal fun albumFormatDay(millis: Long?): String =
     if (millis == null) "未设置"
     else java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(millis))
 
@@ -4819,6 +4858,7 @@ fun AlbumScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var selected by remember(screen.work, screen.source) { mutableStateOf(screen.work) }
+    var selectedIndex by remember(screen.work, screen.source) { mutableIntStateOf(0) }
     var items by remember { mutableStateOf<List<ParkWork>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var loadingMore by remember { mutableStateOf(false) }
@@ -4833,8 +4873,7 @@ fun AlbumScreen(
     var dateQuick by remember { mutableStateOf("all") }
     var dateFromMs by remember { mutableStateOf<Long?>(null) }
     var dateToMs by remember { mutableStateOf<Long?>(null) }
-    var collapseGroups by remember { mutableStateOf(false) }
-    var expandedGroups by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var collapseGroups by remember { mutableStateOf(prefs.albumCollapsed) }
     var datePickerTarget by remember { mutableStateOf<String?>(null) }
 
     fun parsePage(key: String, content: String): Triple<List<ParkWork>, String, Boolean> {
@@ -4938,16 +4977,13 @@ fun AlbumScreen(
     }
 
     val displayItems = remember(visibleItems, collapseGroups, mediaFilter) {
-        visibleItems.map { work ->
-            val count = if (collapseGroups) albumWorkMediaCount(work, mediaFilter) else 1
-            AlbumCardItem(work, albumWorkGroupKey(work), count, false)
-        }
+        buildAlbumEntries(visibleItems, mediaFilter, collapseGroups)
     }
 
     Box(Modifier.fillMaxSize().background(ParkSurfaces.page(colors))) {
         if (selected != null) {
-            AlbumPreview(runtime, db, prefs, selected!!, onBack = {
-                if (screen.work != null) onBack() else selected = null
+            AlbumPreview(runtime, db, prefs, selected!!, initialIndex = selectedIndex, onBack = {
+                if (screen.work != null) onBack() else { selected = null; selectedIndex = 0 }
             })
         } else {
             ParkPage(
@@ -4970,6 +5006,10 @@ fun AlbumScreen(
                             ParkChip("视频", mediaFilter == "video") { mediaFilter = "video" }
                             ParkChip("折叠同组", collapseGroups) {
                                 collapseGroups = !collapseGroups
+                                prefs.changeAlbumCollapsed(collapseGroups)
+                            }
+                            ParkChip("每行 ${prefs.albumColumns} 个", false) {
+                                prefs.changeAlbumColumns(if (prefs.albumColumns >= 6) 1 else prefs.albumColumns + 1)
                             }
                         }
                         Row(
@@ -5011,8 +5051,7 @@ fun AlbumScreen(
                         error?.let {
                             Text(it, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp), color = colors.error, style = MiuixTheme.textStyles.footnote2)
                         }
-                        val columns = if (prefs.gridColumns > 0) prefs.gridColumns
-                        else if (context.resources.configuration.screenWidthDp >= 600) 4 else 3
+                        val columns = prefs.albumColumns.coerceIn(1, 6)
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(columns),
                             modifier = Modifier.fillMaxSize().navigationBarsPadding(),
@@ -5030,26 +5069,13 @@ fun AlbumScreen(
                                     }
                                 }
                             }
-                            gridItems(displayItems, key = { "${it.work.source}:${it.work.id}:${it.expanded}:${it.groupCount}" }) { cardItem ->
-                                Box(Modifier.fillMaxWidth()) {
-                                    ParkWorkCard(cardItem.work, prefs, runtime) {
-                                        selected = cardItem.work
-                                    }
-                                    if (cardItem.groupCount > 1) {
-                                        Box(
-                                            Modifier.align(Alignment.TopEnd).padding(6.dp)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(colors.primary)
-                                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                                        ) {
-                                            Text(
-                                                "已收起 ${cardItem.groupCount} 项",
-                                                color = colors.onPrimary,
-                                                style = MiuixTheme.textStyles.footnote2,
-                                                maxLines = 1,
-                                            )
-                                        }
-                                    }
+                            gridItems(
+                                displayItems,
+                                key = { "${it.work.source}:${it.work.id}:${it.mediaIndex}:${it.media.id}:${it.count}:${collapseGroups}" },
+                            ) { entry ->
+                                AlbumGridTile(entry, collapseGroups, colors) {
+                                    selected = entry.work
+                                    selectedIndex = entry.mediaIndex
                                 }
                             }
                             if (hasNext) {
@@ -5136,7 +5162,68 @@ fun AlbumScreen(
 }
 
 @Composable
-private fun AlbumPreview(
+internal fun AlbumGridTile(
+    entry: AlbumDisplayEntry,
+    collapsed: Boolean,
+    colors: top.yukonga.miuix.kmp.theme.Colors,
+    onClick: () -> Unit,
+) {
+    val preview = albumEntryPreview(entry)
+    val isVideo = entry.media.kind.equals("video", true)
+    Box(
+        Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(10.dp))
+            .background(colors.surfaceContainerHigh).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (preview.isNotBlank()) {
+            ParkCover(preview, Modifier.fillMaxSize(), entry.work.title.ifBlank { if (isVideo) "视频" else "图片" })
+        } else {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                ParkIcon(if (isVideo) "play" else "image", colors.onSurfaceVariantSummary, Modifier.size(28.dp))
+                Text(
+                    entry.work.title.ifBlank { if (isVideo) "视频" else "照片" }.take(12),
+                    modifier = Modifier.padding(top = 2.dp, start = 4.dp, end = 4.dp),
+                    color = colors.onSurfaceVariantSummary,
+                    style = MiuixTheme.textStyles.footnote2,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (isVideo) {
+            Box(
+                Modifier.size(38.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.42f)),
+                contentAlignment = Alignment.Center,
+            ) { ParkIcon("play", Color.White, Modifier.size(20.dp)) }
+        }
+        if (collapsed && entry.count > 1) {
+            Box(
+                Modifier.align(Alignment.TopEnd).padding(6.dp)
+                    .clip(RoundedCornerShape(8.dp)).background(colors.primary)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    "已收起 ${entry.count} 项",
+                    color = colors.onPrimary,
+                    style = MiuixTheme.textStyles.footnote2,
+                    maxLines = 1,
+                )
+            }
+        }
+        Text(
+            entry.work.title.ifBlank { if (isVideo) "视频" else "照片" },
+            modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                .background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 5.dp, vertical = 3.dp),
+            color = Color.White,
+            style = MiuixTheme.textStyles.footnote2,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+internal fun AlbumPreview(
     runtime: LeeParkRuntime,
     db: ParkDb,
     prefs: ParkPrefs,

@@ -707,7 +707,7 @@ fun ProfileScreen(
                     ParkDivider()
                     ProfileRow("迁移与兼容", "源标识映射、书库核对与备份", "migration", onOpenMigration)
                     ParkDivider()
-                    ProfileRow("旧版界面（Flutter 回退）", "登录、验证码、下载执行等未覆盖功能", "web", onOpenLegacy)
+                    ProfileRow("旧版界面（Flutter 回退）", "屏蔽/排序、高级设置等未覆盖次级功能的回退入口", "web", onOpenLegacy)
                 }
             }
             item("about") {
@@ -1945,6 +1945,9 @@ fun TavernScreen(runtime: LeeParkRuntime, db: ParkDb, prefs: ParkPrefs, onBack: 
     var deleteResource by remember { mutableStateOf<uniffi.park_ffi.TavernEntry?>(null) }
     var deleteSessionTarget by remember { mutableStateOf<ParkDb.TavernSessionRow?>(null) }
     var createWizard by remember { mutableStateOf(false) }
+    var aiDraftOpen by remember { mutableStateOf(false) }
+    var aiProposalOpen by remember { mutableStateOf(false) }
+    var aiTextOpen by remember { mutableStateOf(false) }
     var loreEdit by remember { mutableStateOf<Pair<List<String>, JSONObject>?>(null) }
     var lorePreviewOpen by remember { mutableStateOf(false) }
     var loreImportError by remember { mutableStateOf<String?>(null) }
@@ -2105,6 +2108,14 @@ fun TavernScreen(runtime: LeeParkRuntime, db: ParkDb, prefs: ParkPrefs, onBack: 
         }
     }
 
+    fun openEditorWithContent(kind: String, key: String, title: String, content: String) {
+        editing = TavernEditTarget(null, kind, key, title, content, false, null)
+        editText = runCatching { JSONObject(content).toString(2) }.getOrDefault(content)
+        editRevisions = emptyList()
+        revisionPreview = null
+        editError = null
+    }
+
     fun openEditor(uid: String?, kind: String, title: String) {
         if (busy) return
         busy = true; statusMessage = null; editError = null
@@ -2188,6 +2199,45 @@ fun TavernScreen(runtime: LeeParkRuntime, db: ParkDb, prefs: ParkPrefs, onBack: 
         })
         return
     }
+    if (aiDraftOpen) {
+        TavernAiDraftScreen(
+            runtime = runtime, prefs = prefs, initialKind = "character",
+            onBack = { aiDraftOpen = false },
+            onOpenEditor = { kind, key, title, content ->
+                aiDraftOpen = false
+                openEditorWithContent(kind, key, title, content)
+            },
+        )
+        return
+    }
+    if (aiProposalOpen) {
+        val proposalKind = editing?.kind ?: "character"
+        TavernAiProposalScreen(
+            runtime = runtime, prefs = prefs, kind = proposalKind, baseContent = editText,
+            onBack = { aiProposalOpen = false },
+            onApply = { card ->
+                editText = runCatching { JSONObject(card).toString(2) }.getOrDefault(card)
+                editError = null
+                aiProposalOpen = false
+            },
+        )
+        return
+    }
+    if (aiTextOpen) {
+        TavernAiTextScreen(
+            runtime = runtime,
+            initialText = editText,
+            task = "Revise this tavern resource JSON while keeping its schema valid.",
+            requireGeneration = false,
+            onBack = { aiTextOpen = false },
+            onApply = { text ->
+                editText = runCatching { JSONObject(text).toString(2) }.getOrDefault(text)
+                editError = null
+                aiTextOpen = false
+            },
+        )
+        return
+    }
 
     ParkPage("酒馆", onBack = onBack, actions = {
         ParkTextButton("旧版", { LeeparkLegacyBridge.openLegacy(context) })
@@ -2212,6 +2262,7 @@ fun TavernScreen(runtime: LeeParkRuntime, db: ParkDb, prefs: ParkPrefs, onBack: 
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             ParkButton("新建向导", { createWizard = true }, Modifier.height(40.dp))
+                            ParkButton("AI 创作", { aiDraftOpen = true }, Modifier.height(40.dp), primary = false)
                             ParkButton("新建角色卡", { openEditor(null, "character", "新角色卡") }, Modifier.height(40.dp), primary = false)
                             ParkButton("新建世界书", { openEditor(null, "lorebook", "新世界书") }, Modifier.height(40.dp), primary = false)
                             ParkButton("导入文件", {
@@ -2492,6 +2543,13 @@ fun TavernScreen(runtime: LeeParkRuntime, db: ParkDb, prefs: ParkPrefs, onBack: 
                                 }, enabled = !saving, color = colors.error)
                             }
                         }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        ParkTextButton("AI 提案", { if (!saving) aiProposalOpen = true }, enabled = !saving)
+                        ParkTextButton("AI 文本", { if (!saving) aiTextOpen = true }, enabled = !saving)
                     }
                     Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (target.uid != null && target.key.isNotBlank()) {
