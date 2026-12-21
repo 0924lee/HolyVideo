@@ -341,6 +341,85 @@ print('必需框架：' + ', '.join(required))
 print('额外传递框架：' + (', '.join(extras) if extras else '（无）'))
 PY
 
+python3 - "$OUTPUT_DIR" <<'PY'
+"""移除 dSYM 与 XCFramework Info.plist 的 DebugSymbolsPath，避免宿主多个 ProcessXCFramework 重复产出同一 dSYM。"""
+from pathlib import Path
+import plistlib
+import shutil
+import sys
+
+output_dir = Path(sys.argv[1]).resolve()
+
+def is_dsym_entry(path):
+    return path.name.endswith('.dSYM') or path.name == 'dSYMs'
+
+removed = []
+# 先按层级从深到浅遍历再删除，避免删除父目录后继续访问失效路径。
+entries = sorted(output_dir.rglob('*'), key=lambda p: len(p.parts), reverse=True)
+for path in entries:
+    if not is_dsym_entry(path):
+        continue
+    if not path.exists() and not path.is_symlink():
+        continue
+    rel = str(path.relative_to(output_dir))
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink()
+    removed.append(rel)
+
+def strip_debug_symbols_path(node):
+    changed = False
+    if isinstance(node, dict):
+        if 'DebugSymbolsPath' in node:
+            del node['DebugSymbolsPath']
+            changed = True
+        for value in list(node.values()):
+            changed = strip_debug_symbols_path(value) or changed
+    elif isinstance(node, list):
+        for item in node:
+            changed = strip_debug_symbols_path(item) or changed
+    return changed
+
+def has_debug_symbols_path(node):
+    if isinstance(node, dict):
+        return 'DebugSymbolsPath' in node or any(has_debug_symbols_path(v) for v in node.values())
+    if isinstance(node, list):
+        return any(has_debug_symbols_path(v) for v in node)
+    return False
+
+def xcframework_info_plists():
+    return [
+        path for path in sorted(output_dir.rglob('Info.plist'))
+        if path.parent.name.endswith('.xcframework')
+    ]
+
+cleaned_plists = []
+for plist_path in xcframework_info_plists():
+    info = plistlib.loads(plist_path.read_bytes())
+    if strip_debug_symbols_path(info):
+        plist_path.write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_XML, sort_keys=False))
+        cleaned_plists.append(str(plist_path.relative_to(output_dir)))
+
+leftover_dsym = [
+    str(path.relative_to(output_dir))
+    for path in output_dir.rglob('*')
+    if is_dsym_entry(path)
+]
+if leftover_dsym:
+    raise SystemExit('清理后仍残留 dSYM：' + ', '.join(leftover_dsym))
+dirty_plists = [
+    str(path.relative_to(output_dir))
+    for path in xcframework_info_plists()
+    if has_debug_symbols_path(plistlib.loads(path.read_bytes()))
+]
+if dirty_plists:
+    raise SystemExit('清理后 Info.plist 仍含 DebugSymbolsPath：' + ', '.join(dirty_plists))
+
+print('已移除 dSYM/dSYMs：' + (', '.join(removed) if removed else '（无）'))
+print('已移除 DebugSymbolsPath 的 Info.plist：' + (', '.join(cleaned_plists) if cleaned_plists else '（无）'))
+PY
+
 echo "=== LeePark iOS frameworks 构建完成 ==="
 echo "输出目录：$RELEASE_DIR"
 for xcf in "$RELEASE_DIR"/*.xcframework; do
