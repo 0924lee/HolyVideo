@@ -603,7 +603,7 @@ jobs:
             if (Test-Path $legacy) {
               Copy-Item $legacy $source -Force
             } else {
-              throw "未找到 hv_core.dll（或 hv_ffi.dll）：$releaseDir"
+              throw "hv_core.dll (or hv_ffi.dll) not found: $releaseDir"
             }
           }
           $nativeDir = Join-Path (Get-Location) '..\clients\windows\native\win-x64'
@@ -624,10 +624,10 @@ jobs:
           $native = Join-Path $publishDir 'hv_core.dll'
           $runtimeAsset = Join-Path $publishDir 'Assets\park_runtime.js'
           $sampleAsset = Join-Path $publishDir 'Assets\leehaven.js'
-          if (-not (Test-Path $exe)) { throw "发布目录缺少 HolyVideo.Windows.exe：$publishDir" }
-          if (-not (Test-Path $native)) { throw "发布目录缺少 hv_core.dll：$publishDir" }
-          if (-not (Test-Path $runtimeAsset)) { throw "发布目录缺少 Assets\park_runtime.js：$publishDir" }
-          if (-not (Test-Path $sampleAsset)) { throw "发布目录缺少 Assets\leehaven.js：$publishDir" }
+          if (-not (Test-Path $exe)) { throw "publish directory missing HolyVideo.Windows.exe: $publishDir" }
+          if (-not (Test-Path $native)) { throw "publish directory missing hv_core.dll: $publishDir" }
+          if (-not (Test-Path $runtimeAsset)) { throw "publish directory missing Assets\park_runtime.js: $publishDir" }
+          if (-not (Test-Path $sampleAsset)) { throw "publish directory missing Assets\leehaven.js: $publishDir" }
           Get-ChildItem $publishDir -Filter 'HolyVideo.Windows.exe' | Format-Table Name, Length
           Get-ChildItem $publishDir -Filter 'hv_core.dll' | Format-Table Name, Length
 
@@ -642,9 +642,9 @@ jobs:
           $exe = Join-Path $releaseDir 'leepark.exe'
           $flutterDll = Join-Path $releaseDir 'flutter_windows.dll'
           $assetsDir = Join-Path $releaseDir 'data\flutter_assets'
-          if (-not (Test-Path $exe)) { throw "LeePark 构建产物缺少 leepark.exe：$releaseDir" }
-          if (-not (Test-Path $flutterDll)) { throw "LeePark 构建产物缺少 flutter_windows.dll：$releaseDir" }
-          if (-not (Test-Path $assetsDir)) { throw "LeePark 构建产物缺少 data\flutter_assets：$releaseDir" }
+          if (-not (Test-Path $exe)) { throw "LeePark build output missing leepark.exe: $releaseDir" }
+          if (-not (Test-Path $flutterDll)) { throw "LeePark build output missing flutter_windows.dll: $releaseDir" }
+          if (-not (Test-Path $assetsDir)) { throw "LeePark build output missing data\flutter_assets: $releaseDir" }
           Get-ChildItem $releaseDir | Format-Table Name, Length
 
       - name: Bundle LeePark Flutter app into publish directory
@@ -662,9 +662,9 @@ jobs:
           $exe = Join-Path $targetDir 'leepark.exe'
           $flutterDll = Join-Path $targetDir 'flutter_windows.dll'
           $assetsDir = Join-Path $targetDir 'data\flutter_assets'
-          if (-not (Test-Path $exe)) { throw "发布目录缺少 leepark\leepark.exe：$targetDir" }
-          if (-not (Test-Path $flutterDll)) { throw "发布目录缺少 leepark\flutter_windows.dll：$targetDir" }
-          if (-not (Test-Path $assetsDir)) { throw "发布目录缺少 leepark\data\flutter_assets：$targetDir" }
+          if (-not (Test-Path $exe)) { throw "publish directory missing leepark\leepark.exe: $targetDir" }
+          if (-not (Test-Path $flutterDll)) { throw "publish directory missing leepark\flutter_windows.dll: $targetDir" }
+          if (-not (Test-Path $assetsDir)) { throw "publish directory missing leepark\data\flutter_assets: $targetDir" }
           Write-Host "LeePark bundled:"
           Get-ChildItem $targetDir | Format-Table Name, Length
 
@@ -929,24 +929,24 @@ jobs:
             try {
               if ($stdoutTask -ne $null -and $stdoutTask.Wait(5000)) {
                 $text = $stdoutTask.Result
-                $shown = if ($text -and $text.Trim().Length -gt 0) { $text.TrimEnd() } else { '（空）' }
+                $shown = if ($text -and $text.Trim().Length -gt 0) { $text.TrimEnd() } else { '(empty)' }
                 Write-LeeparkFlutterLog $logPath ("--- leepark stdout ---`n" + $shown)
               } else {
-                Write-LeeparkFlutterLog $logPath "--- leepark stdout ---`n（5 秒内未读到输出或为空）"
+                Write-LeeparkFlutterLog $logPath "--- leepark stdout ---`n(no output within 5s or empty)"
               }
             } catch {
-              Write-LeeparkFlutterLog $logPath ("读取 leepark stdout 失败：" + $_.Exception.Message)
+              Write-LeeparkFlutterLog $logPath ("failed to read leepark stdout: " + $_.Exception.Message)
             }
             try {
               if ($stderrTask -ne $null -and $stderrTask.Wait(5000)) {
                 $text = $stderrTask.Result
-                $shown = if ($text -and $text.Trim().Length -gt 0) { $text.TrimEnd() } else { '（空）' }
+                $shown = if ($text -and $text.Trim().Length -gt 0) { $text.TrimEnd() } else { '(empty)' }
                 Write-LeeparkFlutterLog $logPath ("--- leepark stderr ---`n" + $shown)
               } else {
-                Write-LeeparkFlutterLog $logPath "--- leepark stderr ---`n（5 秒内未读到输出或为空）"
+                Write-LeeparkFlutterLog $logPath "--- leepark stderr ---`n(no output within 5s or empty)"
               }
             } catch {
-              Write-LeeparkFlutterLog $logPath ("读取 leepark stderr 失败：" + $_.Exception.Message)
+              Write-LeeparkFlutterLog $logPath ("failed to read leepark stderr: " + $_.Exception.Message)
             }
           }
 
@@ -956,7 +956,7 @@ jobs:
                 Where-Object { $_.Message -and ($_.Message -match 'leepark|flutter_windows|Flutter') } |
                 Select-Object -First 20)
               if ($events.Count -eq 0) {
-                Write-LeeparkFlutterLog $logPath "--- Application 事件日志 ---`n（无匹配 leepark/Flutter 的事件）"
+                Write-LeeparkFlutterLog $logPath "--- Application event log ---`n(no leepark/Flutter events matched)"
                 return
               }
               $lines = @()
@@ -964,28 +964,28 @@ jobs:
                 $message = ($ev.Message -replace "`r?`n", ' | ')
                 $lines += ("[{0}] {1} {2} ({3}): {4}" -f $ev.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss'), $ev.LevelDisplayName, $ev.ProviderName, $ev.Id, $message)
               }
-              Write-LeeparkFlutterLog $logPath ("--- Application 事件日志 ---`n" + ($lines -join "`n"))
+              Write-LeeparkFlutterLog $logPath ("--- Application event log ---`n" + ($lines -join "`n"))
             } catch {
-              Write-LeeparkFlutterLog $logPath ("读取 Application 事件日志失败：" + $_.Exception.Message)
+              Write-LeeparkFlutterLog $logPath ("failed to read Application event log: " + $_.Exception.Message)
             }
           }
 
           function Stop-LeeparkProcessAndCollect($proc, $stdoutTask, $stderrTask, [string]$logPath, [datetime]$startedAt) {
             $wasAlive = $false
             try { $proc.Refresh(); $wasAlive = -not $proc.HasExited } catch {}
-            Write-LeeparkFlutterLog $logPath ("关闭前 leepark.exe 仍在运行：{0}" -f $wasAlive)
+            Write-LeeparkFlutterLog $logPath ("leepark.exe still running before close: {0}" -f $wasAlive)
             if ($wasAlive) {
               try {
                 $closed = $proc.CloseMainWindow()
-                Write-LeeparkFlutterLog $logPath ("CloseMainWindow 请求已发送={0}" -f $closed)
+                Write-LeeparkFlutterLog $logPath ("CloseMainWindow requested={0}" -f $closed)
                 $exitedGracefully = $proc.WaitForExit(3000)
                 if (-not $exitedGracefully) {
-                  Write-LeeparkFlutterLog $logPath "leepark.exe 未在 3 秒内响应关闭，执行 Kill"
-                  try { $proc.Kill() } catch { Write-LeeparkFlutterLog $logPath ("Kill 失败：" + $_.Exception.Message) }
+                  Write-LeeparkFlutterLog $logPath "leepark.exe did not close within 3s, killing it"
+                  try { $proc.Kill() } catch { Write-LeeparkFlutterLog $logPath ("Kill failed: " + $_.Exception.Message) }
                   try { [void]$proc.WaitForExit(3000) } catch {}
                 }
               } catch {
-                Write-LeeparkFlutterLog $logPath ("关闭 leepark.exe 失败：" + $_.Exception.Message)
+                Write-LeeparkFlutterLog $logPath ("failed to close leepark.exe: " + $_.Exception.Message)
                 try { if (-not $proc.HasExited) { $proc.Kill() } } catch {}
               }
               try {
@@ -996,7 +996,7 @@ jobs:
                   Start-Sleep -Milliseconds 500
                 }
               } catch {
-                Write-LeeparkFlutterLog $logPath ("taskkill 清理失败：" + $_.Exception.Message)
+                Write-LeeparkFlutterLog $logPath ("taskkill cleanup failed: " + $_.Exception.Message)
                 $global:LASTEXITCODE = 0
               }
             }
@@ -1009,7 +1009,7 @@ jobs:
             } catch {}
             $exitText = if ($finalExitCode -eq $null) { 'null' } else { [string]$finalExitCode }
             $elapsed = ((Get-Date) - $startedAt).TotalSeconds
-            Write-LeeparkFlutterLog $logPath ("leepark.exe 最终状态：仍在运行={0} exitCode={1} 总耗时={2:n1}s" -f $finalAlive, $exitText, $elapsed)
+            Write-LeeparkFlutterLog $logPath ("leepark.exe final state: alive={0} exitCode={1} elapsed={2:n1}s" -f $finalAlive, $exitText, $elapsed)
             Write-LeeparkProcessOutput $proc $stdoutTask $stderrTask $logPath
             Write-LeeparkEventLog $logPath $startedAt
             try { $proc.Dispose() } catch {}
@@ -1021,8 +1021,8 @@ jobs:
             $leeparkDir = Join-Path (Split-Path -Parent $hostExePath) 'leepark'
             $leeparkExe = Join-Path $leeparkDir 'leepark.exe'
 
-            # 与宿主 LeeparkPage/LeeparkLauncher 一致：读取 windows-settings.json 的 dataDirectory，
-            # 空白则回落到 %LOCALAPPDATA%\HolyVideo\data，再拼接 leepark。
+            # Match host LeeparkPage/LeeparkLauncher: read dataDirectory from windows-settings.json;
+            # fall back to %LOCALAPPDATA%\HolyVideo\data when blank, then append leepark.
             $localAppData = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
             $hostDataDir = Join-Path $localAppData 'HolyVideo\data'
             $settingsPath = Join-Path $localAppData 'HolyVideo\windows-settings.json'
@@ -1036,13 +1036,13 @@ jobs:
                   if ($resolved) { $hostDataDir = $resolved }
                 }
               } catch {
-                Write-LeeparkFlutterLog $logPath ("读取宿主 windows-settings.json 失败，使用默认数据目录：" + $_.Exception.Message)
+                Write-LeeparkFlutterLog $logPath ("failed to read host windows-settings.json, using default data directory: " + $_.Exception.Message)
               }
             }
             $sharedDataDir = Join-Path $hostDataDir 'leepark'
-            Write-LeeparkFlutterLog $logPath ("开始捕获独立 Flutter LeePark：exe={0} sharedDataDir={1}" -f $leeparkExe, $sharedDataDir)
+            Write-LeeparkFlutterLog $logPath ("starting bundled Flutter LeePark capture: exe={0} sharedDataDir={1}" -f $leeparkExe, $sharedDataDir)
             if (-not (Test-Path $leeparkExe)) {
-              throw "随包 LeePark 可执行文件不存在：$leeparkExe"
+              throw "bundled LeePark executable not found: $leeparkExe"
             }
             New-Item -ItemType Directory -Force -Path $sharedDataDir | Out-Null
 
@@ -1064,11 +1064,11 @@ jobs:
             $startWatch = [System.Diagnostics.Stopwatch]::StartNew()
             $startedAt = Get-Date
             if (-not $proc.Start()) {
-              throw "启动 LeePark 失败：$leeparkExe"
+              throw "failed to start LeePark: $leeparkExe"
             }
             $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
             $stderrTask = $proc.StandardError.ReadToEndAsync()
-            Write-LeeparkFlutterLog $logPath ("已启动 leepark.exe pid={0} HV_LEEPARK_DATA_DIR={1}" -f $proc.Id, $sharedDataDir)
+            Write-LeeparkFlutterLog $logPath ("started leepark.exe pid={0} HV_LEEPARK_DATA_DIR={1}" -f $proc.Id, $sharedDataDir)
 
             $hwnd = [IntPtr]::Zero
             $exitedEarly = $false
@@ -1089,16 +1089,16 @@ jobs:
             }
 
             if ($exitedEarly) {
-              Write-LeeparkFlutterLog $logPath ("leepark.exe 在窗口出现前已退出，耗时 {0:n1}s" -f $startWatch.Elapsed.TotalSeconds)
+              Write-LeeparkFlutterLog $logPath ("leepark.exe exited before a window appeared after {0:n1}s" -f $startWatch.Elapsed.TotalSeconds)
               Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt
-              throw "LeePark Flutter 进程提前退出，输出与日志已保留：$logPath"
+              throw "LeePark Flutter process exited early; output and log kept at: $logPath"
             }
             if ($hwnd -eq [IntPtr]::Zero) {
               $stillAlive = $false
               try { $proc.Refresh(); $stillAlive = -not $proc.HasExited } catch {}
-              Write-LeeparkFlutterLog $logPath ("leepark.exe 在 {0} 秒内未出现可捕获窗口，进程存活={1}" -f $windowDeadlineSeconds, $stillAlive)
+              Write-LeeparkFlutterLog $logPath ("leepark.exe did not expose a capturable window within {0}s; processAlive={1}" -f $windowDeadlineSeconds, $stillAlive)
               Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt
-              throw "未找到 LeePark Flutter 窗口，日志已保留：$logPath"
+              throw "LeePark Flutter window not found; log kept at: $logPath"
             }
 
             try { $proc.Refresh() } catch {}
@@ -1108,7 +1108,7 @@ jobs:
             $gotRect = [HolyVideoLeeparkCapture.NativeMethods]::GetWindowRect($hwnd, [ref]$rect)
             $initialW = if ($gotRect) { $rect.Right - $rect.Left } else { 0 }
             $initialH = if ($gotRect) { $rect.Bottom - $rect.Top } else { 0 }
-            Write-LeeparkFlutterLog $logPath ("检测到 Flutter 窗口 hwnd=0x{0:X} 标题='{1}' 尺寸={2}x{3} 进程存活={4}" -f $hwnd.ToInt64(), $windowTitle, $initialW, $initialH, (-not $proc.HasExited))
+            Write-LeeparkFlutterLog $logPath ("detected Flutter window hwnd=0x{0:X} title='{1}' size={2}x{3} processAlive={4}" -f $hwnd.ToInt64(), $windowTitle, $initialW, $initialH, (-not $proc.HasExited))
 
             try {
               $workArea = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
@@ -1117,16 +1117,16 @@ jobs:
               $targetX = if ($workArea.Width -gt 80) { $workArea.X + 20 } else { 0 }
               $targetY = if ($workArea.Height -gt 80) { $workArea.Y + 20 } else { 0 }
               [void][HolyVideoLeeparkCapture.NativeMethods]::MoveWindow($hwnd, $targetX, $targetY, $targetW, $targetH, $true)
-              Write-LeeparkFlutterLog $logPath ("已将 LeePark 窗口调整到 {0}x{1} @ {2},{3} 以便完整抓取" -f $targetW, $targetH, $targetX, $targetY)
+              Write-LeeparkFlutterLog $logPath ("resized LeePark window to {0}x{1} @ {2},{3} for full capture" -f $targetW, $targetH, $targetX, $targetY)
             } catch {
-              Write-LeeparkFlutterLog $logPath ("调整 LeePark 窗口尺寸失败（按原始尺寸抓取）：" + $_.Exception.Message)
+              Write-LeeparkFlutterLog $logPath ("failed to resize LeePark window (capturing original size): " + $_.Exception.Message)
             }
             try {
               [void][HolyVideoLeeparkCapture.NativeMethods]::ShowWindow($hwnd, 9)
               [void][HolyVideoLeeparkCapture.NativeMethods]::SetForegroundWindow($hwnd)
             } catch {}
 
-            # 等待 Flutter 首帧渲染与本地数据库初始化完成。
+            # Wait for Flutter first frame rendering and local database init to finish.
             $frameWaitSeconds = 15
             $exitDuringWait = $false
             for ($i = 0; $i -lt $frameWaitSeconds; $i++) {
@@ -1137,18 +1137,18 @@ jobs:
               } catch {}
             }
             if ($exitDuringWait) {
-              Write-LeeparkFlutterLog $logPath "等待 Flutter 首帧期间 leepark.exe 已退出"
+              Write-LeeparkFlutterLog $logPath "leepark.exe exited while waiting for Flutter first frame"
               Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt
-              throw "LeePark Flutter 进程在等待首帧期间退出，日志已保留：$logPath"
+              throw "LeePark Flutter process exited while waiting for first frame; log kept at: $logPath"
             }
 
             try { $proc.Refresh() } catch {}
             $aliveBeforeCapture = $false
             try { $aliveBeforeCapture = -not $proc.HasExited } catch {}
             if (-not $aliveBeforeCapture) {
-              Write-LeeparkFlutterLog $logPath "抓取前 leepark.exe 已不在运行"
+              Write-LeeparkFlutterLog $logPath "leepark.exe is no longer running before capture"
               Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt
-              throw "LeePark Flutter 进程在抓取前退出，日志已保留：$logPath"
+              throw "LeePark Flutter process exited before capture; log kept at: $logPath"
             }
 
             $captureTitle = ''
@@ -1156,19 +1156,19 @@ jobs:
             $rect = New-Object HolyVideoLeeparkCapture.NativeMethods+RECT
             $gotRect = [HolyVideoLeeparkCapture.NativeMethods]::GetWindowRect($hwnd, [ref]$rect)
             if (-not $gotRect) {
-              Write-LeeparkFlutterLog $logPath "GetWindowRect 失败，无法抓取窗口"
+              Write-LeeparkFlutterLog $logPath "GetWindowRect failed; cannot capture window"
               Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt
-              throw "LeePark Flutter 窗口尺寸读取失败，日志已保留：$logPath"
+              throw "failed to read LeePark Flutter window rect; log kept at: $logPath"
             }
             $w = $rect.Right - $rect.Left
             $h = $rect.Bottom - $rect.Top
             $visible = $false
             try { $visible = [HolyVideoLeeparkCapture.NativeMethods]::IsWindowVisible($hwnd) } catch {}
-            Write-LeeparkFlutterLog $logPath ("抓取窗口状态：进程存活=yes 标题='{0}' hwnd=0x{1:X} 尺寸={2}x{3} visible={4} 位置={5},{6}" -f $captureTitle, $hwnd.ToInt64(), $w, $h, $visible, $rect.Left, $rect.Top)
+            Write-LeeparkFlutterLog $logPath ("capture window state: processAlive=yes title='{0}' hwnd=0x{1:X} size={2}x{3} visible={4} pos={5},{6}" -f $captureTitle, $hwnd.ToInt64(), $w, $h, $visible, $rect.Left, $rect.Top)
             if ($w -le 0 -or $h -le 0) {
-              Write-LeeparkFlutterLog $logPath ("窗口尺寸无效：{0}x{1}" -f $w, $h)
+              Write-LeeparkFlutterLog $logPath ("invalid window size: {0}x{1}" -f $w, $h)
               Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt
-              throw "LeePark Flutter 窗口尺寸无效，日志已保留：$logPath"
+              throw "invalid LeePark Flutter window size; log kept at: $logPath"
             }
 
             $printPath = Join-Path $outDir '10-leepark-flutter-printwindow.png'
@@ -1185,9 +1185,9 @@ jobs:
               $graphics.Dispose()
               $bmp.Save($printPath, [System.Drawing.Imaging.ImageFormat]::Png)
               $bmp.Dispose()
-              Write-LeeparkFlutterLog $logPath ("PrintWindow(PW_RENDERFULLCONTENT) 完成 success={0} file={1}" -f $printOk, $printPath)
+              Write-LeeparkFlutterLog $logPath ("PrintWindow(PW_RENDERFULLCONTENT) done success={0} file={1}" -f $printOk, $printPath)
             } catch {
-              Write-LeeparkFlutterLog $logPath ("PrintWindow 抓取失败：" + $_.Exception.Message)
+              Write-LeeparkFlutterLog $logPath ("PrintWindow capture failed: " + $_.Exception.Message)
             }
 
             try {
@@ -1205,23 +1205,23 @@ jobs:
                 $graphics2.Dispose()
                 $bmp2.Save($screenPath, [System.Drawing.Imaging.ImageFormat]::Png)
                 $bmp2.Dispose()
-                Write-LeeparkFlutterLog $logPath ("CopyFromScreen 完成 {0}x{1} from {2},{3} file={4}" -f $srcW, $srcH, $srcLeft, $srcTop, $screenPath)
+                Write-LeeparkFlutterLog $logPath ("CopyFromScreen done {0}x{1} from {2},{3} file={4}" -f $srcW, $srcH, $srcLeft, $srcTop, $screenPath)
               } else {
-                Write-LeeparkFlutterLog $logPath ("CopyFromScreen 跳过：窗口不在虚拟屏幕范围内 virtual={0}" -f $virtual)
+                Write-LeeparkFlutterLog $logPath ("CopyFromScreen skipped: window is outside virtual screen {0}" -f $virtual)
               }
             } catch {
-              Write-LeeparkFlutterLog $logPath ("CopyFromScreen 抓取失败：" + $_.Exception.Message)
+              Write-LeeparkFlutterLog $logPath ("CopyFromScreen capture failed: " + $_.Exception.Message)
             }
 
             $printStats = $null
             $screenStats = $null
             if (Test-Path $printPath) {
               $printStats = Get-PngStats $printPath
-              Write-LeeparkFlutterLog $logPath ("PrintWindow 像素统计：" + (Format-PngStats $printStats))
+              Write-LeeparkFlutterLog $logPath ("PrintWindow pixel stats: " + (Format-PngStats $printStats))
             }
             if (Test-Path $screenPath) {
               $screenStats = Get-PngStats $screenPath
-              Write-LeeparkFlutterLog $logPath ("屏幕截图像素统计：" + (Format-PngStats $screenStats))
+              Write-LeeparkFlutterLog $logPath ("screen capture pixel stats: " + (Format-PngStats $screenStats))
             }
             $printUsable = ($printStats -ne $null) -and (-not $printStats.LikelyBlank) -and (-not $printStats.Error)
             $screenUsable = ($screenStats -ne $null) -and (-not $screenStats.LikelyBlank) -and (-not $screenStats.Error)
@@ -1253,21 +1253,21 @@ jobs:
             if ($primaryPath) {
               Copy-Item -Path $primaryPath -Destination $primaryPng -Force
               $primaryStats = Get-PngStats $primaryPng
-              Write-LeeparkFlutterLog $logPath ("主图已保存：{0}（来源={1}）{2}" -f $primaryPng, $primarySource, (Format-PngStats $primaryStats))
+              Write-LeeparkFlutterLog $logPath ("primary image saved: {0} (source={1}) {2}" -f $primaryPng, $primarySource, (Format-PngStats $primaryStats))
             } else {
-              Write-LeeparkFlutterLog $logPath "未生成任何 LeePark Flutter 截图文件"
+              Write-LeeparkFlutterLog $logPath "no LeePark Flutter screenshot file was generated"
             }
 
             Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt
 
             if (-not $primaryPath -or $primaryStats -eq $null) {
-              throw "未捕获到 LeePark Flutter 截图，日志已保留：$logPath"
+              throw "failed to capture LeePark Flutter screenshot; log kept at: $logPath"
             }
             if ($primaryStats.Error -or $primaryStats.LikelyBlank) {
-              Write-LeeparkFlutterLog $logPath "LeePark Flutter 截图判定为空白/黑屏，验收失败（已保留图片与日志）"
-              throw "LeePark Flutter 截图为空白/黑屏，已保留图片与日志：$logPath"
+              Write-LeeparkFlutterLog $logPath "LeePark Flutter screenshot is blank/black; validation failed (image and log kept)"
+              throw "LeePark Flutter screenshot is blank/black; image and log kept at: $logPath"
             }
-            Write-LeeparkFlutterLog $logPath "LeePark Flutter 首帧截图验收通过"
+            Write-LeeparkFlutterLog $logPath "LeePark Flutter first-frame screenshot validation passed"
           }
 
           if (-not ('HolyVideoLeeparkCapture.NativeMethods' -as [type])) {
@@ -1455,12 +1455,12 @@ jobs:
           } catch {
             Write-Diag ("QUERY_SESSION_WARN {0}" -f $_.Exception.Message)
           } finally {
-            # query session 等原生命令会写入 $LASTEXITCODE；成功路径不能继承它的非零值。
+            # Native commands such as query session set $LASTEXITCODE; the success path must not inherit a nonzero value.
             $global:LASTEXITCODE = 0
           }
 
-          # 09-leepark.png 只是 WinUI 宿主的集成状态页；这里在宿主截图完成后真正启动
-          # 随包的独立 Flutter LeePark，抓取首帧作为 10-leepark-flutter.png 验收图。
+          # 09-leepark.png is only the WinUI host integration status page; after host capture,
+          # actually launch the bundled standalone Flutter LeePark and capture its first frame as 10-leepark-flutter.png.
           Write-Diag "LEEPARK_FLUTTER_BEGIN: launching bundled leepark.exe to capture real Flutter UI"
           Invoke-LeeparkFlutterCapture $exe $screenshotDir
           Write-Diag "LEEPARK_FLUTTER_DONE: captured real Flutter UI"
@@ -1488,8 +1488,8 @@ jobs:
           }
           Write-Output ("CAPTURE_COMPLETE exitCode={0} pngs={1}" -f $nativeExitCodeText, $allPngs.Count)
 
-          # GitHub Actions 的 powershell 包装在脚本结尾执行 `exit $LASTEXITCODE`；
-          # 这里显式清空并 exit 0，避免前面原生命令留下的退出码导致成功步骤被判失败。
+          # GitHub Actions' powershell wrapper runs `exit $LASTEXITCODE` at script end;
+          # clear it explicitly and exit 0 so earlier native exit codes do not fail a successful step.
           $global:LASTEXITCODE = 0
           exit 0
 
