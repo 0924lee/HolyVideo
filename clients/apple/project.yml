@@ -28,8 +28,10 @@ targets:
         embed: false
         link: true
       # LeePark Flutter 模块：由 clients/apple/scripts/build_leepark_ios_frameworks.sh
-      # 构建到 Frameworks/LeePark/Release/（该目录被 clients/apple/.gitignore 忽略）。
-      # Flutter.xcframework 与 App.xcframework 同时包含真机 release slice 与模拟器 debug slice。
+      # 构建到 Frameworks/LeePark/{Debug,Release}/（该目录被 clients/apple/.gitignore 忽略）。
+      # 工程依赖路径固定为 Release/：真机构建直接使用 Release AOT 产物；
+      # iOS 模拟器截图工作流在生成工程前用 Debug 产物（含 App.framework/flutter_assets/kernel_blob.bin）
+      # 替换 Release/ 目录，避免模拟器 Flutter 引擎找不到 kernel_blob.bin 而白屏。
       - framework: Frameworks/LeePark/Release/Flutter.xcframework
         embed: true
         link: true

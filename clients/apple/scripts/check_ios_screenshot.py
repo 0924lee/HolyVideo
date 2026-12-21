@@ -6,7 +6,7 @@
 
 退出码：
   0  通过（或工具无法采样时仅告警）
-  1  截图疑似空白/纯色
+  1  截图疑似空白/纯色/白屏
   2  截图与主屏基准图高度相似，疑似截到了系统主屏幕
 """
 
@@ -20,6 +20,10 @@ import tempfile
 
 SAMPLE_WIDTH = 74
 SAMPLE_HEIGHT = 160
+# 74x160 采样下，正常内容页的量化颜色数远高于该阈值；白屏截图即使保留状态栏与底部 TabBar，
+# 通常也只有几十种量化颜色，且占比最大的主色接近纯白。
+WHITE_SCREEN_MAX_UNIQUE_COLORS = 40
+WHITE_DOMINANT_MIN_CHANNEL = 245
 
 
 def read_bmp_rgb(path):
@@ -133,17 +137,29 @@ def analyze(pixels):
     lum_sq_sum = 0.0
     for r, g, b in pixels:
         key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4)
-        quantized[key] = quantized.get(key, 0) + 1
+        bucket = quantized.get(key)
+        if bucket is None:
+            bucket = [0, 0, 0, 0]
+            quantized[key] = bucket
+        bucket[0] += 1
+        bucket[1] += r
+        bucket[2] += g
+        bucket[3] += b
         lum = 0.299 * r + 0.587 * g + 0.114 * b
         lum_sum += lum
         lum_sq_sum += lum * lum
     mean = lum_sum / count
     variance = max(0.0, lum_sq_sum / count - mean * mean)
-    dominant_ratio = max(quantized.values()) / count
+    dominant_bucket = max(quantized.values(), key=lambda bucket: bucket[0])
+    dominant_count = dominant_bucket[0]
+    dominant_color = tuple(
+        int(round(dominant_bucket[channel] / dominant_count)) for channel in (1, 2, 3)
+    )
     return {
         "samples": count,
         "unique_colors": len(quantized),
-        "dominant_ratio": dominant_ratio,
+        "dominant_ratio": dominant_count / count,
+        "dominant_color": dominant_color,
         "mean_luminance": mean,
         "stddev_luminance": variance ** 0.5,
     }
@@ -183,18 +199,32 @@ def main():
 
     stats = analyze(pixels)
     print(
-        "{} sample={}x{} uniqueColors={} dominant={:.3f} meanLum={:.1f} stdLum={:.1f}".format(
+        "{} sample={}x{} uniqueColors={} dominant={:.3f} dominantRgb={} meanLum={:.1f} stdLum={:.1f}".format(
             prefix,
             width,
             height,
             stats["unique_colors"],
             stats["dominant_ratio"],
+            stats["dominant_color"],
             stats["mean_luminance"],
             stats["stddev_luminance"],
         )
     )
     if stats["unique_colors"] <= 2 or stats["stddev_luminance"] < 2.0:
         print("{} FAIL 疑似空白/纯色页面".format(prefix))
+        return 1
+    if (
+        stats["unique_colors"] <= WHITE_SCREEN_MAX_UNIQUE_COLORS
+        and min(stats["dominant_color"]) >= WHITE_DOMINANT_MIN_CHANNEL
+    ):
+        print(
+            "{} FAIL 主色接近纯白 RGB={} 且 uniqueColors={} <= {}，疑似白屏页面".format(
+                prefix,
+                stats["dominant_color"],
+                stats["unique_colors"],
+                WHITE_SCREEN_MAX_UNIQUE_COLORS,
+            )
+        )
         return 1
 
     if args.reference and os.path.isfile(args.reference):

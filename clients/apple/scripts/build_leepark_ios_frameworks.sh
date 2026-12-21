@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# 为 leepark/ 构建 iOS add-to-app XCFrameworks（真机 arm64 release + 模拟器 debug slice）。
+# 为 leepark/ 构建 iOS add-to-app XCFrameworks：
+# - Debug/：Debug 模式产物（模拟器 App.framework 必须包含 kernel_blob.bin，供模拟器/调试引擎使用）。
+# - Release/：Release 模式产物（真机 App.framework 使用 AOT 二进制）。
 #
 # 设计要点：
 # - 只在隔离临时副本中构建，绝不修改仓库里的 leepark/（包括 pubspec.lock）。
 # - 在副本中接入 tools/ios_webview.py，给 flutter_inappwebview_ios 的
 #   InAppWebView.swift / WebViewChannelDelegate.swift 打作品隔离补丁，不改 Pub 缓存。
-# - 产物写入 clients/apple/Frameworks/LeePark/（被 clients/apple/.gitignore 忽略），
-#   并把 flutter build ios-framework 自动收集的额外传递框架写入
-#   Release/extra-frameworks.txt，供宿主构建阶段嵌入。
+# - 产物写入 clients/apple/Frameworks/LeePark/{Debug,Release}/（被 clients/apple/.gitignore 忽略），
+#   并把 flutter build ios-framework 自动收集的额外传递框架分别写入各目录的
+#   extra-frameworks.txt，供宿主构建阶段嵌入。
 #
 # 运行要求：macOS + Xcode + CocoaPods + Python 3 + Flutter 3.50.x（Dart >= 3.14.0）。
 set -euo pipefail
@@ -18,6 +20,7 @@ REPO_ROOT="$(cd "$APPLE_DIR/../.." && pwd -P)"
 LEEPARK_SRC="$REPO_ROOT/leepark"
 FLUTTER_BIN="${FLUTTER:-flutter}"
 OUTPUT_DIR="${LEEPARK_IOS_FRAMEWORKS_OUT:-$APPLE_DIR/Frameworks/LeePark}"
+DEBUG_DIR="$OUTPUT_DIR/Debug"
 RELEASE_DIR="$OUTPUT_DIR/Release"
 KEEP_WORKDIR="${KEEP_LEEPARK_IOS_WORKDIR:-0}"
 
@@ -168,28 +171,38 @@ PY
 touch "$COPY_DIR/.ios"
 
 mkdir -p "$OUTPUT_DIR"
-rm -rf "$RELEASE_DIR"
+rm -rf "$DEBUG_DIR" "$RELEASE_DIR"
 LOG_FILE="$OUTPUT_DIR/build-ios-framework.log"
-echo "=== flutter build ios-framework（Release：真机 release + 模拟器 debug slice）==="
+: > "$LOG_FILE"
+echo "=== flutter build ios-framework（Debug：模拟器 JIT + kernel_blob.bin）==="
+if ! "$FLUTTER_BIN" build ios-framework \
+  --no-codesign \
+  --debug --no-profile --no-release \
+  --output "$OUTPUT_DIR" 2>&1 | tee -a "$LOG_FILE"; then
+  echo "错误：flutter build ios-framework（Debug）失败，完整日志：$LOG_FILE" >&2
+  exit 1
+fi
+echo "=== flutter build ios-framework（Release：真机 AOT）==="
 if ! "$FLUTTER_BIN" build ios-framework \
   --no-codesign \
   --no-debug --no-profile --release \
-  --output "$OUTPUT_DIR" 2>&1 | tee "$LOG_FILE"; then
-  echo "错误：flutter build ios-framework 失败，完整日志：$LOG_FILE" >&2
+  --output "$OUTPUT_DIR" 2>&1 | tee -a "$LOG_FILE"; then
+  echo "错误：flutter build ios-framework（Release）失败，完整日志：$LOG_FILE" >&2
   exit 1
 fi
 
-python3 - "$COPY_DIR" "$RELEASE_DIR" <<'PY'
-"""校验产物完整性并生成额外传递框架清单。"""
+python3 - "$COPY_DIR" "$DEBUG_DIR" "$RELEASE_DIR" <<'PY'
+"""校验 Debug/Release 产物完整性并生成各自的额外传递框架清单。"""
 from pathlib import Path
 import json
 import plistlib
 import sys
 
 copy_dir = Path(sys.argv[1])
-release_dir = Path(sys.argv[2])
-if not release_dir.is_dir():
-    raise SystemExit(f'未生成 Release 产物目录：{release_dir}')
+mode_dirs = {
+    'Debug': Path(sys.argv[2]),
+    'Release': Path(sys.argv[3]),
+}
 
 # 确认 flutter build 期间没有重新生成 .ios 模块壳导致 WebView 补丁丢失。
 patched_dir = copy_dir / '.ios' / 'Flutter' / 'ephemeral' / 'ParkWebView' / 'flutter_inappwebview_ios'
@@ -215,24 +228,13 @@ required = list(dict.fromkeys([
     'sqlite3',
 ]))
 
-actual = sorted(
-    entry.name[: -len('.xcframework')]
-    for entry in release_dir.iterdir()
-    if entry.is_dir() and entry.name.endswith('.xcframework')
-)
-missing = [name for name in required if name not in actual]
-if missing:
-    raise SystemExit(
-        '缺少必需的 XCFramework：' + ', '.join(missing) + '\n实际产物：' + ', '.join(actual)
-    )
-
-def load_info(xcf):
+def load_info(xcf, mode_name):
     info_path = xcf / 'Info.plist'
     if not info_path.is_file():
-        raise SystemExit(f'缺少 {xcf.name}/Info.plist：{info_path}')
+        raise SystemExit(f'[{mode_name}] 缺少 {xcf.name}/Info.plist：{info_path}')
     info = plistlib.loads(info_path.read_bytes())
     libraries = info.get('AvailableLibraries', [])
-    print(f'{xcf.name} AvailableLibraries 摘要：')
+    print(f'[{mode_name}] {xcf.name} AvailableLibraries 摘要：')
     if not libraries:
         print('  （无）')
     for lib in libraries:
@@ -247,7 +249,7 @@ def load_info(xcf):
         )
     return info
 
-def select_ios_slices(name, xcf, info):
+def select_ios_slices(mode_name, name, xcf, info):
     device = None
     simulator = None
     for lib in info.get('AvailableLibraries', []):
@@ -261,17 +263,21 @@ def select_ios_slices(name, xcf, info):
         elif variant in (None, '', 'device') and 'arm64' in archs:
             device = lib
     if device is None:
-        raise SystemExit(f'{name}.xcframework 缺少真机 arm64 slice')
+        raise SystemExit(f'[{mode_name}] {name}.xcframework 缺少真机 arm64 slice')
     if simulator is None:
-        raise SystemExit(f'{name}.xcframework 缺少模拟器 arm64 slice')
+        raise SystemExit(f'[{mode_name}] {name}.xcframework 缺少模拟器 arm64 slice')
     return device, simulator
 
-def verify_library(xcf, name, label, lib):
+def resolve_framework_dir(xcf, lib):
+    resolved = xcf / lib['LibraryIdentifier'] / lib['LibraryPath']
+    return resolved if resolved.is_dir() else resolved.parent
+
+def verify_library(mode_name, xcf, name, label, lib):
     identifier = lib.get('LibraryIdentifier', '')
     library_path = lib.get('LibraryPath', '')
     if not identifier or not library_path:
         raise SystemExit(
-            f'{name}.xcframework {label} slice 的 AvailableLibraries 缺少 LibraryIdentifier/LibraryPath：{lib}'
+            f'[{mode_name}] {name}.xcframework {label} slice 的 AvailableLibraries 缺少 LibraryIdentifier/LibraryPath：{lib}'
         )
     resolved = xcf / identifier / library_path
     if resolved.is_dir():
@@ -285,64 +291,104 @@ def verify_library(xcf, name, label, lib):
                 break
         bundle_plist = resolved / 'Info.plist'
         if not bundle_plist.is_file() or bundle_plist.stat().st_size == 0:
-            raise SystemExit(f'{name}.xcframework {label} bundle 缺少非空 Info.plist：{bundle_plist}')
+            raise SystemExit(
+                f'[{mode_name}] {name}.xcframework {label} bundle 缺少非空 Info.plist：{bundle_plist}'
+            )
         executable = resolved / executable_name
         if not executable.is_file() or executable.stat().st_size == 0:
             raise SystemExit(
-                f'{name}.xcframework {label}二进制缺失：{resolved}'
+                f'[{mode_name}] {name}.xcframework {label}二进制缺失：{resolved}'
                 f'（bundle 内缺少非空可执行文件 {executable_name}）'
             )
         return resolved
     if resolved.is_file():
         if resolved.stat().st_size == 0:
-            raise SystemExit(f'{name}.xcframework {label}二进制为空：{resolved}')
+            raise SystemExit(f'[{mode_name}] {name}.xcframework {label}二进制为空：{resolved}')
         return resolved
-    raise SystemExit(f'{name}.xcframework {label}二进制缺失：{resolved}')
+    raise SystemExit(f'[{mode_name}] {name}.xcframework {label}二进制缺失：{resolved}')
 
-infos = {}
-for name in actual:
-    xcf = release_dir / f'{name}.xcframework'
-    infos[name] = load_info(xcf)
+for mode_name, mode_dir in mode_dirs.items():
+    if not mode_dir.is_dir():
+        raise SystemExit(f'未生成 {mode_name} 产物目录：{mode_dir}')
 
-for name in required:
-    xcf = release_dir / f'{name}.xcframework'
-    device_lib, simulator_lib = select_ios_slices(name, xcf, infos[name])
-    device = verify_library(xcf, name, '真机', device_lib)
-    simulator = verify_library(xcf, name, '模拟器', simulator_lib)
-    print(f'OK {name}.xcframework（device={device.relative_to(xcf)}, simulator={simulator.relative_to(xcf)}）')
+    actual = sorted(
+        entry.name[: -len('.xcframework')]
+        for entry in mode_dir.iterdir()
+        if entry.is_dir() and entry.name.endswith('.xcframework')
+    )
+    missing = [name for name in required if name not in actual]
+    if missing:
+        raise SystemExit(
+            f'[{mode_name}] 缺少必需的 XCFramework：' + ', '.join(missing)
+            + '\n实际产物：' + ', '.join(actual)
+        )
 
-# 检查 App.xcframework 两个 iOS slice 都包含 flutter_assets/NativeAssetsManifest.json，
-# 并确认 native assets（sqlite3 / objective_c）已被收集。
-# LibraryPath 可能指向 App.framework 目录，也可能指向其内部二进制，需分别处理。
-app_xcf = release_dir / 'App.xcframework'
-seen = {'device': False, 'simulator': False}
-for lib in infos['App'].get('AvailableLibraries', []):
-    if lib.get('SupportedPlatform') != 'ios':
-        continue
-    kind = 'simulator' if lib.get('SupportedPlatformVariant') == 'simulator' else 'device'
-    resolved = app_xcf / lib['LibraryIdentifier'] / lib['LibraryPath']
-    framework_dir = resolved if resolved.is_dir() else resolved.parent
-    manifest = framework_dir / 'flutter_assets' / 'NativeAssetsManifest.json'
-    if not manifest.is_file():
-        raise SystemExit(f'App.xcframework {kind} slice 缺少 NativeAssetsManifest.json：{manifest}')
-    text = manifest.read_text(encoding='utf-8')
-    for asset in ('sqlite3', 'objective_c'):
-        if asset not in text:
-            raise SystemExit(f'App.xcframework {kind} slice 的 NativeAssetsManifest.json 缺少 {asset}')
-    seen[kind] = True
-if not all(seen.values()):
-    raise SystemExit(f'App.xcframework 缺少完整 slice：{seen}')
-print('OK App.xcframework 两个 slice 均包含 sqlite3 / objective_c native assets 清单')
+    infos = {}
+    for name in actual:
+        xcf = mode_dir / f'{name}.xcframework'
+        infos[name] = load_info(xcf, mode_name)
 
-extras = [name for name in actual if name not in set(required)]
-extra_file = release_dir / 'extra-frameworks.txt'
-extra_file.write_text('\n'.join(extras) + ('\n' if extras else ''), encoding='utf-8')
-print('必需框架：' + ', '.join(required))
-print('额外传递框架：' + (', '.join(extras) if extras else '（无）'))
+    for name in required:
+        xcf = mode_dir / f'{name}.xcframework'
+        device_lib, simulator_lib = select_ios_slices(mode_name, name, xcf, infos[name])
+        device = verify_library(mode_name, xcf, name, '真机', device_lib)
+        simulator = verify_library(mode_name, xcf, name, '模拟器', simulator_lib)
+        print(
+            f'OK [{mode_name}] {name}.xcframework'
+            f'（device={device.relative_to(xcf)}, simulator={simulator.relative_to(xcf)}）'
+        )
+
+    # 检查 App.xcframework 两个 iOS slice 都包含 flutter_assets/NativeAssetsManifest.json，
+    # 并确认 native assets（sqlite3 / objective_c）已被收集。
+    app_xcf = mode_dir / 'App.xcframework'
+    device_lib, simulator_lib = select_ios_slices(mode_name, 'App', app_xcf, infos['App'])
+    device_framework = resolve_framework_dir(app_xcf, device_lib)
+    simulator_framework = resolve_framework_dir(app_xcf, simulator_lib)
+    for kind, framework_dir in (('device', device_framework), ('simulator', simulator_framework)):
+        manifest = framework_dir / 'flutter_assets' / 'NativeAssetsManifest.json'
+        if not manifest.is_file():
+            raise SystemExit(
+                f'[{mode_name}] App.xcframework {kind} slice 缺少 NativeAssetsManifest.json：{manifest}'
+            )
+        text = manifest.read_text(encoding='utf-8')
+        for asset in ('sqlite3', 'objective_c'):
+            if asset not in text:
+                raise SystemExit(
+                    f'[{mode_name}] App.xcframework {kind} slice 的 NativeAssetsManifest.json 缺少 {asset}'
+                )
+    print(f'OK [{mode_name}] App.xcframework 两个 slice 均包含 sqlite3 / objective_c native assets 清单')
+
+    if mode_name == 'Debug':
+        kernel_blob = simulator_framework / 'flutter_assets' / 'kernel_blob.bin'
+        if not kernel_blob.is_file() or kernel_blob.stat().st_size == 0:
+            raise SystemExit(
+                f'Debug 模拟器 App.framework 缺少非空 flutter_assets/kernel_blob.bin：{kernel_blob}'
+            )
+        print(
+            'OK Debug 模拟器 App.framework 含非空 kernel_blob.bin'
+            f'（{kernel_blob.stat().st_size} 字节）'
+        )
+    else:
+        flutter_assets = device_framework / 'flutter_assets'
+        aot_binary = device_framework / 'App'
+        if not flutter_assets.is_dir():
+            raise SystemExit(f'Release 真机 App.framework 缺少 flutter_assets 目录：{flutter_assets}')
+        if not aot_binary.is_file() or aot_binary.stat().st_size == 0:
+            raise SystemExit(f'Release 真机 App.framework 缺少非空 AOT 二进制：{aot_binary}')
+        print(
+            'OK Release 真机 App.framework 含 flutter_assets 与非空 AOT 二进制'
+            f'（{aot_binary.stat().st_size} 字节，不要求 kernel_blob.bin）'
+        )
+
+    extras = [name for name in actual if name not in set(required)]
+    extra_file = mode_dir / 'extra-frameworks.txt'
+    extra_file.write_text('\n'.join(extras) + ('\n' if extras else ''), encoding='utf-8')
+    print(f'[{mode_name}] 必需框架：' + ', '.join(required))
+    print(f'[{mode_name}] 额外传递框架：' + (', '.join(extras) if extras else '（无）'))
 PY
 
-python3 - "$RELEASE_DIR" <<'PY'
-"""仅清理 native assets 冲突框架的 dSYM、DebugSymbolsPath 与旧签名。
+python3 - "$DEBUG_DIR" "$RELEASE_DIR" <<'PY'
+"""仅清理 Debug/Release 中 native assets 冲突框架的 dSYM、DebugSymbolsPath 与旧签名。
 
 Flutter 3.50.2 的 produceXCFramework 会把共享 native_assets 目录下的全部 dSYM
 复制进 objective_c.xcframework 与 sqlite3.xcframework，导致宿主 ProcessXCFramework
@@ -355,30 +401,7 @@ import plistlib
 import shutil
 import sys
 
-release_dir = Path(sys.argv[1]).resolve()
 target_names = ('objective_c', 'sqlite3')
-
-if not release_dir.is_dir():
-    raise SystemExit(f'清理失败：Release 目录不存在：{release_dir}')
-
-all_names = sorted(
-    entry.name[: -len('.xcframework')]
-    for entry in release_dir.iterdir()
-    if entry.is_dir() and entry.name.endswith('.xcframework')
-)
-missing_targets = [name for name in target_names if name not in all_names]
-if missing_targets:
-    raise SystemExit('清理失败：缺少目标 XCFramework：' + ', '.join(missing_targets))
-
-target_paths = {name: release_dir / f'{name}.xcframework' for name in target_names}
-protected_paths = {
-    name: release_dir / f'{name}.xcframework'
-    for name in all_names
-    if name not in target_paths
-}
-missing_protected = [name for name in ('Flutter', 'App') if name not in protected_paths]
-if missing_protected:
-    raise SystemExit('清理失败：缺少受保护 XCFramework：' + ', '.join(missing_protected))
 
 def sha256_file(path):
     digest = hashlib.sha256()
@@ -398,21 +421,6 @@ def tree_snapshot(root):
         elif path.is_file():
             snapshot[rel] = ('file', sha256_file(path))
     return snapshot
-
-def protected_state():
-    state = {}
-    for name, xcf in protected_paths.items():
-        info_path = xcf / 'Info.plist'
-        if not info_path.is_file():
-            raise SystemExit(f'清理失败：受保护框架 {name}.xcframework 缺少 Info.plist：{info_path}')
-        state[name] = {
-            'info_sha256': sha256_file(info_path),
-            'tree': tree_snapshot(xcf),
-        }
-    return state
-
-# 清理前记录 Flutter / App 以及其余非目标 XCFramework 的 Info.plist 哈希与目录树快照。
-before = protected_state()
 
 def is_dsym_entry(path):
     name = path.name
@@ -444,102 +452,166 @@ def remove_path(path):
     else:
         path.unlink()
 
-removed_dsyms = []
-cleaned_plists = []
-removed_code_signatures = []
+def clean_directory(raw_dir):
+    release_dir = Path(raw_dir).resolve()
+    label = release_dir.name or str(release_dir)
+    if not release_dir.is_dir():
+        raise SystemExit(f'[{label}] 清理失败：目录不存在：{release_dir}')
 
-for name in target_names:
-    xcf = target_paths[name]
-    if not xcf.is_dir():
-        raise SystemExit(f'清理失败：{name}.xcframework 不是目录：{xcf}')
-
-    # 先按层级从深到浅删除目标 XCFramework 内部的 .dSYM / dSYMs，避免父目录删除后继续访问失效路径。
-    dsym_entries = sorted(
-        (path for path in xcf.rglob('*') if is_dsym_entry(path)),
-        key=lambda path: (len(path.parts), path.as_posix()),
-        reverse=True,
+    all_names = sorted(
+        entry.name[: -len('.xcframework')]
+        for entry in release_dir.iterdir()
+        if entry.is_dir() and entry.name.endswith('.xcframework')
     )
-    for path in dsym_entries:
-        if not path.exists() and not path.is_symlink():
-            continue
-        rel = path.relative_to(release_dir).as_posix()
-        remove_path(path)
-        removed_dsyms.append(rel)
+    missing_targets = [name for name in target_names if name not in all_names]
+    if missing_targets:
+        raise SystemExit(f'[{label}] 清理失败：缺少目标 XCFramework：' + ', '.join(missing_targets))
 
-    info_path = xcf / 'Info.plist'
-    if not info_path.is_file():
-        raise SystemExit(f'清理失败：{name}.xcframework 缺少 Info.plist：{info_path}')
-    info = plistlib.loads(info_path.read_bytes())
-    if strip_debug_symbols_path(info):
-        info_path.write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_XML, sort_keys=False))
-        cleaned_plists.append(info_path.relative_to(release_dir).as_posix())
+    target_paths = {name: release_dir / f'{name}.xcframework' for name in target_names}
+    protected_paths = {
+        name: release_dir / f'{name}.xcframework'
+        for name in all_names
+        if name not in target_paths
+    }
+    missing_protected = [name for name in ('Flutter', 'App') if name not in protected_paths]
+    if missing_protected:
+        raise SystemExit(
+            f'[{label}] 清理失败：缺少受保护 XCFramework：' + ', '.join(missing_protected)
+        )
 
-    # Info.plist 已按需改写；删除该 XCFramework 内部所有旧 _CodeSignature，
-    # 避免 ProcessXCFramework 仍按旧签名校验。
-    signature_entries = sorted(
-        (path for path in xcf.rglob('_CodeSignature') if path.is_dir() or path.is_symlink()),
-        key=lambda path: (len(path.parts), path.as_posix()),
-        reverse=True,
+    def protected_state():
+        state = {}
+        for name, xcf in protected_paths.items():
+            info_path = xcf / 'Info.plist'
+            if not info_path.is_file():
+                raise SystemExit(
+                    f'[{label}] 清理失败：受保护框架 {name}.xcframework 缺少 Info.plist：{info_path}'
+                )
+            state[name] = {
+                'info_sha256': sha256_file(info_path),
+                'tree': tree_snapshot(xcf),
+            }
+        return state
+
+    # 清理前记录 Flutter / App 以及其余非目标 XCFramework 的 Info.plist 哈希与目录树快照。
+    before = protected_state()
+
+    removed_dsyms = []
+    cleaned_plists = []
+    removed_code_signatures = []
+
+    for name in target_names:
+        xcf = target_paths[name]
+        if not xcf.is_dir():
+            raise SystemExit(f'[{label}] 清理失败：{name}.xcframework 不是目录：{xcf}')
+
+        # 先按层级从深到浅删除目标 XCFramework 内部的 .dSYM / dSYMs，避免父目录删除后继续访问失效路径。
+        dsym_entries = sorted(
+            (path for path in xcf.rglob('*') if is_dsym_entry(path)),
+            key=lambda path: (len(path.parts), path.as_posix()),
+            reverse=True,
+        )
+        for path in dsym_entries:
+            if not path.exists() and not path.is_symlink():
+                continue
+            rel = path.relative_to(release_dir).as_posix()
+            remove_path(path)
+            removed_dsyms.append(rel)
+
+        info_path = xcf / 'Info.plist'
+        if not info_path.is_file():
+            raise SystemExit(f'[{label}] 清理失败：{name}.xcframework 缺少 Info.plist：{info_path}')
+        info = plistlib.loads(info_path.read_bytes())
+        if strip_debug_symbols_path(info):
+            info_path.write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_XML, sort_keys=False))
+            cleaned_plists.append(info_path.relative_to(release_dir).as_posix())
+
+        # Info.plist 已按需改写；删除该 XCFramework 内部所有旧 _CodeSignature，
+        # 避免 ProcessXCFramework 仍按旧签名校验。
+        signature_entries = sorted(
+            (path for path in xcf.rglob('_CodeSignature') if path.is_dir() or path.is_symlink()),
+            key=lambda path: (len(path.parts), path.as_posix()),
+            reverse=True,
+        )
+        for path in signature_entries:
+            if not path.exists() and not path.is_symlink():
+                continue
+            rel = path.relative_to(release_dir).as_posix()
+            remove_path(path)
+            removed_code_signatures.append(rel)
+
+    # 清理后断言 1：objective_c / sqlite3 无残留 dSYM、DebugSymbolsPath 与 _CodeSignature。
+    leftover_dsyms = []
+    dirty_plists = []
+    leftover_signatures = []
+    for name in target_names:
+        xcf = target_paths[name]
+        leftover_dsyms.extend(
+            path.relative_to(release_dir).as_posix()
+            for path in xcf.rglob('*')
+            if is_dsym_entry(path)
+        )
+        info_path = xcf / 'Info.plist'
+        if has_debug_symbols_path(plistlib.loads(info_path.read_bytes())):
+            dirty_plists.append(info_path.relative_to(release_dir).as_posix())
+        leftover_signatures.extend(
+            path.relative_to(release_dir).as_posix()
+            for path in xcf.rglob('_CodeSignature')
+        )
+    if leftover_dsyms:
+        raise SystemExit(f'[{label}] 清理后仍残留 dSYM：' + ', '.join(leftover_dsyms))
+    if dirty_plists:
+        raise SystemExit(f'[{label}] 清理后 Info.plist 仍含 DebugSymbolsPath：' + ', '.join(dirty_plists))
+    if leftover_signatures:
+        raise SystemExit(f'[{label}] 清理后仍残留 _CodeSignature：' + ', '.join(leftover_signatures))
+
+    # 清理后断言 2：Flutter / App 及其余非目标 XCFramework 的 Info.plist 与内部文件均未被修改。
+    after = protected_state()
+    changed_plists = [
+        name for name in protected_paths
+        if after[name]['info_sha256'] != before[name]['info_sha256']
+    ]
+    if changed_plists:
+        raise SystemExit(
+            f'[{label}] 清理误改了非目标 XCFramework 的 Info.plist：' + ', '.join(changed_plists)
+        )
+    changed_trees = [
+        name for name in protected_paths
+        if after[name]['tree'] != before[name]['tree']
+    ]
+    if changed_trees:
+        raise SystemExit(
+            f'[{label}] 清理误改了非目标 XCFramework 的内部文件：' + ', '.join(changed_trees)
+        )
+
+    print(f'[{label}] 已移除 dSYM/dSYMs：' + (', '.join(removed_dsyms) if removed_dsyms else '（无）'))
+    print(
+        f'[{label}] 已移除 DebugSymbolsPath 的 Info.plist：'
+        + (', '.join(cleaned_plists) if cleaned_plists else '（无）')
     )
-    for path in signature_entries:
-        if not path.exists() and not path.is_symlink():
-            continue
-        rel = path.relative_to(release_dir).as_posix()
-        remove_path(path)
-        removed_code_signatures.append(rel)
-
-# 清理后断言 1：objective_c / sqlite3 无残留 dSYM、DebugSymbolsPath 与 _CodeSignature。
-leftover_dsyms = []
-dirty_plists = []
-leftover_signatures = []
-for name in target_names:
-    xcf = target_paths[name]
-    leftover_dsyms.extend(
-        path.relative_to(release_dir).as_posix()
-        for path in xcf.rglob('*')
-        if is_dsym_entry(path)
+    print(
+        f'[{label}] 已移除旧 _CodeSignature：'
+        + (', '.join(removed_code_signatures) if removed_code_signatures else '（无）')
     )
-    info_path = xcf / 'Info.plist'
-    if has_debug_symbols_path(plistlib.loads(info_path.read_bytes())):
-        dirty_plists.append(info_path.relative_to(release_dir).as_posix())
-    leftover_signatures.extend(
-        path.relative_to(release_dir).as_posix()
-        for path in xcf.rglob('_CodeSignature')
-    )
-if leftover_dsyms:
-    raise SystemExit('清理后仍残留 dSYM：' + ', '.join(leftover_dsyms))
-if dirty_plists:
-    raise SystemExit('清理后 Info.plist 仍含 DebugSymbolsPath：' + ', '.join(dirty_plists))
-if leftover_signatures:
-    raise SystemExit('清理后仍残留 _CodeSignature：' + ', '.join(leftover_signatures))
+    for name in ('Flutter', 'App'):
+        print(
+            f'[{label}] 已校验 {name}.xcframework/Info.plist sha256 未变：'
+            f'{before[name]["info_sha256"]}'
+        )
+    print(f'[{label}] 已校验其余 {len(protected_paths) - 2} 个非目标 XCFramework 的 Info.plist 与内部文件未变')
 
-# 清理后断言 2：Flutter / App 及其余非目标 XCFramework 的 Info.plist 与内部文件均未被修改。
-after = protected_state()
-changed_plists = [
-    name for name in protected_paths
-    if after[name]['info_sha256'] != before[name]['info_sha256']
-]
-if changed_plists:
-    raise SystemExit('清理误改了非目标 XCFramework 的 Info.plist：' + ', '.join(changed_plists))
-changed_trees = [
-    name for name in protected_paths
-    if after[name]['tree'] != before[name]['tree']
-]
-if changed_trees:
-    raise SystemExit('清理误改了非目标 XCFramework 的内部文件：' + ', '.join(changed_trees))
-
-print('已移除 dSYM/dSYMs：' + (', '.join(removed_dsyms) if removed_dsyms else '（无）'))
-print('已移除 DebugSymbolsPath 的 Info.plist：' + (', '.join(cleaned_plists) if cleaned_plists else '（无）'))
-print('已移除旧 _CodeSignature：' + (', '.join(removed_code_signatures) if removed_code_signatures else '（无）'))
-for name in ('Flutter', 'App'):
-    print(f'已校验 {name}.xcframework/Info.plist sha256 未变：{before[name]["info_sha256"]}')
-print(f'已校验其余 {len(protected_paths) - 2} 个非目标 XCFramework 的 Info.plist 与内部文件未变')
+if len(sys.argv) < 2:
+    raise SystemExit('清理失败：未提供 XCFramework 目录')
+for raw_dir in sys.argv[1:]:
+    clean_directory(raw_dir)
 PY
 
 echo "=== LeePark iOS frameworks 构建完成 ==="
-echo "输出目录：$RELEASE_DIR"
-for xcf in "$RELEASE_DIR"/*.xcframework; do
-  if [[ -d "$xcf" ]]; then
-    echo "  $(basename "$xcf")"
-  fi
+for mode_dir in "$DEBUG_DIR" "$RELEASE_DIR"; do
+  echo "输出目录：$mode_dir"
+  for xcf in "$mode_dir"/*.xcframework; do
+    if [[ -d "$xcf" ]]; then
+      echo "  $(basename "$xcf")"
+    fi
+  done
 done

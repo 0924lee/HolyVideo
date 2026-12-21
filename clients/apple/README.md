@@ -74,8 +74,12 @@ swift test -Xlinker -L"$(cd ../../../core/target/host-static && pwd)"
 cd ..
 
 # 6. 在隔离副本构建 leepark/ 的 iOS XCFrameworks
-#    输出到 clients/apple/Frameworks/LeePark/Release/（已忽略；含真机 release 与模拟器 debug slice）
+#    同时输出到 clients/apple/Frameworks/LeePark/Debug/（含模拟器 kernel_blob.bin）
+#    与 Frameworks/LeePark/Release/（真机 AOT）；目录已忽略
 clients/apple/scripts/build_leepark_ios_frameworks.sh
+#    模拟器运行/截图构建需使用 Debug 产物：工程默认链接 Release/，可在模拟器构建前替换：
+#    rm -rf clients/apple/Frameworks/LeePark/Release
+#    mv clients/apple/Frameworks/LeePark/Debug clients/apple/Frameworks/LeePark/Release
 
 # 7. 生成 Xcode 工程并做无签名真机编译
 xcodegen generate

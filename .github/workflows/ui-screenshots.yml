@@ -76,7 +76,21 @@ jobs:
           set -euo pipefail
           chmod +x clients/apple/scripts/build_leepark_ios_frameworks.sh clients/apple/scripts/embed_leepark_extra_frameworks.sh
           clients/apple/scripts/build_leepark_ios_frameworks.sh
+          ls -la clients/apple/Frameworks/LeePark/Debug
           ls -la clients/apple/Frameworks/LeePark/Release
+
+      - name: Use Debug LeePark frameworks for simulator
+        run: |
+          set -euo pipefail
+          FRAMEWORKS_DIR="clients/apple/Frameworks/LeePark"
+          test -d "${FRAMEWORKS_DIR}/Debug"
+          # project.yml 中 LeePark 依赖路径固定为 Frameworks/LeePark/Release；
+          # 模拟器使用 Flutter Debug 引擎，必须链接含 kernel_blob.bin 的 Debug 产物，
+          # 因此在生成 Xcode 工程前用 Debug 目录替换 Release 目录。
+          rm -rf "${FRAMEWORKS_DIR}/Release"
+          mv "${FRAMEWORKS_DIR}/Debug" "${FRAMEWORKS_DIR}/Release"
+          ls -la "${FRAMEWORKS_DIR}/Release"
+          test -f "${FRAMEWORKS_DIR}/Release/extra-frameworks.txt"
 
       - name: Generate Xcode project
         working-directory: clients/apple
@@ -116,6 +130,10 @@ jobs:
           ls -la "${APP_PATH}/Frameworks"
           test -f "${APP_PATH}/Frameworks/Flutter.framework/Flutter"
           test -f "${APP_PATH}/Frameworks/App.framework/App"
+          test -s "${APP_PATH}/Frameworks/App.framework/flutter_assets/kernel_blob.bin"
+          test -f "${APP_PATH}/Frameworks/App.framework/flutter_assets/NativeAssetsManifest.json"
+          ls -lh "${APP_PATH}/Frameworks/App.framework/flutter_assets/kernel_blob.bin"
+          echo "已确认模拟器 App.framework 使用 Debug 产物（含 kernel_blob.bin）"
           test -f "${APP_PATH}/Frameworks/flutter_inappwebview_ios.framework/flutter_inappwebview_ios"
           test -f "${APP_PATH}/Frameworks/sqlite3.framework/sqlite3"
           test -f "${APP_PATH}/Frameworks/objective_c.framework/objective_c"
