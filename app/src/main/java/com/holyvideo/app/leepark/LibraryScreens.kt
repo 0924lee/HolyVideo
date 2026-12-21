@@ -6,7 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
@@ -35,6 +38,7 @@ import androidx.compose.foundation.lazy.items as listItems
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -43,6 +47,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,8 +65,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.park_ffi.ComicFormat
@@ -2364,11 +2371,17 @@ fun TavernResourceDetailScreen(
     LaunchedEffect(source, workId, localUid, retry) {
         loading = true; error = null
         try {
+            var localFormatLoaded = "json"
             val loaded = withContext(Dispatchers.IO) {
                 if (isLocal) {
                     val editor = runtime.store.tavernEditor(localUid, localKind ?: "character", false)
-                    val file = File(context.cacheDir, "tavern_local_${localUid.hashCode()}.json")
-                    file.writeText(editor.content)
+                    val original = db.tavernResourceOriginal(localUid)
+                    val fmt = original?.format?.takeIf { it == "png" || it == "json" } ?: "json"
+                    localFormatLoaded = fmt
+                    val ext = if (fmt == "png") "png" else "json"
+                    val file = File(context.cacheDir, "tavern_local_${localUid.hashCode()}.$ext")
+                    val bytes = original?.bytes?.takeIf { it.isNotEmpty() }
+                    if (bytes != null) file.writeBytes(bytes) else file.writeText(editor.content)
                     Triple(editor.content, localKind ?: "character", file.absolutePath)
                 } else {
                     val summary = summaryJson.ifBlank {
@@ -2395,7 +2408,7 @@ fun TavernResourceDetailScreen(
             if (isLocal) {
                 cardJson = loaded.first as String
                 kind = loaded.second
-                format = "json"
+                format = localFormatLoaded
                 saved = true
                 exportPath = loaded.third
                 itemJson = JSONObject().put("id", localUid).put("title", title).toString()
@@ -2606,6 +2619,11 @@ fun TavernResourceDetailScreen(
                 activeChatSession = null
                 activeChat = null
                 if (!isLocal) retry++
+            },
+            onSwitchSession = { row ->
+                activeChatSession = row
+                activeChat = null
+                activeChatPrivate = prefs.incognito
             },
         )
         return
@@ -3147,6 +3165,9 @@ fun TavernScreen(runtime: LeeParkRuntime, db: ParkDb, prefs: ParkPrefs, onBack: 
             activeSession = null
             privateChatHandle = null
             if (!prefs.incognito) reload++
+        }, onSwitchSession = { row ->
+            privateChatHandle = null
+            activeSession = row
         })
         return
     }
@@ -3700,6 +3721,54 @@ private data class TavernEditTarget(
     val portrait: ByteArray? = null,
 )
 
+private data class TavernBranchFrame(
+    val chat: uniffi.park_ffi.TavernChat,
+    val doc: JSONObject,
+    val input: String,
+    val inputSaved: String,
+)
+
+@Composable
+private fun TavernChatAvatar(name: String, user: Boolean, portrait: android.graphics.Bitmap?) {
+    val colors = MiuixTheme.colorScheme
+    Box(
+        Modifier.size(38.dp).clip(RoundedCornerShape(if (user) 12.dp else 10.dp))
+            .background(if (user) colors.secondaryContainer else colors.surfaceContainerHigh),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (!user && portrait != null) {
+            Image(
+                bitmap = portrait.asImageBitmap(),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            )
+        } else if (user && name.trim().isNotEmpty()) {
+            Text(
+                name.trim().take(1),
+                color = colors.onSecondaryContainer,
+                style = MiuixTheme.textStyles.title4,
+            )
+        } else {
+            ParkIcon("profile", colors.onSurfaceVariantSummary, Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun TavernChatMessageText(text: String) {
+    val colors = MiuixTheme.colorScheme
+    val rendered = remember(text, colors.primary) { renderTavernMarkdown(text, colors.primary) }
+    SelectionContainer {
+        Text(
+            rendered,
+            color = colors.onSurface,
+            style = MiuixTheme.textStyles.body2,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
 @Composable
 private fun TavernChatView(
     runtime: LeeParkRuntime,
@@ -3709,6 +3778,7 @@ private fun TavernChatView(
     initialChat: uniffi.park_ffi.TavernChat? = null,
     privateSession: Boolean? = null,
     onBack: () -> Unit,
+    onSwitchSession: ((ParkDb.TavernSessionRow) -> Unit)? = null,
 ) {
     val colors = MiuixTheme.colorScheme
     val context = LocalContext.current
@@ -3718,18 +3788,38 @@ private fun TavernChatView(
     var loadError by remember(session.id) { mutableStateOf<String?>(null) }
     var reload by remember(session.id) { mutableIntStateOf(0) }
     var notice by remember { mutableStateOf<String?>(null) }
-    var input by remember { mutableStateOf("") }
+    var input by remember(session.id) { mutableStateOf("") }
+    var lastInputSaved by remember(session.id) { mutableStateOf("") }
+    var inputInitialized by remember(session.id) { mutableStateOf(false) }
     var generating by remember { mutableStateOf(false) }
     var streaming by remember { mutableStateOf("") }
+    var generateJob by remember { mutableStateOf<TavernAiJob?>(null) }
+    var leaveConfirmOpen by remember { mutableStateOf(false) }
+    var leaveAfterStop by remember { mutableStateOf<String?>(null) }
+    var branchStack by remember(session.id) { mutableStateOf<List<TavernBranchFrame>>(emptyList()) }
     var configOpen by remember { mutableStateOf(false) }
     var detailsOpen by remember { mutableStateOf(false) }
     var actionBusy by remember { mutableStateOf(false) }
+    var retryOp by remember(session.id) { mutableStateOf<JSONObject?>(null) }
+    var retryLabel by remember(session.id) { mutableStateOf("") }
     var notesDraft by remember(session.id) { mutableStateOf("") }
     var tagsDraft by remember(session.id) { mutableStateOf("") }
     var memoryDraft by remember(session.id) { mutableStateOf("") }
     var summaryOpen by remember(session.id) { mutableStateOf(false) }
     var promptOpen by remember(session.id) { mutableStateOf(false) }
     var lastPrompt by remember(session.id) { mutableStateOf("") }
+    var failureCode by remember { mutableStateOf<String?>(null) }
+    var failureStatus by remember { mutableStateOf<Int?>(null) }
+    var totalTokens by remember { mutableStateOf<Int?>(null) }
+    var matchedCount by remember { mutableIntStateOf(0) }
+    var trimmedHistory by remember { mutableStateOf(false) }
+    var unsupportedLore by remember { mutableStateOf(false) }
+    var historyOpen by remember { mutableStateOf(false) }
+    var sessions by remember { mutableStateOf<List<ParkDb.TavernSessionRow>>(emptyList()) }
+    var messageMenuIndex by remember { mutableStateOf<Int?>(null) }
+    var confirmTruncate by remember { mutableStateOf<Triple<Int, Boolean, JSONObject>?>(null) }
+    var pendingExportBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var portrait by remember(session.id) { mutableStateOf<android.graphics.Bitmap?>(null) }
     val privateMode = privateSession ?: (initialChat != null || prefs.incognito)
     var cfgBase by remember { mutableStateOf("") }
     var cfgModel by remember { mutableStateOf("") }
@@ -3747,6 +3837,9 @@ private fun TavernChatView(
     var editingIndex by remember { mutableStateOf<Int?>(null) }
     var editDraft by remember { mutableStateOf("") }
 
+    val listState = rememberLazyListState()
+    var following by remember(session.id) { mutableStateOf(true) }
+
     fun openConfig() {
         val cfg = TavernNativeConfig.read(context)
         cfgBase = cfg?.baseUrl.orEmpty()
@@ -3760,9 +3853,12 @@ private fun TavernChatView(
 
     DisposableEffect(session.id) {
         onDispose {
-            val held = chat
+            generateJob?.cancel()
+            val current = chat
             chat = null
-            runCatching { held?.close() }
+            runCatching { current?.close() }
+            branchStack.forEach { runCatching { it.chat.close() } }
+            branchStack = emptyList()
         }
     }
 
@@ -3774,10 +3870,33 @@ private fun TavernChatView(
             }.also { chat = it }
             val loadedDoc = withContext(Dispatchers.IO) { JSONObject(active.document()) }
             doc = loadedDoc
+            if (!inputInitialized) {
+                val draft = loadedDoc.optString("inputDraft")
+                input = draft
+                lastInputSaved = draft
+                inputInitialized = true
+            }
+            val pending = loadedDoc.optJSONObject("pendingReply")
+            if (pending != null) {
+                notice = "检测到上次未完成的回复，已恢复为已取消"
+            }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (t: Throwable) {
             loadError = "打开酒馆会话失败：${t.message ?: sourceErrorText(t)}"
+        }
+    }
+
+    LaunchedEffect(session.id, privateMode) {
+        val uid = session.resourceUid.ifBlank { doc.optString("resourceUid") }
+        if (uid.isBlank()) return@LaunchedEffect
+        portrait = withContext(Dispatchers.IO) {
+            runCatching {
+                val editor = runtime.store.tavernEditor(uid, "character", privateMode)
+                val bytes = editor.portrait
+                if (bytes == null || bytes.isEmpty()) null
+                else android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }.getOrNull()
         }
     }
 
@@ -3790,6 +3909,51 @@ private fun TavernChatView(
             (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { id -> id.isNotBlank() } }
         } ?: emptyList()
     }
+    val currentUserName = doc.optString("userName").ifBlank { "User" }
+    val speakerLabel = remember(doc) {
+        runCatching {
+            val id = doc.optString("speaker")
+            if (id.isBlank()) {
+                val card = doc.optJSONObject("card")
+                (card?.optJSONObject("data") ?: card)?.optString("name").orEmpty().ifBlank { "主角色" }
+            } else {
+                (doc.optJSONObject("cast")?.optJSONObject(id) ?: doc.optJSONObject("card"))?.let { card ->
+                    val fields = card.optJSONObject("data") ?: card
+                    fields.optString("name").ifBlank { id.take(12) }
+                } ?: id.take(12)
+            }
+        }.getOrDefault("主角色")
+    }
+    val currentTitle = doc.optString("title").ifBlank { session.title }
+    val totalMessageItems = messages.size + if (generating) 1 else 0
+
+    suspend fun flushInputDraft() {
+        val current = chat ?: return
+        if (!inputInitialized || generating || input == lastInputSaved) return
+        val expected = lastInputSaved
+        val target = input
+        val op = JSONObject().put("action", "input").put("expected", expected).put("text", target)
+        runCatching { withContext(Dispatchers.IO) { JSONObject(current.change(op.toString())) } }
+            .onSuccess {
+                lastInputSaved = target
+                if (retryOp?.optString("action") == "input") {
+                    retryOp = null; retryLabel = ""
+                }
+            }
+    }
+
+    LaunchedEffect(input, inputInitialized, generating, actionBusy) {
+        if (!inputInitialized || generating || actionBusy || chat == null) return@LaunchedEffect
+        if (input == lastInputSaved) return@LaunchedEffect
+        delay(350)
+        val expected = lastInputSaved
+        val target = input
+        val current = chat ?: return@LaunchedEffect
+        val op = JSONObject().put("action", "input").put("expected", expected).put("text", target)
+        runCatching { withContext(Dispatchers.IO) { JSONObject(current.change(op.toString())) } }
+            .onSuccess { lastInputSaved = target }
+            .onFailure { if (retryOp == null) { retryOp = op; retryLabel = "保存输入草稿" } }
+    }
 
     fun perform(label: String, op: JSONObject, onDone: (() -> Unit)? = null) {
         val current = chat ?: return
@@ -3799,11 +3963,106 @@ private fun TavernChatView(
         scope.launch {
             try {
                 doc = withContext(Dispatchers.IO) { JSONObject(current.change(op.toString())) }
+                retryOp = null
+                retryLabel = ""
                 onDone?.invoke()
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (t: Throwable) {
+                retryOp = op
+                retryLabel = label
                 notice = "$label 失败：${t.message ?: sourceErrorText(t)}"
+            } finally {
+                actionBusy = false
+            }
+        }
+    }
+
+    fun retrySave() {
+        val op = retryOp ?: return
+        val label = retryLabel.ifBlank { "重试保存" }
+        perform(label, op) {
+            if (op.optString("action") == "input") lastInputSaved = op.optString("text")
+        }
+    }
+
+    fun restoreBranchInternal(): Boolean {
+        val frame = branchStack.lastOrNull() ?: return false
+        branchStack = branchStack.dropLast(1)
+        val current = chat
+        chat = frame.chat
+        doc = frame.doc
+        input = frame.input
+        lastInputSaved = frame.inputSaved
+        inputInitialized = true
+        failureCode = null
+        failureStatus = null
+        totalTokens = null
+        matchedCount = 0
+        trimmedHistory = false
+        unsupportedLore = false
+        lastPrompt = ""
+        notice = "已返回原会话"
+        runCatching { current?.close() }
+        return true
+    }
+
+    fun exitOrRestoreBranch() {
+        if (!restoreBranchInternal()) onBack()
+    }
+
+    fun requestLeave() {
+        if (actionBusy) return
+        if (generating) {
+            leaveConfirmOpen = true
+        } else {
+            scope.launch {
+                flushInputDraft()
+                exitOrRestoreBranch()
+            }
+        }
+    }
+
+    fun confirmLeave() {
+        leaveConfirmOpen = false
+        if (generating) {
+            leaveAfterStop = if (branchStack.isNotEmpty()) "restore" else "back"
+            generateJob?.cancel()
+        } else {
+            scope.launch {
+                flushInputDraft()
+                exitOrRestoreBranch()
+            }
+        }
+    }
+
+    fun branchFrom(index: Int) {
+        val current = chat ?: return
+        if (actionBusy || generating) return
+        actionBusy = true
+        notice = null
+        scope.launch {
+            try {
+                val branched = withContext(Dispatchers.IO) { current.branch(index.toUInt()) }
+                val newDoc = withContext(Dispatchers.IO) { JSONObject(branched.document()) }
+                branchStack = branchStack + TavernBranchFrame(current, doc, input, lastInputSaved)
+                chat = branched
+                doc = newDoc
+                input = newDoc.optString("inputDraft")
+                lastInputSaved = input
+                inputInitialized = true
+                failureCode = null
+                failureStatus = null
+                totalTokens = null
+                matchedCount = 0
+                trimmedHistory = false
+                unsupportedLore = false
+                lastPrompt = ""
+                notice = "已从第 ${index + 1} 条消息创建分支会话（返回可回到原会话）"
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (t: Throwable) {
+                notice = "分支失败：${t.message ?: sourceErrorText(t)}"
             } finally {
                 actionBusy = false
             }
@@ -3820,103 +4079,196 @@ private fun TavernChatView(
             openConfig()
             return
         }
+        val endpointCheck = TavernChatLogic.validateEndpoint(api.baseUrl, api.apiKey)
+        if (endpointCheck.failureCode != null) {
+            failureCode = endpointCheck.failureCode
+            failureStatus = null
+            notice = null
+            return
+        }
+        val messagesArr = doc.optJSONArray("messages") ?: JSONArray()
+        val lastMessage = if (messagesArr.length() > 0) messagesArr.optJSONObject(messagesArr.length() - 1) else null
+        val lastRole = lastMessage?.optString("role").orEmpty()
+        val startMode = when (mode) {
+            "reply" -> "reply"
+            "regenerate" -> when (lastRole) {
+                "assistant" -> "regenerate"
+                "user" -> "reply_for_last_user"
+                else -> return
+            }
+            "continuation" -> if (lastRole == "assistant") "continuation" else return
+            else -> return
+        }
+        val inputBefore = input
+        val savedBefore = lastInputSaved
+        val replyText = if (mode == "reply") userText!!.trim() else null
         generating = true
         streaming = ""
         notice = null
-        input = ""
+        failureCode = null
+        failureStatus = null
+        totalTokens = null
+        matchedCount = 0
+        trimmedHistory = false
+        unsupportedLore = false
+        lastPrompt = ""
+        retryOp = null
+        retryLabel = ""
+        if (mode == "reply") input = ""
+        val job = TavernAiJob()
+        generateJob = job
         scope.launch {
-            var finished = false
-            suspend fun finish(status: String, text: String) {
-                if (finished) return
-                finished = true
+            var pendingCreated = false
+            var beginMode = if (startMode == "reply_for_last_user") "reply" else startMode
+            suspend fun persistFinish(status: String, text: String) {
                 val op = JSONObject().put("action", "finish").put("text", text).put("status", status)
-                doc = withContext(Dispatchers.IO) { JSONObject(current.change(op.toString())) }
-            }
-            try {
-                val begin = JSONObject().put("action", "begin").put("mode", mode)
-                if (mode == "reply") begin.put("text", userText!!.trim())
-                doc = withContext(Dispatchers.IO) { JSONObject(current.change(begin.toString())) }
-                val config = JSONObject().apply {
-                    put("baseUrl", api.baseUrl)
-                    put("model", api.model)
-                    put("key", api.apiKey)
-                    put("temperature", api.temperature)
-                    put("maxTokens", api.maxTokens)
-                    put("contextTokens", 65536)
-                }
-                val promptRaw = withContext(Dispatchers.IO) {
-                    current.prompt(config.toString(), JSONObject().toString(), mode)
-                }
-                val promptObj = JSONObject(promptRaw)
-                lastPrompt = runCatching { promptObj.toString(2) }.getOrDefault(promptRaw)
-                val promptMessages = promptObj.optJSONArray("messages") ?: JSONArray()
-                val payload = JSONArray()
-                if (api.systemPrompt.isNotBlank()) {
-                    payload.put(JSONObject().put("role", "system").put("content", api.systemPrompt))
-                }
-                for (i in 0 until promptMessages.length()) promptMessages.optJSONObject(i)?.let { payload.put(it) }
-                val request = Request()
-                val channel = Channel<String>(Channel.UNLIMITED)
-                val watcher = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-                    try { kotlinx.coroutines.awaitCancellation() } finally { runCatching { request.cancel() } }
-                }
-                val consumer = launch { for (delta in channel) streaming += delta }
-                var failed: Throwable? = null
                 try {
-                    withContext(Dispatchers.IO) {
-                        runtime.source.generateTavern(
-                            api.baseUrl, api.model, api.apiKey, payload.toString(),
-                            api.temperature.coerceIn(0.0, 2.0), api.maxTokens.coerceIn(1, 32768).toUInt(),
-                            request,
-                            object : uniffi.park_ffi.TavernOutput {
-                                override fun delta(text: String) { channel.trySend(text) }
-                            },
-                        )
-                    }
+                    doc = withContext(Dispatchers.IO) { JSONObject(current.change(op.toString())) }
+                    retryOp = null
+                    retryLabel = ""
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (t: Throwable) {
-                    failed = t
-                    notice = "生成失败：${sourceErrorText(t)}"
+                    retryOp = op
+                    retryLabel = "保存回复"
+                    notice = "保存回复失败：${t.message ?: sourceErrorText(t)}"
+                }
+            }
+            try {
+                var beginText = replyText
+                if (startMode == "reply_for_last_user") {
+                    val oldContent = lastMessage?.optString("content").orEmpty()
+                    if (oldContent.isBlank()) throw IllegalStateException("上一条用户消息为空")
+                    val truncOp = JSONObject().put("action", "truncate").put("index", messagesArr.length() - 1)
+                        .put("expected", lastMessage).put("keep", false)
+                    doc = withContext(Dispatchers.IO) { JSONObject(current.change(truncOp.toString())) }
+                    beginMode = "reply"
+                    beginText = oldContent
+                }
+                val beginOp = JSONObject().put("action", "begin").put("mode", beginMode)
+                if (beginMode == "reply") beginOp.put("text", beginText.orEmpty().trim())
+                doc = withContext(Dispatchers.IO) { JSONObject(current.change(beginOp.toString())) }
+                pendingCreated = true
+                if (beginMode == "reply") lastInputSaved = ""
+                val promptConfig = TavernChatLogic.buildPromptConfig(api)
+                val promptRaw = withContext(Dispatchers.IO) {
+                    current.prompt(promptConfig.toString(), JSONObject().toString(), if (beginMode == "reply") "reply" else beginMode)
+                }
+                val info = TavernChatLogic.parsePromptInfo(promptRaw)
+                matchedCount = info.matchedEntries
+                trimmedHistory = info.trimmed
+                unsupportedLore = info.unsupportedLore
+                lastPrompt = TavernChatLogic.formatLastPrompt(api.model.trim(), promptRaw)
+                val promptObj = runCatching { JSONObject(promptRaw) }.getOrNull()
+                    ?: throw IllegalStateException("prompt 返回无效")
+                val promptMessages = promptObj.optJSONArray("messages") ?: JSONArray()
+                val channel = Channel<String>(Channel.UNLIMITED)
+                val consumer = launch { for (delta in channel) streaming += delta }
+                val outcome = try {
+                    streamTavernReply(context, api, promptMessages, job) { delta -> channel.trySend(delta) }
                 } finally {
                     channel.close()
-                    watcher.cancel()
-                    runCatching { request.close() }
+                    consumer.join()
                 }
-                consumer.join()
-                val reply = streaming.trim()
-                if (failed != null || reply.isEmpty()) {
-                    finish("cancelled", reply)
-                    if (failed == null && notice == null) notice = "模型没有返回内容"
+                totalTokens = outcome.totalTokens
+                failureCode = outcome.failureCode
+                failureStatus = outcome.httpStatus
+                val text = outcome.text.trim()
+                if (outcome.failureCode != null) {
+                    notice = if (outcome.failureCode == "cancelled") null else "生成失败：${TavernChatLogic.failureMessage(outcome.failureCode, outcome.httpStatus)}"
+                    val keepPartial = text.isNotEmpty() && startMode != "regenerate"
+                    if (keepPartial) {
+                        persistFinish(outcome.failureCode, text)
+                    } else {
+                        val clearOp = JSONObject().put("action", "finish").put("text", "").put("status", outcome.failureCode)
+                        try {
+                            doc = withContext(Dispatchers.IO) { JSONObject(current.change(clearOp.toString())) }
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (t: Throwable) {
+                            retryOp = clearOp
+                            retryLabel = "清理未完成回复"
+                        }
+                    }
                 } else {
-                    finish("complete", reply)
+                    val status = if (outcome.finishReason == "length") "length" else "complete"
+                    if (text.isEmpty()) {
+                        failureCode = if (outcome.finishReason == "length") "length" else "empty"
+                        notice = if (outcome.finishReason == "length") TavernChatLogic.failureMessage("length") else "模型没有返回内容"
+                    }
+                    persistFinish(status, text)
                 }
             } catch (cancel: CancellationException) {
                 val partial = streaming.trim()
+                val op = JSONObject().put("action", "finish").put("text", partial).put("status", "cancelled")
                 val saved = withContext(NonCancellable) {
                     withContext(Dispatchers.IO) {
-                        runCatching {
-                            current.change(JSONObject().put("action", "finish").put("text", partial).put("status", "cancelled").toString())
-                        }.getOrNull()
+                        runCatching { JSONObject(current.change(op.toString())) }.getOrNull()
                     }
                 }
-                if (saved != null) doc = JSONObject(saved)
+                if (saved != null) doc = saved
                 throw cancel
             } catch (t: Throwable) {
+                failureCode = "network"
                 notice = "生成失败：${t.message ?: sourceErrorText(t)}"
-                val partial = streaming.trim()
-                val saved = withContext(NonCancellable) {
-                    withContext(Dispatchers.IO) {
-                        runCatching {
-                            current.change(JSONObject().put("action", "finish").put("text", partial).put("status", "cancelled").toString())
-                        }.getOrNull()
+                if (!pendingCreated) {
+                    if (startMode == "reply") {
+                        input = inputBefore
+                        lastInputSaved = savedBefore
                     }
+                } else {
+                    val partial = streaming.trim()
+                    val op = JSONObject().put("action", "finish").put("text", partial).put("status", "network")
+                    val saved = withContext(NonCancellable) {
+                        withContext(Dispatchers.IO) {
+                            runCatching { JSONObject(current.change(op.toString())) }.getOrNull()
+                        }
+                    }
+                    if (saved != null) doc = saved
                 }
-                if (saved != null) doc = JSONObject(saved)
             } finally {
                 generating = false
                 streaming = ""
+                generateJob = null
+                val action = leaveAfterStop
+                leaveAfterStop = null
+                if (action == "restore") {
+                    if (!restoreBranchInternal()) onBack()
+                } else if (action == "back") {
+                    onBack()
+                }
             }
+        }
+    }
+
+    LaunchedEffect(generating) {
+        if (!generating) return@LaunchedEffect
+        while (generating) {
+            delay(2000)
+            val current = chat ?: continue
+            val partial = streaming
+            if (generating && partial.isNotEmpty()) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        current.change(JSONObject().put("action", "checkpoint").put("text", partial).toString())
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()
+            info.totalItemsCount > 0 && last != null &&
+                last.index >= info.totalItemsCount - 1 &&
+                last.offset + last.size <= info.viewportEndOffset + 48
+        }.distinctUntilChanged().collect { following = it }
+    }
+    LaunchedEffect(totalMessageItems, streaming.length / 24) {
+        if (following && totalMessageItems > 0) {
+            runCatching { listState.scrollToItem(totalMessageItems - 1) }
         }
     }
 
@@ -3939,6 +4291,23 @@ private fun TavernChatView(
         }
     }
 
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val bytes = pendingExportBytes
+        pendingExportBytes = null
+        if (uri == null || bytes == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val out = context.contentResolver.openOutputStream(uri, "wt") ?: throw IllegalStateException("无法写入目标文件")
+                    out.use { it.write(bytes) }
+                }.isSuccess
+            }
+            notice = if (ok) "已导出会话" else "导出失败，请重试"
+        }
+    }
+
+    BackHandler { requestLeave() }
+
     if (summaryOpen) {
         TavernAiTextScreen(
             runtime = runtime,
@@ -3956,15 +4325,24 @@ private fun TavernChatView(
     }
 
     ParkPage(
-        doc.optString("title").ifBlank { session.title },
-        onBack = onBack,
+        currentTitle,
+        onBack = { requestLeave() },
         actions = {
+            ParkTextButton("历史", {
+                if (!generating && !actionBusy) {
+                    scope.launch {
+                        flushInputDraft()
+                        sessions = withContext(Dispatchers.IO) { db.tavernSessionsFull() }
+                        historyOpen = true
+                    }
+                }
+            }, enabled = !generating && !actionBusy)
             ParkTextButton("配置", { openConfig() }, enabled = !generating)
             ParkTextButton("设定/世界书", { openDetails() }, enabled = !generating && chat != null)
-            ParkTextButton("旧版", { LeeparkLegacyBridge.openLegacy(context) })
         },
     ) {
         Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
+            val sendEnabled = !generating && !actionBusy
             loadError?.let {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -3983,17 +4361,9 @@ private fun TavernChatView(
                     style = MiuixTheme.textStyles.footnote1,
                 )
             }
-            val speakerLabel = runCatching {
-                val id = doc.optString("speaker")
-                if (id.isBlank()) "主角色"
-                else (doc.optJSONObject("cast")?.optJSONObject(id) ?: doc.optJSONObject("card"))?.let { card ->
-                    val fields = card.optJSONObject("data") ?: card
-                    fields.optString("name").ifBlank { id.take(12) }
-                } ?: id.take(12)
-            }.getOrDefault("主角色")
             Text(
-                (if (privateMode) "无痕模式：本会话不会保存 · " else "") +
-                    "说话角色：$speakerLabel · 消息 ${messages.size} 条 · 世界书 ${books.size} 本" +
+                (if (privateMode) "无痕模式：本会话不会保存。" else "自动保存到会话历史") +
+                    " · 说话角色：$speakerLabel · 消息 ${messages.size} 条 · 世界书 ${books.size} 本" +
                     if (doc.opt("pendingReply") != null && !doc.isNull("pendingReply")) " · 有未完成回复（重新打开会恢复为已取消）" else "",
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
                 color = colors.onSurfaceVariantSummary,
@@ -4001,131 +4371,194 @@ private fun TavernChatView(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            LazyColumn(
-                Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (messages.isEmpty() && !generating) item("empty") {
-                    Text(
-                        "还没有消息。输入内容后经 Rust TavernChat（begin → prompt → finish）流式生成；世界书与角色卡由 prompt 按动态规则注入。",
-                        modifier = Modifier.padding(12.dp),
-                        color = colors.onSurfaceVariantSummary,
-                        style = MiuixTheme.textStyles.footnote1,
-                    )
-                }
-                items(messages.size, key = { "msg:$it" }) { index ->
-                    val m = messages[index]
-                    val role = m.optString("role")
-                    val content = m.optString("content")
-                    val isUser = role == "user"
-                    val msgName = m.optString("name")
-                    val altCount = alternatives.optJSONArray(index.toString())?.length() ?: 0
-                    Column(
-                        Modifier.fillMaxWidth(),
-                        horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
-                    ) {
-                        Box(
-                            Modifier.fillMaxWidth(0.86f).clip(RoundedCornerShape(14.dp))
-                                .background(if (isUser) colors.primary else colors.surfaceContainer)
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                        ) {
-                            Column {
-                                if (!isUser && msgName.isNotBlank()) {
-                                    Text(msgName, color = colors.primary, style = MiuixTheme.textStyles.footnote2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                Text(
-                                    content.ifBlank { if (m.optString("status") == "cancelled") "（回复已取消）" else "" },
-                                    color = if (isUser) colors.onPrimary else colors.onSurface,
-                                    style = MiuixTheme.textStyles.body2,
-                                )
-                                if (!isUser && m.optString("status").takeIf { it.isNotBlank() && it != "complete" && it != "null" } != null) {
-                                    Text("状态：${m.optString("status")}", color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
-                                }
-                            }
-                        }
-                        Row(
-                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 1.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (!isUser && index == messages.lastIndex) {
-                                ParkTextButton("重新生成", { generate("regenerate") }, enabled = !generating && !actionBusy)
-                                ParkTextButton("继续生成", { generate("continuation") }, enabled = !generating && !actionBusy)
-                            }
-                            if (altCount > 0) {
-                                ParkTextButton("切换备选 $altCount", {
-                                    perform("切换备选回复", JSONObject().put("action", "alternative").put("index", index))
-                                }, enabled = !generating && !actionBusy)
-                            }
-                            ParkTextButton("编辑", {
-                                editingIndex = index
-                                editDraft = content
-                            }, enabled = !generating && !actionBusy)
-                            ParkTextButton("分支", {
-                                val current = chat ?: return@ParkTextButton
-                                if (actionBusy || generating) return@ParkTextButton
-                                actionBusy = true
-                                scope.launch {
-                                    try {
-                                        val branched = withContext(Dispatchers.IO) { current.branch(index.toUInt()) }
-                                        val newDoc = withContext(Dispatchers.IO) { JSONObject(branched.document()) }
-                                        val old = chat
-                                        chat = branched
-                                        doc = newDoc
-                                        runCatching { old?.close() }
-                                        notice = "已从第 ${index + 1} 条消息创建分支会话"
-                                    } catch (cancel: CancellationException) {
-                                        throw cancel
-                                    } catch (t: Throwable) {
-                                        notice = "分支失败：${t.message ?: sourceErrorText(t)}"
-                                    } finally {
-                                        actionBusy = false
-                                    }
-                                }
-                            }, enabled = !generating && !actionBusy)
-                            if (index < messages.lastIndex) {
-                                ParkTextButton("截断后续", {
-                                    perform(
-                                        "截断会话",
-                                        JSONObject().put("action", "truncate").put("index", index)
-                                            .put("expected", m).put("keep", true),
-                                    )
-                                }, enabled = !generating && !actionBusy)
-                            }
-                        }
+            val statusNotices = buildList {
+                if (trimmedHistory) add("较早的消息已从本次请求中省略。")
+                if (unsupportedLore) add("部分世界书扩展尚不支持，已保留原始数据。")
+                if (matchedCount > 0) add("本轮匹配 $matchedCount 条世界书")
+                totalTokens?.let { add("本轮用量 $it Token") }
+                failureCode?.let { add(TavernChatLogic.failureMessage(it, failureStatus)) }
+                if (generating) add("正在生成回复…")
+            }
+            if (statusNotices.isNotEmpty() || retryOp != null) {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp)
+                        .clip(RoundedCornerShape(10.dp)).background(colors.surfaceContainer)
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    statusNotices.forEach { line ->
+                        Text(
+                            "• $line",
+                            color = if (line.startsWith("HTTP") || line.startsWith("AI 服务") || line.startsWith("角色设定") || line.startsWith("关联") || line.startsWith("回复达到")) colors.error else colors.onSurfaceVariantSummary,
+                            style = MiuixTheme.textStyles.footnote2,
+                        )
                     }
-                }
-                if (generating) item("streaming") {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
-                        Box(
-                            Modifier.fillMaxWidth(0.86f).clip(RoundedCornerShape(14.dp))
-                                .background(colors.surfaceContainer).padding(horizontal = 12.dp, vertical = 8.dp),
-                        ) {
-                            Text(
-                                streaming.ifBlank { "正在生成…" },
-                                color = colors.onSurface,
-                                style = MiuixTheme.textStyles.body2,
-                            )
+                    if (retryOp != null) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("内容尚未保存。", modifier = Modifier.weight(1f), color = colors.error, style = MiuixTheme.textStyles.footnote2)
+                            ParkTextButton("重试保存", { retrySave() }, enabled = !actionBusy && !generating)
                         }
                     }
                 }
             }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (messages.isEmpty() && !generating) item("empty") {
+                        Text(
+                            "还没有消息。输入内容后经 Rust TavernChat（begin → prompt → finish）流式生成；世界书与角色卡由 prompt 按动态规则注入。",
+                            modifier = Modifier.padding(12.dp),
+                            color = colors.onSurfaceVariantSummary,
+                            style = MiuixTheme.textStyles.footnote1,
+                        )
+                    }
+                    items(messages.size, key = { "msg:$it" }) { index ->
+                        val m = messages[index]
+                        val role = m.optString("role")
+                        val content = m.optString("content")
+                        val isUser = role == "user"
+                        val msgName = m.optString("name").ifBlank { if (isUser) currentUserName else speakerLabel }
+                        val altCount = alternatives.optJSONArray(index.toString())?.length() ?: 0
+                        val statusNote = TavernChatLogic.messageStatusNote(m.optString("status").takeIf { it.isNotBlank() })
+                        val isLast = index == messages.lastIndex
+                        val prevIsUser = index > 0 && messages[index - 1].optString("role") == "user"
+                        Column(
+                            Modifier.fillMaxWidth(),
+                            horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
+                        ) {
+                            Box(
+                                Modifier.fillMaxWidth(0.92f).clip(RoundedCornerShape(14.dp))
+                                    .background(if (isUser) colors.surfaceContainerHigh else colors.surfaceContainer)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                            ) {
+                                Column(Modifier.fillMaxWidth()) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        TavernChatAvatar(msgName, isUser, if (!isUser && msgName == speakerLabel) portrait else null)
+                                        Text(
+                                            msgName,
+                                            modifier = Modifier.weight(1f).padding(start = 8.dp),
+                                            color = colors.onSurface,
+                                            style = MiuixTheme.textStyles.footnote1,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        ParkTextButton("操作", {
+                                            if (sendEnabled) messageMenuIndex = index
+                                        }, enabled = sendEnabled)
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    TavernChatMessageText(content.ifBlank { if (m.optString("status") == "cancelled") "（回复已取消）" else "" })
+                                    statusNote?.let {
+                                        Text(
+                                            it,
+                                            modifier = Modifier.padding(top = 4.dp),
+                                            color = colors.onSurfaceVariantSummary,
+                                            style = MiuixTheme.textStyles.footnote2,
+                                        )
+                                    }
+                                    if (sendEnabled) {
+                                        Row(
+                                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            if (isLast && !isUser) {
+                                                ParkTextButton("续写", { generate("continuation") }, enabled = sendEnabled)
+                                            }
+                                            if (isLast && (isUser || prevIsUser)) {
+                                                ParkTextButton("重新生成", { generate("regenerate") }, enabled = sendEnabled)
+                                            }
+                                            if (altCount > 0) {
+                                                ParkTextButton("切换备选 $altCount", {
+                                                    perform("切换备选回复", JSONObject().put("action", "alternative").put("index", index))
+                                                }, enabled = sendEnabled)
+                                            }
+                                            if (isLast) {
+                                                ParkTextButton("从此处分支", { branchFrom(index) }, enabled = sendEnabled)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (generating) item("streaming") {
+                        val pendingName = doc.optJSONObject("pendingReply")?.optString("name").orEmpty().ifBlank { speakerLabel }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+                            Box(
+                                Modifier.fillMaxWidth(0.92f).clip(RoundedCornerShape(14.dp))
+                                    .background(colors.surfaceContainer).padding(horizontal = 10.dp, vertical = 8.dp),
+                            ) {
+                                Column(Modifier.fillMaxWidth()) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        TavernChatAvatar(pendingName, false, if (pendingName == speakerLabel) portrait else null)
+                                        Text(
+                                            pendingName,
+                                            modifier = Modifier.weight(1f).padding(start = 8.dp),
+                                            color = colors.onSurface,
+                                            style = MiuixTheme.textStyles.footnote1,
+                                        )
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    if (streaming.isNotBlank()) TavernChatMessageText(streaming)
+                                    else Text("正在生成…", color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.body2)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!following && !generating && messages.isNotEmpty()) {
+                    ParkButton(
+                        "回到底部",
+                        {
+                            following = true
+                            scope.launch {
+                                runCatching { listState.animateScrollToItem((totalMessageItems - 1).coerceAtLeast(0)) }
+                            }
+                        },
+                        Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).height(36.dp),
+                        primary = false,
+                    )
+                }
+            }
+            if (generating) {
+                Box(Modifier.fillMaxWidth().height(2.dp).background(colors.primary.copy(alpha = 0.28f))) {
+                    Box(Modifier.fillMaxWidth(0.35f).height(2.dp).background(colors.primary))
+                }
+            }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.Bottom,
             ) {
                 ParkTextField(
                     input, { input = it },
-                    modifier = Modifier.weight(1f), label = "输入消息", enabled = !generating && chat != null,
+                    modifier = Modifier.weight(1f),
+                    label = "输入消息",
+                    enabled = chat != null,
+                    singleLine = false,
+                    maxLines = 5,
                 )
                 Spacer(Modifier.width(8.dp))
-                ParkButton(
-                    if (generating) "生成中…" else "发送",
-                    { generate("reply", input) },
-                    Modifier.height(48.dp),
-                    enabled = !generating && input.isNotBlank() && chat != null,
-                )
+                if (generating) {
+                    ParkButton(
+                        "停止生成",
+                        { generateJob?.cancel() },
+                        Modifier.height(48.dp),
+                        enabled = generateJob != null,
+                        primary = false,
+                    )
+                } else {
+                    ParkButton(
+                        "发送",
+                        { generate("reply", input) },
+                        Modifier.height(48.dp),
+                        enabled = !actionBusy && input.isNotBlank() && chat != null,
+                    )
+                }
             }
         }
         ParkBottomSheet(configOpen, { configOpen = false }, title = "酒馆 API 配置") {
@@ -4143,13 +4576,17 @@ private fun TavernChatView(
                         ParkTextField(cfgTemp, { cfgTemp = it }, Modifier.weight(1f), label = "温度 0-2")
                         ParkTextField(cfgMax, { cfgMax = it }, Modifier.weight(1f), label = "最大 tokens")
                     }
-                    ParkTextField(cfgPrompt, { cfgPrompt = it }, Modifier.padding(top = 6.dp), label = "系统提示词（可留空）", singleLine = false, maxLines = 5)
+                    ParkTextField(
+                        cfgPrompt, { cfgPrompt = it }, Modifier.padding(top = 6.dp),
+                        label = "系统提示词（留空使用默认：${TavernChatLogic.DEFAULT_SYSTEM_PROMPT}）",
+                        singleLine = false, maxLines = 5,
+                    )
                     Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ParkButton("保存", {
                             val base = cfgBase.trim().trimEnd('/')
-                            val okBase = base.startsWith("https://") || base.startsWith("http://localhost") || base.startsWith("http://127.0.0.1")
-                            if (base.isBlank() || cfgModel.isBlank() || !okBase) {
-                                notice = "请填写有效的 Base URL（https）与模型名"
+                            val check = TavernChatLogic.validateEndpoint(base, cfgKey)
+                            if (base.isBlank() || cfgModel.isBlank() || check.failureCode != null) {
+                                notice = "请填写有效的 Base URL（https 或本机 http）与模型名"
                             } else {
                                 TavernNativeConfig.save(
                                     context, base, cfgModel, cfgKey,
@@ -4191,7 +4628,7 @@ private fun TavernChatView(
                     ParkTextField(notesDraft, { notesDraft = it }, Modifier.padding(top = 4.dp), label = "会话笔记", enabled = !actionBusy, singleLine = false, maxLines = 3)
                     ParkTextField(tagsDraft, { tagsDraft = it }, Modifier.padding(top = 6.dp), label = "标签", enabled = !actionBusy)
                     ParkTextField(memoryDraft, { memoryDraft = it }, Modifier.padding(top = 6.dp), label = "会话记忆（prompt 注入）", enabled = !actionBusy, singleLine = false, maxLines = 4)
-                    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ParkButton("保存笔记/记忆", {
                             perform(
                                 "保存会话信息",
@@ -4253,7 +4690,7 @@ private fun TavernChatView(
                         Modifier.padding(top = 10.dp).horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        ParkButton("导出会话并分享", {
+                        ParkButton("导出会话（保存 JSON）", {
                             val current = chat
                             val title = doc.optString("title").ifBlank { "tavern" }
                                 .replace(Regex("[^A-Za-z0-9._\\-\\u4e00-\\u9fa5]"), "_").take(40).ifBlank { "tavern" }
@@ -4262,14 +4699,33 @@ private fun TavernChatView(
                                 scope.launch {
                                     try {
                                         val bytes = withContext(Dispatchers.IO) { current.exportSession() }
-                                        val dir = java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "downloads/exports").apply { mkdirs() }
+                                        pendingExportBytes = bytes
+                                        exportLauncher.launch("$title.json")
+                                    } catch (cancel: CancellationException) {
+                                        throw cancel
+                                    } catch (t: Throwable) {
+                                        notice = "导出会话失败：${t.message ?: sourceErrorText(t)}"
+                                    } finally {
+                                        actionBusy = false
+                                    }
+                                }
+                            }
+                        }, Modifier.height(40.dp), enabled = !actionBusy && !generating && chat != null, primary = false)
+                        ParkButton("分享会话文件", {
+                            val current = chat
+                            val title = doc.optString("title").ifBlank { "tavern" }
+                                .replace(Regex("[^A-Za-z0-9._\\-\\u4e00-\\u9fa5]"), "_").take(40).ifBlank { "tavern" }
+                            if (current != null && !actionBusy) {
+                                actionBusy = true
+                                scope.launch {
+                                    try {
                                         val file = withContext(Dispatchers.IO) {
-                                            val target = java.io.File(dir, "$title.zip")
-                                            target.writeBytes(bytes)
-                                            target
+                                            val bytes = current.exportSession()
+                                            val dir = java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "downloads/exports").apply { mkdirs() }
+                                            java.io.File(dir, "$title.json").apply { writeBytes(bytes) }
                                         }
                                         ParkWorkDownload.shareFile(context, file, "分享酒馆会话")
-                                        notice = "已导出会话：${file.absolutePath}"
+                                        notice = "已导出会话并准备分享：${file.absolutePath}"
                                         detailsOpen = false
                                     } catch (cancel: CancellationException) {
                                         throw cancel
@@ -4297,6 +4753,41 @@ private fun TavernChatView(
                         style = MiuixTheme.textStyles.footnote2,
                     )
                     ParkButton("关闭", { promptOpen = false }, Modifier.padding(top = 8.dp).height(40.dp), primary = false)
+                }
+            }
+        }
+        val menuIdx = messageMenuIndex
+        val menuMessage = menuIdx?.let { messages.getOrNull(it) }
+        ParkBottomSheet(menuIdx != null, { messageMenuIndex = null }, title = menuIdx?.let { "消息操作 · 第 ${it + 1} 条" }) {
+            if (menuIdx != null && menuMessage != null) {
+                val altCount = alternatives.optJSONArray(menuIdx.toString())?.length() ?: 0
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    ParkButton("编辑消息", {
+                        messageMenuIndex = null
+                        editingIndex = menuIdx
+                        editDraft = menuMessage.optString("content")
+                    }, Modifier.fillMaxWidth().height(40.dp), primary = false)
+                    ParkButton("从此处分支", {
+                        messageMenuIndex = null
+                        branchFrom(menuIdx)
+                    }, Modifier.fillMaxWidth().padding(top = 4.dp).height(40.dp), primary = false)
+                    if (menuIdx < messages.lastIndex) {
+                        ParkButton("回滚到此处", {
+                            messageMenuIndex = null
+                            confirmTruncate = Triple(menuIdx, true, menuMessage)
+                        }, Modifier.fillMaxWidth().padding(top = 4.dp).height(40.dp), primary = false)
+                    }
+                    if (altCount > 0) {
+                        ParkButton("切换候选回复", {
+                            messageMenuIndex = null
+                            perform("切换备选回复", JSONObject().put("action", "alternative").put("index", menuIdx))
+                        }, Modifier.fillMaxWidth().padding(top = 4.dp).height(40.dp), primary = false)
+                    }
+                    ParkButton("删除", {
+                        messageMenuIndex = null
+                        confirmTruncate = Triple(menuIdx, false, menuMessage)
+                    }, Modifier.fillMaxWidth().padding(top = 4.dp).height(40.dp), primary = false)
+                    ParkButton("关闭", { messageMenuIndex = null }, Modifier.fillMaxWidth().padding(top = 4.dp).height(40.dp), primary = false)
                 }
             }
         }
@@ -4330,6 +4821,61 @@ private fun TavernChatView(
                 }
             }
         }
+        ParkBottomSheet(historyOpen, { historyOpen = false }, title = "会话历史") {
+            if (historyOpen) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    if (sessions.isEmpty()) {
+                        Text("还没有保存的会话", color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
+                    }
+                    sessions.take(100).forEach { row ->
+                        val current = row.id == session.id
+                        ParkRow(
+                            title = row.title,
+                            summary = (if (current) "当前 · " else "") + formatTime(row.updatedAt),
+                            enabled = !current,
+                            onClick = {
+                                historyOpen = false
+                                if (!current) {
+                                    scope.launch {
+                                        flushInputDraft()
+                                        onSwitchSession?.invoke(row)
+                                    }
+                                }
+                            },
+                        )
+                    }
+                    ParkButton("关闭", { historyOpen = false }, Modifier.fillMaxWidth().padding(top = 6.dp).height(40.dp), primary = false)
+                }
+            }
+        }
+        val trunc = confirmTruncate
+        ParkDialog(
+            show = trunc != null,
+            title = if (trunc?.second == true) "回滚到此处？" else "删除消息？",
+            message = if (trunc?.second == true) "保留此条消息，删除后续消息。若要保留原对话，请选择从此处分支。" else "将删除此条及后续消息。",
+            confirm = if (trunc?.second == true) "回滚" else "删除",
+            onConfirm = {
+                val target = trunc
+                confirmTruncate = null
+                if (target != null) {
+                    val label = if (target.second) "回滚到此处" else "删除消息"
+                    perform(
+                        label,
+                        JSONObject().put("action", "truncate").put("index", target.first)
+                            .put("expected", target.third).put("keep", target.second),
+                    )
+                }
+            },
+            onDismiss = { confirmTruncate = null },
+        )
+        ParkDialog(
+            show = leaveConfirmOpen,
+            title = "离开会话？",
+            message = "停止生成并保存已收到的回复后离开。",
+            confirm = "离开",
+            onConfirm = { confirmLeave() },
+            onDismiss = { leaveConfirmOpen = false },
+        )
     }
 }
 

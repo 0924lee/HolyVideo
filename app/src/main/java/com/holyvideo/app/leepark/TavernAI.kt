@@ -40,14 +40,26 @@ class TavernAiJob {
     val request = Request()
     @Volatile var cancelled = false
         private set
+    @Volatile private var call: okhttp3.Call? = null
+
+    fun attachCall(value: okhttp3.Call) {
+        call = value
+        if (cancelled) runCatching { value.cancel() }
+    }
+
+    fun detachCall(value: okhttp3.Call) {
+        if (call === value) call = null
+    }
 
     fun cancel() {
         cancelled = true
         runCatching { request.cancel() }
+        runCatching { call?.cancel() }
     }
 
     fun close() {
         runCatching { request.close() }
+        runCatching { call?.cancel() }
     }
 }
 

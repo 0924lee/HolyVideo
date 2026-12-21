@@ -758,3 +758,21 @@ object ParkOrderLogic {
     fun shift(items: List<String>, index: Int, delta: Int): List<String> =
         if (index !in items.indices) items else move(items, index, index + delta)
 }
+
+
+/** 作者播单屏蔽过滤（对应旧 AuthorPlaylist.visible()：屏蔽作者整单隐藏、屏蔽作品从队列剔除）。 */
+object AuthorPlaylistVisibleLogic {
+    fun visible(settings: JSONObject, data: AuthorPlaylistData): AuthorPlaylistData? {
+        val blockedAuthors = settings.optJSONObject("blockedAuthors")
+        if (blockedAuthors != null) {
+            val key = "${data.source}:${data.author.lowercase()}"
+            if (blockedAuthors.has(key) || blockedAuthors.has("$data.source:${data.author}")) return null
+        }
+        val kept = data.items.filterNot { ParkBlocklist.isBlocked(settings, it) }
+        if (kept.isEmpty()) return null
+        if (kept.size == data.items.size) return data
+        val current = data.items.getOrNull(data.currentIndex.coerceIn(0, (data.items.lastIndex).coerceAtLeast(0)))
+        val newIndex = current?.let { c -> kept.indexOfFirst { it.id == c.id } }?.takeIf { it >= 0 } ?: 0
+        return data.copy(items = kept, currentIndex = newIndex)
+    }
+}

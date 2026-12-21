@@ -425,6 +425,16 @@ class ParkDb(context: Context) : AutoCloseable {
         out
     }
 
+    data class TavernOriginalBlob(val format: String, val bytes: ByteArray)
+
+    /** 读取 tavern_resources 的原始文件字节/格式（保存的 PNG 角色卡可还原原文件导出）。 */
+    fun tavernResourceOriginal(uid: String): TavernOriginalBlob? = readOr(null) { db ->
+        db.rawQuery("SELECT format, original FROM tavern_resources WHERE uid=? LIMIT 1", arrayOf(uid)).use { c ->
+            if (!c.moveToFirst() || c.isNull(1)) null
+            else TavernOriginalBlob(c.getString(0).orEmpty().ifBlank { "json" }, c.getBlob(1))
+        }
+    }
+
     fun updateTavernCard(uid: String, cardJson: String): Boolean = write { db ->
         db.execSQL("UPDATE tavern_resources SET card_json=?, saved_at=? WHERE uid=?", arrayOf<Any?>(cardJson, System.currentTimeMillis(), uid))
     }

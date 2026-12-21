@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text
@@ -46,24 +47,30 @@ fun AuthorPlaylistsScreen(
     val colors = MiuixTheme.colorScheme
     val context = LocalContext.current
     var lists by remember { mutableStateOf<List<AuthorPlaylistData>>(emptyList()) }
+    var blockSettings by remember { mutableStateOf(JSONObject()) }
     var positions by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     var loading by remember { mutableStateOf(true) }
     var reload by remember { mutableIntStateOf(0) }
+    val visibleLists = remember(lists, blockSettings) {
+        lists.mapNotNull { AuthorPlaylistVisibleLogic.visible(blockSettings, it) }
+    }
 
     LaunchedEffect(reload) {
         loading = true
         val loaded = withContext(Dispatchers.IO) {
             val root = AuthorPlaylistStore.load(FileStore.authorFile(context))
             val all = AuthorPlaylistStore.all(root)
+            val rules = ParkBlocklist.readSettings(context)
             val historyPositions = runCatching {
                 db.history(300).mapNotNull { entry ->
                     entry.position?.let { "${entry.work.source}:${entry.work.id}" to it }
                 }.toMap()
             }.getOrDefault(emptyMap())
-            all to historyPositions
+            Triple(all, rules, historyPositions)
         }
         lists = loaded.first
-        positions = loaded.second
+        blockSettings = loaded.second
+        positions = loaded.third
         loading = false
     }
 
@@ -72,13 +79,16 @@ fun AuthorPlaylistsScreen(
     }) {
         when {
             loading && lists.isEmpty() -> ParkLoading("正在读取播放列表…")
-            lists.isEmpty() -> ParkEmpty("还没有收集过作者播单。在作品详情或视频页点击「作者播单」自动收集。")
+            visibleLists.isEmpty() -> ParkEmpty(
+                if (lists.isEmpty()) "还没有收集过作者播单。在作品详情或视频页点击「作者播单」自动收集。"
+                else "已收集的播单均被当前屏蔽规则或屏蔽作者隐藏。"
+            )
             else -> LazyColumn(
                 Modifier.fillMaxSize().navigationBarsPadding(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(lists, key = { it.key }) { list ->
+                items(visibleLists, key = { it.key }) { list ->
                     val currentIndex = list.currentIndex.coerceIn(0, (list.items.lastIndex).coerceAtLeast(0))
                     val current = list.items.getOrNull(currentIndex)
                     val seconds = current?.let { positions["${it.source}:${it.id}"] ?: 0 } ?: 0

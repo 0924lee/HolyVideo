@@ -284,6 +284,14 @@ fun AuthorPlaylistScreen(
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var progress by remember { mutableIntStateOf(data?.items?.size ?: 0) }
+    var blockSettings by remember { mutableStateOf(JSONObject()) }
+    var blockReload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(blockReload) {
+        blockSettings = withContext(Dispatchers.IO) { ParkBlocklist.readSettings(context) }
+    }
+    val visibleData = remember(data, blockSettings) {
+        data?.let { AuthorPlaylistVisibleLogic.visible(blockSettings, it) }
+    }
 
     fun persist(update: (AuthorPlaylistData) -> AuthorPlaylistData) {
         val current = data ?: return
@@ -408,8 +416,12 @@ fun AuthorPlaylistScreen(
                         append("来源 ${work.source}")
                         if (info.first != null) append(" · 已关联作者页")
                         else if (info.second != null) append(" · 按作者名搜索")
-                        if (data != null) append(" · 已收集 ${data!!.items.size} 条 · 队列自动续播")
-                        else if (progress > 0) append(" · 已找到 $progress 条")
+                        if (data != null) {
+                            append(" · 已收集 ${data!!.items.size} 条")
+                            val vis = visibleData?.items?.size ?: 0
+                            if (vis != data!!.items.size) append("（屏蔽后 $vis 条）")
+                            append(" · 队列自动续播")
+                        } else if (progress > 0) append(" · 已找到 $progress 条")
                         if (prefs.incognito) append(" · 无痕（不记录进度与当前项）")
                     },
                     modifier = Modifier.padding(top = 4.dp),
@@ -428,13 +440,14 @@ fun AuthorPlaylistScreen(
                     Text(it, modifier = Modifier.padding(top = 6.dp), color = colors.error, style = MiuixTheme.textStyles.footnote1)
                 }
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val saved = data
+                    val saved = visibleData
                     if (saved != null && saved.items.isNotEmpty()) {
                         val idx = saved.currentIndex.coerceIn(0, saved.items.lastIndex)
                         val current = saved.items[idx]
                         ParkButton("继续播放", {
                             if (!prefs.incognito) {
-                                persist { it.copy(currentIndex = idx, updatedAt = System.currentTimeMillis()) }
+                                val fullIndex = data?.items?.indexOfFirst { it.id == current.id }?.takeIf { it >= 0 } ?: 0
+                                persist { it.copy(currentIndex = fullIndex, updatedAt = System.currentTimeMillis()) }
                             }
                             onPush(ParkScreen.Video(
                                 current, playlist = saved.items, playlistIndex = idx,
@@ -446,12 +459,14 @@ fun AuthorPlaylistScreen(
                         })
                     }
                     ParkButton("重新收集", { collect() }, Modifier.height(42.dp), primary = false, enabled = !loading)
+                    ParkButton("刷新屏蔽", { blockReload++ }, Modifier.height(42.dp), primary = false)
                     ParkButton("全部播单", { onPush(ParkScreen.AuthorPlaylists) }, Modifier.height(42.dp), primary = false)
                 }
             }
-            val saved = data
+            val saved = visibleData
             when {
                 saved == null && loading -> ParkLoading("正在加载作者播单…")
+                saved == null && data != null -> ParkEmpty("播单内容已全部被屏蔽规则隐藏")
                 saved == null -> ParkEmpty(error ?: "还没有收集到作者视频")
                 saved.items.isEmpty() -> ParkEmpty("播单为空")
                 else -> LazyColumn(
@@ -463,8 +478,9 @@ fun AuthorPlaylistScreen(
                         val index = saved.items.indexOfFirst { it.id == item.id }
                         ParkCard(onClick = {
                             if (!prefs.incognito) {
+                                val fullIndex = data?.items?.indexOfFirst { it.id == item.id }?.takeIf { it >= 0 } ?: 0
                                 persist {
-                                    it.copy(currentIndex = index.coerceAtLeast(0), updatedAt = System.currentTimeMillis())
+                                    it.copy(currentIndex = fullIndex, updatedAt = System.currentTimeMillis())
                                 }
                             }
                             onPush(ParkScreen.Video(
