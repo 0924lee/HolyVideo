@@ -65,7 +65,7 @@ sealed interface ParkScreen {
     data class SourceBrowse(val source: String, val name: String, val type: String = "", val category: String = "") : ParkScreen
     data class Search(val source: String? = null, val keyword: String = "", val filters: JSONObject? = null) : ParkScreen
     data class Detail(val work: ParkWork) : ParkScreen
-    data class Reader(val work: ParkWork, val chapterId: String? = null) : ParkScreen
+    data class Reader(val work: ParkWork, val chapterId: String? = null, val startPage: Int? = null) : ParkScreen
     data class Video(
         val work: ParkWork,
         val chapterId: String? = null,
@@ -84,7 +84,8 @@ sealed interface ParkScreen {
     data class Comments(val work: ParkWork) : ParkScreen
     data object PluginUpdates : ParkScreen
     data object PluginManager : ParkScreen
-    data object Migration : ParkScreen
+    data class Migration(val seed: ParkWork? = null) : ParkScreen
+    data object AuthorPlaylists : ParkScreen
     data object Settings : ParkScreen
     data object Dictionary : ParkScreen
     data class SourceOptions(val source: String) : ParkScreen
@@ -959,8 +960,9 @@ private fun ParkShell(runtime: LeeParkRuntime, db: ParkDb, prefs: ParkPrefs) {
                             onOpenDetail = { work -> push(ParkScreen.Detail(work)) },
                             onOpenReader = { work, chapter -> push(ParkScreen.Reader(work, chapter)) },
                             onSearch = { push(ParkScreen.Search(null)) },
+                            onOpenPlaylists = { push(ParkScreen.AuthorPlaylists) },
                         )
-                        2 -> DownloadsScreen(runtime = runtime, db = db, prefs = prefs, onOpenLegacy = { push(ParkScreen.Legacy) }, onOpenMigration = { push(ParkScreen.Migration) })
+                        2 -> DownloadsScreen(runtime = runtime, db = db, prefs = prefs, onOpenLegacy = { push(ParkScreen.Legacy) }, onOpenMigration = { push(ParkScreen.Migration()) })
                         else -> ProfileScreen(
                             db = db, prefs = prefs,
                             onOpenSettings = { push(ParkScreen.Settings) },
@@ -969,7 +971,8 @@ private fun ParkShell(runtime: LeeParkRuntime, db: ParkDb, prefs: ParkPrefs) {
                             onOpenShortVideo = { push(ParkScreen.ShortVideo()) },
                             onOpenVoice = { push(ParkScreen.Voice()) },
                             onOpenTavern = { push(ParkScreen.Tavern) },
-                            onOpenMigration = { push(ParkScreen.Migration) },
+                            onOpenMigration = { push(ParkScreen.Migration()) },
+                            onOpenAuthorPlaylists = { push(ParkScreen.AuthorPlaylists) },
                             onOpenLegacy = { push(ParkScreen.Legacy) },
                             onOpenWeb = { push(ParkScreen.Web("https://example.com")) },
                             onRefresh = { refreshTick++ },
@@ -1090,6 +1093,7 @@ fun openByMedia(
         kind == "video" || kind == "anime" || work.category == "anime" || work.category == "jav" -> push(ParkScreen.Video(work, chapterId))
         kind == "onlineGame" || kind == "game" -> push(ParkScreen.Game(work))
         kind == "album" || work.category == "gallery" || work.category == "illustration" -> push(ParkScreen.Album(work, work.source))
+        kind == "tavern" -> push(ParkScreen.Detail(work))
         else -> push(ParkScreen.Reader(work, chapterId))
     }
 }
@@ -1109,8 +1113,23 @@ private fun ParkScreenHost(
     when (screen) {
         is ParkScreen.SourceBrowse -> SourceBrowseScreen(runtime, db, prefs, screen, onBack, onOpenWork)
         is ParkScreen.Search -> SearchScreen(runtime, db, prefs, screen, onBack, onOpenWork)
-        is ParkScreen.Detail -> DetailScreen(runtime, db, prefs, screen.work, onBack, onPush, onOpenWork)
-        is ParkScreen.Reader -> ReaderScreen(runtime, db, prefs, screen.work, screen.chapterId, onBack, onPush)
+        is ParkScreen.Detail -> {
+            val work = screen.work
+            val manifestType = remember(work.source) {
+                runCatching { JSONObject(runtime.sourceManifestJson(work.source)).optString("type") }.getOrDefault("")
+            }
+            if (manifestType == "tavern" || work.mediaKind == "tavern") {
+                TavernResourceDetailScreen(
+                    runtime = runtime, db = db, prefs = prefs,
+                    source = work.source, workId = work.id, title = work.title,
+                    cover = work.cover, summaryJson = work.rawJson,
+                    onBack = onBack, onOpenWork = onOpenWork,
+                )
+            } else {
+                DetailScreen(runtime, db, prefs, work, onBack, onPush, onOpenWork)
+            }
+        }
+        is ParkScreen.Reader -> ReaderScreen(runtime, db, prefs, screen.work, screen.chapterId, onBack, onPush, startPage = screen.startPage)
         is ParkScreen.Video -> VideoScreen(
             runtime, db, prefs, screen.work, screen.chapterId, onBack, onPush,
             playlist = screen.playlist,
@@ -1135,10 +1154,11 @@ private fun ParkScreenHost(
             onOpenWork = { work -> onOpenWork(work) },
             onPush = onPush,
         )
+        ParkScreen.AuthorPlaylists -> AuthorPlaylistsScreen(runtime, db, prefs, onBack, onOpenWork = onOpenWork, onPush = onPush)
         is ParkScreen.Comments -> CommentsScreen(runtime, prefs, screen.work, onBack)
         ParkScreen.PluginUpdates -> PluginUpdatesScreen(runtime, prefs, onBack)
         ParkScreen.PluginManager -> PluginManagerScreen(runtime, prefs, onBack)
-        ParkScreen.Migration -> MigrationScreen(db, runtime, prefs, onBack, onRefresh)
+        is ParkScreen.Migration -> MigrationScreen(db, runtime, prefs, onBack, onRefresh, initialSeed = screen.seed)
         ParkScreen.Settings -> SettingsScreen(prefs, db, runtime, onBack, onPush)
         ParkScreen.History -> HistoryScreen(db, prefs, onBack, onOpenWork)
         ParkScreen.Subscriptions -> SubscriptionsScreen(runtime, db, prefs, onBack, onOpenWork)
@@ -1161,7 +1181,7 @@ fun LegacyScreen(prefs: ParkPrefs, onBack: () -> Unit, onRefresh: () -> Unit) {
                 Column(Modifier.padding(16.dp)) {
                     Text("原生界面已接入 Rust 核心", color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.title4)
                     Text(
-                        "壳、发现、收藏、下载、设置、搜索、详情、图片阅读器、视频播放器、短视频、小说、音声、游戏、相册、酒馆、网页与迁移入口已改为 Compose + Miuix，并接通 Rust 核心。小说/音声/游戏/相册/短视频/插件管理/单站设置/备份迁移/评论展示与酒馆 AI 等已补齐。\n\n仍保留旧版回退入口的少量次级能力：详情页的更多操作/缩略图/标签屏蔽、阅读器按页保存分享与按作品覆盖阅读模式、订阅帖子的完整媒体画廊缩放与下载、酒馆来源插件资源详情与旧 API Key、作者播单独立总览页、视频播放器少量次级交互；旧界面仍共享同一 park 书库与设置文件。",
+                        "壳、发现、收藏、下载、设置、搜索、详情、图片阅读器、视频播放器、短视频、小说、音声、游戏、相册、酒馆、网页与迁移入口已改为 Compose + Miuix，并接通 Rust 核心。详情页更多操作/缩略图/标签屏蔽/章节多选、阅读器按作品覆盖阅读模式与长按保存分享、订阅单帖画廊缩放与下载、酒馆来源插件资源详情/原文件导出/关联资源、作者播单总览、插件分类拖拽与测速排序持久化等已补齐。\n\n仍保留旧版回退入口的少量次级能力：视频播放器少量次级交互、酒馆聊天页少数交互与旧 API Key 重新输入、全局 Flutter 兜底/排障入口；旧界面仍共享同一 park 书库与设置文件。",
                         modifier = Modifier.padding(top = 8.dp),
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         style = MiuixTheme.textStyles.body2,

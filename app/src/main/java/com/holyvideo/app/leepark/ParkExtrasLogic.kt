@@ -1,10 +1,35 @@
 package com.holyvideo.app.leepark
 
+import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 /** 内容屏蔽规则匹配（对应旧 LeePark TagBlocklist 的常见规则：标签、分类:标签、title:、regex:、已屏蔽作品/作者）。 */
 object ParkBlocklist {
+    fun settingsFile(context: Context) = File(context.filesDir, "park/settings.json")
+
+    fun readSettings(context: Context): JSONObject =
+        runCatching { JSONObject(settingsFile(context).readText()) }.getOrDefault(JSONObject())
+
+    /** 把一条规则写入 park/settings.json 的 blockedTags（去重），保留其它键。 */
+    fun addBlockedTag(context: Context, entry: String): Boolean {
+        val value = entry.trim()
+        if (value.isEmpty()) return false
+        return runCatching {
+            val file = settingsFile(context)
+            val root = if (file.isFile) runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject()) else JSONObject()
+            val arr = root.optJSONArray("blockedTags") ?: JSONArray()
+            val merged = LinkedHashSet<String>()
+            for (i in 0 until arr.length()) arr.optString(i).trim().takeIf { it.isNotEmpty() }?.let(merged::add)
+            merged.add(value)
+            root.put("blockedTags", JSONArray(merged.toList()))
+            file.parentFile?.mkdirs()
+            file.writeText(root.toString())
+            true
+        }.getOrDefault(false)
+    }
+
     fun rules(settings: JSONObject): List<String> {
         val arr = settings.optJSONArray("blockedTags") ?: return emptyList()
         return (0 until arr.length()).mapNotNull { arr.optString(it).trim().takeIf { s -> s.isNotEmpty() } }
@@ -40,12 +65,6 @@ object ParkBlocklist {
             r == "*" -> Regex(".*")
             else -> parseWildcardSimple(r)
         } ?: return false
-        val textTargets: List<String> = when (scope) {
-            "title" -> listOf(title)
-            "author" -> authors
-            "tag" -> tags
-            else -> listOf(title) + tags
-        }
         if (namespaceFilter != null) {
             val (ns, tag) = namespaceFilter
             val pattern2 = parseWildcardSimple(tag)
@@ -54,7 +73,85 @@ object ParkBlocklist {
                 parts.size == 2 && parts[0].equals(ns, true) && pattern2.containsMatchIn(parts[1])
             }
         }
+        val textTargets: List<String> = when (scope) {
+            "title" -> listOf(title)
+            "author" -> authors
+            "tag" -> tags.flatMap { t -> listOf(t) + t.split(':', limit = 2).last() }
+            else -> listOf(title) + tags + tags.flatMap { it.split(':', limit = 2) } + authors
+        }
         return textTargets.any { pattern.containsMatchIn(it) }
+    }
+
+    private fun addTagName(out: MutableList<String>, namespace: String, name: String) {
+        val n = name.trim()
+        if (n.isEmpty()) return
+        if (namespace.isNotBlank() && !n.contains(':')) out.add("$namespace:$n")
+        out.add(n)
+    }
+
+    private fun tagsFromArray(arr: JSONArray?, out: MutableList<String>) {
+        arr ?: return
+        for (i in 0 until arr.length()) {
+            when (val item = arr.opt(i)) {
+                is String -> {
+                    val s = item.trim()
+                    if (s.isNotEmpty()) out.add(s)
+                }
+                is JSONObject -> {
+                    val nested = item.optJSONArray("tags")
+                    if (nested != null) {
+                        val ns = item.optString("namespace").trim()
+                        for (j in 0 until nested.length()) {
+                            when (val child = nested.opt(j)) {
+                                is String -> addTagName(out, ns, child)
+                                is JSONObject -> addTagName(out, ns, child.optString("name").ifBlank { child.optString("key") })
+                            }
+                        }
+                    } else {
+                        val ns = item.optString("namespace").trim()
+                        addTagName(out, ns, item.optString("name").ifBlank { item.optString("key") })
+                    }
+                }
+            }
+        }
+    }
+
+    /** 从作品/详情 JSON 收集标签（支持字符串数组、扁平标签对象与分组 tagGroups/tags 分组格式）。 */
+    fun tagNamesOf(obj: JSONObject): List<String> {
+        val out = ArrayList<String>()
+        tagsFromArray(obj.optJSONArray("tags"), out)
+        tagsFromArray(obj.optJSONArray("tagGroups"), out)
+        return out.distinct()
+    }
+
+    fun authorsOf(obj: JSONObject): List<String> {
+        val out = ArrayList<String>()
+        fun add(v: String?) { v?.trim()?.takeIf { it.isNotEmpty() && it != "null" }?.let(out::add) }
+        fun addAny(value: Any?) {
+            when (value) {
+                is String -> add(value)
+                is JSONArray -> for (i in 0 until value.length()) addAny(value.opt(i))
+                is JSONObject -> add(value.optString("name").ifBlank { value.optString("author") })
+            }
+        }
+        addAny(obj.opt("authors"))
+        addAny(obj.opt("author"))
+        addAny(obj.opt("uploader"))
+        val groups = obj.optJSONArray("tags") ?: obj.optJSONArray("tagGroups")
+        if (groups != null) {
+            for (i in 0 until groups.length()) {
+                val g = groups.optJSONObject(i) ?: continue
+                val ns = g.optString("namespace").lowercase()
+                if (ns in setOf("artist", "author", "group", "circle", "creator", "uploader")) {
+                    val arr = g.optJSONArray("tags") ?: continue
+                    for (j in 0 until arr.length()) {
+                        val t = arr.opt(j)
+                        add(if (t is JSONObject) t.optString("name").ifBlank { t.optString("key") } else t?.toString())
+                    }
+                }
+            }
+        }
+        return out.distinct()
     }
 
     fun isBlocked(settings: JSONObject, source: String, id: String, title: String, tags: List<String>, authors: List<String>): Boolean {
@@ -62,33 +159,32 @@ object ParkBlocklist {
         val blockedWorks = settings.optJSONObject("blockedWorks")
         if (blockedWorks != null && (blockedWorks.has(uid) || blockedWorks.has(id) || blockedWorks.has(source))) return true
         val blockedAuthors = settings.optJSONObject("blockedAuthors")
-        if (blockedAuthors != null && authors.any { blockedAuthors.has(it) || blockedAuthors.optString(it) == it }) return true
+        if (blockedAuthors != null && authors.any { blockedAuthors.has(it) || blockedAuthors.has("$source:${it.lowercase()}") || blockedAuthors.optString(it) == it }) return true
         return rules(settings).any { matchRule(it, title, tags, authors) }
     }
 
     fun isBlocked(settings: JSONObject, work: ParkWork): Boolean {
         val obj = runCatching { JSONObject(work.rawJson) }.getOrDefault(JSONObject())
-        val authors = ArrayList<String>()
-        listOf(
-            obj.optString("author"),
-            obj.optString("uploader"),
-            obj.optJSONObject("author")?.optString("name").orEmpty(),
-        ).filterTo(authors) { it.isNotBlank() && it != "null" }
-        obj.optJSONArray("authors")?.let { a ->
-            for (i in 0 until a.length()) a.optString(i).takeIf { it.isNotBlank() }?.let(authors::add)
-        }
-        val tags = (work.tags + obj.optJSONArray("tagGroups")?.let { groups ->
-            (0 until groups.length()).flatMap { gi ->
-                val g = groups.optJSONObject(gi)
-                val ns = g?.optString("namespace").orEmpty()
-                val arr = g?.optJSONArray("tags") ?: JSONArray()
-                (0 until arr.length()).mapNotNull { ti ->
-                    val t = arr.optJSONObject(ti)?.optString("name").orEmpty()
-                    if (t.isBlank()) null else if (ns.isBlank()) t else "$ns:$t"
-                }
-            }
-        }.orEmpty()).distinct()
+        val tags = (work.tags + tagNamesOf(obj)).distinct()
+        val authors = authorsOf(obj)
         return isBlocked(settings, work.source, work.id, work.title, tags, authors)
+    }
+
+    /** 详情页命中列表（规则/标签/已屏蔽作品/作者），用于旧版同款“包含已屏蔽的内容：…”提示。 */
+    fun matchDetail(settings: JSONObject, source: String, id: String, title: String, detailJson: String): List<String> {
+        val obj = runCatching { JSONObject(detailJson) }.getOrDefault(JSONObject())
+        val hits = LinkedHashSet<String>()
+        val uid = "$source:$id"
+        val blockedWorks = settings.optJSONObject("blockedWorks")
+        if (blockedWorks != null && (blockedWorks.has(uid) || blockedWorks.has(id) || blockedWorks.has(source))) hits.add("已屏蔽作品")
+        val authors = authorsOf(obj)
+        val blockedAuthors = settings.optJSONObject("blockedAuthors")
+        if (blockedAuthors != null && authors.any { blockedAuthors.has(it) || blockedAuthors.has("$source:${it.lowercase()}") || blockedAuthors.optString(it) == it }) hits.add("已屏蔽作者")
+        val tags = tagNamesOf(obj)
+        for (rule in rules(settings)) {
+            if (matchRule(rule, title, tags, authors)) hits.add(rule)
+        }
+        return hits.toList()
     }
 }
 
@@ -147,6 +243,131 @@ object ParkDetailExtras {
         val labels = (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
         return if (labels.isEmpty()) work.title else labels.joinToString(" · ")
     }
+
+    data class ParkTagRef(
+        val name: String,
+        val keyword: String,
+        val filtersJson: String?,
+        val count: Int?,
+        val searchTerm: String?,
+    )
+
+    data class ParkTagGroupRef(val namespace: String, val label: String, val tags: List<ParkTagRef>)
+
+    /** 解析详情标签：兼容旧版分组 `tags:[{namespace,label,tags:[...]}]` 与扁平字符串/对象数组。 */
+    fun parseTagGroups(detail: JSONObject): List<ParkTagGroupRef> {
+        val arr = detail.optJSONArray("tags") ?: return emptyList()
+        val groups = ArrayList<ParkTagGroupRef>()
+        val flat = ArrayList<ParkTagRef>()
+        for (i in 0 until arr.length()) {
+            when (val item = arr.opt(i)) {
+                is String -> if (item.isNotBlank()) flat.add(ParkTagRef(item.trim(), item.trim(), null, null, item.trim()))
+                is JSONObject -> {
+                    val nested = item.optJSONArray("tags")
+                    if (nested != null) {
+                        val ns = item.optString("namespace")
+                        val label = item.optString("label").ifBlank { ns.ifBlank { "标签" } }
+                        val tags = ArrayList<ParkTagRef>()
+                        for (j in 0 until nested.length()) {
+                            when (val child = nested.opt(j)) {
+                                is String -> if (child.isNotBlank()) tags.add(ParkTagRef(child.trim(), child.trim(), null, null, child.trim()))
+                                is JSONObject -> {
+                                    val name = child.optString("name").ifBlank { child.optString("key") }.trim()
+                                    if (name.isBlank()) continue
+                                    val keyword = child.optString("keyword").ifBlank { child.optString("search") }.ifBlank { name }
+                                    tags.add(ParkTagRef(
+                                        name = name,
+                                        keyword = keyword,
+                                        filtersJson = child.optJSONObject("filters")?.toString(),
+                                        count = (child.opt("count") as? Number)?.toInt(),
+                                        searchTerm = child.optString("searchTerm").takeIf { it.isNotBlank() } ?: keyword,
+                                    ))
+                                }
+                            }
+                        }
+                        if (tags.isNotEmpty()) groups.add(ParkTagGroupRef(ns, label, tags))
+                    } else {
+                        val ns = item.optString("namespace")
+                        val name = item.optString("name").ifBlank { item.optString("key") }.trim()
+                        if (name.isNotBlank()) {
+                            val keyword = item.optString("keyword").ifBlank { name }
+                            flat.add(ParkTagRef(name, keyword, item.optJSONObject("filters")?.toString(), (item.opt("count") as? Number)?.toInt(), item.optString("searchTerm").takeIf { it.isNotBlank() } ?: keyword))
+                            if (ns.isNotBlank() && !name.contains(':')) flat[flat.lastIndex] = flat.last().copy(name = "$ns:$name")
+                        }
+                    }
+                }
+            }
+        }
+        if (flat.isNotEmpty()) groups.add(0, ParkTagGroupRef("", "标签", flat))
+        return groups
+    }
+
+    fun parseAuthors(detail: JSONObject): List<String> = ParkBlocklist.authorsOf(detail)
+
+    data class ParkThumb(
+        val url: String,
+        val index: Int?,
+        val width: Double?,
+        val height: Double?,
+        val offsetX: Double,
+        val offsetY: Double,
+        val sprite: Boolean,
+    )
+
+    fun parseThumbArray(arr: JSONArray?): List<ParkThumb> {
+        arr ?: return emptyList()
+        val out = ArrayList<ParkThumb>()
+        for (i in 0 until arr.length()) {
+            val t = arr.opt(i) ?: continue
+            if (t is String) {
+                if (t.isNotBlank()) out.add(ParkThumb(t, null, null, null, 0.0, 0.0, false))
+                continue
+            }
+            val o = t as? JSONObject ?: continue
+            val url = o.optString("url")
+            if (url.isBlank()) continue
+            val w = (o.opt("width") as? Number)?.toDouble()
+            val h = (o.opt("height") as? Number)?.toDouble()
+            val ox = (o.opt("offsetX") as? Number)?.toDouble() ?: 0.0
+            val oy = (o.opt("offsetY") as? Number)?.toDouble() ?: 0.0
+            out.add(ParkThumb(
+                url = url,
+                index = (o.opt("index") as? Number)?.toInt(),
+                width = w,
+                height = h,
+                offsetX = ox,
+                offsetY = oy,
+                sprite = w != null && h != null && (ox != 0.0 || oy != 0.0 || o.has("offsetX")),
+            ))
+        }
+        return out
+    }
+
+    /** 解析 BrowseMethod.THUMBNAILS 响应（thumbnails + hasNext）。 */
+    fun parseThumbnailsPage(content: String): Pair<List<ParkThumb>, Boolean> {
+        val obj = runCatching { JSONObject(content) }.getOrNull() ?: return emptyList<ParkThumb>() to false
+        return parseThumbArray(obj.optJSONArray("thumbnails") ?: obj.optJSONArray("items")) to obj.optBoolean("hasNext", false)
+    }
+
+    fun thumbnailsFromDetail(detail: JSONObject): List<ParkThumb> = parseThumbArray(detail.optJSONArray("thumbnails"))
+
+    /** 旧版 `searchableTitle`：去掉嵌套方括号圈社/译注噪声（最多 4 层），空则回退原标题。 */
+    fun searchableTitle(title: String): String {
+        val innermost = Regex("[\\[\\(【（{「『〔][^\\[\\(【（{「『〔\\]\\)】）}」』〕]*[\\]\\)】）}」』〕]")
+        var s = title
+        repeat(4) {
+            val next = s.replace(innermost, " ")
+            if (next == s) return@repeat
+            s = next
+        }
+        val stripped = s.replace(Regex("\\s+"), " ").trim()
+        return stripped.ifEmpty { title.trim() }
+    }
+
+    fun tagSubscriptionTarget(tag: ParkTagRef): String = JSONObject()
+        .put("keyword", tag.keyword)
+        .put("filters", runCatching { JSONObject(tag.filtersJson ?: "{}") }.getOrDefault(JSONObject()))
+        .toString()
 
     fun variantLabel(work: ParkWork): String {
         val obj = runCatching { JSONObject(work.rawJson) }.getOrDefault(JSONObject())
@@ -275,6 +496,9 @@ data class GameLinkDetails(
 }
 
 object GameLinkLogic {
+    /** 只有直链渠道才允许进入下载队列/导出；非直链与解析不到链接时只能复制或打开。 */
+    fun canDownload(details: GameLinkDetails): Boolean = details.direct && details.urls.isNotEmpty()
+
     fun parse(detailsJson: String): GameLinkDetails {
         val obj = runCatching { JSONObject(detailsJson) }.getOrNull()
             ?: return GameLinkDetails(emptyList(), emptyList(), "", "", false)
@@ -315,6 +539,39 @@ object VoiceTimelineLogic {
     fun position(trackIndex: Int, trackPositionMs: Long, durationsMs: List<Long>): Long {
         val offsets = offsets(durationsMs)
         return (offsets.getOrNull(trackIndex) ?: 0L) + trackPositionMs.coerceAtLeast(0L)
+    }
+
+    data class EffectiveTimeline(
+        val joinedActive: Boolean,
+        val positionMs: Long,
+        val durationMs: Long,
+        val preparing: Boolean,
+    )
+
+    /** 拼接时间轴仅在全部轨道时长已知时启用；否则退回当前轨时间并标记“拼接准备”。 */
+    fun effective(
+        joined: Boolean,
+        durationsMs: List<Long>,
+        trackIndex: Int,
+        trackPositionMs: Long,
+        trackDurationMs: Long,
+    ): EffectiveTimeline {
+        val allKnown = durationsMs.isNotEmpty() && durationsMs.all { it > 0L }
+        return if (joined && allKnown) {
+            EffectiveTimeline(
+                joinedActive = true,
+                positionMs = position(trackIndex.coerceAtLeast(0), trackPositionMs, durationsMs),
+                durationMs = total(durationsMs),
+                preparing = false,
+            )
+        } else {
+            EffectiveTimeline(
+                joinedActive = false,
+                positionMs = trackPositionMs.coerceAtLeast(0L),
+                durationMs = trackDurationMs.coerceAtLeast(0L),
+                preparing = joined,
+            )
+        }
     }
 
     fun locate(joinedPositionMs: Long, durationsMs: List<Long>): VoiceTimelinePosition {
@@ -398,6 +655,45 @@ object TavernRelatedLogic {
         }.toString()
     }
 
+    data class EmbeddedBook(val title: String, val json: String, val entryCount: Int)
+
+    private fun entryCountOf(entries: Any?): Int = when (entries) {
+        is JSONArray -> (0 until entries.length()).count { entries.opt(it) is JSONObject }
+        is JSONObject -> entries.keys().asSequence().count { entries.opt(it) is JSONObject }
+        else -> 0
+    }
+
+    fun embeddedBook(cardJson: String): EmbeddedBook? {
+        val json = extractEmbeddedLorebook(cardJson) ?: return null
+        val root = runCatching { JSONObject(json) }.getOrNull() ?: return null
+        val count = entryCountOf(root.opt("entries"))
+        if (count == 0) return null
+        return EmbeddedBook(root.optString("name").ifBlank { "关联世界书" }, json, count)
+    }
+
+    fun cardTitle(cardJson: String, fallback: String): String {
+        val root = runCatching { JSONObject(cardJson) }.getOrNull() ?: return fallback
+        val fields = root.optJSONObject("data") ?: root
+        return fields.optString("name").ifBlank { root.optString("name") }.ifBlank { fallback }
+    }
+
+    fun cardGreetings(cardJson: String): List<String> {
+        val root = runCatching { JSONObject(cardJson) }.getOrNull() ?: return emptyList()
+        val fields = root.optJSONObject("data") ?: root
+        val out = ArrayList<String>()
+        fields.optString("first_mes").takeIf { it.isNotBlank() }?.let(out::add)
+        fields.optJSONArray("alternate_greetings")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let(out::add)
+        }
+        return out
+    }
+
+    fun lorebookEntryCount(contentJson: String, kind: String): Int {
+        val root = runCatching { JSONObject(contentJson) }.getOrNull() ?: return 0
+        val container = if (kind == "character") root.optJSONObject("data")?.optJSONObject("character_book") ?: root.optJSONObject("character_book") else root
+        return entryCountOf(container?.opt("entries"))
+    }
+
     fun buildSummarySource(doc: JSONObject): String {
         val memory = doc.optString("memory")
         val messages = doc.optJSONArray("messages")
@@ -444,4 +740,21 @@ object ParkProbeLogic {
         out.addAll(ungrouped)
         return out
     }
+}
+
+
+/** 列表拖拽/上移下移纯逻辑（插件管理分类顺序等）。 */
+object ParkOrderLogic {
+    fun move(items: List<String>, from: Int, to: Int): List<String> {
+        if (from !in items.indices) return items
+        val target = to.coerceIn(0, items.lastIndex)
+        if (target == from) return items
+        val out = items.toMutableList()
+        val item = out.removeAt(from)
+        out.add(target, item)
+        return out
+    }
+
+    fun shift(items: List<String>, index: Int, delta: Int): List<String> =
+        if (index !in items.indices) items else move(items, index, index + delta)
 }

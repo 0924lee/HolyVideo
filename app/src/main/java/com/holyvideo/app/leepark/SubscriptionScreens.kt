@@ -1,5 +1,8 @@
 package com.holyvideo.app.leepark
 
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -24,9 +27,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -41,6 +51,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -60,6 +76,7 @@ import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import uniffi.park_ffi.BrowseMethod
+import uniffi.park_ffi.DownloadBook
 import uniffi.park_ffi.PostVideo
 import uniffi.park_ffi.SubscriptionSite
 
@@ -520,6 +537,9 @@ private fun SubscriptionPostsScreen(
     var translationError by remember { mutableStateOf<String?>(null) }
     var translations by remember { mutableStateOf<Map<String, Pair<String, String>>>(emptyMap()) }
     var blockSettings by remember { mutableStateOf(JSONObject()) }
+    var galleryPost by remember { mutableStateOf<SubscriptionPost?>(null) }
+    var galleryIndex by remember { mutableIntStateOf(0) }
+    var downloadPostId by remember { mutableStateOf<String?>(null) }
     val manifestObj = remember(source) {
         runCatching { JSONObject(runtime.sourceManifestJson(source)) }.getOrDefault(JSONObject())
     }
@@ -637,6 +657,65 @@ private fun SubscriptionPostsScreen(
         }
     }
 
+    fun downloadPost(post: SubscriptionPost) {
+        if (downloadPostId != null) return
+        downloadPostId = post.id
+        scope.launch {
+            try {
+                val message = withContext(Dispatchers.IO) {
+                    val dir = ParkWorkDownload.downloadDirectory(context)
+                    val cover = post.media.firstOrNull()?.preview?.takeIf { it.startsWith("https://") }
+                    val scopeJson = JSONObject().put("target", target).toString()
+                    val book = DownloadBook(
+                        source = source,
+                        work = post.id,
+                        title = post.title.ifBlank { post.id },
+                        media = "article",
+                        domain = post.json.optString("contentDomain").ifBlank { "article" },
+                        cover = cover,
+                        singleChapterId = null,
+                    )
+                    runtime.store.enqueueAttachmentBundle(book, null, scopeJson, dir.path)
+                    val ok = runtime.withRequest { req ->
+                        runtime.source.runDownload(runtime.store, source, post.id, 3u, 1u, 3u, req)
+                    }
+                    val info = runCatching { runtime.store.downloadRowInfo(source, post.id) }.getOrNull()
+                    when {
+                        info != null && info.status == 3 -> "帖子下载完成（${info.completed.size}/${info.total} 项）"
+                        info?.error?.isNotBlank() == true -> "帖子下载失败：${info.error}"
+                        ok -> "帖子已下载"
+                        else -> "帖子已加入下载队列"
+                    }
+                }
+                android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+                reload++
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (t: Throwable) {
+                android.widget.Toast.makeText(context, "帖子下载失败：${sourceErrorText(t)}", android.widget.Toast.LENGTH_LONG).show()
+            } finally {
+                downloadPostId = null
+            }
+        }
+    }
+
+    val gallery = galleryPost
+    if (gallery != null) {
+        BackHandler { galleryPost = null }
+        SubscriptionGalleryScreen(
+            runtime = runtime,
+            prefs = prefs,
+            source = source,
+            target = target,
+            post = gallery,
+            initialIndex = galleryIndex,
+            downloading = downloadPostId == gallery.id,
+            onDownload = { downloadPost(gallery) },
+            onBack = { galleryPost = null },
+        )
+        return
+    }
+
     val openUrl = webUrl
     if (openUrl != null) {
         SiteDocumentScreen(
@@ -726,14 +805,17 @@ private fun SubscriptionPostsScreen(
                                 if (translated?.second?.isNotBlank() == true && post.text.isNotBlank()) {
                                     Text("原文：${post.text.take(160)}", modifier = Modifier.padding(top = 2.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
                                 }
-                                val filteredMedia = post.media.filter { filter == "all" || filter == "media" || it.type == filter || (filter == "image" && it.type != "video") }
+                                val filteredMedia = post.media.withIndex().filter { (_, m) -> filter == "all" || filter == "media" || m.type == filter || (filter == "image" && m.type != "video") }
                                 if (filteredMedia.isNotEmpty()) {
                                     Row(
                                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
-                                        filteredMedia.take(12).forEach { media ->
-                                            SubscriptionMediaTile(runtime, source, post, media)
+                                        filteredMedia.forEach { (mediaIndex, media) ->
+                                            SubscriptionMediaTile(runtime, source, post, media) {
+                                                galleryPost = post
+                                                galleryIndex = mediaIndex
+                                            }
                                         }
                                     }
                                 }
@@ -745,6 +827,9 @@ private fun SubscriptionPostsScreen(
                                     if (work != null && post.json.optString("workId").isNotBlank()) {
                                         ParkTextButton("作品详情", { onOpenWork(work) })
                                     }
+                                    ParkTextButton(if (downloadPostId == post.id) "下载中…" else "下载帖子", {
+                                        downloadPost(post)
+                                    }, enabled = downloadPostId == null)
                                     Text(
                                         "${post.media.size} 项媒体",
                                         modifier = Modifier.weight(1f),
@@ -777,44 +862,259 @@ private fun SubscriptionMediaTile(
     source: String,
     post: SubscriptionPost,
     media: SubscriptionPostMedia,
+    onOpen: () -> Unit,
 ) {
-    var expanded by remember(media.json.toString()) { mutableStateOf(false) }
+    val context = LocalContext.current
     var coverPath by remember(source, media.preview, media.url, media.json.toString()) { mutableStateOf<String?>(null) }
     LaunchedEffect(source, media.preview, media.url, media.json.toString()) {
-        val address = media.preview.ifBlank { media.url }
-        if (address.isNotBlank() && (address.startsWith("http://") || address.startsWith("https://"))) {
-            coverPath = runtime.coverPath(source, address)
-        }
+        coverPath = resolveSubscriptionMediaPath(runtime, source, media, context.cacheDir)
     }
     val hasResource = media.json.optJSONObject("resource") != null
     val directUrl = media.url.takeIf { it.startsWith("http://") || it.startsWith("https://") }
     Box(
         Modifier.size(128.dp).clip(RoundedCornerShape(10.dp)).background(Color.Black)
-            .clickable(enabled = media.type == "video" || hasResource || directUrl != null) { expanded = true },
+            .clickable(onClick = onOpen),
         contentAlignment = Alignment.Center,
     ) {
-        if (expanded && (media.type == "video" || hasResource)) {
-            PostVideoInline(
-                runtime = runtime,
-                source = source,
-                workId = post.json.optString("workId").ifBlank { post.id },
-                episodeId = media.json.optString("episodeId").ifBlank { media.json.optString("id").ifBlank { post.id } },
-                attachment = media.json,
-                directUrl = directUrl,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            val path = coverPath
-            if (path != null) {
-                ParkLocalImage(path, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-            } else if (media.preview.isNotBlank() || media.url.isNotBlank()) {
-                ParkCover(media.preview.ifBlank { media.url }, Modifier.fillMaxSize(), "媒体", contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        val path = coverPath
+        if (path != null) {
+            ParkLocalImage(path, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        } else if (media.preview.isNotBlank() || media.url.isNotBlank()) {
+            ParkCover(media.preview.ifBlank { media.url }, Modifier.fillMaxSize(), "媒体", contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        }
+        if (media.type == "video" || hasResource || directUrl != null) {
+            Box(Modifier.size(44.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
+                if (media.type == "video" || hasResource) ParkIcon("play", Color.White, Modifier.size(22.dp))
+                else ParkIcon("image", Color.White, Modifier.size(22.dp))
             }
-            if (media.type == "video" || hasResource) {
-                Box(Modifier.size(44.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
-                    ParkIcon("play", Color.White, Modifier.size(22.dp))
+        }
+        if (media.json.optBoolean("previewOnly", false) || media.json.optBoolean("locked", false)) {
+            Box(
+                Modifier.align(Alignment.TopStart).padding(4.dp).size(24.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape).background(Color.Black.copy(alpha = 0.5f)),
+                contentAlignment = Alignment.Center,
+            ) { ParkIcon("lock", Color.White, Modifier.size(14.dp)) }
+        }
+    }
+}
+
+/** 解析订阅帖子媒体预览/资源（previewOnly 用 postImage 临时文件，复制到缓存后释放句柄）。 */
+private suspend fun resolveSubscriptionMediaPath(
+    runtime: LeeParkRuntime,
+    source: String,
+    media: SubscriptionPostMedia,
+    cacheDir: java.io.File?,
+): String? {
+    val resource = media.json.optJSONObject("resource")
+    if (resource != null) {
+        val key = resource.optString("cacheKey").takeIf { it.isNotBlank() } ?: resource.toString().hashCode().toString()
+        val dest = java.io.File(
+            cacheDir ?: return null,
+            "postimg_${key.replace(Regex("[^A-Za-z0-9._-]"), "_").take(60)}.img",
+        )
+        if (dest.isFile && dest.length() > 0) return dest.absolutePath
+        return runCatching {
+            val image = withContext(Dispatchers.IO) {
+                runtime.withRequest { req -> runtime.source.postImage(source, resource.toString(), req) }
+            }
+            try {
+                withContext(Dispatchers.IO) {
+                    val src = java.io.File(image.path())
+                    src.copyTo(dest, overwrite = true)
+                }
+                dest.absolutePath
+            } finally {
+                runCatching { image.close() }
+            }
+        }.getOrNull()
+    }
+    val address = media.preview.ifBlank { media.url }
+    if (address.startsWith("http://") || address.startsWith("https://")) {
+        return runCatching { runtime.coverPath(source, address) }.getOrNull()
+    }
+    return null
+}
+
+/** 订阅单帖全屏媒体画廊：左右翻页，图片双指/双击缩放与放大后拖动，视频全屏播放，顶栏可下载帖子。 */
+@Composable
+private fun SubscriptionGalleryScreen(
+    runtime: LeeParkRuntime,
+    prefs: ParkPrefs,
+    source: String,
+    target: String,
+    post: SubscriptionPost,
+    initialIndex: Int,
+    downloading: Boolean,
+    onDownload: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val start = initialIndex.coerceIn(0, (post.media.size - 1).coerceAtLeast(0))
+    val pagerState = rememberPagerState(initialPage = start) { post.media.size }
+    val scope = rememberCoroutineScope()
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize(),
+            beyondViewportPageCount = 1,
+        ) { index ->
+            val media = post.media.getOrNull(index)
+            if (media == null) {
+                Box(Modifier.fillMaxSize())
+            } else if (media.type == "video" || media.json.optJSONObject("resource") != null && media.type != "image") {
+                if (index == pagerState.currentPage) {
+                    val directUrl = media.url.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                    PostVideoInline(
+                        runtime = runtime,
+                        source = source,
+                        workId = post.json.optString("workId").ifBlank { post.id },
+                        episodeId = media.json.optString("episodeId").ifBlank { media.json.optString("id").ifBlank { post.id } },
+                        attachment = media.json,
+                        directUrl = directUrl,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Box(Modifier.fillMaxSize().background(Color.Black))
+                }
+            } else {
+                SubscriptionGalleryImage(runtime, source, post, media, index)
+            }
+        }
+        Row(
+            Modifier.align(Alignment.TopStart).fillMaxWidth().statusBarsPadding()
+                .background(Color.Black.copy(alpha = 0.35f)).padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(42.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                    .clickable(onClick = onBack),
+                contentAlignment = Alignment.Center,
+            ) { ParkIcon("back", Color.White, Modifier.size(22.dp)) }
+            Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
+                Text(
+                    post.title.ifBlank { "订阅媒体" },
+                    color = Color.White, style = MiuixTheme.textStyles.body2,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "${pagerState.currentPage + 1}/${post.media.size}" + if (post.media.getOrNull(pagerState.currentPage)?.json?.optBoolean("previewOnly", false) == true || post.media.getOrNull(pagerState.currentPage)?.json?.optBoolean("locked", false) == true || post.locked) " · 仅原站预览" else "",
+                    color = Color.White.copy(alpha = 0.75f), style = MiuixTheme.textStyles.footnote2,
+                )
+            }
+            ParkTextButton(if (downloading) "下载中…" else "下载帖子", onDownload, enabled = !downloading, color = Color.White)
+        }
+        if (post.media.size > 1) {
+            Row(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                ParkTextButton("上一项", {
+                    if (pagerState.currentPage > 0) scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
+                }, enabled = pagerState.currentPage > 0, color = Color.White)
+                ParkTextButton("下一项", {
+                    if (pagerState.currentPage < post.media.lastIndex) scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+                }, enabled = pagerState.currentPage < post.media.lastIndex, color = Color.White)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubscriptionGalleryImage(
+    runtime: LeeParkRuntime,
+    source: String,
+    post: SubscriptionPost,
+    media: SubscriptionPostMedia,
+    index: Int,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var path by remember(source, media.preview, media.url, media.json.toString()) { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var retry by remember { mutableIntStateOf(0) }
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    var zoom by remember(path) { mutableStateOf(ReaderZoom()) }
+    LaunchedEffect(source, media.json.toString(), retry) {
+        loading = true; error = null
+        val resolved = resolveSubscriptionMediaPath(runtime, source, media, context.cacheDir)
+        path = resolved
+        if (resolved == null) error = "媒体数据无效或暂不支持离线读取"
+        loading = false
+    }
+    val w = viewport.width.toFloat().coerceAtLeast(1f)
+    val h = viewport.height.toFloat().coerceAtLeast(1f)
+    Box(
+        Modifier.fillMaxSize().clipToBounds()
+            .onSizeChanged { viewport = it }
+            .pointerInput(path, w, h) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    var lastPressed = 1
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.count { it.pressed }
+                        if (pressed == 0) break
+                        val zoomChange = event.calculateZoom()
+                        val panChange = event.calculatePan()
+                        val centroid = event.calculateCentroid(useCurrent = true)
+                        val pointerCountChanged = pressed != lastPressed
+                        lastPressed = pressed
+                        if (pressed >= 2 || zoom.scale > 1.001f) {
+                            val deltaPan = if (pointerCountChanged) Offset.Zero else panChange
+                            if (zoomChange != 1f || deltaPan != Offset.Zero) {
+                                val focus = Offset(
+                                    (if (centroid != Offset.Unspecified) centroid.x else w / 2f) - w / 2f,
+                                    (if (centroid != Offset.Unspecified) centroid.y else h / 2f) - h / 2f,
+                                )
+                                zoom = ReaderZoomLogic.transformAt(zoom, zoomChange, deltaPan, focus.x, focus.y, w, h)
+                                event.changes.forEach { change -> if (change.position != change.previousPosition || pressed >= 2) change.consume() }
+                            }
+                        }
+                    }
                 }
             }
+            .pointerInput(path, w, h) {
+                detectTapGestures(onDoubleTap = { offset ->
+                    zoom = ReaderZoomLogic.toggleAt(zoom, offset.x - w / 2f, offset.y - h / 2f, w, h)
+                })
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        val file = path
+        when {
+            loading -> Text("正在读取媒体…", color = Color.White, style = MiuixTheme.textStyles.body2)
+            file != null -> {
+                val blurred = media.json.optBoolean("blurred", false)
+                ParkLocalImage(
+                    file,
+                    Modifier.fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = zoom.scale; scaleY = zoom.scale
+                            translationX = zoom.panX; translationY = zoom.panY
+                        },
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                )
+                if (blurred) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)))
+            }
+            else -> Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(error ?: "媒体数据无效", color = Color.White, style = MiuixTheme.textStyles.body2, textAlign = TextAlign.Center)
+                ParkButton("重试", { retry++ }, Modifier.padding(top = 8.dp).height(40.dp))
+                if (post.url.isNotBlank()) {
+                    ParkTextButton("在原站打开", {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(post.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                    }, color = Color.White)
+                }
+            }
+        }
+        if (zoom.scale > 1.001f && file != null) {
+            Text(
+                "双击还原缩放",
+                modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
+                color = Color.White.copy(alpha = 0.7f), style = MiuixTheme.textStyles.footnote2,
+            )
         }
     }
 }

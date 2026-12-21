@@ -16,7 +16,6 @@ import android.os.PowerManager
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import androidx.core.content.ContextCompat
-import io.flutter.plugin.common.MethodChannel
 
 /** 前台服务仅维持已打开的音声播放会话，不保存媒体地址或作品信息。 */
 class VoicePlaybackService : Service() {
@@ -182,7 +181,7 @@ class VoicePlaybackService : Service() {
         private val playing = mutableSetOf<String>()
         private val available = mutableSetOf<String>()
         private val controls = mutableMapOf<String, (String) -> Unit>()
-        private val waiting = mutableListOf<MethodChannel.Result>()
+        private val waiting = mutableListOf<(Boolean) -> Unit>()
         private var current: VoicePlaybackService? = null
         private var launching = false
         private var stopping = false
@@ -191,23 +190,24 @@ class VoicePlaybackService : Service() {
         private var pauseLabel = ""
 
         private fun finishWaiting(started: Boolean) {
-            val results = waiting.toList()
+            val callbacks = waiting.toList()
             waiting.clear()
-            results.forEach { it.success(started) }
+            callbacks.forEach { it(started) }
         }
 
+        /** 启动/复用一个前台播放租约；不依赖 Flutter MethodChannel，以回调返回是否已启动。 */
         fun start(context: Context, id: String, text: String, play: String, pause: String,
-            result: MethodChannel.Result, control: (String) -> Unit) {
+            onStarted: (Boolean) -> Unit, control: (String) -> Unit) {
             leases.add(id)
             controls[id] = control
             notificationText = text
             playLabel = play
             pauseLabel = pause
             if (current != null && !stopping) {
-                result.success(true)
+                onStarted(true)
                 return
             }
-            waiting.add(result)
+            waiting.add(onStarted)
             if (!stopping) launch(context)
         }
 

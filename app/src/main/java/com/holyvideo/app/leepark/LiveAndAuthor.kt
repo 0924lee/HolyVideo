@@ -446,7 +446,7 @@ fun AuthorPlaylistScreen(
                         })
                     }
                     ParkButton("重新收集", { collect() }, Modifier.height(42.dp), primary = false, enabled = !loading)
-                    ParkButton("旧版", { LeeparkLegacyBridge.openLegacy(context) }, Modifier.height(42.dp), primary = false)
+                    ParkButton("全部播单", { onPush(ParkScreen.AuthorPlaylists) }, Modifier.height(42.dp), primary = false)
                 }
             }
             val saved = data

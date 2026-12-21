@@ -98,6 +98,56 @@ object ParkWorkDownload {
         }
     }
 
+    /**
+     * 音声/附件作品按选中章节入队离线 bundle（每章独立节点，带字幕轨；未选择时整部）。
+     * 与旧详情页章节多选下载一致：逐章 enqueueAttachmentBundle 合并进同一任务后执行。
+     */
+    suspend fun downloadVoiceChapters(
+        runtime: LeeParkRuntime,
+        work: ParkWork,
+        detailJson: String?,
+        directory: File,
+        selected: Set<String>? = null,
+    ): String {
+        return withContext(Dispatchers.IO) {
+            val detail = detailJson?.let { runCatching { JSONObject(it) }.getOrNull() }
+                ?: runCatching { JSONObject(work.rawJson) }.getOrDefault(JSONObject())
+            val rows = ArrayList<Pair<String, String>>()
+            detail.optJSONArray("chapters")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id").ifBlank { o.optString("chapterId") }
+                    if (id.isBlank()) continue
+                    rows.add(id to o.optString("title").ifBlank { id })
+                }
+            }
+            if (rows.isEmpty()) rows.add("_" to work.title)
+            val chosen = if (selected != null) rows.filter { it.first in selected } else rows
+            if (chosen.isEmpty()) throw IllegalStateException("请至少选择一个章节")
+            val book = DownloadBook(
+                work.source, work.id, work.title, "voice",
+                detail.optString("contentDomain").ifBlank { "voice" },
+                work.cover.takeIf { it.isNotBlank() }, null,
+            )
+            val subtitleMap = detail.optJSONObject("voiceSubtitles") ?: JSONObject()
+            val kindMap = detail.optJSONObject("voiceTrackKinds") ?: JSONObject()
+            val defaultKind = if (detail.optString("voiceMediaForm") == "videoOnly") "video" else "audio"
+            for ((id, title) in chosen) {
+                val node = JSONObject()
+                    .put("id", id)
+                    .put("name", title)
+                    .put("type", kindMap.optString(id).ifBlank { defaultKind })
+                val subs = subtitleMap.optJSONArray(id)
+                if (subs != null && subs.length() > 0) node.put("subtitleIds", subs)
+                runtime.store.enqueueAttachmentBundle(book, node.toString(), null, directory.path)
+            }
+            val ok = runtime.withRequest { req ->
+                runtime.source.runDownload(runtime.store, work.source, work.id, 3u, 1u, 3u, req)
+            }
+            if (ok) "下载完成：${work.title}（${chosen.size} 轨）" else "任务已入队，等待队列/重试：${work.title}"
+        }
+    }
+
     /** 导出小说章节为 TXT（优先离线 novelChapter 读取，按章节顺序拼接）。 */
     suspend fun exportNovel(
         runtime: LeeParkRuntime,

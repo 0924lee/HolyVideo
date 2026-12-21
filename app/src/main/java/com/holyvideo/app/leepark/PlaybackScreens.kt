@@ -121,7 +121,6 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import androidx.media3.exoplayer.ExoPlayer
 import com.Leepark.Lee_park.VoicePlaybackService
-import io.flutter.plugin.common.MethodChannel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -145,12 +144,6 @@ import uniffi.park_ffi.VideoLine
 import uniffi.park_ffi.VideoLines
 import uniffi.park_ffi.WebPlayback
 import uniffi.park_ffi.VoiceCue
-
-private val noopChannelResult = object : MethodChannel.Result {
-    override fun success(result: Any?) {}
-    override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {}
-    override fun notImplemented() {}
-}
 
 /** 挂起执行 WebView 脚本并取回 JSON 编码结果（游戏存档校验/注入用）。 */
 private suspend fun WebView.evalJsValue(script: String): String? = suspendCancellableCoroutine { cont ->
@@ -496,7 +489,7 @@ private fun VideoEpisodePlayer(
         if (prefs.voiceBackground && videoUrl != null) {
             runCatching {
                 VoicePlaybackService.start(
-                    context, lease, work.title, "播放", "暂停", noopChannelResult,
+                    context, lease, work.title, "播放", "暂停", { },
                 ) { action ->
                     when (action) {
                         "play" -> player.play()
@@ -3546,7 +3539,7 @@ private fun VoicePlayerScreen(
             player.playWhenReady = true
             if (backgroundEnabled) {
                 VoicePlaybackService.start(
-                    context, sessionId, work.title, "播放", "暂停", noopChannelResult,
+                    context, sessionId, work.title, "播放", "暂停", { },
                 ) { action ->
                     when (action) {
                         "play" -> player.play()
@@ -3731,7 +3724,8 @@ private fun VoicePlayerScreen(
     val joinedTotal = VoiceTimelineLogic.total(durationList)
     val trackIndex = tracks.indexOfFirst { it.id == activeTrack }.coerceAtLeast(0)
     val joinedPosition = VoiceTimelineLogic.position(trackIndex, position, durationList)
-    val allDurationsKnown = tracks.isNotEmpty() && durationList.all { it > 0L }
+    val timeline = VoiceTimelineLogic.effective(joined, durationList, trackIndex, position, duration)
+    val useJoinedTimeline = timeline.joinedActive
     ParkPage(work.title, onBack = onBack, actions = {
         ParkTextButton("离线整轨", { enqueueOffline(folderStack.lastOrNull()?.let { folderNodes[it.optString("id")] ?: it }) }, enabled = !offlineBusy)
         ParkTextButton("目录", { listOpen = true })
@@ -3810,15 +3804,14 @@ private fun VoicePlayerScreen(
                 )
             }
             Spacer(Modifier.height(8.dp))
-            val useJoinedTimeline = joined && allDurationsKnown
             ParkProgressBar(
-                position = if (useJoinedTimeline) joinedPosition else position,
-                duration = if (useJoinedTimeline) joinedTotal else duration,
+                position = timeline.positionMs,
+                duration = timeline.durationMs,
                 modifier = Modifier.fillMaxWidth(),
-                enabled = url != null && ((useJoinedTimeline && joinedTotal > 0) || duration > 0),
+                enabled = url != null && timeline.durationMs > 0,
             ) { fraction ->
-                if (useJoinedTimeline && joinedTotal > 0) {
-                    val target = VoiceTimelineLogic.locate((joinedTotal * fraction).toLong(), durationList)
+                if (timeline.joinedActive && timeline.durationMs > 0) {
+                    val target = VoiceTimelineLogic.locate((timeline.durationMs * fraction).toLong(), durationList)
                     val targetTrack = tracks.getOrNull(target.trackIndex)
                     if (targetTrack != null) {
                         if (target.trackIndex == trackIndex) {
@@ -3834,11 +3827,11 @@ private fun VoicePlayerScreen(
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(
-                    formatDuration(if (useJoinedTimeline) joinedPosition else position) +
-                        if (joined) " · ${if (useJoinedTimeline) "拼接播放" else "拼接准备"}" else "",
+                    formatDuration(timeline.positionMs) +
+                        if (joined) " · ${if (timeline.joinedActive) "拼接播放" else "拼接准备（回到当前轨）"}" else "",
                     color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2,
                 )
-                Text(formatDuration(if (useJoinedTimeline) joinedTotal else duration), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
+                Text(formatDuration(timeline.durationMs), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
             }
             Spacer(Modifier.height(6.dp))
             Row(
@@ -4062,7 +4055,8 @@ private fun VoicePlayerScreen(
                         ParkChip("拼接播放", joined) { joined = true }
                     }
                     Text(
-                        "总时长 ${formatDuration(joinedTotal)} · 已播放 ${formatDuration(joinedPosition)}",
+                        if (joinedTotal > 0) "总时长 ${formatDuration(joinedTotal)} · 已播放 ${formatDuration(joinedPosition)}"
+                        else "部分轨道时长未知：拼接时进度与时间退回当前轨（${formatDuration(position)} / ${formatDuration(duration)}）",
                         modifier = Modifier.padding(top = 6.dp),
                         color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2,
                     )
@@ -4782,6 +4776,11 @@ fun GameScreen(runtime: LeeParkRuntime, prefs: ParkPrefs, work: ParkWork, onBack
     fun queueDownload() {
         val offer = offers; val entry = selectedEntry; val channel = selectedChannel; val links = resolvedLinks
         if (offer == null || entry == null || channel == null || links == null || actionBusy) return
+        val parsedLinks = GameLinkLogic.parse(resolvedDetails ?: "")
+        if (!GameLinkLogic.canDownload(parsedLinks)) {
+            resolveError = "该渠道不是直链，不能直接下载：请复制链接和密码后手动下载"
+            return
+        }
         actionBusy = true; actionMessage = null; resolveError = null
         val identity = listOf(work.source, work.id, entry.optString("id"), channel.optString("id"))
         scope.launch {
@@ -4808,6 +4807,11 @@ fun GameScreen(runtime: LeeParkRuntime, prefs: ParkPrefs, work: ParkWork, onBack
     fun exportDownload() {
         val entry = selectedEntry; val links = resolvedLinks; val channel = selectedChannel
         if (entry == null || links == null || actionBusy) return
+        val parsedLinks = GameLinkLogic.parse(resolvedDetails ?: "")
+        if (!GameLinkLogic.canDownload(parsedLinks)) {
+            resolveError = "该渠道不是直链，不能直接下载：请复制链接和密码后手动下载"
+            return
+        }
         actionBusy = true; actionMessage = null; resolveError = null
         scope.launch {
             try {
@@ -5155,11 +5159,13 @@ fun GameScreen(runtime: LeeParkRuntime, prefs: ParkPrefs, work: ParkWork, onBack
                                 style = MiuixTheme.textStyles.footnote2,
                             )
                         }
-                        if (parsed.urls.isEmpty() || parsed.direct) {
+                        if (GameLinkLogic.canDownload(parsed)) {
                             Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ParkButton(if (actionBusy) "处理中…" else "后台下载队列", { queueDownload() }, Modifier.height(42.dp), enabled = !actionBusy)
                                 ParkButton("导出到本地", { exportDownload() }, Modifier.height(42.dp), enabled = !actionBusy, primary = false)
                             }
+                        } else if (parsed.urls.isEmpty()) {
+                            Text("未能解析出可下载直链：仅展示原始资源详情，不提供直接下载。", modifier = Modifier.padding(top = 6.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
                         }
                     }
                     Text("已保存/下载中的游戏资源（${downloads.size}）", modifier = Modifier.padding(top = 12.dp), color = colors.onSurface, style = MiuixTheme.textStyles.body1)

@@ -92,6 +92,17 @@ object AuthorPlaylistStore {
     fun read(root: JSONObject, key: String): AuthorPlaylistData? =
         decodePlaylist(root.optJSONObject("lists")?.optJSONObject(key))
 
+    /** 全部已保存播单（总览页按最近更新倒序）。 */
+    fun all(root: JSONObject): List<AuthorPlaylistData> {
+        val lists = root.optJSONObject("lists") ?: return emptyList()
+        val out = ArrayList<AuthorPlaylistData>()
+        val keys = lists.keys()
+        while (keys.hasNext()) {
+            decodePlaylist(lists.optJSONObject(keys.next()))?.let(out::add)
+        }
+        return out.sortedByDescending { it.updatedAt }
+    }
+
     fun load(root: File): JSONObject = runCatching {
         if (root.isFile) JSONObject(root.readText()) else JSONObject()
     }.getOrDefault(JSONObject())

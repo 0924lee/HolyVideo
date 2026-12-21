@@ -172,4 +172,57 @@ object ReaderZoomLogic {
         val base = clamp(current, widthPx, heightPx)
         return if (base.scale > 1.001f) ReaderZoom() else clamp(ReaderZoom(DOUBLE_TAP_SCALE), widthPx, heightPx)
     }
+
+    /**
+     * 以双指/手势焦点为锚缩放并平移（对应旧版 ReaderZoom 以 toScene 焦点缩放）。
+     * focusX/focusY 为焦点相对页面中心像素坐标；pan 为本次拖动位移。
+     */
+    fun transformAt(
+        current: ReaderZoom,
+        zoomDelta: Float,
+        pan: androidx.compose.ui.geometry.Offset,
+        focusX: Float,
+        focusY: Float,
+        widthPx: Float,
+        heightPx: Float,
+    ): ReaderZoom {
+        val base = clamp(current, widthPx, heightPx)
+        val delta = if (zoomDelta.isFinite() && zoomDelta > 0f) zoomDelta else 1f
+        val nextScale = (base.scale * delta).coerceIn(1f, MAX_SCALE)
+        if (nextScale <= 1.001f) return ReaderZoom()
+        val fx = if (focusX.isFinite()) focusX else 0f
+        val fy = if (focusY.isFinite()) focusY else 0f
+        val px = if (pan.x.isFinite()) pan.x else 0f
+        val py = if (pan.y.isFinite()) pan.y else 0f
+        val proposed = ReaderZoom(
+            scale = nextScale,
+            panX = base.panX + fx * (base.scale - nextScale) + px,
+            panY = base.panY + fy * (base.scale - nextScale) + py,
+        )
+        return clamp(proposed, widthPx, heightPx)
+    }
+
+    /** 双击以点击位置为锚放大（1x ↔ 2x），再次双击还原。 */
+    fun toggleAt(
+        current: ReaderZoom,
+        focusX: Float,
+        focusY: Float,
+        widthPx: Float,
+        heightPx: Float,
+    ): ReaderZoom {
+        val base = clamp(current, widthPx, heightPx)
+        if (base.scale > 1.001f) return ReaderZoom()
+        val nextScale = DOUBLE_TAP_SCALE.coerceIn(1f, MAX_SCALE)
+        val fx = if (focusX.isFinite()) focusX else 0f
+        val fy = if (focusY.isFinite()) focusY else 0f
+        return clamp(
+            ReaderZoom(
+                scale = nextScale,
+                panX = -fx * (nextScale - 1f),
+                panY = -fy * (nextScale - 1f),
+            ),
+            widthPx,
+            heightPx,
+        )
+    }
 }

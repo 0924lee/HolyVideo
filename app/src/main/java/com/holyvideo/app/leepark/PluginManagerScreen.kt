@@ -210,6 +210,9 @@ fun PluginManagerScreen(
     var probeResults by remember { mutableStateOf<Map<String, ParkProbeResult>>(emptyMap()) }
     var probeBusy by remember { mutableStateOf(false) }
     var probeApplied by remember { mutableStateOf(false) }
+    var domainDragKey by remember { mutableStateOf<String?>(null) }
+    var domainDragAccum by remember { mutableFloatStateOf(0f) }
+    val domainRowHeightPx = with(density) { 44.dp.toPx() }.coerceAtLeast(1f)
 
     val appVersion = remember(context) {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
@@ -519,7 +522,7 @@ fun PluginManagerScreen(
                 }.toMap()
                 probeResults = results
                 probeApplied = false
-                message = "测速完成：${results.count { it.value.state == "available" }} 个可用 / 共 ${results.size} 个站点（结果仅本次运行有效）"
+                message = "测速完成：${results.count { it.value.state == "available" }} 个可用 / 共 ${results.size} 个站点（可点「应用测速排序」保存站点顺序）"
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (t: Throwable) {
@@ -531,13 +534,20 @@ fun PluginManagerScreen(
     }
 
     fun applyProbeOrder() {
-        if (probeResults.isEmpty()) return
+        if (probeResults.isEmpty() || busy != null) return
+        val original = rows.map { it.optString("key") }
         val groupMap = rows.associate { it.optString("key") to it.optString("category").takeIf { c -> c.isNotBlank() } }
-        val ordered = ParkProbeLogic.sortWithinGroups(rows.map { it.optString("key") }, { groupMap[it] }, probeResults)
-        val byKey = rows.associateBy { it.optString("key") }
-        rows = ordered.mapNotNull { byKey[it] }
-        probeApplied = true
-        message = "已按测速结果临时显示排序（不修改已保存顺序；刷新或重新进入恢复）"
+        val ordered = ParkProbeLogic.sortWithinGroups(original, { groupMap[it] }, probeResults)
+        act("正在保存测速排序") {
+            if (ordered != original) {
+                withContext(Dispatchers.IO) {
+                    runtime.withRequest { req -> applyPluginOrder(runtime.source, ordered, req) }
+                }
+            }
+            probeApplied = true
+            message = "已按测速结果保存站点顺序（写入插件顺序，刷新后保持）"
+            revision++
+        }
     }
 
     fun startRepoAdmin() {
@@ -1136,29 +1146,62 @@ fun PluginManagerScreen(
         if (domainOrderOpen) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 Text(
-                    "拖动或上/下移动调整分类顺序；发现页、分类栏按此顺序排列。旧版排序结果保存在 park/settings.json 的 domainOrder。",
+                    "长按左侧 ≡ 拖动，或使用上移/下移调整分类顺序；发现页、分类栏按此顺序排列。排序结果保存在 park/settings.json 的 domainOrder。",
                     color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1,
                 )
                 domainOrderDraft.forEachIndexed { index, key ->
+                    val dragging = domainDragKey == key
                     Row(
                         Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(8.dp))
-                            .background(colors.surfaceContainer).padding(horizontal = 10.dp, vertical = 4.dp),
+                            .background(if (dragging) colors.secondaryContainer else colors.surfaceContainer)
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        Box(
+                            Modifier.size(36.dp).pointerInput(key) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = {
+                                        domainDragKey = key
+                                        domainDragAccum = 0f
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        if (domainDragKey != key) return@detectDragGesturesAfterLongPress
+                                        domainDragAccum += dragAmount.y
+                                        val step = (domainDragAccum / domainRowHeightPx).toInt()
+                                        if (step != 0) {
+                                            val from = domainOrderDraft.indexOf(key)
+                                            if (from >= 0) {
+                                                val target = (from + step).coerceIn(0, domainOrderDraft.lastIndex)
+                                                if (target != from) {
+                                                    domainOrderDraft = ParkOrderLogic.move(domainOrderDraft, from, target)
+                                                    domainDragAccum -= step * domainRowHeightPx
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                } else {
+                                                    domainDragAccum = 0f
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        domainDragKey = null
+                                        domainDragAccum = 0f
+                                    },
+                                    onDragCancel = {
+                                        domainDragKey = null
+                                        domainDragAccum = 0f
+                                    },
+                                )
+                            },
+                            contentAlignment = Alignment.Center,
+                        ) { ParkIcon("list", if (dragging) colors.primary else colors.onSurfaceVariantSummary, Modifier.size(18.dp)) }
                         Text("${index + 1}. ${parkDomainNames[key] ?: key}", modifier = Modifier.weight(1f), color = colors.onSurface, style = MiuixTheme.textStyles.body2)
                         ParkTextButton("上移", {
-                            if (index > 0) {
-                                val list = domainOrderDraft.toMutableList()
-                                val item = list.removeAt(index); list.add(index - 1, item)
-                                domainOrderDraft = list
-                            }
+                            if (index > 0) domainOrderDraft = ParkOrderLogic.shift(domainOrderDraft, index, -1)
                         }, enabled = index > 0)
                         ParkTextButton("下移", {
-                            if (index < domainOrderDraft.lastIndex) {
-                                val list = domainOrderDraft.toMutableList()
-                                val item = list.removeAt(index); list.add(index + 1, item)
-                                domainOrderDraft = list
-                            }
+                            if (index < domainOrderDraft.lastIndex) domainOrderDraft = ParkOrderLogic.shift(domainOrderDraft, index, 1)
                         }, enabled = index < domainOrderDraft.lastIndex)
                     }
                 }

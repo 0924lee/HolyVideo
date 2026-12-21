@@ -1039,7 +1039,7 @@ fun SearchScreen(
                     }
                 }
                 results = found.distinctBy { it.second.source + "/" + it.second.id }
-                if (targets.isEmpty()) error = "没有可用的搜索站点；试试打开旧版界面使用更多源"
+                if (targets.isEmpty()) error = "没有可用的搜索站点；请在发现页/站点设置确认站点已启用"
             } catch (t: Throwable) {
                 error = sourceErrorText(t)
             } finally {
@@ -1105,7 +1105,7 @@ fun SearchScreen(
                     }
                     if (!searched) item("hint") {
                         Text(
-                            "输入关键词后会对支持搜索的站点发起请求，同时检索本地已记住的作品。\n需要登录、验证码或浏览器模式的站点请在详情页使用「打开旧版界面」。",
+                            "输入关键词后会对支持搜索的站点发起请求，同时检索本地已记住的作品。\n需要登录、验证码或浏览器模式的站点请在站点设置中完成登录/验证（全局兜底旧版入口保留在 设置 → 兼容与回退）。",
                             modifier = Modifier.padding(8.dp),
                             color = colors.onSurfaceVariantSummary,
                             style = MiuixTheme.textStyles.footnote1,
@@ -1152,7 +1152,7 @@ fun sourceErrorText(t: Throwable): String = when (t) {
     is uniffi.park_ffi.SourceFailure.NotFound -> "内容不存在或已被删除"
     is uniffi.park_ffi.SourceFailure.Limit -> "响应内容超出限制"
     is uniffi.park_ffi.SourceFailure.Parse -> "站点返回了无法解析的数据"
-    is uniffi.park_ffi.SourceFailure.Unsupported -> "原生首版不支持该操作（可尝试打开旧版界面）"
+    is uniffi.park_ffi.SourceFailure.Unsupported -> "原生暂不支持该操作（可在 设置 → 兼容与回退 使用旧版兜底入口）"
     is uniffi.park_ffi.SourceFailure.Configuration -> "请求参数无效"
     is uniffi.park_ffi.SourceFailure.Storage -> "存储读写失败"
     is uniffi.park_ffi.SourceFailure.Unavailable -> "站点暂不可用，请稍后重试"
