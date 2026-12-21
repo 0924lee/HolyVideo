@@ -60,6 +60,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.park_ffi.ComicFormat
+import uniffi.park_ffi.DownloadRowInfo
 import uniffi.park_ffi.PlaybackSession
 import uniffi.park_ffi.Request
 import java.io.File
@@ -225,6 +227,7 @@ fun DownloadsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var downloads by remember { mutableStateOf<List<ParkDownloadEntry>>(emptyList()) }
+    var infos by remember { mutableStateOf<Map<String, DownloadRowInfo>>(emptyMap()) }
     var recordings by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var favorites by remember { mutableStateOf<List<ParkWork>>(emptyList()) }
     var picking by remember { mutableStateOf(false) }
@@ -245,6 +248,13 @@ fun DownloadsScreen(
     LaunchedEffect(reload) {
         withContext(Dispatchers.IO) {
             downloads = db.downloads()
+            val loadedInfos = HashMap<String, DownloadRowInfo>()
+            for (entry in downloads) {
+                val workId = runCatching { JSONObject(entry.rawJson).optJSONObject("item")?.optString("id") }.getOrNull()
+                    ?.takeIf { it.isNotBlank() } ?: entry.uid.removePrefix(entry.source + ":")
+                runCatching { runtime.store.downloadRowInfo(entry.source, workId) }.getOrNull()?.let { loadedInfos[entry.uid] = it }
+            }
+            infos = loadedInfos
             recordings = runCatching { JSONArray(runtime.store.liveRecordings()) }.getOrNull()?.let { arr ->
                 (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
             }.orEmpty()
@@ -308,6 +318,10 @@ fun DownloadsScreen(
 
     fun startDownload(work: ParkWork) {
         if (busyLabel != null) return
+        if (prefs.wifiOnly && !ParkWorkDownload.isWifiConnected(context)) {
+            status = "已开启仅 WiFi 下载，请连接 WiFi 后重试"
+            return
+        }
         busyLabel = "正在下载：${work.title.take(16)}"
         status = null
         scope.launch {
@@ -320,6 +334,111 @@ fun DownloadsScreen(
                 throw cancel
             } catch (t: Throwable) {
                 status = "下载失败：${sourceErrorText(t)}"
+            } finally { busyLabel = null }
+        }
+    }
+
+    fun workIdOf(entry: ParkDownloadEntry): String =
+        runCatching { JSONObject(entry.rawJson).optJSONObject("item")?.optString("id") }.getOrNull()
+            ?.takeIf { it.isNotBlank() } ?: entry.uid.removePrefix(entry.source + ":")
+
+    fun statusLabel(status: Int): String = when (status) {
+        0 -> "等待中"
+        1 -> "下载中"
+        2 -> "已暂停"
+        3 -> "已完成"
+        4 -> "失败"
+        else -> "状态 $status"
+    }
+
+    fun formatBytes(value: ULong): String = when {
+        value >= 1024uL * 1024uL * 1024uL -> String.format(java.util.Locale.US, "%.2f GB", value.toDouble() / (1024.0 * 1024.0 * 1024.0))
+        value >= 1024uL * 1024uL -> String.format(java.util.Locale.US, "%.1f MB", value.toDouble() / (1024.0 * 1024.0))
+        value >= 1024uL -> String.format(java.util.Locale.US, "%.1f KB", value.toDouble() / 1024.0)
+        else -> "$value B"
+    }
+
+    fun pauseTask(entry: ParkDownloadEntry) {
+        if (busyLabel != null) return
+        val workId = workIdOf(entry)
+        busyLabel = "正在暂停任务…"
+        scope.launch {
+            try {
+                val changed = ParkWorkDownload.changeQueue(runtime, entry.source, workId, false)
+                status = if (changed) "已暂停：${entry.title}" else "该任务当前不可暂停（可能已完成或不在队列中）"
+                reload++
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (t: Throwable) {
+                status = "暂停失败：${sourceErrorText(t)}"
+            } finally { busyLabel = null }
+        }
+    }
+
+    fun resumeTask(entry: ParkDownloadEntry) {
+        if (busyLabel != null) return
+        if (prefs.wifiOnly && !ParkWorkDownload.isWifiConnected(context)) {
+            status = "已开启仅 WiFi 下载，请连接 WiFi 后重试"
+            return
+        }
+        val workId = workIdOf(entry)
+        busyLabel = "正在继续下载…"
+        status = null
+        scope.launch {
+            try {
+                val changed = ParkWorkDownload.changeQueue(runtime, entry.source, workId, true)
+                if (!changed) {
+                    status = "没有可恢复/重试的任务状态"
+                    reload++
+                    return@launch
+                }
+                val ok = ParkWorkDownload.runQueued(runtime, entry.source, workId)
+                status = if (ok) "下载完成：${entry.title}" else "任务已暂停或失败，可稍后重试"
+                reload++
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (t: Throwable) {
+                status = "继续下载失败：${sourceErrorText(t)}"
+                reload++
+            } finally { busyLabel = null }
+        }
+    }
+
+    fun exportTask(entry: ParkDownloadEntry, format: ComicFormat = ComicFormat.CBZ) {
+        if (busyLabel != null) return
+        val info = infos[entry.uid]
+        if (info == null) {
+            status = "暂时读不到任务状态，请刷新后重试"
+            return
+        }
+        val workId = workIdOf(entry)
+        val media = runCatching { JSONObject(entry.rawJson).optString("media") }.getOrDefault("")
+        busyLabel = "正在导出…"
+        status = null
+        scope.launch {
+            try {
+                val exports = java.io.File(ParkWorkDownload.downloadDirectory(context), "exports").apply { mkdirs() }
+                val result = withContext(Dispatchers.IO) {
+                    when (media) {
+                        "video" -> {
+                            val chapter = info.completed.firstOrNull() ?: throw IllegalStateException("还没有已完成的视频章节")
+                            "已导出视频：" + ParkWorkDownload.exportVideo(runtime, entry.source, workId, chapter, exports)
+                        }
+                        "comic" -> {
+                            val locale = java.util.Locale.getDefault().toLanguageTag()
+                            val files = ParkWorkDownload.exportComic(runtime, entry.source, workId, format, exports, context.cacheDir, locale, prefs.pdfPages)
+                            "已导出漫画（$format）：${files.joinToString("，")}"
+                        }
+                        "novel", "bundle", "voice" -> throw IllegalStateException("该类型暂不支持原生导出（请用旧版导出）")
+                        else -> throw IllegalStateException("不支持的导出类型：$media")
+                    }
+                }
+                status = result
+                reload++
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (t: Throwable) {
+                status = "导出失败：${sourceErrorText(t)}"
             } finally { busyLabel = null }
         }
     }
@@ -339,7 +458,7 @@ fun DownloadsScreen(
                         Column(Modifier.padding(14.dp)) {
                             Text("离线下载与直播录制", color = colors.onSurface, style = MiuixTheme.textStyles.body1)
                             Text(
-                                "下载任务表与旧 LeePark 共用（download_tasks）。原生通过 Rust enqueueDownload / runDownload 执行收藏作品的漫画与小说整部下载、视频首集下载（多集视频请用旧版）；直播录制由 Rust createRecording/capture 写入应用下载目录，可在本页播放与删除。",
+                                "下载任务表与旧 LeePark 共用（download_tasks）。原生通过 Rust enqueueDownload / runDownload 执行漫画、小说整部与视频全部章节下载（视频线路由 Rust 逐章解析），支持暂停/继续重试（changeDownloadQueue）、导出视频 ZIP 与漫画 CBZ（exportVideoEpisode/exportComic）；仅 WiFi 下载设置会在开始/继续下载时强制检查。直播录制由 Rust createRecording/capture 写入应用下载目录，可在本页播放与删除。",
                                 modifier = Modifier.padding(top = 6.dp),
                                 color = colors.onSurfaceVariantSummary,
                                 style = MiuixTheme.textStyles.footnote1,
@@ -392,8 +511,18 @@ fun DownloadsScreen(
                         ParkCard {
                             Column(Modifier.fillMaxWidth().padding(14.dp)) {
                                 Text(entry.title, color = colors.onSurface, style = MiuixTheme.textStyles.body1, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                val info = infos[entry.uid]
+                                val stateText = if (info != null) {
+                                    buildString {
+                                        append("${entry.source} · ${statusLabel(info.status)}")
+                                        if (info.total > 0uL) append(" · ${info.done}/${info.total}")
+                                        if (info.bytes > 0uL) append(" · ${formatBytes(info.bytes)}")
+                                        if (info.transferActive) append(" · 传输中")
+                                        info.error?.takeIf { it.isNotBlank() }?.let { append(" · $it") }
+                                    }
+                                } else "${entry.source} · ${entry.stateText}"
                                 Text(
-                                    "${entry.source} · ${entry.stateText}",
+                                    stateText,
                                     modifier = Modifier.padding(top = 4.dp),
                                     color = colors.primary,
                                     style = MiuixTheme.textStyles.footnote1,
@@ -406,7 +535,26 @@ fun DownloadsScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    val status = info?.status ?: -1
+                                    if (status == 0 || status == 1) {
+                                        ParkTextButton("暂停", { pauseTask(entry) }, enabled = busyLabel == null)
+                                    }
+                                    if (status == 2 || status == 4) {
+                                        ParkTextButton("继续/重试", { resumeTask(entry) }, enabled = busyLabel == null)
+                                    }
+                                    if (status == 3) {
+                                        val media = runCatching { JSONObject(entry.rawJson).optString("media") }.getOrDefault("")
+                                        if (media == "comic") {
+                                            ParkTextButton("导出 CBZ", { exportTask(entry, ComicFormat.CBZ) }, enabled = busyLabel == null)
+                                            ParkTextButton("导出 PDF", { exportTask(entry, ComicFormat.PDF) }, enabled = busyLabel == null)
+                                        } else {
+                                            ParkTextButton("导出", { exportTask(entry) }, enabled = busyLabel == null)
+                                        }
+                                    }
                                     ParkTextButton("删除任务", { confirmDelete = entry }, color = colors.error)
                                 }
                             }
@@ -661,7 +809,7 @@ fun SettingsScreen(
                 ParkSwitchRow("点击翻页", "点屏幕左右区域翻页", prefs.tapToPage) { prefs.changeTapToPage(it) }
             }
             SettingsSection("视频与短视频") {
-                ParkSwitchRow("弹幕开关", "播放视频时显示弹幕（原生首版仅保存开关与区域，弹幕渲染沿用旧版）", prefs.danmakuOn) { prefs.changeDanmaku(it) }
+                ParkSwitchRow("弹幕开关", "直播聊天弹幕渲染与区域开关（已核查旧 LeePark 点播视频无独立弹幕数据源，仅直播页挂载 LiveChatOverlay）", prefs.danmakuOn) { prefs.changeDanmaku(it) }
                 ParkDivider()
                 ChoiceRow(
                     "弹幕区域",
@@ -693,7 +841,7 @@ fun SettingsScreen(
                 ParkDivider()
                 ParkRow("书库统计", "收藏 ${counts.first} · 历史 ${counts.second} · 下载 ${counts.third}；数据库与旧版共用 park/park.db（schema 10）")
                 ParkDivider()
-                ParkRow("下载执行", "原生首版读取任务列表；下载执行由 :leepark 的 DownloadService 完成，可在旧版界面管理", onClick = { LeeparkLegacyBridge.openLegacy(context) })
+                ParkRow("下载执行", "下载页已支持原生下载/暂停/继续/删除任务与视频/漫画(CBZ/PDF)导出；直播录制可在下载页播放与删除", onClick = { LeeparkLegacyBridge.openLegacy(context) })
             }
             SettingsSection("小说阅读") {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
@@ -1267,18 +1415,135 @@ fun MigrationScreen(
 fun TavernScreen(runtime: LeeParkRuntime, db: ParkDb, prefs: ParkPrefs, onBack: () -> Unit) {
     val colors = MiuixTheme.colorScheme
     val context = LocalContext.current
-    var resources by remember { mutableStateOf<List<ParkDb.TavernResourceRow>>(emptyList()) }
+    val scope = rememberCoroutineScope()
+    var catalog by remember { mutableStateOf<List<uniffi.park_ffi.TavernEntry>>(emptyList()) }
     var sessions by remember { mutableStateOf<List<ParkDb.TavernSessionRow>>(emptyList()) }
     var reload by remember { mutableIntStateOf(0) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
     var activeSession by remember { mutableStateOf<ParkDb.TavernSessionRow?>(null) }
-    var editing by remember { mutableStateOf<ParkDb.TavernResourceRow?>(null) }
+    var editing by remember { mutableStateOf<TavernEditTarget?>(null) }
     var editText by remember { mutableStateOf("") }
     var editError by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var deleteResource by remember { mutableStateOf<uniffi.park_ffi.TavernEntry?>(null) }
+    var deleteSessionTarget by remember { mutableStateOf<ParkDb.TavernSessionRow?>(null) }
+
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null || busy) return@rememberLauncherForActivityResult
+        busy = true; statusMessage = null
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val bytes = (context.contentResolver.openInputStream(uri) ?: throw IllegalStateException("无法读取所选文件")).use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(16384)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            require(out.size() + n <= 12 * 1024 * 1024) { "文件超过 12MB 限制" }
+                            out.write(buf, 0, n)
+                        }
+                        out.toByteArray()
+                    }
+                    runtime.store.importTavernFile(bytes)
+                }
+                statusMessage = "已导入酒馆资源"
+                reload++
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (t: Throwable) {
+                statusMessage = "导入失败：${t.message ?: sourceErrorText(t)}"
+            } finally {
+                busy = false
+            }
+        }
+    }
 
     LaunchedEffect(reload) {
-        withContext(Dispatchers.IO) {
-            resources = db.tavernResources()
-            sessions = db.tavernSessionsFull()
+        loadError = null
+        try {
+            val loaded = withContext(Dispatchers.IO) {
+                val entries = runtime.store.tavernCatalog().filter { it.kind != "session" }
+                    .sortedWith(compareByDescending<uniffi.park_ffi.TavernEntry> { it.pinned }.thenByDescending { it.updatedMs })
+                val sessionRows = db.tavernSessionsFull()
+                entries to sessionRows
+            }
+            catalog = loaded.first
+            sessions = loaded.second
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (t: Throwable) {
+            loadError = "读取酒馆数据失败：${t.message ?: sourceErrorText(t)}"
+        }
+    }
+
+    fun openEditor(uid: String?, kind: String, title: String) {
+        if (busy) return
+        busy = true; statusMessage = null; editError = null
+        scope.launch {
+            try {
+                val editor = withContext(Dispatchers.IO) {
+                    runtime.store.tavernEditor(uid, kind, false)
+                }
+                editing = TavernEditTarget(uid, kind, editor.key, title, editor.content, editor.recovered)
+                editText = runCatching { JSONObject(editor.content).toString(2) }.getOrDefault(editor.content)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (t: Throwable) {
+                statusMessage = "打开编辑器失败：${t.message ?: sourceErrorText(t)}"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun startChat(entry: uniffi.park_ffi.TavernEntry) {
+        if (busy) return
+        busy = true; statusMessage = null
+        scope.launch {
+            try {
+                val row = withContext(Dispatchers.IO) {
+                    val chat = runtime.store.createTavernChat(entry.id, false)
+                    val doc = try { chat.document() } finally { runCatching { chat.close() } }
+                    val obj = runCatching { JSONObject(doc) }.getOrDefault(JSONObject())
+                    val id = obj.optString("id")
+                    require(id.isNotBlank()) { "新会话缺少 id" }
+                    ParkDb.TavernSessionRow(
+                        id = id,
+                        resourceUid = entry.id,
+                        title = obj.optString("title").ifBlank { entry.title },
+                        dataJson = obj.toString(),
+                        updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
+                    )
+                }
+                activeSession = row
+                reload++
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (t: Throwable) {
+                statusMessage = "新建会话失败：${t.message ?: sourceErrorText(t)}"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun togglePin(entry: uniffi.park_ffi.TavernEntry) {
+        if (busy) return
+        busy = true; statusMessage = null
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { runtime.store.pinTavernResource(entry.id, !entry.pinned) }
+                reload++
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (t: Throwable) {
+                statusMessage = "置顶失败：${t.message ?: sourceErrorText(t)}"
+            } finally {
+                busy = false
+            }
         }
     }
 
@@ -1304,86 +1569,231 @@ fun TavernScreen(runtime: LeeParkRuntime, db: ParkDb, prefs: ParkPrefs, onBack: 
                     Column(Modifier.padding(14.dp)) {
                         Text("酒馆本地数据", color = colors.onSurface, style = MiuixTheme.textStyles.body1)
                         Text(
-                            "直接读写与旧版共用的 tavern_resources（card_json 编辑触发 tavern_edits 历史记录）、tavern_sessions（messages 会话）与 tavern_drafts。API 配置优先读取原生 tavern_native_api.json，回退旧版 tavern_api.json 的 Base URL/模型/温度/最大 token；旧版 API Key 存放在 flutter_secure_storage 中无法由原生解密，需要在会话页点「配置」重新输入一次（只写入原生加密存储，不改动旧版配置）。新建角色/导入卡片与高级酒馆功能请使用旧版。",
+                            "通过 Rust 酒馆目录（tavernCatalog）管理角色卡/世界书（character/lorebook）与 tavern_sessions 会话；新建、编辑、置顶、删除、导入与新建角色会话均已接入原生。会话生成使用原生加密 API 配置（旧版 API Key 存于 flutter_secure_storage 无法解密，需在会话页点「配置」重新输入一次）。",
                             modifier = Modifier.padding(top = 6.dp),
                             color = colors.onSurfaceVariantSummary,
                             style = MiuixTheme.textStyles.footnote1,
                         )
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            ParkButton("新建角色卡", { openEditor(null, "character", "新角色卡") }, Modifier.height(40.dp))
+                            ParkButton("新建世界书", { openEditor(null, "lorebook", "新世界书") }, Modifier.height(40.dp), primary = false)
+                            ParkButton("导入文件", {
+                                importLauncher.launch(arrayOf("application/json", "image/png", "text/plain", "application/octet-stream"))
+                            }, Modifier.height(40.dp), enabled = !busy, primary = false)
+                        }
                     }
                 }
             }
-            item("res-title") { ParkSectionTitle("角色卡与资源（${resources.size}）") }
-            if (resources.isEmpty()) item("res-empty") {
-                Text("本地还没有酒馆资源。可在旧版导入角色卡/世界书。", modifier = Modifier.padding(8.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
+            statusMessage?.let { msg ->
+                item("status") {
+                    Text(
+                        msg,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                            .background(colors.secondaryContainer).padding(10.dp),
+                        color = colors.onSecondaryContainer,
+                        style = MiuixTheme.textStyles.footnote1,
+                    )
+                }
+            }
+            loadError?.let { msg ->
+                item("load-error") {
+                    Column(Modifier.fillMaxWidth().padding(8.dp)) {
+                        Text(msg, color = colors.error, style = MiuixTheme.textStyles.footnote1)
+                        ParkButton("重试", { reload++ }, Modifier.padding(top = 6.dp).height(40.dp), primary = false)
+                    }
+                }
+            }
+            item("res-title") { ParkSectionTitle("角色卡与世界书（${catalog.size}）") }
+            if (catalog.isEmpty()) item("res-empty") {
+                Text(
+                    "本地还没有酒馆资源。可点击上方「导入文件」导入角色卡/世界书，或新建后编辑 JSON。",
+                    modifier = Modifier.padding(8.dp),
+                    color = colors.onSurfaceVariantSummary,
+                    style = MiuixTheme.textStyles.footnote1,
+                )
             } else {
-                items(resources.size, key = { "res:${resources[it].uid}" }) { idx ->
-                    val res = resources[idx]
-                    ParkCard(onClick = {
-                        editing = res
-                        editText = runCatching { JSONObject(res.cardJson).toString(2) }.getOrDefault(res.cardJson)
-                        editError = null
-                    }) {
-                        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            ParkIcon("tavern", colors.primary, Modifier.size(22.dp))
-                            Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                                Text(res.title, color = colors.onSurface, style = MiuixTheme.textStyles.body1, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text("${res.kind} · ${res.uid.take(18)}", modifier = Modifier.padding(top = 2.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
+                items(catalog.size, key = { "res:${catalog[it].id}" }) { idx ->
+                    val res = catalog[idx]
+                    ParkCard {
+                        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                ParkIcon("tavern", colors.primary, Modifier.size(22.dp))
+                                Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                    Text(res.title, color = colors.onSurface, style = MiuixTheme.textStyles.body1, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        res.kind + (if (res.pinned) " · 置顶" else "") + " · " + res.id.take(18) +
+                                            if (res.updatedMs > 0) " · ${formatTime(res.updatedMs)}" else "",
+                                        modifier = Modifier.padding(top = 2.dp),
+                                        color = colors.onSurfaceVariantSummary,
+                                        style = MiuixTheme.textStyles.footnote2,
+                                    )
+                                }
                             }
-                            Text("编辑", color = colors.primary, style = MiuixTheme.textStyles.footnote1)
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (res.kind == "character") {
+                                    ParkTextButton("开始对话", { startChat(res) }, enabled = !busy)
+                                }
+                                ParkTextButton("编辑", { openEditor(res.id, res.kind, res.title) }, enabled = !busy)
+                                ParkTextButton(if (res.pinned) "取消置顶" else "置顶", { togglePin(res) }, enabled = !busy)
+                                ParkTextButton("删除", { deleteResource = res }, enabled = !busy, color = colors.error)
+                            }
                         }
                     }
                 }
             }
             item("ses-title") { ParkSectionTitle("会话（${sessions.size}）") }
             if (sessions.isEmpty()) item("ses-empty") {
-                Text("本地还没有酒馆会话。旧版创建/导入的会话会出现在这里，可继续流式对话。", modifier = Modifier.padding(8.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
+                Text(
+                    "本地还没有酒馆会话。在角色卡上点「开始对话」即可新建会话；也可继续旧版会话流式对话。",
+                    modifier = Modifier.padding(8.dp),
+                    color = colors.onSurfaceVariantSummary,
+                    style = MiuixTheme.textStyles.footnote1,
+                )
             } else {
                 listItems(sessions, key = { "ses:${it.id}" }) { row ->
-                    ParkCard(onClick = { activeSession = row }) {
+                    ParkCard {
                         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(row.title, color = colors.onSurface, style = MiuixTheme.textStyles.body1, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                val count = runCatching { JSONObject(row.dataJson).optJSONArray("messages")?.length() ?: 0 }.getOrDefault(0)
-                                Text("$count 条消息 · ${formatTime(row.updatedAt)}", modifier = Modifier.padding(top = 2.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
+                            Row(
+                                Modifier.weight(1f).clickable { activeSession = row },
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(row.title, color = colors.onSurface, style = MiuixTheme.textStyles.body1, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    val count = runCatching { JSONObject(row.dataJson).optJSONArray("messages")?.length() ?: 0 }.getOrDefault(0)
+                                    Text("$count 条消息 · ${formatTime(row.updatedAt)}", modifier = Modifier.padding(top = 2.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
+                                }
+                                ParkIcon("chevron", colors.onSurfaceVariantSummary, Modifier.size(18.dp))
                             }
-                            ParkIcon("chevron", colors.onSurfaceVariantSummary, Modifier.size(18.dp))
+                            ParkTextButton("删除", { deleteSessionTarget = row }, color = colors.error)
                         }
                     }
                 }
             }
         }
-        editing?.let { res ->
-            ParkBottomSheet(true, { editing = null }, title = "编辑卡片：${res.title}") {
+        editing?.let { target ->
+            ParkBottomSheet(true, { if (!saving) { editing = null; editText = ""; editError = null } }, title = "编辑${if (target.kind == "lorebook") "世界书" else "角色卡"}：${target.title}") {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text("JSON 文本（保存时校验格式，触发旧版同款 tavern_edits 历史）", color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2)
+                    Text(
+                        "JSON 文本（保存经 Rust saveTavernCard 校验并触发旧版同款 tavern_edits 历史）" +
+                            if (target.uid == null) " · 新建" else "",
+                        color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote2,
+                    )
                     ParkTextField(
                         editText, { editText = it; editError = null },
                         Modifier.padding(top = 6.dp), label = "card_json",
-                        singleLine = false, maxLines = 14,
+                        singleLine = false, maxLines = 14, enabled = !saving,
                     )
                     editError?.let { Text(it, modifier = Modifier.padding(top = 4.dp), color = colors.error, style = MiuixTheme.textStyles.footnote1) }
                     Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ParkButton("保存", {
+                        ParkButton(if (saving) "保存中…" else "保存", {
+                            if (saving) return@ParkButton
                             val parsed = runCatching { JSONObject(editText) }.getOrNull()
                             if (parsed == null) {
                                 editError = "不是有效的 JSON 对象"
                             } else {
-                                val target = res
                                 val text = parsed.toString()
-                                val ok = db.updateTavernCard(target.uid, text)
-                                if (ok) {
-                                    editing = null
-                                    reload++
-                                } else editError = "保存失败"
+                                saving = true; editError = null
+                                scope.launch {
+                                    try {
+                                        withContext(Dispatchers.IO) {
+                                            // 先同步草稿内容（Rust saveTavernCard 会校验 tavern_drafts 与保存内容一致）。
+                                            if (text != target.initialContent) {
+                                                runtime.store.writeTavernDraft(
+                                                    target.key, text,
+                                                    if (target.recovered) target.initialContent else null,
+                                                )
+                                            }
+                                            runtime.store.saveTavernCard(target.uid, target.kind, target.key, text, false)
+                                        }
+                                        editing = null
+                                        editText = ""
+                                        statusMessage = "已保存：${target.title.ifBlank { target.kind }}"
+                                        reload++
+                                    } catch (cancel: CancellationException) {
+                                        throw cancel
+                                    } catch (t: Throwable) {
+                                        editError = "保存失败：${t.message ?: sourceErrorText(t)}"
+                                    } finally {
+                                        saving = false
+                                    }
+                                }
                             }
-                        }, Modifier.height(42.dp))
-                        ParkButton("取消", { editing = null }, Modifier.height(42.dp), primary = false)
+                        }, Modifier.height(42.dp), enabled = !saving)
+                        ParkButton("取消", { editing = null; editText = ""; editError = null }, Modifier.height(42.dp), enabled = !saving, primary = false)
                     }
                 }
             }
         }
     }
+
+    deleteResource?.let { entry ->
+        ParkDialog(
+            title = "删除已保存的资源？",
+            message = "将删除「${entry.title}」（${entry.kind}）。使用此资源的会话需先删除，否则会提示冲突。",
+            confirm = "删除",
+            onConfirm = {
+                deleteResource = null
+                busy = true; statusMessage = null
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.IO) { runtime.store.deleteTavernResource(entry.id) }
+                        statusMessage = "已删除：${entry.title}"
+                        reload++
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (e: uniffi.park_ffi.StorageException.Conflict) {
+                        statusMessage = "该资源仍被会话引用，请先删除使用它的会话"
+                    } catch (t: Throwable) {
+                        statusMessage = "删除失败：${t.message ?: sourceErrorText(t)}"
+                    } finally {
+                        busy = false
+                    }
+                }
+            },
+            onDismiss = { deleteResource = null },
+        )
+    }
+    deleteSessionTarget?.let { row ->
+        ParkDialog(
+            title = "删除会话？",
+            message = "将删除会话「${row.title}」及其消息记录，不会删除角色卡/世界书资源。",
+            confirm = "删除",
+            onConfirm = {
+                deleteSessionTarget = null
+                busy = true; statusMessage = null
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.IO) { runtime.store.deleteTavernSession(row.id) }
+                        statusMessage = "已删除会话：${row.title}"
+                        reload++
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (t: Throwable) {
+                        statusMessage = "删除会话失败：${t.message ?: sourceErrorText(t)}"
+                    } finally {
+                        busy = false
+                    }
+                }
+            },
+            onDismiss = { deleteSessionTarget = null },
+        )
+    }
 }
+
+private data class TavernEditTarget(
+    val uid: String?,
+    val kind: String,
+    val key: String,
+    val title: String,
+    val initialContent: String,
+    val recovered: Boolean,
+)
 
 @Composable
 private fun TavernChatView(

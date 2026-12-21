@@ -267,6 +267,9 @@ fun DetailScreen(
                         if (downloadBusy) "下载中…" else "下载",
                         {
                             if (!downloadBusy) {
+                                if (prefs.wifiOnly && !ParkWorkDownload.isWifiConnected(context)) {
+                                    android.widget.Toast.makeText(context, "已开启仅 WiFi 下载，请连接 WiFi 后重试", android.widget.Toast.LENGTH_SHORT).show()
+                                } else {
                                 downloadBusy = true
                                 downloadScope.launch {
                                     try {
@@ -282,6 +285,7 @@ fun DetailScreen(
                                     } finally {
                                         downloadBusy = false
                                     }
+                                }
                                 }
                             }
                         },

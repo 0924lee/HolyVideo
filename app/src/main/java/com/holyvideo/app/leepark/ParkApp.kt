@@ -144,6 +144,7 @@ class ParkPrefs(context: Context) {
         private set
     var voiceBackground by mutableStateOf(sp.getBoolean("voiceBackgroundPlayback", initialLegacy.optBoolean("voiceBackgroundPlayback", false)))
         private set
+    val pdfPages: Int = initialLegacy.optInt("pdfPagesPerFile", 300).coerceIn(0, 5000)
 
     private fun legacyUpdate(key: String, value: Any?) {
         runCatching {

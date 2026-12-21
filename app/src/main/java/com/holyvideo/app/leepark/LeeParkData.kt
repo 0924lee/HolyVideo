@@ -388,13 +388,16 @@ class ParkDb(context: Context) : AutoCloseable {
 
 
 
-    data class TavernResourceRow(val uid: String, val kind: String, val title: String, val cardJson: String)
+    data class TavernResourceRow(val uid: String, val kind: String, val title: String, val cardJson: String, val pinned: Boolean = false)
     data class TavernSessionRow(val id: String, val resourceUid: String, val title: String, val dataJson: String, val updatedAt: Long)
 
     fun tavernResources(): List<TavernResourceRow> = readOr(emptyList()) { db ->
         val out = mutableListOf<TavernResourceRow>()
-        db.rawQuery("SELECT uid,kind,COALESCE(json_extract(item_json,'$.title'),uid),card_json FROM tavern_resources ORDER BY saved_at DESC", null).use { c ->
-            while (c.moveToNext()) out.add(TavernResourceRow(c.getString(0), c.getString(1), c.getString(2) ?: c.getString(0), c.getString(3) ?: "{}"))
+        db.rawQuery(
+            "SELECT uid,kind,COALESCE(json_extract(item_json,'$.title'),uid),card_json,COALESCE(json_extract(item_json,'$.tavernPinned')=1,0) FROM tavern_resources ORDER BY saved_at DESC",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) out.add(TavernResourceRow(c.getString(0), c.getString(1), c.getString(2) ?: c.getString(0), c.getString(3) ?: "{}", c.getInt(4) == 1))
         }
         out
     }
@@ -458,6 +461,39 @@ class ParkDb(context: Context) : AutoCloseable {
             while (c.moveToNext()) out.add(TavernSummaryRow(c.getString(0), c.getString(1), c.getString(2) ?: c.getString(0), c.getString(3) ?: ""))
         }
         out
+    }
+
+
+    /** 保存媒体播放位置（秒）到 chapters.position/duration 与 history.position，不覆盖阅读页码。 */
+    fun saveMediaPosition(work: ParkWork, chapterId: String, chapterTitle: String, seconds: Int, durationSeconds: Int? = null): Boolean = write { db ->
+        val now = System.currentTimeMillis()
+        db.execSQL(
+            "INSERT OR IGNORE INTO chapters(source,work_id,chapter_id,title,last_page,page_count,read,date_fetch,position,duration,position_updated_at) VALUES(?,?,?,?,0,0,0,0,0,0,?)",
+            arrayOf<Any?>(work.source, work.id, chapterId, chapterTitle, now),
+        )
+        if (durationSeconds != null && durationSeconds > 0) {
+            db.execSQL(
+                "UPDATE chapters SET position=?, duration=?, position_updated_at=? WHERE source=? AND work_id=? AND chapter_id=?",
+                arrayOf<Any?>(seconds, durationSeconds, now, work.source, work.id, chapterId),
+            )
+        } else {
+            db.execSQL(
+                "UPDATE chapters SET position=?, position_updated_at=? WHERE source=? AND work_id=? AND chapter_id=?",
+                arrayOf<Any?>(seconds, now, work.source, work.id, chapterId),
+            )
+        }
+        db.execSQL(
+            "INSERT OR IGNORE INTO history(source,work_id,time,chapter_id,chapter_title,page,page_count,position) VALUES(?,?,?,?,?,0,0,?)",
+            arrayOf<Any?>(work.source, work.id, now, chapterId, chapterTitle, seconds),
+        )
+        db.execSQL(
+            "UPDATE history SET position=?, chapter_id=?, chapter_title=?, time=? WHERE source=? AND work_id=?",
+            arrayOf<Any?>(seconds, chapterId, chapterTitle, now, work.source, work.id),
+        )
+        db.execSQL(
+            "INSERT OR IGNORE INTO works(source,id,title,cover,json) VALUES(?,?,?,?,?)",
+            arrayOf<Any?>(work.source, work.id, work.title, work.cover, work.rawJson),
+        )
     }
 
     data class SubscriptionRow(

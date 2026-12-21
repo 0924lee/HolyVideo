@@ -55,6 +55,7 @@ import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import uniffi.park_ffi.BrowseMethod
+import uniffi.park_ffi.ManualRead
 
 val parkDomainNames = mapOf(
     "feed" to "吃瓜", "gallery" to "三次元美图", "illustration" to "二次元美图",
@@ -326,6 +327,8 @@ fun SourceBrowseScreen(
     var rankingMode by remember { mutableStateOf(false) }
     var rankOffset by remember { mutableIntStateOf(0) }
     var accountOpen by remember { mutableStateOf(false) }
+    var documentTarget by remember { mutableStateOf<Triple<String, Boolean, String>?>(null) }
+    var confirmation by remember { mutableStateOf<ManualRead?>(null) }
     val scope = rememberCoroutineScope()
     val gridColumns = if (prefs.gridColumns > 0) prefs.gridColumns
     else if (context.resources.configuration.screenWidthDp >= 600) 4 else 2
@@ -364,6 +367,12 @@ fun SourceBrowseScreen(
                     args = JSONArray().put(feedKey).put(option).toString()
                 }
                 runtime.browse(screen.source, method, args)
+            }
+            val manual = result.confirmation
+            if (manual != null) {
+                confirmation?.let { runCatching { it.close() } }
+                confirmation = manual
+                return
             }
             val content = result.content ?: ""
             val parsed = withContext(Dispatchers.Default) { parseBrowseItems(screen.source, content) }
@@ -429,6 +438,68 @@ fun SourceBrowseScreen(
         load(true)
     }
 
+    // 站点返回人工确认要求：用 Rust 提供的隔离验证会话打开可见验证页，通过后 readAgain 重试加载。
+    confirmation?.let { manual ->
+        SiteDocumentContent(
+            runtime = runtime,
+            source = screen.source,
+            address = manual.url(),
+            login = false,
+            title = "完成站点验证",
+            verification = true,
+            obtainSession = { runtime.withRequest { req -> manual.session(req) } },
+            onBack = {
+                runCatching { manual.close() }
+                confirmation = null
+            },
+            onCompleted = {
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            runtime.withRequest { req -> manual.readAgain(req) }
+                        }
+                        runCatching { manual.close() }
+                        confirmation = null
+                        load(true)
+                    } catch (cancel: kotlinx.coroutines.CancellationException) {
+                        throw cancel
+                    } catch (t: Throwable) {
+                        runCatching { manual.close() }
+                        confirmation = null
+                        error = "验证已提交，但重新读取失败：${sourceErrorText(t)}"
+                    }
+                }
+            },
+        )
+        return
+    }
+    val docTarget = documentTarget
+    if (docTarget != null) {
+        SiteDocumentScreen(
+            runtime = runtime,
+            source = screen.source,
+            address = docTarget.first,
+            login = docTarget.second,
+            title = docTarget.third,
+            onBack = { documentTarget = null },
+            onCompleted = { documentTarget = null },
+        )
+        return
+    }
+    fun openVerificationEntry() {
+        val m = manifest
+        val account = m?.optJSONObject("account")
+        val loginUrl = account?.optString("loginUrl").orEmpty()
+        val homepage = m?.optString("homepage").orEmpty()
+        val wantLogin = error?.contains("登录") == true && loginUrl.isNotBlank()
+        val address = if (wantLogin) loginUrl else homepage.ifBlank { loginUrl }
+        if (address.isNotBlank()) {
+            documentTarget = Triple(address, wantLogin, if (wantLogin) "网页登录" else "站点页面/人工验证")
+        } else {
+            accountOpen = true
+        }
+    }
+
     ParkPage(
         title = manifest?.optString("name")?.ifBlank { screen.name } ?: screen.name,
         onBack = onBack,
@@ -442,6 +513,7 @@ fun SourceBrowseScreen(
                     scope.launch { load(true) }
                 }
             })
+            ParkTextButton("登录/验证", { openVerificationEntry() })
             ParkTextButton("账号", { accountOpen = true })
         },
     ) {
@@ -484,7 +556,22 @@ fun SourceBrowseScreen(
             }
             when {
                 loading -> ParkLoading("正在加载 ${screen.name}…")
-                error != null -> ParkError(error ?: "加载失败", onRetry = { scope.launch { load(true) } })
+                error != null -> Column(
+                    Modifier.fillMaxSize().padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        error ?: "加载失败",
+                        color = colors.onSurface,
+                        style = MiuixTheme.textStyles.body1,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                    Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ParkButton("重试", { scope.launch { load(true) } }, Modifier.height(42.dp))
+                        ParkButton("登录/验证", { openVerificationEntry() }, Modifier.height(42.dp), primary = false)
+                    }
+                }
                 items.isEmpty() -> ParkEmpty("没有找到作品，换个关键词或筛选后再试")
                 else -> LazyVerticalGrid(
                     columns = GridCells.Fixed(gridColumns),
@@ -514,27 +601,48 @@ fun SourceBrowseScreen(
                 }
             }
         }
-        if (accountOpen) AccountSheet(runtime, screen.source) { accountOpen = false }
+        if (accountOpen) AccountSheet(
+            runtime = runtime,
+            source = screen.source,
+            onOpenSiteDocument = { address, login, title ->
+                accountOpen = false
+                documentTarget = Triple(address, login, title)
+            },
+        ) { accountOpen = false }
         }
     }
 }
 
 @Composable
-private fun AccountSheet(runtime: LeeParkRuntime, source: String, onDismiss: () -> Unit) {
+private fun AccountSheet(
+    runtime: LeeParkRuntime,
+    source: String,
+    onOpenSiteDocument: (address: String, login: Boolean, title: String) -> Unit = { _, _, _ -> },
+    onDismiss: () -> Unit,
+) {
     val colors = MiuixTheme.colorScheme
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var account by remember { mutableStateOf<uniffi.park_ffi.SiteAccount?>(null) }
+    var manifest by remember { mutableStateOf<JSONObject?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
+    var signingBusy by remember { mutableStateOf(false) }
+    val fieldValues = remember(source) { androidx.compose.runtime.mutableStateMapOf<String, String>() }
     LaunchedEffect(source, reload) {
         loading = true; error = null
         try {
-            account = withContext(Dispatchers.IO) {
-                runtime.withRequest { req -> runtime.source.siteAccount(source, req) }
+            val loaded = withContext(Dispatchers.IO) {
+                val manifestObj = runCatching { JSONObject(runtime.sourceManifestJson(source)) }.getOrNull()
+                val acc = runCatching {
+                    runtime.withRequest { req -> runtime.source.siteAccount(source, req) }
+                }.getOrNull()
+                manifestObj to acc
             }
+            manifest = loaded.first
+            account = loaded.second
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
         } catch (t: Throwable) {
@@ -548,18 +656,117 @@ private fun AccountSheet(runtime: LeeParkRuntime, source: String, onDismiss: () 
                 error != null -> Text(error ?: "", color = colors.error, style = MiuixTheme.textStyles.footnote1)
                 else -> {
                     val acc = account
-                    if (acc == null) Text("该站点未提供账号接口", color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
-                    else {
+                    val accountSpec = manifest?.optJSONObject("account")
+                    val title = accountSpec?.optString("title").orEmpty().ifBlank { "站点账号" }
+                    if (acc == null) {
+                        Text("该站点未提供账号接口，或读取账号状态失败", color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
+                    } else {
                         Text(
                             if (acc.loggedIn) "已登录${if (acc.name.isNotBlank()) "：${acc.name}" else ""}" else "当前未登录",
                             color = colors.onSurface,
                             style = MiuixTheme.textStyles.body1,
                         )
                         Text(
-                            if (acc.configured) "该站点已声明账号能力；原生提供状态查看与退出登录，表单登录/验证码仍由旧版界面完成。" else "该站点未声明账号配置。",
+                            if (acc.configured) "$title · 已声明账号能力" else "该站点未声明账号配置。",
                             modifier = Modifier.padding(top = 4.dp),
                             color = colors.onSurfaceVariantSummary,
                             style = MiuixTheme.textStyles.footnote1,
+                        )
+                    }
+                    accountSpec?.optString("hint")?.takeIf { it.isNotBlank() }?.let { hint ->
+                        Text(
+                            hint,
+                            modifier = Modifier.padding(top = 4.dp),
+                            color = colors.onSurfaceVariantSummary,
+                            style = MiuixTheme.textStyles.footnote2,
+                        )
+                    }
+                    val fields = accountSpec?.optJSONArray("fields")?.let { arr ->
+                        (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+                    }.orEmpty()
+                    val loginUrl = accountSpec?.optString("loginUrl").orEmpty()
+                    val homepage = manifest?.optString("homepage").orEmpty()
+                    val signed = acc?.loggedIn == true
+                    if (!signed && (loginUrl.isNotBlank() || homepage.isNotBlank())) {
+                        Row(
+                            Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (loginUrl.isNotBlank()) {
+                                ParkButton("网页登录", {
+                                    onOpenSiteDocument(loginUrl, true, title.ifBlank { "网页登录" })
+                                }, Modifier.height(42.dp))
+                            }
+                            if (homepage.isNotBlank()) {
+                                ParkButton("站点页面/验证", {
+                                    onOpenSiteDocument(homepage, false, "站点页面")
+                                }, Modifier.height(42.dp), primary = false)
+                            }
+                        }
+                    }
+                    if (!signed && fields.isNotEmpty()) {
+                        Text(
+                            "原生登录表单（登录信息会发送给原站，会话保存在本机隔离分区）",
+                            modifier = Modifier.padding(top = 10.dp),
+                            color = colors.onSurface,
+                            style = MiuixTheme.textStyles.body2,
+                        )
+                        fields.forEach { field ->
+                            val key = field.optString("key")
+                            if (key.isBlank()) return@forEach
+                            val label = field.optString("label").ifBlank { key } +
+                                if (field.optBoolean("optional", false)) "（可选）" else ""
+                            ParkTextField(
+                                fieldValues[key].orEmpty(),
+                                { value -> fieldValues[key] = value; message = null },
+                                Modifier.fillMaxWidth().padding(top = 6.dp),
+                                label = label,
+                                enabled = !signingBusy,
+                                singleLine = true,
+                            )
+                        }
+                        ParkButton(
+                            if (signingBusy) "正在登录…" else "登录",
+                            {
+                                val values = fields.associate { field ->
+                                    val key = field.optString("key")
+                                    key to fieldValues[key].orEmpty().trim()
+                                }.filterKeys { it.isNotBlank() }
+                                val missing = fields.filter { field ->
+                                    val key = field.optString("key")
+                                    key.isNotBlank() && !field.optBoolean("optional", false) && values[key].isNullOrEmpty()
+                                }
+                                if (missing.isNotEmpty()) {
+                                    message = "请填写必填字段：${missing.joinToString("、") { it.optString("label").ifBlank { it.optString("key") } }}"
+                                } else if (signingBusy) Unit else {
+                                    signingBusy = true; message = null
+                                    scope.launch {
+                                        try {
+                                            val result = withContext(Dispatchers.IO) {
+                                                runtime.withRequest { req -> runtime.source.signIn(source, values, req) }
+                                            }
+                                            account = result
+                                            fieldValues.clear()
+                                            message = if (result.loggedIn) "登录成功${if (result.name.isNotBlank()) "：${result.name}" else ""}" else "登录已提交，但站点尚未确认登录状态"
+                                            reload++
+                                        } catch (cancel: kotlinx.coroutines.CancellationException) {
+                                            throw cancel
+                                        } catch (t: Throwable) {
+                                            message = "登录失败：${t.message ?: sourceErrorText(t)}"
+                                        } finally { signingBusy = false }
+                                    }
+                                }
+                            },
+                            Modifier.padding(top = 8.dp).height(42.dp),
+                            enabled = !signingBusy,
+                        )
+                    }
+                    if (accountSpec == null) {
+                        Text(
+                            "该站点未提供账号清单，无法显示登录表单；网页登录或人工验证入口仍可在上方/旧版中使用。",
+                            modifier = Modifier.padding(top = 4.dp),
+                            color = colors.onSurfaceVariantSummary,
+                            style = MiuixTheme.textStyles.footnote2,
                         )
                     }
                 }
@@ -580,7 +787,7 @@ private fun AccountSheet(runtime: LeeParkRuntime, source: String, onDismiss: () 
                         }
                     }, Modifier.height(42.dp), primary = false)
                 }
-                ParkButton("旧版登录/管理", { LeeparkLegacyBridge.openLegacy(context) }, Modifier.height(42.dp), primary = false)
+                ParkButton("旧版账号管理", { LeeparkLegacyBridge.openLegacy(context) }, Modifier.height(42.dp), primary = false)
                 ParkButton("关闭", onDismiss, Modifier.height(42.dp), primary = false)
             }
         }
@@ -784,8 +991,8 @@ private fun SearchRow(work: ParkWork, sourceName: String, runtime: LeeParkRuntim
 fun sourceErrorText(t: Throwable): String = when (t) {
     is uniffi.park_ffi.SourceFailure.Network, is uniffi.park_ffi.SourceFailure.Connection -> "网络连接失败，请检查网络或代理"
     is uniffi.park_ffi.SourceFailure.Timeout, is uniffi.park_ffi.SourceFailure.ReceiveTimeout -> "请求超时，请稍后重试"
-    is uniffi.park_ffi.SourceFailure.ConfirmationRequired -> "站点需要浏览器确认，原生首版暂不支持，请打开旧版界面"
-    is uniffi.park_ffi.SourceFailure.LoginRequired -> "该站点需要登录，请打开旧版界面完成登录"
+    is uniffi.park_ffi.SourceFailure.ConfirmationRequired -> "站点需要人工验证（人机确认/浏览器验证）；请在本页点击「登录/验证」打开验证页完成"
+    is uniffi.park_ffi.SourceFailure.LoginRequired -> "该站点需要登录；请在本页点击「账号」使用登录表单/网页登录，或点击「登录/验证」"
     is uniffi.park_ffi.SourceFailure.Dns -> "域名解析失败"
     is uniffi.park_ffi.SourceFailure.Cancelled -> "请求已取消"
     is uniffi.park_ffi.SourceFailure.FirewallBlocked -> "站点拒绝了当前网络的访问"
