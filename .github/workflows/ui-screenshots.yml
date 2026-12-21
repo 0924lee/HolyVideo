@@ -684,7 +684,7 @@ jobs:
           function Write-Diag([string]$message) {
             $line = "[{0}] {1}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff zzz'), $message
             Add-Content -Path $diagLog -Value $line -Encoding UTF8
-            Write-Output $line
+            Write-Host $line
           }
 
           Add-Type -AssemblyName System.Drawing
@@ -970,22 +970,165 @@ jobs:
             }
           }
 
-          function Stop-LeeparkProcessAndCollect($proc, $stdoutTask, $stderrTask, [string]$logPath, [datetime]$startedAt) {
+          function Get-LeeparkProcessState([int]$processId) {
+            $lines = @()
+            try {
+              $p = Get-Process -Id $processId -ErrorAction Stop
+              $threadCount = 0
+              try { $threadCount = $p.Threads.Count } catch {}
+              $lines += ("Process pid={0} name={1} responding={2} cpu={3} workingSet={4} privateBytes={5} handles={6} threads={7}" -f $p.Id, $p.ProcessName, $p.Responding, $p.CPU, $p.WorkingSet64, $p.PrivateMemorySize64, $p.HandleCount, $threadCount)
+            } catch {
+              $lines += ("Process pid={0} query failed: {1}" -f $processId, $_.Exception.Message)
+            }
+            try {
+              $wmi = Get-CimInstance Win32_Process -Filter ("ProcessId={0}" -f $processId) -ErrorAction Stop
+              if ($wmi -ne $null) {
+                $lines += ("WMI pid={0} parentPid={1} threads={2} handles={3} workingSetSize={4} pageFileUsage={5} commandLine={6}" -f $wmi.ProcessId, $wmi.ParentProcessId, $wmi.ThreadCount, $wmi.HandleCount, $wmi.WorkingSetSize, $wmi.PageFileUsage, $wmi.CommandLine)
+              }
+            } catch {
+              $lines += ("WMI query failed: " + $_.Exception.Message)
+            }
+            try {
+              $children = @(Get-CimInstance Win32_Process -Filter ("ParentProcessId={0}" -f $processId) -ErrorAction SilentlyContinue)
+              if ($children.Count -eq 0) {
+                $lines += "Child processes: none"
+              } else {
+                foreach ($child in $children) {
+                  $lines += ("Child pid={0} name={1} commandLine={2}" -f $child.ProcessId, $child.Name, $child.CommandLine)
+                }
+              }
+            } catch {
+              $lines += ("Child process query failed: " + $_.Exception.Message)
+            }
+            return ($lines -join "`n")
+          }
+
+          function Export-LeeparkDiagnostics([string]$sharedDataDir, [string]$outDir, [string]$label, [string]$logPath, [int]$processId) {
+            $dataDir = Join-Path $sharedDataDir 'park'
+            $logsDir = Join-Path $dataDir 'logs'
+            $captured = @()
+            try {
+              if (Test-Path $logsDir) {
+                foreach ($file in @(Get-ChildItem -Path $logsDir -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
+                  $dest = Join-Path $outDir ("leepark-{0}-{1}" -f $label, $file.Name)
+                  try {
+                    Copy-Item -Path $file.FullName -Destination $dest -Force -ErrorAction Stop
+                    $captured += $file.Name
+                    Write-LeeparkFlutterLog $logPath ("diagnostic log snapshot ({0}): {1} bytes={2} file={3}" -f $label, $file.Name, $file.Length, $dest)
+                  } catch {
+                    Write-LeeparkFlutterLog $logPath ("failed to copy diagnostic log {0} ({1}): {2}" -f $file.FullName, $label, $_.Exception.Message)
+                  }
+                }
+              } else {
+                Write-LeeparkFlutterLog $logPath ("diagnostic log directory not found yet ({0}): {1}" -f $label, $logsDir)
+              }
+              if ($captured.Count -eq 0) {
+                Write-LeeparkFlutterLog $logPath ("no LeePark log files available at snapshot {0}" -f $label)
+              }
+              $listingPath = Join-Path $outDir ("leepark-data-files-{0}.txt" -f $label)
+              $listing = @()
+              $listing += ("sharedDataDir={0}" -f $sharedDataDir)
+              $listing += ("dataDir={0}" -f $dataDir)
+              $listing += ("capturedAt={0}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff zzz'))
+              if (Test-Path $sharedDataDir) {
+                foreach ($item in @(Get-ChildItem -Path $sharedDataDir -Recurse -Force -ErrorAction SilentlyContinue | Sort-Object FullName)) {
+                  $relative = $item.FullName
+                  if ($relative.StartsWith($sharedDataDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $relative = $relative.Substring($sharedDataDir.Length)
+                    if ($relative.StartsWith('\') -or $relative.StartsWith('/')) {
+                      $relative = $relative.Substring(1)
+                    }
+                  }
+                  if ($item.PSIsContainer) {
+                    $listing += ("DIR  {0}" -f $relative)
+                  } else {
+                    $size = 0
+                    try { $size = $item.Length } catch {}
+                    $listing += ("FILE {0} bytes={1} modified={2}" -f $relative, $size, $item.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'))
+                  }
+                }
+              } else {
+                $listing += "sharedDataDir does not exist"
+              }
+              $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+              [System.IO.File]::WriteAllLines($listingPath, [string[]]$listing, $utf8NoBom)
+              Write-LeeparkFlutterLog $logPath ("data directory listing ({0}): {1}" -f $label, $listingPath)
+            } catch {
+              Write-LeeparkFlutterLog $logPath ("failed to export data directory diagnostics ({0}): {1}" -f $label, $_.Exception.Message)
+            }
+            if ($processId -gt 0) {
+              try {
+                $state = Get-LeeparkProcessState $processId
+                $statePath = Join-Path $outDir ("leepark-process-state-{0}.txt" -f $label)
+                $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+                [System.IO.File]::WriteAllText($statePath, ($state + "`n"), $utf8NoBom)
+                Write-LeeparkFlutterLog $logPath ("process state ({0}) saved to {1}:`n{2}" -f $label, $statePath, $state)
+              } catch {
+                Write-LeeparkFlutterLog $logPath ("failed to collect process state ({0}): {1}" -f $label, $_.Exception.Message)
+              }
+            }
+          }
+
+          function Show-LeeparkStartupState([string]$sharedDataDir, [string]$logPath, [string]$label) {
+            $runtimeLog = Join-Path (Join-Path $sharedDataDir 'park') 'logs\runtime.log'
+            if (-not (Test-Path $runtimeLog)) {
+              Write-LeeparkFlutterLog $logPath ("startup state ({0}): runtime.log not found at {1}" -f $label, $runtimeLog)
+              return $false
+            }
+            $sessionFound = $false
+            $started = @()
+            $succeeded = @()
+            $errorCount = 0
+            $lineCount = 0
+            $lastEvent = ''
+            try {
+              $rawLines = @(Get-Content -Path $runtimeLog -ErrorAction Stop)
+              foreach ($line in $rawLines) {
+                if (-not $line -or $line.Trim().Length -eq 0) { continue }
+                $lineCount++
+                try {
+                  $entry = $line | ConvertFrom-Json
+                  if ($entry -eq $null -or $entry.fields -eq $null) { continue }
+                  $f = $entry.fields
+                  $lastEvent = ("event={0} attempt={1} outcome={2} elapsedMs={3} level={4} type={5}" -f $f.event, $f.attempt, $f.outcome, $f.elapsedMs, $f.level, $f.type)
+                  if ($f.event -eq 'session') { $sessionFound = $true }
+                  if ($f.event -eq 'startup_step') {
+                    if ($f.outcome -eq 'started') { $started += [string]$f.attempt }
+                    if ($f.outcome -eq 'success') { $succeeded += [string]$f.attempt }
+                  }
+                  if ($f.level -eq 'normal' -and (@('crash', 'startup', 'startup_deferred', 'log_storage') -contains [string]$f.event)) { $errorCount++ }
+                } catch {}
+              }
+            } catch {
+              Write-LeeparkFlutterLog $logPath ("failed to read runtime.log ({0}): {1}" -f $label, $_.Exception.Message)
+              return $false
+            }
+            $startedText = $started -join ','
+            $succeededText = $succeeded -join ','
+            Write-LeeparkFlutterLog $logPath ("startup state ({0}): session={1} jsonLines={2} started=[{3}] succeeded=[{4}] errors={5} last=({6})" -f $label, $sessionFound, $lineCount, $startedText, $succeededText, $errorCount, $lastEvent)
+            $done = $false
+            foreach ($attempt in $succeeded) {
+              if ($attempt -eq '15') { $done = $true; break }
+            }
+            return $done
+          }
+
+          function Stop-LeeparkProcessAndCollect($proc, $stdoutTask, $stderrTask, [string]$logPath, [datetime]$startedAt, [string]$sharedDataDir, [string]$outDir) {
             $wasAlive = $false
             try { $proc.Refresh(); $wasAlive = -not $proc.HasExited } catch {}
             Write-LeeparkFlutterLog $logPath ("leepark.exe still running before close: {0}" -f $wasAlive)
+            Export-LeeparkDiagnostics $sharedDataDir $outDir 'final' $logPath $proc.Id
+            [void](Show-LeeparkStartupState $sharedDataDir $logPath 'final')
             if ($wasAlive) {
               try {
-                $closed = $proc.CloseMainWindow()
-                Write-LeeparkFlutterLog $logPath ("CloseMainWindow requested={0}" -f $closed)
-                $exitedGracefully = $proc.WaitForExit(3000)
-                if (-not $exitedGracefully) {
-                  Write-LeeparkFlutterLog $logPath "leepark.exe did not close within 3s, killing it"
+                $proc.Refresh()
+                if (-not $proc.HasExited) {
+                  Write-LeeparkFlutterLog $logPath "terminating leepark.exe with Kill() (CI cleanup; avoids flutter_windows.dll close-time crash path)"
                   try { $proc.Kill() } catch { Write-LeeparkFlutterLog $logPath ("Kill failed: " + $_.Exception.Message) }
                   try { [void]$proc.WaitForExit(3000) } catch {}
                 }
               } catch {
-                Write-LeeparkFlutterLog $logPath ("failed to close leepark.exe: " + $_.Exception.Message)
+                Write-LeeparkFlutterLog $logPath ("failed to stop leepark.exe: " + $_.Exception.Message)
                 try { if (-not $proc.HasExited) { $proc.Kill() } } catch {}
               }
               try {
@@ -1013,6 +1156,123 @@ jobs:
             Write-LeeparkProcessOutput $proc $stdoutTask $stderrTask $logPath
             Write-LeeparkEventLog $logPath $startedAt
             try { $proc.Dispose() } catch {}
+          }
+
+          function Save-LeeparkWindowCapture([IntPtr]$windowHandle, [string]$label, [string]$outDir, [string]$logPath, [string]$fileNameBase) {
+            $result = [pscustomobject]@{
+              Label = $label
+              PrimaryPath = $null
+              PrimaryStats = $null
+              PrintPath = $null
+              ScreenPath = $null
+              Source = ''
+            }
+            $rect = New-Object HolyVideoLeeparkCapture.NativeMethods+RECT
+            $gotRect = [HolyVideoLeeparkCapture.NativeMethods]::GetWindowRect($windowHandle, [ref]$rect)
+            if (-not $gotRect) {
+              Write-LeeparkFlutterLog $logPath ("GetWindowRect failed at {0}; cannot capture" -f $label)
+              return $result
+            }
+            $w = $rect.Right - $rect.Left
+            $h = $rect.Bottom - $rect.Top
+            $visible = $false
+            try { $visible = [HolyVideoLeeparkCapture.NativeMethods]::IsWindowVisible($windowHandle) } catch {}
+            Write-LeeparkFlutterLog $logPath ("capture window state ({0}): size={1}x{2} visible={3} pos={4},{5}" -f $label, $w, $h, $visible, $rect.Left, $rect.Top)
+            if ($w -le 0 -or $h -le 0) {
+              Write-LeeparkFlutterLog $logPath ("invalid window size at {0}: {1}x{2}" -f $label, $w, $h)
+              return $result
+            }
+            $printPath = Join-Path $outDir ("{0}-printwindow.png" -f $fileNameBase)
+            $screenPath = Join-Path $outDir ("{0}-screen.png" -f $fileNameBase)
+            $primaryPng = Join-Path $outDir ("{0}.png" -f $fileNameBase)
+            Remove-Item $printPath, $screenPath, $primaryPng -ErrorAction SilentlyContinue
+
+            try {
+              $bmp = New-Object -TypeName System.Drawing.Bitmap -ArgumentList $w, $h
+              $graphics = [System.Drawing.Graphics]::FromImage($bmp)
+              $hdc = $graphics.GetHdc()
+              $printOk = [HolyVideoLeeparkCapture.NativeMethods]::PrintWindow($windowHandle, $hdc, 2)
+              $graphics.ReleaseHdc($hdc)
+              $graphics.Dispose()
+              $bmp.Save($printPath, [System.Drawing.Imaging.ImageFormat]::Png)
+              $bmp.Dispose()
+              Write-LeeparkFlutterLog $logPath ("PrintWindow(PW_RENDERFULLCONTENT) done at {0} success={1} file={2}" -f $label, $printOk, $printPath)
+            } catch {
+              Write-LeeparkFlutterLog $logPath ("PrintWindow capture failed at {0}: {1}" -f $label, $_.Exception.Message)
+            }
+
+            try {
+              $virtual = [System.Windows.Forms.SystemInformation]::VirtualScreen
+              $srcLeft = [Math]::Max($virtual.Left, $rect.Left)
+              $srcTop = [Math]::Max($virtual.Top, $rect.Top)
+              $srcRight = [Math]::Min($virtual.Right, $rect.Right)
+              $srcBottom = [Math]::Min($virtual.Bottom, $rect.Bottom)
+              $srcW = $srcRight - $srcLeft
+              $srcH = $srcBottom - $srcTop
+              if ($srcW -gt 0 -and $srcH -gt 0) {
+                $bmp2 = New-Object -TypeName System.Drawing.Bitmap -ArgumentList $srcW, $srcH
+                $graphics2 = [System.Drawing.Graphics]::FromImage($bmp2)
+                $graphics2.CopyFromScreen($srcLeft, $srcTop, 0, 0, (New-Object -TypeName System.Drawing.Size -ArgumentList $srcW, $srcH))
+                $graphics2.Dispose()
+                $bmp2.Save($screenPath, [System.Drawing.Imaging.ImageFormat]::Png)
+                $bmp2.Dispose()
+                Write-LeeparkFlutterLog $logPath ("CopyFromScreen done at {0} {1}x{2} from {3},{4} file={5}" -f $label, $srcW, $srcH, $srcLeft, $srcTop, $screenPath)
+              } else {
+                Write-LeeparkFlutterLog $logPath ("CopyFromScreen skipped at {0}: window is outside virtual screen {1}" -f $label, $virtual)
+              }
+            } catch {
+              Write-LeeparkFlutterLog $logPath ("CopyFromScreen capture failed at {0}: {1}" -f $label, $_.Exception.Message)
+            }
+
+            $printStats = $null
+            $screenStats = $null
+            if (Test-Path $printPath) {
+              $printStats = Get-PngStats $printPath
+              Write-LeeparkFlutterLog $logPath ("PrintWindow pixel stats ({0}): {1}" -f $label, (Format-PngStats $printStats))
+            }
+            if (Test-Path $screenPath) {
+              $screenStats = Get-PngStats $screenPath
+              Write-LeeparkFlutterLog $logPath ("screen capture pixel stats ({0}): {1}" -f $label, (Format-PngStats $screenStats))
+            }
+            $printUsable = ($printStats -ne $null) -and (-not $printStats.LikelyBlank) -and (-not $printStats.Error)
+            $screenUsable = ($screenStats -ne $null) -and (-not $screenStats.LikelyBlank) -and (-not $screenStats.Error)
+            $primaryPath = $null
+            $primarySource = ''
+            if ($printUsable -and $screenUsable) {
+              if ($screenStats.NonDominantRatio -gt $printStats.NonDominantRatio) {
+                $primaryPath = $screenPath
+                $primarySource = 'screen'
+              } else {
+                $primaryPath = $printPath
+                $primarySource = 'printwindow'
+              }
+            } elseif ($printUsable) {
+              $primaryPath = $printPath
+              $primarySource = 'printwindow'
+            } elseif ($screenUsable) {
+              $primaryPath = $screenPath
+              $primarySource = 'screen'
+            } elseif (Test-Path $printPath) {
+              $primaryPath = $printPath
+              $primarySource = 'printwindow(blank)'
+            } elseif (Test-Path $screenPath) {
+              $primaryPath = $screenPath
+              $primarySource = 'screen(blank)'
+            }
+
+            if ($primaryPath) {
+              Copy-Item -Path $primaryPath -Destination $primaryPng -Force
+              $primaryStats = Get-PngStats $primaryPng
+              Write-LeeparkFlutterLog $logPath ("capture frame {0} saved: {1} (source={2}) {3}" -f $label, $primaryPng, $primarySource, (Format-PngStats $primaryStats))
+              $result.PrimaryPath = $primaryPng
+              $result.PrimaryStats = $primaryStats
+              $result.Source = $primarySource
+            } else {
+              Write-LeeparkFlutterLog $logPath ("no LeePark Flutter screenshot file was generated at {0}" -f $label)
+            }
+            $result.PrintPath = $printPath
+            $result.ScreenPath = $screenPath
+            return $result
           }
 
           function Invoke-LeeparkFlutterCapture([string]$hostExePath, [string]$outDir) {
@@ -1045,6 +1305,12 @@ jobs:
               throw "bundled LeePark executable not found: $leeparkExe"
             }
             New-Item -ItemType Directory -Force -Path $sharedDataDir | Out-Null
+            $parkDataDir = Join-Path $sharedDataDir 'park'
+            New-Item -ItemType Directory -Force -Path $parkDataDir | Out-Null
+            $logPrefsPath = Join-Path $parkDataDir 'log_preferences.json'
+            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+            [System.IO.File]::WriteAllText($logPrefsPath, '{"persistent":false,"debugNextLaunch":true}', $utf8NoBom)
+            Write-LeeparkFlutterLog $logPath ("enabled next-launch debug logging via {0}" -f $logPrefsPath)
 
             $psi = New-Object System.Diagnostics.ProcessStartInfo
             $psi.FileName = $leeparkExe
@@ -1090,14 +1356,14 @@ jobs:
 
             if ($exitedEarly) {
               Write-LeeparkFlutterLog $logPath ("leepark.exe exited before a window appeared after {0:n1}s" -f $startWatch.Elapsed.TotalSeconds)
-              Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt
+              Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt $sharedDataDir $outDir
               throw "LeePark Flutter process exited early; output and log kept at: $logPath"
             }
             if ($hwnd -eq [IntPtr]::Zero) {
               $stillAlive = $false
               try { $proc.Refresh(); $stillAlive = -not $proc.HasExited } catch {}
               Write-LeeparkFlutterLog $logPath ("leepark.exe did not expose a capturable window within {0}s; processAlive={1}" -f $windowDeadlineSeconds, $stillAlive)
-              Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt
+              Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt $sharedDataDir $outDir
               throw "LeePark Flutter window not found; log kept at: $logPath"
             }
 
@@ -1126,148 +1392,98 @@ jobs:
               [void][HolyVideoLeeparkCapture.NativeMethods]::SetForegroundWindow($hwnd)
             } catch {}
 
-            # Wait for Flutter first frame rendering and local database init to finish.
-            $frameWaitSeconds = 15
-            $exitDuringWait = $false
-            for ($i = 0; $i -lt $frameWaitSeconds; $i++) {
-              Start-Sleep -Seconds 1
-              try {
-                $proc.Refresh()
-                if ($proc.HasExited) { $exitDuringWait = $true; break }
-              } catch {}
-            }
-            if ($exitDuringWait) {
-              Write-LeeparkFlutterLog $logPath "leepark.exe exited while waiting for Flutter first frame"
-              Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt
-              throw "LeePark Flutter process exited while waiting for first frame; log kept at: $logPath"
+            # Capture multiple time points to distinguish slow startup from a stuck startup.
+            $capturePoints = @(15, 45, 90)
+            $captureLabels = @('15s', '45s', '90s')
+            $allCaptures = @()
+            for ($i = 0; $i -lt $capturePoints.Count; $i++) {
+              $targetSeconds = [double]$capturePoints[$i]
+              $label = $captureLabels[$i]
+              $exitDuringWait = $false
+              while ($startWatch.Elapsed.TotalSeconds -lt $targetSeconds) {
+                Start-Sleep -Milliseconds 500
+                try {
+                  $proc.Refresh()
+                  if ($proc.HasExited) { $exitDuringWait = $true; break }
+                } catch {}
+              }
+              if ($exitDuringWait) {
+                Write-LeeparkFlutterLog $logPath ("leepark.exe exited before capture point {0} after {1:n1}s" -f $label, $startWatch.Elapsed.TotalSeconds)
+                Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt $sharedDataDir $outDir
+                throw ("LeePark Flutter process exited before capture point {0}; log kept at: {1}" -f $label, $logPath)
+              }
+
+              $aliveBeforeCapture = $false
+              try { $proc.Refresh(); $aliveBeforeCapture = -not $proc.HasExited } catch {}
+              if (-not $aliveBeforeCapture) {
+                Write-LeeparkFlutterLog $logPath ("leepark.exe is no longer running before capture point {0}" -f $label)
+                Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt $sharedDataDir $outDir
+                throw ("LeePark Flutter process exited before capture point {0}; log kept at: {1}" -f $label, $logPath)
+              }
+
+              $captureTitle = ''
+              try { $proc.Refresh(); $captureTitle = $proc.MainWindowTitle } catch {}
+              Write-LeeparkFlutterLog $logPath ("capture point {0}: elapsed={1:n1}s processAlive=yes title='{2}'" -f $label, $startWatch.Elapsed.TotalSeconds, $captureTitle)
+              $frameBase = "10-leepark-flutter-" + $label
+              $cap = Save-LeeparkWindowCapture $hwnd $label $outDir $logPath $frameBase
+              if ($cap -ne $null -and $cap.PrimaryPath -ne $null) {
+                $allCaptures += $cap
+              }
+              Export-LeeparkDiagnostics $sharedDataDir $outDir $label $logPath $proc.Id
+              [void](Show-LeeparkStartupState $sharedDataDir $logPath $label)
             }
 
-            try { $proc.Refresh() } catch {}
-            $aliveBeforeCapture = $false
-            try { $aliveBeforeCapture = -not $proc.HasExited } catch {}
-            if (-not $aliveBeforeCapture) {
-              Write-LeeparkFlutterLog $logPath "leepark.exe is no longer running before capture"
-              Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt
-              throw "LeePark Flutter process exited before capture; log kept at: $logPath"
+            $primaryCapture = $null
+            foreach ($cap in $allCaptures) {
+              if ($cap.PrimaryStats -ne $null -and (-not $cap.PrimaryStats.Error) -and (-not $cap.PrimaryStats.LikelyBlank)) {
+                $primaryCapture = $cap
+              }
             }
-
-            $captureTitle = ''
-            try { $captureTitle = $proc.MainWindowTitle } catch {}
-            $rect = New-Object HolyVideoLeeparkCapture.NativeMethods+RECT
-            $gotRect = [HolyVideoLeeparkCapture.NativeMethods]::GetWindowRect($hwnd, [ref]$rect)
-            if (-not $gotRect) {
-              Write-LeeparkFlutterLog $logPath "GetWindowRect failed; cannot capture window"
-              Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt
-              throw "failed to read LeePark Flutter window rect; log kept at: $logPath"
+            if ($primaryCapture -eq $null -and $allCaptures.Count -gt 0) {
+              $primaryCapture = $allCaptures[$allCaptures.Count - 1]
             }
-            $w = $rect.Right - $rect.Left
-            $h = $rect.Bottom - $rect.Top
-            $visible = $false
-            try { $visible = [HolyVideoLeeparkCapture.NativeMethods]::IsWindowVisible($hwnd) } catch {}
-            Write-LeeparkFlutterLog $logPath ("capture window state: processAlive=yes title='{0}' hwnd=0x{1:X} size={2}x{3} visible={4} pos={5},{6}" -f $captureTitle, $hwnd.ToInt64(), $w, $h, $visible, $rect.Left, $rect.Top)
-            if ($w -le 0 -or $h -le 0) {
-              Write-LeeparkFlutterLog $logPath ("invalid window size: {0}x{1}" -f $w, $h)
-              Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt
-              throw "invalid LeePark Flutter window size; log kept at: $logPath"
-            }
-
-            $printPath = Join-Path $outDir '10-leepark-flutter-printwindow.png'
-            $screenPath = Join-Path $outDir '10-leepark-flutter-screen.png'
             $primaryPng = Join-Path $outDir '10-leepark-flutter.png'
-            Remove-Item $printPath, $screenPath, $primaryPng -ErrorAction SilentlyContinue
-
-            try {
-              $bmp = New-Object -TypeName System.Drawing.Bitmap -ArgumentList $w, $h
-              $graphics = [System.Drawing.Graphics]::FromImage($bmp)
-              $hdc = $graphics.GetHdc()
-              $printOk = [HolyVideoLeeparkCapture.NativeMethods]::PrintWindow($hwnd, $hdc, 2)
-              $graphics.ReleaseHdc($hdc)
-              $graphics.Dispose()
-              $bmp.Save($printPath, [System.Drawing.Imaging.ImageFormat]::Png)
-              $bmp.Dispose()
-              Write-LeeparkFlutterLog $logPath ("PrintWindow(PW_RENDERFULLCONTENT) done success={0} file={1}" -f $printOk, $printPath)
-            } catch {
-              Write-LeeparkFlutterLog $logPath ("PrintWindow capture failed: " + $_.Exception.Message)
-            }
-
-            try {
-              $virtual = [System.Windows.Forms.SystemInformation]::VirtualScreen
-              $srcLeft = [Math]::Max($virtual.Left, $rect.Left)
-              $srcTop = [Math]::Max($virtual.Top, $rect.Top)
-              $srcRight = [Math]::Min($virtual.Right, $rect.Right)
-              $srcBottom = [Math]::Min($virtual.Bottom, $rect.Bottom)
-              $srcW = $srcRight - $srcLeft
-              $srcH = $srcBottom - $srcTop
-              if ($srcW -gt 0 -and $srcH -gt 0) {
-                $bmp2 = New-Object -TypeName System.Drawing.Bitmap -ArgumentList $srcW, $srcH
-                $graphics2 = [System.Drawing.Graphics]::FromImage($bmp2)
-                $graphics2.CopyFromScreen($srcLeft, $srcTop, 0, 0, (New-Object -TypeName System.Drawing.Size -ArgumentList $srcW, $srcH))
-                $graphics2.Dispose()
-                $bmp2.Save($screenPath, [System.Drawing.Imaging.ImageFormat]::Png)
-                $bmp2.Dispose()
-                Write-LeeparkFlutterLog $logPath ("CopyFromScreen done {0}x{1} from {2},{3} file={4}" -f $srcW, $srcH, $srcLeft, $srcTop, $screenPath)
-              } else {
-                Write-LeeparkFlutterLog $logPath ("CopyFromScreen skipped: window is outside virtual screen {0}" -f $virtual)
-              }
-            } catch {
-              Write-LeeparkFlutterLog $logPath ("CopyFromScreen capture failed: " + $_.Exception.Message)
-            }
-
-            $printStats = $null
-            $screenStats = $null
-            if (Test-Path $printPath) {
-              $printStats = Get-PngStats $printPath
-              Write-LeeparkFlutterLog $logPath ("PrintWindow pixel stats: " + (Format-PngStats $printStats))
-            }
-            if (Test-Path $screenPath) {
-              $screenStats = Get-PngStats $screenPath
-              Write-LeeparkFlutterLog $logPath ("screen capture pixel stats: " + (Format-PngStats $screenStats))
-            }
-            $printUsable = ($printStats -ne $null) -and (-not $printStats.LikelyBlank) -and (-not $printStats.Error)
-            $screenUsable = ($screenStats -ne $null) -and (-not $screenStats.LikelyBlank) -and (-not $screenStats.Error)
-            $primaryPath = $null
-            $primarySource = ''
-            if ($printUsable -and $screenUsable) {
-              if ($screenStats.NonDominantRatio -gt $printStats.NonDominantRatio) {
-                $primaryPath = $screenPath
-                $primarySource = 'screen'
-              } else {
-                $primaryPath = $printPath
-                $primarySource = 'printwindow'
-              }
-            } elseif ($printUsable) {
-              $primaryPath = $printPath
-              $primarySource = 'printwindow'
-            } elseif ($screenUsable) {
-              $primaryPath = $screenPath
-              $primarySource = 'screen'
-            } elseif (Test-Path $printPath) {
-              $primaryPath = $printPath
-              $primarySource = 'printwindow(blank)'
-            } elseif (Test-Path $screenPath) {
-              $primaryPath = $screenPath
-              $primarySource = 'screen(blank)'
-            }
-
+            Remove-Item $primaryPng -ErrorAction SilentlyContinue
             $primaryStats = $null
-            if ($primaryPath) {
-              Copy-Item -Path $primaryPath -Destination $primaryPng -Force
+            if ($primaryCapture -ne $null) {
+              Copy-Item -Path $primaryCapture.PrimaryPath -Destination $primaryPng -Force
               $primaryStats = Get-PngStats $primaryPng
-              Write-LeeparkFlutterLog $logPath ("primary image saved: {0} (source={1}) {2}" -f $primaryPng, $primarySource, (Format-PngStats $primaryStats))
+              Write-LeeparkFlutterLog $logPath ("primary image saved: {0} (frame={1}, source={2}) {3}" -f $primaryPng, $primaryCapture.Label, $primaryCapture.Source, (Format-PngStats $primaryStats))
+              try {
+                $legacyPrint = Join-Path $outDir '10-leepark-flutter-printwindow.png'
+                $legacyScreen = Join-Path $outDir '10-leepark-flutter-screen.png'
+                Remove-Item $legacyPrint, $legacyScreen -ErrorAction SilentlyContinue
+                if ($primaryCapture.PrintPath -and (Test-Path $primaryCapture.PrintPath)) {
+                  Copy-Item -Path $primaryCapture.PrintPath -Destination $legacyPrint -Force
+                }
+                if ($primaryCapture.ScreenPath -and (Test-Path $primaryCapture.ScreenPath)) {
+                  Copy-Item -Path $primaryCapture.ScreenPath -Destination $legacyScreen -Force
+                }
+              } catch {
+                Write-LeeparkFlutterLog $logPath ("failed to mirror legacy capture filenames: " + $_.Exception.Message)
+              }
             } else {
               Write-LeeparkFlutterLog $logPath "no LeePark Flutter screenshot file was generated"
             }
 
-            Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt
+            $startupComplete = $false
+            $startupState = Show-LeeparkStartupState $sharedDataDir $logPath 'summary'
+            if ($startupState -eq $true) { $startupComplete = $true }
+            Export-LeeparkDiagnostics $sharedDataDir $outDir 'final' $logPath $proc.Id
+            Stop-LeeparkProcessAndCollect $proc $stdoutTask $stderrTask $logPath $startedAt $sharedDataDir $outDir
 
-            if (-not $primaryPath -or $primaryStats -eq $null) {
+            if ($primaryCapture -eq $null -or $primaryStats -eq $null) {
               throw "failed to capture LeePark Flutter screenshot; log kept at: $logPath"
             }
             if ($primaryStats.Error -or $primaryStats.LikelyBlank) {
               Write-LeeparkFlutterLog $logPath "LeePark Flutter screenshot is blank/black; validation failed (image and log kept)"
               throw "LeePark Flutter screenshot is blank/black; image and log kept at: $logPath"
             }
-            Write-LeeparkFlutterLog $logPath "LeePark Flutter first-frame screenshot validation passed"
+            if (-not $startupComplete) {
+              Write-LeeparkFlutterLog $logPath "LeePark startup did not complete (startup step 15 success not observed in runtime.log); see runtime log snapshots and multi-timepoint screenshots"
+              throw "LeePark startup did not complete by the final capture point; diagnostics and images kept at: $logPath"
+            }
+            Write-LeeparkFlutterLog $logPath "LeePark Flutter first-frame screenshot and startup validation passed"
           }
 
           if (-not ('HolyVideoLeeparkCapture.NativeMethods' -as [type])) {
