@@ -18,7 +18,7 @@ struct RootView: View {
             CollectHubView()
                 .tabItem { Label("采集", systemImage: "tray.and.arrow.down") }
                 .tag(2)
-            LeeparkView()
+            LeeparkView(isActive: selectedTab == 3)
                 .tabItem { Label("LeePark", systemImage: "sparkles") }
                 .tag(3)
             SettingsView()

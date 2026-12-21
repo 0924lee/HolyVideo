@@ -31,6 +31,9 @@ clients/apple/
 ├── Resources/
 │   ├── park_runtime.js                # 从 core/hv-plugin/assets 复制（core 内嵌同一份）
 │   └── leehaven.js                    # 随包示例 Park 插件脚本
+├── scripts/
+│   ├── build_leepark_ios_frameworks.sh # 在隔离副本构建 leepark/ 的 iOS XCFrameworks
+│   └── embed_leepark_extra_frameworks.sh # 构建阶段嵌入额外传递框架
 ├── project.yml                        # XcodeGen 配置（生成 HolyVideo.xcodeproj）
 ├── .gitignore                         # 忽略生成的 xcodeproj/Frameworks/build 等
 └── README.md
@@ -38,7 +41,7 @@ clients/apple/
 
 ## 构建与测试（macOS / Xcode 命令行）
 
-前置条件：Xcode（含命令行工具与 iOS SDK）、Rust stable（含 `aarch64-apple-ios`、`aarch64-apple-ios-sim` 或宿主目标）、XcodeGen（`brew install xcodegen`）、以及 `cargo` 可用的 C 编译环境（Xcode clang 用于 `rusqlite` bundled SQLite 与 `rquickjs` QuickJS）。`core/hv-plugin/Cargo.toml` 已为 `rquickjs` 启用 `bindgen` feature，用于给缺少预置绑定的 iOS 目标（`aarch64-apple-ios` / `aarch64-apple-ios-sim`）生成 C 绑定，因此需要 Xcode 自带的 libclang（工作流会从 `xcode-select -p` 推导并设置 `LIBCLANG_PATH`）。仓库不提交 `clients/apple/Frameworks/`、生成的 `HolyVideo.xcodeproj` 与 IPA。
+前置条件：Xcode（含命令行工具与 iOS SDK）、Rust stable（含 `aarch64-apple-ios`、`aarch64-apple-ios-sim` 或宿主目标）、XcodeGen（`brew install xcodegen`）、Flutter 3.50.x（Dart >= 3.14.0）、CocoaPods 与 Python 3（用于构建 leepark/ 的 iOS add-to-app 框架）、以及 `cargo` 可用的 C 编译环境（Xcode clang 用于 `rusqlite` bundled SQLite 与 `rquickjs` QuickJS）。`core/hv-plugin/Cargo.toml` 已为 `rquickjs` 启用 `bindgen` feature，用于给缺少预置绑定的 iOS 目标（`aarch64-apple-ios` / `aarch64-apple-ios-sim`）生成 C 绑定，因此需要 Xcode 自带的 libclang（工作流会从 `xcode-select -p` 推导并设置 `LIBCLANG_PATH`）。仓库不提交 `clients/apple/Frameworks/`、生成的 `HolyVideo.xcodeproj` 与 IPA。
 
 ```bash
 # 1. core 测试
@@ -70,7 +73,11 @@ cd clients/apple/HvCoreKit
 swift test -Xlinker -L"$(cd ../../../core/target/host-static && pwd)"
 cd ..
 
-# 6. 生成 Xcode 工程并做无签名真机编译
+# 6. 在隔离副本构建 leepark/ 的 iOS XCFrameworks
+#    输出到 clients/apple/Frameworks/LeePark/Release/（已忽略；含真机 release 与模拟器 debug slice）
+clients/apple/scripts/build_leepark_ios_frameworks.sh
+
+# 7. 生成 Xcode 工程并做无签名真机编译
 xcodegen generate
 xcodebuild -project HolyVideo.xcodeproj \
   -scheme HolyVideo \
@@ -122,7 +129,7 @@ xcodebuild -project HolyVideo.xcodeproj -scheme HolyVideo -configuration Release
 - **Telegram**：`telegram.tdjson_status` 状态检测与路径设置、`telegram.auth_phase` 授权阶段机展示、`telegram.links` 链接/`@username`/chatId 解析、`telegram.catalog_document` 生成目录并导入片库。iOS 上 core 会明确返回“禁止动态加载未签名 tdjson”的状态说明，不崩溃。
 - **插件源**：随包内置 `park_runtime.js`（core 内嵌同一份）与 `leehaven.js` 示例脚本；支持 `plugin.load/manifest/feed/search/detail/videos/unload`，展示 manifest、首页条目、搜索、详情、分集与播放地址（含自定义请求头），播放走本地回环代理。
 - **WKWebView 辅助与视频嗅探**：真实 `WKWebView` 打开页面，注入脚本观察 DOM 视频标签、fetch/XHR 与 performance resource entries 中形如 `.mp4/.m3u8/.mpd/.webm/.mov/.mkv/.ts/.flv` 的候选地址；点击播放时附带来源页面 Referer 与当前 WebView Cookie 经本地回环代理播放。
-- **LeePark 入口页**：只说明 Flutter 模块独立接入方式，不修改 `leepark/`，不伪造已集成状态。
+- **LeePark 标签页**：以 Flutter add-to-app 方式嵌入 `leepark/` 真实首页（FlutterEngine + FlutterViewController）；宿主实现 `Lee_park/platform.claimSourceEngine` 与 `Lee_park/downloads`（有限 `beginBackgroundTask` 租约，到期回调 `interrupted`），并注册 `GeneratedPluginRegistrant` 与 objective_c/sqlite3 native assets；构建在隔离副本中接入 `leepark/tools/ios_webview.py` 补丁，不修改 `leepark/`。
 - **设置页**：主题（跟随系统/浅色/深色，保存到 core settings 并即时应用）、Application Support 数据目录信息、回环代理状态与停止按钮、诊断信息（core 版本 JSON、会话信息、代理状态、日志末尾，可复制）、GPL-3.0-only 关于信息与未签名侧载说明。
 
 ## FFI 方法与 Swift 绑定对照
@@ -150,7 +157,7 @@ xcodebuild -project HolyVideo.xcodeproj -scheme HolyVideo -configuration Release
 4. **X 采集依赖线上接口**：`x.collect` 由 core 内置 HTTP 请求访问 X 接口，受网络、限流、账号 Cookie 有效性影响；取消异步任务是协作式的（Rust 侧当前只标记取消，正在进行的 HTTP 请求可能到返回后才结束）；应用不读取浏览器、不绕过 CAPTCHA，也不做外部账号登录/点赞/评论/关注/历史回写。
 5. **播放器能力边界**：AVPlayer 播放本地回环代理的 http(s) 流或本地文件；不包含 DRM/CENC 解密、HLS 预取/转码、画中画、后台音频、弹幕/评论、下载到相册。HLS/TS 的实际可播性取决于 core 转发与 AVPlayer 支持；`holyvideo-pp://`、`holyvideo-tg://` 与缺失直链只显示说明。应用切后台后系统可能暂停 AVPlayer，本地回环代理路由表随会话释放。
 6. **插件宿主限制**：core 只执行 Park 脚本与内嵌 `park_runtime.js`，宿主 HTTP 使用 core 原生 `ureq`，不内置浏览器验证/Cloudflare 过挑战逻辑；旧式 QuickJS 插件未迁移到 v1。需要浏览器验证的源可以在插件页用 WKWebView 辅助/嗅探，但嗅探仅能观察注入脚本可见的 DOM/fetch/XHR/资源计时地址，无法保证捕获所有流，也不会把 WebView 响应回填给插件宿主。
-7. **LeePark 未集成**：本 iOS 客户端不包含 Flutter 引擎与 `leepark/` 产物，只提供独立接入说明页，不修改 `leepark/`；iOS 无法像 Windows 版那样拉起独立可执行文件。
+7. **LeePark 集成边界**：`leepark/` 以 Flutter 3.50.x add-to-app 框架嵌入同一进程，构建产物不入库；iOS 不实现 Android 专属的 `Lee_park/http`、`Lee_park/media`、后台订阅 JobService、音声后台播放与网页播放器 Android 隔离等能力，Dart 侧按平台守卫降级。iOS 仍受限于未签名构建与真机未验证，需以 macOS CI 与真机冒烟为准。
 8. **安全与权限边界**：X Cookie 与 PikPak 会话/配置保存在 iOS Keychain（`kSecClassGenericPassword`，`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`），不写入日志或目录；FFI 的 `secrets.*` 在 core 中仍是进程内内存实现，App 侧使用 Keychain 存储而不依赖它。收藏与历史只存本机 SQLite，不回写站点。WebView 嗅探播放会把当前页面 Cookie 交给本地回环代理，请只在可信页面使用。
 9. **未签名与更新**：不包含代码签名、IPA 签名、自动更新/OTA、App Store/TestFlight 流程；未签名 IPA 需要 AltStore/SideStore/TrollStore/自签等方式侧载。
 

@@ -7,7 +7,9 @@ on:
       - feat/multiplatform-rust-core
     paths:
       - 'core/**'
+      - 'leepark/**'
       - 'clients/apple/**'
+      - 'clients/apple/scripts/**'
       - '.github/workflows/ios-build.yml'
 
 permissions:
@@ -22,6 +24,24 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Setup Flutter 3.50.2
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+          cache: true
+
+      - name: Verify Flutter and CocoaPods toolchain
+        run: |
+          set -euo pipefail
+          flutter --version
+          dart --version
+          if ! command -v pod >/dev/null 2>&1; then
+            brew install cocoapods
+          fi
+          pod --version
+          python3 --version
 
       - name: Setup Rust (stable, Apple targets)
         uses: dtolnay/rust-toolchain@stable
@@ -70,6 +90,13 @@ jobs:
             -output clients/apple/Frameworks/HvCore.xcframework
           find clients/apple/Frameworks/HvCore.xcframework -maxdepth 3 -type f
 
+      - name: Build LeePark iOS frameworks
+        run: |
+          set -euo pipefail
+          chmod +x clients/apple/scripts/build_leepark_ios_frameworks.sh clients/apple/scripts/embed_leepark_extra_frameworks.sh
+          clients/apple/scripts/build_leepark_ios_frameworks.sh
+          ls -la clients/apple/Frameworks/LeePark/Release
+
       - name: Swift package tests against real libhv_core
         working-directory: clients/apple/HvCoreKit
         env:
@@ -96,6 +123,38 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             build | tee build/xcodebuild.log
 
+      - name: Verify LeePark frameworks in built app
+        working-directory: clients/apple
+        run: |
+          set -euo pipefail
+          APP_PATH="$(find build/DerivedData/Build/Products/Release-iphoneos -maxdepth 1 -name 'HolyVideo.app' -type d | head -n 1)"
+          if [ -z "$APP_PATH" ]; then
+            echo "未找到 HolyVideo.app"
+            find build/DerivedData/Build/Products -maxdepth 3 -print || true
+            exit 1
+          fi
+          echo "APP_PATH=$APP_PATH"
+          test -d "$APP_PATH/Frameworks"
+          ls -la "$APP_PATH/Frameworks"
+          test -f "$APP_PATH/Frameworks/Flutter.framework/Flutter"
+          test -f "$APP_PATH/Frameworks/App.framework/App"
+          test -f "$APP_PATH/Frameworks/App.framework/flutter_assets/NativeAssetsManifest.json"
+          for framework_name in \
+            connectivity_plus file_picker_darwin flutter_inappwebview_ios \
+            flutter_local_notifications flutter_secure_storage_darwin gal \
+            local_auth_darwin package_info_plus pasteboard share_plus \
+            url_launcher_ios video_player_avfoundation wakelock_plus \
+            objective_c sqlite3; do
+            test -f "$APP_PATH/Frameworks/${framework_name}.framework/${framework_name}"
+          done
+          if [ -f Frameworks/LeePark/Release/extra-frameworks.txt ]; then
+            while IFS= read -r extra_name; do
+              [ -n "$extra_name" ] || continue
+              test -d "$APP_PATH/Frameworks/${extra_name}.framework"
+            done < Frameworks/LeePark/Release/extra-frameworks.txt
+          fi
+          file "$APP_PATH/Frameworks/Flutter.framework/Flutter" "$APP_PATH/Frameworks/App.framework/App"
+
       - name: Package unsigned IPA
         working-directory: clients/apple
         run: |
@@ -110,6 +169,10 @@ jobs:
           test -f "$APP_PATH/Info.plist"
           test -f "$APP_PATH/park_runtime.js"
           test -f "$APP_PATH/leehaven.js"
+          test -f "$APP_PATH/Frameworks/Flutter.framework/Flutter"
+          test -f "$APP_PATH/Frameworks/App.framework/App"
+          test -f "$APP_PATH/Frameworks/sqlite3.framework/sqlite3"
+          test -f "$APP_PATH/Frameworks/objective_c.framework/objective_c"
           FILE_INFO="$(file "$APP_PATH/HolyVideo")"
           echo "$FILE_INFO"
           case "$FILE_INFO" in
@@ -129,6 +192,12 @@ jobs:
           grep -q "Payload/HolyVideo.app/Info.plist" build/ipa-contents.txt
           grep -q "Payload/HolyVideo.app/park_runtime.js" build/ipa-contents.txt
           grep -q "Payload/HolyVideo.app/leehaven.js" build/ipa-contents.txt
+          grep -q "Payload/HolyVideo.app/Frameworks/Flutter.framework/Flutter" build/ipa-contents.txt
+          grep -q "Payload/HolyVideo.app/Frameworks/App.framework/App" build/ipa-contents.txt
+          grep -q "Payload/HolyVideo.app/Frameworks/flutter_inappwebview_ios.framework/flutter_inappwebview_ios" build/ipa-contents.txt
+          grep -q "Payload/HolyVideo.app/Frameworks/sqlite3.framework/sqlite3" build/ipa-contents.txt
+          grep -q "Payload/HolyVideo.app/Frameworks/objective_c.framework/objective_c" build/ipa-contents.txt
+          grep "Payload/HolyVideo.app/Frameworks/" build/ipa-contents.txt | sed -n '1,40p'
           ls -lh HolyVideo-iOS-unsigned.ipa
 
       - name: Upload unsigned IPA

@@ -27,6 +27,85 @@ targets:
       - framework: Frameworks/HvCore.xcframework
         embed: false
         link: true
+      # LeePark Flutter 模块：由 clients/apple/scripts/build_leepark_ios_frameworks.sh
+      # 构建到 Frameworks/LeePark/Release/（该目录被 clients/apple/.gitignore 忽略）。
+      # Flutter.xcframework 与 App.xcframework 同时包含真机 release slice 与模拟器 debug slice。
+      - framework: Frameworks/LeePark/Release/Flutter.xcframework
+        embed: true
+        link: true
+        codeSign: false
+      - framework: Frameworks/LeePark/Release/App.xcframework
+        embed: true
+        link: true
+        codeSign: false
+      # FlutterPluginRegistrant 与 flutter_tts 是 static framework：链接进宿主二进制，不嵌入。
+      - framework: Frameworks/LeePark/Release/FlutterPluginRegistrant.xcframework
+        embed: false
+        link: true
+      - framework: Frameworks/LeePark/Release/connectivity_plus.xcframework
+        embed: true
+        link: true
+        codeSign: false
+      - framework: Frameworks/LeePark/Release/file_picker_darwin.xcframework
+        embed: true
+        link: true
+        codeSign: false
+      - framework: Frameworks/LeePark/Release/flutter_inappwebview_ios.xcframework
+        embed: true
+        link: true
+        codeSign: false
+      - framework: Frameworks/LeePark/Release/flutter_local_notifications.xcframework
+        embed: true
+        link: true
+        codeSign: false
+      - framework: Frameworks/LeePark/Release/flutter_secure_storage_darwin.xcframework
+        embed: true
+        link: true
+        codeSign: false
+      - framework: Frameworks/LeePark/Release/flutter_tts.xcframework
+        embed: false
+        link: true
+      - framework: Frameworks/LeePark/Release/gal.xcframework
+        embed: true
+        link: true
+        codeSign: false
+      - framework: Frameworks/LeePark/Release/local_auth_darwin.xcframework
+        embed: true
+        link: true
+        codeSign: false
+      - framework: Frameworks/LeePark/Release/package_info_plus.xcframework
+        embed: true
+        link: true
+        codeSign: false
+      - framework: Frameworks/LeePark/Release/pasteboard.xcframework
+        embed: true
+        link: true
+        codeSign: false
+      - framework: Frameworks/LeePark/Release/share_plus.xcframework
+        embed: true
+        link: true
+        codeSign: false
+      - framework: Frameworks/LeePark/Release/url_launcher_ios.xcframework
+        embed: true
+        link: true
+        codeSign: false
+      - framework: Frameworks/LeePark/Release/video_player_avfoundation.xcframework
+        embed: true
+        link: true
+        codeSign: false
+      - framework: Frameworks/LeePark/Release/wakelock_plus.xcframework
+        embed: true
+        link: true
+        codeSign: false
+      # native assets（path_provider_foundation -> objective_c；drift -> sqlite3）
+      - framework: Frameworks/LeePark/Release/objective_c.xcframework
+        embed: true
+        link: true
+        codeSign: false
+      - framework: Frameworks/LeePark/Release/sqlite3.xcframework
+        embed: true
+        link: true
+        codeSign: false
     settings:
       base:
         PRODUCT_NAME: HolyVideo
@@ -44,9 +123,18 @@ targets:
         CODE_SIGN_IDENTITY: ""
         DEVELOPMENT_TEAM: ""
         ENABLE_BITCODE: "NO"
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
         OTHER_LDFLAGS: "$(inherited) -lresolv -liconv -framework Security -framework CoreFoundation -framework CryptoKit"
+        FRAMEWORK_SEARCH_PATHS: "$(inherited) $(SRCROOT)/Frameworks/LeePark/Release"
+        "FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]": "$(inherited) $(SRCROOT)/Frameworks/LeePark/Release/Flutter.xcframework/ios-arm64 $(SRCROOT)/Frameworks/LeePark/Release/FlutterPluginRegistrant.xcframework/ios-arm64"
+        "FRAMEWORK_SEARCH_PATHS[sdk=iphonesimulator*]": "$(inherited) $(SRCROOT)/Frameworks/LeePark/Release/Flutter.xcframework/ios-arm64_x86_64-simulator $(SRCROOT)/Frameworks/LeePark/Release/FlutterPluginRegistrant.xcframework/ios-arm64_x86_64-simulator $(SRCROOT)/Frameworks/LeePark/Release/FlutterPluginRegistrant.xcframework/ios-arm64-simulator"
         "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": "$(inherited) $(SRCROOT)/Frameworks/HvCore.xcframework/ios-arm64"
         "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": "$(inherited) $(SRCROOT)/Frameworks/HvCore.xcframework/ios-arm64-simulator $(SRCROOT)/Frameworks/HvCore.xcframework/ios-arm64_x86_64-simulator"
+    postBuildScripts:
+      - path: scripts/embed_leepark_extra_frameworks.sh
+        name: Embed Extra LeePark Frameworks
+        shell: /bin/bash
+        basedOnDependencyAnalysis: false
 
 schemes:
   HolyVideo:

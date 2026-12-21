@@ -1,0 +1,292 @@
+#!/usr/bin/env bash
+# 为 leepark/ 构建 iOS add-to-app XCFrameworks（真机 arm64 release + 模拟器 debug slice）。
+#
+# 设计要点：
+# - 只在隔离临时副本中构建，绝不修改仓库里的 leepark/（包括 pubspec.lock）。
+# - 在副本中接入 tools/ios_webview.py，给 flutter_inappwebview_ios 的
+#   InAppWebView.swift / WebViewChannelDelegate.swift 打作品隔离补丁，不改 Pub 缓存。
+# - 产物写入 clients/apple/Frameworks/LeePark/（被 clients/apple/.gitignore 忽略），
+#   并把 flutter build ios-framework 自动收集的额外传递框架写入
+#   Release/extra-frameworks.txt，供宿主构建阶段嵌入。
+#
+# 运行要求：macOS + Xcode + CocoaPods + Python 3 + Flutter 3.50.x（Dart >= 3.14.0）。
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+APPLE_DIR="$(cd "$SCRIPT_DIR/.." && pwd -P)"
+REPO_ROOT="$(cd "$APPLE_DIR/../.." && pwd -P)"
+LEEPARK_SRC="$REPO_ROOT/leepark"
+FLUTTER_BIN="${FLUTTER:-flutter}"
+OUTPUT_DIR="${LEEPARK_IOS_FRAMEWORKS_OUT:-$APPLE_DIR/Frameworks/LeePark}"
+RELEASE_DIR="$OUTPUT_DIR/Release"
+KEEP_WORKDIR="${KEEP_LEEPARK_IOS_WORKDIR:-0}"
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  echo "错误：flutter build ios-framework 仅支持在 macOS 上执行。" >&2
+  exit 1
+fi
+
+for required in "$FLUTTER_BIN" pod python3; do
+  if ! command -v "$required" >/dev/null 2>&1; then
+    echo "错误：找不到必需工具：$required" >&2
+    exit 1
+  fi
+done
+
+echo "=== 工具链版本 ==="
+"$FLUTTER_BIN" --version
+pod --version
+python3 --version
+
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/leepark-ios-frameworks.XXXXXX")"
+cleanup() {
+  if [[ "$KEEP_WORKDIR" == "1" ]]; then
+    echo "保留 LeePark iOS 构建副本：$WORK_DIR"
+  else
+    rm -rf "$WORK_DIR"
+  fi
+}
+trap cleanup EXIT
+
+COPY_DIR="$WORK_DIR/leepark"
+mkdir -p "$COPY_DIR"
+for item in pubspec.yaml pubspec.lock lib assets shaders tools/ios_webview.py; do
+  src="$LEEPARK_SRC/$item"
+  if [[ ! -e "$src" ]]; then
+    echo "错误：缺少 leepark/$item" >&2
+    exit 1
+  fi
+  mkdir -p "$COPY_DIR/$(dirname "$item")"
+  cp -R "$src" "$COPY_DIR/$item"
+done
+
+cd "$COPY_DIR"
+echo "=== flutter pub get（隔离副本，使用已跟踪的 pubspec.lock）==="
+"$FLUTTER_BIN" pub get
+
+python3 - "$COPY_DIR" <<'PY'
+"""在隔离副本中准备 .ios/Podfile：为 flutter_inappwebview_ios 接入 ios_webview.py 补丁。"""
+from pathlib import Path
+import json
+import shutil
+import sys
+
+copy_dir = Path(sys.argv[1]).resolve()
+deps_path = copy_dir / '.flutter-plugins-dependencies'
+deps = json.loads(deps_path.read_text(encoding='utf-8'))
+
+spm = deps.get('swift_package_manager_enabled', {}).get('ios')
+if spm:
+    raise SystemExit('iOS 仍启用 Swift Package Manager；leepark/pubspec.yaml 应禁用 SPM 以走 CocoaPods')
+
+plugins = deps.get('plugins', {}).get('ios', [])
+if not plugins:
+    raise SystemExit('.flutter-plugins-dependencies 中没有 iOS 插件')
+
+ios_dir = copy_dir / '.ios'
+podfile_path = ios_dir / 'Podfile'
+if not podfile_path.is_file():
+    raise SystemExit(f'flutter pub get 未生成 Podfile：{podfile_path}')
+
+# 1. 复制 flutter_inappwebview_ios 的 ios pod 目录到副本，并用 leepark/tools/ios_webview.py 打补丁。
+webview = next((p for p in plugins if p['name'] == 'flutter_inappwebview_ios'), None)
+if webview is None:
+    raise SystemExit('未找到 flutter_inappwebview_ios 插件')
+if webview.get('shared_darwin_source'):
+    raise SystemExit('flutter_inappwebview_ios 目录结构与预期不一致（出现 shared_darwin_source）')
+webview_source = Path(webview['path'].rstrip('/')) / 'ios'
+if not webview_source.is_dir():
+    raise SystemExit(f'flutter_inappwebview_ios ios 目录不存在：{webview_source}')
+
+patched_dir = ios_dir / 'Flutter' / 'ephemeral' / 'ParkWebView' / 'flutter_inappwebview_ios'
+if patched_dir.exists():
+    shutil.rmtree(patched_dir)
+patched_dir.parent.mkdir(parents=True, exist_ok=True)
+shutil.copytree(webview_source, patched_dir)
+# 原 podspec 通过 ../LICENSE 引用插件根目录的许可证文件，补齐该相对路径。
+license_file = Path(webview['path'].rstrip('/')) / 'LICENSE'
+if license_file.is_file():
+    shutil.copy2(license_file, patched_dir.parent / 'LICENSE')
+
+patcher_path = copy_dir / 'tools' / 'ios_webview.py'
+patcher_ns = {'__name__': 'leepark_ios_webview_patch'}
+exec(compile(patcher_path.read_text(encoding='utf-8'), str(patcher_path), 'exec'), patcher_ns)
+patch = patcher_ns['patch']
+
+for filename in ('InAppWebView.swift', 'WebViewChannelDelegate.swift'):
+    matches = list(patched_dir.rglob(filename))
+    if len(matches) != 1:
+        raise SystemExit(f'在 flutter_inappwebview_ios 副本中找到 {len(matches)} 个 {filename}')
+    target = matches[0]
+    original = target.read_text(encoding='utf-8')
+    patched = patch(filename, original)
+    target.write_text(patched, encoding='utf-8')
+
+channel_text = next(patched_dir.rglob('WebViewChannelDelegate.swift')).read_text(encoding='utf-8')
+view_text = next(patched_dir.rglob('InAppWebView.swift')).read_text(encoding='utf-8')
+if 'parkPrivateVideo' not in channel_text or 'parkGameProfile' not in channel_text:
+    raise SystemExit('ios_webview.py 补丁未写入 WebViewChannelDelegate.swift')
+if 'parkGameIdentifier' not in view_text:
+    raise SystemExit('ios_webview.py 补丁未写入 InAppWebView.swift')
+
+# 2. 生成插件 symlink 与显式 pod 声明：flutter_inappwebview_ios 指向补丁副本，其余指向原插件。
+symlinks_root = ios_dir / '.symlinks'
+if symlinks_root.exists():
+    shutil.rmtree(symlinks_root)
+plugins_link_dir = symlinks_root / 'plugins'
+plugins_link_dir.mkdir(parents=True)
+
+pod_lines = []
+for plugin in plugins:
+    if plugin.get('native_build', True) is False:
+        continue
+    name = plugin['name']
+    if name == 'flutter_inappwebview_ios':
+        pod_path = str(patched_dir)
+    else:
+        plugin_root = Path(plugin['path'].rstrip('/'))
+        platform_dir = 'darwin' if plugin.get('shared_darwin_source') else 'ios'
+        link = plugins_link_dir / name
+        link.symlink_to(plugin_root, target_is_directory=True)
+        pod_path = f'.symlinks/plugins/{name}/{platform_dir}'
+    escaped = pod_path.replace("'", "'\\''")
+    pod_lines.append(f"  pod '{name}', :path => '{escaped}'")
+
+podfile = podfile_path.read_text(encoding='utf-8')
+anchor = '  flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))'
+if podfile.count(anchor) != 1:
+    raise SystemExit('Podfile 模板已变化：未找到唯一的 flutter_install_all_ios_pods 调用行')
+replacement = (
+    '  flutter_install_ios_engine_pod File.dirname(File.realpath(__FILE__))\n'
+    + '\n'.join(pod_lines)
+)
+podfile_path.write_text(podfile.replace(anchor, replacement, 1), encoding='utf-8')
+print(f'已为 {len(pod_lines)} 个 iOS 插件生成 Podfile 声明，其中 flutter_inappwebview_ios 使用补丁副本。')
+PY
+
+# 确保 .ios 目录时间戳不早于 pubspec.yaml，避免 Flutter 重新生成模块壳覆盖我们的 Podfile。
+touch "$COPY_DIR/.ios"
+
+mkdir -p "$OUTPUT_DIR"
+rm -rf "$RELEASE_DIR"
+LOG_FILE="$OUTPUT_DIR/build-ios-framework.log"
+echo "=== flutter build ios-framework（Release：真机 release + 模拟器 debug slice）==="
+if ! "$FLUTTER_BIN" build ios-framework \
+  --no-codesign \
+  --no-debug --no-profile --release \
+  --output "$OUTPUT_DIR" 2>&1 | tee "$LOG_FILE"; then
+  echo "错误：flutter build ios-framework 失败，完整日志：$LOG_FILE" >&2
+  exit 1
+fi
+
+python3 - "$COPY_DIR" "$RELEASE_DIR" <<'PY'
+"""校验产物完整性并生成额外传递框架清单。"""
+from pathlib import Path
+import json
+import plistlib
+import sys
+
+copy_dir = Path(sys.argv[1])
+release_dir = Path(sys.argv[2])
+if not release_dir.is_dir():
+    raise SystemExit(f'未生成 Release 产物目录：{release_dir}')
+
+# 确认 flutter build 期间没有重新生成 .ios 模块壳导致 WebView 补丁丢失。
+patched_dir = copy_dir / '.ios' / 'Flutter' / 'ephemeral' / 'ParkWebView' / 'flutter_inappwebview_ios'
+if not patched_dir.is_dir():
+    raise SystemExit('.ios 模块壳在构建期间被重新生成，ParkWebView 补丁副本已丢失')
+podfile_text = (copy_dir / '.ios' / 'Podfile').read_text(encoding='utf-8')
+if 'ParkWebView' not in podfile_text:
+    raise SystemExit('.ios/Podfile 在构建期间被重新生成，flutter_inappwebview_ios 补丁路径丢失')
+podfile_lock = copy_dir / '.ios' / 'Podfile.lock'
+if podfile_lock.is_file() and 'ParkWebView' not in podfile_lock.read_text(encoding='utf-8'):
+    raise SystemExit('Podfile.lock 未引用 ParkWebView 补丁副本，flutter_inappwebview_ios 可能未使用补丁')
+
+deps = json.loads((copy_dir / '.flutter-plugins-dependencies').read_text(encoding='utf-8'))
+native_plugins = [
+    p['name'] for p in deps.get('plugins', {}).get('ios', []) if p.get('native_build', True)
+]
+required = list(dict.fromkeys([
+    'Flutter',
+    'App',
+    'FlutterPluginRegistrant',
+    *native_plugins,
+    'objective_c',
+    'sqlite3',
+]))
+
+actual = sorted(
+    entry.name[: -len('.xcframework')]
+    for entry in release_dir.iterdir()
+    if entry.is_dir() and entry.name.endswith('.xcframework')
+)
+missing = [name for name in required if name not in actual]
+if missing:
+    raise SystemExit(
+        '缺少必需的 XCFramework：' + ', '.join(missing) + '\n实际产物：' + ', '.join(actual)
+    )
+
+def slices(xcf):
+    info = plistlib.loads((xcf / 'Info.plist').read_bytes())
+    device = None
+    simulator = None
+    for lib in info.get('AvailableLibraries', []):
+        if lib.get('SupportedPlatform') != 'ios':
+            continue
+        archs = lib.get('SupportedArchitectures', [])
+        binary = xcf / lib['LibraryIdentifier'] / lib['LibraryPath']
+        if lib.get('SupportedPlatformVariant') == 'simulator':
+            if 'arm64' in archs:
+                simulator = binary
+        elif 'arm64' in archs:
+            device = binary
+    return device, simulator
+
+for name in required:
+    xcf = release_dir / f'{name}.xcframework'
+    device, simulator = slices(xcf)
+    if device is None:
+        raise SystemExit(f'{name}.xcframework 缺少真机 arm64 slice')
+    if simulator is None:
+        raise SystemExit(f'{name}.xcframework 缺少模拟器 arm64 slice')
+    for label, binary in (('真机', device), ('模拟器', simulator)):
+        if not binary.is_file() or binary.stat().st_size == 0:
+            raise SystemExit(f'{name}.xcframework {label}二进制缺失：{binary}')
+    print(f'OK {name}.xcframework（device={device.relative_to(xcf)}, simulator={simulator.relative_to(xcf)}）')
+
+# 检查 App.xcframework 两个 slice 都包含 flutter_assets/NativeAssetsManifest.json，
+# 并确认 native assets（sqlite3 / objective_c）已被收集。
+app_xcf = release_dir / 'App.xcframework'
+info = plistlib.loads((app_xcf / 'Info.plist').read_bytes())
+seen = {'device': False, 'simulator': False}
+for lib in info.get('AvailableLibraries', []):
+    if lib.get('SupportedPlatform') != 'ios':
+        continue
+    kind = 'simulator' if lib.get('SupportedPlatformVariant') == 'simulator' else 'device'
+    framework_dir = (app_xcf / lib['LibraryIdentifier'] / lib['LibraryPath']).parent
+    manifest = framework_dir / 'flutter_assets' / 'NativeAssetsManifest.json'
+    if not manifest.is_file():
+        raise SystemExit(f'App.xcframework {kind} slice 缺少 NativeAssetsManifest.json：{manifest}')
+    text = manifest.read_text(encoding='utf-8')
+    for asset in ('sqlite3', 'objective_c'):
+        if asset not in text:
+            raise SystemExit(f'App.xcframework {kind} slice 的 NativeAssetsManifest.json 缺少 {asset}')
+    seen[kind] = True
+if not all(seen.values()):
+    raise SystemExit(f'App.xcframework 缺少完整 slice：{seen}')
+print('OK App.xcframework 两个 slice 均包含 sqlite3 / objective_c native assets 清单')
+
+extras = [name for name in actual if name not in set(required)]
+extra_file = release_dir / 'extra-frameworks.txt'
+extra_file.write_text('\n'.join(extras) + ('\n' if extras else ''), encoding='utf-8')
+print('必需框架：' + ', '.join(required))
+print('额外传递框架：' + (', '.join(extras) if extras else '（无）'))
+PY
+
+echo "=== LeePark iOS frameworks 构建完成 ==="
+echo "输出目录：$RELEASE_DIR"
+for xcf in "$RELEASE_DIR"/*.xcframework; do
+  if [[ -d "$xcf" ]]; then
+    echo "  $(basename "$xcf")"
+  fi
+done

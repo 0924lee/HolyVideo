@@ -7,7 +7,9 @@ on:
       - feat/multiplatform-rust-core
     paths:
       - '.github/workflows/ui-screenshots.yml'
+      - 'leepark/**'
       - 'clients/apple/**'
+      - 'clients/apple/scripts/**'
       - 'clients/windows/**'
 
 permissions:
@@ -17,11 +19,29 @@ jobs:
   ios-screenshots:
     name: iOS simulator UI screenshots
     runs-on: macos-latest
-    timeout-minutes: 35
+    timeout-minutes: 80
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Setup Flutter 3.50.2
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+          cache: true
+
+      - name: Verify Flutter and CocoaPods toolchain
+        run: |
+          set -euo pipefail
+          flutter --version
+          dart --version
+          if ! command -v pod >/dev/null 2>&1; then
+            brew install cocoapods
+          fi
+          pod --version
+          python3 --version
 
       - name: Setup Rust (stable, iOS targets)
         uses: dtolnay/rust-toolchain@stable
@@ -50,6 +70,13 @@ jobs:
             -headers core/hv-ffi/include \
             -output clients/apple/Frameworks/HvCore.xcframework
           find clients/apple/Frameworks/HvCore.xcframework -maxdepth 3 -type f
+
+      - name: Build LeePark iOS frameworks
+        run: |
+          set -euo pipefail
+          chmod +x clients/apple/scripts/build_leepark_ios_frameworks.sh clients/apple/scripts/embed_leepark_extra_frameworks.sh
+          clients/apple/scripts/build_leepark_ios_frameworks.sh
+          ls -la clients/apple/Frameworks/LeePark/Release
 
       - name: Generate Xcode project
         working-directory: clients/apple
@@ -85,6 +112,13 @@ jobs:
             *arm64*) ;;
             *) echo "模拟器可执行文件不是 arm64"; exit 1 ;;
           esac
+          test -d "$APP_PATH/Frameworks"
+          ls -la "$APP_PATH/Frameworks"
+          test -f "$APP_PATH/Frameworks/Flutter.framework/Flutter"
+          test -f "$APP_PATH/Frameworks/App.framework/App"
+          test -f "$APP_PATH/Frameworks/flutter_inappwebview_ios.framework/flutter_inappwebview_ios"
+          test -f "$APP_PATH/Frameworks/sqlite3.framework/sqlite3"
+          test -f "$APP_PATH/Frameworks/objective_c.framework/objective_c"
 
       - name: Boot simulator, install app, capture screenshots
         working-directory: clients/apple
@@ -169,7 +203,12 @@ jobs:
               FAILED=$((FAILED + 1))
               continue
             fi
-            sleep 9
+            if [ "$TAB" = "leepark" ]; then
+              # Flutter 引擎首次启动、本地数据库初始化和首页首帧需要更长时间。
+              sleep 22
+            else
+              sleep 9
+            fi
             if ! xcrun simctl io "$SIM_UDID" screenshot "$PNG" 2>&1 | tee -a "$LOG_FILE"; then
               echo "截图失败：$TAB" | tee -a "$LOG_FILE"
               FAILED=$((FAILED + 1))
