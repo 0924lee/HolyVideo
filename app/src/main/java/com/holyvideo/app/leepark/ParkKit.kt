@@ -1,18 +1,15 @@
 package com.holyvideo.app.leepark
 
 import android.graphics.drawable.BitmapDrawable
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -24,11 +21,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -60,67 +54,99 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import coil3.SingletonImageLoader
 import coil3.asDrawable
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.ScrollBehavior
+import top.yukonga.miuix.kmp.basic.Slider
+import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.SmallTopAppBar
+import top.yukonga.miuix.kmp.basic.Switch
+import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
+import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.CheckboxPreference
+import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
+import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.window.WindowBottomSheet
+import top.yukonga.miuix.kmp.window.WindowDialog
+import kotlin.math.abs
 
-/** Miuix 风格页面骨架：状态栏避让 + 56dp 顶栏。 */
+/** 页面与卡片层次：与宿主 GroupedSurface 一致，浅色/暗黑/莫奈取色均跟随 MiuixTheme。 */
+object ParkSurfaces {
+    fun page(scheme: Colors): Color = separated(scheme.background, scheme.surfaceContainer)
+
+    fun card(scheme: Colors): Color = scheme.surfaceContainer
+
+    private fun separated(page: Color, card: Color): Color {
+        return if (distance(page, card) >= MIN_DISTANCE) page else stepAway(card)
+    }
+
+    private fun distance(a: Color, b: Color): Float =
+        abs(a.red - b.red) + abs(a.green - b.green) + abs(a.blue - b.blue)
+
+    private fun stepAway(card: Color): Color {
+        val light = card.red + card.green + card.blue > 1.5f
+        val delta = if (light) -0.06f else 0.09f
+        return Color(
+            red = (card.red + delta).coerceIn(0f, 1f),
+            green = (card.green + delta).coerceIn(0f, 1f),
+            blue = (card.blue + delta).coerceIn(0f, 1f),
+            alpha = card.alpha,
+        )
+    }
+
+    private const val MIN_DISTANCE = 0.06f
+}
+
+/** Miuix 标准顶栏页面骨架：SmallTopAppBar（自带顶部系统栏 insets）+ 内容列。 */
 @Composable
 fun ParkPage(
     title: String,
     onBack: (() -> Unit)? = null,
     actions: (@Composable RowScope.() -> Unit)? = null,
+    scrollBehavior: ScrollBehavior? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
+    val pageColor = ParkSurfaces.page(colors)
     Column(
         Modifier
             .fillMaxSize()
-            .background(colors.background)
-            .statusBarsPadding(),
+            .background(pageColor),
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .height(56.dp)
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (onBack != null) {
-                Box(
-                    Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onBack),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    ParkIcon("back", colors.onSurface, Modifier.size(24.dp))
+        SmallTopAppBar(
+            title = title,
+            color = pageColor,
+            titleColor = colors.onSurface,
+            navigationIcon = {
+                if (onBack != null) {
+                    IconButton(onClick = onBack) {
+                        ParkIcon("back", colors.onSurface, Modifier.size(22.dp))
+                    }
                 }
-            }
-            Text(
-                title,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = if (onBack != null) 4.dp else 12.dp),
-                color = colors.onSurface,
-                style = MiuixTheme.textStyles.title2,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (actions != null) actions()
-        }
+            },
+            actions = {
+                if (actions != null) actions()
+            },
+            scrollBehavior = scrollBehavior,
+        )
         Column(Modifier.fillMaxWidth().weight(1f), content = content)
     }
 }
@@ -132,16 +158,25 @@ fun ParkCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick) else Modifier),
-        colors = CardDefaults.defaultColors(
-            color = colors.surfaceContainer,
-            contentColor = colors.onSurface,
-        ),
-    ) {
-        Column(content = content)
+    val cardColors = CardDefaults.defaultColors(
+        color = ParkSurfaces.card(colors),
+        contentColor = colors.onSurface,
+    )
+    if (onClick != null) {
+        Card(
+            modifier = modifier.fillMaxWidth(),
+            cornerRadius = 16.dp,
+            insideMargin = PaddingValues(0.dp),
+            colors = cardColors,
+            onClick = onClick,
+        ) { content() }
+    } else {
+        Card(
+            modifier = modifier.fillMaxWidth(),
+            cornerRadius = 16.dp,
+            insideMargin = PaddingValues(0.dp),
+            colors = cardColors,
+        ) { content() }
     }
 }
 
@@ -163,28 +198,30 @@ fun ParkButton(
     }
 }
 
+/** Miuix TextButton（透明底适配顶栏/行内紧凑操作，保留文字按钮语义与禁用色）。 */
 @Composable
 fun ParkTextButton(label: String, onClick: () -> Unit, enabled: Boolean = true, color: Color? = null) {
     val colors = MiuixTheme.colorScheme
-    Box(
-        Modifier
-            .heightIn(min = 40.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            label,
-            color = color ?: colors.primary,
-            style = MiuixTheme.textStyles.body2,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
+    val textColor = color ?: colors.primary
+    TextButton(
+        text = label,
+        onClick = onClick,
+        enabled = enabled,
+        cornerRadius = 12.dp,
+        minWidth = 0.dp,
+        minHeight = 36.dp,
+        colors = ButtonDefaults.textButtonColors(
+            color = Color.Transparent,
+            disabledColor = Color.Transparent,
+            textColor = textColor,
+            disabledTextColor = textColor.copy(alpha = 0.38f),
+        ),
+        insideMargin = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+        textStyle = MiuixTheme.textStyles.body2,
+    )
 }
 
-/** 仿 Miuix TextField：圆角、容器色底、12dp 内边距，保留 label。 */
+/** Miuix TextField（0.9.5-rc06 标准输入框，标签/颜色/圆角走主题 token）。 */
 @Composable
 fun ParkTextField(
     value: String,
@@ -215,51 +252,40 @@ fun ParkTextField(
     )
 }
 
+/** Miuix TextButton 胶囊筛选标签。 */
 @Composable
 fun ParkChip(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val colors = MiuixTheme.colorScheme
-    Box(
-        modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(if (selected) colors.primary else colors.surfaceContainer)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 7.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text,
-            color = if (selected) colors.onPrimary else colors.onSurface,
-            style = MiuixTheme.textStyles.body2,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
+    TextButton(
+        text = text,
+        onClick = onClick,
+        modifier = modifier,
+        cornerRadius = 999.dp,
+        minWidth = 0.dp,
+        minHeight = 32.dp,
+        colors = ButtonDefaults.textButtonColors(
+            color = if (selected) colors.primary else colors.surfaceContainer,
+            disabledColor = colors.surfaceContainer,
+            textColor = if (selected) colors.onPrimary else colors.onSurface,
+            disabledTextColor = colors.onSurfaceVariantSummary,
+        ),
+        insideMargin = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        textStyle = MiuixTheme.textStyles.body2,
+    )
 }
 
+/** Miuix Switch 标准开关。 */
 @Composable
 fun ParkSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier) {
-    val colors = MiuixTheme.colorScheme
-    val offset by animateFloatAsState(if (checked) 1f else 0f, tween(160), label = "park-switch")
-    Box(
-        modifier
-            .width(50.dp)
-            .height(30.dp)
-            .clip(RoundedCornerShape(15.dp))
-            .background(if (checked) colors.primary else colors.surfaceContainerHighest)
-            .then(if (onCheckedChange != null) Modifier.clickable { onCheckedChange(!checked) } else Modifier),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Box(
-            Modifier
-                .padding(horizontal = 3.dp)
-                .offset(x = (24 * offset).dp)
-                .size(24.dp)
-                .clip(CircleShape)
-                .background(Color.White),
-        )
-    }
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
+        enabled = onCheckedChange != null,
+    )
 }
 
+/** 兼容现有调用的 Miuix 行：点击行优先 ArrowPreference（含组件自带箭头），自定义尾部走 BasicComponent。 */
 @Composable
 fun ParkRow(
     title: String,
@@ -268,37 +294,24 @@ fun ParkRow(
     enabled: Boolean = true,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    val colors = MiuixTheme.colorScheme
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(
-                title,
-                color = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f),
-                style = MiuixTheme.textStyles.body1,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!summary.isNullOrBlank()) {
-                Text(
-                    summary,
-                    modifier = Modifier.padding(top = 2.dp),
-                    color = colors.onSurfaceVariantSummary,
-                    style = MiuixTheme.textStyles.footnote1,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+    val t = trailing
+    if (t == null && onClick != null) {
+        ArrowPreference(title = title, summary = summary, onClick = onClick, enabled = enabled)
+    } else {
+        val endActions: (@Composable RowScope.() -> Unit)? = when {
+            t != null -> ({ t() })
+            onClick != null -> ({
+                Text("›", color = MiuixTheme.colorScheme.onSurfaceVariantSummary, style = MiuixTheme.textStyles.title3)
+            })
+            else -> null
         }
-        if (trailing != null) trailing()
-        else if (onClick != null) {
-            Text("›", color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.title3)
-        }
+        BasicComponent(
+            title = title,
+            summary = summary,
+            onClick = onClick,
+            enabled = enabled,
+            endActions = endActions,
+        )
     }
 }
 
@@ -310,30 +323,109 @@ fun ParkSwitchRow(
     enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    ParkRow(title, summary, enabled = enabled, trailing = {
-        ParkSwitch(checked, onCheckedChange, Modifier)
-    })
+    SwitchPreference(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        title = title,
+        summary = summary,
+        enabled = enabled,
+    )
+}
+
+/** Miuix WindowDropdownPreference 下拉选择行。 */
+@Composable
+fun ParkDropdownRow(
+    title: String,
+    items: List<String>,
+    selectedIndex: Int,
+    summary: String? = null,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    onSelectedIndexChange: (Int) -> Unit,
+) {
+    if (items.isEmpty()) return
+    WindowDropdownPreference(
+        items = items,
+        selectedIndex = selectedIndex.coerceIn(0, items.lastIndex),
+        title = title,
+        modifier = modifier,
+        summary = summary,
+        enabled = enabled,
+        onSelectedIndexChange = onSelectedIndexChange,
+    )
+}
+
+/** Miuix CheckboxPreference 复选行。 */
+@Composable
+fun ParkCheckboxRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    summary: String? = null,
+    enabled: Boolean = true,
+) {
+    CheckboxPreference(
+        title = title,
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        summary = summary,
+        enabled = enabled,
+    )
+}
+
+/** Miuix Slider 标准滑块。 */
+@Composable
+fun ParkSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    onValueChangeFinished: (() -> Unit)? = null,
+) {
+    Slider(
+        value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+        onValueChange = onValueChange,
+        modifier = modifier,
+        enabled = enabled,
+        valueRange = valueRange,
+        onValueChangeFinished = onValueChangeFinished,
+    )
+}
+
+/** Miuix TabRow 标准标签页。 */
+@Composable
+fun ParkTabRow(
+    tabs: List<String>,
+    selectedIndex: Int,
+    onSelected: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (tabs.isEmpty()) return
+    TabRow(
+        tabs = tabs,
+        selectedTabIndex = selectedIndex.coerceIn(0, tabs.lastIndex),
+        onTabSelected = onSelected,
+        modifier = modifier,
+    )
 }
 
 @Composable
 fun ParkSectionTitle(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text,
-        modifier = modifier.padding(start = 4.dp, top = 14.dp, bottom = 6.dp),
-        color = MiuixTheme.colorScheme.primary,
-        style = MiuixTheme.textStyles.footnote1,
-        maxLines = 1,
+    SmallTitle(
+        text = text,
+        modifier = modifier,
+        textColor = MiuixTheme.colorScheme.primary,
+        insideMargin = PaddingValues(start = 4.dp, top = 14.dp, end = 4.dp, bottom = 6.dp),
     )
 }
 
 @Composable
 fun ParkDivider() {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .height(1.dp)
-            .background(MiuixTheme.colorScheme.dividerLine),
+    HorizontalDivider(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        thickness = 1.dp,
+        color = MiuixTheme.colorScheme.dividerLine,
     )
 }
 
@@ -415,7 +507,11 @@ fun ParkLocalImage(
 @Composable
 fun ParkLoading(message: String = "加载中…", modifier: Modifier = Modifier) {
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(message, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, style = MiuixTheme.textStyles.body2)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator(size = 28.dp)
+            Spacer(Modifier.height(10.dp))
+            Text(message, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, style = MiuixTheme.textStyles.body2)
+        }
     }
 }
 
@@ -451,7 +547,7 @@ fun ParkError(message: String, onRetry: (() -> Unit)? = null, modifier: Modifier
     }
 }
 
-/** 轻量底部面板（Miuix 卡片风格）：用于选集、筛选、操作菜单。 */
+/** Miuix WindowBottomSheet：不依赖 Scaffold host 的独立窗口层底部面板。 */
 @Composable
 fun ParkBottomSheet(
     show: Boolean,
@@ -459,41 +555,17 @@ fun ParkBottomSheet(
     title: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (!show) return
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.42f))
-            .clickable(onClick = onDismiss),
-    )
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
-                .navigationBarsPadding(),
-            colors = CardDefaults.defaultColors(
-                color = MiuixTheme.colorScheme.surfaceContainer,
-                contentColor = MiuixTheme.colorScheme.onSurface,
-            ),
-        ) {
-            Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).padding(16.dp)) {
-                if (title != null) {
-                    Text(
-                        title,
-                        modifier = Modifier.padding(bottom = 8.dp),
-                        color = MiuixTheme.colorScheme.onSurface,
-                        style = MiuixTheme.textStyles.title4,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                content()
-            }
-        }
+    WindowBottomSheet(
+        show = show,
+        title = title,
+        onDismissRequest = onDismiss,
+        insideMargin = DpSize(16.dp, 8.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 560.dp), content = content)
     }
 }
 
+/** Miuix WindowDialog：标题/摘要/按钮使用标准组件与配色。 */
 @Composable
 fun ParkDialog(
     title: String,
@@ -503,33 +575,31 @@ fun ParkDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    Dialog(onDismissRequest = onDismiss) {
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.defaultColors(
-                color = MiuixTheme.colorScheme.surfaceContainer,
-                contentColor = MiuixTheme.colorScheme.onSurface,
-            ),
+    WindowDialog(
+        show = true,
+        title = title,
+        summary = message,
+        onDismissRequest = onDismiss,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(top = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.padding(20.dp)) {
-                Text(title, color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.title4)
-                Text(
-                    message,
-                    modifier = Modifier.padding(top = 8.dp),
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    style = MiuixTheme.textStyles.body2,
+            if (dismiss != null) {
+                TextButton(
+                    text = dismiss,
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.textButtonColors(),
                 )
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (dismiss != null) {
-                        ParkTextButton(dismiss, onDismiss, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                    }
-                    ParkTextButton(confirm, onConfirm)
-                }
             }
+            TextButton(
+                text = confirm,
+                onClick = onConfirm,
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.textButtonColorsPrimary(),
+            )
         }
     }
 }
@@ -663,78 +733,6 @@ fun ParkIcon(kind: String, tint: Color, modifier: Modifier = Modifier, filled: B
                 seg(0.82f, 0.62f, 0.22f, 0.62f); seg(0.22f, 0.62f, 0.40f, 0.78f)
             }
             else -> drawCircle(tint, s * 0.26f, p(0.50f, 0.50f), style = line)
-        }
-    }
-}
-
-/** 悬浮胶囊底栏：对齐宿主 FloatingBarSpec（高 64、内边距 4、滑块 56、侧留白 28、底边距 8）。 */
-@Composable
-fun ParkFloatingBar(
-    items: List<Pair<String, String>>,
-    selected: Int,
-    badges: List<Int> = emptyList(),
-    onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = MiuixTheme.colorScheme
-    Row(
-        modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(start = 28.dp, end = 28.dp, bottom = 8.dp)
-            .height(64.dp)
-            .clip(RoundedCornerShape(32.dp))
-            .background(colors.surfaceContainer)
-            .padding(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        items.forEachIndexed { index, (label, icon) ->
-            val active = selected == index
-            Box(
-                Modifier
-                    .weight(1f)
-                    .height(56.dp)
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(if (active) colors.secondaryContainer else Color.Transparent)
-                    .clickable { onSelect(index) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Box {
-                        ParkIcon(
-                            icon,
-                            if (active) colors.primary else colors.onSurfaceVariantSummary,
-                            Modifier.size(23.dp),
-                            filled = active && icon == "favorite",
-                        )
-                        val badge = badges.getOrNull(index) ?: 0
-                        if (badge > 0) {
-                            Box(
-                                Modifier
-                                    .align(Alignment.TopEnd)
-                                    .offset(x = 8.dp, y = (-5).dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(colors.error)
-                                    .padding(horizontal = 4.dp),
-                            ) {
-                                Text(
-                                    if (badge > 99) "99+" else badge.toString(),
-                                    color = Color.White,
-                                    style = TextStyle(fontSize = 9.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold),
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
-                    Text(
-                        label,
-                        modifier = Modifier.padding(top = 1.dp),
-                        color = if (active) colors.primary else colors.onSurfaceVariantSummary,
-                        style = MiuixTheme.textStyles.footnote2,
-                        maxLines = 1,
-                    )
-                }
-            }
         }
     }
 }

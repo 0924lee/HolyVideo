@@ -4,8 +4,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -110,7 +116,18 @@ fun DetailScreen(
     var retry by remember(work.source, work.id) { mutableIntStateOf(0) }
     var chapters by remember(work.source, work.id) { mutableStateOf<List<ParkChapter>>(emptyList()) }
     var downloadBusy by remember(work.source, work.id) { mutableStateOf(false) }
+    var downloadSheetOpen by remember { mutableStateOf(false) }
+    var downloadSelected by remember(work.source, work.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var downloadLineOptions by remember { mutableStateOf<List<String>>(emptyList()) }
+    var downloadLineIndex by remember { mutableIntStateOf(0) }
+    var downloadLines by remember { mutableStateOf<uniffi.park_ffi.VideoLines?>(null) }
+    var downloadLineLoading by remember { mutableStateOf(false) }
+    var interactions by remember(work.source, work.id) { mutableStateOf<Map<String, JSONObject>>(emptyMap()) }
+    var interactionBusy by remember { mutableStateOf(false) }
     val downloadScope = rememberCoroutineScope()
+    DisposableEffect(Unit) {
+        onDispose { runCatching { downloadLines?.close() } }
+    }
 
     LaunchedEffect(work.source, work.id, retry) {
         loading = true
@@ -160,6 +177,21 @@ fun DetailScreen(
         }
     }
 
+    LaunchedEffect(work.source, work.id, retry) {
+        interactions = withContext<Map<String, JSONObject>>(Dispatchers.IO) {
+            val supported = runCatching {
+                JSONObject(runtime.sourceManifestJson(work.source)).optJSONObject("capabilities")?.optBoolean("interaction", false)
+            }.getOrDefault(false)
+            if (supported != true) return@withContext emptyMap<String, JSONObject>()
+            runCatching<Map<String, JSONObject>> {
+                val raw = runtime.withRequest { req ->
+                    runtime.source.siteInteractions(work.source, work.id, null, req)
+                }
+                parseInteractionRows(raw)
+            }.getOrDefault(emptyMap())
+        }
+    }
+
     val currentWork = remember(work, detail, coverPath, sourceType, favorite) {
         val merged = detail ?: runCatching { JSONObject(work.rawJson) }.getOrDefault(JSONObject())
         work.copy(
@@ -175,35 +207,82 @@ fun DetailScreen(
     val coverValue = coverPath ?: currentWork.cover
     val kindLabel = parkDomainNames[currentWork.mediaKind] ?: currentWork.mediaKind
 
-    Box(Modifier.fillMaxSize().background(colors.background).statusBarsPadding()) {
+    fun openDownloadSheet() {
+        if (downloadBusy) return
+        downloadSelected = chapterList.map { it.id }.toSet()
+        downloadLineOptions = emptyList()
+        downloadLineIndex = 0
+        runCatching { downloadLines?.close() }
+        downloadLines = null
+        downloadSheetOpen = true
+        val firstId = chapterList.firstOrNull()?.id ?: "_"
+        downloadLineLoading = true
+        downloadScope.launch {
+            try {
+                val loaded = withContext(Dispatchers.IO) { runtime.videoLines(work.source, work.id, firstId) }
+                val lines = loaded.options()
+                if (lines.size > 1) {
+                    downloadLines = loaded
+                    downloadLineOptions = lines.mapIndexed { idx, line ->
+                        "线路 ${idx + 1}：" + line.label.ifBlank { if (line.preferred) "首选" else "默认" }
+                    }
+                    downloadLineIndex = lines.indexOfFirst { it.preferred }.coerceAtLeast(0)
+                } else {
+                    runCatching { loaded.close() }
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Throwable) {
+                // 非视频源或单线路：不显示线路选择，不影响下载。
+            } finally {
+                downloadLineLoading = false
+            }
+        }
+    }
+
+    fun applyInteraction(change: uniffi.park_ffi.SitePreference) {
+        if (interactionBusy) return
+        interactionBusy = true
+        downloadScope.launch {
+            try {
+                val raw = withContext(Dispatchers.IO) {
+                    runtime.withRequest { req -> runtime.source.siteInteractions(work.source, work.id, change, req) }
+                }
+                interactions = parseInteractionRows(raw)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (t: Throwable) {
+                android.widget.Toast.makeText(context, "站点互动失败：${sourceErrorText(t)}", android.widget.Toast.LENGTH_LONG).show()
+            } finally {
+                interactionBusy = false
+            }
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(ParkSurfaces.page(colors))) {
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item("bar") {
-                Row(
-                    Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onBack),
-                        contentAlignment = Alignment.Center,
-                    ) { ParkIcon("back", colors.onSurface, Modifier.size(24.dp)) }
-                    Text(
-                        currentWork.title,
-                        modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
-                        color = colors.onSurface,
-                        style = MiuixTheme.textStyles.title2,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    ParkTextButton(if (favorite) "已收藏" else "收藏", {
-                        val target = !favorite
-                        val ok = db.toggleFavorite(currentWork, target)
-                        if (ok) favorite = target
-                    }, color = if (favorite) colors.primary else colors.onSurface)
-                }
+                top.yukonga.miuix.kmp.basic.SmallTopAppBar(
+                    title = currentWork.title,
+                    color = ParkSurfaces.page(colors),
+                    titleColor = colors.onSurface,
+                    navigationIcon = {
+                        top.yukonga.miuix.kmp.basic.IconButton(onClick = onBack) {
+                            ParkIcon("back", colors.onSurface, Modifier.size(22.dp))
+                        }
+                    },
+                    actions = {
+                        ParkTextButton(if (favorite) "已收藏" else "收藏", {
+                            val target = !favorite
+                            val ok = db.toggleFavorite(currentWork, target)
+                            if (ok) favorite = target
+                        }, color = if (favorite) colors.primary else colors.onSurface)
+                    },
+                )
             }
             item("header") {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -264,31 +343,8 @@ fun DetailScreen(
                         Modifier.weight(1f).height(46.dp),
                     )
                     ParkButton(
-                        if (downloadBusy) "下载中…" else "下载",
-                        {
-                            if (!downloadBusy) {
-                                if (prefs.wifiOnly && !ParkWorkDownload.isWifiConnected(context)) {
-                                    android.widget.Toast.makeText(context, "已开启仅 WiFi 下载，请连接 WiFi 后重试", android.widget.Toast.LENGTH_SHORT).show()
-                                } else {
-                                downloadBusy = true
-                                downloadScope.launch {
-                                    try {
-                                        val message = ParkWorkDownload.downloadWork(
-                                            runtime, currentWork, detail?.toString(),
-                                            ParkWorkDownload.downloadDirectory(context),
-                                        )
-                                        android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
-                                    } catch (cancel: CancellationException) {
-                                        throw cancel
-                                    } catch (t: Throwable) {
-                                        android.widget.Toast.makeText(context, "下载失败：${sourceErrorText(t)}", android.widget.Toast.LENGTH_LONG).show()
-                                    } finally {
-                                        downloadBusy = false
-                                    }
-                                }
-                                }
-                            }
-                        },
+                        "下载",
+                        { openDownloadSheet() },
                         Modifier.height(46.dp),
                         enabled = !downloadBusy,
                         primary = false,
@@ -323,6 +379,35 @@ fun DetailScreen(
                         Modifier.weight(1f).height(42.dp),
                         primary = false,
                     )
+                }
+                if (interactions.isNotEmpty()) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        interactions["like"]?.let { row ->
+                            val on = row.opt("value") as? Boolean ?: false
+                            ParkChip(if (on) "已赞" else "点赞", on) {
+                                if (!interactionBusy) applyInteraction(uniffi.park_ffi.SitePreference.Like(!on))
+                            }
+                        }
+                        interactions["favorite"]?.let { row ->
+                            val on = row.opt("value") as? Boolean ?: false
+                            ParkChip(if (on) "已站内收藏" else "站内收藏", on) {
+                                if (!interactionBusy) applyInteraction(uniffi.park_ffi.SitePreference.Favorite(!on))
+                            }
+                        }
+                        interactions["rating"]?.let { row ->
+                            val current = (row.opt("value") as? Number)?.toDouble()
+                            for (star in 1..5) {
+                                val on = current != null && kotlin.math.abs(current - star) < 0.01
+                                ParkChip("★$star", on) {
+                                    if (!interactionBusy) applyInteraction(uniffi.park_ffi.SitePreference.Rating(star.toDouble()))
+                                }
+                            }
+                        }
+                    }
                 }
             }
             if (loading) item("loading") {
@@ -396,7 +481,116 @@ fun DetailScreen(
                 }
             }
         }
+        if (downloadSheetOpen) {
+            ParkBottomSheet(true, {
+                downloadSheetOpen = false
+                runCatching { downloadLines?.close() }
+                downloadLines = null
+            }, title = "下载：${currentWork.title}") {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (downloadLineLoading) {
+                        Text("正在读取可用下载线路…", color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
+                    }
+                    if (downloadLineOptions.size > 1) {
+                        ParkDropdownRow(
+                            title = "视频下载线路",
+                            items = downloadLineOptions,
+                            selectedIndex = downloadLineIndex,
+                            summary = "默认使用所选线路；若某线路不可用由插件回退",
+                            onSelectedIndexChange = { downloadLineIndex = it },
+                        )
+                    }
+                    if (chapterList.isNotEmpty()) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "选择章节（${downloadSelected.size}/${chapterList.size}）",
+                                modifier = Modifier.weight(1f),
+                                color = colors.onSurface,
+                                style = MiuixTheme.textStyles.body2,
+                            )
+                            ParkTextButton("全选", { downloadSelected = chapterList.map { it.id }.toSet() })
+                            ParkTextButton("清空", { downloadSelected = emptySet() })
+                        }
+                        chapterList.forEach { chapter ->
+                            val checked = chapter.id in downloadSelected
+                            ParkCheckboxRow(
+                                title = chapter.title,
+                                checked = checked,
+                                onCheckedChange = { on ->
+                                    downloadSelected = if (on) downloadSelected + chapter.id else downloadSelected - chapter.id
+                                },
+                            )
+                        }
+                    } else {
+                        Text(
+                            "该作品没有章节目录，将作为单篇/整部任务下载。",
+                            modifier = Modifier.padding(top = 4.dp),
+                            color = colors.onSurfaceVariantSummary,
+                            style = MiuixTheme.textStyles.footnote1,
+                        )
+                    }
+                    Text(
+                        "仅 WiFi 下载当前为${if (prefs.wifiOnly) "开启（移动网络下会拒绝开始）" else "关闭"}。入队后可在下载页暂停/继续/导出，视频下载使用所选章节与线路。",
+                        modifier = Modifier.padding(top = 6.dp),
+                        color = colors.onSurfaceVariantSummary,
+                        style = MiuixTheme.textStyles.footnote2,
+                    )
+                    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ParkButton(
+                            if (downloadBusy) "下载中…" else if (chapterList.isNotEmpty()) "下载选中（${downloadSelected.size}）" else "开始下载",
+                            {
+                                if (!downloadBusy) {
+                                    if (prefs.wifiOnly && !ParkWorkDownload.isWifiConnected(context)) {
+                                        android.widget.Toast.makeText(context, "已开启仅 WiFi 下载，请连接 WiFi 后重试", android.widget.Toast.LENGTH_SHORT).show()
+                                    } else if (chapterList.isNotEmpty() && downloadSelected.isEmpty()) {
+                                        android.widget.Toast.makeText(context, "请至少选择一个章节", android.widget.Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        downloadBusy = true
+                                        downloadScope.launch {
+                                            try {
+                                                val message = ParkWorkDownload.downloadWork(
+                                                    runtime, currentWork, detail?.toString(),
+                                                    ParkWorkDownload.downloadDirectory(context),
+                                                    selectedChapters = if (chapterList.isNotEmpty()) downloadSelected else null,
+                                                    preferredLine = downloadLineIndex.takeIf { downloadLineOptions.isNotEmpty() },
+                                                )
+                                                android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+                                                downloadSheetOpen = false
+                                            } catch (cancel: CancellationException) {
+                                                throw cancel
+                                            } catch (t: Throwable) {
+                                                android.widget.Toast.makeText(context, "下载失败：${sourceErrorText(t)}", android.widget.Toast.LENGTH_LONG).show()
+                                            } finally {
+                                                downloadBusy = false
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            Modifier.height(42.dp),
+                            enabled = !downloadBusy,
+                        )
+                        ParkButton("取消", { downloadSheetOpen = false }, Modifier.height(42.dp), primary = false)
+                    }
+                }
+            }
+        }
     }
+}
+
+private fun parseInteractionRows(raw: String): Map<String, JSONObject> {
+    val root = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyMap()
+    val out = LinkedHashMap<String, JSONObject>()
+    for (i in 0 until root.length()) {
+        root.optJSONObject(i)?.let { row ->
+            val type = row.optString("type")
+            if (type.isNotBlank()) out[type] = row
+        }
+    }
+    return out
 }
 
 private data class Quad(
@@ -601,6 +795,7 @@ private fun KeyedReader(
                             if (scale > 1f) { scale = 1f; panX = 0f; panY = 0f } else scale = 2f
                         },
                         volumeKeyPaging = prefs.volumeKeyPaging,
+                        tapLayout = prefs.readerTapLayout,
                     )
                     else -> PagedReader(
                         paths = paths, aspects = aspects, pageCount = pageCount,
@@ -623,6 +818,7 @@ private fun KeyedReader(
                             if (scale > 1f) { scale = 1f; panX = 0f; panY = 0f } else scale = 2f
                         },
                         volumeKeyPaging = prefs.volumeKeyPaging,
+                        tapLayout = prefs.readerTapLayout,
                     )
                 }
                 if (chrome) {
@@ -763,6 +959,7 @@ private fun VerticalReader(
     onResetZoom: () -> Unit,
     onToggleZoom: () -> Unit = onResetZoom,
     volumeKeyPaging: Boolean = true,
+    tapLayout: Int = 0,
 ) {
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -792,7 +989,7 @@ private fun VerticalReader(
         state = listState,
         modifier = Modifier.fillMaxSize().pointerInput(pageCount) {
             detectTapGestures { offset ->
-                when (readerTapAction(offset.x / size.width.coerceAtLeast(1), offset.y / size.height.coerceAtLeast(1), vertical = true)) {
+                when (readerTapAction(offset.x / size.width.coerceAtLeast(1), offset.y / size.height.coerceAtLeast(1), vertical = true, layoutIndex = tapLayout)) {
                     ReaderTapAction.PREV -> scrollToPage(listState.firstVisibleItemIndex - 1)
                     ReaderTapAction.NEXT -> scrollToPage(listState.firstVisibleItemIndex + 1)
                     ReaderTapAction.MENU -> onTap()
@@ -850,6 +1047,7 @@ private fun PagedReader(
     onResetZoom: () -> Unit,
     onToggleZoom: () -> Unit,
     volumeKeyPaging: Boolean = true,
+    tapLayout: Int = 0,
 ) {
     val effectiveSpreads = if (spreads.isEmpty()) listOf(ReaderSpread((0 until pageCount).toList())) else spreads
     val pagerState = rememberPagerState(
@@ -859,6 +1057,7 @@ private fun PagedReader(
     LaunchedEffect(pagerState.currentPage) {
         onSpreadChanged(pagerState.currentPage)
         effectiveSpreads.getOrNull(pagerState.currentPage)?.let { onPageChanged(it.first) }
+        if (scale > 1f) onResetZoom()
     }
     LaunchedEffect(currentPage, effectiveSpreads, pageCount) {
         if (currentPage !in 0 until pageCount) return@LaunchedEffect
@@ -889,6 +1088,7 @@ private fun PagedReader(
             reverseLayout = rtl,
             modifier = Modifier.fillMaxSize(),
             beyondViewportPageCount = 1,
+            userScrollEnabled = scale <= 1.001f,
         ) { spreadIndex ->
             val spread = effectiveSpreads.getOrNull(spreadIndex) ?: return@HorizontalPager
             val layer = Modifier.fillMaxSize().graphicsLayer {
@@ -952,9 +1152,28 @@ private fun PagedReader(
                 }
             }
         }
+        // 横向双指缩放/放大后单指平移：单指且未放大时不消费事件，翻页仍由 HorizontalPager 处理。
+        Box(
+            Modifier.fillMaxSize().pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.count { it.pressed }
+                        if (pressed == 0) break
+                        val zoomChange = event.calculateZoom()
+                        val panChange = event.calculatePan()
+                        if (pressed >= 2 || scale > 1.001f) {
+                            if (zoomChange != 1f || panChange != Offset.Zero) onTransform(zoomChange, panChange)
+                            event.changes.forEach { change -> if (change.position != change.previousPosition) change.consume() }
+                        }
+                    }
+                }
+            },
+        )
         // 阅读点击区（左右翻页/菜单），双击切换 1x/2x 缩放；滑动翻页事件不被消费。
         Box(
-            Modifier.fillMaxSize().pointerInput(rtl, pagerState.currentPage, effectiveSpreads) {
+            Modifier.fillMaxSize().pointerInput(rtl, pagerState.currentPage, effectiveSpreads, tapLayout) {
                 detectTapGestures(
                     onTap = { offset ->
                         when (
@@ -963,6 +1182,7 @@ private fun PagedReader(
                                 offset.y / size.height.coerceAtLeast(1),
                                 vertical = false,
                                 rtl = rtl,
+                                layoutIndex = tapLayout,
                             )
                         ) {
                             ReaderTapAction.PREV -> goSpread(-1)
@@ -1006,7 +1226,7 @@ private fun Filmstrip(
             ) {
                 val path = paths.getOrNull(index)
                 if (path != null) {
-                    ParkLocalImage(path, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    ParkLocalThumb(path, Modifier.fillMaxSize(), reqSize = 120, contentScale = ContentScale.Crop)
                 } else {
                     Text("${index + 1}", color = Color.White.copy(alpha = 0.7f), style = MiuixTheme.textStyles.footnote2)
                 }

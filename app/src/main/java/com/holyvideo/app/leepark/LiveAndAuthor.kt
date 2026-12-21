@@ -5,7 +5,10 @@ import android.graphics.Paint
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -525,7 +528,21 @@ fun CommentsScreen(
     var total by remember { mutableStateOf<Int?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var webOpen by remember { mutableStateOf(false) }
+    var replyRoot by remember { mutableStateOf<JSONObject?>(null) }
+    var replyRows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var replyPage by remember { mutableIntStateOf(0) }
+    var replyCursor by remember { mutableStateOf<String?>(null) }
+    var replyHasNext by remember { mutableStateOf(false) }
+    var replyLoading by remember { mutableStateOf(false) }
+    var replyError by remember { mutableStateOf<String?>(null) }
+    val replySeen = remember { mutableSetOf<String>() }
     val seen = remember { mutableSetOf<String>() }
+    val siteUrl = remember(work.rawJson) {
+        runCatching { JSONObject(work.rawJson) }.getOrDefault(JSONObject()).let { obj ->
+            obj.optString("url").ifBlank { obj.optString("webUrl").ifBlank { obj.optString("link").ifBlank { obj.optString("detailUrl") } } }
+        }
+    }
 
     suspend fun load(reset: Boolean) {
         if (loading) return
@@ -584,12 +601,81 @@ fun CommentsScreen(
         }
     }
 
+    suspend fun loadReplies(root: JSONObject, reset: Boolean) {
+        if (replyLoading) return
+        if (!reset && !replyHasNext) return
+        if (reset) {
+            replyRows = emptyList(); replyPage = 0; replyCursor = null; replyHasNext = true; replySeen.clear()
+        }
+        replyLoading = true; replyError = null
+        try {
+            val rootId = root.optString("id")
+            val url = runCatching { JSONObject(work.rawJson).optString("url") }.getOrDefault("")
+            val result = withContext(Dispatchers.IO) {
+                val options = JSONObject().apply {
+                    put("page", replyPage + 1)
+                    put("cursor", replyCursor ?: JSONObject.NULL)
+                    put("sort", sort)
+                    put("parentId", rootId)
+                    put("context", JSONObject().put("url", url))
+                }
+                runtime.browse(work.source, BrowseMethod.COMMENTS, JSONArray().put(work.id).put(options).toString())
+            }
+            val obj = JSONObject(result.content.orEmpty())
+            if (obj.optBoolean("reset", false)) { replyRows = emptyList(); replySeen.clear(); replyPage = 0; replyCursor = null }
+            val items = obj.optJSONArray("items") ?: JSONArray()
+            val added = ArrayList<JSONObject>()
+            for (i in 0 until items.length()) {
+                val row = items.optJSONObject(i) ?: continue
+                val id = row.optString("id").ifBlank { "reply-$i-${row.toString().hashCode()}" }
+                if (replySeen.add(id)) added.add(row)
+            }
+            replyRows = replyRows + added
+            replyPage = obj.optInt("page", replyPage + 1)
+            replyCursor = obj.optString("cursor").takeIf { it.isNotBlank() && !obj.isNull("cursor") }
+            replyHasNext = obj.optBoolean("hasNext", false) && replyCursor != null
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (t: Throwable) {
+            replyError = sourceErrorText(t)
+        } finally {
+            replyLoading = false
+        }
+    }
+
+    fun openReplies(root: JSONObject) {
+        replyRoot = root
+        replyError = null
+        scope.launch { loadReplies(root, true) }
+    }
+
     LaunchedEffect(work.source, work.id, sort) { load(true) }
+
+    if (webOpen && siteUrl.isNotBlank()) {
+        SiteDocumentContent(
+            runtime = runtime,
+            source = work.source,
+            address = siteUrl,
+            login = false,
+            title = "原站评论页",
+            onBack = { webOpen = false },
+        )
+        return
+    }
 
     ParkPage(
         "评论",
         onBack = onBack,
-        actions = { ParkTextButton("旧版", { LeeparkLegacyBridge.openLegacy(context) }) },
+        actions = {
+            ParkTextButton("原站评论", {
+                if (siteUrl.isNotBlank()) {
+                    webOpen = true
+                } else {
+                    android.widget.Toast.makeText(context, "该作品没有原站链接，无法打开发表/点赞页面（插件也未提供评论写入接口）", android.widget.Toast.LENGTH_LONG).show()
+                }
+            })
+            ParkTextButton("旧版", { LeeparkLegacyBridge.openLegacy(context) })
+        },
     ) {
         Column(Modifier.fillMaxSize()) {
             if (sorts.size > 1) {
@@ -625,7 +711,7 @@ fun CommentsScreen(
                 ) {
                     items(rows.size, key = { rows[it].optString("id").ifBlank { "comment-$it" } }) { index ->
                         val row = rows[index]
-                        CommentRow(row)
+                        CommentRow(row, onOpenReplies = { openReplies(row) })
                     }
                     if (error != null) item("error") {
                         Text(error ?: "", modifier = Modifier.fillMaxWidth().padding(10.dp), color = colors.error, style = MiuixTheme.textStyles.footnote1)
@@ -642,11 +728,39 @@ fun CommentsScreen(
                 }
             }
         }
+        replyRoot?.let { root ->
+            ParkBottomSheet(true, { replyRoot = null }, title = "评论回复") {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    CommentRow(root)
+                    replyError?.let {
+                        Text(it, modifier = Modifier.padding(top = 6.dp), color = colors.error, style = MiuixTheme.textStyles.footnote1)
+                    }
+                    if (replyLoading && replyRows.isEmpty()) {
+                        Text("正在加载回复…", modifier = Modifier.padding(top = 8.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
+                    }
+                    replyRows.forEach { child ->
+                        Box(Modifier.padding(top = 6.dp)) { CommentRow(child, onOpenReplies = { openReplies(child) }) }
+                    }
+                    if (!replyLoading && replyRows.isEmpty() && replyError == null) {
+                        Text("暂无可见回复（部分站点需要登录后由原站网页查看）", modifier = Modifier.padding(top = 8.dp), color = colors.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
+                    }
+                    if (replyHasNext) {
+                        Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
+                            ParkButton(
+                                if (replyLoading) "加载中…" else "加载更多回复",
+                                { scope.launch { loadReplies(root, false) } },
+                                Modifier.width(170.dp), enabled = !replyLoading, primary = false,
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun CommentRow(row: JSONObject) {
+private fun CommentRow(row: JSONObject, onOpenReplies: (() -> Unit)? = null) {
     val colors = MiuixTheme.colorScheme
     val author = row.optJSONObject("author")
     val name = author?.optString("name").orEmpty().ifBlank {
@@ -654,13 +768,18 @@ private fun CommentRow(row: JSONObject) {
     }
     val date = row.optString("date").ifBlank { row.optString("time").ifBlank { row.optString("createdAt") } }
     val parts = row.optJSONArray("body")
+    val images = ArrayList<String>()
     val text = buildString {
         if (parts != null && parts.length() > 0) {
             for (i in 0 until parts.length()) {
                 val p = parts.optJSONObject(i) ?: continue
                 when (p.optString("type")) {
                     "link", "url" -> append(p.optString("url").ifBlank { p.optString("text") })
-                    "image" -> append("[图片]")
+                    "image" -> {
+                        val url = p.optString("url").ifBlank { p.optString("src") }
+                        if (url.isNotBlank()) images.add(url)
+                        append("[图片]")
+                    }
                     else -> append(p.optString("text"))
                 }
                 if (i < parts.length() - 1) append(" ")
@@ -669,8 +788,9 @@ private fun CommentRow(row: JSONObject) {
             append(row.optString("content").ifBlank { row.optString("text") })
         }
     }.trim()
-    val replies = row.optJSONArray("replies")?.length() ?: 0
-    val score = runCatching { row.optJSONObject("score")?.opt("value") ?: row.opt("likes") }.getOrNull()
+    val replies = row.optInt("replyCount", 0).takeIf { it > 0 } ?: (row.optJSONArray("replies")?.length() ?: 0)
+    val likes = (row.opt("likes") as? Number)?.toInt() ?: (row.optJSONObject("score")?.opt("value") as? Number)?.toInt()
+    val rating = row.optDouble("rating", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
     ParkCard {
         Column(Modifier.fillMaxWidth().padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -692,16 +812,36 @@ private fun CommentRow(row: JSONObject) {
                 color = colors.onSurface,
                 style = MiuixTheme.textStyles.body2,
             )
-            if (replies > 0 || score != null) {
-                Text(
-                    listOfNotNull(
-                        replies.takeIf { it > 0 }?.let { "$it 条回复" },
-                        score?.let { "赞 $it" },
-                    ).joinToString(" · "),
-                    modifier = Modifier.padding(top = 5.dp),
-                    color = colors.onSurfaceVariantSummary,
-                    style = MiuixTheme.textStyles.footnote2,
-                )
+            if (images.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    images.take(4).forEach { url ->
+                        ParkCover(url, Modifier.size(84.dp).clip(RoundedCornerShape(8.dp)), "评论图片")
+                    }
+                }
+            }
+            if (replies > 0 || likes != null || rating != null) {
+                Row(
+                    Modifier.padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        listOfNotNull(
+                            likes?.let { "♡ $it" },
+                            rating?.let { "评分 ${"%.1f".format(java.util.Locale.US, it)}" },
+                            replies.takeIf { it > 0 }?.let { "$it 条回复" },
+                        ).joinToString(" · "),
+                        modifier = Modifier.weight(1f),
+                        color = colors.onSurfaceVariantSummary,
+                        style = MiuixTheme.textStyles.footnote2,
+                    )
+                    if (onOpenReplies != null && (replies > 0 || row.optBoolean("repliesAvailable", false))) {
+                        ParkTextButton("查看回复", onOpenReplies)
+                    }
+                }
             }
         }
     }

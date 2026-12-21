@@ -164,33 +164,32 @@ fun DiscoverScreen(
     }
     val columns = if (context.resources.configuration.screenWidthDp >= 600) 3 else 2
 
-    Box(Modifier.fillMaxSize().background(colors.background)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-            Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("发现", color = colors.onSurface, style = MiuixTheme.textStyles.title1)
-                        Text(
-                            "本地分类导航 · ${sites.size} 个内置与已安装站点",
-                            modifier = Modifier.padding(top = 2.dp),
-                            color = colors.onSurfaceVariantSummary,
-                            style = MiuixTheme.textStyles.footnote1,
-                        )
+    Box(Modifier.fillMaxSize().background(ParkSurfaces.page(colors))) {
+        Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+            top.yukonga.miuix.kmp.basic.TopAppBar(
+                title = "发现",
+                subtitle = "本地分类导航 · ${sites.size} 个内置与已安装站点",
+                largeTitle = "发现",
+                color = ParkSurfaces.page(colors),
+                titleColor = colors.onSurface,
+                largeTitleColor = colors.onSurface,
+                subtitleColor = colors.onSurfaceVariantSummary,
+                actions = {
+                    top.yukonga.miuix.kmp.basic.IconButton(onClick = { onSearch("") }) {
+                        ParkIcon("search", colors.onSurface, Modifier.size(22.dp))
                     }
-                    Box(
-                        Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(colors.surfaceContainer)
-                            .clickable { onSearch("") },
-                        contentAlignment = Alignment.Center,
-                    ) { ParkIcon("search", colors.onSurface, Modifier.size(22.dp)) }
-                }
-                Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ParkTextField(
-                        value = query, onValueChange = { query = it },
-                        modifier = Modifier.weight(1f), label = "搜索作品或输入关键词",
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    ParkButton("搜索", { onSearch(query.trim()) }, Modifier.height(48.dp))
-                }
+                },
+            )
+            Row(
+                Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ParkTextField(
+                    value = query, onValueChange = { query = it },
+                    modifier = Modifier.weight(1f), label = "搜索作品或输入关键词",
+                )
+                Spacer(Modifier.width(8.dp))
+                ParkButton("搜索", { onSearch(query.trim()) }, Modifier.height(48.dp))
             }
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
@@ -630,6 +629,9 @@ private fun AccountSheet(
     var message by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
     var signingBusy by remember { mutableStateOf(false) }
+    var managedChecked by remember { mutableStateOf(false) }
+    var managedBusy by remember { mutableStateOf(false) }
+    var clipboardWarning by remember { mutableStateOf<String?>(null) }
     val fieldValues = remember(source) { androidx.compose.runtime.mutableStateMapOf<String, String>() }
     LaunchedEffect(source, reload) {
         loading = true; error = null
@@ -639,10 +641,17 @@ private fun AccountSheet(
                 val acc = runCatching {
                     runtime.withRequest { req -> runtime.source.siteAccount(source, req) }
                 }.getOrNull()
-                manifestObj to acc
+                val options = runCatching {
+                    runtime.withRequest { req -> runtime.source.sourceOptions(source, req) }
+                }.recoverCatching {
+                    runtime.withRequest { req -> runtime.source.pluginOptions(source, req) }
+                }.getOrNull()
+                val values = runCatching { JSONObject(options.orEmpty()).optJSONObject("values") }.getOrNull()
+                Triple(manifestObj, acc, values)
             }
             manifest = loaded.first
             account = loaded.second
+            managedChecked = loaded.third?.optBoolean("managedAccount", false) == true
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
         } catch (t: Throwable) {
@@ -704,13 +713,78 @@ private fun AccountSheet(
                             }
                         }
                     }
+                    val managedSupported = accountSpec?.optBoolean("managedAccount", false) == true
+                    if (managedSupported && !signed) {
+                        ParkSwitchRow(
+                            "托管专用账号",
+                            "启用后由站点插件自动维护/重试专用账号；不会替换已有手动账号",
+                            managedChecked,
+                            enabled = !managedBusy,
+                        ) { enable ->
+                            if (!managedBusy) {
+                                managedBusy = true; message = null
+                                scope.launch {
+                                    try {
+                                        withContext(Dispatchers.IO) {
+                                            runtime.withRequest { req -> runtime.source.setManagedAccount(source, enable, req) }
+                                        }
+                                        managedChecked = enable
+                                        message = if (enable) "已请求启用托管账号（按插件流程自动准备）" else "已关闭托管账号"
+                                        reload++
+                                    } catch (cancel: kotlinx.coroutines.CancellationException) {
+                                        throw cancel
+                                    } catch (t: Throwable) {
+                                        message = "托管账号操作失败：${t.message ?: sourceErrorText(t)}"
+                                    } finally { managedBusy = false }
+                                }
+                            }
+                        }
+                        ParkDivider()
+                    }
                     if (!signed && fields.isNotEmpty()) {
-                        Text(
-                            "原生登录表单（登录信息会发送给原站，会话保存在本机隔离分区）",
-                            modifier = Modifier.padding(top = 10.dp),
-                            color = colors.onSurface,
-                            style = MiuixTheme.textStyles.body2,
-                        )
+                        Row(
+                            Modifier.padding(top = 10.dp).horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "原生登录表单（登录信息会发送给原站，会话保存在本机隔离分区）",
+                                modifier = Modifier.weight(1f, fill = false),
+                                color = colors.onSurface,
+                                style = MiuixTheme.textStyles.body2,
+                            )
+                            ParkTextButton("从剪贴板识别", {
+                                clipboardWarning = null
+                                val raw = runCatching {
+                                    val cb = context.getSystemService(android.content.ClipboardManager::class.java)
+                                    cb?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.let { clip ->
+                                        runCatching { clip.coerceToText(context).toString() }
+                                            .getOrElse { clip.text?.toString().orEmpty() }
+                                    }.orEmpty()
+                                }.getOrElse {
+                                    clipboardWarning = "无法读取剪贴板，请重试"
+                                    ""
+                                }
+                                if (raw.isNotBlank()) {
+                                    val keys = fields.map { it.optString("key") }.filter { it.isNotBlank() }
+                                    val parsed = pastedAccountFields(raw, keys, accountSpec?.optString("type").orEmpty())
+                                    if (parsed.isEmpty()) {
+                                        clipboardWarning = "没有在剪贴板里识别到对应账号字段"
+                                    } else {
+                                        parsed.forEach { (key, value) -> fieldValues[key] = value }
+                                        clipboardWarning = "已从剪贴板识别 ${parsed.size} 个字段，请确认后点登录"
+                                    }
+                                }
+                            }, enabled = !signingBusy)
+                        }
+                        clipboardWarning?.let {
+                            Text(
+                                it,
+                                modifier = Modifier.padding(top = 4.dp),
+                                color = colors.primary,
+                                style = MiuixTheme.textStyles.footnote1,
+                            )
+                        }
                         fields.forEach { field ->
                             val key = field.optString("key")
                             if (key.isBlank()) return@forEach

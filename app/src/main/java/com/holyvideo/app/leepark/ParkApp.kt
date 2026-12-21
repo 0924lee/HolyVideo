@@ -43,6 +43,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
@@ -68,6 +70,7 @@ sealed interface ParkScreen {
     data class AuthorPlaylist(val work: ParkWork, val authorUrl: String? = null, val author: String? = null) : ParkScreen
     data class Comments(val work: ParkWork) : ParkScreen
     data object PluginUpdates : ParkScreen
+    data object PluginManager : ParkScreen
     data object Migration : ParkScreen
     data object Settings : ParkScreen
     data object History : ParkScreen
@@ -75,11 +78,18 @@ sealed interface ParkScreen {
     data object Legacy : ParkScreen
 }
 
+val translationLocales = listOf("zh-CN", "zh-TW", "ja", "ko", "en", "es", "ru", "ar")
+val translationLocaleLabels = mapOf(
+    "zh-CN" to "简体中文", "zh-TW" to "繁體中文", "ja" to "日本語", "ko" to "한국어",
+    "en" to "English", "es" to "Español", "ru" to "Русский", "ar" to "العربية",
+)
+
 /**
  * 原生首版偏好：独立 SharedPreferences 保存 UI 状态，并把旧 LeePark 认的键同步写回
  * `park/settings.json`（明文 JSON），保证切回旧 Flutter 界面时阅读模式/列数/下载设置延续。
  */
 class ParkPrefs(context: Context) {
+    private val appContext = context.applicationContext
     private val sp = context.getSharedPreferences("leepark_native_prefs", Context.MODE_PRIVATE)
     private val file = File(context.filesDir, "park/settings.json")
     private val initialLegacy: JSONObject = runCatching {
@@ -144,7 +154,89 @@ class ParkPrefs(context: Context) {
         private set
     var voiceBackground by mutableStateOf(sp.getBoolean("voiceBackgroundPlayback", initialLegacy.optBoolean("voiceBackgroundPlayback", false)))
         private set
+    var readerTapLayout by mutableIntStateOf(
+        sp.getInt("readerTapLayout", initialLegacy.optInt("readerTapLayout", 0)).coerceIn(0, 5)
+    )
+        private set
+    var autoBackupHours by mutableIntStateOf(
+        sp.getInt("autoBackupHours", initialLegacy.optInt("autoBackupHours", 24)).takeIf { it in listOf(0, 12, 24, 72, 168) } ?: 24
+    )
+        private set
+    var autoBackupKeep by mutableIntStateOf(
+        sp.getInt("autoBackupKeep", initialLegacy.optInt("autoBackupKeep", 3)).takeIf { it in listOf(1, 2, 3, 5, 10) } ?: 3
+    )
+        private set
+    var subscriptionUpdateHours by mutableIntStateOf(
+        sp.getInt("subscriptionUpdateHours", initialLegacy.optInt("subscriptionUpdateHours", 6)).takeIf { it in listOf(0, 1, 3, 6, 12, 24) } ?: 6
+    )
+        private set
+    var subscriptionNotifications by mutableStateOf(
+        sp.getBoolean("subscriptionNotifications", initialLegacy.optBoolean("subscriptionNotifications", false))
+    )
+        private set
+    var subscriptionNotificationPreview by mutableStateOf(
+        sp.getBoolean("subscriptionNotificationPreview", initialLegacy.optBoolean("subscriptionNotificationPreview", false))
+    )
+        private set
     val pdfPages: Int = initialLegacy.optInt("pdfPagesPerFile", 300).coerceIn(0, 5000)
+    var novelTranslateLocale by mutableStateOf(
+        sp.getString("novelTranslateLocale", "zh-CN")?.takeIf { it in translationLocales } ?: "zh-CN"
+    )
+        private set
+    var novelTranslateEngine by mutableStateOf(
+        sp.getString("novelTranslateEngine", "")?.takeIf { it == "custom" } ?: ""
+    )
+        private set
+    var translateBase by mutableStateOf(sp.getString("translateBase", "") ?: "")
+        private set
+    var translateModel by mutableStateOf(sp.getString("translateModel", "") ?: "")
+        private set
+
+    private fun translationKeyName(base: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(base.trim().trimEnd('/').toByteArray())
+        return "translate_key_" + digest.take(12).joinToString("") { "%02x".format(it) }
+    }
+
+    fun translationApiKey(): String {
+        val base = translateBase.trim().trimEnd('/')
+        if (base.isBlank()) return ""
+        return NativeSecureStore.get(appContext, translationKeyName(base)).orEmpty()
+    }
+
+    fun changeNovelTranslateLocale(value: String) {
+        val v = value.takeIf { it in translationLocales } ?: "zh-CN"
+        novelTranslateLocale = v
+        sp.edit().putString("novelTranslateLocale", v).apply()
+        legacyUpdate("translateTargets", listOf(v))
+    }
+
+    fun saveTranslateConfig(engine: String, base: String, model: String, key: String) {
+        val v = if (engine == "custom") "custom" else ""
+        val b = base.trim().trimEnd('/')
+        val m = model.trim()
+        novelTranslateEngine = v
+        translateBase = b
+        translateModel = m
+        sp.edit().putString("novelTranslateEngine", v).putString("translateBase", b).putString("translateModel", m).apply()
+        legacyUpdate("translateEngine", if (v == "custom") "custom" else "google")
+        if (b.isNotBlank() && key.isNotBlank()) {
+            runCatching { NativeSecureStore.put(appContext, translationKeyName(b), key.trim()) }
+        }
+    }
+
+    /** 在 IO 线程调用：把当前自定义 OpenAI 兼容翻译配置应用到 Rust 进程内翻译缓存。 */
+    fun configureTranslator(runtime: LeeParkRuntime) {
+        val custom = novelTranslateEngine == "custom" && translateBase.isNotBlank() && translateModel.isNotBlank()
+        runCatching {
+            runtime.source.configureCustomTranslation(
+                custom,
+                if (custom) translateBase else "",
+                if (custom) translateModel else "",
+                if (custom) translationApiKey() else "",
+            )
+        }
+    }
 
     private fun legacyUpdate(key: String, value: Any?) {
         runCatching {
@@ -218,6 +310,28 @@ class ParkPrefs(context: Context) {
     }
     fun changeShortMuted(value: Boolean) {
         shortMuted = value; sp.edit().putBoolean("shortVideoMuted", value).apply()
+    }
+    fun changeReaderTapLayout(value: Int) {
+        val v = value.coerceIn(0, 5)
+        readerTapLayout = v; saveInt("readerTapLayout", v)
+    }
+    fun changeAutoBackupHours(value: Int) {
+        val v = value.takeIf { it in listOf(0, 12, 24, 72, 168) } ?: 24
+        autoBackupHours = v; saveInt("autoBackupHours", v)
+    }
+    fun changeAutoBackupKeep(value: Int) {
+        val v = value.takeIf { it in listOf(1, 2, 3, 5, 10) } ?: 3
+        autoBackupKeep = v; saveInt("autoBackupKeep", v)
+    }
+    fun changeSubscriptionUpdateHours(value: Int) {
+        val v = value.takeIf { it in listOf(0, 1, 3, 6, 12, 24) } ?: 6
+        subscriptionUpdateHours = v; saveInt("subscriptionUpdateHours", v)
+    }
+    fun changeSubscriptionNotifications(value: Boolean) {
+        subscriptionNotifications = value; sp.edit().putBoolean("subscriptionNotifications", value).apply(); legacyUpdate("subscriptionNotifications", value)
+    }
+    fun changeSubscriptionNotificationPreview(value: Boolean) {
+        subscriptionNotificationPreview = value; sp.edit().putBoolean("subscriptionNotificationPreview", value).apply(); legacyUpdate("subscriptionNotificationPreview", value)
     }
     fun changeShortRetain(value: Int) {
         val v = value.coerceIn(0, 5)
@@ -366,10 +480,26 @@ private fun AdultGate(prefs: ParkPrefs) {
     }
 }
 
+private fun parkAppVersion(context: Context): String =
+    runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
+
 @Composable
 private fun ParkShell(runtime: LeeParkRuntime, db: ParkDb, prefs: ParkPrefs) {
     val context = LocalContext.current
     val colors = MiuixTheme.colorScheme
+    LaunchedEffect(runtime) {
+        withContext(Dispatchers.IO) {
+            runCatching { runtime.source.setAppVersion(parkAppVersion(context)) }
+            runCatching {
+                val dir = java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "backups").apply { mkdirs() }
+                val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.ROOT).format(java.util.Date())
+                runtime.withRequest { req -> runtime.store.automaticBackupIfDue(dir.path, stamp, req) }
+            }
+            runCatching {
+                com.Leepark.Lee_park.SubscriptionJob.schedule(context, prefs.subscriptionUpdateHours)
+            }
+        }
+    }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val stack = remember { mutableStateListOf<ParkScreen>() }
     var lastBackAt by remember { mutableLongStateOf(0L) }
@@ -530,6 +660,7 @@ private fun ParkScreenHost(
         is ParkScreen.AuthorPlaylist -> AuthorPlaylistScreen(runtime, prefs, screen.work, screen.authorUrl, screen.author, onBack) { work -> onOpenWork(work) }
         is ParkScreen.Comments -> CommentsScreen(runtime, prefs, screen.work, onBack)
         ParkScreen.PluginUpdates -> PluginUpdatesScreen(runtime, prefs, onBack)
+        ParkScreen.PluginManager -> PluginManagerScreen(runtime, prefs, onBack)
         ParkScreen.Migration -> MigrationScreen(db, runtime, prefs, onBack, onRefresh)
         ParkScreen.Settings -> SettingsScreen(prefs, db, runtime, onBack, onPush)
         ParkScreen.History -> HistoryScreen(db, prefs, onBack, onOpenWork)

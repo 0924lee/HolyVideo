@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -62,6 +61,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import uniffi.park_ffi.SiteDocumentSession
@@ -570,55 +571,39 @@ fun SiteDocumentContent(
     }
 
     Column(Modifier.fillMaxSize().background(colors.background)) {
-        Row(
-            Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onBack),
-                contentAlignment = Alignment.Center,
-            ) { ParkIcon("back", colors.onSurface, Modifier.size(22.dp)) }
-            Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                Text(
-                    pageTitle.ifBlank { title.ifBlank { "站点页面" } },
-                    color = colors.onSurface,
-                    style = MiuixTheme.textStyles.title4,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    when {
-                        login -> "网页登录 · 登录会话保存在本机隔离站点分区"
-                        verification -> "人工验证 · 完成后将同步站点 Cookie 并重试"
-                        else -> "站点页面浏览"
-                    },
-                    color = colors.onSurfaceVariantSummary,
-                    style = MiuixTheme.textStyles.footnote2,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            ParkTextButton(
-                "刷新",
-                {
-                    if (failure) attempt++
-                    else {
-                        loaded = false
-                        failure = false
-                        (popupView ?: mainView)?.reload()
-                    }
-                },
-                enabled = !checking && grant != null,
-            )
-            if (login || verification) {
+        SmallTopAppBar(
+            title = pageTitle.ifBlank { title.ifBlank { "站点页面" } },
+            subtitle = when {
+                login -> "网页登录 · 登录会话保存在本机隔离站点分区"
+                verification -> "人工验证 · 完成后将同步站点 Cookie 并重试"
+                else -> "站点页面浏览"
+            },
+            navigationIcon = {
+                IconButton(onClick = onBack) { ParkIcon("back", colors.onSurface, Modifier.size(22.dp)) }
+            },
+            actions = {
                 ParkTextButton(
-                    if (checking) "检查中…" else "完成",
-                    { finishInteraction() },
-                    enabled = loaded && !checking && !failure && grant != null,
+                    "刷新",
+                    {
+                        if (failure) attempt++
+                        else {
+                            loaded = false
+                            failure = false
+                            (popupView ?: mainView)?.reload()
+                        }
+                    },
+                    enabled = !checking && grant != null,
                 )
-            }
-            ParkTextButton("关闭", onBack)
-        }
+                if (login || verification) {
+                    ParkTextButton(
+                        if (checking) "检查中…" else "完成",
+                        { finishInteraction() },
+                        enabled = loaded && !checking && !failure && grant != null,
+                    )
+                }
+                ParkTextButton("关闭", onBack)
+            },
+        )
         notice?.let {
             Text(
                 it,

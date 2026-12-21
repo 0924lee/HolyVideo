@@ -55,32 +55,68 @@ fun readerSpreadIndexOf(spreads: List<ReaderSpread>, page: Int): Int {
     return if (spreads.isEmpty()) 0 else spreads.lastIndex
 }
 
-/** 阅读点击分区（leePark reader_layout.dart 的 TapLayout/TapAction 纯函数，简化保留常用分区）。 */
 enum class ReaderTapAction { PREV, NEXT, MENU }
 
+/** 旧 LeePark 6 种点击分区：自动（随模式）/左右分区/L 形/Kindle 式/边缘/已关闭。 */
+enum class ReaderTapLayout(val label: String) {
+    AUTO("自动（随阅读模式）"),
+    LEFT_RIGHT("左右分区"),
+    L_SHAPED("L 形"),
+    KINDLE("Kindle 式"),
+    EDGE("边缘"),
+    OFF("已关闭"),
+}
+
+fun readerTapLayoutOf(index: Int): ReaderTapLayout = ReaderTapLayout.entries.getOrElse(index) { ReaderTapLayout.AUTO }
+
+/**
+ * 点击分区纯函数（逐行对齐旧 `reader_layout.dart` 的 `tapActionFor`）：
+ * layoutIndex 0=auto 1=leftRight 2=lShaped 3=kindle 4=edge 5=off；
+ * rtl 水平镜像，invertH/invertV 可再次反转。
+ */
 fun readerTapAction(
     x: Float,
     y: Float,
     vertical: Boolean,
     rtl: Boolean = false,
+    layoutIndex: Int = 0,
+    invertH: Boolean = false,
+    invertV: Boolean = false,
 ): ReaderTapAction {
-    val xx = if (rtl) 1f - x else x
-    if (!vertical) {
-        // 左右翻页模式：左 1/4 上一页，右 1/4 下一页，中间菜单。
-        return when {
-            xx < 0.25f -> ReaderTapAction.PREV
-            xx > 0.75f -> ReaderTapAction.NEXT
-            else -> ReaderTapAction.MENU
-        }
+    var layout = readerTapLayoutOf(layoutIndex)
+    if (layout == ReaderTapLayout.AUTO) {
+        layout = if (vertical) ReaderTapLayout.L_SHAPED else ReaderTapLayout.LEFT_RIGHT
     }
-    // 上下滚动模式：左右边缘分别切到相邻页（保持旧版 L 形区域的核心可用部分）。
+    var xx = x
+    var yy = y
+    if (rtl != invertH) xx = 1f - xx
+    if (invertV) yy = 1f - yy
     val a = 1f / 3f
     val b = 2f / 3f
-    val midX = x in a..b
-    val midY = y in a..b
-    return when {
-        midX && midY -> ReaderTapAction.MENU
-        y < a || (x < a && y <= b) -> ReaderTapAction.PREV
-        else -> ReaderTapAction.NEXT
+    val midX = xx in a..b
+    val midY = yy in a..b
+    return when (layout) {
+        ReaderTapLayout.OFF -> ReaderTapAction.MENU
+        ReaderTapLayout.LEFT_RIGHT -> when {
+            xx < a -> ReaderTapAction.PREV
+            xx > b -> ReaderTapAction.NEXT
+            else -> ReaderTapAction.MENU
+        }
+        ReaderTapLayout.L_SHAPED -> when {
+            midX && midY -> ReaderTapAction.MENU
+            yy < a || (xx < a && yy <= b) -> ReaderTapAction.PREV
+            else -> ReaderTapAction.NEXT
+        }
+        ReaderTapLayout.KINDLE -> when {
+            yy < a -> ReaderTapAction.MENU
+            xx < a -> ReaderTapAction.PREV
+            else -> ReaderTapAction.NEXT
+        }
+        ReaderTapLayout.EDGE -> when {
+            !midX -> ReaderTapAction.NEXT
+            yy > b -> ReaderTapAction.PREV
+            else -> ReaderTapAction.MENU
+        }
+        ReaderTapLayout.AUTO -> ReaderTapAction.MENU
     }
 }

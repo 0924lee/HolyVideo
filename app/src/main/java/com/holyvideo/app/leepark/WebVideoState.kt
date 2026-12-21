@@ -66,6 +66,51 @@ object WebVideoState {
         } catch (_) { return JSON.stringify({position: 0, paused: true, error: true}); }
     })()"""
 
+    /** 媒体/方向键到页面媒体操作的映射（不可处理返回 null，交给 WebView 正常处理）。 */
+    fun mediaKeyAction(keyCode: Int): String? = when (keyCode) {
+        android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+        android.view.KeyEvent.KEYCODE_MEDIA_PLAY,
+        android.view.KeyEvent.KEYCODE_MEDIA_PAUSE,
+        android.view.KeyEvent.KEYCODE_HEADSETHOOK -> "toggle"
+        android.view.KeyEvent.KEYCODE_MEDIA_REWIND,
+        android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+        android.view.KeyEvent.KEYCODE_DPAD_LEFT -> "rewind"
+        android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+        android.view.KeyEvent.KEYCODE_MEDIA_NEXT,
+        android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> "forward"
+        android.view.KeyEvent.KEYCODE_MEDIA_STOP -> "pause"
+        else -> null
+    }
+
+    /** 生成键盘/媒体键转发脚本：控制页面首个 video/audio 元素。 */
+    fun mediaKeyScript(action: String): String = when (action) {
+        "toggle" -> """(function(){try{var m=document.querySelector('video,audio');if(!m)return false;if(m.paused){var p=m.play();if(p&&p.catch)p.catch(function(){});}else{m.pause();}return true;}catch(_){return false;}})()"""
+        "rewind" -> """(function(){try{var m=document.querySelector('video,audio');if(!m)return false;m.currentTime=Math.max(0,(isFinite(m.currentTime)?m.currentTime:0)-10);return true;}catch(_){return false;}})()"""
+        "forward" -> """(function(){try{var m=document.querySelector('video,audio');if(!m)return false;m.currentTime=Math.max(0,(isFinite(m.currentTime)?m.currentTime:0)+10);return true;}catch(_){return false;}})()"""
+        "pause" -> """(function(){try{var m=document.querySelector('video,audio');if(!m)return false;m.pause();return true;}catch(_){return false;}})()"""
+        else -> "false"
+    }
+
+    /** 页面挑战/Cloudflare 人机验证特征检测（标题 + 常见 challenge DOM）。 */
+    const val CHALLENGE_CHECK_SCRIPT: String = """(function(){try{
+        var t=(document.title||'').toLowerCase();
+        var danger=t.indexOf('just a moment')>=0 || t.indexOf('attention required')>=0 || t.indexOf('checking your browser')>=0 || t.indexOf('请稍候')>=0 || t.indexOf('安全验证')>=0;
+        var dom=!!document.querySelector('iframe[src*="challenges.cloudflare.com"], #challenge-form, #cf-challenge-running, form[action*="cdn-cgi/challenge"]');
+        return JSON.stringify({challenge: danger||dom, title: document.title||''});
+    }catch(_){return JSON.stringify({challenge:false,title:''});}})()"""
+
+    fun parseChallengeState(raw: String?): Boolean {
+        if (raw.isNullOrBlank() || raw == "null") return false
+        fun unwrap(value: Any?): JSONObject? = when (value) {
+            is JSONObject -> value
+            is String -> runCatching { JSONObject(value) }.getOrNull()
+            else -> null
+        }
+        val first = runCatching { JSONTokener(raw).nextValue() }.getOrNull()
+        val obj = unwrap(first)
+        return obj?.optBoolean("challenge", false) == true
+    }
+
     /** 解析 evaluateJavascript 返回的状态（可能是已引用的 JSON 字符串）。 */
     fun parseMediaState(raw: String?): Pair<Double, Boolean>? {
         if (raw.isNullOrBlank() || raw == "null") return null
