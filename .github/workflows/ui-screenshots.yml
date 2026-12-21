@@ -1305,12 +1305,6 @@ jobs:
               throw "bundled LeePark executable not found: $leeparkExe"
             }
             New-Item -ItemType Directory -Force -Path $sharedDataDir | Out-Null
-            $parkDataDir = Join-Path $sharedDataDir 'park'
-            New-Item -ItemType Directory -Force -Path $parkDataDir | Out-Null
-            $logPrefsPath = Join-Path $parkDataDir 'log_preferences.json'
-            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-            [System.IO.File]::WriteAllText($logPrefsPath, '{"persistent":false,"debugNextLaunch":true}', $utf8NoBom)
-            Write-LeeparkFlutterLog $logPath ("enabled next-launch debug logging via {0}" -f $logPrefsPath)
 
             $psi = New-Object System.Diagnostics.ProcessStartInfo
             $psi.FileName = $leeparkExe
@@ -1325,6 +1319,12 @@ jobs:
             } else {
               $psi.EnvironmentVariables.Add('HV_LEEPARK_DATA_DIR', $sharedDataDir)
             }
+            if ($psi.EnvironmentVariables.ContainsKey('HV_LEEPARK_DEBUG_LOG')) {
+              $psi.EnvironmentVariables['HV_LEEPARK_DEBUG_LOG'] = '1'
+            } else {
+              $psi.EnvironmentVariables.Add('HV_LEEPARK_DEBUG_LOG', '1')
+            }
+            Write-LeeparkFlutterLog $logPath "enabled LeePark runtime debug log via HV_LEEPARK_DEBUG_LOG=1 (Windows-only, no startup dialog)"
             $proc = New-Object System.Diagnostics.Process
             $proc.StartInfo = $psi
             $startWatch = [System.Diagnostics.Stopwatch]::StartNew()

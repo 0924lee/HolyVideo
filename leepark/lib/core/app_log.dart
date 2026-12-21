@@ -53,7 +53,11 @@ class AppLog {
     }
     _persistent = preferences is Map && preferences['persistent'] == true;
     final debug = preferences is Map && preferences['debugNextLaunch'] == true;
-    debugEnabled = debug;
+    // Windows 桌面诊断（CI 截图）可只开启文件日志，不触发界面上的 debug 提示弹窗。
+    final forcedDebug =
+        Platform.isWindows &&
+        Platform.environment['HV_LEEPARK_DEBUG_LOG'] == '1';
+    debugEnabled = debug || forcedDebug;
     startupDebugNotice = debug;
     debugNextLaunch = false;
     try {
