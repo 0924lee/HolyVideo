@@ -1,5 +1,7 @@
 package com.holyvideo.app.leepark.miuix3
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,6 +15,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -56,57 +64,151 @@ fun OutlinedTextField(
     shape: Shape = RoundedCornerShape(12.dp),
 ) {
     val colors = MaterialTheme.colorScheme
-    val borderColor = if (isError) colors.error else if (enabled) colors.outline else colors.outline.copy(alpha = 0.38f)
+    val density = LocalDensity.current
+    var focused by remember { mutableStateOf(false) }
+    val floated = focused || value.isNotEmpty()
+    val labelProgress by animateFloatAsState(
+        targetValue = if (floated) 1f else 0f,
+        animationSpec = tween(150),
+        label = "outlinedLabelFloat",
+    )
+    val borderWidth = if (focused) 2.dp else 1.dp
+    val borderColor = when {
+        isError -> colors.error
+        focused -> colors.primary
+        !enabled -> colors.outline.copy(alpha = 0.38f)
+        else -> colors.outline
+    }
+    val labelColor = when {
+        !enabled -> colors.onSurface.copy(alpha = 0.38f)
+        isError -> colors.error
+        focused -> colors.primary
+        else -> colors.onSurfaceVariant
+    }
     val textColor = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f)
+    var labelWidthPx by remember { mutableIntStateOf(0) }
+    var labelHeightPx by remember { mutableIntStateOf(0) }
+    var containerHeightPx by remember { mutableIntStateOf(0) }
+    var leadingWidthPx by remember { mutableIntStateOf(0) }
+    val labelScale = 1f - 0.25f * labelProgress
+    val baseStyle = LocalTextStyle.current.merge(textStyle)
+
     Column(modifier = modifier) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, borderColor, shape)
-                .clip(shape),
+                .heightIn(min = 56.dp)
+                .onSizeChanged { containerHeightPx = it.height },
         ) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
-                if (label != null) {
-                    CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant) {
-                        Box(Modifier.padding(bottom = 2.dp)) {
-                            val old = LocalTextStyle.current
-                            CompositionLocalProvider(LocalTextStyle provides old.copy(fontSize = old.fontSize * 0.82f)) { label() }
-                        }
+            Canvas(Modifier.matchParentSize()) {
+                val stroke = borderWidth.toPx()
+                val left = stroke / 2f
+                val top = stroke / 2f
+                val right = size.width - stroke / 2f
+                val bottom = size.height - stroke / 2f
+                val corner = 12.dp.toPx().coerceAtMost(minOf(size.width, size.height) / 2f)
+                if (label == null || labelProgress <= 0.02f || labelWidthPx <= 0) {
+                    drawRoundRect(
+                        color = borderColor,
+                        topLeft = Offset(left, top),
+                        size = Size(right - left, bottom - top),
+                        cornerRadius = CornerRadius(corner),
+                        style = Stroke(stroke),
+                    )
+                } else {
+                    val floatX = 12.dp.toPx()
+                    val gapLeft = (floatX - 4.dp.toPx()).coerceAtLeast(left + corner + 1f)
+                    val fullGapWidth = labelWidthPx * labelScale + 8.dp.toPx()
+                    val gapRight = (gapLeft + fullGapWidth * labelProgress)
+                        .coerceAtMost(right - corner - 1f)
+                    val path = Path()
+                    path.moveTo(left + corner, top)
+                    if (gapLeft > left + corner) path.lineTo(gapLeft, top)
+                    if (gapRight < right - corner) {
+                        path.moveTo(gapRight, top)
+                        path.lineTo(right - corner, top)
+                    } else {
+                        path.moveTo(right - corner, top)
+                    }
+                    path.arcTo(Rect(right - 2 * corner, top, right, top + 2 * corner), -90f, 90f, false)
+                    path.lineTo(right, bottom - corner)
+                    path.arcTo(Rect(right - 2 * corner, bottom - 2 * corner, right, bottom), 0f, 90f, false)
+                    path.lineTo(left + corner, bottom)
+                    path.arcTo(Rect(left, bottom - 2 * corner, left + 2 * corner, bottom), 90f, 90f, false)
+                    path.lineTo(left, top + corner)
+                    path.arcTo(Rect(left, top, left + 2 * corner, top + 2 * corner), 180f, 90f, false)
+                    drawPath(path = path, color = borderColor, style = Stroke(stroke))
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (leadingIcon != null) {
+                    CompositionLocalProvider(LocalContentColor provides if (isError) colors.error else colors.onSurfaceVariant) {
+                        Box(Modifier.padding(end = 8.dp).onSizeChanged { leadingWidthPx = it.width }) { leadingIcon() }
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (leadingIcon != null) {
-                        CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant) {
-                            Box(Modifier.padding(end = 8.dp)) { leadingIcon() }
-                        }
+                Box(Modifier.weight(1f)) {
+                    if (value.isEmpty() && placeholder != null && floated) {
+                        CompositionLocalProvider(
+                            LocalContentColor provides colors.onSurfaceVariant.copy(alpha = 0.65f),
+                            LocalTextStyle provides baseStyle,
+                        ) { placeholder() }
                     }
-                    Box(Modifier.weight(1f)) {
-                        if (value.isEmpty() && placeholder != null) {
-                            CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant.copy(alpha = 0.7f)) {
-                                placeholder()
+                    FoundationBasicTextField(
+                        value = value,
+                        onValueChange = onValueChange,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { focused = it.isFocused },
+                        enabled = enabled,
+                        readOnly = readOnly,
+                        textStyle = baseStyle.copy(color = textColor),
+                        keyboardOptions = keyboardOptions,
+                        keyboardActions = keyboardActions,
+                        singleLine = singleLine,
+                        maxLines = maxLines,
+                        minLines = minLines,
+                        visualTransformation = visualTransformation,
+                        cursorBrush = SolidColor(borderColor),
+                    )
+                }
+                if (trailingIcon != null) {
+                    CompositionLocalProvider(LocalContentColor provides if (isError) colors.error else colors.onSurfaceVariant) {
+                        Box(Modifier.padding(start = 8.dp)) { trailingIcon() }
+                    }
+                }
+            }
+            if (label != null) {
+                val labelTextStyle = baseStyle
+                CompositionLocalProvider(
+                    LocalContentColor provides labelColor,
+                    LocalTextStyle provides labelTextStyle,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .onSizeChanged {
+                                labelWidthPx = it.width
+                                labelHeightPx = it.height
                             }
-                        }
-                        FoundationBasicTextField(
-                            value = value,
-                            onValueChange = onValueChange,
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = enabled,
-                            readOnly = readOnly,
-                            textStyle = LocalTextStyle.current.merge(textStyle).copy(color = textColor),
-                            keyboardOptions = keyboardOptions,
-                            keyboardActions = keyboardActions,
-                            singleLine = singleLine,
-                            maxLines = maxLines,
-                            minLines = minLines,
-                            visualTransformation = visualTransformation,
-                            cursorBrush = SolidColor(colors.primary),
-                        )
-                    }
-                    if (trailingIcon != null) {
-                        CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant) {
-                            Box(Modifier.padding(start = 8.dp)) { trailingIcon() }
-                        }
-                    }
+                            .graphicsLayer {
+                                val floatX = 12.dp.toPx()
+                                val restX = 14.dp.toPx() + if (leadingIcon != null) leadingWidthPx + 8.dp.toPx() else 0f
+                                translationX = restX + (floatX - restX) * labelProgress
+                                val h = containerHeightPx.takeIf { it > 0 }?.toFloat() ?: 56.dp.toPx()
+                                val restY = (h - labelHeightPx) / 2f
+                                val floatY = -labelHeightPx * labelScale / 2f
+                                translationY = restY + (floatY - restY) * labelProgress
+                                scaleX = labelScale
+                                scaleY = labelScale
+                                transformOrigin = TransformOrigin(0f, 0f)
+                                alpha = if (enabled) 1f else 0.38f
+                            },
+                    ) { label() }
                 }
             }
         }

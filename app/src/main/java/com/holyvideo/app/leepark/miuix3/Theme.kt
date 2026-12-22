@@ -6,6 +6,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -198,14 +199,18 @@ object MaterialTheme {
         typography: Typography = Typography(),
         content: @Composable () -> Unit,
     ) {
+        val scope = rememberCoroutineScope()
+        val dialogHost = remember { ParkDialogHostState(scope) }
         CompositionLocalProvider(
             LocalColorScheme provides colorScheme,
             LocalShapes provides shapes,
             LocalTypography provides typography,
             LocalContentColor provides colorScheme.onSurface,
             LocalTextStyle provides typography.bodyLarge,
+            LocalParkDialogHost provides dialogHost,
         ) {
             content()
+            ParkDialogHostRenderer(dialogHost)
         }
     }
 }
