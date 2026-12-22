@@ -86,18 +86,44 @@ private fun BackupPassword(label: String, value: String, change: (String) -> Uni
 @Composable
 private fun BackupScopeDialog(title: String, dismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit,
                               buttons: @Composable RowScope.() -> Unit) {
-    Dialog(onDismissRequest=dismiss,properties=DialogProperties(usePlatformDefaultWidth=false)) {
-        val insetScale = (1f - (LocalDensity.current.fontScale - 1f).coerceIn(0f, 0.8f) / 1.6f)
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=40.dp,vertical=24.dp),contentAlignment=Alignment.Center) {
-            Surface(Modifier.width(maxWidth.coerceAtMost(560.dp)),shape=MaterialTheme.shapes.extraLarge,
-                color=MaterialTheme.colorScheme.surfaceContainerHigh) {
-                Column(Modifier.padding(top=24.dp * insetScale,bottom=24.dp)) {
-                    Text(title, Modifier.padding(horizontal = 24.dp * insetScale), style = MaterialTheme.typography.titleLarge,
-                        fontFamily = androidx.compose.ui.text.font.FontFamily.Serif)
-                    Spacer(Modifier.height(16.dp))
-                    Column(Modifier.weight(1f,fill=false).padding(horizontal=8.dp * insetScale).verticalScroll(rememberScrollState()),content=content)
-                    Row(Modifier.fillMaxWidth().padding(horizontal=24.dp),horizontalArrangement=Arrangement.spacedBy(8.dp,Alignment.End),
-                        verticalAlignment=Alignment.CenterVertically,content=buttons)
+    val colors = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
+    val styles = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles
+    Dialog(
+        onDismissRequest = dismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        BoxWithConstraints(
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()
+                .padding(horizontal = 24.dp, vertical = 24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            val cap = com.holyvideo.app.ui.compose.PortraitSheet.capDp(
+                maxHeight.value.toInt(), com.holyvideo.app.ui.compose.PortraitSheet.PROMPT_CHROME_DP,
+            ).dp
+            top.yukonga.miuix.kmp.basic.Card(
+                modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+                colors = top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(),
+            ) {
+                Column(Modifier.heightIn(max = cap).padding(horizontal = 20.dp, vertical = 16.dp)) {
+                    Text(
+                        title,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                        color = colors.onSurface,
+                        style = styles.title4,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                    Column(
+                        Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(top = 4.dp),
+                        content = content,
+                    )
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CompositionLocalProvider(LocalContentColor provides colors.onSurface) { buttons() }
+                    }
                 }
             }
         }

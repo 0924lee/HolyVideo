@@ -4,7 +4,6 @@ import com.holyvideo.app.leepark.miuix3.DateRangePickerState
 import com.holyvideo.app.leepark.miuix3.DisplayMode
 import com.holyvideo.app.leepark.miuix3.ParkDialogEntry
 import com.holyvideo.app.leepark.miuix3.ParkDialogHostState
-import com.holyvideo.app.leepark.miuix3.ParkDialogKind
 import com.holyvideo.app.leepark.miuix3.SelectableDates
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -92,21 +91,23 @@ class Continue11LogicTest {
     }
 
     @Test
-    fun dialogEntryDragAndHostLifecycleState() {
+    fun dialogEntryHostLifecycleState() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val host = ParkDialogHostState(scope)
-        val sheet = ParkDialogEntry(host.nextId(), ParkDialogKind.Sheet, host)
-        val center = ParkDialogEntry(host.nextId(), ParkDialogKind.Center, host)
-        host.entries.add(sheet)
-        host.entries.add(center)
-        assertEquals(2, host.entries.size)
-        assertTrue(sheet.markClosing())
-        assertFalse(sheet.markClosing())
-        sheet.dragBy(-20f)
-        assertEquals(0f, sheet.dragOffset, 0f)
-        sheet.dragBy(120f)
-        assertEquals(120f, sheet.dragOffset, 0f)
-        host.remove(center)
+        val sheet = ParkDialogEntry(host.nextId(), host)
+        var dismissed = 0
+        sheet.onDismiss = { dismissed++ }
+        host.add(sheet)
         assertEquals(listOf(sheet), host.entries)
+        assertTrue(sheet.sheetShow)
+        sheet.requestDismiss()
+        assertEquals(1, dismissed)
+        sheet.closeFromParent()
+        assertTrue(sheet.closing)
+        assertFalse(sheet.sheetShow)
+        sheet.closeFromParent()
+        assertEquals(1, dismissed)
+        sheet.finishDismiss()
+        assertTrue(host.entries.isEmpty())
     }
 }

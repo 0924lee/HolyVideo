@@ -141,6 +141,7 @@ internal fun FavoriteSelectionHeader(
 internal fun LibraryHeader(title: String, prefs: ReaderPreferences, filters: LibraryFilters, grid: Boolean, enabled: Boolean,
                           toggleGrid: () -> Unit, actions: List<Pair<String, () -> Unit>>, onUpdates: (() -> Unit)? = null) {
     var menu by remember { mutableStateOf(false) }
+    ParkHeaderGlass {
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(start=16.dp, end=4.dp), verticalAlignment=Alignment.CenterVertically) {
             if (onUpdates != null) ShelfSegments(prefs, false, onUpdates, Modifier.weight(1f))
@@ -161,6 +162,7 @@ internal fun LibraryHeader(title: String, prefs: ReaderPreferences, filters: Lib
         }
         ParkSearchInput(filters.query, { filters.query = it }, prefs.tr(if (onUpdates != null) "搜索书架" else "搜索书库"),
             Modifier.fillMaxWidth().padding(horizontal=16.dp, vertical=6.dp))
+    }
     }
 }
 

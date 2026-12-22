@@ -250,12 +250,17 @@ class Continue13HostTest {
         }
         pump(page)
         clickLabeled(page, "打开翻译")
+        assertTrue("clicking 打开翻译 should set open", open.value)
         shadowOf(Looper.getMainLooper()).idleFor(300, TimeUnit.MILLISECONDS)
-        val decor = layoutDialog() ?: error("modal sheet dialog was not shown")
-        val shown = texts(decor)
-        assertTrue("expected translation local text in $shown", shown.any { it == "翻译重试=0" })
+        // GlassBottomSheet 内部是 Subcompose 布局，Robolectric 需强制测量新增的根 overlay。
+        page.requestLayout()
+        page.forceLayout()
+        pump(page)
+        // ModalBottomSheet 现在是主窗口根部宿主 GlassBottomSheet（不再占独立 Dialog 窗口）。
+        val shown = texts(page)
+        assertTrue("expected translation local text in $shown (open=${open.value})", shown.any { it == "翻译重试=0" })
         // 关闭按钮可点击，并触发退出动画（不崩溃）
-        clickLabeled(decor, "关闭面板")
+        clickLabeled(page, "关闭面板")
         shadowOf(Looper.getMainLooper()).idleFor(400, TimeUnit.MILLISECONDS)
         assertFalse(open.value)
     }

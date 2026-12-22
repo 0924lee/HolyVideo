@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +77,9 @@ import top.yukonga.miuix.kmp.blur.blur
 import top.yukonga.miuix.kmp.blur.drawBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.glass.glassPanel
+import top.yukonga.miuix.kmp.material.GlassDefaults
+import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.material.EdgeLightSource
 import top.yukonga.miuix.kmp.material.EdgePeak
 import top.yukonga.miuix.kmp.material.EdgeStroke
@@ -155,6 +159,7 @@ internal fun ParkRootBar(
     badges: List<Int>,
     backdrop: Backdrop?,
     modifier: Modifier = Modifier,
+    onDragFraction: ((fraction: Float, tabWidthPx: Float) -> Unit)? = null,
 ) {
     val appearance = LocalParkAppearance.current
     val hostAppearance = remember(appearance) { appearance.toHostAppearance() }
@@ -228,6 +233,7 @@ internal fun ParkRootBar(
                     face = face,
                     labels = labels,
                     badges = badges,
+                    onDragFraction = onDragFraction,
                 )
             } else {
                 ParkPlainCapsule(
@@ -367,6 +373,7 @@ private fun ParkLiquidCapsule(
     face: CapsuleFace = barFace(mini = true),
     labels: List<String>,
     badges: List<Int>,
+    onDragFraction: ((fraction: Float, tabWidthPx: Float) -> Unit)? = null,
 ) {
     val colors = MiuixTheme.colorScheme
     val pillShape = CircleShape
@@ -383,6 +390,7 @@ private fun ParkLiquidCapsule(
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
     val animationScope = rememberCoroutineScope()
     val onSelectUpdated by rememberUpdatedState(onSelect)
+    val onDragFractionState = rememberUpdatedState(onDragFraction)
     var tabWidthPx by remember { mutableFloatStateOf(0f) }
     var totalWidthPx by remember { mutableFloatStateOf(0f) }
     val initialIndex = selected.coerceIn(0, tabs.lastIndex).toFloat()
@@ -430,6 +438,7 @@ private fun ParkLiquidCapsule(
                 kick++
                 updateValue(follow.aim)
                 choose(page)
+                if (tabWidthPx > 0f) onDragFractionState.value?.invoke(follow.aim, tabWidthPx)
             },
             onDragStopped = {
                 val page = follow.release()
@@ -438,6 +447,7 @@ private fun ParkLiquidCapsule(
                 kick++
                 updateValue(follow.aim)
                 choose(page)
+                onDragFractionState.value?.invoke(Float.NaN, tabWidthPx)
             },
             onDragCancelled = {
                 val page = follow.cancel()
@@ -446,6 +456,7 @@ private fun ParkLiquidCapsule(
                 kick++
                 updateValue(follow.aim)
                 choose(page)
+                onDragFractionState.value?.invoke(Float.NaN, tabWidthPx)
             },
             onDrag = { _, dragAmount ->
                 if (tabWidthPx > 0f && dragAmount.x != 0f) {
@@ -460,6 +471,7 @@ private fun ParkLiquidCapsule(
                     val page = follow.drag(fraction)
                     updateValue(fraction)
                     choose(page)
+                    onDragFractionState.value?.invoke(fraction, tabWidthPx)
                 }
             },
         )
@@ -696,6 +708,82 @@ private fun ParkLiquidCapsule(
                             .background(paint.pill, CircleShape),
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * 宽屏根导航侧栏：保留发现/收藏/下载/我的四入口、图标/角标/选中态与点按切换，
+ * 外观改为宿主卡片/玻璃胶囊 + 选中药丸，替代 Material NavigationRail。
+ */
+@Composable
+internal fun ParkRootSideRail(
+    selected: Int,
+    tr: (String) -> String,
+    select: (Int) -> Unit,
+    badges: List<Int>,
+    backdrop: Backdrop?,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MiuixTheme.colorScheme
+    val card = GroupedSurface.card(colors)
+    val lightCard = card.red + card.green + card.blue > 1.5f
+    val pill = if (lightCard) colors.surfaceContainerHigh else colors.surfaceContainerHighest
+    val hairline = Color.White.copy(alpha = 0.12f)
+    val shape = RoundedCornerShape(36.dp)
+    val glassShape = GlassShape(36.dp)
+    val dark = colors.background.luminance() < 0.5f
+    Column(
+        modifier = modifier
+            .width(96.dp)
+            .fillMaxHeight()
+            .padding(horizontal = 8.dp, vertical = 12.dp)
+            .clip(shape)
+            .then(
+                if (backdrop != null && isRuntimeShaderSupported()) {
+                    Modifier.glassPanel(
+                        backdrop = backdrop,
+                        shape = glassShape,
+                        style = GlassDefaults.style(dark),
+                        shadow = null,
+                        shading = true,
+                    )
+                } else {
+                    Modifier.background(card).border(1.dp, hairline, shape)
+                },
+            )
+            .selectableGroup()
+            .padding(vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+    ) {
+        rootLabels.forEachIndexed { index, label ->
+            val active = index == selected
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .padding(horizontal = 6.dp)
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(if (active) pill else Color.Transparent),
+                contentAlignment = Alignment.Center,
+            ) {
+                ParkTabFace(
+                    index = index,
+                    label = tr(label),
+                    color = colors.onSurface,
+                    selected = active,
+                    scale = 1f,
+                    modifier = Modifier.fillMaxSize(),
+                    onClick = { select(index) },
+                    onActivate = { select(index) },
+                    icon = 24.dp,
+                    labelSize = 11.sp,
+                    line = 14.sp,
+                    gap = 4.dp,
+                    badge = badges.getOrNull(index) ?: 0,
+                )
             }
         }
     }

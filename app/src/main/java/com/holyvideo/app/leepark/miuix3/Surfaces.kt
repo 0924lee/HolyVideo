@@ -255,6 +255,14 @@ fun CircularProgressIndicator(
     strokeCap: StrokeCap = StrokeCap.Butt,
     progress: (() -> Float)? = null,
 ) {
+    if (progress == null) {
+        // 宿主 Miuix 无限进度（环绕圆点），与宿主加载指示完全一致。
+        top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator(
+            modifier = modifier,
+            color = color,
+        )
+        return
+    }
     val transition = rememberInfiniteTransition()
     val rotation by transition.animateFloat(
         initialValue = 0f,
@@ -269,12 +277,8 @@ fun CircularProgressIndicator(
         if (trackColor != Color.Transparent) {
             drawArc(trackColor, 0f, 360f, false, Offset(inset, inset), arcSize, style = Stroke(stroke, cap = strokeCap))
         }
-        val p = progress?.invoke()
-        if (p != null) {
-            drawArc(color, -90f, 360f * p.coerceIn(0f, 1f), false, Offset(inset, inset), arcSize, style = Stroke(stroke, cap = strokeCap))
-        } else {
-            drawArc(color, rotation, 270f, false, Offset(inset, inset), arcSize, style = Stroke(stroke, cap = strokeCap))
-        }
+        val p = progress()
+        drawArc(color, -90f, 360f * p.coerceIn(0f, 1f), false, Offset(inset, inset), arcSize, style = Stroke(stroke, cap = strokeCap))
     }
 }
 
@@ -288,27 +292,24 @@ fun LinearProgressIndicator(
     gapSize: Dp = 0.dp,
     drawStopIndicator: (() -> Unit)? = null,
 ) {
-    val transition = rememberInfiniteTransition()
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
-    )
-    val p = progress?.invoke()
-    Canvas(modifier.fillMaxWidth().height(4.dp)) {
-        val radius = 2.dp.toPx()
-        val h = 4.dp.toPx()
-        drawRoundRect(color = trackColor, cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius))
-        if (p != null) {
-            val w = size.width * p.coerceIn(0f, 1f)
-            if (w > 0f) drawRoundRect(color = color, size = Size(w, h), cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius))
-        } else {
-            val w = size.width * 0.32f
-            val x = (size.width + w) * phase - w
-            val left = x.coerceIn(-w, size.width)
-            val right = (x + w).coerceIn(0f, size.width)
-            if (right > left) drawRoundRect(color = color, topLeft = Offset(left, 0f), size = Size(right - left, h), cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius))
-        }
+    // 宿主 Miuix 线性进度：确定进度/无限进度均走同一官方控件。
+    if (progress == null) {
+        top.yukonga.miuix.kmp.basic.LinearProgressIndicator(
+            modifier = modifier,
+            colors = top.yukonga.miuix.kmp.basic.ProgressIndicatorDefaults.progressIndicatorColors(
+                foregroundColor = color,
+                backgroundColor = trackColor,
+            ),
+        )
+    } else {
+        top.yukonga.miuix.kmp.basic.LinearProgressIndicator(
+            progress = { progress().coerceIn(0f, 1f) },
+            modifier = modifier,
+            colors = top.yukonga.miuix.kmp.basic.ProgressIndicatorDefaults.progressIndicatorColors(
+                foregroundColor = color,
+                backgroundColor = trackColor,
+            ),
+        )
     }
 }
 
@@ -390,7 +391,8 @@ fun DropdownMenu(
         }
     }
     if (!expanded && !mounted) return
-    val shape = RoundedCornerShape(16.dp)
+    // 宿主 GlassPopupDefaults：24dp 圆角、200/288dp 宽、416dp 高、纵向 8dp 内边距。
+    val shape = RoundedCornerShape(24.dp)
     androidx.compose.ui.window.Popup(
         onDismissRequest = onDismissRequest,
         properties = androidx.compose.ui.window.PopupProperties(focusable = true),
@@ -403,12 +405,12 @@ fun DropdownMenu(
                     scaleY = scale.value
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0f)
                 }
-                .widthIn(min = 160.dp, max = 320.dp)
-                .heightIn(max = 360.dp)
-                .shadow(6.dp, shape)
+                .widthIn(min = 200.dp, max = 288.dp)
+                .heightIn(max = 416.dp)
+                .shadow(10.dp, shape)
                 .clip(shape)
                 .background(containerColor)
-                .border(1.dp, MiuixTheme.colorScheme.dividerLine.copy(alpha = 0.6f), shape)
+                .border(0.8.dp, MiuixTheme.colorScheme.dividerLine.copy(alpha = 0.55f), shape)
                 .verticalScroll(rememberScrollState())
                 .padding(vertical = 8.dp),
             content = content,
@@ -429,13 +431,13 @@ fun DropdownMenuItem(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 44.dp)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (leadingIcon != null) {
-            CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant) {
+            CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
                 Box(Modifier.padding(end = 12.dp)) { leadingIcon() }
             }
         }
@@ -513,22 +515,27 @@ fun SnackbarHost(hostState: SnackbarHostState, modifier: Modifier = Modifier) {
             SnackbarDuration.Indefinite -> Unit
         }
     }
-    val colors = MaterialTheme.colorScheme
+    val colors = MiuixTheme.colorScheme
+    val shape = RoundedCornerShape(20.dp)
     Row(
         modifier = modifier
             .padding(horizontal = 16.dp, vertical = 12.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(colors.inverseSurface)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .clip(shape)
+            .background(GroupedSurface.card(colors))
+            .border(0.8.dp, colors.dividerLine.copy(alpha = 0.6f), shape)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CompositionLocalProvider(
-            LocalContentColor provides colors.inverseOnSurface,
+            LocalContentColor provides colors.onSurface,
             LocalTextStyle provides MaterialTheme.typography.bodyMedium,
         ) { Text(data.message, Modifier.weight(1f)) }
         if (data.actionLabel != null) {
-            TextButton(onClick = { hostState.dismiss(SnackbarResult.ActionPerformed) }) {
-                Text(data.actionLabel, color = colors.inversePrimary)
+            TextButton(
+                onClick = { hostState.dismiss(SnackbarResult.ActionPerformed) },
+                colors = ButtonDefaults.textButtonColors(contentColor = colors.primary),
+            ) {
+                Text(data.actionLabel)
             }
         }
         if (data.withDismissAction) {

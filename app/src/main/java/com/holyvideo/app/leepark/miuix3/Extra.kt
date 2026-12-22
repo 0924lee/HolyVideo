@@ -15,7 +15,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import top.yukonga.miuix.kmp.basic.Card as MiuixCard
+import top.yukonga.miuix.kmp.basic.CardDefaults as MiuixCardDefaults
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import com.holyvideo.app.ui.compose.GroupedSurface
+import com.holyvideo.app.ui.compose.PortraitSheet
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -228,28 +234,36 @@ fun DatePickerDialog(
     confirmButton: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     dismissButton: (@Composable () -> Unit)? = null,
-    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(24.dp),
-    containerColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false),
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(16.dp),
+    containerColor: androidx.compose.ui.graphics.Color = GroupedSurface.card(MiuixTheme.colorScheme),
+    properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     content: @Composable () -> Unit,
 ) {
-    AnimatedCenteredDialog(onDismissRequest, properties) {
-        Column(
-            modifier = modifier
-                .widthIn(max = 560.dp)
-                .fillMaxWidth()
-                .padding(16.dp)
-                .clip(shape)
-                .background(containerColor)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+    val colors = MiuixTheme.colorScheme
+    Dialog(onDismissRequest = onDismissRequest, properties = properties) {
+        BoxWithConstraints(
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()
+                .padding(horizontal = 24.dp, vertical = 24.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(Modifier.weight(1f, fill = false)) { content() }
-            Row(
-                Modifier.fillMaxWidth().padding(top = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            val cap = PortraitSheet.capDp(maxHeight.value.toInt(), PortraitSheet.PROMPT_CHROME_DP).dp
+            MiuixCard(
+                modifier = modifier.widthIn(max = 560.dp).fillMaxWidth(),
+                colors = MiuixCardDefaults.defaultColors(color = containerColor, contentColor = colors.onSurface),
             ) {
-                dismissButton?.invoke()
-                confirmButton()
+                Column(Modifier.heightIn(max = cap).padding(horizontal = 16.dp, vertical = 14.dp)) {
+                    Box(Modifier.weight(1f, fill = false)) { content() }
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (dismissButton != null) {
+                            CompositionLocalProvider(LocalContentColor provides colors.onSurface) { dismissButton() }
+                        }
+                        CompositionLocalProvider(LocalContentColor provides colors.primary) { confirmButton() }
+                    }
+                }
             }
         }
     }

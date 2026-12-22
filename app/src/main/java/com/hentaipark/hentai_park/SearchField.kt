@@ -196,7 +196,7 @@ internal fun SearchField(
             value = value,
             onValueChange = { clipboardError = null; change(it) },
             singleLine = true,
-            textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
             cursorBrush = SolidColor(colors.primary),
             modifier = Modifier
                 .weight(1f)
@@ -208,10 +208,10 @@ internal fun SearchField(
                 onSearch = { if (value.composition?.collapsed != false) search(value.text.trim(), null) },
             ),
             decorationBox = { field ->
-                Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.CenterStart) {
+                Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
                     if (value.text.isEmpty()) Text(
                         text = hintText,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyLarge,
                         color = colors.onSurfaceVariant,
                         maxLines = if (showSource) 2 else 1,
                         overflow = TextOverflow.Ellipsis,

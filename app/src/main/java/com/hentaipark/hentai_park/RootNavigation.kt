@@ -50,14 +50,15 @@ internal fun RootNavigation(selected: Int, tr: (String) -> String, select: (Int)
     val rail = window.screenWidthDp >= 840 && minOf(window.screenWidthDp, window.screenHeightDp) >= 600
     val icon: @Composable (Int) -> Unit = { i -> Icon(painterResource(if(i==selected) activeIcons[i] else rootIcons[i]), contentDescription = null) }
     if (rail) {
+        val railBackdrop = LocalParkBackgroundBackdrop.current ?: LocalCatalogPageBackdrop.current
         Row(Modifier.fillMaxSize().statusBarsPadding()) {
-            NavigationRail(windowInsets = WindowInsets(0.dp), containerColor = Color.Transparent) {
-                rootLabels.forEachIndexed { i, label ->
-                    NavigationRailItem(selected == i, { select(i) }, {
-                        BadgedBox(badge = { if (badges.getOrNull(i)?.let { it > 0 } == true) Badge { Text(badges[i].toString()) } }) { icon(i) }
-                    }, label = { RootLabel(tr(label)) })
-                }
-            }
+            ParkRootSideRail(
+                selected = selected,
+                tr = tr,
+                select = select,
+                badges = badges,
+                backdrop = railBackdrop,
+            )
             Box(Modifier.weight(1f).fillMaxHeight().navigationBarsPadding()) {
                 CompositionLocalProvider(LocalRootContentBottomInset provides 0.dp) { content() }
             }
@@ -78,11 +79,18 @@ internal fun RootNavigation(selected: Int, tr: (String) -> String, select: (Int)
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
     val pageShift = remember { Animatable(0f) }
     val pageAlpha = remember { Animatable(1f) }
+    val dragFraction = remember { mutableFloatStateOf(Float.NaN) }
+    val dragTabWidth = remember { mutableFloatStateOf(0f) }
     var previousSelected by remember { mutableIntStateOf(selected) }
     LaunchedEffect(selected) {
         val previous = previousSelected
         previousSelected = selected
         if (previous == selected) return@LaunchedEffect
+        if (!dragFraction.floatValue.isNaN()) {
+            pageShift.snapTo(0f)
+            pageAlpha.snapTo(1f)
+            return@LaunchedEffect
+        }
         if (!motion) {
             pageShift.snapTo(0f)
             pageAlpha.snapTo(1f)
@@ -110,14 +118,24 @@ internal fun RootNavigation(selected: Int, tr: (String) -> String, select: (Int)
                 Box(
                     Modifier
                         .fillMaxSize()
-                        // “我的”页由宿主 GlassTopAppBar 自己处理状态栏内边距并延伸到 y=0；
-                        // 其他根页没有全屏玻璃顶栏，内容整体避开状态栏。
-                        .then(if (selected == 3) Modifier else Modifier.statusBarsPadding())
+                        // 图层放在 statusBarsPadding 外层：整屏尺寸不裁掉顶栏向状态栏延伸的玻璃背景；
+                        // “我的”页由宿主 GlassTopAppBar 自己处理状态栏内边距并延伸到 y=0，
+                        // 其他根页内容整体避开状态栏，但根页顶栏玻璃带可向上覆盖状态栏区域。
                         .graphicsLayer {
                             clip = true
-                            translationX = pageShift.value
-                            alpha = pageAlpha.value
-                        },
+                            val fraction = dragFraction.floatValue
+                            translationX = if (!fraction.isNaN()) {
+                                parkDragTranslation(selected, fraction, dragTabWidth.floatValue)
+                            } else {
+                                pageShift.value
+                            }
+                            alpha = if (!fraction.isNaN()) {
+                                parkDragAlpha(selected, fraction) * pageAlpha.value
+                            } else {
+                                pageAlpha.value
+                            }
+                        }
+                        .then(if (selected == 3) Modifier else Modifier.statusBarsPadding()),
                 ) { content() }
             }
         }
@@ -128,9 +146,21 @@ internal fun RootNavigation(selected: Int, tr: (String) -> String, select: (Int)
             badges = badges,
             backdrop = barBackdrop,
             modifier = Modifier.align(Alignment.BottomCenter),
+            onDragFraction = { fraction, widthPx ->
+                dragFraction.floatValue = fraction
+                if (!fraction.isNaN()) dragTabWidth.floatValue = widthPx
+            },
         )
     }
 }
+
+/** 底栏拖动时根页面按手指位移连续跟手：每跨一个 tab 位移一格的宽度，保持 1:1 位移。 */
+internal fun parkDragTranslation(selected: Int, fraction: Float, tabWidthPx: Float): Float =
+    (selected - fraction) * tabWidthPx
+
+/** 底栏拖动时根页面随距离渐隐，松手切页恢复由常规切页弹簧衔接。 */
+internal fun parkDragAlpha(selected: Int, fraction: Float): Float =
+    1f - 0.35f * kotlin.math.min(1f, kotlin.math.abs(selected - fraction))
 
 @Composable
 private fun RootLabel(label: String) {

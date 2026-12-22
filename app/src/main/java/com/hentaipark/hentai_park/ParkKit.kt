@@ -201,8 +201,8 @@ internal fun ParkMenuChip(
     ) {
         Surface(
             shape = CircleShape,
-            color = if (active) colors.secondaryContainer else colors.surface,
-            contentColor = if (active) colors.onSecondaryContainer else colors.onSurfaceVariant,
+            color = if (active) colors.secondaryContainer else colors.surfaceContainer,
+            contentColor = if (active) colors.onSecondaryContainer else colors.onSurface,
         ) {
             Row(
                 // Bound weighted text even when the menu sits inside a horizontal scroll row.
@@ -214,7 +214,7 @@ internal fun ParkMenuChip(
             ) {
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

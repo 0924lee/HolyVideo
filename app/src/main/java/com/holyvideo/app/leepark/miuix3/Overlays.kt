@@ -1,5 +1,6 @@
 package com.holyvideo.app.leepark.miuix3
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
@@ -28,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -38,12 +40,21 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import com.holyvideo.app.leepark.LocalParkBackgroundBackdrop
 import com.holyvideo.app.shell.MotionPace
+import com.holyvideo.app.ui.compose.LocalCatalogPageBackdrop
+import com.holyvideo.app.ui.compose.PortraitSheet
 import com.holyvideo.app.ui.compose.CatalogWashTone
 import com.holyvideo.app.ui.compose.GroupedSurface
+import top.yukonga.miuix.kmp.basic.Card as MiuixCard
+import top.yukonga.miuix.kmp.basic.CardDefaults as MiuixCardDefaults
+import top.yukonga.miuix.kmp.basic.Scaffold as MiuixScaffold
+import top.yukonga.miuix.kmp.glass.GlassBottomSheet
+import top.yukonga.miuix.kmp.glass.GlassBottomSheetDefaults
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -81,101 +92,37 @@ import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-// ---------- Persistent Dialog transition host ----------
-
-/** 宿主 PanelMotion 的同一根弹簧（1.10 时钟，Catalog 阻尼比）。 */
-private fun parkDialogSpring() = spring(
-    dampingRatio = MotionPace.CATALOG_DAMPING_RATIO,
-    stiffness = MotionPace.pacedStiffness(),
-    visibilityThreshold = 0.001f,
-)
-
-internal enum class ParkDialogKind { Center, Sheet }
+// ---------- Persistent sheet host + direct dialogs ----------
 
 internal class ParkDialogEntry(
     val id: Long,
-    val kind: ParkDialogKind,
     val host: ParkDialogHostState,
 ) {
-    val anim = Animatable(0f)
     var closing by mutableStateOf(false)
         private set
     var mounted by mutableStateOf(false)
-    var content by mutableStateOf<@Composable () -> Unit>({})
     var locals by mutableStateOf<CompositionLocalContext?>(null)
     var onDismiss by mutableStateOf<() -> Unit>({})
-    var properties by mutableStateOf(
-        if (kind == ParkDialogKind.Sheet) DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-        else DialogProperties(usePlatformDefaultWidth = false)
-    )
-    var sheetModifier by mutableStateOf<Modifier>(Modifier)
     var sheetContainerColor by mutableStateOf(Color.Unspecified)
     var sheetContentColor by mutableStateOf(Color.Unspecified)
-    var sheetScrimColor by mutableStateOf(Color.Black.copy(alpha = 0.32f))
-    var sheetShape by mutableStateOf<androidx.compose.ui.graphics.Shape>(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
     var sheetContent by mutableStateOf<@Composable ColumnScope.() -> Unit>({})
-    var sheetHeight by mutableStateOf(1)
-    var sheetThreshold by mutableStateOf(160f)
-    var dragOffset by mutableStateOf(0f)
-    private var dragJob: Job? = null
+    var sheetShow by mutableStateOf(true)
 
-    internal fun markClosing(): Boolean {
-        if (closing) return false
-        closing = true
-        return true
+    /** 用户点遮罩/返回/下拉：询问父级关闭；父级因 busy 拒绝时保持显示。 */
+    fun requestDismiss() {
+        if (closing) return
+        onDismiss()
     }
 
-    /**
-     * 遮罩/返回键/下拉触发：先播放退出滑出/淡出，再调用 onDismissRequest 让父级更新可见状态。
-     * 若父级因 busy 保护拒绝关闭（调用后本条目仍处于挂载状态），则恢复显示并回弹拖拽位移。
-     */
-    fun dismissFromUser() {
-        if (!markClosing()) return
-        host.scope.launch {
-            anim.animateTo(0f, parkDialogSpring())
-            val callback = onDismiss
-            callback()
-            androidx.compose.runtime.withFrameNanos { }
-            androidx.compose.runtime.withFrameNanos { }
-            if (mounted) {
-                closing = false
-                anim.snapTo(1f)
-                if (dragOffset > 0f) resetDrag()
-            } else {
-                host.remove(this@ParkDialogEntry)
-            }
-        }
-    }
-
-    /** 父级条件卸载（例如确认按钮直接改状态）时，仍保留条目播放退出动画。 */
+    /** 父级把弹层从 composition 移除：保留宿主条目，把宿主 GlassBottomSheet 切到 show=false 播放退场。 */
     fun closeFromParent() {
-        if (!markClosing()) return
-        host.scope.launch {
-            anim.animateTo(0f, parkDialogSpring())
-            host.remove(this@ParkDialogEntry)
-        }
+        if (closing) return
+        closing = true
+        sheetShow = false
     }
 
-    fun resetDrag() {
-        dragJob?.cancel()
-        val start = dragOffset
-        if (start == 0f) return
-        dragJob = host.scope.launch {
-            animate(
-                initialValue = start,
-                targetValue = 0f,
-                animationSpec = parkDialogSpring(),
-            ) { value, _ -> dragOffset = value.coerceAtLeast(0f) }
-        }
-    }
-
-    fun dragBy(delta: Float) {
-        dragJob?.cancel()
-        dragOffset = (dragOffset + delta).coerceAtLeast(0f)
-    }
-
-    fun finishDrag() {
-        if (dragOffset >= sheetThreshold) dismissFromUser() else resetDrag()
+    fun finishDismiss() {
+        host.remove(this)
     }
 }
 
@@ -187,7 +134,6 @@ internal class ParkDialogHostState(val scope: CoroutineScope) {
         if (entries.none { it === entry }) {
             entry.mounted = true
             entries.add(entry)
-            scope.launch { entry.anim.animateTo(1f, parkDialogSpring()) }
         }
     }
     fun remove(entry: ParkDialogEntry) {
@@ -199,14 +145,14 @@ internal val LocalParkDialogHost = compositionLocalOf<ParkDialogHostState?> { nu
 
 @Composable
 internal fun ParkDialogHostRenderer(host: ParkDialogHostState) {
-    val snapshot = host.entries.toList()
+    val count = host.entries.size
+    val snapshot = ArrayList<ParkDialogEntry>(count)
+    for (index in 0 until count) host.entries.getOrNull(index)?.let(snapshot::add)
+    BackHandler(enabled = snapshot.isNotEmpty()) {
+        snapshot.lastOrNull()?.requestDismiss()
+    }
     snapshot.forEach { entry ->
-        key(entry.id) {
-            when (entry.kind) {
-                ParkDialogKind.Center -> ParkCenteredDialogEntry(entry)
-                ParkDialogKind.Sheet -> ParkSheetDialogEntry(entry, host)
-            }
-        }
+        key(entry.id) { ParkSheetDialogEntry(entry) }
     }
 }
 
@@ -279,156 +225,73 @@ private fun ProvideDialogLocals(locals: CompositionLocalContext?, content: @Comp
     }
 }
 
+/**
+ * 与页面同窗口叠放的宿主 GlassBottomSheet：使用 Miuix 自带的 scrim、拖拽与进退场 Spring，
+ * 不再走平台 Dialog 窗口与平台 dim，避免关闭后等待窗口销毁与暗→亮闪一下。
+ */
 @Composable
-private fun ParkCenteredDialogEntry(entry: ParkDialogEntry) {
-    Dialog(
-        onDismissRequest = { entry.dismissFromUser() },
-        properties = entry.properties,
-    ) {
-        val f = entry.anim.value.coerceIn(0f, 1f)
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Box(
-                Modifier.graphicsLayer {
-                    alpha = f
-                    val scale = 0.92f + 0.08f * f
-                    scaleX = scale
-                    scaleY = scale
-                },
-            ) {
-                ProvideDialogLocals(entry.locals) { entry.content() }
+private fun ParkGlassSheetOverlay(
+    show: Boolean,
+    onDismissRequest: () -> Unit,
+    onDismissFinished: () -> Unit,
+    locals: CompositionLocalContext?,
+    containerColor: Color = Color.Unspecified,
+    contentColor: Color = Color.Unspecified,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val plate = if (containerColor.isSpecified) {
+        containerColor
+    } else {
+        CatalogWashTone.plate(MaterialTheme.colorScheme.background.luminance() < 0.5f)
+    }
+    val sheetContentColor = if (contentColor.isSpecified) contentColor else colors.onSurface
+    val backdrop = LocalParkBackgroundBackdrop.current ?: LocalCatalogPageBackdrop.current
+    Box(Modifier.fillMaxSize()) {
+        MiuixScaffold(
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        ) { _ ->
+            GlassBottomSheet(
+                onDismissRequest = onDismissRequest,
+                show = show,
+                backdrop = backdrop,
+                progressiveBlur = false,
+                insideMargin = DpSize(16.dp, 0.dp),
+                material = GlassBottomSheetDefaults.material(),
+                stroke = GlassBottomSheetDefaults.stroke(),
+                containerColor = plate,
+                onDismissFinished = onDismissFinished,
+            ) { _ ->
+                ProvideDialogLocals(locals) {
+                    CompositionLocalProvider(LocalContentColor provides sheetContentColor) {
+                        Column(Modifier.fillMaxWidth()) { content() }
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ParkSheetDialogEntry(entry: ParkDialogEntry, host: ParkDialogHostState) {
-    Dialog(
-        onDismissRequest = { entry.dismissFromUser() },
-        properties = entry.properties,
-    ) {
-        val f = entry.anim.value.coerceIn(0f, 1f)
-        val interaction = remember { MutableInteractionSource() }
-        val connection = remember(entry, host) {
-            object : NestedScrollConnection {
-                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                    if (available.y < 0f && entry.dragOffset > 0f) {
-                        val before = entry.dragOffset
-                        entry.dragOffset = (entry.dragOffset + available.y).coerceAtLeast(0f)
-                        return Offset(0f, entry.dragOffset - before)
-                    }
-                    return Offset.Zero
-                }
-
-                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                    if (entry.closing) return Offset.Zero
-                    if (available.y > 0f) {
-                        entry.dragBy(available.y)
-                        return Offset(0f, available.y)
-                    }
-                    return Offset.Zero
-                }
-
-                override suspend fun onPreFling(available: Velocity): Velocity {
-                    if (entry.dragOffset > 0f) {
-                        if (entry.dragOffset >= entry.sheetThreshold || available.y > 1200f) {
-                            entry.dismissFromUser()
-                        } else {
-                            entry.resetDrag()
-                        }
-                        return available
-                    }
-                    return Velocity.Zero
-                }
-            }
-        }
-        Box(Modifier.fillMaxSize()) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(entry.sheetScrimColor.copy(alpha = entry.sheetScrimColor.alpha * f))
-                    .clickable(interactionSource = interaction, indication = null) { entry.dismissFromUser() },
-            )
-            Column(
-                modifier = entry.sheetModifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .onSizeChanged {
-                        entry.sheetHeight = it.height
-                        entry.sheetThreshold = maxOf(it.height * 0.28f, 80f)
-                    }
-                    .graphicsLayer {
-                        val height = entry.sheetHeight.toFloat().coerceAtLeast(1f)
-                        translationY = (1f - f) * height + entry.dragOffset * f
-                    }
-                    .clip(entry.sheetShape)
-                    .background(entry.sheetContainerColor)
-                    .navigationBarsPadding()
-                    .heightIn(max = 680.dp)
-                    .nestedScroll(connection)
-                    .padding(bottom = 12.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .fillMaxWidth()
-                        .height(28.dp)
-                        .pointerInput(entry, host) {
-                            val tracker = VelocityTracker()
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                tracker.resetTracking()
-                                tracker.addPosition(down.uptimeMillis, down.position)
-                                var dragging = false
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    if (!change.pressed) break
-                                    tracker.addPosition(change.uptimeMillis, change.position)
-                                    val totalDy = change.position.y - down.position.y
-                                    if (!dragging && abs(totalDy) > viewConfiguration.touchSlop) dragging = true
-                                    if (dragging) {
-                                        val dy = change.positionChange().y
-                                        if (dy > 0f || entry.dragOffset > 0f) {
-                                            change.consume()
-                                            entry.dragBy(dy)
-                                        }
-                                    }
-                                }
-                                if (dragging) {
-                                    val velocity = tracker.calculateVelocity().y
-                                    if (entry.dragOffset >= entry.sheetThreshold || velocity > 1200f) entry.dismissFromUser()
-                                    else entry.resetDrag()
-                                }
-                            }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        Modifier
-                            .size(width = 40.dp, height = 4.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(MaterialTheme.colorScheme.outlineVariant),
-                    )
-                }
-                ProvideDialogLocals(entry.locals) {
-                    CompositionLocalProvider(LocalContentColor provides entry.sheetContentColor) {
-                        entry.sheetContent.invoke(this)
-                    }
-                }
-            }
-        }
-    }
+private fun ParkSheetDialogEntry(entry: ParkDialogEntry) {
+    ParkGlassSheetOverlay(
+        show = entry.sheetShow,
+        onDismissRequest = { entry.requestDismiss() },
+        onDismissFinished = { entry.finishDismiss() },
+        locals = entry.locals,
+        containerColor = entry.sheetContainerColor,
+        contentColor = entry.sheetContentColor,
+    ) { entry.sheetContent.invoke(this) }
 }
 
 @Composable
 private fun rememberParkDialogEntry(
     host: ParkDialogHostState,
-    kind: ParkDialogKind,
     configure: (ParkDialogEntry) -> Unit,
 ): ParkDialogEntry {
     val locals = currentCompositionLocalContext
-    val entry = remember(host) { ParkDialogEntry(host.nextId(), kind, host) }
+    val entry = remember(host) { ParkDialogEntry(host.nextId(), host) }
     SideEffect {
         entry.locals = locals
         configure(entry)
@@ -443,44 +306,15 @@ private fun rememberParkDialogEntry(
     return entry
 }
 
-@Composable
-private fun CenteredDialogFallback(
-    onDismissRequest: () -> Unit,
-    properties: DialogProperties,
-    content: @Composable () -> Unit,
-) {
-    val anim = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { anim.animateTo(1f, parkDialogSpring()) }
-    Dialog(onDismissRequest = onDismissRequest, properties = properties) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            val f = anim.value.coerceIn(0f, 1f)
-            Box(
-                Modifier.graphicsLayer {
-                    alpha = f
-                    val scale = 0.92f + 0.08f * f
-                    scaleX = scale
-                    scaleY = scale
-                },
-            ) { content() }
-        }
-    }
-}
-
+/** 兼容旧调用：直接显示宿主风格 Dialog，不再经根部延迟退场，关闭立即释放窗口与遮罩。 */
 @Composable
 internal fun AnimatedCenteredDialog(
     onDismissRequest: () -> Unit,
     properties: DialogProperties,
     content: @Composable () -> Unit,
 ) {
-    val host = LocalParkDialogHost.current
-    if (host == null) {
-        CenteredDialogFallback(onDismissRequest, properties, content)
-        return
-    }
-    rememberParkDialogEntry(host, ParkDialogKind.Center) { entry ->
-        entry.onDismiss = onDismissRequest
-        entry.properties = properties
-        entry.content = content
+    Dialog(onDismissRequest = onDismissRequest, properties = properties) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
     }
 }
 
@@ -498,40 +332,72 @@ fun AlertDialog(
     shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(16.dp),
     containerColor: Color = GroupedSurface.card(MiuixTheme.colorScheme),
     tone: Color = containerColor,
-    properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false),
+    properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
 ) {
-    AnimatedCenteredDialog(onDismissRequest, properties) {
-        Column(
-            modifier = modifier
-                .widthIn(min = 280.dp, max = 560.dp)
-                .padding(horizontal = 24.dp)
-                .clip(shape)
-                .background(containerColor)
-                .padding(24.dp),
+    val colors = MiuixTheme.colorScheme
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = properties,
+    ) {
+        BoxWithConstraints(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 24.dp, vertical = 24.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            CompositionLocalProvider(
-                LocalContentColor provides MaterialTheme.colorScheme.onSurface,
-                LocalTextStyle provides MaterialTheme.typography.bodyMedium,
+            val cap = PortraitSheet.capDp(
+                availableDp = maxHeight.value.toInt(),
+                chromeDp = PortraitSheet.PROMPT_CHROME_DP,
+            ).dp
+            MiuixCard(
+                modifier = modifier.fillMaxWidth(),
+                colors = MiuixCardDefaults.defaultColors(
+                    color = containerColor,
+                    contentColor = colors.onSurface,
+                ),
             ) {
-                if (icon != null) Box(Modifier.padding(bottom = 16.dp)) { icon() }
-                if (title != null) {
-                    CompositionLocalProvider(LocalTextStyle provides MaterialTheme.typography.titleSmall) {
-                        Box(Modifier.padding(bottom = 16.dp)) { title() }
-                    }
-                }
-                if (text != null) {
-                    // 上游对话框内容自己负责 verticalScroll/LazyColumn；外层不能再套纵向滚动，
-                    // 否则会给内部滚动组件传入无限高度约束并在测量时崩溃。
-                    Box(Modifier.weight(1f, fill = false)) { text() }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically,
+                Column(
+                    Modifier.heightIn(max = cap).padding(horizontal = 20.dp, vertical = 16.dp),
                 ) {
-                    CompositionLocalProvider(LocalTextStyle provides MaterialTheme.typography.bodyMedium) {
-                        dismissButton?.invoke()
-                        confirmButton()
+                    if (icon != null) {
+                        CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
+                            Box(Modifier.padding(bottom = 12.dp)) { icon() }
+                        }
+                    }
+                    if (title != null) {
+                        CompositionLocalProvider(
+                            LocalContentColor provides colors.onSurface,
+                            LocalTextStyle provides MaterialTheme.typography.titleSmall,
+                        ) {
+                            Box(Modifier.padding(bottom = 8.dp)) { title() }
+                        }
+                    }
+                    if (text != null) {
+                        // 上游对话框内容自己负责 verticalScroll/LazyColumn；外层不能再套纵向滚动，
+                        // 否则会给内部滚动组件传入无限高度约束并在测量时崩溃。
+                        CompositionLocalProvider(
+                            LocalContentColor provides colors.onSurfaceVariantSummary,
+                            LocalTextStyle provides MaterialTheme.typography.bodyMedium,
+                        ) {
+                            Box(Modifier.weight(1f, fill = false)) { text() }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (dismissButton != null) {
+                            CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
+                                dismissButton()
+                            }
+                        }
+                        CompositionLocalProvider(LocalContentColor provides colors.primary) {
+                            confirmButton()
+                        }
                     }
                 }
             }
@@ -539,7 +405,7 @@ fun AlertDialog(
     }
 }
 
-// ---------- ModalBottomSheet ----------
+// ---------- ModalBottomSheet (host GlassBottomSheet) ----------
 
 class SheetState internal constructor(val skipPartiallyExpanded: Boolean)
 
@@ -561,42 +427,21 @@ fun ModalBottomSheet(
 ) {
     val host = LocalParkDialogHost.current
     if (host == null) {
-        val anim = remember { Animatable(0f) }
-        LaunchedEffect(Unit) { anim.animateTo(1f, parkDialogSpring()) }
-        Dialog(
+        ParkGlassSheetOverlay(
+            show = true,
             onDismissRequest = onDismissRequest,
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-        ) {
-            Box(Modifier.fillMaxSize()) {
-                Box(
-                    Modifier.fillMaxSize().background(scrimColor.copy(alpha = scrimColor.alpha * anim.value))
-                        .clickable(onClick = onDismissRequest),
-                )
-                Column(
-                    modifier = modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .graphicsLayer { translationY = (1f - anim.value.coerceIn(0f, 1f)) * 360f }
-                        .clip(shape)
-                        .background(containerColor).navigationBarsPadding().heightIn(max = 680.dp)
-                        .padding(bottom = 12.dp),
-                ) {
-                    Box(
-                        Modifier.align(Alignment.CenterHorizontally).padding(top = 10.dp, bottom = 4.dp)
-                            .size(width = 40.dp, height = 4.dp).clip(RoundedCornerShape(2.dp))
-                            .background(MaterialTheme.colorScheme.outlineVariant),
-                    )
-                    CompositionLocalProvider(LocalContentColor provides contentColor) { content() }
-                }
-            }
-        }
+            onDismissFinished = {},
+            locals = null,
+            containerColor = containerColor,
+            contentColor = contentColor,
+            content = content,
+        )
         return
     }
-    rememberParkDialogEntry(host, ParkDialogKind.Sheet) { entry ->
+    rememberParkDialogEntry(host) { entry ->
         entry.onDismiss = onDismissRequest
-        entry.sheetModifier = modifier
         entry.sheetContainerColor = containerColor
         entry.sheetContentColor = contentColor
-        entry.sheetScrimColor = scrimColor
-        entry.sheetShape = shape
         entry.sheetContent = content
     }
 }

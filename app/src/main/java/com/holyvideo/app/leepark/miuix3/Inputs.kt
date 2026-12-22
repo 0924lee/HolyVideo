@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField as FoundationBasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -49,6 +50,9 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import androidx.compose.ui.state.ToggleableState
+import top.yukonga.miuix.kmp.basic.Checkbox as MiuixCheckbox
+import top.yukonga.miuix.kmp.basic.RadioButton as MiuixRadioButton
 import top.yukonga.miuix.kmp.basic.Slider as MiuixSlider
 import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
 
@@ -85,25 +89,24 @@ fun OutlinedTextField(
         animationSpec = tween(150),
         label = "outlinedLabelFloat",
     )
-    val borderWidth = if (focused) 2.dp else 1.dp
+    val borderWidth = 0.8.dp
     val borderColor = when {
         isError -> colors.error
         focused -> colors.primary
-        !enabled -> colors.outline.copy(alpha = 0.38f)
-        else -> colors.outline
+        else -> Color.Transparent
     }
     val labelColor = when {
         !enabled -> colors.onSurface.copy(alpha = 0.38f)
         isError -> colors.error
         focused -> colors.primary
-        else -> colors.onSurfaceVariant
+        else -> colors.onSecondaryContainer
     }
     val textColor = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f)
     var labelWidthPx by remember { mutableIntStateOf(0) }
     var labelHeightPx by remember { mutableIntStateOf(0) }
     var containerHeightPx by remember { mutableIntStateOf(0) }
     var leadingWidthPx by remember { mutableIntStateOf(0) }
-    val labelScale = 1f - 0.25f * labelProgress
+    val labelScale = 1f - 0.4f * labelProgress
     val baseStyle = LocalTextStyle.current.merge(textStyle)
     val innerFocusRequester = remember { FocusRequester() }
     val outerInteraction = remember { MutableInteractionSource() }
@@ -126,50 +129,27 @@ fun OutlinedTextField(
                 .onSizeChanged { containerHeightPx = it.height },
         ) {
             Canvas(Modifier.matchParentSize()) {
-                val stroke = borderWidth.toPx()
-                val left = stroke / 2f
-                val top = stroke / 2f
-                val right = size.width - stroke / 2f
-                val bottom = size.height - stroke / 2f
-                val corner = 12.dp.toPx().coerceAtMost(minOf(size.width, size.height) / 2f)
-                if (label == null || labelProgress <= 0.02f || labelWidthPx <= 0) {
+                val corner = 16.dp.toPx()
+                drawRoundRect(
+                    color = if (enabled) colors.secondaryContainer else colors.surfaceContainerHigh.copy(alpha = 0.5f),
+                    cornerRadius = CornerRadius(corner, corner),
+                )
+                if (borderColor != Color.Transparent) {
+                    val stroke = borderWidth.toPx()
                     drawRoundRect(
                         color = borderColor,
-                        topLeft = Offset(left, top),
-                        size = Size(right - left, bottom - top),
-                        cornerRadius = CornerRadius(corner),
+                        topLeft = Offset(stroke / 2f, stroke / 2f),
+                        size = Size(size.width - stroke, size.height - stroke),
+                        cornerRadius = CornerRadius(corner, corner),
                         style = Stroke(stroke),
                     )
-                } else {
-                    val floatX = 12.dp.toPx()
-                    val gapLeft = (floatX - 4.dp.toPx()).coerceAtLeast(left + corner + 1f)
-                    val fullGapWidth = labelWidthPx * labelScale + 8.dp.toPx()
-                    val gapRight = (gapLeft + fullGapWidth * labelProgress)
-                        .coerceAtMost(right - corner - 1f)
-                    val path = Path()
-                    path.moveTo(left + corner, top)
-                    if (gapLeft > left + corner) path.lineTo(gapLeft, top)
-                    if (gapRight < right - corner) {
-                        path.moveTo(gapRight, top)
-                        path.lineTo(right - corner, top)
-                    } else {
-                        path.moveTo(right - corner, top)
-                    }
-                    path.arcTo(Rect(right - 2 * corner, top, right, top + 2 * corner), -90f, 90f, false)
-                    path.lineTo(right, bottom - corner)
-                    path.arcTo(Rect(right - 2 * corner, bottom - 2 * corner, right, bottom), 0f, 90f, false)
-                    path.lineTo(left + corner, bottom)
-                    path.arcTo(Rect(left, bottom - 2 * corner, left + 2 * corner, bottom), 90f, 90f, false)
-                    path.lineTo(left, top + corner)
-                    path.arcTo(Rect(left, top, left + 2 * corner, top + 2 * corner), 180f, 90f, false)
-                    drawPath(path = path, color = borderColor, style = Stroke(stroke))
                 }
             }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 56.dp)
-                    .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (leadingIcon != null) {
@@ -222,12 +202,12 @@ fun OutlinedTextField(
                                 labelHeightPx = it.height
                             }
                             .graphicsLayer {
-                                val floatX = 12.dp.toPx()
-                                val restX = 14.dp.toPx() + if (leadingIcon != null) leadingWidthPx + 8.dp.toPx() else 0f
+                                val floatX = 16.dp.toPx()
+                                val restX = 16.dp.toPx() + if (leadingIcon != null) leadingWidthPx + 8.dp.toPx() else 0f
                                 translationX = restX + (floatX - restX) * labelProgress
                                 val h = containerHeightPx.takeIf { it > 0 }?.toFloat() ?: 56.dp.toPx()
                                 val restY = (h - labelHeightPx) / 2f
-                                val floatY = -labelHeightPx * labelScale / 2f
+                                val floatY = 4.dp.toPx()
                                 translationY = restY + (floatY - restY) * labelProgress
                                 scaleX = labelScale
                                 scaleY = labelScale
@@ -240,9 +220,8 @@ fun OutlinedTextField(
         }
         if (supportingText != null) {
             CompositionLocalProvider(LocalContentColor provides if (isError) colors.error else colors.onSurfaceVariant) {
-                Box(Modifier.padding(start = 14.dp, top = 4.dp)) {
-                    val old = LocalTextStyle.current
-                    CompositionLocalProvider(LocalTextStyle provides old.copy(fontSize = old.fontSize * 0.82f)) { supportingText() }
+                Box(Modifier.padding(start = 16.dp, top = 4.dp)) {
+                    CompositionLocalProvider(LocalTextStyle provides MaterialTheme.typography.bodySmall) { supportingText() }
                 }
             }
         }
@@ -295,38 +274,15 @@ fun Checkbox(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val clickable = enabled && onCheckedChange != null
-    Box(
-        modifier = modifier.size(48.dp).clickable(enabled = clickable, role = Role.Checkbox) { onCheckedChange?.invoke(!checked) },
-        contentAlignment = Alignment.Center,
-    ) {
-        val bg = when {
-            checked && enabled -> colors.primary
-            checked -> colors.onSurface.copy(alpha = 0.38f)
-            else -> Color.Transparent
-        }
-        val border = when {
-            enabled -> colors.onSurfaceVariant
-            else -> colors.onSurface.copy(alpha = 0.38f)
-        }
-        Canvas(Modifier.size(18.dp)) {
-            val stroke = 2.dp.toPx()
-            drawRoundRect(
-                color = if (checked) bg else border,
-                cornerRadius = CornerRadius(2.dp.toPx()),
-                style = if (checked) androidx.compose.ui.graphics.drawscope.Fill else Stroke(stroke),
-            )
-            if (checked) {
-                val path = Path().apply {
-                    moveTo(size.width * 0.22f, size.height * 0.52f)
-                    lineTo(size.width * 0.43f, size.height * 0.72f)
-                    lineTo(size.width * 0.78f, size.height * 0.30f)
-                }
-                drawPath(path, colors.onPrimary, style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
-            }
-        }
-    }
+    // 宿主 Miuix 官方复选框，保留 onCheckedChange=null 时仅展示、不抢父行点击的行为。
+    MiuixCheckbox(
+        state = if (checked) ToggleableState.On else ToggleableState.Off,
+        onClick = if (enabled && onCheckedChange != null) {
+            { onCheckedChange(!checked) }
+        } else null,
+        modifier = modifier,
+        enabled = enabled,
+    )
 }
 
 @Composable
@@ -336,23 +292,12 @@ fun RadioButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val clickable = enabled && onClick != null
-    Box(
-        modifier = modifier.size(48.dp).clickable(enabled = clickable, role = Role.RadioButton) { onClick?.invoke() },
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(Modifier.size(20.dp)) {
-            val stroke = 2.dp.toPx()
-            val color = when {
-                !enabled -> colors.onSurface.copy(alpha = 0.38f)
-                selected -> colors.primary
-                else -> colors.onSurfaceVariant
-            }
-            drawCircle(color = color, style = Stroke(stroke))
-            if (selected) drawCircle(color = color, radius = size.minDimension * 0.25f)
-        }
-    }
+    MiuixRadioButton(
+        selected = selected,
+        onClick = if (enabled && onClick != null) onClick else null,
+        modifier = modifier,
+        enabled = enabled,
+    )
 }
 
 // ---------- Slider ----------
@@ -536,17 +481,18 @@ data class FilterChipColors(
 )
 
 object FilterChipDefaults {
-    val shape: Shape = RoundedCornerShape(8.dp)
+    // 宿主标签/筛选片：全圆角药丸、surfaceContainer / secondaryContainer 两态、无描边。
+    val shape: Shape = CircleShape
 
     @Composable
     fun filterChipColors(
-        containerColor: Color = Color.Transparent,
-        labelColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-        leadingIconColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+        containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
+        labelColor: Color = MaterialTheme.colorScheme.onSurface,
+        leadingIconColor: Color = MaterialTheme.colorScheme.onSurface,
         selectedContainerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
         selectedLabelColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
         selectedLeadingIconColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
-        disabledContainerColor: Color = Color.Transparent,
+        disabledContainerColor: Color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.5f),
         disabledLabelColor: Color = labelColor.copy(alpha = 0.38f),
     ) = FilterChipColors(
         containerColor, labelColor, leadingIconColor,
@@ -574,20 +520,19 @@ fun FilterChip(
         modifier = modifier
             .heightIn(min = 32.dp)
             .clip(shape)
-            .then(if (selected && container.alpha == 0f) Modifier.border(1.dp, MaterialTheme.colorScheme.outline, shape) else Modifier)
             .background(container)
             .clickable(enabled = enabled, role = Role.Checkbox, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (leadingIcon != null) {
             CompositionLocalProvider(LocalContentColor provides icon) { leadingIcon() }
         }
-        CompositionLocalProvider(LocalContentColor provides content) {
-            val old = LocalTextStyle.current
-            CompositionLocalProvider(LocalTextStyle provides old.copy(fontSize = old.fontSize * 0.9f)) { label() }
-        }
+        CompositionLocalProvider(
+            LocalContentColor provides content,
+            LocalTextStyle provides MaterialTheme.typography.labelMedium,
+        ) { label() }
         if (trailingIcon != null) {
             CompositionLocalProvider(LocalContentColor provides content) { trailingIcon() }
         }
@@ -606,19 +551,19 @@ fun AssistChip(
     Row(
         modifier = modifier
             .heightIn(min = 32.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .border(1.dp, colors.outline.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+            .clip(CircleShape)
+            .background(colors.surfaceContainer)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (leadingIcon != null) {
             CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant) { leadingIcon() }
         }
-        CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
-            val old = LocalTextStyle.current
-            CompositionLocalProvider(LocalTextStyle provides old.copy(fontSize = old.fontSize * 0.9f)) { label() }
-        }
+        CompositionLocalProvider(
+            LocalContentColor provides colors.onSurface,
+            LocalTextStyle provides MaterialTheme.typography.labelMedium,
+        ) { label() }
     }
 }

@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -15,7 +16,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -27,8 +31,53 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import com.holyvideo.app.leepark.LocalParkBackgroundBackdrop
+import com.holyvideo.app.ui.compose.GroupedSurface
+import com.holyvideo.app.ui.compose.LocalCatalogPageBackdrop
+import com.holyvideo.app.ui.compose.catalogPageGlass
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal val LocalParkPreferences = staticCompositionLocalOf<ReaderPreferences> { error("Missing Park preferences") }
+
+
+/**
+ * 发现/收藏/下载根页顶栏的宿主玻璃带：保持各页原有标题、按钮与搜索框结构和功能，
+ * 仅把顶栏背景换成宿主 CatalogGlassHeader 同款 GlassPanel 材质，并向状态栏后方延伸，
+ * 无 backdrop 或设备不支持 runtime shader 时回退宿主卡片底色。
+ */
+@Composable
+internal fun ParkHeaderGlass(
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val backdrop = LocalParkBackgroundBackdrop.current ?: LocalCatalogPageBackdrop.current
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val statusBarPx = ViewCompat.getRootWindowInsets(view)
+        ?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0
+    var heightPx by remember { mutableIntStateOf(0) }
+    val card = GroupedSurface.card(colors)
+    Box(modifier.fillMaxWidth().onSizeChanged { heightPx = it.height }) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(with(density) { (heightPx + statusBarPx).toDp() })
+                .offset(y = with(density) { (-statusBarPx).toDp() })
+                .then(
+                    if (backdrop != null && isRuntimeShaderSupported()) {
+                        Modifier.catalogPageGlass(backdrop)
+                    } else {
+                        Modifier.background(card)
+                    },
+                ),
+        )
+        content()
+    }
+}
 
 // 仅用于有明确高度的页面或内容区，分页和缩略图保留局部进度。
 @Composable
@@ -105,12 +154,13 @@ internal fun ParkSearchSurface(
     focused: Boolean, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    // 宿主搜索/输入控件：46dp 全圆角胶囊、secondaryContainer 填充，仅聚焦时描主色细边。
     Surface(
-        modifier = modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(24.dp),
-        color = colors.surfaceContainerHigh,
-        border = BorderStroke(if (focused) 1.dp else 0.8.dp, if (focused) colors.primary else colors.outlineVariant),
+        modifier = modifier.heightIn(min = 46.dp), shape = CircleShape,
+        color = colors.secondaryContainer,
+        border = if (focused) BorderStroke(1.dp, colors.primary.copy(alpha = 0.6f)) else null,
     ) {
-        Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp),
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically, content = content)
     }
 }
@@ -133,13 +183,13 @@ internal fun ParkSearchInput(
         BasicTextField(value, onValueChange, Modifier.weight(1f).padding(vertical = 10.dp)
             .semantics { if (value.isNotEmpty()) contentDescription = hint }
             .onFocusChanged { focused = it.isFocused },
-            singleLine = true, textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+            singleLine = true, textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
             cursorBrush = SolidColor(colors.primary),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { submit() }),
             decorationBox = { field ->
                 Box(contentAlignment = Alignment.CenterStart) {
-                    if (value.isEmpty()) Text(hint, style = MaterialTheme.typography.bodyMedium,
+                    if (value.isEmpty()) Text(hint, style = MaterialTheme.typography.bodyLarge,
                         color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     field()
                 }

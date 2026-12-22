@@ -592,24 +592,25 @@ internal fun AdaptiveSheet(
     val maxHeight = (config.screenHeightDp * maxHeightFraction).dp
 
     val body: @Composable () -> Unit = {
-        val colors = MaterialTheme.colorScheme
         if (wide) {
             Dialog(
                 onDismissRequest = onDismiss,
-                properties = DialogProperties(usePlatformDefaultWidth = false),
+                properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
             ) {
-                Surface(
-                    modifier = Modifier
-                        .padding(ParkGap.xl)
-                        .widthIn(max = 600.dp)
-                        .fillMaxWidth()
-                        .heightIn(max = maxHeight),
-                    shape = RoundedCornerShape(ParkRadii.large),
-                    color = colors.surfaceContainerHigh,
-                    contentColor = colors.onSurface,
-                    tonalElevation = 0.dp,
+                BoxWithConstraints(
+                    Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()
+                        .padding(horizontal = 24.dp, vertical = 24.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Column(Modifier.fillMaxWidth(), content = content)
+                    val cap = com.holyvideo.app.ui.compose.PortraitSheet.capDp(
+                        maxHeight.value.toInt(), com.holyvideo.app.ui.compose.PortraitSheet.PROMPT_CHROME_DP,
+                    ).dp
+                    top.yukonga.miuix.kmp.basic.Card(
+                        modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth().heightIn(max = minOf(maxHeight, cap)),
+                        colors = top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(),
+                    ) {
+                        Column(Modifier.fillMaxWidth(), content = content)
+                    }
                 }
             }
         } else {
@@ -618,8 +619,6 @@ internal fun AdaptiveSheet(
                 onDismissRequest = onDismiss,
                 sheetState = state,
                 shape = RoundedCornerShape(topStart = ParkRadii.large, topEnd = ParkRadii.large),
-                containerColor = colors.surfaceContainerHigh,
-                contentColor = colors.onSurface,
                 tonalElevation = 0.dp,
             ) {
                 Column(

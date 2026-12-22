@@ -75,6 +75,7 @@ internal fun HomeBar(
     val brandWidth = with(density) { measure.measure("HentaiPark", labelStyle).size.width.toDp() } + 16.dp
     val subscriptionWidth = with(density) { measure.measure(subscriptions, labelStyle).size.width.toDp() } + 40.dp
 
+    ParkHeaderGlass {
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
@@ -223,6 +224,7 @@ internal fun HomeBar(
                 }
             }
         }
+    }
     }
 }
 

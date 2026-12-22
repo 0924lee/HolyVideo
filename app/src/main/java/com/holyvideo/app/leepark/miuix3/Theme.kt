@@ -1,5 +1,7 @@
 package com.holyvideo.app.leepark.miuix3
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -14,6 +16,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -211,8 +214,12 @@ object MaterialTheme {
             LocalTextStyle provides typography.bodyLarge,
             LocalParkDialogHost provides dialogHost,
         ) {
-            content()
-            ParkDialogHostRenderer(dialogHost)
+            // 弹层与页面同窗口叠放：ModalBottomSheet 使用宿主 GlassBottomSheet 自绘遮罩与退场动画，
+            // 不再创建带平台 dim 的 Dialog 窗口，关闭立即释放遮罩、不闪暗。
+            Box(Modifier.fillMaxSize()) {
+                content()
+                ParkDialogHostRenderer(dialogHost)
+            }
         }
     }
 }
