@@ -553,8 +553,11 @@ class ParkHostTest {
         assertTrue(menu.indexOf("资源导出") < menu.indexOf("秘密基地"))
         assertTrue(menu.contains("openLeePark(context)"))
         val entry = File(root, "app/src/main/java/com/holyvideo/app/ui/compose/LeeParkEntry.kt").readText()
-        assertTrue(entry.contains("com.Leepark.Lee_park.MainActivity"))
+        // 秘密基地入口改为原生 Compose + Miuix（:leepark）；旧 Flutter MainActivity 只作回退保留。
+        assertTrue(entry.contains("com.holyvideo.app.leepark.LeeParkNativeActivity"))
         assertFalse(entry.contains("CmsPlayerActivity"))
+        val legacy = File(root, "app/src/main/java/com/holyvideo/app/leepark/ParkApp.kt").readText()
+        assertTrue(legacy.contains("com.Leepark.Lee_park.MainActivity"))
         assertTrue(File(root, "gradle/libs.versions.toml").readText().contains("miuix = \"0.9.5-rc06\""))
         assertEquals("https://k636174616c6f672d66616e7a61.source.park.invalid/", ParkEngine.origin("catalog-fanza"))
     }

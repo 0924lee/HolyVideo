@@ -480,7 +480,35 @@ class MainActivity : FlutterFragmentActivity() {
         super.configureFlutterEngine(flutterEngine)
         leeParkHttp?.dispose()
         leeParkHttp = LeeParkHttp(flutterEngine.dartExecutor.binaryMessenger)
-        downloadsChannel = DownloadService.attach(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        DownloadService.setEventListener { method -> downloadsChannel?.invokeMethod(method, null) }
+        downloadsChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "Lee_park/downloads").also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                if (call.method == "progress") {
+                    val value = call.argument<Number>("value")?.toDouble()
+                    if (value != null && !value.isFinite()) {
+                        result.error("ARGUMENT", null, null)
+                    } else {
+                        DownloadService.progress(value)
+                        result.success(null)
+                    }
+                    return@setMethodCallHandler
+                }
+                if (call.method != "update") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val count = call.argument<Int>("count")
+                val title = call.argument<String>("title")
+                val text = call.argument<String>("text")
+                if (count == null || count < 0 || title == null || text == null) {
+                    result.error("ARGUMENT", null, null)
+                    return@setMethodCallHandler
+                }
+                DownloadService.update(applicationContext, count, title, text) { error ->
+                    if (error == null) result.success(null) else result.error(error, null, null)
+                }
+            }
+        }
         mediaRemuxer?.shutdown()
         mediaRemuxer = MediaRemuxer(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         launchPayload = intent?.getStringExtra(EXTRA_PAYLOAD)
@@ -501,7 +529,8 @@ class MainActivity : FlutterFragmentActivity() {
                         val text = args?.get("text") as? String
                         if (id.isNullOrBlank() || text.isNullOrBlank()) result.success(false)
                         else VoicePlaybackService.start(applicationContext, id, text,
-                            args["play"] as? String ?: text, args["pause"] as? String ?: text, result) { action ->
+                            args["play"] as? String ?: text, args["pause"] as? String ?: text,
+                            { ok -> result.success(ok) }) { action ->
                             channel?.invokeMethod("voiceControl", mapOf("id" to id, "action" to action))
                         }
                     }
@@ -702,7 +731,8 @@ class MainActivity : FlutterFragmentActivity() {
         flutterAlignedHz = -1f
         leeParkHttp?.dispose()
         leeParkHttp = null
-        DownloadService.detach(downloadsChannel)
+        DownloadService.detach()
+        downloadsChannel?.setMethodCallHandler(null)
         downloadsChannel = null
         if (SubscriptionJob.foreground === channel) SubscriptionJob.foreground = null
         mediaRemuxer?.shutdown()

@@ -16,8 +16,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import androidx.core.content.ContextCompat
-import io.flutter.plugin.common.BinaryMessenger
-import io.flutter.plugin.common.MethodChannel
 
 /** 只保护当前引擎内正在执行的下载，不自动重建任务或启动第二个源引擎。 */
 class DownloadService : Service() {
@@ -89,7 +87,7 @@ class DownloadService : Service() {
     }
 
     private fun interrupt() {
-        if (count > 0) events?.invokeMethod("interrupted", null)
+        if (count > 0) events?.invoke("interrupted")
         count = 0
     }
 
@@ -110,7 +108,7 @@ class DownloadService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        events?.invokeMethod("taskRemoved", null)
+        events?.invoke("taskRemoved")
         super.onTaskRemoved(rootIntent)
     }
 
@@ -140,69 +138,52 @@ class DownloadService : Service() {
         private const val CHANNEL = "downloads"
         private const val NOTIFICATION_ID = 3001
         private var current: DownloadService? = null
-        private var events: MethodChannel? = null
-        private val waiting = mutableListOf<MethodChannel.Result>()
+        private var events: ((String) -> Unit)? = null
+        private val waiting = mutableListOf<(String?) -> Unit>()
+
+        /** 下载服务不再依赖 Flutter MethodChannel；事件由调用方（旧版 MainActivity）桥接。 */
+        fun setEventListener(listener: ((String) -> Unit)?) {
+            events = listener
+        }
 
         private fun ready(error: String?) {
-            val results = waiting.toList()
+            val callbacks = waiting.toList()
             waiting.clear()
-            results.forEach {
-                if (error == null) it.success(null) else it.error(error, null, null)
+            callbacks.forEach { it(error) }
+        }
+
+        fun progress(value: Double?) {
+            current?.updateProgress(value)
+        }
+
+        /**
+         * 更新前台下载保护计数/通知。未运行时按需启动服务，启动结果通过 [onReady] 返回（null 表示成功）。
+         */
+        fun update(context: Context, count: Int, title: String, text: String, onReady: (String?) -> Unit) {
+            try {
+                val service = current
+                if (service != null) {
+                    service.update(count, title, text)
+                    onReady(null)
+                } else if (count == 0) {
+                    onReady(null)
+                } else {
+                    waiting.add(onReady)
+                    ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java).apply {
+                        putExtra("count", count)
+                        putExtra("title", title)
+                        putExtra("text", text)
+                    })
+                }
+            } catch (_: Exception) {
+                waiting.remove(onReady)
+                onReady("START_FAILED")
             }
         }
 
-        fun attach(context: Context, messenger: BinaryMessenger): MethodChannel {
-            val channel = MethodChannel(messenger, "Lee_park/downloads")
-            events = channel
-            channel.setMethodCallHandler { call, result ->
-                if (call.method == "progress") {
-                    val value = call.argument<Number>("value")?.toDouble()
-                    if (value != null && !value.isFinite()) {
-                        result.error("ARGUMENT", null, null)
-                    } else {
-                        current?.updateProgress(value)
-                        result.success(null)
-                    }
-                    return@setMethodCallHandler
-                }
-                if (call.method != "update") {
-                    result.notImplemented()
-                    return@setMethodCallHandler
-                }
-                val count = call.argument<Int>("count")
-                val title = call.argument<String>("title")
-                val text = call.argument<String>("text")
-                if (count == null || count < 0 || title == null || text == null) {
-                    result.error("ARGUMENT", null, null)
-                    return@setMethodCallHandler
-                }
-                try {
-                    val service = current
-                    if (service != null) {
-                        service.update(count, title, text)
-                        result.success(null)
-                    } else if (count == 0) {
-                        result.success(null)
-                    } else {
-                        waiting.add(result)
-                        ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java).apply {
-                            putExtra("count", count)
-                            putExtra("title", title)
-                            putExtra("text", text)
-                        })
-                    }
-                } catch (_: Exception) {
-                    if (waiting.remove(result)) ready("START_FAILED")
-                    result.error("START_FAILED", null, null)
-                }
-            }
-            return channel
-        }
-
-        fun detach(channel: MethodChannel?) {
-            if (events !== channel) return
+        /** 旧版 Flutter 引擎销毁时解除事件回调并结束服务；不影响原生下载队列。 */
+        fun detach() {
             events = null
-            channel?.setMethodCallHandler(null)
             current?.stopDownloads()
             ready("STOPPED")
         }

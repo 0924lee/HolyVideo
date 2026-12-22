@@ -46,7 +46,7 @@ class HolyVideoApp : Application() {
         super.onCreate()
         // :leepark 也会跑到这里。只留崩溃日志，主进程的库、预取、播放器和 WebView 都不能起来。
         if (isLeeParkProcess(currentProcessName())) {
-            NativeCrashLog.install(this)
+            com.hentaipark.hentai_park.installParkProcess(this)
             return
         }
         NativeCrashLog.install(this)

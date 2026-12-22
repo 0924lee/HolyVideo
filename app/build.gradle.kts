@@ -103,6 +103,11 @@ android {
     sourceSets.named("main") {
         jniLibs.srcDir("build/cms-tls/jniLibs")
         jniLibs.srcDir("build/plugin-qjs/jniLibs")
+        // 移植的 Hentai-Park Rust 核心：libpark_ffi.so 与 uniffi 生成的 Kotlin 绑定。
+        jniLibs.srcDir(file("build/generated/leepark-native/jniLibs"))
+        kotlin.directories.add(file("build/generated/leepark-native/kotlin").absolutePath)
+        assets.srcDir(rootProject.file("leepark-native/assets"))
+        assets.srcDir(rootProject.file("leepark-native/apk-assets"))
     }
 
     packaging {
@@ -153,6 +158,7 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     implementation(libs.material)
     implementation(libs.androidx.security)
+    implementation("com.google.crypto.tink:tink-android:1.21.0")
     implementation(libs.coroutines)
     implementation(libs.serialization.json)
     implementation(libs.coil)
@@ -172,6 +178,7 @@ dependencies {
     releaseImplementation("com.Leepark.Lee_park:flutter_release:1.0")
     implementation("com.google.android.gms:play-services-basement:18.4.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    implementation("net.java.dev.jna:jna:5.18.1@aar")
     // MIT SDK. Do not replace this with the AGPL piko application.
     implementation(libs.pikpak)
     implementation(libs.ktor.okhttp)
@@ -223,10 +230,43 @@ val buildLeeParkAar = tasks.register<Exec>("buildLeeParkAar") {
     outputs.dir(rootProject.layout.projectDirectory.dir("leepark/build/host/outputs/repo"))
 }
 
+// 移植自 Hentai-Park 的 Rust 核心（native/park-*，AGPL-3.0，见 leepark-native/NOTICE.md）。
+// 只构建 arm64-v8a；uniffi 生成的 Kotlin 绑定写入 build/generated/leepark-native/kotlin。
+val leeParkNativeDir = rootProject.layout.projectDirectory.dir("leepark-native")
+val leeParkNativeGenerated = layout.buildDirectory.dir("generated/leepark-native")
+val buildLeeParkNative = tasks.register<Exec>("buildLeeParkNative") {
+    val script = leeParkNativeDir.file("tools/build_android.py").asFile
+    val ndk = androidComponents.sdkComponents.ndkDirectory
+    commandLine(
+        "python3", script.absolutePath,
+        ndk.get().asFile.absolutePath,
+        leeParkNativeGenerated.get().asFile.absolutePath,
+        "arm64-v8a",
+    )
+    workingDir(leeParkNativeDir.asFile)
+    environment("ANDROID_HOME", System.getenv("ANDROID_HOME") ?: "/workspace/android-sdk")
+    environment("ANDROID_SDK_ROOT", System.getenv("ANDROID_SDK_ROOT") ?: System.getenv("ANDROID_HOME") ?: "/workspace/android-sdk")
+    inputs.file(script)
+    inputs.file(leeParkNativeDir.file("Cargo.toml"))
+    inputs.file(leeParkNativeDir.file("Cargo.lock"))
+    inputs.dir(leeParkNativeDir.dir("native"))
+    inputs.dir(leeParkNativeDir.dir("tools/park-bindgen"))
+    inputs.dir(leeParkNativeDir.dir("clients/web"))
+    inputs.files(
+        leeParkNativeDir.file("assets/public-contract.json"),
+        leeParkNativeDir.file("assets/search/TSCharacters.txt"),
+        leeParkNativeDir.file("assets/i18n"),
+        leeParkNativeDir.file("assets/runtime/park_runtime.js"),
+        leeParkNativeDir.file("assets/sources/index.json"),
+    )
+    outputs.dir(leeParkNativeGenerated)
+}
+
 tasks.configureEach {
-    if (name.startsWith("merge") && name.contains("JniLib")) {
+    if (name == "preBuild" || (name.startsWith("merge") && name.contains("JniLib"))) {
         dependsOn(buildCmsTls)
         dependsOn(buildQuickJs)
+        dependsOn(buildLeeParkNative)
     }
 }
 
