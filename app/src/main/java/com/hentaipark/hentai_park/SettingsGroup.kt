@@ -35,17 +35,13 @@ internal fun SettingsGroup(
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(ParkGap.s)) {
         if (title != null) {
-            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(title, Modifier.padding(start = 4.dp).semantics { heading() },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary)
         }
-        if (catalogPageSamplesGlass()) {
-            CatalogGlassCard(Modifier.fillMaxWidth()) { content() }
-        } else {
-            Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
-                color = settingsGroupColor(), contentColor = MaterialTheme.colorScheme.onSurface) {
-                Column(content = content)
-            }
-        }
+        // 宿主 CatalogGlassCard：有页面玻璃时是 20dp 玻璃卡片，否则退回 GroupCard（Miuix Card
+        // 16dp、surfaceContainer / onSurfaceContainer），与宿主设置卡片同源。
+        CatalogGlassCard(Modifier.fillMaxWidth()) { content() }
         if (footer != null) {
             Text(footer, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -55,8 +51,7 @@ internal fun SettingsGroup(
 
 @Composable
 internal fun SettingsDivider() {
-    HorizontalDivider(Modifier.padding(horizontal = ParkGap.l), thickness = 0.5.dp,
-        color = MaterialTheme.colorScheme.outlineVariant)
+    top.yukonga.miuix.kmp.basic.HorizontalDivider(Modifier.padding(horizontal = ParkGap.l))
 }
 
 @Composable

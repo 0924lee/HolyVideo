@@ -41,7 +41,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import com.holyvideo.app.shell.MotionPace
 import com.holyvideo.app.ui.compose.CatalogWashTone
+import com.holyvideo.app.ui.compose.GroupedSurface
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.platform.LocalAccessibilityManager
@@ -78,6 +81,13 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 // ---------- Persistent Dialog transition host ----------
+
+/** 宿主 PanelMotion 的同一根弹簧（1.10 时钟，Catalog 阻尼比）。 */
+private fun parkDialogSpring() = spring(
+    dampingRatio = MotionPace.CATALOG_DAMPING_RATIO,
+    stiffness = MotionPace.pacedStiffness(),
+    visibilityThreshold = 0.001f,
+)
 
 internal enum class ParkDialogKind { Center, Sheet }
 
@@ -121,7 +131,7 @@ internal class ParkDialogEntry(
     fun dismissFromUser() {
         if (!markClosing()) return
         host.scope.launch {
-            anim.animateTo(0f, tween(if (kind == ParkDialogKind.Sheet) 240 else 180))
+            anim.animateTo(0f, parkDialogSpring())
             val callback = onDismiss
             callback()
             androidx.compose.runtime.withFrameNanos { }
@@ -140,7 +150,7 @@ internal class ParkDialogEntry(
     fun closeFromParent() {
         if (!markClosing()) return
         host.scope.launch {
-            anim.animateTo(0f, tween(if (kind == ParkDialogKind.Sheet) 240 else 180))
+            anim.animateTo(0f, parkDialogSpring())
             host.remove(this@ParkDialogEntry)
         }
     }
@@ -153,7 +163,7 @@ internal class ParkDialogEntry(
             animate(
                 initialValue = start,
                 targetValue = 0f,
-                animationSpec = spring(stiffness = 900f, dampingRatio = 0.9f),
+                animationSpec = parkDialogSpring(),
             ) { value, _ -> dragOffset = value.coerceAtLeast(0f) }
         }
     }
@@ -176,7 +186,7 @@ internal class ParkDialogHostState(val scope: CoroutineScope) {
         if (entries.none { it === entry }) {
             entry.mounted = true
             entries.add(entry)
-            scope.launch { entry.anim.animateTo(1f, tween(if (entry.kind == ParkDialogKind.Sheet) 240 else 180)) }
+            scope.launch { entry.anim.animateTo(1f, parkDialogSpring()) }
         }
     }
     fun remove(entry: ParkDialogEntry) {
@@ -274,13 +284,14 @@ private fun ParkCenteredDialogEntry(entry: ParkDialogEntry) {
         onDismissRequest = { entry.dismissFromUser() },
         properties = entry.properties,
     ) {
-        val f = entry.anim.value
+        val f = entry.anim.value.coerceIn(0f, 1f)
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Box(
                 Modifier.graphicsLayer {
                     alpha = f
-                    scaleX = 0.92f + 0.08f * f
-                    scaleY = 0.92f + 0.08f * f
+                    val scale = 0.92f + 0.08f * f
+                    scaleX = scale
+                    scaleY = scale
                 },
             ) {
                 ProvideDialogLocals(entry.locals) { entry.content() }
@@ -295,7 +306,7 @@ private fun ParkSheetDialogEntry(entry: ParkDialogEntry, host: ParkDialogHostSta
         onDismissRequest = { entry.dismissFromUser() },
         properties = entry.properties,
     ) {
-        val f = entry.anim.value
+        val f = entry.anim.value.coerceIn(0f, 1f)
         val interaction = remember { MutableInteractionSource() }
         val connection = remember(entry, host) {
             object : NestedScrollConnection {
@@ -438,14 +449,16 @@ private fun CenteredDialogFallback(
     content: @Composable () -> Unit,
 ) {
     val anim = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { anim.animateTo(1f, tween(180)) }
+    LaunchedEffect(Unit) { anim.animateTo(1f, parkDialogSpring()) }
     Dialog(onDismissRequest = onDismissRequest, properties = properties) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            val f = anim.value.coerceIn(0f, 1f)
             Box(
                 Modifier.graphicsLayer {
-                    alpha = anim.value
-                    scaleX = 0.92f + 0.08f * anim.value
-                    scaleY = 0.92f + 0.08f * anim.value
+                    alpha = f
+                    val scale = 0.92f + 0.08f * f
+                    scaleX = scale
+                    scaleY = scale
                 },
             ) { content() }
         }
@@ -481,8 +494,8 @@ fun AlertDialog(
     icon: (@Composable () -> Unit)? = null,
     title: (@Composable () -> Unit)? = null,
     text: (@Composable () -> Unit)? = null,
-    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(24.dp),
-    containerColor: Color = CatalogWashTone.plate(MaterialTheme.colorScheme.background.luminance() < 0.5f),
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(16.dp),
+    containerColor: Color = GroupedSurface.card(MiuixTheme.colorScheme),
     tone: Color = containerColor,
     properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false),
 ) {
@@ -501,7 +514,7 @@ fun AlertDialog(
             ) {
                 if (icon != null) Box(Modifier.padding(bottom = 16.dp)) { icon() }
                 if (title != null) {
-                    CompositionLocalProvider(LocalTextStyle provides MaterialTheme.typography.headlineSmall) {
+                    CompositionLocalProvider(LocalTextStyle provides MaterialTheme.typography.titleSmall) {
                         Box(Modifier.padding(bottom = 16.dp)) { title() }
                     }
                 }
@@ -515,7 +528,7 @@ fun AlertDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CompositionLocalProvider(LocalTextStyle provides MaterialTheme.typography.labelLarge) {
+                    CompositionLocalProvider(LocalTextStyle provides MaterialTheme.typography.bodyMedium) {
                         dismissButton?.invoke()
                         confirmButton()
                     }
@@ -548,7 +561,7 @@ fun ModalBottomSheet(
     val host = LocalParkDialogHost.current
     if (host == null) {
         val anim = remember { Animatable(0f) }
-        LaunchedEffect(Unit) { anim.animateTo(1f, tween(240)) }
+        LaunchedEffect(Unit) { anim.animateTo(1f, parkDialogSpring()) }
         Dialog(
             onDismissRequest = onDismissRequest,
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -560,7 +573,7 @@ fun ModalBottomSheet(
                 )
                 Column(
                     modifier = modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .graphicsLayer { translationY = (1f - anim.value) * 360f }
+                        .graphicsLayer { translationY = (1f - anim.value.coerceIn(0f, 1f)) * 360f }
                         .clip(shape)
                         .background(containerColor).navigationBarsPadding().heightIn(max = 680.dp)
                         .padding(bottom = 12.dp),
@@ -612,7 +625,7 @@ fun PullToRefreshBox(
             animate(
                 initialValue = start,
                 targetValue = target,
-                animationSpec = tween(180),
+                animationSpec = tween(MotionPace.tweenMs(180)),
             ) { value, _ -> pull = value }
         }
     }

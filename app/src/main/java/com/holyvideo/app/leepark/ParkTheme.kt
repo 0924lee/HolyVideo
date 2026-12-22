@@ -189,13 +189,8 @@ fun ParkTheme(appearance: ParkAppearance, content: @Composable () -> Unit) {
             val lightBars = !readerSystemBars && light
             bars.isAppearanceLightStatusBars = lightBars
             bars.isAppearanceLightNavigationBars = lightBars
-            if (Build.VERSION.SDK_INT < 35) {
-                val background = if (readerSystemBars) Color.Black else page
-                @Suppress("DEPRECATION")
-                activity.window.statusBarColor = background.toArgb()
-                @Suppress("DEPRECATION")
-                activity.window.navigationBarColor = background.toArgb()
-            }
+            // 与宿主 SyncSystemBars 一致：不覆盖系统栏底色，让页面渐变一直铺到状态栏/导航栏，
+            // 避免状态栏纯色与页面 wash 之间出现一条横向色带。
         }
         // 自定义背景图与宿主共用 filesDir/catalog-background.jpg；照片透明度来自快照。
         val background by produceState<ImageBitmap?>(null, appearance.customBackground) {

@@ -25,15 +25,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import com.holyvideo.app.ui.compose.GroupedSurface
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 // ---------- Surface / Card ----------
 
@@ -91,6 +95,7 @@ fun contentColorFor(backgroundColor: Color): Color {
         scheme.primary -> scheme.onPrimary
         scheme.primaryContainer -> scheme.onPrimaryContainer
         scheme.secondaryContainer -> scheme.onSecondaryContainer
+        GroupedSurface.card(MiuixTheme.colorScheme) -> MiuixTheme.colorScheme.onSurfaceContainer
         scheme.surface, scheme.surfaceContainer -> scheme.onSurface
         scheme.surfaceContainerHigh -> scheme.onSurface
         scheme.surfaceContainerHighest -> scheme.onSurface
@@ -104,8 +109,8 @@ data class CardColors(val containerColor: Color, val contentColor: Color)
 object CardDefaults {
     @Composable
     fun cardColors(
-        containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor: Color = contentColorFor(containerColor),
+        containerColor: Color = GroupedSurface.card(MiuixTheme.colorScheme),
+        contentColor: Color = MiuixTheme.colorScheme.onSurfaceContainer,
     ) = CardColors(containerColor, contentColor)
 
     @Composable
@@ -146,10 +151,10 @@ fun OutlinedCard(
     Column(
         modifier = modifier
             .clip(shape)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
-            .background(MaterialTheme.colorScheme.surface),
+            .border(1.dp, MiuixTheme.colorScheme.dividerLine, shape)
+            .background(GroupedSurface.card(MiuixTheme.colorScheme)),
     ) {
-        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) { content() }
+        CompositionLocalProvider(LocalContentColor provides MiuixTheme.colorScheme.onSurfaceContainer) { content() }
     }
 }
 
@@ -195,23 +200,25 @@ fun ListItem(
     ) {
         if (leadingContent != null) {
             CompositionLocalProvider(LocalContentColor provides colors.supportingColor) {
-                Box(Modifier.padding(end = 16.dp), contentAlignment = Alignment.Center) { leadingContent() }
+                Box(Modifier.padding(end = 12.dp), contentAlignment = Alignment.Center) { leadingContent() }
             }
         }
         Column(Modifier.weight(1f)) {
-            CompositionLocalProvider(LocalContentColor provides colors.contentColor) { headlineContent() }
+            CompositionLocalProvider(
+                LocalContentColor provides colors.contentColor,
+                LocalTextStyle provides MaterialTheme.typography.bodyLarge,
+            ) { headlineContent() }
             if (supportingContent != null) {
                 CompositionLocalProvider(LocalContentColor provides colors.supportingColor) {
                     Box(Modifier.padding(top = 2.dp)) {
-                        val old = LocalTextStyle.current
-                        CompositionLocalProvider(LocalTextStyle provides MaterialTheme.typography.bodyMedium) { supportingContent() }
+                        CompositionLocalProvider(LocalTextStyle provides MaterialTheme.typography.bodySmall) { supportingContent() }
                     }
                 }
             }
         }
         if (trailingContent != null) {
             CompositionLocalProvider(LocalContentColor provides colors.supportingColor) {
-                Box(Modifier.padding(start = 16.dp), contentAlignment = Alignment.Center) { trailingContent() }
+                Box(Modifier.padding(start = 12.dp), contentAlignment = Alignment.Center) { trailingContent() }
             }
         }
     }
@@ -352,21 +359,56 @@ fun DropdownMenu(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    containerColor: Color = GroupedSurface.card(MiuixTheme.colorScheme),
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (!expanded) return
+    val alpha = remember { androidx.compose.animation.core.Animatable(if (expanded) 1f else 0f) }
+    val scale = remember { androidx.compose.animation.core.Animatable(if (expanded) 1f else 0.94f) }
+    var mounted by remember { mutableStateOf(expanded) }
+    val motion = com.holyvideo.app.ui.compose.rememberAnimatorScale()
+    val duration = if (motion <= 0f) 0 else com.holyvideo.app.shell.MotionPace.tweenMs(140)
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            mounted = true
+            if (duration > 0) {
+                kotlinx.coroutines.coroutineScope {
+                    launch { alpha.animateTo(1f, androidx.compose.animation.core.tween(duration)) }
+                    launch { scale.animateTo(1f, androidx.compose.animation.core.tween(duration)) }
+                }
+            } else {
+                alpha.snapTo(1f)
+                scale.snapTo(1f)
+            }
+        } else if (mounted) {
+            if (duration > 0) {
+                kotlinx.coroutines.coroutineScope {
+                    launch { alpha.animateTo(0f, androidx.compose.animation.core.tween(duration)) }
+                    launch { scale.animateTo(0.94f, androidx.compose.animation.core.tween(duration)) }
+                }
+            }
+            mounted = false
+        }
+    }
+    if (!expanded && !mounted) return
+    val shape = RoundedCornerShape(16.dp)
     androidx.compose.ui.window.Popup(
         onDismissRequest = onDismissRequest,
         properties = androidx.compose.ui.window.PopupProperties(focusable = true),
     ) {
         Column(
             modifier = modifier
+                .graphicsLayer {
+                    this.alpha = alpha.value
+                    scaleX = scale.value
+                    scaleY = scale.value
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0f)
+                }
                 .widthIn(min = 160.dp, max = 320.dp)
                 .heightIn(max = 360.dp)
-                .shadow(8.dp, RoundedCornerShape(12.dp))
-                .clip(RoundedCornerShape(12.dp))
+                .shadow(6.dp, shape)
+                .clip(shape)
                 .background(containerColor)
+                .border(1.dp, MiuixTheme.colorScheme.dividerLine.copy(alpha = 0.6f), shape)
                 .verticalScroll(rememberScrollState())
                 .padding(vertical = 8.dp),
             content = content,
@@ -399,7 +441,7 @@ fun DropdownMenuItem(
         }
         CompositionLocalProvider(
             LocalContentColor provides if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f),
-            LocalTextStyle provides MaterialTheme.typography.labelLarge,
+            LocalTextStyle provides MaterialTheme.typography.bodyLarge,
         ) { Box(Modifier.weight(1f)) { text() } }
         if (trailingIcon != null) {
             CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant) {

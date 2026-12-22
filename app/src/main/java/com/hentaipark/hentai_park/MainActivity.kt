@@ -745,6 +745,7 @@ open class MainActivity : ComponentActivity() {
         libraryLink=intent.action==OPEN_LIBRARY_UPDATES
         authPending = savedInstanceState?.getBoolean("credentialPending") == true
         subscriptionLink=intent.action==OPEN_SUBSCRIPTIONS
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         PlayerProfiles.cleanup(applicationContext)
         setContent {

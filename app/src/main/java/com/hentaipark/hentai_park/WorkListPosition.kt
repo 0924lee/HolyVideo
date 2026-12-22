@@ -102,7 +102,8 @@ internal fun BoxScope.WorkScrollToTop(
         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
         contentColor = MaterialTheme.colorScheme.onSurface,
         shadowElevation = 1.dp,
-        modifier = Modifier.align(Alignment.BottomEnd).padding(ParkGap.page),
+        modifier = Modifier.align(Alignment.BottomEnd)
+            .padding(start = ParkGap.page, end = ParkGap.page, bottom = ParkGap.page + LocalRootContentBottomInset.current),
     ) {
         Row(
             Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).padding(horizontal = ParkGap.m),

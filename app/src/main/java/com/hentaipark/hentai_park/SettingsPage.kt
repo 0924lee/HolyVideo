@@ -25,6 +25,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import com.holyvideo.app.ui.compose.CatalogGlassHeader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -83,16 +84,20 @@ internal fun SettingsLayout(
     backEnabled: Boolean = true,
     notices: SnackbarHostState? = null,
     actions: @Composable RowScope.() -> Unit = {},
+    contentScrolled: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Box(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().parkGlassBand(0.dp).heightIn(min = 48.dp).padding(horizontal = ParkGap.iconEdge),
-                verticalAlignment = Alignment.CenterVertically) {
-                ParkBackButton(prefs, backEnabled, back)
-                ParkBarTitle(title)
-                actions()
-            }
+            // 宿主官方 GlassTopAppBar：不再用静态玻璃条和底部边线。
+            CatalogGlassHeader(
+                title = title,
+                scrolled = contentScrolled,
+                backdrop = null,
+                navigationIcon = { ParkBackButton(prefs, backEnabled, back) },
+                actions = actions,
+                modifier = Modifier.fillMaxWidth(),
+            )
             content()
         }
         if (notices != null) SnackbarHost(notices, Modifier.align(Alignment.BottomCenter))
@@ -104,8 +109,9 @@ internal fun SettingsScrollPage(
     prefs: ReaderPreferences, title: String, back: () -> Unit, notices: SnackbarHostState? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    SettingsLayout(prefs, title, back, notices = notices) {
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+    val scroll = rememberScrollState()
+    SettingsLayout(prefs, title, back, notices = notices, contentScrolled = scroll.value > 0) {
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)
             .padding(horizontal = ParkGap.page).padding(top = ParkGap.s, bottom = ParkGap.xl),
             verticalArrangement = Arrangement.spacedBy(ParkGap.l), content = content)
     }

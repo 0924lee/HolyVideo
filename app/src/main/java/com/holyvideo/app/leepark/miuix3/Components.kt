@@ -50,8 +50,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import top.yukonga.miuix.kmp.basic.Badge as MiuixBadge
+import top.yukonga.miuix.kmp.basic.Button as MiuixButton
+import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator as MiuixCircular
 import top.yukonga.miuix.kmp.basic.HorizontalDivider as MiuixDivider
+import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator as MiuixLinear
 import top.yukonga.miuix.kmp.basic.Slider as MiuixSlider
 import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
@@ -177,14 +180,18 @@ data class ButtonColors(
 )
 
 object ButtonDefaults {
-    val ContentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp)
+    val ContentPadding: PaddingValues get() = MiuixButtonDefaults.InsideMargin
+    val InsideMargin: PaddingValues get() = MiuixButtonDefaults.InsideMargin
+    val MinWidth: Dp get() = MiuixButtonDefaults.MinWidth
+    val MinHeight: Dp get() = MiuixButtonDefaults.MinHeight
+    val CornerRadius: Dp get() = MiuixButtonDefaults.CornerRadius
 
     @Composable
     fun buttonColors(
         containerColor: Color = MaterialTheme.colorScheme.primary,
         contentColor: Color = MaterialTheme.colorScheme.onPrimary,
-        disabledContainerColor: Color = containerColor.copy(alpha = 0.12f),
-        disabledContentColor: Color = contentColor.copy(alpha = 0.38f),
+        disabledContainerColor: Color = MiuixTheme.colorScheme.disabledPrimaryButton,
+        disabledContentColor: Color = MiuixTheme.colorScheme.disabledOnPrimaryButton,
     ) = ButtonColors(containerColor, contentColor, disabledContainerColor, disabledContentColor)
 
     @Composable
@@ -197,10 +204,10 @@ object ButtonDefaults {
 
     @Composable
     fun filledTonalButtonColors(
-        containerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
-        disabledContainerColor: Color = containerColor.copy(alpha = 0.5f),
-        disabledContentColor: Color = contentColor.copy(alpha = 0.38f),
+        containerColor: Color = MiuixTheme.colorScheme.secondaryVariant,
+        contentColor: Color = MiuixTheme.colorScheme.onSecondaryVariant,
+        disabledContainerColor: Color = MiuixTheme.colorScheme.disabledSecondaryVariant,
+        disabledContentColor: Color = MiuixTheme.colorScheme.disabledOnSecondaryVariant,
     ) = ButtonColors(containerColor, contentColor, disabledContainerColor, disabledContentColor)
 
     @Composable
@@ -212,6 +219,14 @@ object ButtonDefaults {
     ) = ButtonColors(containerColor, contentColor, disabledContainerColor, disabledContentColor)
 }
 
+@Composable
+private fun hostButtonColors(colors: ButtonColors) = MiuixButtonDefaults.buttonColors(
+    color = colors.containerColor,
+    disabledColor = colors.disabledContainerColor,
+    contentColor = colors.contentColor,
+    disabledContentColor = colors.disabledContentColor,
+)
+
 object IconButtonDefaults {
     @Composable
     fun iconButtonColors(
@@ -221,56 +236,34 @@ object IconButtonDefaults {
 }
 
 @Composable
-private fun ButtonSurface(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    shape: Shape = RoundedCornerShape(20.dp),
-    colors: ButtonColors,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-    border: BorderStroke? = null,
-    content: @Composable RowScope.() -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    Row(
-        modifier = modifier
-            .heightIn(min = 40.dp)
-            .clip(shape)
-            .background(if (enabled) colors.containerColor else colors.disabledContainerColor)
-            .then(if (border != null) Modifier.border(border, shape) else Modifier)
-            .clickable(
-                interactionSource = interaction,
-                indication = LocalIndication.current,
-                enabled = enabled,
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .padding(contentPadding),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-        content = content,
-    )
-}
-
-@Composable
 fun TextButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     colors: ButtonColors = ButtonDefaults.textButtonColors(),
-    contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
     content: @Composable RowScope.() -> Unit,
 ) {
-    CompositionLocalProvider(LocalContentColor provides if (enabled) colors.contentColor else colors.disabledContentColor) {
-        ButtonSurface(
-            onClick = onClick,
-            modifier = modifier,
-            enabled = enabled,
-            shape = RoundedCornerShape(20.dp),
-            colors = colors,
-            contentPadding = contentPadding,
-            content = content,
-        )
+    val transparent = ButtonColors(
+        containerColor = Color.Transparent,
+        contentColor = colors.contentColor,
+        disabledContainerColor = Color.Transparent,
+        disabledContentColor = colors.disabledContentColor,
+    )
+    val host = hostButtonColors(transparent)
+    MiuixButton(
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
+        minWidth = 0.dp,
+        minHeight = 48.dp,
+        colors = host,
+        insideMargin = contentPadding,
+    ) {
+        CompositionLocalProvider(
+            LocalContentColor provides if (enabled) colors.contentColor else colors.disabledContentColor,
+            LocalTextStyle provides MaterialTheme.typography.bodyMedium,
+        ) { content() }
     }
 }
 
@@ -280,19 +273,20 @@ fun Button(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     colors: ButtonColors = ButtonDefaults.buttonColors(),
-    contentPadding: PaddingValues = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+    contentPadding: PaddingValues = ButtonDefaults.InsideMargin,
     content: @Composable RowScope.() -> Unit,
 ) {
-    CompositionLocalProvider(LocalContentColor provides if (enabled) colors.contentColor else colors.disabledContentColor) {
-        ButtonSurface(
-            onClick = onClick,
-            modifier = modifier,
-            enabled = enabled,
-            shape = RoundedCornerShape(20.dp),
-            colors = colors,
-            contentPadding = contentPadding,
-            content = content,
-        )
+    val host = hostButtonColors(colors)
+    MiuixButton(
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
+        colors = host,
+        insideMargin = contentPadding,
+    ) {
+        CompositionLocalProvider(
+            LocalContentColor provides if (enabled) colors.contentColor else colors.disabledContentColor,
+        ) { content() }
     }
 }
 
@@ -312,20 +306,27 @@ fun OutlinedButton(
     enabled: Boolean = true,
     colors: ButtonColors = ButtonDefaults.outlinedButtonColors(),
     border: BorderStroke? = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = if (enabled) 1f else 0.38f)),
-    contentPadding: PaddingValues = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+    contentPadding: PaddingValues = ButtonDefaults.InsideMargin,
     content: @Composable RowScope.() -> Unit,
 ) {
-    CompositionLocalProvider(LocalContentColor provides if (enabled) colors.contentColor else colors.disabledContentColor) {
-        ButtonSurface(
-            onClick = onClick,
-            modifier = modifier,
-            enabled = enabled,
-            shape = RoundedCornerShape(20.dp),
-            colors = colors,
-            contentPadding = contentPadding,
-            border = border,
-            content = content,
-        )
+    val transparent = ButtonColors(
+        containerColor = Color.Transparent,
+        contentColor = colors.contentColor,
+        disabledContainerColor = Color.Transparent,
+        disabledContentColor = colors.disabledContentColor,
+    )
+    val host = hostButtonColors(transparent)
+    val shape = RoundedCornerShape(ButtonDefaults.CornerRadius)
+    MiuixButton(
+        onClick = onClick,
+        modifier = modifier.then(if (border != null) Modifier.border(border, shape) else Modifier),
+        enabled = enabled,
+        colors = host,
+        insideMargin = contentPadding,
+    ) {
+        CompositionLocalProvider(
+            LocalContentColor provides if (enabled) colors.contentColor else colors.disabledContentColor,
+        ) { content() }
     }
 }
 
@@ -337,13 +338,9 @@ fun IconButton(
     colors: Pair<Color, Color> = IconButtonDefaults.iconButtonColors(),
     content: @Composable () -> Unit,
 ) {
-    CompositionLocalProvider(LocalContentColor provides if (enabled) colors.first else colors.second) {
-        Box(
-            modifier = modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
-            contentAlignment = Alignment.Center,
+    MiuixIconButton(onClick = onClick, modifier = modifier, enabled = enabled) {
+        CompositionLocalProvider(
+            LocalContentColor provides if (enabled) colors.first else colors.second,
         ) { content() }
     }
 }
@@ -357,13 +354,13 @@ fun IconToggleButton(
     content: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    CompositionLocalProvider(LocalContentColor provides if (checked) colors.primary else colors.onSurfaceVariant) {
-        Box(
-            modifier = modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .clickable(enabled = enabled, role = Role.Button) { onCheckedChange(!checked) },
-            contentAlignment = Alignment.Center,
+    MiuixIconButton(
+        onClick = { onCheckedChange(!checked) },
+        modifier = modifier,
+        enabled = enabled,
+    ) {
+        CompositionLocalProvider(
+            LocalContentColor provides if (checked) colors.primary else colors.onSurfaceVariant,
         ) { content() }
     }
 }
@@ -375,15 +372,15 @@ fun FilledTonalIconButton(
     enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    CompositionLocalProvider(LocalContentColor provides colors.onSecondaryContainer) {
-        Box(
-            modifier = modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(if (enabled) colors.secondaryContainer else colors.secondaryContainer.copy(alpha = 0.5f))
-                .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
-            contentAlignment = Alignment.Center,
+    val colors = MiuixTheme.colorScheme
+    val tint = if (enabled) colors.secondaryVariant else colors.disabledSecondaryVariant
+    MiuixIconButton(
+        onClick = onClick,
+        modifier = modifier.clip(CircleShape).background(tint),
+        enabled = enabled,
+    ) {
+        CompositionLocalProvider(
+            LocalContentColor provides if (enabled) colors.onSecondaryVariant else colors.disabledOnSecondaryVariant,
         ) { content() }
     }
 }

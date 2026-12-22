@@ -279,44 +279,13 @@ fun Switch(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    if (onCheckedChange != null) {
-        MiuixSwitch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = modifier,
-            enabled = enabled,
-        )
-        return
-    }
-    // Material3 用法：onCheckedChange=null 时通常由外层 toggleable 行处理点击。
-    // 保持启用态视觉但不注册子级点击，避免吞掉父级行的切换事件。
-    val colors = MaterialTheme.colorScheme
-    val fraction by animateFloatAsState(if (checked) 1f else 0f, tween(160), label = "switchThumb")
-    val trackColor = when {
-        !enabled -> colors.onSurface.copy(alpha = 0.12f)
-        checked -> colors.primary
-        else -> colors.surfaceVariant
-    }
-    val thumbColor = when {
-        !enabled -> colors.surface.copy(alpha = 0.6f)
-        checked -> colors.onPrimary
-        else -> colors.outline
-    }
-    Canvas(modifier.size(width = 52.dp, height = 32.dp)) {
-        val trackH = 30.dp.toPx()
-        val top = (size.height - trackH) / 2f
-        drawRoundRect(
-            color = trackColor,
-            topLeft = Offset(0f, top),
-            size = Size(size.width, trackH),
-            cornerRadius = CornerRadius(trackH / 2f),
-        )
-        val thumbR = 11.dp.toPx()
-        val startX = thumbR + 2.dp.toPx()
-        val endX = size.width - thumbR - 2.dp.toPx()
-        val cx = startX + (endX - startX) * fraction
-        drawCircle(color = thumbColor, radius = thumbR, center = Offset(cx, size.height / 2f))
-    }
+    // 与宿主 ToggleRow 同一个 HolySwitch：胶囊轨道、拉伸滑块和 400ms 动画。
+    com.holyvideo.app.ui.compose.HolySwitch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
+        enabled = enabled,
+    )
 }
 
 @Composable

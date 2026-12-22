@@ -24,6 +24,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import com.holyvideo.app.leepark.miuix3.MaterialTheme
+import com.holyvideo.app.ui.compose.CatalogGlassHeader
+import com.holyvideo.app.ui.compose.LocalCatalogPageBackdrop
+import com.holyvideo.app.ui.compose.rememberCatalogBackdrop
+import com.holyvideo.app.ui.compose.liquid.rememberCombinedBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -71,6 +77,8 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
     var specialty by rememberSaveable { mutableStateOf("") }
     val lists = rootLabels.map { rememberLazyListState() }
     val libraryAnchors = remember { rootLabels.map { WorkAnchorState() } }
+    val myContentBackdrop = rememberCatalogBackdrop()
+    var myHeaderHeight by remember { mutableStateOf(0.dp) }
     // 站点详情会暂时替换发现页。保留每个分区的列表状态，使返回时仍能按条目键定位。
     val homeLists = prefs.homeDomains.associateWith { domain -> key(domain) { rememberLazyListState() } }
     LaunchedEffect(history) { if (!history) domainStates.removeState("full-history") }
@@ -522,21 +530,23 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                     onDismissRequest = { confirmingDownloads = emptyList() },
                     title = { Text(prefs.tr("删除下载？")) },
                     text = { Text(prefs.tr(if (individualDelete && targets.singleOrNull()?.source == "local") "导入的本地文件会被删除。" else "已下载的文件也会一并删除。")) },
-                    dismissButton = { TextButton(onClick = { confirmingDownloads = emptyList() }) { Text(prefs.tr("取消")) } },
+                    dismissButton = { TextButton(onClick = { confirmingDownloads = emptyList() },
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)) { Text(prefs.tr("取消")) } },
                     confirmButton = { TextButton(onClick = {
                         confirmingDownloads = emptyList()
                         scope.launch { runBulk(targets) { row -> store.deleteDownload(row.source, row.workId, emptyList()) } }
-                    }) { Text(prefs.tr("删除")) } },
+                    }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(prefs.tr("删除")) } },
                 )
             }
             if (favoriteAction == "remove") {
                 AlertDialog(onDismissRequest = { favoriteAction = "" },
                     title = { Text(prefs.tr("取消收藏 {value0} 部作品？", mapOf("value0" to selectedRows.size.toString()))) },
-                    dismissButton = { TextButton(onClick = { favoriteAction = "" }) { Text(prefs.tr("取消")) } },
+                    dismissButton = { TextButton(onClick = { favoriteAction = "" },
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)) { Text(prefs.tr("取消")) } },
                     confirmButton = { TextButton(onClick = {
                         favoriteAction = ""
                         scope.launch { runBulk { row -> store.saveWorkSummary(row.source, row.favoriteSummary(), false) } }
-                    }) { Text(prefs.tr("取消收藏")) } })
+                    }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(prefs.tr("取消收藏")) } })
             }
             if (favoriteAction == "categories") {
                 val single = selectedRows.singleOrNull()
@@ -562,7 +572,8 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
             fun openShelf(site: String, item: org.json.JSONObject?) {
                 openDiscovery(site, item?.getString("id"), preview = item)
             }
-            RootNavigation(tab, prefs, { lastBackAt = 0L; tab = it }, badges = listOf(0, unseenChapters, 0, 0)) {
+            RootNavigation(tab, prefs::tr, { lastBackAt = 0L; tab = it }, badges = listOf(0, unseenChapters, 0, 0)) {
+                val rootInset = LocalRootContentBottomInset.current
                 LoadHomeSites(shelves,prefs,tab != 3 && chapterId == null)
                 if (tab == 1 && shelfUpdates) {
                     LibraryUpdates(store, prefs, { retry++ },
@@ -692,7 +703,8 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                             PullToRefreshBox(isRefreshing=refreshing,onRefresh={ refresh() }) {
                                 LazyColumn(
                                     state = homeLists.getValue(homeDomain),
-                                    contentPadding = PaddingValues(bottom = 16.dp),
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(bottom = 16.dp + rootInset),
                                 ) {
                                     if (!phoneHome) {
                                         item {
@@ -728,22 +740,18 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                 // 筛选与状态提示共用一行，录制、异常下载和游戏任务单列，不计入普通作品序号。
                 val libraryHeaders = 1 + (if (queueActions) 1 else 0) + damagedRows.size + recordingRows.size + visibleGames.size
                 if (tab in 1..2) PreserveWorkAnchor(lists[tab], libraryColumns, entries.size, libraryHeaders, libraryAnchors[tab])
-                val pageContent: @Composable ()->Unit = { LazyColumn(state = lists[tab], modifier = Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, contentPadding = PaddingValues(top=if(configuration.smallestScreenWidthDp >= 600) 8.dp else 0.dp,bottom=12.dp)) {
-                    if (!phoneHome && tab !in 1..2) item {
-                        if (tab == 0) {
-                            DiscoveryToolbar()
-                        }
-                        else Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            ParkBarTitle(prefs.tr(rootLabels[tab]))
-                            if (tab == 3) {
-                                Text(
-                                    text = "HentaiPark",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontFamily = FontFamily.Serif,
-                                )
-                            }
-                        }
+                val pageContent: @Composable ()->Unit = { LazyColumn(
+                    state = lists[tab],
+                    modifier = Modifier.fillMaxSize()
+                        .then(if (tab == 3 && myContentBackdrop != null) Modifier.layerBackdrop(myContentBackdrop) else Modifier),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    contentPadding = PaddingValues(
+                        top = if (tab == 3) myHeaderHeight + 4.dp else if (configuration.smallestScreenWidthDp >= 600) 8.dp else 0.dp,
+                        bottom = 12.dp + rootInset,
+                    ),
+                ) {
+                    if (!phoneHome && tab == 0) item {
+                        DiscoveryToolbar()
                     }
                     when (tab) {
                         0 -> {
@@ -1031,6 +1039,25 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                     ) { homeDomain = it }
                     PullToRefreshBox(isRefreshing=refreshing,onRefresh={ refresh() },modifier=Modifier.weight(1f)) { content() }
                 } else if(tab==0) PullToRefreshBox(isRefreshing=refreshing,onRefresh={ refresh() },modifier=Modifier.fillMaxSize()) { content() }
+                else if (tab == 3) Box(Modifier.fillMaxSize()) {
+                    content()
+                    // 宿主同款 GlassTopAppBar：内容从底栏上方穿过顶栏，顶栏按滚动状态做渐进模糊。
+                    val pageBackdrop = LocalCatalogPageBackdrop.current
+                    val headerBackdrop = when {
+                        pageBackdrop != null && myContentBackdrop != null ->
+                            rememberCombinedBackdrop(pageBackdrop, myContentBackdrop)
+                        myContentBackdrop != null -> myContentBackdrop
+                        else -> null
+                    }
+                    RootGlassHeader(
+                        title = prefs.tr(rootLabels[3]),
+                        actionLabel = "HentaiPark",
+                        scrolled = lists[3].canScrollBackward,
+                        backdrop = headerBackdrop,
+                        modifier = Modifier.align(Alignment.TopCenter),
+                        onHeight = { myHeaderHeight = it },
+                    )
+                }
                 else content()
             }
         }
