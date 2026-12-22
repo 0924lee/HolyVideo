@@ -99,6 +99,7 @@ internal class ParkDialogEntry(
     var sheetContainerColor by mutableStateOf(Color.Unspecified)
     var sheetContentColor by mutableStateOf(Color.Unspecified)
     var sheetScrimColor by mutableStateOf(Color.Black.copy(alpha = 0.32f))
+    var sheetShape by mutableStateOf<androidx.compose.ui.graphics.Shape>(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
     var sheetContent by mutableStateOf<@Composable ColumnScope.() -> Unit>({})
     var sheetHeight by mutableStateOf(1)
     var sheetThreshold by mutableStateOf(160f)
@@ -346,7 +347,7 @@ private fun ParkSheetDialogEntry(entry: ParkDialogEntry, host: ParkDialogHostSta
                         val height = entry.sheetHeight.toFloat().coerceAtLeast(1f)
                         translationY = (1f - f) * height + entry.dragOffset * f
                     }
-                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                    .clip(entry.sheetShape)
                     .background(entry.sheetContainerColor)
                     .navigationBarsPadding()
                     .heightIn(max = 680.dp)
@@ -535,6 +536,7 @@ fun ModalBottomSheet(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     sheetState: SheetState = rememberModalBottomSheetState(),
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
     contentColor: Color = contentColorFor(containerColor),
     tonalElevation: Dp = 0.dp,
@@ -557,7 +559,7 @@ fun ModalBottomSheet(
                 Column(
                     modifier = modifier.align(Alignment.BottomCenter).fillMaxWidth()
                         .graphicsLayer { translationY = (1f - anim.value) * 360f }
-                        .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                        .clip(shape)
                         .background(containerColor).navigationBarsPadding().heightIn(max = 680.dp)
                         .padding(bottom = 12.dp),
                 ) {
@@ -578,6 +580,7 @@ fun ModalBottomSheet(
         entry.sheetContainerColor = containerColor
         entry.sheetContentColor = contentColor
         entry.sheetScrimColor = scrimColor
+        entry.sheetShape = shape
         entry.sheetContent = content
     }
 }

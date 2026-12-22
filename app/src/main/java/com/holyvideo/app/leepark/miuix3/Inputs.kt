@@ -6,6 +6,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,6 +25,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.CornerRadius
@@ -36,10 +39,16 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Slider as MiuixSlider
 import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
 
@@ -379,6 +388,70 @@ fun RadioButton(
 
 // ---------- Slider ----------
 
+data class SliderColors(
+    val thumbColor: Color,
+    val activeTrackColor: Color,
+    val inactiveTrackColor: Color,
+    val disabledThumbColor: Color,
+    val disabledActiveTrackColor: Color,
+    val disabledInactiveTrackColor: Color,
+)
+
+object SliderDefaults {
+    @Composable
+    fun colors(
+        thumbColor: Color = MaterialTheme.colorScheme.primary,
+        activeTrackColor: Color = MaterialTheme.colorScheme.primary,
+        inactiveTrackColor: Color = MaterialTheme.colorScheme.surfaceVariant,
+        disabledThumbColor: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+        disabledActiveTrackColor: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+        disabledInactiveTrackColor: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+    ): SliderColors = SliderColors(
+        thumbColor = thumbColor,
+        activeTrackColor = activeTrackColor,
+        inactiveTrackColor = inactiveTrackColor,
+        disabledThumbColor = disabledThumbColor,
+        disabledActiveTrackColor = disabledActiveTrackColor,
+        disabledInactiveTrackColor = disabledInactiveTrackColor,
+    )
+}
+
+private fun Modifier.sliderInput(
+    enabled: Boolean,
+    valueRange: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: (() -> Unit)?,
+    horizontalPaddingDp: Float = 0f,
+): Modifier = if (!enabled) this else pointerInput(enabled, valueRange, steps, horizontalPaddingDp) {
+    val inputScope = this
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val padPx = horizontalPaddingDp * density
+        fun widthPx() = (inputScope.size.width.toFloat() - padPx * 2f).coerceAtLeast(1f)
+        fun valueAt(x: Float): Float {
+            val fraction = ((x - padPx) / widthPx()).coerceIn(0f, 1f)
+            val raw = valueRange.start + fraction * (valueRange.endInclusive - valueRange.start)
+            val snapped = if (steps > 0) {
+                val intervals = steps + 1
+                val stepSize = (valueRange.endInclusive - valueRange.start) / intervals
+                valueRange.start + ((raw - valueRange.start) / stepSize).roundToInt().coerceIn(0, intervals) * stepSize
+            } else raw
+            return snapped.coerceIn(valueRange.start, valueRange.endInclusive)
+        }
+        onValueChange(valueAt(down.position.x))
+        down.consume()
+        while (true) {
+            val event = awaitPointerEvent()
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            if (!change.pressed) break
+            onValueChange(valueAt(change.position.x))
+            change.consume()
+        }
+        onValueChangeFinished?.invoke()
+    }
+}
+
 @Composable
 fun Slider(
     value: Float,
@@ -388,9 +461,90 @@ fun Slider(
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     steps: Int = 0,
     onValueChangeFinished: (() -> Unit)? = null,
+    colors: SliderColors? = null,
+    thumb: (@Composable () -> Unit)? = null,
+    track: (@Composable () -> Unit)? = null,
 ) {
+    val safeValue = value.coerceIn(valueRange.start, valueRange.endInclusive)
+    val sliderSemantics = Modifier.semantics {
+        progressBarRangeInfo = ProgressBarRangeInfo(safeValue, valueRange, steps)
+        if (!enabled) disabled()
+        setProgress { target ->
+            if (!enabled) return@setProgress false
+            onValueChange(target.coerceIn(valueRange.start, valueRange.endInclusive))
+            true
+        }
+    }
+    if (thumb != null && track != null) {
+        val latestChange by rememberUpdatedState(onValueChange)
+        val latestFinished by rememberUpdatedState(onValueChangeFinished)
+        val fraction = if (valueRange.endInclusive == valueRange.start) 0f
+            else ((safeValue - valueRange.start) / (valueRange.endInclusive - valueRange.start)).coerceIn(0f, 1f)
+        var containerWidth by remember { mutableIntStateOf(0) }
+        var thumbWidth by remember { mutableIntStateOf(0) }
+        Box(
+            modifier = modifier
+                .then(sliderSemantics)
+                .heightIn(min = 48.dp)
+                .onSizeChanged { containerWidth = it.width }
+                .sliderInput(enabled, valueRange, steps, { latestChange(it) }, { latestFinished?.invoke() }),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { track() }
+            Box(
+                modifier = Modifier
+                    .onSizeChanged { thumbWidth = it.width }
+                    .graphicsLayer {
+                        translationX = fraction * (containerWidth - thumbWidth).coerceAtLeast(0)
+                    },
+            ) { thumb() }
+        }
+        return
+    }
+    if (colors != null) {
+        val latestChange by rememberUpdatedState(onValueChange)
+        val latestFinished by rememberUpdatedState(onValueChangeFinished)
+        val fraction = if (valueRange.endInclusive == valueRange.start) 0f
+            else ((safeValue - valueRange.start) / (valueRange.endInclusive - valueRange.start)).coerceIn(0f, 1f)
+        val thumbColor = if (enabled) colors.thumbColor else colors.disabledThumbColor
+        val activeColor = if (enabled) colors.activeTrackColor else colors.disabledActiveTrackColor
+        val inactiveColor = if (enabled) colors.inactiveTrackColor else colors.disabledInactiveTrackColor
+        Canvas(
+            modifier = modifier
+                .then(sliderSemantics)
+                .heightIn(min = 40.dp)
+                .sliderInput(enabled, valueRange, steps, { latestChange(it) }, { latestFinished?.invoke() }, 10f),
+        ) {
+            val centerY = size.height / 2f
+            val trackHeight = 4.dp.toPx()
+            val thumbRadius = 10.dp.toPx().coerceAtMost(size.width / 2f)
+            val startX = thumbRadius
+            val endX = size.width - thumbRadius
+            val trackWidth = (endX - startX).coerceAtLeast(0f)
+            val radius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
+            if (trackWidth > 0f) {
+                drawRoundRect(
+                    color = inactiveColor,
+                    topLeft = Offset(startX, centerY - trackHeight / 2f),
+                    size = Size(trackWidth, trackHeight),
+                    cornerRadius = radius,
+                )
+                val activeWidth = trackWidth * fraction
+                if (activeWidth > 0f) {
+                    drawRoundRect(
+                        color = activeColor,
+                        topLeft = Offset(startX, centerY - trackHeight / 2f),
+                        size = Size(activeWidth, trackHeight),
+                        cornerRadius = radius,
+                    )
+                }
+            }
+            drawCircle(color = thumbColor, radius = thumbRadius, center = Offset(startX + trackWidth * fraction, centerY))
+        }
+        return
+    }
     MiuixSlider(
-        value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+        value = safeValue,
         onValueChange = onValueChange,
         modifier = modifier,
         enabled = enabled,

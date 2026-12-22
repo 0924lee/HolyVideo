@@ -1,6 +1,7 @@
 package com.hentaipark.hentai_park
 
 import com.holyvideo.app.R
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -1035,7 +1036,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
     if (selected != null && chapter != null) {
         key(source, workId) {
             when (selected.media) {
-                "novel" -> key(chapter.id) { NovelReader(store, selected, chapter, prefs, ::back) }
+                "novel" -> ReaderBackPreview(::back, libraryPage) { key(chapter.id) { NovelReader(store, selected, chapter, prefs, ::back) } }
                 "video" -> VideoReader(store, selected, chapter, prefs, { chapterId = it }, ::back)
                 "bundle" -> key(chapter.id) {
                     val canOpenSite = selected.source != "local" &&

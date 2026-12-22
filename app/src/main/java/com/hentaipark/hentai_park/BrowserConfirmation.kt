@@ -1,5 +1,7 @@
 package com.hentaipark.hentai_park
 
+import com.holyvideo.app.R
+
 import android.os.Handler
 import android.os.SystemClock
 import android.webkit.WebView
@@ -98,7 +100,19 @@ internal fun runDeclarativeConfirmation(
             if (state.startsWith('READY:') && !($ready)({gate:conf.selector,ready:conf.readySelector})) return 'WAITING';
             return state;
         })()"""
+        var evalCompleted = false
+        val evalWatchdog = Runnable {
+            if (!evalCompleted && !expired()) {
+                evalCompleted = true
+                stableUrl = null
+                handler.postDelayed(::step, 250L)
+            }
+        }
+        handler.postDelayed(evalWatchdog, 5000L)
         view.evaluateJavascript(check) { raw ->
+            if (evalCompleted) return@evaluateJavascript
+            evalCompleted = true
+            handler.removeCallbacks(evalWatchdog)
             if (expired()) return@evaluateJavascript finish(false)
             val state = raw?.trim('"')
             // A navigation can start before the submit callback is delivered.

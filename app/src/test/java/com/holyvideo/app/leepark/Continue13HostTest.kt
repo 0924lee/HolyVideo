@@ -49,17 +49,25 @@ import com.holyvideo.app.ui.HostActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.annotation.Config
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = android.app.Application::class, qualifiers = "w360dp-h800dp-xxhdpi")
 class Continue13HostTest {
+    @Before
+    fun resetChoreographer() {
+        // 宿主其他测试曾将 ShadowChoreographer 全局置为 paused，单独运行与全量同 JVM 运行都需恢复。
+        ShadowChoreographer.setPaused(false)
+    }
+
     private fun activity(): HostActivity =
         Robolectric.buildActivity(HostActivity::class.java).setup().get()
 
@@ -80,7 +88,9 @@ class Continue13HostTest {
     }
 
     private fun latestDialog(): Dialog? = try {
-        Class.forName("org.robolectric.shadows.ShadowDialog").getMethod("getLatestDialog").invoke(null) as? Dialog
+        val list = Class.forName("org.robolectric.shadows.ShadowDialog")
+            .getMethod("getShownDialogs").invoke(null) as? List<*>
+        list?.filterIsInstance<Dialog>()?.lastOrNull { it.isShowing }
     } catch (_: Throwable) {
         null
     }
@@ -159,9 +169,9 @@ class Continue13HostTest {
             add(popup?.contentView)
         }
         runCatching {
-            val dialog = Class.forName("org.robolectric.shadows.ShadowDialog")
-                .getMethod("getLatestDialog").invoke(null) as? Dialog
-            add(dialog?.window?.decorView)
+            val list = Class.forName("org.robolectric.shadows.ShadowDialog")
+                .getMethod("getShownDialogs").invoke(null) as? List<*>
+            list?.filterIsInstance<Dialog>()?.filter { it.isShowing }?.forEach { add(it.window?.decorView) }
         }
         return roots
     }

@@ -311,6 +311,8 @@ fun OutlinedButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     colors: ButtonColors = ButtonDefaults.outlinedButtonColors(),
+    border: BorderStroke? = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = if (enabled) 1f else 0.38f)),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
     content: @Composable RowScope.() -> Unit,
 ) {
     CompositionLocalProvider(LocalContentColor provides if (enabled) colors.contentColor else colors.disabledContentColor) {
@@ -320,7 +322,8 @@ fun OutlinedButton(
             enabled = enabled,
             shape = RoundedCornerShape(20.dp),
             colors = colors,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = if (enabled) 1f else 0.38f)),
+            contentPadding = contentPadding,
+            border = border,
             content = content,
         )
     }

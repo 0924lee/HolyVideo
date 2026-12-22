@@ -352,6 +352,7 @@ fun DropdownMenu(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (!expanded) return
@@ -365,7 +366,7 @@ fun DropdownMenu(
                 .heightIn(max = 360.dp)
                 .shadow(8.dp, RoundedCornerShape(12.dp))
                 .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .background(containerColor)
                 .verticalScroll(rememberScrollState())
                 .padding(vertical = 8.dp),
             content = content,

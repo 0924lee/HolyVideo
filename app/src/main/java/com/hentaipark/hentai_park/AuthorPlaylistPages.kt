@@ -1,6 +1,7 @@
 package com.hentaipark.hentai_park
 
 import com.holyvideo.app.R
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -32,8 +33,8 @@ import uniffi.park_ffi.OfflineChapter
 import uniffi.park_ffi.ProgressStore
 
 @Composable
-private fun PlaylistPosition(store: ProgressStore, prefs: ReaderPreferences, list: AuthorPlaylist) {
-    val seconds by produceState(0L, list.source, list.current) {
+private fun PlaylistPosition(store: ProgressStore, prefs: ReaderPreferences, list: AuthorPlaylist, refreshKey: Int = 0) {
+    val seconds by produceState(0L, list.source, list.current, refreshKey) {
         value = withContext(Dispatchers.IO) { store.detailResume(list.source, list.current)?.position ?: 0L }
     }
     Text(prefs.tr("第 {current} 条 / 共 {total} 条 · {time}", mapOf(
@@ -184,6 +185,7 @@ internal fun SavedAuthorPlaylists(store: ProgressStore, prefs: ReaderPreferences
     val playlists = prefs.authorPlaylists
     var attempt by remember { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<AuthorPlaylist?>(null) }
+    var refreshKey by remember { mutableIntStateOf(0) }
     val loaded by produceState<Boolean?>(null, attempt) {
         value = null
         value = try { playlists.load(); true }
@@ -192,7 +194,7 @@ internal fun SavedAuthorPlaylists(store: ProgressStore, prefs: ReaderPreferences
     }
     val listState = rememberLazyListState()
     selected?.let {
-        AuthorPlaylistPlayer(store, prefs, it) { selected = null }
+        AuthorPlaylistPlayer(store, prefs, it) { selected = null; refreshKey++ }
         return
     }
     BackHandler(onBack = close)
@@ -205,8 +207,8 @@ internal fun SavedAuthorPlaylists(store: ProgressStore, prefs: ReaderPreferences
             visible.isEmpty() -> Text(prefs.tr("没有播放列表"), Modifier.padding(16.dp))
             else -> LazyColumn(state = listState) {
                 itemsIndexed(visible, key = { _, row -> JSONArray().put(row.source).put(row.url).toString() }) { _, row ->
-                    ListItem(headlineContent = { Text(row.author) }, supportingContent = { PlaylistPosition(store, prefs, row) },
-                        leadingContent = { Icon(painterResource(R.drawable.play_action), contentDescription = null) },
+                    ListItem(headlineContent = { Text(row.author) }, supportingContent = { PlaylistPosition(store, prefs, row, refreshKey) },
+                        leadingContent = { Icon(painterResource(R.drawable.playlist_play), contentDescription = null) },
                         modifier = Modifier.clickable { selected = row })
                 }
             }
@@ -320,7 +322,13 @@ private fun AuthorPlaylistPlayer(store: ProgressStore, prefs: ReaderPreferences,
                         val seconds by produceState<Long?>(null, workId) {
                             value = withContext(Dispatchers.IO) { store.detailResume(playlist.source, workId)?.position }
                         }
-                        ListItem(headlineContent = { Text(entry.getString("title")) },
+                        ListItem(headlineContent = {
+                            Text(
+                                entry.getString("title"),
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            )
+                        },
                             leadingContent = { Text((index + 1).toString(), Modifier.widthIn(min = 24.dp)) },
                             supportingContent = seconds?.let { time -> { Text(playlistTime(time)) } },
                             colors = ListItemDefaults.colors(
@@ -340,7 +348,11 @@ private fun AuthorPlaylistPlayer(store: ProgressStore, prefs: ReaderPreferences,
                 window?.setGravity(Gravity.END or Gravity.CENTER_VERTICAL)
                 onDispose { if (window != null && previous != null) window.setGravity(previous) }
             }
-            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh) { content() }
+            Surface(
+                modifier = Modifier.widthIn(max = 360.dp),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) { content() }
         } else ModalBottomSheet(onDismissRequest = dismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             content()
