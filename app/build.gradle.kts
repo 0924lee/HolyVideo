@@ -158,6 +158,7 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     implementation(libs.material)
     implementation(libs.androidx.security)
+    implementation("com.google.crypto.tink:tink-android:1.21.0")
     implementation(libs.coroutines)
     implementation(libs.serialization.json)
     implementation(libs.coil)
