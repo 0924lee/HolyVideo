@@ -48,6 +48,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.util.lerp
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import androidx.compose.ui.state.ToggleableState
@@ -107,6 +108,8 @@ fun OutlinedTextField(
     var containerHeightPx by remember { mutableIntStateOf(0) }
     var leadingWidthPx by remember { mutableIntStateOf(0) }
     val labelScale = 1f - 0.4f * labelProgress
+    // 与宿主 HolyTextField 一致：未浮动上下 16dp、浮动上下 22dp，始终对称，文字在框内垂直居中。
+    val verticalPad = if (label != null) lerp(16f, 22f, labelProgress).dp else 16.dp
     val baseStyle = LocalTextStyle.current.merge(textStyle)
     val innerFocusRequester = remember { FocusRequester() }
     val outerInteraction = remember { MutableInteractionSource() }
@@ -149,7 +152,7 @@ fun OutlinedTextField(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 56.dp)
-                    .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 8.dp),
+                    .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (leadingIcon != null) {
@@ -157,8 +160,12 @@ fun OutlinedTextField(
                         Box(Modifier.padding(end = 8.dp).onSizeChanged { leadingWidthPx = it.width }) { leadingIcon() }
                     }
                 }
-                Box(Modifier.weight(1f)) {
-                    if (value.isEmpty() && placeholder != null && floated) {
+                // 文本/占位同一内容的垂直内边距上下相等，避免不对称 padding 造成文字偏上/偏下。
+                Box(
+                    modifier = Modifier.weight(1f).padding(vertical = verticalPad),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (value.isEmpty() && placeholder != null && (floated || label == null)) {
                         CompositionLocalProvider(
                             LocalContentColor provides colors.onSurfaceVariant.copy(alpha = 0.65f),
                             LocalTextStyle provides baseStyle,

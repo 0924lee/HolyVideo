@@ -141,6 +141,28 @@ class Continue18LogicTest {
     }
 
     @Test
+    fun textFieldsUseSymmetricVerticalPaddingForCenteredText() {
+        val inputs = source("app/src/main/java/com/holyvideo/app/leepark/miuix3/Inputs.kt")
+        val field = inputs.substring(inputs.indexOf("fun OutlinedTextField("), inputs.indexOf("fun TextField("))
+        // 第 18 轮曾用 18/8 上下不对称 padding，导致带标签输入框文字及占位偏下；必须为上下对称 padding + 中心对齐。
+        assertFalse(field.contains("top = 18.dp"))
+        assertFalse(field.contains("bottom = 8.dp, top"))
+        assertTrue(field.contains("lerp(16f, 22f, labelProgress).dp"))
+        assertTrue(field.contains("padding(vertical = verticalPad)"))
+        assertTrue(field.contains("contentAlignment = Alignment.CenterStart"))
+        assertTrue(field.contains("(floated || label == null)"))
+
+        val controls = source("app/src/main/java/com/hentaipark/hentai_park/ParkControls.kt")
+        assertTrue(controls.contains("Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).padding(start = 16.dp, end = 4.dp)"))
+        assertTrue(controls.contains("verticalAlignment = Alignment.CenterVertically, content = content)"))
+        assertTrue(controls.contains("padding(vertical = 10.dp)"))
+
+        val search = source("app/src/main/java/com/hentaipark/hentai_park/SearchField.kt")
+        assertTrue(search.contains("contentAlignment = Alignment.CenterStart"))
+        assertTrue(search.contains("padding(vertical = 8.dp)"))
+    }
+
+    @Test
     fun dragFollowKeepsContinuousOffsetAcrossPageBoundary() {
         assertEquals(0f, parkDragTranslation(0, 0f, 100f), 0.001f)
         assertEquals(-50f, parkDragTranslation(0, 0.5f, 100f), 0.001f)

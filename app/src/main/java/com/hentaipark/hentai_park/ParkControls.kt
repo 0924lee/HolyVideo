@@ -160,7 +160,8 @@ internal fun ParkSearchSurface(
         color = colors.secondaryContainer,
         border = if (focused) BorderStroke(1.dp, colors.primary.copy(alpha = 0.6f)) else null,
     ) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
+        // Row 自身撑到与胶囊相同的 46dp 最小高度并垂直居中，避免外层 Surface 被 heightIn 撑高时内容贴顶偏上。
+        Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).padding(start = 16.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically, content = content)
     }
 }
