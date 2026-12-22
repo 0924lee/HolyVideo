@@ -38,7 +38,7 @@ internal fun currentProcessName(): String {
 }
 
 /**
- * 必须在本进程创建任何 WebView（含 flutter_inappwebview）之前调用。
+ * 必须在本进程创建任何 WebView 之前调用。
  * 两个进程共用默认数据目录会直接崩。
  */
 internal fun isolateLeeParkWebViewDirectory() {

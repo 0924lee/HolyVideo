@@ -26,8 +26,7 @@ android {
         versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
-        // Three Flutter engines make a universal APK about 575MB. This package
-        // keeps arm64-v8a, which is the ABI of the phones used to test LeePark.
+        // Keep arm64-v8a only, matching the LeePark native Rust library and test devices.
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -111,8 +110,7 @@ android {
     }
 
     packaging {
-        // Store native libraries compressed. An uncompressed arm64 Flutter
-        // engine alone is 165MB and the artifact copy rejects files over 100MB.
+        // Store native libraries compressed to keep the APK small.
         jniLibs {
             useLegacyPackaging = true
         }
@@ -171,11 +169,7 @@ dependencies {
     implementation(libs.media3.extractor)
     implementation(libs.media3.muxer)
     implementation(libs.androidx.webkit)
-    // LeePark's Flutter module. debug uses the debug engine; nodebug and release
-    // use the AOT release build. CmsPlayerActivity is not on this path.
-    debugImplementation("com.Leepark.Lee_park:flutter_debug:1.0")
-    add("nodebugImplementation", "com.Leepark.Lee_park:flutter_release:1.0")
-    releaseImplementation("com.Leepark.Lee_park:flutter_release:1.0")
+    implementation("androidx.window:window:1.5.0")
     implementation("com.google.android.gms:play-services-basement:18.4.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
     implementation("net.java.dev.jna:jna:5.18.1@aar")
@@ -212,22 +206,6 @@ val buildQuickJs = tasks.register<Exec>("buildQuickJs") {
     inputs.dir(rootProject.layout.projectDirectory.dir("native"))
     inputs.dir(rootProject.layout.projectDirectory.dir("third_party/quickjs"))
     outputs.dir(layout.buildDirectory.dir("plugin-qjs/jniLibs"))
-}
-
-val buildLeeParkAar = tasks.register<Exec>("buildLeeParkAar") {
-    val script = rootProject.layout.projectDirectory.file("leepark/tools/build_aar.sh")
-    commandLine("bash", script.asFile.absolutePath)
-    workingDir(rootProject.layout.projectDirectory.dir("leepark"))
-    environment("ANDROID_HOME", System.getenv("ANDROID_HOME") ?: "/opt/android-sdk")
-    environment("ANDROID_SDK_ROOT", System.getenv("ANDROID_SDK_ROOT") ?: System.getenv("ANDROID_HOME") ?: "/opt/android-sdk")
-    if (System.getenv("FLUTTER_ROOT") != null) environment("FLUTTER_ROOT", System.getenv("FLUTTER_ROOT"))
-    inputs.file(script)
-    inputs.file(rootProject.layout.projectDirectory.file("leepark/tools/patch_webview_profile.py"))
-    inputs.file(rootProject.layout.projectDirectory.file("leepark/pubspec.yaml"))
-    inputs.file(rootProject.layout.projectDirectory.file("leepark/pubspec.lock"))
-    inputs.dir(rootProject.layout.projectDirectory.dir("leepark/lib"))
-    inputs.dir(rootProject.layout.projectDirectory.dir("leepark/assets"))
-    outputs.dir(rootProject.layout.projectDirectory.dir("leepark/build/host/outputs/repo"))
 }
 
 // 移植自 Hentai-Park 的 Rust 核心（native/park-*，AGPL-3.0，见 leepark-native/NOTICE.md）。
@@ -269,8 +247,6 @@ tasks.configureEach {
         dependsOn(buildLeeParkNative)
     }
 }
-
-tasks.named("preBuild").configure { dependsOn(buildLeeParkAar) }
 
 configurations.configureEach {
     resolutionStrategy.eachDependency {

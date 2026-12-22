@@ -16,7 +16,7 @@ import java.util.TimeZone
 import java.util.concurrent.Executors
 import kotlin.system.exitProcess
 
-/** Collect before Flutter starts, and always delegate to Android's fatal handler. */
+/** Collect minimal crash diagnostics at process start, and always delegate to Android's fatal handler. */
 object NativeCrashLog {
     private const val LIMIT = 256 * 1024
     private val worker = Executors.newSingleThreadExecutor()

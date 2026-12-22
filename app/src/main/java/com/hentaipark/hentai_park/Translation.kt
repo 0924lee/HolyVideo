@@ -172,7 +172,7 @@ internal fun parseGoogleSingleFallback(raw: String): String? {
     return out.toString().trim().ifEmpty { null }
 }
 
-/** 原生 /translate_a/t 请求失败时，用旧版 Flutter 客户端一直在用的 /translate_a/single 作为同源备用端点。 */
+/** 原生 /translate_a/t 请求失败时，用旧版客户端一直在用的 /translate_a/single 作为同源备用端点。 */
 private fun googleSingleFallback(text: String, target: String): String {
     var lastError: Exception? = null
     for (host in listOf("translate.googleapis.com", "translate.google.com")) {
