@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField as FoundationBasicTextField
@@ -15,6 +16,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusTarget
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.TransformOrigin
@@ -92,8 +96,20 @@ fun OutlinedTextField(
     var leadingWidthPx by remember { mutableIntStateOf(0) }
     val labelScale = 1f - 0.25f * labelProgress
     val baseStyle = LocalTextStyle.current.merge(textStyle)
+    val innerFocusRequester = remember { FocusRequester() }
+    val outerInteraction = remember { MutableInteractionSource() }
 
-    Column(modifier = modifier) {
+    Column(
+        modifier = modifier
+            .then(
+                if (enabled) Modifier.onFocusChanged {
+                    if (it.isFocused) runCatching { innerFocusRequester.requestFocus() }
+                }.focusTarget() else Modifier,
+            )
+            .clickable(interactionSource = outerInteraction, indication = null, enabled = enabled) {
+                runCatching { innerFocusRequester.requestFocus() }
+            },
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -164,6 +180,7 @@ fun OutlinedTextField(
                         onValueChange = onValueChange,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .focusRequester(innerFocusRequester)
                             .onFocusChanged { focused = it.isFocused },
                         enabled = enabled,
                         readOnly = readOnly,
@@ -253,12 +270,44 @@ fun Switch(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    MiuixSwitch(
-        checked = checked,
-        onCheckedChange = onCheckedChange,
-        modifier = modifier,
-        enabled = enabled && onCheckedChange != null,
-    )
+    if (onCheckedChange != null) {
+        MiuixSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = modifier,
+            enabled = enabled,
+        )
+        return
+    }
+    // Material3 用法：onCheckedChange=null 时通常由外层 toggleable 行处理点击。
+    // 保持启用态视觉但不注册子级点击，避免吞掉父级行的切换事件。
+    val colors = MaterialTheme.colorScheme
+    val fraction by animateFloatAsState(if (checked) 1f else 0f, tween(160), label = "switchThumb")
+    val trackColor = when {
+        !enabled -> colors.onSurface.copy(alpha = 0.12f)
+        checked -> colors.primary
+        else -> colors.surfaceVariant
+    }
+    val thumbColor = when {
+        !enabled -> colors.surface.copy(alpha = 0.6f)
+        checked -> colors.onPrimary
+        else -> colors.outline
+    }
+    Canvas(modifier.size(width = 52.dp, height = 32.dp)) {
+        val trackH = 30.dp.toPx()
+        val top = (size.height - trackH) / 2f
+        drawRoundRect(
+            color = trackColor,
+            topLeft = Offset(0f, top),
+            size = Size(size.width, trackH),
+            cornerRadius = CornerRadius(trackH / 2f),
+        )
+        val thumbR = 11.dp.toPx()
+        val startX = thumbR + 2.dp.toPx()
+        val endX = size.width - thumbR - 2.dp.toPx()
+        val cx = startX + (endX - startX) * fraction
+        drawCircle(color = thumbColor, radius = thumbR, center = Offset(cx, size.height / 2f))
+    }
 }
 
 @Composable
@@ -269,18 +318,18 @@ fun Checkbox(
     enabled: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
-    val active = enabled && onCheckedChange != null
+    val clickable = enabled && onCheckedChange != null
     Box(
-        modifier = modifier.size(48.dp).clickable(enabled = active, role = Role.Checkbox) { onCheckedChange?.invoke(!checked) },
+        modifier = modifier.size(48.dp).clickable(enabled = clickable, role = Role.Checkbox) { onCheckedChange?.invoke(!checked) },
         contentAlignment = Alignment.Center,
     ) {
         val bg = when {
-            checked && active -> colors.primary
+            checked && enabled -> colors.primary
             checked -> colors.onSurface.copy(alpha = 0.38f)
             else -> Color.Transparent
         }
         val border = when {
-            active -> colors.onSurfaceVariant
+            enabled -> colors.onSurfaceVariant
             else -> colors.onSurface.copy(alpha = 0.38f)
         }
         Canvas(Modifier.size(18.dp)) {
@@ -310,15 +359,15 @@ fun RadioButton(
     enabled: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
-    val active = enabled && onClick != null
+    val clickable = enabled && onClick != null
     Box(
-        modifier = modifier.size(48.dp).clickable(enabled = active, role = Role.RadioButton) { onClick?.invoke() },
+        modifier = modifier.size(48.dp).clickable(enabled = clickable, role = Role.RadioButton) { onClick?.invoke() },
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.size(20.dp)) {
             val stroke = 2.dp.toPx()
             val color = when {
-                !active -> colors.onSurface.copy(alpha = 0.38f)
+                !enabled -> colors.onSurface.copy(alpha = 0.38f)
                 selected -> colors.primary
                 else -> colors.onSurfaceVariant
             }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.runtime.CompositionLocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,6 +42,32 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.LocalAutofill
+import androidx.compose.ui.platform.LocalAutofillManager
+import androidx.compose.ui.platform.LocalAutofillTree
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.platform.LocalGraphicsContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalSoundEffect
+import androidx.compose.ui.platform.LocalTextInputService
+import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindow
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.savedstate.compose.LocalSavedStateRegistryOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -62,6 +89,7 @@ internal class ParkDialogEntry(
         private set
     var mounted by mutableStateOf(false)
     var content by mutableStateOf<@Composable () -> Unit>({})
+    var locals by mutableStateOf<CompositionLocalContext?>(null)
     var onDismiss by mutableStateOf<() -> Unit>({})
     var properties by mutableStateOf(
         if (kind == ParkDialogKind.Sheet) DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
@@ -168,6 +196,75 @@ internal fun ParkDialogHostRenderer(host: ParkDialogHostState) {
     }
 }
 
+/**
+ * 在根部对话框宿主中恢复打开页面处的 CompositionLocal（TranslationPage、WorkUndoHost 等），
+ * 但保留对话框自身窗口的 View/WindowInfo/FocusManager/键盘等基础设施 Local，避免输入与弹层失焦。
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+private fun ProvideDialogLocals(locals: CompositionLocalContext?, content: @Composable () -> Unit) {
+    if (locals == null) {
+        content()
+        return
+    }
+    val view = LocalView.current
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val layoutDirection = LocalLayoutDirection.current
+    val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val windowInfo = LocalWindowInfo.current
+    val hapticFeedback = LocalHapticFeedback.current
+    val clipboardManager = LocalClipboardManager.current
+    val uriHandler = LocalUriHandler.current
+    val viewConfiguration = LocalViewConfiguration.current
+    val fontFamilyResolver = LocalFontFamilyResolver.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val savedStateRegistryOwner = LocalSavedStateRegistryOwner.current
+    val textToolbar = LocalTextToolbar.current
+    val inputModeManager = LocalInputModeManager.current
+    val soundEffect = LocalSoundEffect.current
+    val accessibilityManager = LocalAccessibilityManager.current
+    val textInputService = LocalTextInputService.current
+    val graphicsContext = LocalGraphicsContext.current
+    val resources = LocalResources.current
+    val window = LocalWindow.current
+    val autofill = LocalAutofill.current
+    val autofillManager = LocalAutofillManager.current
+    val autofillTree = LocalAutofillTree.current
+    CompositionLocalProvider(locals) {
+        CompositionLocalProvider(
+            LocalView provides view,
+            LocalContext provides context,
+            LocalConfiguration provides configuration,
+            LocalLayoutDirection provides layoutDirection,
+            LocalDensity provides density,
+            LocalFocusManager provides focusManager,
+            LocalSoftwareKeyboardController provides keyboardController,
+            LocalWindowInfo provides windowInfo,
+            LocalHapticFeedback provides hapticFeedback,
+            LocalClipboardManager provides clipboardManager,
+            LocalUriHandler provides uriHandler,
+            LocalViewConfiguration provides viewConfiguration,
+            LocalFontFamilyResolver provides fontFamilyResolver,
+            LocalLifecycleOwner provides lifecycleOwner,
+            LocalSavedStateRegistryOwner provides savedStateRegistryOwner,
+            LocalTextToolbar provides textToolbar,
+            LocalInputModeManager provides inputModeManager,
+            LocalSoundEffect provides soundEffect,
+            LocalAccessibilityManager provides accessibilityManager,
+            LocalTextInputService provides textInputService,
+            LocalGraphicsContext provides graphicsContext,
+            LocalResources provides resources,
+            LocalWindow provides window,
+            LocalAutofill provides autofill,
+            LocalAutofillManager provides autofillManager,
+            LocalAutofillTree provides autofillTree,
+        ) { content() }
+    }
+}
+
 @Composable
 private fun ParkCenteredDialogEntry(entry: ParkDialogEntry) {
     Dialog(
@@ -182,7 +279,9 @@ private fun ParkCenteredDialogEntry(entry: ParkDialogEntry) {
                     scaleX = 0.92f + 0.08f * f
                     scaleY = 0.92f + 0.08f * f
                 },
-            ) { entry.content() }
+            ) {
+                ProvideDialogLocals(entry.locals) { entry.content() }
+            }
         }
     }
 }
@@ -297,8 +396,10 @@ private fun ParkSheetDialogEntry(entry: ParkDialogEntry, host: ParkDialogHostSta
                             .background(MaterialTheme.colorScheme.outlineVariant),
                     )
                 }
-                CompositionLocalProvider(LocalContentColor provides entry.sheetContentColor) {
-                    entry.sheetContent.invoke(this)
+                ProvideDialogLocals(entry.locals) {
+                    CompositionLocalProvider(LocalContentColor provides entry.sheetContentColor) {
+                        entry.sheetContent.invoke(this)
+                    }
                 }
             }
         }
@@ -311,8 +412,12 @@ private fun rememberParkDialogEntry(
     kind: ParkDialogKind,
     configure: (ParkDialogEntry) -> Unit,
 ): ParkDialogEntry {
+    val locals = currentCompositionLocalContext
     val entry = remember(host) { ParkDialogEntry(host.nextId(), kind, host) }
-    SideEffect { configure(entry) }
+    SideEffect {
+        entry.locals = locals
+        configure(entry)
+    }
     DisposableEffect(host, entry) {
         host.add(entry)
         onDispose {
@@ -398,7 +503,9 @@ fun AlertDialog(
                     }
                 }
                 if (text != null) {
-                    Box(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) { text() }
+                    // 上游对话框内容自己负责 verticalScroll/LazyColumn；外层不能再套纵向滚动，
+                    // 否则会给内部滚动组件传入无限高度约束并在测量时崩溃。
+                    Box(Modifier.weight(1f, fill = false)) { text() }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 16.dp),

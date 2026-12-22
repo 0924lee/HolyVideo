@@ -12,6 +12,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -252,7 +254,7 @@ fun CircularProgressIndicator(
         targetValue = 360f,
         animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
     )
-    val target = if (modifier == Modifier) Modifier.size(40.dp) else modifier
+    val target = modifier.defaultMinSize(40.dp, 40.dp)
     Canvas(target) {
         val stroke = strokeWidth.toPx()
         val inset = stroke / 2f
@@ -360,9 +362,11 @@ fun DropdownMenu(
         Column(
             modifier = modifier
                 .widthIn(min = 160.dp, max = 320.dp)
+                .heightIn(max = 360.dp)
                 .shadow(8.dp, RoundedCornerShape(12.dp))
                 .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .verticalScroll(rememberScrollState())
                 .padding(vertical = 8.dp),
             content = content,
         )
