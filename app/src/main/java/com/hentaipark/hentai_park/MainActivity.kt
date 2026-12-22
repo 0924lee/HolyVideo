@@ -11,6 +11,7 @@ import uniffi.park_ffi.Request
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import com.holyvideo.app.leepark.miuix3.*
@@ -724,10 +725,11 @@ open class MainActivity : ComponentActivity() {
             val startupEvents = remember { mutableListOf<String>() }
             LaunchedEffect(attempt) {
                 var stage = "storage"
-                fun log(outcome: String, code: String? = null) {
+                fun log(outcome: String, code: String? = null, detail: String? = null) {
                     val entry = JSONObject().put("time", System.currentTimeMillis()).put("event", "startup")
                         .put("stage", stage).put("attempt", attempt + 1).put("outcome", outcome)
                     if (code != null) entry.put("code", code)
+                    if (detail != null) entry.put("detail", detail)
                     if (startupEvents.size >= 60) startupEvents.removeAt(0)
                     startupEvents.add(entry.toString())
                 }
@@ -756,7 +758,7 @@ open class MainActivity : ComponentActivity() {
                         is StorageException.InvalidJournal, is StorageException.PendingRecovery -> "PENDING_RECOVERY"
                         else -> "STORAGE"
                     }
-                    log("failed", code)
+                    log("failed", code, if (code == "STORAGE") lastStorageKeyErrorType else null)
                     failure = storageMessage(error)
                 }
                 catch (_: Exception) { log("failed", "INITIALIZATION"); failure = "加载失败" }
@@ -768,23 +770,30 @@ open class MainActivity : ComponentActivity() {
             }
             val state = library
             if (state == null) {
-                val message = failure
-                if (message != null) {
-                    val locale = systemLanguage(resources.configuration.locales)
-                    val fallback = remember(locale) { CopyCatalog(locale, null) }
-                    DisposableEffect(fallback) { onDispose { fallback.close() } }
-                    val tr: (String) -> String = { fallback.text(it, emptyMap()) }
-                    var copyState by remember(attempt) { mutableStateOf("复制诊断信息") }
-                    FailurePanel(message, tr, { attempt++ }) {
-                        TextButton(onClick = {
-                            try {
-                                getSystemService(ClipboardManager::class.java)
-                                    .setPrimaryClip(ClipData.newPlainText(tr("复制诊断信息"), startupEvents.joinToString("\n")))
-                                copyState = "已复制"
-                            } catch (_: SecurityException) { copyState = "复制失败，请重试" }
-                        }) { Text(tr(copyState)) }
+                HostMaterialTheme(shapes = parkShapes) {
+                    val message = failure
+                    Box(
+                        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (message != null) {
+                            val locale = systemLanguage(resources.configuration.locales)
+                            val fallback = remember(locale) { CopyCatalog(locale, null) }
+                            DisposableEffect(fallback) { onDispose { fallback.close() } }
+                            val tr: (String) -> String = { fallback.text(it, emptyMap()) }
+                            var copyState by remember(attempt) { mutableStateOf("复制诊断信息") }
+                            FailurePanel(message, tr, { attempt++ }) {
+                                TextButton(onClick = {
+                                    try {
+                                        getSystemService(ClipboardManager::class.java)
+                                            .setPrimaryClip(ClipData.newPlainText(tr("复制诊断信息"), startupEvents.joinToString("\n")))
+                                        copyState = "已复制"
+                                    } catch (_: SecurityException) { copyState = "复制失败，请重试" }
+                                }) { Text(tr(copyState)) }
+                            }
+                        } else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     }
-                } else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                }
                 return@setContent
             }
             val (prefs, store) = state
