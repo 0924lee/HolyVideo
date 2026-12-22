@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.holyvideo.app.leepark.LocalParkAppearance
+import com.holyvideo.app.leepark.LocalParkBackgroundBackdrop
 import com.holyvideo.app.leepark.miuix3.*
 import com.holyvideo.app.ui.compose.LocalCatalogPageBackdrop
 import com.holyvideo.app.ui.compose.pacedCatalogSpring
@@ -49,7 +50,7 @@ internal fun RootNavigation(selected: Int, tr: (String) -> String, select: (Int)
     val rail = window.screenWidthDp >= 840 && minOf(window.screenWidthDp, window.screenHeightDp) >= 600
     val icon: @Composable (Int) -> Unit = { i -> Icon(painterResource(if(i==selected) activeIcons[i] else rootIcons[i]), contentDescription = null) }
     if (rail) {
-        Row(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxSize().statusBarsPadding()) {
             NavigationRail(windowInsets = WindowInsets(0.dp), containerColor = Color.Transparent) {
                 rootLabels.forEachIndexed { i, label ->
                     NavigationRailItem(selected == i, { select(i) }, {
@@ -66,7 +67,7 @@ internal fun RootNavigation(selected: Int, tr: (String) -> String, select: (Int)
 
     val appearance = LocalParkAppearance.current
     val shellBackdrop = rememberCatalogBackdrop()
-    val pageBackdrop = LocalCatalogPageBackdrop.current
+    val pageBackdrop = LocalParkBackgroundBackdrop.current ?: LocalCatalogPageBackdrop.current
     val needsSample = shellBackdrop != null && (appearance.glass || appearance.blur)
     val barBackdrop: top.yukonga.miuix.kmp.blur.Backdrop? = if (needsSample && shellBackdrop != null) {
         if (pageBackdrop != null) rememberCombinedBackdrop(pageBackdrop, shellBackdrop) else shellBackdrop
@@ -104,13 +105,21 @@ internal fun RootNavigation(selected: Int, tr: (String) -> String, select: (Int)
             Box(
                 Modifier
                     .fillMaxSize()
-                    .then(if (needsSample && shellBackdrop != null) Modifier.layerBackdrop(shellBackdrop) else Modifier)
-                    .graphicsLayer {
-                        clip = true
-                        translationX = pageShift.value
-                        alpha = pageAlpha.value
-                    },
-            ) { content() }
+                    .then(if (needsSample && shellBackdrop != null) Modifier.layerBackdrop(shellBackdrop) else Modifier),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        // “我的”页由宿主 GlassTopAppBar 自己处理状态栏内边距并延伸到 y=0；
+                        // 其他根页没有全屏玻璃顶栏，内容整体避开状态栏。
+                        .then(if (selected == 3) Modifier else Modifier.statusBarsPadding())
+                        .graphicsLayer {
+                            clip = true
+                            translationX = pageShift.value
+                            alpha = pageAlpha.value
+                        },
+                ) { content() }
+            }
         }
         ParkRootBar(
             selected = selected,

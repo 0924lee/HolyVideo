@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import com.holyvideo.app.leepark.LocalParkBackgroundBackdrop
 import com.holyvideo.app.leepark.miuix3.MaterialTheme
 import com.holyvideo.app.ui.compose.CatalogGlassHeader
 import com.holyvideo.app.ui.compose.LocalCatalogPageBackdrop
@@ -329,9 +330,9 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
         return
     }
     val libraryPage: @Composable () -> Unit = {
-        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
             if (selected != null && detail) {
-                Row(Modifier.fillMaxWidth().padding(start = ParkGap.iconEdge, end = ParkGap.page), verticalAlignment=Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = ParkGap.iconEdge, end = ParkGap.page), verticalAlignment=Alignment.CenterVertically) {
                     ParkBackButton(prefs, onClick=::back)
                     Text(selected.title, Modifier.weight(1f).padding(vertical=8.dp),
                         style=MaterialTheme.typography.titleLarge, fontFamily=FontFamily.Serif)
@@ -559,7 +560,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
             if (history) {
                 domainStates.SaveableStateProvider("full-history") {
                     val initialDomain = if (globalHistory) "" else homeDomain
-                    Box(Modifier.fillMaxSize().navigationBarsPadding()) {
+                    Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                         TranslationPage(initialDomain) {
                             HistoryPage(store, prefs, tabRows, shelves.catalog.orEmpty(), initialDomain, retry,
                                 if (globalHistory) null else limitedOverview,
@@ -1042,7 +1043,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                 else if (tab == 3) Box(Modifier.fillMaxSize()) {
                     content()
                     // 宿主同款 GlassTopAppBar：内容从底栏上方穿过顶栏，顶栏按滚动状态做渐进模糊。
-                    val pageBackdrop = LocalCatalogPageBackdrop.current
+                    val pageBackdrop = LocalParkBackgroundBackdrop.current ?: LocalCatalogPageBackdrop.current
                     val headerBackdrop = when {
                         pageBackdrop != null && myContentBackdrop != null ->
                             rememberCombinedBackdrop(pageBackdrop, myContentBackdrop)

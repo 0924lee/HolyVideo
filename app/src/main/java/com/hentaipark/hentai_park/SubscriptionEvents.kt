@@ -144,7 +144,7 @@ internal fun SubscriptionEvents(store: ProgressStore, prefs: ReaderPreferences, 
             TextButton(onClick = { openTarget(target) }, enabled = !editing) { Text(prefs.tr("重试")) }
         }
     }
-    LazyColumn {
+    if (loading && rows.isEmpty()) PageLoading() else LazyColumn {
         items(rows, key = { it.getString("key") }) { event ->
             ListItem(headlineContent = { Text(event.getString("title")) },
                 supportingContent = { Text(prefs.tr(if (event.getBoolean("unread")) "未读" else "已读")) },
@@ -160,7 +160,7 @@ internal fun SubscriptionEvents(store: ProgressStore, prefs: ReaderPreferences, 
         }
         item {
             when {
-                loading -> CircularProgressIndicator(Modifier.padding(16.dp))
+                loading -> InlineLoading()
                 loadFailed -> TextButton(onClick = { retry++ }) { Text(prefs.tr("重试")) }
                 more -> TextButton(onClick = { page++ }, enabled = !editing) { Text(prefs.tr("加载更多")) }
                 rows.isEmpty() -> Text(prefs.tr("暂无订阅更新"), Modifier.padding(16.dp))

@@ -43,6 +43,7 @@ import com.holyvideo.app.ui.compose.LocalCatalogBarePage
 import com.holyvideo.app.ui.compose.LocalCatalogPageBackdrop
 import com.holyvideo.app.ui.compose.LocalCatalogWash
 import com.holyvideo.app.ui.compose.catalogPageGlass
+import com.holyvideo.app.ui.compose.rememberCatalogBackdrop
 import com.holyvideo.app.ui.compose.rememberCatalogPageBackdrop
 import com.holyvideo.app.ui.compose.toMiuix
 import kotlinx.coroutines.Dispatchers
@@ -115,6 +116,13 @@ fun ParkAppearance.toHostAppearance(): Appearance = Appearance(
 )
 
 val LocalParkAppearance = staticCompositionLocalOf { ParkAppearance() }
+
+/**
+ * 整页最终背景（wash / 自定义图片 + 宿主整页玻璃）录制层，供根布局折页/渐进模糊顶栏与
+ * 底栏采样；与宿主 AppShell 的 shell layer 中 “wash + PagePlate” 部分一致，避免只采样裸 wash
+ * 造成浅色底栏偏蓝或状态栏与顶栏色差断层。
+ */
+val LocalParkBackgroundBackdrop = staticCompositionLocalOf<top.yukonga.miuix.kmp.blur.Backdrop?> { null }
 
 /**
  * 监听宿主写入的 `leepark_theme` 快照。宿主切换深浅色、迷你底栏、模糊、液态玻璃、
@@ -201,6 +209,7 @@ fun ParkTheme(appearance: ParkAppearance, content: @Composable () -> Unit) {
             } else null
         }
         val pageBackdrop = rememberCatalogPageBackdrop()
+        val backgroundBackdrop = rememberCatalogBackdrop()
         val wash = CatalogWashPaint(
             image = background,
             photo = appearance.backgroundOpacity / 100f,
@@ -208,27 +217,34 @@ fun ParkTheme(appearance: ParkAppearance, content: @Composable () -> Unit) {
         CompositionLocalProvider(
             LocalParkAppearance provides appearance,
             LocalCatalogPageBackdrop provides pageBackdrop,
+            LocalParkBackgroundBackdrop provides backgroundBackdrop,
             LocalCatalogBarePage provides appearance.customBackground,
             LocalCatalogWash provides wash,
         ) {
             Box(Modifier.fillMaxSize()) {
-                when {
-                    appearance.customBackground -> {
-                        // 与宿主 PagePlate 自定义背景分支一致：只画渐变+用户图片，不再蒙一层整页玻璃。
-                        if (pageBackdrop != null) {
+                Box(
+                    Modifier.fillMaxSize().then(
+                        if (backgroundBackdrop != null) Modifier.layerBackdrop(backgroundBackdrop) else Modifier,
+                    ),
+                ) {
+                    when {
+                        appearance.customBackground -> {
+                            // 与宿主 PagePlate 自定义背景分支一致：只画渐变+用户图片，不再蒙一层整页玻璃。
+                            if (pageBackdrop != null) {
+                                Box(Modifier.fillMaxSize().layerBackdrop(pageBackdrop)) {
+                                    CatalogWash(image = wash.image, photo = wash.photo)
+                                }
+                            } else CatalogWash(image = wash.image, photo = wash.photo)
+                        }
+                        pageBackdrop != null && isRuntimeShaderSupported() -> {
+                            // 与宿主 AppShell/HolyPage(pageGlass=true) 相同的目录页玻璃。
                             Box(Modifier.fillMaxSize().layerBackdrop(pageBackdrop)) {
                                 CatalogWash(image = wash.image, photo = wash.photo)
                             }
-                        } else CatalogWash(image = wash.image, photo = wash.photo)
-                    }
-                    pageBackdrop != null && isRuntimeShaderSupported() -> {
-                        // 与宿主 AppShell/HolyPage(pageGlass=true) 相同的目录页玻璃。
-                        Box(Modifier.fillMaxSize().layerBackdrop(pageBackdrop)) {
-                            CatalogWash(image = wash.image, photo = wash.photo)
+                            Box(Modifier.fillMaxSize().catalogPageGlass(pageBackdrop))
                         }
-                        Box(Modifier.fillMaxSize().catalogPageGlass(pageBackdrop))
+                        else -> Box(Modifier.fillMaxSize().background(page))
                     }
-                    else -> Box(Modifier.fillMaxSize().background(page))
                 }
                 content()
             }

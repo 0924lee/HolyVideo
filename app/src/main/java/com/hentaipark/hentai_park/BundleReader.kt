@@ -216,9 +216,7 @@ internal fun BundleReader(
             }
 
             if (book == null) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
+                PageLoading()
                 return@Column
             }
 

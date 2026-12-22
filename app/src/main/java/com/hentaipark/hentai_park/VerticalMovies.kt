@@ -20,6 +20,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -699,6 +700,7 @@ private suspend fun prepareClip(
     slot: ClipSlot,
     preparing: Semaphore?,
     loop: Boolean,
+    pool: Int,
     initialSpeed: Float = 1f,
 ) = coroutineScope {
     val request = Request()
@@ -715,13 +717,14 @@ private suspend fun prepareClip(
     var player: ExoPlayer? = null
 
     suspend fun attachAndPrepare(address: String, resume: Long): Boolean {
-        val p = createParkPlayer(context)
+        val p = createParkPlayer(context, pool)
         player = p
         if (loop) p.repeatMode = Player.REPEAT_MODE_ONE
         if (initialSpeed != 1f) p.setPlaybackSpeed(initialSpeed)
         slot.writer = writer
-        var lineFailed = false
-        var lineReady = false
+        // 下面的 snapshotFlow 只能感知快照状态，普通变量改了它不会醒。
+        var lineFailed by mutableStateOf(false)
+        var lineReady by mutableStateOf(false)
         var adjustedResume = false
         p.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -751,8 +754,8 @@ private suspend fun prepareClip(
             }
         })
         slot.player = p
-        // 当前页先绑定真实画面再启动解码。离屏预加载没有 PlayerView，不能占着预加载许可等待。
-        if (preparing == null) p.awaitVideoSurface()
+        // 先绑定真实画面再启动解码。预加载的页面由 VerticalPager 提前组合，同样有 PlayerView。
+        p.awaitVideoSurface()
         p.setMediaItem(MediaItem.fromUri(address), resume)
         p.prepare()
         snapshotFlow { lineReady || lineFailed }.first { it }
@@ -1019,19 +1022,38 @@ internal fun VerticalMovies(
         }
     }
     if (!focusReady) return
-    val onTail = hasTail && pager.settledPage >= feed.size
-    val current = if (onTail) null else feed[pager.settledPage.coerceIn(feed.indices)]
+    // 只有短视频的播放目标跟随松手预测。列表焦点、收藏、历史和播放器池都以停稳页为准。
+    val dragged by pager.interactionSource.collectIsDraggedAsState()
+    var releasedPage by remember(pager) { mutableIntStateOf(pager.settledPage) }
+    LaunchedEffect(pager, drama) {
+        if (!drama) {
+            snapshotFlow { if (dragged) null else pager.targetPage }.collect { page ->
+                if (page != null) releasedPage = page
+            }
+        }
+    }
+    // 拖动交给吸附动画时 settledPage 也可能变化，等滚动真正结束再更新播放池和历史。
+    var stoppedPage by remember(pager) { mutableIntStateOf(pager.settledPage) }
+    LaunchedEffect(pager.isScrollInProgress, pager.settledPage, dragged) {
+        if (!drama && !dragged && !pager.isScrollInProgress) stoppedPage = pager.settledPage
+    }
+    val settledPage = if (drama) pager.settledPage else stoppedPage
+    val activePage = if (drama || !pager.isScrollInProgress) pager.settledPage else releasedPage
+    val onTail = hasTail && settledPage >= feed.size
+    val current = if (onTail) null else feed[settledPage.coerceIn(feed.indices)]
+    val playback = feed.getOrNull(activePage)
     val slots = remember { mutableStateMapOf<Pair<String, String>, ClipSlot>() }
     val recent = remember { mutableStateListOf<Pair<String, String>>() }
     val active = current?.let { slots[it.identity] }
     val keep = if (drama) 2 else prefs.shortRetain
     val ahead = if (drama) 1 else prefs.shortPreload
-    val permits = remember(ahead, keep) { Semaphore(if (drama) 3 else 1 + ahead + keep) }
+    val pool = if (drama) 3 else 1 + ahead + keep
+    val permits = remember(ahead, keep) { Semaphore(pool) }
     val preparing = remember { Semaphore(2) }
     val prior = remember(current?.identity, recent.toList(), keep) {
         recent.filter { it != current?.identity }.take(keep)
     }
-    var wantsPlay by rememberSaveable { mutableStateOf(true) }
+    var wantsPlay by rememberSaveable(current?.identity) { mutableStateOf(true) }
     var dramaSpeed by rememberSaveable(source, dramaWork?.workId) { mutableFloatStateOf(1f) }
     val scrubbing = remember(current?.identity) { mutableStateOf<Float?>(null) }
     val dragging by remember(scrubbing) { derivedStateOf { scrubbing.value != null } }
@@ -1044,7 +1066,10 @@ internal fun VerticalMovies(
     var showDramaSpeed by remember { mutableStateOf(false) }
     var seekRevision by remember(current?.identity) { mutableIntStateOf(0) }
     val modalOpen = showComments || showSiteSettings
-    val playbackVisible = foreground && !appLocked && !modalOpen && !pager.isScrollInProgress && !dragging && !onTail
+    val playbackVisible = foreground && !appLocked && !modalOpen && !dragging && playback != null &&
+        (!drama || !pager.isScrollInProgress)
+    // 预测页回弹时保留原页的暂停状态。
+    val playRequested = wantsPlay || playback?.identity != current?.identity
     var expanded by rememberSaveable(current?.identity) { mutableStateOf(false) }
     var clean by rememberSaveable { mutableStateOf(false) }
     var translation by rememberSaveable(source) { mutableStateOf(PageTranslation.Default) }
@@ -1064,11 +1089,10 @@ internal fun VerticalMovies(
     val fetchMore by rememberUpdatedState(more)
 
     LaunchedEffect(current?.identity, feed.size, onTail) {
-        if (onTail || pager.settledPage >= feed.size - maxOf(3, ahead + 1)) fetchMore()
+        if (onTail || settledPage >= feed.size - maxOf(3, ahead + 1)) fetchMore()
     }
     LaunchedEffect(current?.identity) {
         val clip = current ?: return@LaunchedEffect
-        wantsPlay = true
         focused(clip)
         try {
             favorite = withContext(Dispatchers.IO) {
@@ -1091,9 +1115,10 @@ internal fun VerticalMovies(
         }
     }
     // 后台预加载失败的切片在滑入当前页时自动重试一次
-    LaunchedEffect(current?.identity, active?.failed) {
+    val failedPreload = active != null && active.failed && !active.visited
+    LaunchedEffect(current?.identity, failedPreload) {
         val slot = active ?: return@LaunchedEffect
-        if (slot.failed && !slot.visited && !slot.autoRetried) {
+        if (failedPreload && !slot.autoRetried) {
             slot.autoRetried = true
             slot.retry()
         }
@@ -1118,7 +1143,7 @@ internal fun VerticalMovies(
         if (current != null) add(current)
         for (id in prior) feed.find { it.identity == id }?.let { add(it) }
         if (current != null && (!drama || prior.isEmpty()) && active?.ready == true && foreground) {
-            addAll(feed.drop(pager.settledPage + 1).take(ahead))
+            addAll(feed.drop(settledPage + 1).take(ahead))
         }
     }.distinctBy { it.identity }
     for (clip in desired) key(clip.identity) {
@@ -1143,16 +1168,22 @@ internal fun VerticalMovies(
                     slot = slot,
                     preparing = preparing.takeUnless { clip.identity == current?.identity },
                     loop = !drama,
+                    pool = pool,
                     initialSpeed = if (drama) dramaSpeed else 1f,
                 )
             }
         }
-        val selected = clip.identity == current?.identity
-        DisposableEffect(selected, slot.player, playbackVisible, wantsPlay) {
+        // 已看过的缓存页被再次快滑经过时也不能写进度。
+        val settled = clip.identity == current?.identity
+        DisposableEffect(slot, settled) {
+            slot.visited = settled
+            onDispose { slot.visited = false }
+        }
+        val selected = clip.identity == playback?.identity
+        DisposableEffect(selected, slot.player, playbackVisible, playRequested) {
             val p = slot.player
             if (selected) {
-                slot.visited = true
-                p?.playWhenReady = playbackVisible && wantsPlay
+                p?.playWhenReady = playbackVisible && playRequested
             } else {
                 p?.pause()
             }
@@ -1218,7 +1249,7 @@ internal fun VerticalMovies(
         val dialogView = LocalView.current
         val dialogWindow = (dialogView.parent as? DialogWindowProvider)?.window
         ApplyDarkSystemBars(dialogWindow, dialogView, lifecycle)
-        val shouldKeepAwake = playbackVisible && wantsPlay && active?.failed != true
+        val shouldKeepAwake = playbackVisible && playRequested && active?.failed != true
         DisposableEffect(dialogView, shouldKeepAwake) {
             val previous = dialogView.keepScreenOn
             dialogView.keepScreenOn = shouldKeepAwake
@@ -1227,7 +1258,8 @@ internal fun VerticalMovies(
         ReaderTheme(prefs, dark = true) {
             TranslationPage(source to "short-video") {
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
-                    VerticalPager(pager, Modifier.fillMaxSize()) { index ->
+                    // 预加载和最近看过的页面提前组合，先有真实画面再解码。部分解码器从占位画面切过来只有黑屏。
+                    VerticalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = maxOf(ahead, keep)) { index ->
                         if (hasTail && index >= feed.size) {
                             ShortVideoTailContent(
                                 prefs = prefs,
@@ -1245,9 +1277,29 @@ internal fun VerticalMovies(
                         val clip = feed[index]
                         val slot = slots[clip.identity]
                         val player = slot?.player
-                        val isCurrent = index == pager.settledPage
+                        // 远处只为已分配的播放器提供画面，不随预加载数量并发请求整屏封面。
+                        val nearby = abs(index - pager.currentPage) <= 1
+                        if (!nearby && player == null) return@VerticalPager
+                        val isCurrent = index == activePage
+                        // 播放器就绪早于画面出现，封面要留到首帧真正渲染出来，滑入时才不会闪黑。
+                        var frameShown by remember(player) { mutableStateOf(false) }
+                        DisposableEffect(player) {
+                            val listener = object : Player.Listener {
+                                override fun onRenderedFirstFrame() { frameShown = true }
+                            }
+                            player?.addListener(listener)
+                            onDispose { player?.removeListener(listener) }
+                        }
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            if (clip.coverUrl.isNotBlank() && images != null && slot?.ready != true) {
+                            if (player != null) {
+                                AndroidView(
+                                    factory = { PlayerView(it).apply { useController = false } },
+                                    update = { it.player = player },
+                                    onRelease = { it.player = null },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                            if (nearby && !frameShown && clip.coverUrl.isNotBlank() && images != null) {
                                 OnlinePicture(
                                     images = images,
                                     url = clip.coverUrl,
@@ -1256,14 +1308,6 @@ internal fun VerticalMovies(
                                     cover = false,
                                     modifier = Modifier.fillMaxSize(),
                                     failureContent = {},
-                                )
-                            }
-                            if (player != null) {
-                                AndroidView(
-                                    factory = { PlayerView(it).apply { useController = false } },
-                                    update = { it.player = player },
-                                    onRelease = { it.player = null },
-                                    modifier = Modifier.fillMaxSize(),
                                 )
                             }
                             if (isCurrent && slot?.ready != true && slot?.failed != true) {
@@ -1293,7 +1337,7 @@ internal fun VerticalMovies(
                             )
                             if (isCurrent) {
                                 AnimatedVisibility(
-                                    visible = !wantsPlay && slot?.failed != true && slot?.ready == true,
+                                    visible = !playRequested && slot?.failed != true && slot?.ready == true,
                                     enter = fadeIn() + scaleIn(initialScale = 0.88f),
                                     exit = fadeOut() + scaleOut(targetScale = 0.88f),
                                 ) {

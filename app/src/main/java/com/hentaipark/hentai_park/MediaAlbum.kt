@@ -250,6 +250,7 @@ internal fun MediaAlbum(
             onRefresh = { refresh(true) },
             modifier = Modifier.fillMaxSize(),
         ) {
+            val initialLoad = busy && entries.isEmpty() && error == null
             LazyVerticalGrid(
                 columns = GridCells.Fixed(prefs.albumColumns),
                 state = position,
@@ -463,7 +464,7 @@ internal fun MediaAlbum(
                                     request++
                                 }
                             }
-                            busy -> CircularProgressIndicator()
+                            busy -> if (!initialLoad && !pulling) CircularProgressIndicator()
                             more -> OutlinedButton(onClick = {
                                 busy = true
                                 autoPages = 0
@@ -473,6 +474,7 @@ internal fun MediaAlbum(
                     }
                 }
             }
+            if (initialLoad && !pulling) PageLoading()
         }
     }
 

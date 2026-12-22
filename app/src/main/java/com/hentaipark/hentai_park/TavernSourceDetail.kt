@@ -68,7 +68,7 @@ internal fun TavernSourceDetail(store: ProgressStore, source: String, id: String
     }
     val asset = resource
     if (asset == null) {
-        loadError?.let { SourceReadFailure(source, it, prefs) { attempt++ } } ?: CircularProgressIndicator()
+        loadError?.let { SourceReadFailure(source, it, prefs) { attempt++ } } ?: PageLoading()
         return
     }
     LaunchedEffect(asset) {

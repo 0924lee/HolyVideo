@@ -31,6 +31,9 @@ import uniffi.park_ffi.LibraryWork
 import uniffi.park_ffi.ProgressStore
 
 @Composable
+internal fun recentHistoryTitleStyle(width: Dp) = workTileTitleStyle(width)
+
+@Composable
 internal fun RecentHistoryCards(store:ProgressStore,prefs:ReaderPreferences,rows:List<LibraryWork>,
     history:WorkCardProgress,sites:Map<String,JSONObject>,translated:Boolean,
     changed:()->Unit,openExisting:(String,String)->Unit,open:(LibraryWork,Boolean)->Unit) {
@@ -51,9 +54,8 @@ internal fun RecentHistoryCards(store:ProgressStore,prefs:ReaderPreferences,rows
         val minCardWidth = if (fontScale > 1.3f) 216.dp else 160.dp
         val width = ((maxWidth - ParkGap.page * 2 - ParkGap.s) / 2).coerceIn(minCardWidth, 250.dp)
         val colors = MaterialTheme.colorScheme
-        val titleStyle = MaterialTheme.typography.titleSmall.copy(
-            fontWeight = FontWeight.SemiBold,
-        )
+        // 与下面普通作品卡片共用同一标题样式（字号/行高/字重一致），不再使用更大的 titleSmall。
+        val titleStyle = recentHistoryTitleStyle(width)
         val bodyStyle = MaterialTheme.typography.bodySmall
         val subtitleStyle = if (phone && fontScale <= 1f) {
             bodyStyle.copy(letterSpacing = (bodyStyle.letterSpacing.value + .15f).sp)

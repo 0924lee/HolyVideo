@@ -117,13 +117,6 @@ internal fun LoadedCover(bitmap: Bitmap, title: String, prefs: ReaderPreferences
     }
 }
 
-@Composable
-internal fun DetailLoading() {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(Modifier.size(36.dp), strokeWidth = 3.dp)
-    }
-}
-
 internal class OnlineDetailState {
     var detail by mutableStateOf<JSONObject?>(null)
     var summary by mutableStateOf<JSONObject?>(null)
@@ -285,7 +278,7 @@ internal fun OnlineDetail(store:ProgressStore, source:String,id:String,preview:J
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
             }
-        } else DetailLoading()
+        } else PageLoading()
         return
     }
     val title=item.optString("title")

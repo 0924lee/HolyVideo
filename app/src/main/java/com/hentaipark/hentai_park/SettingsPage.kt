@@ -87,13 +87,14 @@ internal fun SettingsLayout(
     contentScrolled: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Box(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
-            // 宿主官方 GlassTopAppBar：不再用静态玻璃条和底部边线。
+            // 宿主官方 GlassTopAppBar：顶栏延伸到状态栏后方（GlassTopAppBar 自己处理状态栏内边距），
+            // 不再用静态玻璃条和底部边线。
             CatalogGlassHeader(
                 title = title,
                 scrolled = contentScrolled,
-                backdrop = null,
+                backdrop = com.holyvideo.app.leepark.LocalParkBackgroundBackdrop.current,
                 navigationIcon = { ParkBackButton(prefs, backEnabled, back) },
                 actions = actions,
                 modifier = Modifier.fillMaxWidth(),

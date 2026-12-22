@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -652,7 +653,9 @@ fun PullToRefreshBox(
             }
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (latestRefreshing) return Offset.Zero
+                // 只有手指拖动（UserInput）滑到顶后继续下拉才累计刷新距离；
+                // 惯性/程序滚动（SideEffect）从下方滑回顶部时剩余位移不得误触发刷新圆圈。
+                if (latestRefreshing || source != NestedScrollSource.UserInput) return Offset.Zero
                 if (available.y > 0f) {
                     settleJob?.cancel()
                     val resist = if (pull < threshold) 0.85f else 0.45f
@@ -688,6 +691,7 @@ fun PullToRefreshBox(
             val scale = 0.55f + 0.45f * visible
             Box(
                 modifier = Modifier
+                    .testTag("parkPullRefreshIndicator")
                     .align(Alignment.TopCenter)
                     .offset { IntOffset(0, (-44f * (1f - visible) + 10f).dp.toPx().roundToInt()) }
                     .size(40.dp)
