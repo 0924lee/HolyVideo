@@ -861,21 +861,6 @@ open class MainActivity : ComponentActivity() {
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) { prefs.backupFailed=true }
             }
-            val dark = prefs.mode == 2 || (prefs.mode == 0 && isSystemInDarkTheme())
-            val scheme = remember(dark, prefs.accent) { parkColors(dark, prefs.accent) }
-            LaunchedEffect(dark, readerSystemBars) {
-                val lightBackground = !dark && !readerSystemBars
-                val controller = WindowCompat.getInsetsController(window, window.decorView)
-                controller.isAppearanceLightStatusBars = lightBackground
-                controller.isAppearanceLightNavigationBars = lightBackground
-                if (android.os.Build.VERSION.SDK_INT < 35) {
-                    val background = if (readerSystemBars) Color.Black else if (dark) Color(0xFF0E0E10) else Color(0xFFF7F7F7)
-                    @Suppress("DEPRECATION")
-                    window.statusBarColor = background.toArgb()
-                    @Suppress("DEPRECATION")
-                    window.navigationBarColor = if (android.os.Build.VERSION.SDK_INT >= 26) background.toArgb() else android.graphics.Color.BLACK
-                }
-            }
             CompositionLocalProvider(
                 LocalLayoutDirection provides prefs.layoutDirection,
                 LocalParkPreferences provides prefs,

@@ -87,7 +87,7 @@ internal fun SettingsLayout(
 ) {
     Box(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = ParkGap.iconEdge),
+            Row(Modifier.fillMaxWidth().parkGlassBand(0.dp).heightIn(min = 48.dp).padding(horizontal = ParkGap.iconEdge),
                 verticalAlignment = Alignment.CenterVertically) {
                 ParkBackButton(prefs, backEnabled, back)
                 ParkBarTitle(title)

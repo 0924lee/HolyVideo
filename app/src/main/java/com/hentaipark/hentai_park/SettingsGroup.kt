@@ -15,6 +15,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.painterResource
+import com.holyvideo.app.ui.compose.CatalogGlassCard
+import com.holyvideo.app.ui.compose.catalogPageSamplesGlass
 
 @Composable
 internal fun settingsGroupColor(): Color {
@@ -36,9 +38,13 @@ internal fun SettingsGroup(
             Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
-            color = settingsGroupColor(), contentColor = MaterialTheme.colorScheme.onSurface) {
-            Column(content = content)
+        if (catalogPageSamplesGlass()) {
+            CatalogGlassCard(Modifier.fillMaxWidth()) { content() }
+        } else {
+            Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
+                color = settingsGroupColor(), contentColor = MaterialTheme.colorScheme.onSurface) {
+                Column(content = content)
+            }
         }
         if (footer != null) {
             Text(footer, style = MaterialTheme.typography.bodySmall,

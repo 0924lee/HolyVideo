@@ -2,6 +2,7 @@ package com.holyvideo.app.leepark.miuix3
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.compositionLocalOf
@@ -18,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.ui.platform.LocalContext
 import com.holyvideo.app.leepark.ParkAppearance
+import com.holyvideo.app.leepark.rememberParkAppearance
 import com.holyvideo.app.leepark.ParkTheme
 
 @Immutable
@@ -219,17 +221,43 @@ object MaterialTheme {
 annotation class ExperimentalMaterial3Api
 
 
-/** 根主题：应用宿主外观到 MiuixTheme，并把宿主 Miuix 配色映射为 HentaiPark 结构使用的语义色。 */
+/** 宿主 Miuix 0.9.5 文本层级映射到 LeePark 语义排版槽，保证字号/行高/字重与宿主统一。 */
+@Composable
+private fun hostTypography(): Typography {
+    val styles = MiuixTheme.textStyles
+    return remember(styles) {
+        Typography(
+            displayLarge = styles.title1,
+            displayMedium = styles.title1,
+            displaySmall = styles.title2,
+            headlineLarge = styles.title1,
+            headlineMedium = styles.title2,
+            headlineSmall = styles.title2,
+            titleLarge = styles.title2,
+            titleMedium = styles.title3,
+            titleSmall = styles.title4,
+            bodyLarge = styles.body1,
+            bodyMedium = styles.body2,
+            bodySmall = styles.footnote1,
+            labelLarge = styles.button,
+            labelMedium = styles.footnote1,
+            labelSmall = styles.footnote2,
+        )
+    }
+}
+
+/** 根主题：应用宿主外观到 MiuixTheme，并把宿主 Miuix 配色/排版映射为 HentaiPark 结构使用的语义色。 */
 @Composable
 fun HostMaterialTheme(
     shapes: Shapes = Shapes(),
-    typography: Typography = Typography(),
+    typography: Typography? = null,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    val appearance = remember { ParkAppearance.read(context) }
+    val appearance by rememberParkAppearance(context)
     ParkTheme(appearance) {
         val scheme = hostColorScheme()
-        MaterialTheme(colorScheme = scheme, shapes = shapes, typography = typography, content = content)
+        val text = typography ?: hostTypography()
+        MaterialTheme(colorScheme = scheme, shapes = shapes, typography = text, content = content)
     }
 }

@@ -22,12 +22,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
+internal val parkCoverContentScale = ContentScale.Crop
+
 @Composable
 internal fun CoverPicture(bitmap: Bitmap, title: String, blurRadius: Dp) {
     if (blurRadius == 0.dp || Build.VERSION.SDK_INT >= 31) {
         val image = remember(bitmap) { bitmap.asImageBitmap() }
         val frame = Modifier.fillMaxSize()
-        Image(image, title, if (blurRadius == 0.dp) frame else frame.blur(blurRadius), contentScale = ContentScale.Fit)
+        Image(image, title, if (blurRadius == 0.dp) frame else frame.blur(blurRadius), contentScale = parkCoverContentScale)
         return
     }
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -38,7 +40,7 @@ internal fun CoverPicture(bitmap: Bitmap, title: String, blurRadius: Dp) {
             val cover by produceState<Bitmap?>(null) {
                 value = withContext(Dispatchers.Default) { blurCover(bitmap, size, radius) }
             }
-            cover?.let { Image(it.asImageBitmap(), title, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
+            cover?.let { Image(it.asImageBitmap(), title, Modifier.fillMaxSize(), contentScale = parkCoverContentScale) }
         }
     }
 }
@@ -49,10 +51,18 @@ private fun blurCover(source: Bitmap, size: IntSize, radius: Float): Bitmap {
     val width = (size.width * scale).roundToInt().coerceAtLeast(1)
     val height = (size.height * scale).roundToInt().coerceAtLeast(1)
     val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    val fit = minOf(width.toFloat() / source.width, height.toFloat() / source.height)
-    val dx = (width - source.width * fit) / 2
-    val dy = (height - source.height * fit) / 2
-    Canvas(output).drawBitmap(source, null, RectF(dx, dy, width - dx, height - dy), Paint(Paint.FILTER_BITMAP_FLAG))
+    // 模糊封面同样按 cover 裁切铺满，不留下透明/黑边再被拉伸。
+    val cover = maxOf(width.toFloat() / source.width, height.toFloat() / source.height)
+    val cropW = (width / cover).coerceAtMost(source.width.toFloat())
+    val cropH = (height / cover).coerceAtMost(source.height.toFloat())
+    val left = (source.width - cropW) / 2f
+    val top = (source.height - cropH) / 2f
+    Canvas(output).drawBitmap(
+        source,
+        android.graphics.Rect(left.toInt(), top.toInt(), (left + cropW).toInt().coerceAtLeast(left.toInt() + 1), (top + cropH).toInt().coerceAtLeast(top.toInt() + 1)),
+        RectF(0f, 0f, width.toFloat(), height.toFloat()),
+        Paint(Paint.FILTER_BITMAP_FLAG),
+    )
     val pixels = IntArray(width * height)
     val scratch = IntArray(pixels.size)
     output.getPixels(pixels, 0, width, 0, 0, width, height)

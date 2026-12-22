@@ -202,7 +202,8 @@ internal fun CoverMotionHost(enabled: Boolean, content: @Composable () -> Unit) 
                 val rect = lerp(flight.from, target, flight.fraction.value).translate(-offset)
                 val radius = CornerRadius(ParkRadii.small.toPx())
                 val image = flight.image
-                val fit = minOf(rect.width / image.width, rect.height / image.height)
+                // 与网格封面 CoverPicture 的 Crop 一致：动画飞行途中也铺满圆角卡片，不闪现留白。
+                val fit = maxOf(rect.width / image.width, rect.height / image.height)
                 val width = (image.width * fit).roundToInt().coerceAtLeast(1)
                 val height = (image.height * fit).roundToInt().coerceAtLeast(1)
                 clipPath(flight.clip.apply { reset(); addRoundRect(RoundRect(rect, radius)) }) {

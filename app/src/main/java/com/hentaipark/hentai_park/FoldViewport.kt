@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
@@ -72,7 +73,7 @@ internal fun FoldViewport(activity: Activity, content: @Composable () -> Unit) {
         val right = with(density) { (window.right - pane.right).toDp() }
         val bottom = with(density) { (window.bottom - pane.bottom).toDp() }
         val insets = PaddingValues.Absolute(left, top, right, bottom)
-        Surface(Modifier.fillMaxSize()) {
+        Surface(Modifier.fillMaxSize(), color = Color.Transparent) {
             Box(Modifier.fillMaxSize().absolutePadding(left, top, right, bottom).consumeWindowInsets(insets)) {
                 CompositionLocalProvider(LocalConfiguration provides paneConfig, content = content)
             }

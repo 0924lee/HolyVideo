@@ -27,6 +27,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -338,7 +340,7 @@ private fun ReverseMatchImage(store: ProgressStore, prefs: ReaderPreferences, so
         when {
             failure -> TextButton(onClick = { retry++ }) { Text(prefs.tr("图片加载失败，点击重试")) }
             bitmap == null -> CircularProgressIndicator(Modifier.size(24.dp))
-            else -> Image(bitmap.asImageBitmap(), label, Modifier.fillMaxSize().clickable { preview = true })
+            else -> Image(bitmap.asImageBitmap(), label, Modifier.fillMaxSize().clickable { preview = true }, contentScale = ContentScale.Crop)
         }
     }
     if (preview && bitmap != null) Dialog(onDismissRequest = { preview = false }) {
@@ -423,7 +425,7 @@ private fun ReverseHistoryDialog(store: ProgressStore, prefs: ReaderPreferences,
                     }
                     ListItem(headlineContent = { Text(date) },
                         supportingContent = { Text(prefs.tr("载入图片后可重新搜索")) },
-                        leadingContent = { thumb?.let { Image(it.asImageBitmap(), null, Modifier.size(48.dp)) } },
+                        leadingContent = { thumb?.let { Image(it.asImageBitmap(), null, Modifier.size(48.dp).clip(MaterialTheme.shapes.small), contentScale = ContentScale.Crop) } },
                         trailingContent = { IconButton(enabled = !busy, onClick = { remove(listOf(id)) }) {
                             Icon(androidx.compose.ui.res.painterResource(R.drawable.close_action), prefs.tr("删除"))
                         } }, modifier = Modifier.clickable(enabled = !busy) {

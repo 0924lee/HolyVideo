@@ -321,7 +321,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
         return
     }
     val libraryPage: @Composable () -> Unit = {
-        Column(Modifier.fillMaxSize().systemBarsPadding()) {
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
             if (selected != null && detail) {
                 Row(Modifier.fillMaxWidth().padding(start = ParkGap.iconEdge, end = ParkGap.page), verticalAlignment=Alignment.CenterVertically) {
                     ParkBackButton(prefs, onClick=::back)
@@ -341,7 +341,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                 if (selected.invalidDownload || selected.chapters.isEmpty()) {
                     Text(prefs.tr(if (selected.invalidDownload) "下载记录恢复失败" else "未完成"), Modifier.padding(16.dp))
                 }
-                LazyColumn {
+                LazyColumn(modifier = Modifier.navigationBarsPadding()) {
                     items(selected.chapters) { row ->
                         ListItem(headlineContent = { Text(row.title) }, modifier = Modifier.clickable { chapterId = row.id })
                     }
@@ -549,10 +549,12 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
             if (history) {
                 domainStates.SaveableStateProvider("full-history") {
                     val initialDomain = if (globalHistory) "" else homeDomain
-                    TranslationPage(initialDomain) {
-                        HistoryPage(store, prefs, tabRows, shelves.catalog.orEmpty(), initialDomain, retry,
-                            if (globalHistory) null else limitedOverview,
-                            resume = ::open, details = ::openDetails, changed = { retry++ }, back = { history = false })
+                    Box(Modifier.fillMaxSize().navigationBarsPadding()) {
+                        TranslationPage(initialDomain) {
+                            HistoryPage(store, prefs, tabRows, shelves.catalog.orEmpty(), initialDomain, retry,
+                                if (globalHistory) null else limitedOverview,
+                                resume = ::open, details = ::openDetails, changed = { retry++ }, back = { history = false })
+                        }
                     }
                 }
                 return@Column

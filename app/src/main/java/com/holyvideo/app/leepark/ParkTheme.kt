@@ -2,14 +2,54 @@ package com.holyvideo.app.leepark
 
 import android.app.Activity
 import android.content.Context
+import android.os.Build
+import android.os.FileObserver
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.holyvideo.app.data.CatalogBackgroundStore
+import com.holyvideo.app.shell.Appearance
+import com.holyvideo.app.shell.AppearancePolicy
+import com.holyvideo.app.shell.ThemeChoice
+import com.holyvideo.app.ui.compose.CatalogWash
+import com.holyvideo.app.ui.compose.CatalogWashPaint
+import com.holyvideo.app.ui.compose.GroupedSurface
+import com.holyvideo.app.ui.compose.LocalCatalogBarePage
+import com.holyvideo.app.ui.compose.LocalCatalogPageBackdrop
+import com.holyvideo.app.ui.compose.LocalCatalogWash
+import com.holyvideo.app.ui.compose.catalogPageGlass
+import com.holyvideo.app.ui.compose.rememberCatalogPageBackdrop
+import com.holyvideo.app.ui.compose.toMiuix
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
 import java.io.File
@@ -25,6 +65,8 @@ data class ParkAppearance(
     val glass: Boolean = false,
     val floatingBar: Boolean = true,
     val accent: Int = DEFAULT_ACCENT,
+    val customBackground: Boolean = false,
+    val backgroundOpacity: Int = 100,
 ) {
     companion object {
         const val DEFAULT_ACCENT: Int = 0xFF3482FF.toInt()
@@ -45,6 +87,8 @@ data class ParkAppearance(
                     glass = json.optBoolean("glass", false),
                     floatingBar = json.optBoolean("floatingBar", true),
                     accent = json.optInt("accent", DEFAULT_ACCENT),
+                    customBackground = json.optBoolean("customBackground", false),
+                    backgroundOpacity = json.optInt("backgroundOpacity", 100).coerceIn(0, 100),
                 )
             }.getOrDefault(ParkAppearance())
         }
@@ -56,30 +100,143 @@ data class ParkAppearance(
     }
 }
 
-/** 把宿主外观映射到 Miuix 0.9.5-rc06 的 ThemeController。 */
+fun ParkAppearance.toHostAppearance(): Appearance = Appearance(
+    choice = when (theme) {
+        "light" -> ThemeChoice.Light
+        "dark" -> ThemeChoice.Dark
+        else -> ThemeChoice.System
+    },
+    monet = monet,
+    blur = blur,
+    floatingBar = floatingBar,
+    liquidGlass = glass,
+    customBackground = customBackground,
+    backgroundOpacity = backgroundOpacity.coerceIn(0, 100),
+)
+
+val LocalParkAppearance = staticCompositionLocalOf { ParkAppearance() }
+
+/**
+ * 监听宿主写入的 `leepark_theme` 快照。宿主切换深浅色、迷你底栏、模糊、液态玻璃、
+ * 自定义背景或透明度后，LeePark 进程无需重启即可跟随刷新。
+ */
+@Composable
+fun rememberParkAppearance(context: Context): State<ParkAppearance> {
+    val state = remember(context) { mutableStateOf(ParkAppearance.read(context)) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(context, lifecycle) {
+        val handler = Handler(Looper.getMainLooper())
+        fun refreshNow() {
+            val next = ParkAppearance.read(context)
+            if (next != state.value) state.value = next
+        }
+        fun refresh() {
+            if (Looper.myLooper() == Looper.getMainLooper()) refreshNow() else handler.post { refreshNow() }
+        }
+        val observer = object : FileObserver(context.filesDir.absolutePath, CLOSE_WRITE or MOVED_TO or CREATE or DELETE or MOVED_FROM or ATTRIB) {
+            override fun onEvent(event: Int, path: String?) {
+                if (path == null || path == "leepark_theme" || path.startsWith("leepark_theme.")) refresh()
+            }
+        }
+        runCatching { observer.startWatching() }
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refresh()
+        }
+        lifecycle.addObserver(lifecycleObserver)
+        // 轮询兜底：部分设备 FileObserver 在应用退后台/重进时丢事件；Handler 同时保证主线程快照写入。
+        var active = true
+        val poll = object : Runnable {
+            override fun run() {
+                if (!active) return
+                refreshNow()
+                handler.postDelayed(this, 600L)
+            }
+        }
+        handler.postDelayed(poll, 600L)
+        onDispose {
+            active = false
+            handler.removeCallbacks(poll)
+            runCatching { observer.stopWatching() }
+            lifecycle.removeObserver(lifecycleObserver)
+        }
+    }
+    return state
+}
+
+private fun Color.isLightColor(): Boolean = luminance() > 0.6f
+
+/** 把宿主外观映射到 Miuix 0.9.5-rc06 的 ThemeController，与宿主 HolyTheme 完全同源。 */
 @Composable
 fun ParkTheme(appearance: ParkAppearance, content: @Composable () -> Unit) {
-    val mode = when (appearance.theme) {
-        "light" -> if (appearance.monet) ColorSchemeMode.MonetLight else ColorSchemeMode.Light
-        "dark" -> if (appearance.monet) ColorSchemeMode.MonetDark else ColorSchemeMode.Dark
-        else -> if (appearance.monet) ColorSchemeMode.MonetSystem else ColorSchemeMode.System
-    }
-    val controller = remember(mode, appearance.accent) {
+    val hostAppearance = remember(appearance) { appearance.toHostAppearance() }
+    val effect = AppearancePolicy.effective(hostAppearance, Build.VERSION.SDK_INT)
+    val controller = remember(effect.scheme, effect.monet, appearance.accent) {
         ThemeController(
-            colorSchemeMode = mode,
-            keyColor = Color(appearance.accent),
+            colorSchemeMode = effect.scheme.toMiuix(),
+            keyColor = if (effect.monet) null else Color(appearance.accent),
         )
     }
     MiuixTheme(controller = controller) {
+        val context = LocalContext.current
         val view = LocalView.current
-        val page = MiuixTheme.colorScheme.background
-        val light = page.red * 0.299f + page.green * 0.587f + page.blue * 0.114f > 0.55f
+        val page = GroupedSurface.page(MiuixTheme.colorScheme)
+        val light = page.isLightColor()
+        // 阅读器沉浸时强制黑色系统栏（图标白色），退出后按宿主外观恢复。
+        val readerSystemBars = (view.context as? com.hentaipark.hentai_park.MainActivity)?.readerSystemBars == true
         SideEffect {
             val activity = view.context as? Activity ?: return@SideEffect
             val bars = WindowCompat.getInsetsController(activity.window, view)
-            bars.isAppearanceLightStatusBars = light
-            bars.isAppearanceLightNavigationBars = light
+            val lightBars = !readerSystemBars && light
+            bars.isAppearanceLightStatusBars = lightBars
+            bars.isAppearanceLightNavigationBars = lightBars
+            if (Build.VERSION.SDK_INT < 35) {
+                val background = if (readerSystemBars) Color.Black else page
+                @Suppress("DEPRECATION")
+                activity.window.statusBarColor = background.toArgb()
+                @Suppress("DEPRECATION")
+                activity.window.navigationBarColor = background.toArgb()
+            }
         }
-        content()
+        // 自定义背景图与宿主共用 filesDir/catalog-background.jpg；照片透明度来自快照。
+        val background by produceState<ImageBitmap?>(null, appearance.customBackground) {
+            value = if (appearance.customBackground) {
+                withContext(Dispatchers.IO) {
+                    runCatching { CatalogBackgroundStore.load(context) }.getOrNull()
+                }
+            } else null
+        }
+        val pageBackdrop = rememberCatalogPageBackdrop()
+        val wash = CatalogWashPaint(
+            image = background,
+            photo = appearance.backgroundOpacity / 100f,
+        )
+        CompositionLocalProvider(
+            LocalParkAppearance provides appearance,
+            LocalCatalogPageBackdrop provides pageBackdrop,
+            LocalCatalogBarePage provides appearance.customBackground,
+            LocalCatalogWash provides wash,
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                when {
+                    appearance.customBackground -> {
+                        // 与宿主 PagePlate 自定义背景分支一致：只画渐变+用户图片，不再蒙一层整页玻璃。
+                        if (pageBackdrop != null) {
+                            Box(Modifier.fillMaxSize().layerBackdrop(pageBackdrop)) {
+                                CatalogWash(image = wash.image, photo = wash.photo)
+                            }
+                        } else CatalogWash(image = wash.image, photo = wash.photo)
+                    }
+                    pageBackdrop != null && isRuntimeShaderSupported() -> {
+                        // 与宿主 AppShell/HolyPage(pageGlass=true) 相同的目录页玻璃。
+                        Box(Modifier.fillMaxSize().layerBackdrop(pageBackdrop)) {
+                            CatalogWash(image = wash.image, photo = wash.photo)
+                        }
+                        Box(Modifier.fillMaxSize().catalogPageGlass(pageBackdrop))
+                    }
+                    else -> Box(Modifier.fillMaxSize().background(page))
+                }
+                content()
+            }
+        }
     }
 }

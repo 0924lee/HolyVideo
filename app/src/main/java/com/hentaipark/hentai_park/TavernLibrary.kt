@@ -19,6 +19,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -478,7 +480,7 @@ private fun TavernCardEditor(store: ProgressStore, prefs: ReaderPreferences, uid
                     decodeTavernPortrait(raw, 400)
                 } }
             }
-            preview?.let { Image(it,prefs.tr("头像"),Modifier.size(80.dp,100.dp)) }
+            preview?.let { Image(it,prefs.tr("头像"),Modifier.size(80.dp,100.dp).clip(MaterialTheme.shapes.small), contentScale = ContentScale.Crop) }
             TextButton(enabled=!saving && beforeRestore==null,onClick={pickPortrait.launch(arrayOf("image/png"))}) {
                 Text(prefs.tr("头像"))
             }
