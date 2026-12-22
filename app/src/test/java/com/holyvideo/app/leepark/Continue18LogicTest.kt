@@ -89,7 +89,9 @@ class Continue18LogicTest {
         assertTrue(controls.contains("internal fun ParkHeaderGlass("))
         assertTrue(controls.contains("catalogPageGlass(backdrop)"))
         assertTrue(controls.contains("WindowInsetsCompat.Type.statusBars()"))
-        assertTrue(controls.contains("offset(y = with(density) { (-statusBarPx).toDp() })"))
+        // 第 19 轮修复后玻璃背景只绘制并上报 0 高度，不再用 height/offset 撑大顶栏布局。
+        assertTrue(controls.contains("layout(width, 0)"))
+        assertTrue(controls.contains("placeable?.place(0, -statusBarPx)"))
         assertTrue(controls.contains("shape = CircleShape"))
         assertTrue(controls.contains("color = colors.secondaryContainer"))
 

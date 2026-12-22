@@ -16,8 +16,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -43,10 +44,17 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal val LocalParkPreferences = staticCompositionLocalOf<ReaderPreferences> { error("Missing Park preferences") }
 
 
+/** 可选覆盖状态栏高度（px），默认从根窗口读取；便于在 Robolectric 中验证非零状态栏 inset 下顶栏不参与布局增长。 */
+internal val LocalParkStatusBarInsetPx = compositionLocalOf<Int?> { null }
+
 /**
  * 发现/收藏/下载根页顶栏的宿主玻璃带：保持各页原有标题、按钮与搜索框结构和功能，
  * 仅把顶栏背景换成宿主 CatalogGlassHeader 同款 GlassPanel 材质，并向状态栏后方延伸，
  * 无 backdrop 或设备不支持 runtime shader 时回退宿主卡片底色。
+ *
+ * 背景层只做绘制：它按「顶栏高度 + 状态栏高度」测量并整体上移到状态栏后方，
+ * 但向父布局报告 0 高度，绝不参与 ParkHeaderGlass 的高度测量；否则在真实设备上
+ * 顶栏高度会把状态栏高度再累加进外层 Box，形成每帧增长的反馈循环并把页面主体顶出屏幕。
  */
 @Composable
 internal fun ParkHeaderGlass(
@@ -56,17 +64,29 @@ internal fun ParkHeaderGlass(
     val colors = MiuixTheme.colorScheme
     val backdrop = LocalParkBackgroundBackdrop.current ?: LocalCatalogPageBackdrop.current
     val view = LocalView.current
-    val density = LocalDensity.current
-    val statusBarPx = ViewCompat.getRootWindowInsets(view)
-        ?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0
+    val statusBarPx = LocalParkStatusBarInsetPx.current
+        ?: ViewCompat.getRootWindowInsets(view)
+            ?.getInsets(WindowInsetsCompat.Type.statusBars())?.top
+        ?: 0
     var heightPx by remember { mutableIntStateOf(0) }
     val card = GroupedSurface.card(colors)
+    val backgroundHeightPx = heightPx + statusBarPx
     Box(modifier.fillMaxWidth().onSizeChanged { heightPx = it.height }) {
         Box(
             Modifier
-                .fillMaxWidth()
-                .height(with(density) { (heightPx + statusBarPx).toDp() })
-                .offset(y = with(density) { (-statusBarPx).toDp() })
+                .layout { measurable, constraints ->
+                    val width = if (constraints.hasBoundedWidth) constraints.maxWidth else constraints.minWidth
+                    val bgHeight = backgroundHeightPx.coerceAtLeast(0)
+                    val placeable = if (width > 0 && bgHeight > 0) {
+                        measurable.measure(Constraints.fixed(width, bgHeight))
+                    } else {
+                        null
+                    }
+                    // 上报高度 0：背景不占用兄弟/父 Column 的布局空间，只负责向上绘制玻璃。
+                    layout(width, 0) {
+                        placeable?.place(0, -statusBarPx)
+                    }
+                }
                 .then(
                     if (backdrop != null && isRuntimeShaderSupported()) {
                         Modifier.catalogPageGlass(backdrop)
