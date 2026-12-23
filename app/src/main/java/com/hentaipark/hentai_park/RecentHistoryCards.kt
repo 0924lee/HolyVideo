@@ -77,12 +77,19 @@ internal fun RecentHistoryCards(
     }
     var expanded by rememberSaveable { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val density = androidx.compose.ui.platform.LocalDensity.current
         val cardWidth = (maxWidth - 24.dp).coerceAtLeast(0.dp)
         val columns = when {
             cardWidth >= 760.dp -> 4
             cardWidth >= 520.dp -> 3
             cardWidth >= 260.dp -> 2
             else -> 1
+        }
+        val tileWidth = ((cardWidth - 24.dp - 8.dp * (columns - 1)) / columns).coerceAtLeast(0.dp)
+        val tileTextWidth = (tileWidth - 16.dp - 54.dp - 6.dp).coerceAtLeast(0.dp)
+        val (thumbTargetW, thumbTargetH) = remember(density.density) {
+            bucketDecodePx(with(density) { (54.dp.toPx() * 1.5f).toInt() }) to
+                bucketDecodePx(with(density) { (40.5.dp.toPx() * 1.5f).toInt() })
         }
         val collapsible = rows.size > columns
         val visibleRows = if (expanded) rows else rows.take(columns)
@@ -156,6 +163,9 @@ internal fun RecentHistoryCards(
                                         history = history,
                                         translated = translated,
                                         sourceName = sourceName(row),
+                                        textWidth = tileTextWidth,
+                                        thumbTargetWidthPx = thumbTargetW,
+                                        thumbTargetHeightPx = thumbTargetH,
                                         onLongClick = { actions = row },
                                         onClick = {
                                             val position = positions[row.source to row.workId]
@@ -182,6 +192,9 @@ private fun ContinueWatchingCard(
     history: WorkCardProgress,
     translated: Boolean,
     sourceName: String,
+    textWidth: Dp,
+    thumbTargetWidthPx: Int,
+    thumbTargetHeightPx: Int,
     onLongClick: () -> Unit,
     onClick: () -> Unit,
 ) {
@@ -214,45 +227,43 @@ private fun ContinueWatchingCard(
                 prefs = prefs,
                 modifier = Modifier.fillMaxSize(),
                 subduedPlaceholder = true,
+                targetWidthPx = thumbTargetWidthPx,
+                targetHeightPx = thumbTargetHeightPx,
             )
         }
-        BoxWithConstraints(
-            modifier = Modifier.weight(1f).padding(start = 6.dp),
-        ) {
-            val width = maxWidth
-            val titleStyle = recentHistoryTitleStyle(width)
-            Column(Modifier.fillMaxWidth()) {
-                RemoteText(
-                    row.title,
-                    translated && row.source !in setOf("local", "tavern-session"),
-                    prefs,
-                    titleStyle,
-                    maxLines = 2,
-                    cardTitle = true,
-                )
-                Text(
-                    "$sourceName · $percent%",
-                    style = MiuixTheme.textStyles.footnote2,
-                    color = colors.onSurfaceVariantSummary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (fraction > 0f) {
-                    Spacer(Modifier.height(3.dp))
+        val width = textWidth
+        val titleStyle = recentHistoryTitleStyle(width)
+        Column(Modifier.weight(1f).padding(start = 6.dp)) {
+            RemoteText(
+                row.title,
+                translated && row.source !in setOf("local", "tavern-session"),
+                prefs,
+                titleStyle,
+                maxLines = 2,
+                cardTitle = true,
+            )
+            Text(
+                "$sourceName · $percent%",
+                style = MiuixTheme.textStyles.footnote2,
+                color = colors.onSurfaceVariantSummary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (fraction > 0f) {
+                Spacer(Modifier.height(3.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(CircleShape)
+                        .background(colors.surfaceVariant),
+                ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .fillMaxWidth(fraction)
                             .height(3.dp)
-                            .clip(CircleShape)
-                            .background(colors.surfaceVariant),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(fraction)
-                                .height(3.dp)
-                                .background(colors.primary),
-                        )
-                    }
+                            .background(colors.primary),
+                    )
                 }
             }
         }

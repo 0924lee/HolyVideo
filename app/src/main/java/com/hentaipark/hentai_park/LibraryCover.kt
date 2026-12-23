@@ -25,8 +25,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import uniffi.park_ffi.LibraryWork
@@ -36,8 +42,16 @@ import com.holyvideo.app.leepark.miuix3.TextButton
 import uniffi.park_ffi.ChapterKey
 
 @Composable
-internal fun LibraryCover(store: ProgressStore, row: LibraryWork, prefs: ReaderPreferences, modifier: Modifier, description: String? = null,
-                          subduedPlaceholder: Boolean = false) {
+internal fun LibraryCover(
+    store: ProgressStore,
+    row: LibraryWork,
+    prefs: ReaderPreferences,
+    modifier: Modifier,
+    description: String? = null,
+    subduedPlaceholder: Boolean = false,
+    targetWidthPx: Int = 0,
+    targetHeightPx: Int = 0,
+) {
     val context = LocalContext.current
     val memory = LocalDecodedCovers.current
     val saving = prefs.dataSaver
@@ -46,10 +60,10 @@ internal fun LibraryCover(store: ProgressStore, row: LibraryWork, prefs: ReaderP
     var attempt by remember(source, id) { mutableIntStateOf(0) }
     var pending by remember(source, id, attempt) { mutableStateOf(false) }
     var failed by remember(source, id, attempt) { mutableStateOf(false) }
-    var image by remember(source, id, row.downloaded, saving, attempt) {
+    var image by remember(source, id, row.downloaded, saving, attempt, targetWidthPx, targetHeightPx) {
         mutableStateOf<Pair<CoverLoad, Boolean>?>(null)
     }
-    LaunchedEffect(store, source, id, row.downloaded, saving, attempt) {
+    LaunchedEffect(store, source, id, row.downloaded, saving, attempt, targetWidthPx, targetHeightPx) {
         failed = false
         pending = false
         if (saving && source != "local") return@LaunchedEffect
@@ -68,19 +82,47 @@ internal fun LibraryCover(store: ProgressStore, row: LibraryWork, prefs: ReaderP
                 return@LaunchedEffect
             }
             if (saving || !cover.startsWith("https://")) return@LaunchedEffect
-            // 每次先按当前站点授权。网络与解码在同一个请求内完成，无需保留每行的原生加载器。
+            // 每次先按当前站点授权；网络拉取与两路有界解码分别调度，保持租约安全释放。
             pending = true
-            val loaded = sourceCall(context) { service, request ->
-                service.sourceImages(source, store, request).use { loader ->
-                    try {
-                        loader.load(cover, request).use { asset ->
-                            val path = asset.path()
-                            fun decode() = readBitmap(path) ?: run { asset.invalidate(); throw java.io.IOException() }
-                            memory?.load(CoverKey(source, "", cover), null, loader, path, ::decode)
-                                ?: CoverLoad(decode(), false)
+            val loaded = coroutineScope {
+                val request = uniffi.park_ffi.Request()
+                val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
+                    try { awaitCancellation() } finally { request.cancel() }
+                }
+                try {
+                    withContext(Dispatchers.IO) {
+                        val service = try { AndroidSources.get(context) }
+                        catch (e: Exception) {
+                            RuntimeJournal.sourceFailure(RuntimeJournal.Event.SourceHost, e)
+                            throw e
                         }
-                    } catch (cancel: CancellationException) { throw cancel }
-                    catch (_: Exception) { null }
+                        service.sourceImages(source, store, request).use { loader ->
+                            try {
+                                loader.load(cover, request).use { asset ->
+                                    val path = asset.path()
+                                    fun decode() = readBitmapForTarget(path, targetWidthPx, targetHeightPx)
+                                        ?: run { asset.invalidate(); throw java.io.IOException() }
+                                    withContext(coverDecodeDispatcher) {
+                                        memory?.load(
+                                            key = CoverKey(source, "", cover),
+                                            row = null,
+                                            loader = loader,
+                                            path = path,
+                                            minWidthPx = targetWidthPx,
+                                            minHeightPx = targetHeightPx,
+                                            decode = ::decode,
+                                        ) ?: CoverLoad(decode(), false)
+                                    }
+                                }
+                            } catch (cancel: CancellationException) { throw cancel }
+                            catch (_: Exception) { null }
+                        }
+                    }
+                } finally {
+                    withContext(NonCancellable) {
+                        watcher.cancelAndJoin()
+                        request.close()
+                    }
                 }
             }
             if (loaded == null) failed = true else image = loaded to blurred

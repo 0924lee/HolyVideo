@@ -53,16 +53,20 @@ import kotlin.math.roundToLong
 @Composable
 internal fun OnlinePicture(images:SourceImages?,url:String,title:String,prefs:ReaderPreferences,cover:Boolean=false,sourceBlurred:Boolean=false,
                           modifier:Modifier=Modifier,expanded:Boolean=false,onZoom:(Boolean)->Unit={},onStep:(Int)->Unit={},thumb:JSONObject?=null,
-                          origin:CoverOrigin?=null,failureContent:(@Composable ()->Unit)?=null,active:Boolean=true) {
+                          origin:CoverOrigin?=null,failureContent:(@Composable ()->Unit)?=null,active:Boolean=true,
+                          targetWidthPx:Int=0,targetHeightPx:Int=0) {
     val anchor = origin?.takeIf { cover && !prefs.blurCovers && !sourceBlurred && thumb == null && it.key.url == url }
     val memory = LocalDecodedCovers.current
+    val decodeW = if (cover && thumb == null) targetWidthPx else 0
+    val decodeH = if (cover && thumb == null) targetHeightPx else 0
     var attempt by remember(url){mutableIntStateOf(0)}
-    var result by remember(images,url,thumb,origin?.row) {
-        val visible = anchor?.transfer() ?: if (anchor != null && images != null) memory?.current(anchor, images) else null
+    var result by remember(images,url,thumb,origin?.row,decodeW,decodeH) {
+        val visible = anchor?.transfer()
+            ?: if (anchor != null && images != null) memory?.current(anchor, images, decodeW, decodeH) else null
         mutableStateOf(visible?.let { CoverLoad(it, true) })
     }
     var failed by remember(images,url,thumb){mutableStateOf(false)}
-    if (result == null) LaunchedEffect(images,url,thumb,origin?.row,attempt){
+    if (result == null) LaunchedEffect(images,url,thumb,origin?.row,attempt,decodeW,decodeH){
         val loader=images ?: return@LaunchedEffect
         val request=Request()
         val watcher=launch(start=CoroutineStart.UNDISPATCHED){try{awaitCancellation()}finally{request.cancel()}}
@@ -71,11 +75,13 @@ internal fun OnlinePicture(images:SourceImages?,url:String,title:String,prefs:Re
             result=withContext(Dispatchers.IO){
                 loader.load(url,request).use { asset ->
                     val path = asset.path()
-                    fun decode() = readPreviewBitmap(path,thumb) ?: run {asset.invalidate();throw IOException()}
+                    fun decode() = readPreviewBitmap(path, thumb, decodeW, decodeH)
+                        ?: run {asset.invalidate();throw IOException()}
                     if (!cover) CoverLoad(decode(), false)
                     else withContext(coverDecodeDispatcher) {
-                        if (memory != null && anchor?.row != null) memory.load(anchor.key, anchor.row, loader, path, ::decode)
-                        else CoverLoad(decode(), false)
+                        if (memory != null && anchor?.row != null) {
+                            memory.load(anchor.key, anchor.row, loader, path, decodeW, decodeH, ::decode)
+                        } else CoverLoad(decode(), false)
                     }
                 }
             }

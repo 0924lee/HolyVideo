@@ -184,7 +184,8 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
     val undoRevision = workUndoRevision()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val downloadRevision = DownloadChanges.revision
-    // 首页先展示书库，再在后台准备收藏统计。下载页频繁变动时不反复聚合所有章节。
+    val downloadQueueRevision = DownloadChanges.queueRevision
+    // 首页先展示书库，再在后台准备收藏统计。下载队列暂停/继续时不反复聚合所有章节。
     val favoriteData by produceState<Result<org.json.JSONObject>?>(null, store, retry, undoRevision, downloadRevision) {
         if (tab != 1) {
             value = null
@@ -195,7 +196,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
             Result.success(withContext(Dispatchers.IO) { org.json.JSONObject(store.favoriteCardStats()) })
         } catch (error: StorageException) { Result.failure(error) }
     }
-    LaunchedEffect(store, retry, undoRevision, downloadRevision, monitorQueueFilter, lifecycle) {
+    LaunchedEffect(store, retry, undoRevision, downloadQueueRevision, monitorQueueFilter, lifecycle) {
         failure = false
         try {
             // LibraryWork 含完整章节列表。深比较随查询放在后台，未变化时沿用已有快照。

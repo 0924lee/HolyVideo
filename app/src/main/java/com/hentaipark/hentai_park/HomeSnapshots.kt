@@ -20,7 +20,9 @@ internal object HomeSnapshots {
     private const val budget = 32L * 1024 * 1024
     private const val entryLimit = 1024 * 1024
     private const val maxRows = 40
-    private val lock = Any()
+    // 票号/代次状态仅在 stateLock 内访问，保证主线程取票永不阻塞在磁盘 IO 上。
+    private val stateLock = Any()
+    private val diskLock = Any()
     private var generation = 0L
     private var serial = 0L
     var revision by androidx.compose.runtime.mutableIntStateOf(0)
@@ -40,10 +42,12 @@ internal object HomeSnapshots {
     private fun file(context: Context, source: String) = File(root(context), "entry-" + digest(source) + ".json")
 
     data class Ticket(val source: String, val version: Long, val generation: Long, val identity: String)
-    private fun current(ticket: Ticket) = ticket.generation == generation && versions[ticket.source] == ticket.version
+    private fun current(ticket: Ticket) = synchronized(stateLock) {
+        ticket.generation == generation && versions[ticket.source] == ticket.version
+    }
 
     suspend fun ticket(context: Context, store: ProgressStore, source: String, args: String): Ticket? {
-        val (epoch, version) = synchronized(lock) {
+        val (epoch, version) = synchronized(stateLock) {
             generation to (++serial).also { versions[source] = it }
         }
         return try {
@@ -57,36 +61,57 @@ internal object HomeSnapshots {
     }
 
     // 从后台的站点写操作调用，失效后旧请求不能回写。
-    fun invalidate(context: Context, source: String) = synchronized(lock) {
-        versions.remove(source)
-        revision++
-        runCatching { AtomicFile(file(context, source)).delete() }
-        Unit
+    fun invalidate(context: Context, source: String) {
+        synchronized(stateLock) {
+            versions.remove(source)
+            revision++
+        }
+        synchronized(diskLock) {
+            runCatching { AtomicFile(file(context, source)).delete() }
+        }
     }
 
-    fun clear(store: ProgressStore, cache: String) = synchronized(lock) {
-        generation++
-        versions.clear()
-        store.clearStorageCache(cache, true)
+    fun clear(store: ProgressStore, cache: String) {
+        synchronized(stateLock) {
+            generation++
+            versions.clear()
+        }
+        synchronized(diskLock) {
+            store.clearStorageCache(cache, true)
+        }
     }
 
     suspend fun read(context: Context, ticket: Ticket): List<JSONObject> = withContext(Dispatchers.IO) {
+        if (!current(ticket)) return@withContext emptyList()
         val path = file(context, ticket.source)
-        synchronized(lock) {
-            if (!current(ticket)) return@synchronized emptyList()
-            val file = AtomicFile(path)
-            try {
-                if (!path.isFile) return@synchronized emptyList()
-                require(path.length() in 1..entryLimit.toLong())
-                val doc = JSONObject(file.readFully().decodeToString())
-                require(doc.getString("identity") == ticket.identity)
-                val rows = doc.getJSONArray("items").objects()
-                require(rows.size in 1..maxRows && rows.all { it.optString("id").isNotBlank() })
-                rows
-            } catch (_: Exception) {
-                file.delete()
-                emptyList()
+        val rawBytes = synchronized(diskLock) {
+            if (!current(ticket)) return@synchronized null
+            if (!path.isFile) return@synchronized null
+            val length = path.length()
+            if (length !in 1..entryLimit.toLong()) {
+                runCatching { AtomicFile(path).delete() }
+                return@synchronized null
             }
+            try {
+                AtomicFile(path).readFully()
+            } catch (_: Exception) {
+                runCatching { AtomicFile(path).delete() }
+                null
+            }
+        } ?: return@withContext emptyList()
+
+        try {
+            if (!current(ticket)) return@withContext emptyList()
+            val doc = JSONObject(rawBytes.decodeToString())
+            require(doc.getString("identity") == ticket.identity)
+            val rows = doc.getJSONArray("items").objects()
+            require(rows.size in 1..maxRows && rows.all { it.optString("id").isNotBlank() })
+            if (current(ticket)) rows else emptyList()
+        } catch (_: Exception) {
+            synchronized(diskLock) {
+                if (current(ticket)) runCatching { AtomicFile(path).delete() }
+            }
+            emptyList()
         }
     }
 
@@ -106,11 +131,12 @@ internal object HomeSnapshots {
 
     suspend fun save(context: Context, ticket: Ticket, rows: List<JSONObject>) = withContext(Dispatchers.IO) {
         try {
+            if (!current(ticket)) return@withContext
             val path = file(context, ticket.source)
             val items = JSONArray(rows.take(maxRows).map(::preview))
             val data = JSONObject().put("identity", ticket.identity).put("items", items).toString().toByteArray()
             currentCoroutineContext().ensureActive()
-            synchronized(lock) {
+            synchronized(diskLock) {
                 if (!current(ticket)) return@synchronized
                 val file = AtomicFile(path)
                 if (items.length() == 0 || data.size > entryLimit) {

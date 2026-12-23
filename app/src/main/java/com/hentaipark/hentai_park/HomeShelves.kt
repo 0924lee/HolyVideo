@@ -30,8 +30,10 @@ import androidx.compose.ui.unit.dp
 import com.holyvideo.app.leepark.miuix3.*
 import com.holyvideo.app.ui.compose.CatalogGlassPanel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.CardDefaults
@@ -79,6 +81,27 @@ internal fun JSONObject.filterAuthors(): List<String> = buildList {
 
 internal fun ContentFilter.matchItem(source: String, item: JSONObject): String? =
     workMatch(source, item.optString("id"), item.optString("title"), item.filterTags(), item.filterAuthors())
+
+/** 按源顺序投影发现页货架前缀：无规则时直接截取；有规则时取满 [limit] 条立即停止。 */
+internal fun projectDiscoverPreviewRows(
+    source: String,
+    items: List<JSONObject>,
+    limit: Int,
+    showBlocked: Boolean,
+    hasBlockRules: Boolean,
+    match: (String, JSONObject) -> String?,
+): List<JSONObject> {
+    if (limit <= 0 || items.isEmpty()) return emptyList()
+    if (showBlocked || !hasBlockRules) return items.take(limit)
+    val result = ArrayList<JSONObject>(limit)
+    for (item in items) {
+        if (match(source, item) == null) {
+            result.add(item)
+            if (result.size >= limit) break
+        }
+    }
+    return result
+}
 
 @Composable
 internal fun LoadHomeSites(home: HomeShelves, prefs: ReaderPreferences, active: Boolean) {
@@ -492,7 +515,10 @@ private fun HomeShelf(
     val context = LocalContext.current
     val session = remember(home, id, arguments, home.revision) {
         home.previews[id]?.takeIf { it.arguments == arguments }
-            ?: HomeFeed(arguments, store.takeUnless { prefs.incognito }).also { home.previews[id] = it }
+            ?: HomeFeed(arguments, store.takeUnless { prefs.incognito })
+    }
+    SideEffect {
+        if (home.previews[id] !== session) home.previews[id] = session
     }
     val scope = rememberCoroutineScope()
     val siteReader = rememberSiteReader(prefs)
@@ -500,19 +526,47 @@ private fun HomeShelf(
         session.load(context, id, retry, siteReader) {}
     }
     val retry = { scope.launch { load(retry = true) }; Unit }
-    val rows by remember(session, home.showBlocked, prefs.filterJson) {
-        derivedStateOf {
-            if (home.showBlocked || !prefs.hasBlockRules) session.items.toList()
-            else prefs.contentFilter().use { filter -> session.items.filter { filter.matchItem(id, it) == null } }
+    val filterJson = prefs.filterJson
+    val needsFilter = !home.showBlocked && prefs.hasBlockRules
+    val unfilteredRows by remember(session, spec.columns) {
+        derivedStateOf { session.items.take(spec.columns) }
+    }
+    val sourceItems by remember(session, needsFilter) {
+        derivedStateOf { if (needsFilter) session.items.toList() else emptyList() }
+    }
+    val filterKey = if (needsFilter) Triple(session, sourceItems, filterJson to spec.columns) else null
+    val filteredState by produceState<Pair<Any, List<JSONObject>>?>(
+        initialValue = null,
+        key1 = filterKey,
+    ) {
+        val key = filterKey ?: return@produceState
+        val projected = withContext(Dispatchers.Default) {
+            prefs.contentFilter().use { filter ->
+                projectDiscoverPreviewRows(
+                    source = id,
+                    items = sourceItems,
+                    limit = spec.columns,
+                    showBlocked = false,
+                    hasBlockRules = true,
+                    match = { source, item -> filter.matchItem(source, item) },
+                )
+            }
         }
+        value = key to projected
+    }
+    val filtering = needsFilter && filteredState?.first != filterKey
+    val rows: List<JSONObject> = when {
+        !needsFilter -> unfilteredRows
+        filteredState?.first == filterKey -> filteredState?.second.orEmpty()
+        else -> emptyList()
     }
     LaunchedEffect(session, active) {
         if (!active) return@LaunchedEffect
         if (session.needsRefresh || session.items.isEmpty() || session.error != null) load()
     }
     var images by remember(session) { mutableStateOf<SourceImages?>(null) }
-    val needsImages by remember(session) {
-        derivedStateOf { session.items.any { it.optString("cover").startsWith("https://") } }
+    val needsImages by remember(session, rows) {
+        derivedStateOf { rows.any { it.optString("cover").startsWith("https://") } }
     }
     LaunchedEffect(session, active, needsImages) {
         if (!active || !needsImages) return@LaunchedEffect
@@ -567,7 +621,7 @@ private fun HomeShelf(
                     )
                     TextButton(onClick = retry) { Text(prefs.tr("重试")) }
                 }
-                session.restoring || session.loading || (session.needsRefresh && !session.automaticPaused) ->
+                filtering || session.restoring || session.loading || (session.needsRefresh && !session.automaticPaused) ->
                     DiscoverShelfSkeletonContent(columns = spec.columns, aspect = spec.aspect)
                 else -> Column(
                     modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -646,11 +700,18 @@ private fun DiscoverWorkTile(
     val context = LocalContext.current
     val origin = rememberCoverOrigin(source, row)
     val favorite = progress.isFavorite(source, workId)
-    val summary = remember(site, row) {
-        JSONObject(row.toString()).apply {
-            if (optString("mediaKind").isBlank()) put("mediaKind", site.optString("type"))
-            if (optString("contentDomain").isBlank()) put("contentDomain", site.optString("category"))
-        }
+    val coverUrl = row.optString("cover")
+    val configuration = LocalConfiguration.current
+    val density = LocalDensity.current
+    val aspect = spec.aspect.coerceIn(0.45f, 2.4f)
+    val (targetWidthPx, targetHeightPx) = remember(configuration.screenWidthDp, density.density, spec.columns, aspect) {
+        val cardWidthDp = (configuration.screenWidthDp - 24).coerceAtLeast(1)
+        val contentWidthDp = (cardWidthDp - 24 - 8 * (spec.columns - 1)).coerceAtLeast(1)
+        val tileWidthDp = contentWidthDp.toFloat() / spec.columns.coerceAtLeast(1)
+        val tileHeightDp = tileWidthDp / aspect
+        val w = bucketDecodePx((tileWidthDp * density.density * 1.5f).toInt())
+        val h = bucketDecodePx((tileHeightDp * density.density * 1.5f).toInt())
+        w to h
     }
     val duration = row.optString("duration").ifBlank { row.optString("length") }
     val pages = row.optInt("pages")
@@ -670,16 +731,18 @@ private fun DiscoverWorkTile(
                 .clip(RoundedCornerShape(10.dp))
                 .background(colors.surfaceContainer),
         ) {
-            if (row.optString("cover").startsWith("https://")) {
+            if (coverUrl.startsWith("https://")) {
                 OnlinePicture(
                     images = images,
-                    url = row.optString("cover"),
+                    url = coverUrl,
                     title = title,
                     prefs = prefs,
                     cover = true,
                     sourceBlurred = row.optBoolean("coverBlurred"),
                     origin = origin,
                     modifier = Modifier.fillMaxSize(),
+                    targetWidthPx = targetWidthPx,
+                    targetHeightPx = targetHeightPx,
                 )
             } else {
                 CoverPlaceholder(kind, if (live) title else null, Modifier.fillMaxSize(), subdued = true)
@@ -718,7 +781,12 @@ private fun DiscoverWorkTile(
                         prefs = prefs,
                         source = source,
                         id = workId,
-                        summary = summary,
+                        summaryProvider = {
+                            JSONObject(row.toString()).apply {
+                                if (optString("mediaKind").isBlank()) put("mediaKind", site.optString("type"))
+                                if (optString("contentDomain").isBlank()) put("contentDomain", site.optString("category"))
+                            }
+                        },
                         favorite = favorite,
                         catalog = catalog,
                         changed = { changed() },

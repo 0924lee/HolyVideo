@@ -74,6 +74,64 @@ internal fun readBitmap(path: String, maxPixels: Long = 16_000_000L): Bitmap? {
     return BitmapFactory.decodeFile(path, options)
 }
 
+/** 将目标解码尺寸向上分桶到 64px 整数倍，避免微小密度/宽度差异导致重复解码。 */
+internal fun bucketDecodePx(px: Int): Int {
+    if (px <= 0) return 0
+    return ((px + 63) / 64) * 64
+}
+
+/**
+ * 按 Crop 覆盖语义选择最大 2 的幂采样倍数：确保采样后宽高均不小于目标尺寸，
+ * 同时仍受 [maxPixels] 上限保护；小原图不放大（返回最小为 1）。
+ */
+internal fun calculateCropSampleSize(
+    outWidth: Int,
+    outHeight: Int,
+    targetWidthPx: Int,
+    targetHeightPx: Int,
+    maxPixels: Long = 16_000_000L,
+): Int {
+    if (outWidth <= 0 || outHeight <= 0) return 1
+    var sample = 1
+    if (targetWidthPx > 0 && targetHeightPx > 0) {
+        while (true) {
+            val next = sample * 2
+            val nextW = outWidth / next
+            val nextH = outHeight / next
+            if (nextW >= targetWidthPx && nextH >= targetHeightPx) {
+                sample = next
+            } else {
+                break
+            }
+        }
+    }
+    while (outWidth.toLong() * outHeight / sample / sample > maxPixels) {
+        sample *= 2
+    }
+    return sample
+}
+
+internal fun readBitmapForTarget(
+    path: String,
+    targetWidthPx: Int,
+    targetHeightPx: Int,
+    maxPixels: Long = 16_000_000L,
+): Bitmap? {
+    if (targetWidthPx <= 0 || targetHeightPx <= 0) return readBitmap(path, maxPixels)
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, options)
+    if (options.outWidth <= 0 || options.outHeight <= 0) return null
+    options.inJustDecodeBounds = false
+    options.inSampleSize = calculateCropSampleSize(
+        outWidth = options.outWidth,
+        outHeight = options.outHeight,
+        targetWidthPx = targetWidthPx,
+        targetHeightPx = targetHeightPx,
+        maxPixels = maxPixels,
+    )
+    return BitmapFactory.decodeFile(path, options)
+}
+
 internal fun decode(pages: ChapterImages, index: Int, crop: Boolean, request: Request): Bitmap {
     repeat(2) {
         pages.image(index, crop, false, request).use { asset ->
