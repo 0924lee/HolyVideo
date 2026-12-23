@@ -194,7 +194,9 @@ internal class HomeFeed(val arguments: String, private val store: ProgressStore?
                 val interactive = pendingInteractive
                 pendingDemand = false
                 pendingInteractive = false
-                if (interactive || (error == null && !automaticPaused && more)) {
+                // 已成功交付首屏就满足了并发需求。重放 retry 会误取下一页，或清掉末页再请求。
+                val served = error == null && !needsRefresh && (items.isNotEmpty() || !more)
+                if (!served && (interactive || (error == null && !automaticPaused && more))) {
                     pendingRetryHint = interactive
                     demandRevision++
                 }
