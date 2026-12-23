@@ -100,26 +100,8 @@ internal fun HistoryPage(store: ProgressStore, prefs: ReaderPreferences, works: 
     val locale = remember(prefs.copy.locale()) { Locale.forLanguageTag(prefs.copy.locale()) }
     val dates = remember(locale) { DateFormat.getDateInstance(DateFormat.MEDIUM, locale) }
     val times = remember(locale) { java.text.SimpleDateFormat("HH:mm", locale) }
-    Row(Modifier.fillMaxWidth().padding(horizontal = ParkGap.iconEdge), verticalAlignment = Alignment.CenterVertically) {
-        if (selecting) {
-            val all = visible.isNotEmpty() && chosen.size == visible.size
-            IconButton(onClick=::cancelSelection) { Icon(painterResource(R.drawable.close_action), prefs.tr("取消选择")) }
-            ParkBarTitle(prefs.tr("已选 {value0}", mapOf("value0" to chosen.size.toString())))
-            ParkTool(prefs.tr(if (all) "取消全选" else "全选"), enabled=visible.isNotEmpty()) {
-                selected = if (all) arrayListOf() else visible.mapTo(ArrayList(visible.size)) { id(it.second) }
-            }
-        } else {
-            ParkBackButton(prefs, onClick=back)
-            ParkBarTitle(prefs.tr("历史"))
-            PageTranslationAction(prefs, translation, true) { translation = it }
-            IconButton(onClick = { selecting = true }, enabled = visible.isNotEmpty()) { Icon(painterResource(R.drawable.select_action), prefs.tr("选择记录")) }
-            IconButton(onClick = { scope.launch { prefs.setHistoryGridDisplay(!prefs.historyGrid) } }) {
-                Icon(painterResource(if (prefs.historyGrid) R.drawable.list_action else R.drawable.grid_action), prefs.tr(if (prefs.historyGrid) "切换为列表" else "切换为网格"))
-            }
-            IconButton(onClick = { clearing = true; saveFailed = false; confirming = visibleScope.map { it.second } }) { Icon(painterResource(R.drawable.delete_action), prefs.tr("清空历史")) }
-        }
-    }
-    if (!selecting) ParkSearchInput(query, { query=it }, prefs.tr("搜索历史"), Modifier.fillMaxWidth().padding(horizontal=16.dp, vertical=6.dp))
+    val motionOn = com.holyvideo.app.ui.compose.rememberAnimatorScale() > 0f
+    val fadeMs = if (motionOn) com.holyvideo.app.shell.MotionPace.tweenMs(180) else 0
     val domains = remember(prefs.domainOrder) { uniffi.park_ffi.discoveryDomains(prefs.domainOrder, "all", "all") }
     val sources = remember(works, manifests, domain) {
         (works.filter { domain.isEmpty() || category(it) == domain }.map { it.source } +
@@ -127,97 +109,184 @@ internal fun HistoryPage(store: ProgressStore, prefs: ReaderPreferences, works: 
     }
     val domainChoices = remember(prefs, domains) { listOf("" to prefs.tr("全部域")) + domains.map { it to prefs.tr(domainNames[it] ?: it) } }
     val sourceChoices = remember(prefs, sources, manifests) { listOf("" to prefs.tr("全部站点")) + sources.map { it to name(it) } }
-    FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        HistoryScopeMenu(prefs.tr(domainNames[domain] ?: "全部域"), domain.isNotEmpty(), domainChoices) {
-            inheritedScope=false;domain = it; site = ""; cancelSelection()
-        }
-        HistoryScopeMenu(if (site.isEmpty()) prefs.tr("全部站点") else name(site), site.isNotEmpty(), sourceChoices) {
-            inheritedScope=false;site = it
-            if (it.isNotEmpty()) domain = manifests[it]?.optString("category") ?: works.firstOrNull { row -> row.source == it }?.let(::category).orEmpty()
-            cancelSelection()
-        }
-    }
-    HorizontalDivider(Modifier.padding(horizontal=16.dp), color=MaterialTheme.colorScheme.outlineVariant)
     Column(Modifier.fillMaxSize()) {
-        if (failed) TextButton(onClick = { reload++ }) { Text(prefs.tr("重试")) }
-        else if (positions == null) PageLoading()
-        else if (visible.isEmpty()) Text(prefs.tr(if (query.isBlank()) "暂无浏览记录" else "没有匹配的记录"), Modifier.padding(16.dp))
-        val list = rememberLazyListState()
-        if (visible.isNotEmpty()) BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            val grid = prefs.historyGrid
-            val columns = when {
-                !grid -> 1
-                prefs.gridColumns in 2..4 -> prefs.gridColumns
-                else -> ((maxWidth - 16.dp * 2 + 10.dp) / (112.dp + 10.dp)).toInt().coerceAtLeast(1)
-            }
-            PreserveWorkAnchor(list, columns, visible.size, state = remember(list) { WorkAnchorState() })
-            LazyColumn(
-                state = list,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = if (grid) PaddingValues(16.dp) else PaddingValues(0.dp),
-                verticalArrangement = Arrangement.spacedBy(if (grid) 10.dp else 0.dp),
+        androidx.compose.animation.AnimatedContent(
+            targetState = selecting,
+            transitionSpec = {
+                androidx.compose.animation.ContentTransform(
+                    targetContentEnter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(fadeMs)),
+                    initialContentExit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(fadeMs)),
+                )
+            },
+            label = "historyTopBar",
+        ) { inSelection ->
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = ParkGap.iconEdge),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (grid) {
-                    items((visible.size + columns - 1) / columns) { index ->
-                        val start = index * columns
-                        val group = visible.subList(start, minOf(start + columns, visible.size))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            for ((row, p) in group) key(id(p)) {
-                                Column(Modifier.weight(1f).combinedClickable(
-                                    onClick = { if (selecting) toggle(p) else read(row, p) },
-                                    onLongClick = { toggle(p) },
-                                )) {
-                                    Box {
-                                        LibraryCover(store, row, prefs, Modifier.fillMaxWidth().aspectRatio(PORTRAIT_COVER_ASPECT))
-                                        if (selecting) Checkbox(id(p) in selectedIds, { toggle(p) })
-                                    }
-                                    RemoteText(row.title, translating && row.source != "local", prefs, MaterialTheme.typography.bodyMedium)
-                                    Text(name(row.source), style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-                            repeat(columns - group.size) { Spacer(Modifier.weight(1f)) }
-                        }
+                if (inSelection) {
+                    val all = visible.isNotEmpty() && chosen.size == visible.size
+                    IconButton(onClick = ::cancelSelection) { Icon(painterResource(R.drawable.close_action), prefs.tr("取消选择")) }
+                    ParkBarTitle(prefs.tr("已选 {value0}", mapOf("value0" to chosen.size.toString())))
+                    ParkTool(prefs.tr(if (all) "取消全选" else "全选"), enabled = visible.isNotEmpty()) {
+                        selected = if (all) arrayListOf() else visible.mapTo(ArrayList(visible.size)) { id(it.second) }
                     }
                 } else {
-                    itemsIndexed(visible, key = { _, item -> id(item.second) }) { index, (row, p) ->
-                        // 日期归入当日首个记录，列表与网格切换时作品序号保持一致。
-                        val previous = visible.getOrNull(index - 1)?.second?.timeMs
-                        val day = remember(dates, p.timeMs, previous) {
-                            dates.format(Date(p.timeMs)).takeUnless { previous != null && it == dates.format(Date(previous)) }
-                        }
-                        if (day != null) {
-                            Text(day, Modifier.padding(16.dp, 8.dp), style = MaterialTheme.typography.labelLarge)
-                        }
-                        val swipe = rememberSwipeToDismissBoxState(confirmValueChange = { value ->
-                            if (value == SwipeToDismissBoxValue.EndToStart && !saving) { clearing = false; remove(listOf(p)) }
-                            false
-                        })
-                        SwipeToDismissBox(swipe, backgroundContent = { Box(Modifier.fillMaxSize().padding(20.dp),contentAlignment = Alignment.CenterEnd) { Icon(painterResource(R.drawable.delete_action), null) } },
-                            enableDismissFromStartToEnd = false, enableDismissFromEndToStart = !selecting && !saving) {
-                            ListItem(headlineContent = { RemoteText(row.title,translating && row.source != "local",prefs,MaterialTheme.typography.bodyMedium) },
-                                leadingContent = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (selecting) Checkbox(id(p) in selectedIds,{ toggle(p) })
-                                        if (row.media != "novel") LibraryCover(store,row,prefs,Modifier.size(48.dp,66.dp))
+                    ParkBackButton(prefs, onClick = back)
+                    ParkBarTitle(prefs.tr("历史"))
+                    PageTranslationAction(prefs, translation, true) { translation = it }
+                    IconButton(onClick = { selecting = true }, enabled = visible.isNotEmpty()) { Icon(painterResource(R.drawable.select_action), prefs.tr("选择记录")) }
+                    IconButton(onClick = { scope.launch { prefs.setHistoryGridDisplay(!prefs.historyGrid) } }) {
+                        Icon(painterResource(if (prefs.historyGrid) R.drawable.list_action else R.drawable.grid_action), prefs.tr(if (prefs.historyGrid) "切换为列表" else "切换为网格"))
+                    }
+                    IconButton(onClick = { clearing = true; saveFailed = false; confirming = visibleScope.map { it.second } }) { Icon(painterResource(R.drawable.delete_action), prefs.tr("清空历史")) }
+                }
+            }
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = !selecting,
+            enter = androidx.compose.animation.expandVertically(androidx.compose.animation.core.tween(fadeMs)) +
+                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(fadeMs)),
+            exit = androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.tween(fadeMs)) +
+                androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(fadeMs)),
+        ) {
+            ParkSearchInput(query, { query = it }, prefs.tr("搜索历史"), Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp))
+        }
+        FlowRow(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            HistoryScopeMenu(prefs.tr(domainNames[domain] ?: "全部域"), domain.isNotEmpty(), domainChoices) {
+                inheritedScope = false; domain = it; site = ""; cancelSelection()
+            }
+            HistoryScopeMenu(if (site.isEmpty()) prefs.tr("全部站点") else name(site), site.isNotEmpty(), sourceChoices) {
+                inheritedScope = false; site = it
+                if (it.isNotEmpty()) domain = manifests[it]?.optString("category") ?: works.firstOrNull { row -> row.source == it }?.let(::category).orEmpty()
+                cancelSelection()
+            }
+        }
+        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        Column(Modifier.weight(1f).fillMaxWidth()) {
+            if (failed) TextButton(onClick = { reload++ }) { Text(prefs.tr("重试")) }
+            else if (positions == null) PageLoading()
+            else if (visible.isEmpty()) Text(prefs.tr(if (query.isBlank()) "暂无浏览记录" else "没有匹配的记录"), Modifier.padding(16.dp))
+            val list = rememberLazyListState()
+            if (visible.isNotEmpty()) BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val rowBg = MaterialTheme.colorScheme.background
+                val anchorState = remember(list) { WorkAnchorState() }
+                androidx.compose.animation.Crossfade(
+                    targetState = prefs.historyGrid,
+                    animationSpec = androidx.compose.animation.core.tween(fadeMs),
+                    label = "historyLayout",
+                ) { grid ->
+                    val columns = when {
+                        !grid -> 1
+                        prefs.gridColumns in 2..4 -> prefs.gridColumns
+                        else -> ((maxWidth - 16.dp * 2 + 10.dp) / (112.dp + 10.dp)).toInt().coerceAtLeast(1)
+                    }
+                    PreserveWorkAnchor(list, columns, visible.size, state = anchorState)
+                    LazyColumn(
+                        state = list,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = if (grid) PaddingValues(16.dp) else PaddingValues(0.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (grid) 10.dp else 0.dp),
+                    ) {
+                        if (grid) {
+                            items((visible.size + columns - 1) / columns) { index ->
+                                val start = index * columns
+                                val group = visible.subList(start, minOf(start + columns, visible.size))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    for ((row, p) in group) key(id(p)) {
+                                        Column(Modifier.weight(1f).combinedClickable(
+                                            onClick = { if (selecting) toggle(p) else read(row, p) },
+                                            onLongClick = { toggle(p) },
+                                        )) {
+                                            Box {
+                                                LibraryCover(store, row, prefs, Modifier.fillMaxWidth().aspectRatio(PORTRAIT_COVER_ASPECT))
+                                                if (selecting) Checkbox(id(p) in selectedIds, { toggle(p) })
+                                            }
+                                            RemoteText(row.title, translating && row.source != "local", prefs, MaterialTheme.typography.bodyMedium)
+                                            Text(name(row.source), style = MaterialTheme.typography.labelSmall)
+                                        }
                                     }
-                                }, supportingContent = {
-                                    val fraction = if (p.pageCount > 0) ((row.historyPage+1).toFloat()/p.pageCount).coerceIn(0f,1f) else 0f
-                                    val progress = if (row.media == "novel") "${(fraction*100).toInt()}%" else "${row.historyPage+1}/${p.pageCount}"
-                                    Text(listOfNotNull(times.format(Date(p.timeMs)),p.chapterTitle,
-                                        progress.takeIf { p.pageCount > 0 }, p.position?.let { "%d:%02d".format(it/60,it%60) },name(row.source)).joinToString(" · "),
-                                        maxLines=1,overflow=TextOverflow.Ellipsis)
-                                    if (fraction>0) LinearProgressIndicator(progress={fraction}, modifier=Modifier.fillMaxWidth())
-                                }, trailingContent = {
-                                    if (!selecting) IconButton(onClick = { read(row,p) }) { Icon(painterResource(R.drawable.play_action),prefs.tr("继续")) }
-                                }, modifier = Modifier.combinedClickable(onClick={ if(selecting) toggle(p) else details(row) },onLongClick={toggle(p)}))
+                                    repeat(columns - group.size) { Spacer(Modifier.weight(1f)) }
+                                }
+                            }
+                        } else {
+                            itemsIndexed(visible, key = { _, item -> id(item.second) }) { index, (row, p) ->
+                                // 日期归入当日首个记录，列表与网格切换时作品序号保持一致。
+                                val previous = visible.getOrNull(index - 1)?.second?.timeMs
+                                val day = remember(dates, p.timeMs, previous) {
+                                    dates.format(Date(p.timeMs)).takeUnless { previous != null && it == dates.format(Date(previous)) }
+                                }
+                                if (day != null) {
+                                    Text(day, Modifier.padding(16.dp, 8.dp), style = MaterialTheme.typography.labelLarge)
+                                }
+                                val swipe = rememberSwipeToDismissBoxState(confirmValueChange = { value ->
+                                    if (value == SwipeToDismissBoxValue.EndToStart && !saving) { clearing = false; remove(listOf(p)) }
+                                    false
+                                })
+                                SwipeToDismissBox(
+                                    swipe,
+                                    backgroundContent = { Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.CenterEnd) { Icon(painterResource(R.drawable.delete_action), null) } },
+                                    enableDismissFromStartToEnd = false,
+                                    enableDismissFromEndToStart = !selecting && !saving,
+                                ) {
+                                    ListItem(
+                                        colors = ListItemDefaults.colors(containerColor = rowBg),
+                                        headlineContent = { RemoteText(row.title, translating && row.source != "local", prefs, MaterialTheme.typography.bodyMedium) },
+                                        leadingContent = {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                if (selecting) Checkbox(id(p) in selectedIds, { toggle(p) })
+                                                if (row.media != "novel") LibraryCover(store, row, prefs, Modifier.size(48.dp, 66.dp))
+                                            }
+                                        },
+                                        supportingContent = {
+                                            val fraction = if (p.pageCount > 0) ((row.historyPage + 1).toFloat() / p.pageCount).coerceIn(0f, 1f) else 0f
+                                            val progress = if (row.media == "novel") "${(fraction * 100).toInt()}%" else "${row.historyPage + 1}/${p.pageCount}"
+                                            Text(
+                                                listOfNotNull(
+                                                    times.format(Date(p.timeMs)),
+                                                    p.chapterTitle,
+                                                    progress.takeIf { p.pageCount > 0 },
+                                                    p.position?.let { "%d:%02d".format(it / 60, it % 60) },
+                                                    name(row.source),
+                                                ).joinToString(" · "),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (fraction > 0) LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                                        },
+                                        trailingContent = {
+                                            if (!selecting) IconButton(onClick = { read(row, p) }) { Icon(painterResource(R.drawable.play_action), prefs.tr("继续")) }
+                                        },
+                                        modifier = Modifier.combinedClickable(onClick = { if (selecting) toggle(p) else details(row) }, onLongClick = { toggle(p) }),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
+                val currentCols = if (prefs.historyGrid) {
+                    if (prefs.gridColumns in 2..4) prefs.gridColumns
+                    else ((maxWidth - 16.dp * 2 + 10.dp) / (112.dp + 10.dp)).toInt().coerceAtLeast(1)
+                } else 1
+                if (!selecting) WorkScrollToTop(list, prefs, currentCols, visible.size, hideWhenIdle = !prefs.historyGrid)
             }
-            if (!selecting) WorkScrollToTop(list, prefs, columns, visible.size, hideWhenIdle = !grid)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = selecting,
+                enter = androidx.compose.animation.expandVertically(androidx.compose.animation.core.tween(fadeMs)) +
+                    androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(fadeMs)),
+                exit = androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.tween(fadeMs)) +
+                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(fadeMs)),
+            ) {
+                Button(
+                    enabled = chosen.isNotEmpty() && !saving,
+                    onClick = { clearing = false; saveFailed = false; confirming = chosen },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = ParkGap.page, vertical = ParkGap.m),
+                ) { Text(prefs.tr("移除 {value0} 项", mapOf("value0" to chosen.size.toString()))) }
+            }
         }
-        if (selecting) Button(enabled = chosen.isNotEmpty() && !saving, onClick = { clearing = false; saveFailed = false; confirming = chosen },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = ParkGap.page, vertical = ParkGap.m)) { Text(prefs.tr("移除 {value0} 项",mapOf("value0" to chosen.size.toString()))) }
     }
     confirming?.let { targets ->
         val label = if (site.isNotEmpty()) name(site) else prefs.tr(domainNames[domain] ?: "全部域")

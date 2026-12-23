@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
@@ -163,17 +164,29 @@ internal fun ParkFilterChip(
     shape: androidx.compose.ui.graphics.Shape = FilterChipDefaults.shape,
 ) {
     val colors = MaterialTheme.colorScheme
+    val motionOn = com.holyvideo.app.ui.compose.rememberAnimatorScale() > 0f
+    val animMs = if (motionOn) com.holyvideo.app.shell.MotionPace.tweenMs(160) else 0
+    val selectedBg by androidx.compose.animation.animateColorAsState(
+        targetValue = if (selected) colors.secondaryContainer else Color.Transparent,
+        animationSpec = androidx.compose.animation.core.tween(animMs),
+        label = "filterChipBg",
+    )
+    val horizontalPad by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (selected) 0.dp else 8.dp,
+        animationSpec = androidx.compose.animation.core.tween(animMs),
+        label = "filterChipPad",
+    )
     FilterChip(
         selected = selected,
         onClick = onClick,
         label = {
             // 为勾号预留等宽空间，未选中时文字仍居中。
-            Box(Modifier.padding(horizontal = if (selected) 0.dp else 8.dp)) { label() }
+            Box(Modifier.padding(horizontal = horizontalPad)) { label() }
         },
         enabled = enabled,
         shape = shape,
         colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = colors.secondaryContainer,
+            selectedContainerColor = selectedBg,
             selectedLabelColor = colors.onSecondaryContainer,
             selectedLeadingIconColor = colors.onSecondaryContainer,
         ),
@@ -191,6 +204,18 @@ internal fun ParkMenuChip(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
+    val motionOn = com.holyvideo.app.ui.compose.rememberAnimatorScale() > 0f
+    val animMs = if (motionOn) com.holyvideo.app.shell.MotionPace.tweenMs(160) else 0
+    val containerColor by androidx.compose.animation.animateColorAsState(
+        targetValue = if (active) colors.secondaryContainer else colors.surfaceContainer,
+        animationSpec = androidx.compose.animation.core.tween(animMs),
+        label = "menuChipBg",
+    )
+    val contentColor by androidx.compose.animation.animateColorAsState(
+        targetValue = if (active) colors.onSecondaryContainer else colors.onSurface,
+        animationSpec = androidx.compose.animation.core.tween(animMs),
+        label = "menuChipContent",
+    )
     Box(
         modifier = modifier
             .heightIn(min = 48.dp)
@@ -201,8 +226,8 @@ internal fun ParkMenuChip(
     ) {
         Surface(
             shape = CircleShape,
-            color = if (active) colors.secondaryContainer else colors.surfaceContainer,
-            contentColor = if (active) colors.onSecondaryContainer else colors.onSurface,
+            color = containerColor,
+            contentColor = contentColor,
         ) {
             Row(
                 // Bound weighted text even when the menu sits inside a horizontal scroll row.
@@ -220,7 +245,17 @@ internal fun ParkMenuChip(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                Icon(painterResource(if (active) R.drawable.check_action else R.drawable.dropdown_arrow), null, Modifier.size(20.dp))
+                androidx.compose.animation.Crossfade(
+                    targetState = active,
+                    animationSpec = androidx.compose.animation.core.tween(animMs),
+                    label = "menuChipIcon",
+                ) { isActive ->
+                    Icon(
+                        painterResource(if (isActive) R.drawable.check_action else R.drawable.dropdown_arrow),
+                        null,
+                        Modifier.size(20.dp),
+                    )
+                }
             }
         }
     }

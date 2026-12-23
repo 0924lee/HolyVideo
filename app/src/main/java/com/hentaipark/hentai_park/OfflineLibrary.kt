@@ -256,73 +256,103 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
     }
     ClientUpdates(prefs,homeVisible=!discover && !plugins && !libraryUpdates && !authorPlaylists && !subscriptions && !backups && settings == null && !tavern && session==null && !detail && chapterId==null && !runtimeLogs,
         onReview={incomingChanges=it;plugins=true})
-    if (authorPlaylists) {
-        SavedAuthorPlaylists(store, prefs) { authorPlaylists = false }
-        return
+    val activeOverlayRoute: String? = when {
+        authorPlaylists -> "authorPlaylists"
+        migration.isNotEmpty() -> "migration"
+        plugins -> "plugins"
+        siteOrder -> "siteOrder"
+        discover -> "discover"
+        tavern || session != null -> "tavern"
+        libraryUpdates -> "libraryUpdates"
+        subscriptions -> "subscriptions"
+        recordings -> "recordings"
+        exportFiles -> "exportFiles"
+        folderLibrary -> "folderLibrary"
+        backups -> "backups"
+        runtimeLogs -> "runtimeLogs"
+        categories -> "categories"
+        settings != null -> "settings:$settings"
+        else -> null
     }
-    if (migration.isNotEmpty()) {
-        FavoriteMigration(store,prefs,migration) { migration=emptyList();selectionMode=false;selectedWorks=emptySet();retry++ }
-        return
-    }
-    if (plugins) { PluginManager(prefs,incomingChanges) { incomingChanges=emptyList();plugins=false;sourceRevision++ }; return }
-    if (siteOrder) { SiteOrderPage(prefs, { found -> incomingChanges=found; plugins=true }) { siteOrder = false; sourceRevision++ }; return }
-    if (discover) {
-        domainStates.SaveableStateProvider(discoveryRoute) {
-        val notificationRead = if (subscriptions) subscriptionEventKey?.let { key ->
-            SubscriptionRead(key, onlineSource.orEmpty(), onlineId.orEmpty(), onlineEpisode, subscriptionPost, subscriptionDetail)
-        } else null
-        CompositionLocalProvider(LocalSubscriptionRead provides notificationRead) {
-        Discovery(store,prefs,onlineSource,onlineId,onlineEpisode,aggregate,homeDomain,onlinePreview,specialty,
-            initialCatalog = shelves.catalog.orEmpty(), manageSites={siteOrder=true},enterDomain = { chosen ->
-            domainStates.removeState(discoveryRoute)
-            homeDomain = chosen; tab = 0; history = false; discover = false; aggregate = false
-            specialty = ""
-            subscriptionEventKey = null
-            subscriptionDetail = null
-            onlineSource = null; onlineId = null; onlineEpisode = null; onlinePreview = null
-        }) {
-            domainStates.removeState(discoveryRoute)
-            discover=false;onlineSource=null;onlineId=null;onlineEpisode=null;onlinePreview=null;aggregate=false;specialty="";subscriptionEventKey=null;subscriptionDetail=null;retry++
+    val routeMotionOn = com.holyvideo.app.ui.compose.rememberAnimatorScale() > 0f
+    val routeFadeMs = if (routeMotionOn) com.holyvideo.app.shell.MotionPace.tweenMs(200) else 0
+    if (activeOverlayRoute != null) {
+        androidx.compose.animation.AnimatedContent(
+            targetState = activeOverlayRoute,
+            transitionSpec = {
+                val useFadeOnly = !routeMotionOn || initialState == "discover" || targetState == "discover"
+                if (useFadeOnly) {
+                    androidx.compose.animation.ContentTransform(
+                        targetContentEnter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(routeFadeMs)),
+                        initialContentExit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(routeFadeMs)),
+                    )
+                } else {
+                    androidx.compose.animation.ContentTransform(
+                        targetContentEnter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(routeFadeMs)) +
+                            androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(routeFadeMs)) { it / 14 },
+                        initialContentExit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(routeFadeMs)) +
+                            androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(routeFadeMs)) { -it / 24 },
+                    )
+                }
+            },
+            label = "parkOverlayRoute",
+        ) { route ->
+            when {
+                route == "authorPlaylists" -> SavedAuthorPlaylists(store, prefs) { authorPlaylists = false }
+                route == "migration" -> FavoriteMigration(store, prefs, migration) { migration = emptyList(); selectionMode = false; selectedWorks = emptySet(); retry++ }
+                route == "plugins" -> PluginManager(prefs, incomingChanges) { incomingChanges = emptyList(); plugins = false; sourceRevision++ }
+                route == "siteOrder" -> SiteOrderPage(prefs, { found -> incomingChanges = found; plugins = true }) { siteOrder = false; sourceRevision++ }
+                route == "discover" -> {
+                    domainStates.SaveableStateProvider(discoveryRoute) {
+                        val notificationRead = if (subscriptions) subscriptionEventKey?.let { key ->
+                            SubscriptionRead(key, onlineSource.orEmpty(), onlineId.orEmpty(), onlineEpisode, subscriptionPost, subscriptionDetail)
+                        } else null
+                        CompositionLocalProvider(LocalSubscriptionRead provides notificationRead) {
+                            Discovery(store, prefs, onlineSource, onlineId, onlineEpisode, aggregate, homeDomain, onlinePreview, specialty,
+                                initialCatalog = shelves.catalog.orEmpty(), manageSites = { siteOrder = true }, enterDomain = { chosen ->
+                                    domainStates.removeState(discoveryRoute)
+                                    homeDomain = chosen; tab = 0; history = false; discover = false; aggregate = false
+                                    specialty = ""
+                                    subscriptionEventKey = null
+                                    subscriptionDetail = null
+                                    onlineSource = null; onlineId = null; onlineEpisode = null; onlinePreview = null
+                                }) {
+                                domainStates.removeState(discoveryRoute)
+                                discover = false; onlineSource = null; onlineId = null; onlineEpisode = null; onlinePreview = null; aggregate = false; specialty = ""; subscriptionEventKey = null; subscriptionDetail = null; retry++
+                            }
+                        }
+                    }
+                }
+                route == "tavern" -> TavernLibrary(store, prefs, session) { tavern = false; session = null; retry++ }
+                route == "libraryUpdates" -> LibraryUpdates(store, prefs, { retry++ }, { s, id -> openDiscovery(s, id) }) { libraryUpdates = false; retry++ }
+                route == "subscriptions" -> SubscriptionUpdates(store, prefs, subscriptionEvents, { subscriptionEvents = true },
+                    { event ->
+                        openDiscovery(event.source, event.work, event.chapter)
+                        subscriptionEventKey = event.key; subscriptionPost = event.post; subscriptionDetail = event.detail
+                    }, ::closeSubscriptions)
+                route == "recordings" -> RecordingLibrary(store, prefs, recordingId, recordingVolume) {
+                    recordings = false; recordingId = null; recordingsRevision++
+                }
+                route == "exportFiles" -> ExportLibrary(prefs) { exportFiles = false }
+                route == "folderLibrary" -> FolderLibrary(prefs) { folderLibrary = false }
+                route == "backups" -> Backups(store, prefs, restored) { backups = false; retry++ }
+                route == "runtimeLogs" -> RuntimeLogPage(prefs) { runtimeLogs = false }
+                route == "categories" -> CategoryManager(store, prefs) { categories = false; retry++ }
+                route.startsWith("settings:") -> {
+                    val section = route.removePrefix("settings:")
+                    if (section == "存储") {
+                        StoragePage(store, prefs, {
+                            shelves.previews.clear()
+                            shelves.revision++
+                            retry++
+                        }) { settings = null; retry++ }
+                    } else {
+                        SettingsPage(prefs, section, { settings = null }, { backups = true },
+                            { libraryUpdates = true }, { subscriptions = true }, { categories = true })
+                    }
+                }
+            }
         }
-        }
-        }
-        return
-    }
-    if (tavern || session != null) {
-        TavernLibrary(store, prefs, session) { tavern=false; session=null; retry++ }
-        return
-    }
-    if(libraryUpdates){
-        LibraryUpdates(store,prefs,{retry++},{s,id->openDiscovery(s, id)}){libraryUpdates=false;retry++}
-        return
-    }
-    if(subscriptions){
-        SubscriptionUpdates(store,prefs,subscriptionEvents,{subscriptionEvents=true},
-            {event ->
-                openDiscovery(event.source, event.work, event.chapter)
-                subscriptionEventKey=event.key;subscriptionPost=event.post;subscriptionDetail=event.detail
-            },::closeSubscriptions)
-        return
-    }
-    if(recordings){RecordingLibrary(store,prefs,recordingId,recordingVolume){
-        recordings=false; recordingId=null; recordingsRevision++
-    };return}
-    if (exportFiles) { ExportLibrary(prefs) { exportFiles=false }; return }
-    if (folderLibrary) { FolderLibrary(prefs) { folderLibrary = false }; return }
-    if (backups) { Backups(store,prefs,restored) { backups=false; retry++ }; return }
-    if (runtimeLogs) { RuntimeLogPage(prefs) { runtimeLogs = false }; return }
-    if (categories) { CategoryManager(store, prefs) { categories = false; retry++ }; return }
-    settings?.let { section ->
-        if (section == "存储") {
-            StoragePage(store, prefs, {
-                shelves.previews.clear()
-                shelves.revision++
-                retry++
-            }) { settings = null; retry++ }
-            return
-        }
-        SettingsPage(prefs, section, { settings = null }, { backups = true },
-            { libraryUpdates = true }, { subscriptions = true }, { categories = true })
         return
     }
     if (failure) { Failure("加载失败", prefs::tr) { retry++ }; return }
@@ -565,23 +595,49 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
             }
             val effectiveHomeDomain = homeDomain.takeIf { it in prefs.homeDomains }.orEmpty()
             val limitedOverview = if (effectiveHomeDomain.isEmpty() && (prefs.homeMedia != "all" || prefs.homeDimension != "all")) prefs.homeDomains.toSet() else null
-            if (history) {
-                domainStates.SaveableStateProvider("full-history") {
-                    val initialDomain = if (globalHistory) "" else homeDomain
-                    Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                        TranslationPage(initialDomain) {
-                            HistoryPage(store, prefs, tabRows, shelves.catalog.orEmpty(), initialDomain, retry,
-                                if (globalHistory) null else limitedOverview,
-                                resume = ::open, details = ::openDetails, changed = { retry++ }, back = { history = false })
+            androidx.compose.animation.AnimatedContent(
+                targetState = history,
+                transitionSpec = {
+                    if (!routeMotionOn) {
+                        androidx.compose.animation.ContentTransform(
+                            targetContentEnter = androidx.compose.animation.EnterTransition.None,
+                            initialContentExit = androidx.compose.animation.ExitTransition.None,
+                        )
+                    } else if (targetState) {
+                        androidx.compose.animation.ContentTransform(
+                            targetContentEnter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(routeFadeMs)) +
+                                androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(routeFadeMs)) { it / 10 },
+                            initialContentExit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(routeFadeMs)) +
+                                androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(routeFadeMs)) { -it / 20 },
+                        )
+                    } else {
+                        androidx.compose.animation.ContentTransform(
+                            targetContentEnter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(routeFadeMs)) +
+                                androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(routeFadeMs)) { -it / 16 },
+                            initialContentExit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(routeFadeMs)) +
+                                androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(routeFadeMs)) { it / 12 },
+                        )
+                    }
+                },
+                label = "historyTransition",
+            ) { showHistory ->
+                if (showHistory) {
+                    domainStates.SaveableStateProvider("full-history") {
+                        val initialDomain = if (globalHistory) "" else homeDomain
+                        Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                            TranslationPage(initialDomain) {
+                                HistoryPage(store, prefs, tabRows, shelves.catalog.orEmpty(), initialDomain, retry,
+                                    if (globalHistory) null else limitedOverview,
+                                    resume = ::open, details = ::openDetails, changed = { retry++ }, back = { history = false })
+                            }
                         }
                     }
+                    return@AnimatedContent
                 }
-                return@Column
-            }
-            fun openShelf(site: String, item: org.json.JSONObject?) {
-                openDiscovery(site, item?.getString("id"), preview = item)
-            }
-            RootNavigation(tab, prefs::tr, { lastBackAt = 0L; tab = it }, badges = listOf(0, unseenChapters, 0, 0)) {
+                fun openShelf(site: String, item: org.json.JSONObject?) {
+                    openDiscovery(site, item?.getString("id"), preview = item)
+                }
+                RootNavigation(tab, prefs::tr, { lastBackAt = 0L; tab = it }, badges = listOf(0, unseenChapters, 0, 0)) {
                 val rootInset = LocalRootContentBottomInset.current
                 LoadHomeSites(shelves,prefs,tab != 3 && chapterId == null)
                 if (tab == 1 && shelfUpdates) {
@@ -963,6 +1019,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                     )
                 }
                 else content()
+            }
             }
         }
     }

@@ -18,6 +18,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -29,10 +31,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.holyvideo.app.leepark.miuix3.*
 import com.holyvideo.app.ui.compose.CatalogGlassPanel
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -265,6 +274,11 @@ internal fun DiscoverDomainTitle(title: String, filterLabel: String, onFilter: (
     }
 }
 
+// 仅限制同时创建/打开原生 SourceImages 句柄的瞬间并发，避免跨域滑动时同时启动大量远端图片池。
+private val discoverImageHandleGate = Semaphore(2)
+
+private enum class DiscoverShelfPhase { Login, Error, Loading, Empty, Ready }
+
 internal fun LazyListScope.homeShelves(
     home: HomeShelves,
     store: ProgressStore,
@@ -281,6 +295,9 @@ internal fun LazyListScope.homeShelves(
     onHideSite: (JSONObject) -> Unit,
     onToggleDomain: (String) -> Unit,
     onPreferenceError: () -> Unit,
+    visibleSiteKeys: Set<String>? = null,
+    scrollingFast: Boolean = false,
+    decodeTargets: Map<Int, Pair<Int, Int>> = emptyMap(),
 ) {
     val catalog = home.catalog
     if (catalog == null) {
@@ -343,12 +360,16 @@ internal fun LazyListScope.homeShelves(
             key = { it.key },
             contentType = { it.contentType },
         ) { slot ->
+            val inViewport = visibleSiteKeys == null || slot.key in visibleSiteKeys
             HomeShelf(
                 home = home,
                 store = store,
                 prefs = prefs,
                 slot = slot,
                 active = active,
+                inViewport = inViewport,
+                scrollingFast = scrollingFast,
+                decodeTargets = decodeTargets,
                 progress = progress,
                 changed = changed,
                 open = open,
@@ -533,6 +554,9 @@ private fun HomeShelf(
     prefs: ReaderPreferences,
     slot: DiscoverShelfSlot,
     active: Boolean,
+    inViewport: Boolean,
+    scrollingFast: Boolean,
+    decodeTargets: Map<Int, Pair<Int, Int>>,
     progress: WorkCardProgress,
     changed: () -> Unit,
     open: (String, JSONObject?) -> Unit,
@@ -712,8 +736,11 @@ private fun HomeShelf(
         }
     }
     val filtering = needsFilter && currentSafeProjection == null && session.items.isNotEmpty()
-    LaunchedEffect(session, active, session.demandRevision) {
-        if (!active) return@LaunchedEffect
+    // 正在快速滚动时，暂缓尚未进入视口的预取站点启动网络请求与图片句柄，停稳或进屏后立即放行。
+    val canLoadFeed = active && (inViewport || !scrollingFast)
+    val canHoldImages = active && (inViewport || (rows.isNotEmpty() && !scrollingFast))
+    LaunchedEffect(session, canLoadFeed, session.demandRevision) {
+        if (!canLoadFeed) return@LaunchedEffect
         val interactive = session.consumePendingRetry()
         if (interactive || session.needsRefresh || session.items.isEmpty() || session.error != null) {
             load(retry = interactive)
@@ -725,15 +752,17 @@ private fun HomeShelf(
     val needsImages by remember(session, rows) {
         derivedStateOf { rows.any { it.optString("cover").startsWith("https://") } }
     }
-    LaunchedEffect(session, active, needsImages, imagesRetry) {
-        if (!active || !needsImages) return@LaunchedEffect
+    LaunchedEffect(session, canHoldImages, needsImages, imagesRetry) {
+        if (!canHoldImages || !needsImages) return@LaunchedEffect
         imagesFailed = false
         var localHandle: SourceImages? = null
         try {
-            receiveHandle(context, { s, r -> s.sourceImages(id, store, r) }) {
-                localHandle = it
-                images = it
-                imagesFailed = false
+            discoverImageHandleGate.withPermit {
+                receiveHandle(context, { s, r -> s.sourceImages(id, store, r) }) {
+                    localHandle = it
+                    images = it
+                    imagesFailed = false
+                }
             }
             awaitCancellation()
         } catch (e: CancellationException) {
@@ -749,31 +778,55 @@ private fun HomeShelf(
         }
     }
     val catalog = home.catalog.orEmpty()
+    val shelfPhase = when {
+        rows.isNotEmpty() -> DiscoverShelfPhase.Ready
+        session.error == "这个站点需要登录后才能浏览" -> DiscoverShelfPhase.Login
+        session.error != null -> DiscoverShelfPhase.Error
+        filtering || session.restoring || session.loading || (session.needsRefresh && !session.automaticPaused) ->
+            DiscoverShelfPhase.Loading
+        else -> DiscoverShelfPhase.Empty
+    }
+    val motionOn = com.holyvideo.app.ui.compose.rememberAnimatorScale() > 0f
+    val phaseFadeMs = if (motionOn) com.holyvideo.app.shell.MotionPace.tweenMs(180) else 0
+    val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    val aspect = spec.aspect.coerceIn(0.45f, 2.4f)
+    val (targetWidthPx, targetHeightPx) = decodeTargets[spec.columns] ?: remember(configuration.screenWidthDp, density.density, spec.columns, aspect) {
+        val gapPx = with(density) { 8.dp.toPx() }
+        val rowWidthPx = with(density) { (configuration.screenWidthDp.dp - 48.dp).toPx() }.coerceAtLeast(1f)
+        val tileWidthPx = ((rowWidthPx - gapPx * (spec.columns - 1)) / spec.columns.coerceAtLeast(1)).coerceAtLeast(1f)
+        val tileHeightPx = tileWidthPx / aspect
+        bucketDecodePx((tileWidthPx * 1.5f).toInt()) to bucketDecodePx((tileHeightPx * 1.5f).toInt())
+    }
     CatalogGlassPanel(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp),
         cornerRadius = CardDefaults.CornerRadius,
     ) {
         CardHeader()
-        if (rows.isEmpty()) {
-            when {
-                session.error == "这个站点需要登录后才能浏览" -> Column(
+        AnimatedContent(
+            targetState = shelfPhase,
+            transitionSpec = { fadeIn(tween(phaseFadeMs)) togetherWith fadeOut(tween(phaseFadeMs)) },
+            label = "discoverShelfPhase",
+        ) { phase ->
+            when (phase) {
+                DiscoverShelfPhase.Login -> Column(
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                ) { SourceReadFailure(id, requireNotNull(session.error), prefs, retry) }
-                session.error != null -> Row(
+                ) { SourceReadFailure(id, session.error.orEmpty(), prefs, retry) }
+                DiscoverShelfPhase.Error -> Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        prefs.tr(requireNotNull(session.error)),
+                        prefs.tr(session.error.orEmpty()),
                         modifier = Modifier.weight(1f),
                         style = MiuixTheme.textStyles.body2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
                     TextButton(onClick = retry) { Text(prefs.tr("重试")) }
                 }
-                filtering || session.restoring || session.loading || (session.needsRefresh && !session.automaticPaused) ->
+                DiscoverShelfPhase.Loading ->
                     DiscoverShelfSkeletonContent(columns = spec.columns, aspect = spec.aspect, live = live)
-                else -> Column(
+                DiscoverShelfPhase.Empty -> Column(
                     modifier = Modifier.fillMaxWidth().padding(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -784,55 +837,46 @@ private fun HomeShelf(
                     )
                     TextButton(onClick = retry) { Text(prefs.tr("重试")) }
                 }
-            }
-        } else {
-            val visibleRows = rows.take(spec.columns)
-            BoxWithConstraints(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 4.dp, bottom = 12.dp),
-            ) {
-                val density = LocalDensity.current
-                val aspect = spec.aspect.coerceIn(0.45f, 2.4f)
-                val (targetWidthPx, targetHeightPx) = remember(maxWidth, density.density, spec.columns, aspect) {
-                    val gapPx = with(density) { 8.dp.toPx() }
-                    val rowWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-                    val tileWidthPx = ((rowWidthPx - gapPx * (spec.columns - 1)) / spec.columns.coerceAtLeast(1)).coerceAtLeast(1f)
-                    val tileHeightPx = tileWidthPx / aspect
-                    bucketDecodePx((tileWidthPx * 1.5f).toInt()) to bucketDecodePx((tileHeightPx * 1.5f).toInt())
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    visibleRows.forEach { row ->
-                        key(row.optString("id")) {
-                            DiscoverWorkTile(
-                                modifier = Modifier.weight(1f),
-                                store = store,
-                                prefs = prefs,
-                                site = site,
-                                catalog = catalog,
-                                row = row,
-                                images = images,
-                                imagesFailed = imagesFailed,
-                                onImagesRetry = {
-                                    imagesFailed = false
-                                    imagesRetry++
-                                },
-                                progress = progress,
-                                translated = home.translation.enabled(prefs),
-                                spec = spec,
-                                live = live,
-                                kind = kind,
-                                targetWidthPx = targetWidthPx,
-                                targetHeightPx = targetHeightPx,
-                                changed = changed,
-                                openExisting = { source, work -> open(source, JSONObject().put("id", work)) },
-                                open = { row -> selected = null; open(id, row) },
-                                onLongClick = { selected = row },
-                            )
+                DiscoverShelfPhase.Ready -> {
+                    val visibleRows = rows.take(spec.columns)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                            .padding(top = 4.dp, bottom = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        visibleRows.forEach { row ->
+                            key(row.optString("id")) {
+                                DiscoverWorkTile(
+                                    modifier = Modifier.weight(1f),
+                                    store = store,
+                                    prefs = prefs,
+                                    site = site,
+                                    catalog = catalog,
+                                    row = row,
+                                    images = images,
+                                    imagesFailed = imagesFailed,
+                                    onImagesRetry = {
+                                        imagesFailed = false
+                                        imagesRetry++
+                                    },
+                                    progress = progress,
+                                    translated = home.translation.enabled(prefs),
+                                    spec = spec,
+                                    live = live,
+                                    kind = kind,
+                                    targetWidthPx = targetWidthPx,
+                                    targetHeightPx = targetHeightPx,
+                                    changed = changed,
+                                    openExisting = { source, work -> open(source, JSONObject().put("id", work)) },
+                                    open = { row -> selected = null; open(id, row) },
+                                    onLongClick = { selected = row },
+                                )
+                            }
                         }
+                        repeat(spec.columns - visibleRows.size) { Spacer(Modifier.weight(1f)) }
                     }
-                    repeat(spec.columns - visibleRows.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
@@ -880,11 +924,30 @@ private fun DiscoverWorkTile(
     val coverTag = duration.ifBlank {
         if (pages > 0) prefs.tr("{value0} 页", mapOf("value0" to pages.toString())) else row.optString("badge")
     }
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val motionOn = com.holyvideo.app.ui.compose.rememberAnimatorScale() > 0f
+    val tileScale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (pressed && motionOn) 0.97f else 1f,
+        animationSpec = if (motionOn) {
+            androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 700f)
+        } else {
+            androidx.compose.animation.core.snap()
+        },
+        label = "discoverTileScale",
+    )
     Column(
-        modifier = modifier.combinedClickable(
-            onClick = { origin.capture(); open(row) },
-            onLongClick = onLongClick,
-        ),
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = tileScale
+                scaleY = tileScale
+            }
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                onClick = { origin.capture(); open(row) },
+                onLongClick = onLongClick,
+            ),
     ) {
         Box(
             modifier = Modifier

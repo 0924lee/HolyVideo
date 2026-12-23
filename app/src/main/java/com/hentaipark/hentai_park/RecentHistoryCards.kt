@@ -1,6 +1,7 @@
 package com.hentaipark.hentai_park
 
 import com.holyvideo.app.R
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -144,8 +145,19 @@ internal fun RecentHistoryCards(
                     .padding(bottom = 12.dp),
                 cornerRadius = CardDefaults.CornerRadius,
             ) {
+                val motionOn = com.holyvideo.app.ui.compose.rememberAnimatorScale() > 0f
+                val sizeSpec = if (motionOn) {
+                    androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntSize>(
+                        com.holyvideo.app.shell.MotionPace.tweenMs(200),
+                    )
+                } else {
+                    androidx.compose.animation.core.snap()
+                }
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp)
+                        .animateContentSize(sizeSpec),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     visibleRows.chunked(columns).forEach { chunk ->

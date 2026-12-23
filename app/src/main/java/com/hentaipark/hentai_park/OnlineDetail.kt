@@ -107,10 +107,8 @@ internal fun OnlinePicture(images:SourceImages?,url:String,title:String,prefs:Re
             bitmap == null && effectiveFailed && failureContent!=null -> failureContent()
             bitmap == null && effectiveFailed->TextButton(onClick=retryAction){Text(prefs.tr("重试"))}
             bitmap==null->{
-                val show by produceState(!cover, url, attempt) {
-                    if (cover) { delay(150);value=true }
-                }
-                if (show) CircularProgressIndicator(Modifier.size(24.dp))
+                // 封面在滚动列表里常有多张并行加载；用静态占位底色避免多个无限旋转动画逐帧脏化玻璃采样层。
+                if (!cover) CircularProgressIndicator(Modifier.size(24.dp))
             }
             cover->{
                 LoadedCover(bitmap, title, prefs, sourceBlurred, origin?.detail == true || result?.reused == true || preview != null)

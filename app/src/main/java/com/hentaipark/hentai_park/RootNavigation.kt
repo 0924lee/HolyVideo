@@ -51,6 +51,29 @@ internal fun RootNavigation(selected: Int, tr: (String) -> String, select: (Int)
     val icon: @Composable (Int) -> Unit = { i -> Icon(painterResource(if(i==selected) activeIcons[i] else rootIcons[i]), contentDescription = null) }
     if (rail) {
         val railBackdrop = LocalParkBackgroundBackdrop.current ?: LocalCatalogPageBackdrop.current
+        val railMotion = rememberAnimatorScale() > 0f
+        val railDensity = LocalDensity.current
+        val railShift = remember { Animatable(0f) }
+        val railAlpha = remember { Animatable(1f) }
+        var prevRailTab by remember { mutableIntStateOf(selected) }
+        LaunchedEffect(selected) {
+            val prev = prevRailTab
+            prevRailTab = selected
+            if (prev == selected) return@LaunchedEffect
+            if (!railMotion) {
+                railShift.snapTo(0f)
+                railAlpha.snapTo(1f)
+                return@LaunchedEffect
+            }
+            val dir = parkTabDirection(prev, selected)
+            val travel = with(railDensity) { 20.dp.toPx() }
+            railShift.snapTo(dir * travel)
+            railAlpha.snapTo(0.72f)
+            coroutineScope {
+                launch { railShift.animateTo(0f, pacedCatalogSpring()) }
+                launch { railAlpha.animateTo(1f, pacedCatalogSpring()) }
+            }
+        }
         Row(Modifier.fillMaxSize().statusBarsPadding()) {
             ParkRootSideRail(
                 selected = selected,
@@ -59,7 +82,17 @@ internal fun RootNavigation(selected: Int, tr: (String) -> String, select: (Int)
                 badges = badges,
                 backdrop = railBackdrop,
             )
-            Box(Modifier.weight(1f).fillMaxHeight().navigationBarsPadding()) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .navigationBarsPadding()
+                    .graphicsLayer {
+                        clip = true
+                        translationY = railShift.value
+                        alpha = railAlpha.value
+                    },
+            ) {
                 CompositionLocalProvider(LocalRootContentBottomInset provides 0.dp) { content() }
             }
         }
