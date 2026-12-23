@@ -154,8 +154,7 @@ internal fun DiscoverPage(
         configuration.fontScale,
         density.density,
         prefs.locale,
-        activeScope,
-    ) { mutableIntStateOf(headerHeightPx.intValue) }
+    ) { mutableIntStateOf(0) }
 
     val pageBackdrop = LocalParkBackgroundBackdrop.current ?: LocalCatalogPageBackdrop.current
     val discoverContentBackdrop = rememberCatalogBackdrop()

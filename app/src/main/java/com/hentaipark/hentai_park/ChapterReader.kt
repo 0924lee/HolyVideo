@@ -111,26 +111,78 @@ internal fun calculateCropSampleSize(
     return sample
 }
 
+internal data class DecodedImage(
+    val bitmap: Bitmap,
+    val sampleSize: Int,
+    val cappedByBudget: Boolean,
+    val sourceWidth: Int,
+    val sourceHeight: Int,
+) {
+    /** 原图未降采样或已受最大像素预算限制（无法再解得更清晰）。 */
+    val isFullQuality: Boolean get() = sampleSize <= 1 || cappedByBudget
+}
+
+internal data class SamplePlan(val sampleSize: Int, val cappedByBudget: Boolean)
+
+internal fun calculateSamplePlan(
+    outWidth: Int,
+    outHeight: Int,
+    targetWidthPx: Int,
+    targetHeightPx: Int,
+    maxPixels: Long = 16_000_000L,
+): SamplePlan {
+    if (outWidth <= 0 || outHeight <= 0) return SamplePlan(1, false)
+    var sample = 1
+    if (targetWidthPx > 0 && targetHeightPx > 0) {
+        while (true) {
+            val next = sample * 2
+            val nextW = outWidth / next
+            val nextH = outHeight / next
+            if (nextW >= targetWidthPx && nextH >= targetHeightPx) {
+                sample = next
+            } else {
+                break
+            }
+        }
+    }
+    var capped = false
+    while (outWidth.toLong() * outHeight / sample / sample > maxPixels) {
+        sample *= 2
+        capped = true
+    }
+    return SamplePlan(sample, capped)
+}
+
+internal fun readBitmapInfoForTarget(
+    path: String,
+    targetWidthPx: Int,
+    targetHeightPx: Int,
+    maxPixels: Long = 16_000_000L,
+): DecodedImage? {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, options)
+    val srcW = options.outWidth
+    val srcH = options.outHeight
+    if (srcW <= 0 || srcH <= 0) return null
+    val plan = calculateSamplePlan(srcW, srcH, targetWidthPx, targetHeightPx, maxPixels)
+    options.inJustDecodeBounds = false
+    options.inSampleSize = plan.sampleSize
+    val bitmap = BitmapFactory.decodeFile(path, options) ?: return null
+    return DecodedImage(
+        bitmap = bitmap,
+        sampleSize = plan.sampleSize,
+        cappedByBudget = plan.cappedByBudget,
+        sourceWidth = srcW,
+        sourceHeight = srcH,
+    )
+}
+
 internal fun readBitmapForTarget(
     path: String,
     targetWidthPx: Int,
     targetHeightPx: Int,
     maxPixels: Long = 16_000_000L,
-): Bitmap? {
-    if (targetWidthPx <= 0 || targetHeightPx <= 0) return readBitmap(path, maxPixels)
-    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeFile(path, options)
-    if (options.outWidth <= 0 || options.outHeight <= 0) return null
-    options.inJustDecodeBounds = false
-    options.inSampleSize = calculateCropSampleSize(
-        outWidth = options.outWidth,
-        outHeight = options.outHeight,
-        targetWidthPx = targetWidthPx,
-        targetHeightPx = targetHeightPx,
-        maxPixels = maxPixels,
-    )
-    return BitmapFactory.decodeFile(path, options)
-}
+): Bitmap? = readBitmapInfoForTarget(path, targetWidthPx, targetHeightPx, maxPixels)?.bitmap
 
 internal fun decode(pages: ChapterImages, index: Int, crop: Boolean, request: Request): Bitmap {
     repeat(2) {

@@ -468,7 +468,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                 if(refreshing)return
                 if(tab==0) {
                     if (prefs.dataSaver) return
-                    shelves.previews.clear();shelves.catalog=null;shelves.revision++;retry++
+                    shelves.previews.clear();shelves.projections.clear();shelves.catalog=null;shelves.revision++;retry++
                     // 发现页本身由 shelves.retry 重新拉取；短暂保持刷新状态让指示器完整展示并收回。
                     refreshing=true
                     scope.launch {

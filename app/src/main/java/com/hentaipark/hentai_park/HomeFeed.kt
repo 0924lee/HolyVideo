@@ -22,8 +22,11 @@ internal class HomeFeed(val arguments: String, private val store: ProgressStore?
         items.clear()
         firstBatchSize = 0
         previewing = false
+        batchVersion++
     }
     val items = mutableStateListOf<JSONObject>()
+    var batchVersion by mutableIntStateOf(0)
+        private set
     var firstBatchSize by mutableIntStateOf(0)
         private set
     private val seen = mutableSetOf<String>()
@@ -56,6 +59,7 @@ internal class HomeFeed(val arguments: String, private val store: ProgressStore?
             firstBatchSize = 0
             more = true
             restartRequired = false
+            batchVersion++
         }
         loading = true
         error = null
@@ -72,6 +76,7 @@ internal class HomeFeed(val arguments: String, private val store: ProgressStore?
                         items.addAll(cached)
                         firstBatchSize = cached.size
                         previewing = true
+                        batchVersion++
                     }
                 }
                 restoring = false
@@ -80,8 +85,9 @@ internal class HomeFeed(val arguments: String, private val store: ProgressStore?
                 val args = JSONArray(arguments)
                 args.getJSONObject(1).put("page", page).put("offset", offset).put("cursor", cursor)
                 val body = reader.homePage(context, source, args.toString(), interactive = retry)
-                // 页面不可见时允许取消解析结果，去重和游标只在回到主线程后一起推进。
-                val (result, raw) = withContext(Dispatchers.Default) {
+                val seenSnapshot = seen.toSet()
+                // 页面不可见时允许取消解析结果；后台完成预去重，主线程复核 seen 并原子提交。
+                val (result, rawCount, candidates) = withContext(Dispatchers.Default) {
                     val doc = JSONObject(body)
                     val rows = buildList {
                         for (section in doc.optJSONArray("sections").objects()) {
@@ -89,15 +95,33 @@ internal class HomeFeed(val arguments: String, private val store: ProgressStore?
                         }
                         addAll(doc.optJSONArray("items").objects())
                     }
-                    doc to rows
+                    val localSeen = HashSet<String>(seenSnapshot.size + rows.size)
+                    localSeen.addAll(seenSnapshot)
+                    val filtered = ArrayList<Pair<String, JSONObject>>(rows.size)
+                    for (row in rows) {
+                        val id = row.optString("id")
+                        if (id.isNotBlank() && localSeen.add(id)) {
+                            filtered.add(id to row)
+                        }
+                    }
+                    Triple(doc, rows.size, filtered)
                 }
-                val fresh = raw.filter { it.optString("id").let { id -> id.isNotBlank() && seen.add(id) } }
+                val fresh = ArrayList<JSONObject>(candidates.size)
+                for ((id, row) in candidates) {
+                    if (seen.add(id)) fresh.add(row)
+                }
                 val firstBatch = firstBatchSize == 0 || previewing
+                var changed = false
                 if (previewing && (fresh.isNotEmpty() || !result.optBoolean("hasNext"))) {
                     replacingPreview()
                     discardPreview()
+                    changed = true
                 }
-                items.addAll(fresh)
+                if (fresh.isNotEmpty()) {
+                    items.addAll(fresh)
+                    changed = true
+                }
+                if (changed) batchVersion++
                 if (firstBatchSize == 0) firstBatchSize = fresh.size
                 more = result.optBoolean("hasNext")
                 cursor = result.optString("cursor").takeUnless { result.isNull("cursor") }
@@ -107,7 +131,7 @@ internal class HomeFeed(val arguments: String, private val store: ProgressStore?
                     error = "分页链接无效"
                     return
                 }
-                offset += raw.size
+                offset += rawCount
                 page++
                 if (firstBatch && (!more || fresh.isNotEmpty())) {
                     snapshot?.let { HomeSnapshots.save(context, it, fresh) }
@@ -127,6 +151,7 @@ internal class HomeFeed(val arguments: String, private val store: ProgressStore?
                 firstBatchSize = 0
                 previewing = false
                 restartRequired = true
+                batchVersion++
                 snapshot?.let { HomeSnapshots.save(context, it, emptyList()) }
                 snapshot = null
             }

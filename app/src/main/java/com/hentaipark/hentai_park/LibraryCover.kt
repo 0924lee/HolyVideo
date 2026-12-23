@@ -100,10 +100,10 @@ internal fun LibraryCover(
                             try {
                                 loader.load(cover, request).use { asset ->
                                     val path = asset.path()
-                                    fun decode() = readBitmapForTarget(path, targetWidthPx, targetHeightPx)
+                                    fun decode() = readBitmapInfoForTarget(path, targetWidthPx, targetHeightPx)
                                         ?: run { asset.invalidate(); throw java.io.IOException() }
                                     withContext(coverDecodeDispatcher) {
-                                        memory?.load(
+                                        memory?.loadImage(
                                             key = CoverKey(source, "", cover),
                                             row = null,
                                             loader = loader,
@@ -111,7 +111,7 @@ internal fun LibraryCover(
                                             minWidthPx = targetWidthPx,
                                             minHeightPx = targetHeightPx,
                                             decode = ::decode,
-                                        ) ?: CoverLoad(decode(), false)
+                                        ) ?: decode().let { CoverLoad(it.bitmap, false, it.isFullQuality) }
                                     }
                                 }
                             } catch (cancel: CancellationException) { throw cancel }

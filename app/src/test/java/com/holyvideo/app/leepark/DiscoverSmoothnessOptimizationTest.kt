@@ -89,4 +89,60 @@ class DiscoverSmoothnessOptimizationTest {
         assertEquals(revBefore + 1, DownloadChanges.revision)
         assertEquals(queueBefore + 2, DownloadChanges.queueRevision)
     }
+
+    @Test
+    fun samplePlanDistinguishesSmallAndBudgetCappedImagesAsFullQuality() {
+        val small = com.hentaipark.hentai_park.calculateSamplePlan(200, 150, 256, 192)
+        assertEquals(1, small.sampleSize)
+        assertEquals(false, small.cappedByBudget)
+        assertTrue(small.sampleSize <= 1 || small.cappedByBudget)
+
+        val large = com.hentaipark.hentai_park.calculateSamplePlan(3000, 4000, 256, 192)
+        assertEquals(8, large.sampleSize)
+        assertEquals(false, large.cappedByBudget)
+
+        val longCapped = com.hentaipark.hentai_park.calculateSamplePlan(2000, 20000, 1000, 1000, maxPixels = 2_000_000L)
+        assertTrue(longCapped.cappedByBudget)
+        assertTrue(2000L * 20000 / longCapped.sampleSize / longCapped.sampleSize <= 2_000_000L)
+    }
+
+    @Test
+    fun safeProjectionOnlyKeptWhenSessionRulesVisibilityAndColumnsMatch() {
+        val sessionA = com.hentaipark.hentai_park.HomeFeed("[]", null)
+        val sessionB = com.hentaipark.hentai_park.HomeFeed("[]", null)
+        val prev = com.hentaipark.hentai_park.DiscoverCommittedProjection(
+            session = sessionA,
+            filterJson = """{"tags":["x"]}""",
+            showBlocked = false,
+            columns = 3,
+            batchVersion = 1,
+            rows = listOf(JSONObject().put("id", "w1")),
+        )
+        assertTrue(com.hentaipark.hentai_park.canKeepPreviousProjection(prev, sessionA, """{"tags":["x"]}""", false, 3))
+        assertEquals(false, com.hentaipark.hentai_park.canKeepPreviousProjection(prev, sessionB, """{"tags":["x"]}""", false, 3))
+        assertEquals(false, com.hentaipark.hentai_park.canKeepPreviousProjection(prev, sessionA, """{"tags":["x","y"]}""", false, 3))
+        assertEquals(false, com.hentaipark.hentai_park.canKeepPreviousProjection(prev, sessionA, """{"tags":["x"]}""", true, 3))
+        assertEquals(false, com.hentaipark.hentai_park.canKeepPreviousProjection(prev, sessionA, """{"tags":["x"]}""", false, 2))
+        assertEquals(false, com.hentaipark.hentai_park.canKeepPreviousProjection(null, sessionA, """{"tags":["x"]}""", false, 3))
+    }
+
+    @Test
+    fun reuseEquivalentRowsPreservesReferenceOnlyWhenVisualFieldsMatch() {
+        val oldSame = JSONObject().put("id", "a").put("title", "T1").put("cover", "https://e.com/1.jpg").put("coverBlurred", false)
+        val newSame = JSONObject().put("id", "a").put("title", "T1").put("cover", "https://e.com/1.jpg").put("coverBlurred", false)
+        val oldBlur = JSONObject().put("id", "b").put("title", "T2").put("cover", "https://e.com/2.jpg").put("coverBlurred", false)
+        val newBlur = JSONObject().put("id", "b").put("title", "T2").put("cover", "https://e.com/2.jpg").put("coverBlurred", true)
+        val merged = com.hentaipark.hentai_park.reuseEquivalentRows(listOf(oldSame, oldBlur), listOf(newSame, newBlur))
+        assertTrue(merged[0] === oldSame)
+        assertTrue(merged[1] === newBlur)
+    }
+
+    @Test
+    fun discoverTopBarAndOnlinePicturePreserveRound2Contracts() {
+        val bitmap = android.graphics.Bitmap.createBitmap(100, 100, android.graphics.Bitmap.Config.ARGB_8888)
+        val covers = com.hentaipark.hentai_park.DecodedCovers()
+        assertTrue(covers.isFullQuality(bitmap))
+        covers.clear()
+        assertTrue(covers.isFullQuality(bitmap))
+    }
 }

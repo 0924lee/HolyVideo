@@ -26,14 +26,14 @@ import uniffi.park_ffi.BrowseMethod
 import uniffi.park_ffi.SourceImages
 
 @Suppress("DEPRECATION")
-internal fun readPreviewBitmap(
+internal fun readPreviewBitmapInfo(
     path: String,
     thumb: JSONObject?,
     targetWidthPx: Int = 0,
     targetHeightPx: Int = 0,
-): android.graphics.Bitmap? {
+): DecodedImage? {
     if (thumb == null || !thumb.has("offsetX") && !thumb.has("offsetY")) {
-        return readBitmapForTarget(path, targetWidthPx, targetHeightPx)
+        return readBitmapInfoForTarget(path, targetWidthPx, targetHeightPx)
     }
     val x = thumb.optInt("offsetX")
     val y = thumb.optInt("offsetY")
@@ -41,13 +41,21 @@ internal fun readPreviewBitmap(
     val height = thumb.optInt("height")
     if (x < 0 || y < 0 || width <= 0 || height <= 0) return null
     val decoder = BitmapRegionDecoder.newInstance(path, false)
-    return try {
+    val bmp = try {
         if (width > decoder.width - x || height > decoder.height - y) null
         else decoder.decodeRegion(Rect(x, y, x + width, y + height), null)
     } finally {
         decoder.recycle()
-    }
+    } ?: return null
+    return DecodedImage(bmp, sampleSize = 1, cappedByBudget = false, sourceWidth = bmp.width, sourceHeight = bmp.height)
 }
+
+internal fun readPreviewBitmap(
+    path: String,
+    thumb: JSONObject?,
+    targetWidthPx: Int = 0,
+    targetHeightPx: Int = 0,
+): android.graphics.Bitmap? = readPreviewBitmapInfo(path, thumb, targetWidthPx, targetHeightPx)?.bitmap
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
