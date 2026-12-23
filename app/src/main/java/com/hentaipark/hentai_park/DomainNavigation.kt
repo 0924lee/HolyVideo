@@ -72,7 +72,7 @@ internal fun HomeBar(
     val measure = rememberTextMeasurer()
     val labelStyle = MaterialTheme.typography.labelLarge
     val subscriptions = prefs.tr("订阅")
-    val brandWidth = with(density) { measure.measure("HentaiPark", labelStyle).size.width.toDp() } + 16.dp
+    val brandWidth = with(density) { measure.measure("HolyVideo", labelStyle).size.width.toDp() } + 16.dp
     val subscriptionWidth = with(density) { measure.measure(subscriptions, labelStyle).size.width.toDp() } + 40.dp
 
     ParkHeaderGlass {
@@ -98,7 +98,7 @@ internal fun HomeBar(
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Text(
-                    text = "HentaiPark",
+                    text = "HolyVideo",
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                     softWrap = false,
@@ -404,7 +404,6 @@ internal fun HomeScopeSheet(
     ModalBottomSheet(
         onDismissRequest = { if (!saving) dismiss() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = colors.surfaceContainerHigh,
     ) {
         Column(
             modifier = Modifier
@@ -421,7 +420,6 @@ internal fun HomeScopeSheet(
                 Text(
                     prefs.tr("筛选"),
                     style = MaterialTheme.typography.titleLarge,
-                    fontFamily = FontFamily.Serif,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )

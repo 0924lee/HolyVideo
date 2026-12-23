@@ -97,7 +97,7 @@ internal fun HistoryPage(store: ProgressStore, prefs: ReaderPreferences, works: 
         if (p.pageCount > 0 || p.position != null || row.media in setOf("video", "voice")) resume(row) else details(row)
     }
     BackHandler(selecting) { cancelSelection() }
-    val locale = remember(prefs.language) { prefs.language.takeIf { it.isNotBlank() }?.let(Locale::forLanguageTag) ?: Locale.getDefault() }
+    val locale = remember(prefs.copy.locale()) { Locale.forLanguageTag(prefs.copy.locale()) }
     val dates = remember(locale) { DateFormat.getDateInstance(DateFormat.MEDIUM, locale) }
     val times = remember(locale) { java.text.SimpleDateFormat("HH:mm", locale) }
     Row(Modifier.fillMaxWidth().padding(horizontal = ParkGap.iconEdge), verticalAlignment = Alignment.CenterVertically) {

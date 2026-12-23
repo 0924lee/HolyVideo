@@ -151,6 +151,20 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, review: (List<uniffi.park_f
     BackHandler(onBack = ::closePage)
     val canEdit = !saving && probe == null && !batchBusy && !checking && !loading
     val phone = LocalConfiguration.current.smallestScreenWidthDp < 600
+    fun checkNow() {
+        if (checking) return
+        checking = true
+        updateNotice = null
+        scope.launch {
+            try {
+                val (changes, notice) = checkInstalledPlugins(context, prefs)
+                updateNotice = notice
+                if (changes.isNotEmpty()) review(changes)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { updateNotice = "部分站点更新失败" }
+            finally { checking = false }
+        }
+    }
     if (settings) {
         SettingsScrollPage(prefs, prefs.tr("站点设置"), ::closePage) {
             if (failed) Failure("站点加载失败，请重试", prefs::tr) { failed = false; revision++ }
@@ -187,30 +201,6 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, review: (List<uniffi.park_f
                 supportingContent = { Text(prefs.tr("按内容质量、站点口碑和接入完整度推荐排列。")) },
                 leadingContent = { Icon(painterResource(R.drawable.restore_order), null) },
                 modifier = Modifier.clickable(enabled = canEdit && sites.isNotEmpty()) { confirmReset = true })
-            Text(prefs.tr("检查更新"), style = MaterialTheme.typography.titleMedium)
-            ListItem(headlineContent={ Text(prefs.tr("启动时检查插件更新")) },
-                supportingContent={ Text(prefs.tr("启动时检查官方和第三方插件，确认后才安装。")) },
-                trailingContent={ Switch(prefs.autoSourceUpdates,onCheckedChange={ enabled ->
-                    scope.launch {
-                        try { prefs.updateChecks(false, enabled) }
-                        catch (e: CancellationException) { throw e }
-                        catch (_: Exception) { updateNotice="保存失败，请重试" }
-                    }
-                }) })
-            ParkTool(prefs.tr(if (checking) "正在检查更新…" else "立即检查更新"), R.drawable.refresh_action, !checking) {
-                checking=true
-                updateNotice=null
-                scope.launch {
-                    try {
-                        val (changes, notice) = checkInstalledPlugins(context,prefs)
-                        updateNotice=notice
-                        if (changes.isNotEmpty()) review(changes)
-                    } catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { updateNotice="部分站点更新失败" }
-                    finally { checking=false }
-                }
-            }
-            updateNotice?.let { Text(prefs.tr(it)) }
         }
     } else SettingsLayout(prefs, prefs.tr("站点管理"), ::closePage, backEnabled = !batchBusy, actions = {
         IconButton(onClick = { adding = true }, enabled = canEdit && !managing) {
@@ -251,6 +241,33 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, review: (List<uniffi.park_f
         if (probe != null || checking || (loading && sites.isEmpty())) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (failed) Failure("站点加载失败，请重试", prefs::tr) { failed = false; revision++ }
         LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 24.dp)) {
+            if (!managing) item(key = "plugin-update-settings") {
+                Box(Modifier.fillMaxWidth().padding(horizontal = ParkGap.page, vertical = 6.dp)) {
+                    SettingsGroup {
+                        SettingsSwitch(
+                            title = prefs.tr("启动时检查插件更新"),
+                            checked = prefs.autoSourceUpdates,
+                            enabled = canEdit,
+                            detail = prefs.tr("每次启动检查官方插件，有更新时提示，确认后才安装。"),
+                        ) { enabled ->
+                            updateNotice = null
+                            scope.launch {
+                                try { prefs.updateSourceChecks(enabled) }
+                                catch (e: CancellationException) { throw e }
+                                catch (_: Exception) { updateNotice = "保存失败，请重试" }
+                            }
+                        }
+                        SettingsDivider()
+                        SettingsInset {
+                            ParkTool(
+                                label = prefs.tr(if (checking) "正在检查更新…" else "立即检查更新"),
+                                icon = R.drawable.refresh_action,
+                                enabled = canEdit && !checking,
+                            ) { checkNow() }
+                        }
+                    }
+                }
+            }
             if (!managing && visibleSites.size > 1) item {
                 Text(prefs.tr("拖动修改保存的站点顺序。测速只临时调整显示，恢复原显示顺序后按此排列。"),
                     Modifier.padding(horizontal = 16.dp, vertical = 6.dp),

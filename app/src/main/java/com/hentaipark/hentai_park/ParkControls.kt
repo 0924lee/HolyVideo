@@ -116,9 +116,14 @@ internal fun InlineLoading() {
 
 @Composable
 internal fun RowScope.ParkBarTitle(title: String, modifier: Modifier = Modifier) {
-    Text(title, modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge,
-        fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold,
-        maxLines = 1, overflow = TextOverflow.Ellipsis)
+    // 与宿主 HolyPage / GlassTopAppBar 标题同一字阶（Miuix title2），不再叠加旧版衬线字体与额外字重。
+    Text(
+        title,
+        modifier.weight(1f).semantics { heading() },
+        style = MaterialTheme.typography.titleLarge,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @Composable

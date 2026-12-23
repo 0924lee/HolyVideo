@@ -64,7 +64,6 @@ internal fun TextTranslationSheet(
             Text(
                 prefs.tr("划词翻译"),
                 style = MaterialTheme.typography.titleMedium,
-                fontFamily = FontFamily.Serif,
                 fontWeight = FontWeight.SemiBold,
             )
             Column(

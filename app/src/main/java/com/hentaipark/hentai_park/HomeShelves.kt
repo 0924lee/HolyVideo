@@ -139,7 +139,7 @@ internal fun LazyListScope.homeShelves(home: HomeShelves, store: ProgressStore, 
                 val stacked = config.screenWidthDp / config.fontScale < 300
                 val title = prefs.tr(domainNames.getValue(category))
                 if (stacked) Text(title, Modifier.padding(horizontal = ParkGap.page),
-                    style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold)
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -148,7 +148,6 @@ internal fun LazyListScope.homeShelves(home: HomeShelves, store: ProgressStore, 
                         text = title,
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.titleMedium,
-                        fontFamily = FontFamily.Serif,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
@@ -447,7 +446,7 @@ private fun ShelfPlaceholder(prefs: ReaderPreferences, aspect: Float, showText: 
 @Composable
 internal fun workTileTitleStyle(width: Dp) =
     (if (width >= 136.dp) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall)
-        .copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium)
+        .copy( fontWeight = FontWeight.Medium)
 
 private fun shelfWidth(available: Dp, columns: Int): Dp =
     ((available - ParkGap.page * 2 - ParkGap.s * (columns - 1)) / columns).coerceAtLeast(48.dp)

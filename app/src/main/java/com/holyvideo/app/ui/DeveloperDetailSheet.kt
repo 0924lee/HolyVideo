@@ -63,6 +63,9 @@ internal object DeveloperDetailSheet {
             setContent {
                 // Stored appearance, not the play bar's forced dark chrome.
                 HolyTheme {
+                    com.holyvideo.app.ui.compose.HostLocalization(
+                        com.holyvideo.app.leepark.ParkLanguage.selected(activity),
+                    ) {
                     val sheet = GroupedSurface.card(MiuixTheme.colorScheme)
                     val view = LocalView.current
                     val radius = with(LocalDensity.current) { 28.dp.toPx() }
@@ -75,6 +78,7 @@ internal object DeveloperDetailSheet {
                         onOpenProfile = { openProfile(activity, developer) },
                         onClose = { dialog.dismiss() },
                     )
+                    }
                 }
             }
         }

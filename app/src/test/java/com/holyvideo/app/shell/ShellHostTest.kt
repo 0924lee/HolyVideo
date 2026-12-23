@@ -185,7 +185,7 @@ class ShellHostTest {
         assertTrue(source("AboutScreen.kt").contains("AboutBackdrop("))
         assertFalse(source("AboutScreen.kt").contains("CatalogWash"))
         assertFalse(source("AboutScreen.kt").contains("pageGlass"))
-        assertTrue(source("ThemeScreen.kt").contains("title = \"透明度\""))
+        assertTrue(source("ThemeScreen.kt").contains("title = hostTr(\"透明度\")"))
         assertTrue(source("ThemeScreen.kt").contains("SettingSliderRow("))
         assertTrue(pageShellSource.contains("slot.backdrop = layer"))
         assertFalse(pageShellSource.contains("backdrop = slot.backdrop"))

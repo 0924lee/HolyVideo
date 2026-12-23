@@ -162,9 +162,9 @@ private fun SourceImportHeader(state: SourceImportUi, onDismiss: () -> Unit) {
         SourceImportUi.Hidden -> ""
     }
     val title = when (state) {
-        is SourceImportUi.Loading -> "正在获取视频源信息…"
+        is SourceImportUi.Loading -> hostTr("正在获取视频源信息…")
         is SourceImportUi.Ready -> state.offer.name
-        is SourceImportUi.Failed -> "导入失败"
+        is SourceImportUi.Failed -> hostTr("导入失败")
         SourceImportUi.Hidden -> ""
     }
     Row(
@@ -181,7 +181,7 @@ private fun SourceImportHeader(state: SourceImportUi, onDismiss: () -> Unit) {
             )
             if (host.isNotBlank()) {
                 Text(
-                    "来自 " + host,
+                    hostTr("来自") + " " + host,
                     modifier = Modifier.padding(top = 4.dp),
                     color = colors.onSurfaceVariantSummary,
                     style = styles.footnote1,
@@ -190,7 +190,7 @@ private fun SourceImportHeader(state: SourceImportUi, onDismiss: () -> Unit) {
                 )
             }
         }
-        TextAction("关闭", onClick = onDismiss)
+        TextAction(hostTr("关闭"), onClick = onDismiss)
     }
 }
 
@@ -213,7 +213,7 @@ private fun SourceImportLoadingBody(state: SourceImportUi.Loading, onDismiss: ()
             modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
         )
         Box(Modifier.padding(top = 16.dp)) {
-            FullButton(label = "取消", onClick = onDismiss, enabled = true, primary = false)
+            FullButton(label = hostTr("取消"), onClick = onDismiss, enabled = true, primary = false)
         }
     }
 }
@@ -259,7 +259,7 @@ private fun SourceImportReadyBody(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    "来自 " + offer.sourceHost,
+                    hostTr("来自") + " " + offer.sourceHost,
                     color = colors.onSurfaceVariantSummary,
                     style = styles.footnote1,
                 )
@@ -282,7 +282,7 @@ private fun SourceImportReadyBody(
                 colors = cardColors,
             ) {
                 Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                    Text("签名状态", color = colors.onSurface, style = styles.body1)
+                    Text(hostTr("签名状态"), color = colors.onSurface, style = styles.body1)
                     Text(
                         offer.signatureLabel,
                         modifier = Modifier.padding(top = 4.dp),
@@ -291,7 +291,7 @@ private fun SourceImportReadyBody(
                     )
                     if (offer.capabilityTags.isNotEmpty()) {
                         Text(
-                            "支持功能",
+                            hostTr("支持功能"),
                             modifier = Modifier.padding(top = 12.dp),
                             color = colors.onSurface,
                             style = styles.body1,
@@ -316,7 +316,7 @@ private fun SourceImportReadyBody(
                     }
                     if (offer.originsLabel.isNotBlank()) {
                         Text(
-                            "访问域名",
+                            hostTr("访问域名"),
                             modifier = Modifier.padding(top = 12.dp),
                             color = colors.onSurface,
                             style = styles.body1,
@@ -331,14 +331,14 @@ private fun SourceImportReadyBody(
                 }
             }
             Text(
-                "确认导入后才会生效",
+                hostTr("确认导入后才会生效"),
                 modifier = Modifier.padding(top = 12.dp),
                 color = colors.onSurfaceVariantSummary,
                 style = styles.footnote1,
             )
             if (offer.sourceUrl.startsWith("http")) {
                 TextAction(
-                    "查看来源地址",
+                    hostTr("查看来源地址"),
                     emphasize = true,
                     onClick = {
                         runCatching {
@@ -358,8 +358,8 @@ private fun SourceImportReadyBody(
                 .padding(top = 16.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            FooterButton("取消", onClick = onDismiss)
-            FooterButton("导入并启用", onClick = onConfirm, primary = true)
+            FooterButton(hostTr("取消"), onClick = onDismiss)
+            FooterButton(hostTr("导入并启用"), onClick = onConfirm, primary = true)
         }
     }
 }
@@ -380,7 +380,7 @@ private fun SourceImportFailedBody(state: SourceImportUi.Failed, onDismiss: () -
             style = styles.body2,
         )
         Box(Modifier.padding(top = 16.dp)) {
-            FullButton(label = "知道了", onClick = onDismiss, primary = true)
+            FullButton(label = hostTr("知道了"), onClick = onDismiss, primary = true)
         }
     }
 }

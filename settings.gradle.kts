@@ -12,8 +12,6 @@ dependencyResolutionManagement {
         google()
         mavenCentral()
         maven { url = uri("https://jitpack.io") }
-        maven { url = uri("${settingsDir}/leepark/build/host/outputs/repo") }
-        maven { url = uri("https://storage.googleapis.com/download.flutter.io") }
     }
 }
 

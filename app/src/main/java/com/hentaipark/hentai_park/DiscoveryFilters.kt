@@ -264,7 +264,6 @@ internal fun DiscoveryFilters(source:String,feed:String,keyword:String,options:L
     ModalBottomSheet(
         onDismissRequest = { if (!saving) close() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(Modifier.fillMaxWidth().padding(horizontal = ParkGap.page), verticalAlignment = Alignment.CenterVertically) {
             Text(prefs.tr("筛选"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)

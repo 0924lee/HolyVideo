@@ -19,23 +19,31 @@ class LeeParkProcessTest {
     }
 
     @Test
-    fun manifestPutsLeeParkAloneInItsProcessAndOptsOutOfPredictiveBack() {
+    fun manifestPutsNativeLeeParkInItsProcessWithoutLegacyFlutterComponents() {
         val manifest = repoFile("app/src/main/AndroidManifest.xml")
         val application = manifest.substringBefore("<activity")
         assertFalse(application.contains("android:process"))
         assertFalse(application.contains("enableOnBackInvokedCallback"))
+        val native = openingTag(manifest, "com.holyvideo.app.leepark.LeeParkNativeActivity")
+        assertTrue(native.contains("android:process=\":leepark\""))
+        assertTrue(native.contains("android:exported=\"false\""))
+        listOf(
+            "com.hentaipark.hentai_park.LibraryUpdateJob",
+            "com.hentaipark.hentai_park.LiveCaptureService",
+            "com.hentaipark.hentai_park.DownloadService",
+            "com.hentaipark.hentai_park.VoicePlaybackService",
+            "com.hentaipark.hentai_park.UpgradeRecoveryJob",
+        ).forEach { name ->
+            assertTrue(name, openingTag(manifest, name).contains("android:process=\":leepark\""))
+        }
         listOf(
             "com.Leepark.Lee_park.MainActivity",
             "com.Leepark.Lee_park.SubscriptionJob",
             "com.Leepark.Lee_park.DownloadService",
             "com.Leepark.Lee_park.VoicePlaybackService",
             "com.Leepark.Lee_park.LeeParkFileProvider",
-        ).forEach { name ->
-            assertTrue(name, openingTag(manifest, name).contains("android:process=\":leepark\""))
-        }
-        val activity = openingTag(manifest, "com.Leepark.Lee_park.MainActivity")
-        assertTrue(activity.contains("android:enableOnBackInvokedCallback=\"false\""))
-        assertEquals(1, Regex("enableOnBackInvokedCallback").findAll(manifest).count())
+            "io.flutter",
+        ).forEach { name -> assertFalse(name, manifest.contains(name)) }
         listOf(".ui.FeedActivity", ".challenge.ChallengeActivity", ".ui.LibraryActivity", ".cms.CmsPlayerActivity").forEach { name ->
             assertFalse(name, openingTag(manifest, name).contains("android:process"))
             assertFalse(name, openingTag(manifest, name).contains("enableOnBackInvokedCallback"))
@@ -91,52 +99,32 @@ class LeeParkProcessTest {
         val entry = repoFile("app/src/main/java/com/holyvideo/app/ui/compose/LeeParkEntry.kt")
         assertTrue(entry.contains("releasePlayersForBackground()"))
         assertTrue(feed.contains("if (place.tab == MainTab.Play && !backgroundIoHeld) httpNeighbors.onHostStart()"))
-        val activity = repoFile("app/src/main/java/com/Leepark/Lee_park/MainActivity.kt")
-        assertTrue(activity.contains("applyRefreshRate()"))
-        assertFalse(activity.contains("FlutterEngineCache"))
-        assertFalse(activity.contains("shouldDestroyEngineWithHost(): Boolean = false"))
-        assertFalse(activity.contains("provideFlutterEngine"))
-        assertTrue(activity.substring(activity.indexOf("override fun onCreate"), activity.indexOf("override fun onResume")).contains("applyRefreshRate()"))
-        assertTrue(activity.substring(activity.indexOf("override fun onResume"), activity.indexOf("override fun onPostResume")).contains("applyRefreshRate()"))
     }
 
     @Test
-    fun officialAssetsUseHentaiParkAndAboutIsOffTheIndex() {
-        val contract = repoFile("leepark/lib/core/public_contract.dart")
-        assertTrue(contract.contains("https://raw.githubusercontent.com/drdon1234/Hentai-Park"))
-        assertFalse(contract.contains("drdon1234/Lee-Park"))
-        val json = repoFile("leepark/assets/public-contract.json")
-        assertTrue(json.contains("https://raw.githubusercontent.com/drdon1234/Hentai-Park"))
-        assertFalse(json.contains("Lee-Park"))
-        val repo = repoFile("leepark/lib/engine/official_repository.dart")
-        assertTrue(repo.contains("parts[1] == 'Hentai-Park'"))
-        assertFalse(repo.contains("Lee-Park"))
-        assertFalse(repoExists("leepark/lib/engine/app_updater.dart"))
-        assertFalse(repoExists("leepark/lib/engine/app_installer.dart"))
-        assertFalse(repoExists("leepark/android/app/src/main/kotlin/com/Leepark/Lee_park/AppInstaller.kt"))
-        val updateSettings = repoFile("leepark/lib/ui/settings/update_settings.dart")
-        assertFalse(updateSettings.contains("autoAppUpdates"))
-        assertFalse(updateSettings.contains("检查软件更新"))
-        assertTrue(updateSettings.contains("autoSourceUpdates"))
-        val startup = repoFile("leepark/lib/ui/updates/startup_update_check.dart")
-        assertFalse(startup.contains("AppUpdater"))
-        assertFalse(startup.contains("autoAppUpdates"))
-        assertTrue(startup.contains("SourceUpdater"))
-        val tags = repoFile("leepark/lib/core/tag_translations.dart")
-        assertTrue(tags.contains("officialRawBase"))
-        assertFalse(tags.contains("Lee-Park"))
-        val page = repoFile("leepark/lib/ui/settings/settings_page.dart")
-        val groups = page.substring(page.indexOf("static List"), page.indexOf("extension SettingsSectionSummary"))
-        assertFalse(groups.contains("SettingsSection.about"))
-        assertTrue(page.contains("SettingsSection _selected = SettingsSection.appearance"))
-    }
-
-    @Test
-    fun androidPageTransitionsAreNotPredictive() {
-        val theme = repoFile("leepark/lib/ui/theme.dart")
-        assertTrue(theme.contains("TargetPlatform.android: ZoomPageTransitionsBuilder()"))
-        assertFalse(theme.contains("PredictiveBackPageTransitionsBuilder"))
-        assertTrue(theme.contains("再按一次"))
+    fun legacyFlutterSourcesAndBuildDependenciesAreRemoved() {
+        assertFalse(repoExists("leepark"))
+        assertFalse(repoExists("leepark/android"))
+        assertFalse(repoExists("app/src/main/java/com/Leepark/Lee_park/MainActivity.kt"))
+        assertFalse(repoExists("app/src/main/java/com/holyvideo/app/leepark/ParkApp.kt"))
+        assertFalse(repoExists("app/src/main/java/com/holyvideo/app/leepark/ParkSubscriptionBackground.kt"))
+        assertTrue(repoExists("app/src/main/java/com/Leepark/Lee_park/LeeParkThemeSnapshot.kt"))
+        assertTrue(repoExists("app/src/main/java/com/Leepark/Lee_park/NativeCrashLog.kt"))
+        assertTrue(repoExists("app/src/main/java/com/holyvideo/app/leepark/LeeParkNativeActivity.kt"))
+        val manifest = repoFile("app/src/main/AndroidManifest.xml")
+        assertFalse(manifest.contains("io.flutter"))
+        assertFalse(manifest.contains("com.Leepark"))
+        val gradle = repoFile("app/build.gradle.kts")
+        assertFalse(gradle.contains("flutter_debug"))
+        assertFalse(gradle.contains("flutter_release"))
+        assertFalse(gradle.contains("buildLeeParkAar"))
+        assertTrue(gradle.contains("buildLeeParkNative"))
+        val settings = repoFile("settings.gradle.kts")
+        assertFalse(settings.contains("flutter"))
+        assertFalse(settings.contains("leepark/build"))
+        val storage = repoFile("app/src/main/java/com/hentaipark/hentai_park/Storage.kt")
+        assertFalse(storage.contains("com.it_nomads.fluttersecurestorage"))
+        assertTrue(storage.contains("NativeSecureStorage"))
     }
 
     private fun openingTag(manifest: String, name: String): String {

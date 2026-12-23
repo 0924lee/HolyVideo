@@ -58,8 +58,7 @@ internal fun OnboardingFrame(
                     val content = if (short) Modifier else Modifier.weight(1f).verticalScroll(scroll)
                     Column(content.fillMaxWidth().padding(vertical = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(title, Modifier.semantics { heading() }, style=MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.SemiBold, fontFamily=FontFamily.Serif)
+                        Text(title, Modifier.semantics { heading() }, style=MaterialTheme.typography.headlineMedium)
                         Text(message, style=MaterialTheme.typography.bodyLarge,color = MaterialTheme.colorScheme.onSurfaceVariant)
                         body()
                     }

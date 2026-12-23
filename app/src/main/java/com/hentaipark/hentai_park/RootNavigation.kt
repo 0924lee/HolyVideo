@@ -191,7 +191,6 @@ internal fun RootGlassHeader(
                     modifier = Modifier.padding(end = 12.dp),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
                 )
             }
         },

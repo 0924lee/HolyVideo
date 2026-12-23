@@ -60,8 +60,8 @@ object PlaylistSheet {
         val entries = PlaylistNavigation.entries(clips, currentIndex)
         val dialog = MotionSheetDialog(activity)
         val binding = DialogPlaylistBinding.inflate(activity.layoutInflater)
-        binding.title.text = "当前列表"
-        binding.subtitle.text = "共 ${entries.size} 条 · 点一条就从那里播放"
+        binding.title.text = com.holyvideo.app.ui.compose.hostText(activity, "当前列表")
+        binding.subtitle.text = com.holyvideo.app.ui.compose.hostText(activity, "共 {count} 条 · 点一条就从那里播放", mapOf("count" to entries.size.toString()))
         val grid = TelegramMediaGrid.usesGrid(entries.map { it.mediaType })
         binding.list.setHasFixedSize(true)
         binding.list.itemAnimator = null

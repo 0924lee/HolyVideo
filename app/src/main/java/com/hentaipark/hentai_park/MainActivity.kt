@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import com.holyvideo.app.leepark.miuix3.*
+import com.holyvideo.app.leepark.ParkLanguage
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,15 +37,8 @@ import uniffi.park_ffi.ProgressStore
 import uniffi.park_ffi.CopyCatalog
 import uniffi.park_ffi.StorageException
 
-private val supportedLanguages = languages.keys.filter(String::isNotBlank)
-    .map { Locale.forLanguageTag(it).language }.toSet()
-
 internal val videoDoubleTapSeekOptions = listOf(5, 10, 15, 30)
 internal val videoLongPressSpeedOptions = listOf(2, 3, 4)
-
-private fun systemLanguage(locales: android.os.LocaleList): String =
-    (0 until locales.size()).asSequence().map { locales[it] }
-        .firstOrNull { it.language in supportedLanguages }?.toLanguageTag() ?: "en"
 
 internal class ReaderPreferences(activity: Activity, internal val store: ProgressStore) {
     val displayOrder = SiteDisplayOrder()
@@ -104,43 +98,22 @@ internal class ReaderPreferences(activity: Activity, internal val store: Progres
         save("replyWithoutAsking",org.json.JSONArray(selected))
         replyWithoutAsking = selected
     }
-    var autoAppUpdates by mutableStateOf(data.optBoolean("autoAppUpdates",true))
-        private set
     var autoSourceUpdates by mutableStateOf(data.optBoolean("autoSourceUpdates",true))
-        private set
-    var ignoreAppDowngrade by mutableStateOf(data.optBoolean("ignoreAppDowngrade", true))
-        private set
-    var ignoredAppVersion by mutableStateOf(data.optString("ignoredAppUpdate"))
         private set
     var ignoredPluginVersions by mutableStateOf(data.optJSONObject("ignoredSourceUpdates") ?: JSONObject())
         private set
-    suspend fun ignoreAppUpdate(version: String) {
-        save("ignoredAppUpdate", JSONObject.quote(version))
-        ignoredAppVersion = version
-    }
-    suspend fun updateIgnoreAppDowngrade(enabled: Boolean) {
-        save("ignoreAppDowngrade", enabled)
-        ignoreAppDowngrade = enabled
-    }
     suspend fun ignorePluginUpdates(versions: Map<String, String>) {
         val merged = JSONObject(ignoredPluginVersions.toString())
         for ((key, version) in versions) merged.put(key, version)
         save("ignoredSourceUpdates", merged)
         ignoredPluginVersions = merged
     }
-    suspend fun updateChecks(app:Boolean,enabled:Boolean) {
-        save(if(app)"autoAppUpdates" else "autoSourceUpdates",enabled)
-        if(app)autoAppUpdates=enabled else autoSourceUpdates=enabled
+    suspend fun updateSourceChecks(enabled:Boolean) {
+        save("autoSourceUpdates",enabled)
+        autoSourceUpdates=enabled
     }
     var confirmed by mutableStateOf(data.optBoolean("adultConfirmed"))
         private set
-    var mode by mutableIntStateOf(data.optInt("themeMode", 2))
-        private set
-    suspend fun theme(value: Int) { save("themeMode", value); mode = value }
-    var accentSeed by mutableLongStateOf(data.optLong("seedColor", 0xFFC96442))
-        private set
-    val accent get() = Color(accentSeed.toInt())
-    suspend fun changeAccent(seed: Long) { save("seedColor", seed); accentSeed = seed }
     var gridColumns by mutableIntStateOf(data.optInt("gridColumns", 0))
         private set
     suspend fun columns(count: Int) { save("gridColumns", count); gridColumns = count }
@@ -579,19 +552,20 @@ internal class ReaderPreferences(activity: Activity, internal val store: Progres
         save("novelMargin", value)
         novelMargin = value
     }
-    val language = data.optString("language")
-    suspend fun saveLanguage(code: String) = save("language", JSONObject.quote(code))
-    val copy = CopyCatalog(language.ifBlank { systemLanguage(activity.resources.configuration.locales) }, null)
+    /** 界面语言由宿主设置页统一管理，LeePark 读取共享快照（旧 settings.json 字段自动迁移）。 */
+    val language = ParkLanguage.selected(activity)
+    val copy = CopyCatalog(ParkLanguage.effectiveTag(activity, language), null)
     val locale = copy.locale()
     val layoutDirection = if (android.text.TextUtils.getLayoutDirectionFromLocale(Locale.forLanguageTag(locale)) ==
         android.view.View.LAYOUT_DIRECTION_RTL) LayoutDirection.Rtl else LayoutDirection.Ltr
     // 语言随 ReaderPreferences 实例固定。避免每次重组为同一条界面文案跨 JNI 构造空参数表。
     private val labels = android.util.LruCache<String, String>(512)
     fun tr(key: String): String {
-        if (key.length > 96 || incognito) return copy.text(key, emptyMap())
-        return labels.get(key) ?: copy.text(key, emptyMap()).also { labels.put(key, it) }
+        if (key.length > 96 || incognito) return copy.text(key, emptyMap()).brandNeutral()
+        return labels.get(key) ?: copy.text(key, emptyMap()).brandNeutral().also { labels.put(key, it) }
     }
-    fun tr(key: String, params: Map<String,String>) = copy.text(key,params)
+    fun tr(key: String, params: Map<String,String>) = copy.text(key,params).brandNeutral()
+    private fun String.brandNeutral(): String = replace("HentaiPark", "HolyVideo")
 
     suspend fun confirm() {
         if (!fullOnboarding && !onboarded) {
@@ -807,7 +781,7 @@ open class MainActivity : ComponentActivity() {
                         contentAlignment = Alignment.Center,
                     ) {
                         if (message != null) {
-                            val locale = systemLanguage(resources.configuration.locales)
+                            val locale = ParkLanguage.effectiveTag(this@MainActivity)
                             val fallback = remember(locale) { CopyCatalog(locale, null) }
                             DisposableEffect(fallback) { onDispose { fallback.close() } }
                             val tr: (String) -> String = { fallback.text(it, emptyMap()) }
@@ -876,7 +850,7 @@ open class MainActivity : ComponentActivity() {
                             var failed by remember { mutableStateOf(false) }
                             var saving by remember { mutableStateOf(false) }
                             val actions = rememberCoroutineScope()
-                            OnboardingFrame(prefs,if (prefs.fullOnboarding) 0 else null, "HentaiPark",
+                            OnboardingFrame(prefs,if (prefs.fullOnboarding) 0 else null, "HolyVideo",
                                 prefs.tr("这里的内容来自第三方站点，可能包含成人内容。继续前请确认：你已年满 18 周岁（或所在地区的法定成年年龄），并且在你所在的地区浏览此类内容是合法的。"),
                                 secondary = { OnboardingSecondary(prefs.tr("退出"), !saving) { finish() } },
                                 actions = {
@@ -925,8 +899,7 @@ open class MainActivity : ComponentActivity() {
                                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                             Column(horizontalAlignment = Alignment.CenterHorizontally,
                                                 verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                                                Text(prefs.tr("HentaiPark 已锁定"), style = MaterialTheme.typography.headlineSmall,
-                                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Serif)
+                                                Text(prefs.tr("HentaiPark 已锁定"), style = MaterialTheme.typography.headlineSmall)
                                                 Button(onClick = { promptUnlock(prefs) }) { Text(prefs.tr("解锁")) }
                                             }
                                         }
@@ -946,7 +919,14 @@ open class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
-        preferences?.let { applyRefreshRate(it.refreshRate) }
+        preferences?.let {
+            // 宿主设置页修改共享语言快照后，重新进入 LeePark 时按新语言重建。
+            if (it.language != ParkLanguage.selected(this)) {
+                recreate()
+                return
+            }
+            applyRefreshRate(it.refreshRate)
+        }
     }
     override fun onPause() {
         resumed = false

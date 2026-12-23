@@ -7,19 +7,13 @@ import android.webkit.CookieManager
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import android.util.Base64
-import com.it_nomads.fluttersecurestorage.FlutterSecureStorage
-import com.it_nomads.fluttersecurestorage.FlutterSecureStorageConfig
-import com.it_nomads.fluttersecurestorage.SecurePreferencesCallback
 import java.io.File
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.concurrent.CompletableFuture
 // 核心在恢复事务前须能认证本机站点文件。
 import uniffi.park_ffi.setPrivateStorageKey
@@ -28,27 +22,21 @@ import uniffi.park_ffi.RecoveryBrowser
 // 后台恢复任务按核心的存储错误类型决定是否重试。
 import uniffi.park_ffi.StorageException
 
-// 酒馆 API 密钥和本机数据密钥共用系统保险库，读取失败时保留原数据。
-internal suspend fun vault(context: Context): FlutterSecureStorage = suspendCancellableCoroutine { continuation ->
-    val backend = FlutterSecureStorage(context.applicationContext)
-    backend.initialize(FlutterSecureStorageConfig(mapOf("resetOnError" to false)), object: SecurePreferencesCallback<Void> {
-        override fun onSuccess(result: Void?) { continuation.resume(backend) }
-        override fun onError(error: Exception) { continuation.resumeWithException(error) }
-    })
-}
+// 酒馆 API 密钥和本机数据密钥共用原生系统保险库，读取失败时保留原数据。
+internal suspend fun vault(context: Context): NativeSecureStorage = NativeSecureStorage.get(context)
 
 /** 最近一次 `StorageKey.install` 失败的异常类型（仅类名，不含密钥内容；用于启动诊断）。 */
 @Volatile
 internal var lastStorageKeyErrorType: String? = null
 
-/** 当前 FlutterSecureStorage 中数据密钥的读写抽象（测试可替换为内存实现）。 */
+/** 当前安全保险库中数据密钥的读写抽象（测试可替换为内存实现）。 */
 internal interface PrivateKeyVault {
     fun read(): String?
     fun write(value: String)
 }
 
 private class BackendPrivateKeyVault(
-    private val backend: FlutterSecureStorage,
+    private val backend: NativeSecureStorage,
     private val keyName: String,
 ) : PrivateKeyVault {
     private val ref = backend.addPrefixToKey(keyName)
@@ -59,8 +47,8 @@ private class BackendPrivateKeyVault(
 /**
  * 数据密钥选择策略（对齐上游全新安装/已有密钥路径，同时兼容 2a84e71 及更早版本
  * 存在 `leepark_native_secure` / `leepark_native_secure_fallback` 的旧 32 字节密钥）：
- * - FlutterSecureStorage 无密钥：优先迁移旧密钥（只读旧存储，写后读回校验）；无旧密钥才生成新密钥。
- * - FlutterSecureStorage 已有密钥：默认沿用；仅当 park 下已存在 HPSEC001 私有文件、旧密钥能认证通过
+ * - 安全保险库无密钥：优先迁移旧密钥（只读旧存储，写后读回校验）；无旧密钥才生成新密钥。
+ * - 安全保险库已有密钥：默认沿用；仅当 park 下已存在 HPSEC001 私有文件、旧密钥能认证通过
  *   全部这些文件而已存密钥不能时，才覆盖写回旧密钥；两边都不能解密时保留原密钥让 Rust 按上游报错。
  */
 internal object StorageKeyPolicy {

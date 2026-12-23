@@ -418,7 +418,6 @@ internal fun LivePlayer(
                             active = translation.enabled(prefs),
                             prefs = prefs,
                             style = MaterialTheme.typography.titleLarge.copy(
-                                fontFamily = FontFamily.Serif,
                                 fontWeight = FontWeight.SemiBold,
                             ),
                             selectable = true,

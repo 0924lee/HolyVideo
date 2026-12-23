@@ -78,36 +78,36 @@ class ComposeHostTest {
         assertTrue(screen.contains("HolyIcons.Palette"))
         assertFalse(screen.contains("ActionRow(\"主题设置\""))
         listOf(
-            "title = \"倍速\"",
-            "ToggleRow(\"循环当前\"",
-            "ToggleRow(\"自动下一集\"",
-            "ToggleRow(\"长按二倍速\"",
-            "ToggleRow(\"滑到就播\"",
-            "ToggleRow(\"记住每条的进度\"",
-            "ToggleRow(\"预取下一条\"",
-            "ToggleRow(\"X 播放器预热\"",
-            "ToggleRow(\"静音\"",
-            "ToggleRow(\"其他应用占用时停止\"",
-            "ToggleRow(\"移动网络播放前提示\"",
-            "title = \"比例\"",
-            "title = \"横屏自动隐藏\"",
-            "ToggleRow(\"跟随传感器旋转\"",
-            "ToggleRow(\"播放时屏幕常亮\"",
-            "ToggleRow(\"记住清晰度\"",
-            "title = \"缓存上限\"",
-            "ActionRow(\"清除播放缓存\"",
-            "ToggleRow(\"调试日志\"",
-            "ActionRow(\"导出调试日志\"",
-            "title = \"关于\"",
+            "title = hostTr(\"倍速\")",
+            "ToggleRow(hostTr(\"循环当前\")",
+            "ToggleRow(hostTr(\"自动下一集\")",
+            "ToggleRow(hostTr(\"长按二倍速\")",
+            "ToggleRow(hostTr(\"滑到就播\")",
+            "ToggleRow(hostTr(\"记住每条的进度\")",
+            "ToggleRow(hostTr(\"预取下一条\")",
+            "ToggleRow(hostTr(\"X 播放器预热\")",
+            "ToggleRow(hostTr(\"静音\")",
+            "ToggleRow(hostTr(\"其他应用占用时停止\")",
+            "ToggleRow(hostTr(\"移动网络播放前提示\")",
+            "title = hostTr(\"比例\")",
+            "title = hostTr(\"横屏自动隐藏\")",
+            "ToggleRow(hostTr(\"跟随传感器旋转\")",
+            "ToggleRow(hostTr(\"播放时屏幕常亮\")",
+            "ToggleRow(hostTr(\"记住清晰度\")",
+            "title = hostTr(\"缓存上限\")",
+            "ActionRow(hostTr(\"清除播放缓存\")",
+            "ToggleRow(hostTr(\"调试日志\")",
+            "ActionRow(hostTr(\"导出调试日志\")",
+            "title = hostTr(\"关于\")",
         ).forEach { marker -> assertIconNear(screen, marker) }
         val theme = source("ThemeScreen.kt")
         listOf(
-            "title = \"Monet 颜色\"",
-            "title = \"模糊\"",
-            "title = \"迷你底栏\"",
-            "\"背景\"",
-            "title = \"透明度\"",
-            "title = \"液态玻璃\"",
+            "title = hostTr(\"Monet 颜色\")",
+            "title = hostTr(\"模糊\")",
+            "title = hostTr(\"迷你底栏\")",
+            "hostTr(\"背景\")",
+            "title = hostTr(\"透明度\")",
+            "title = hostTr(\"液态玻璃\")",
         ).forEach { marker -> assertIconNear(theme, marker) }
         assertTrue(theme.contains("播放页透出视频"))
         assertFalse(theme.contains("播放页是深色玻璃外观，透出视频，不折射画面"))
@@ -230,7 +230,8 @@ class ComposeHostTest {
         assertTrue(choices.contains("maxHeight"))
         assertTrue(choices.contains("始终最高可用"))
         assertTrue(choices.contains("正在播放"))
-        assertTrue(choices.contains("contentDescription = \"清晰度。"))
+        assertTrue(choices.contains("hostTr(\"清晰度。{note}\""))
+        assertTrue(choices.contains("contentDescription = qualityDescription"))
         assertTrue(choices.contains("qualityTierForRow"))
         assertTrue(choices.contains("show = show"))
         assertTrue(choices.contains("onDismissFinished"))

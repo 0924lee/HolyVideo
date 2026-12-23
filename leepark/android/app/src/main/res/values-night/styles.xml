@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <style name="NormalTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
-        <item name="android:windowBackground">@color/park_surface</item>
-        <item name="android:colorBackground">@color/park_surface</item>
-    </style>
-</resources>

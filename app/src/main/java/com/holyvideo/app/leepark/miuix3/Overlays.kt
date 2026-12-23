@@ -23,6 +23,7 @@ import androidx.compose.runtime.CompositionLocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -87,6 +88,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.savedstate.compose.LocalSavedStateRegistryOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.min
@@ -457,30 +459,80 @@ fun PullToRefreshBox(
 ) {
     val density = LocalDensity.current
     val threshold = with(density) { 80.dp.toPx() }
+    val settle = with(density) { 58.dp.toPx() }
+    val maxPull = threshold * 1.7f
+    val indicatorHalf = with(density) { 20.dp.toPx() }
+    val topGap = with(density) { 0.5.dp.toPx() }
     var pull by remember { mutableStateOf(0f) }
     var settleJob by remember { mutableStateOf<Job?>(null) }
+    var triggerSerial by remember { mutableIntStateOf(0) }
+    var wasRefreshing by remember { mutableStateOf(isRefreshing) }
+    var completed by remember { mutableStateOf(false) }
+    var indicatorPresent by remember { mutableStateOf(false) }
+    val presence = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val latestRefreshing by rememberUpdatedState(isRefreshing)
     val latestOnRefresh by rememberUpdatedState(onRefresh)
 
-    fun animatePullTo(target: Float) {
+    fun cancelSettle() {
         settleJob?.cancel()
+        settleJob = null
+    }
+
+    fun animatePullTo(target: Float) {
+        cancelSettle()
         val start = pull
         if (start == target) return
         settleJob = scope.launch {
-            animate(
-                initialValue = start,
-                targetValue = target,
-                animationSpec = tween(MotionPace.tweenMs(180)),
-            ) { value, _ -> pull = value }
+            try {
+                animate(
+                    initialValue = start,
+                    targetValue = target,
+                    animationSpec = tween(MotionPace.tweenMs(220)),
+                ) { value, _ -> pull = value }
+            } finally {
+                if (pull == target) settleJob = null
+            }
         }
     }
 
     LaunchedEffect(isRefreshing) {
         if (isRefreshing) {
-            animatePullTo(threshold)
-        } else if (pull > 0f) {
+            wasRefreshing = true
+            completed = false
+            // 松手后内容回弹到固定露出高度，让指示器在顶部转圈。
+            animatePullTo(settle)
+        } else if (wasRefreshing) {
+            wasRefreshing = false
+            completed = true
+            // 结束动效：画出完成态后随内容一起收回顶部，指示器淡出移除。
             animatePullTo(0f)
+        }
+    }
+
+    // 回调没有把 isRefreshing 置为 true（例如数据模式禁止刷新）时自动回落，圆圈不残留。
+    LaunchedEffect(triggerSerial) {
+        if (triggerSerial == 0) return@LaunchedEffect
+        if (!latestRefreshing) {
+            completed = false
+            animatePullTo(0f)
+        }
+    }
+
+    val pulledPastGap = remember { derivedStateOf { pull > topGap } }
+    val indicatorWanted = isRefreshing || pulledPastGap.value
+    LaunchedEffect(indicatorWanted) {
+        if (indicatorWanted) {
+            indicatorPresent = true
+            presence.animateTo(1f, tween(MotionPace.tweenMs(140)))
+        } else {
+            if (presence.value > 0.001f) {
+                presence.animateTo(0f, tween(MotionPace.tweenMs(150)))
+            }
+            if (!latestRefreshing && pull <= topGap) {
+                completed = false
+                indicatorPresent = false
+            }
         }
     }
 
@@ -489,9 +541,9 @@ fun PullToRefreshBox(
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (latestRefreshing) return Offset.Zero
                 if (available.y < 0f && pull > 0f) {
-                    settleJob?.cancel()
+                    cancelSettle()
                     val before = pull
-                    pull = (pull + available.y).coerceAtLeast(0f)
+                    pull = (pull + available.y).coerceIn(0f, maxPull)
                     return Offset(0f, pull - before)
                 }
                 return Offset.Zero
@@ -502,9 +554,10 @@ fun PullToRefreshBox(
                 // 惯性/程序滚动（SideEffect）从下方滑回顶部时剩余位移不得误触发刷新圆圈。
                 if (latestRefreshing || source != NestedScrollSource.UserInput) return Offset.Zero
                 if (available.y > 0f) {
-                    settleJob?.cancel()
+                    cancelSettle()
+                    if (pull <= topGap) completed = false
                     val resist = if (pull < threshold) 0.85f else 0.45f
-                    pull = (pull + available.y * resist).coerceIn(0f, threshold * 2.2f)
+                    pull = (pull + available.y * resist).coerceIn(0f, maxPull)
                     return Offset(0f, available.y)
                 }
                 return Offset.Zero
@@ -513,9 +566,10 @@ fun PullToRefreshBox(
             override suspend fun onPreFling(available: Velocity): Velocity {
                 if (latestRefreshing) return Velocity.Zero
                 if (pull >= threshold) {
+                    cancelSettle()
                     pull = threshold
-                    settleJob?.cancel()
                     latestOnRefresh()
+                    triggerSerial++
                     return available
                 }
                 if (pull > 0f) {
@@ -527,21 +581,21 @@ fun PullToRefreshBox(
         }
     }
 
-    Box(modifier.nestedScroll(connection)) {
-        content()
-        val fraction = (pull / threshold).coerceIn(0f, 1.6f)
-        if (fraction > 0.001f || isRefreshing) {
-            val visible = fraction.coerceIn(0f, 1f)
-            val alpha = (fraction / 0.35f).coerceIn(0f, 1f)
-            val scale = 0.55f + 0.45f * visible
+    Box(modifier.nestedScroll(connection).clipToBounds()) {
+        Box(Modifier.graphicsLayer { translationY = pull }, content = content)
+        if (indicatorPresent) {
             Box(
                 modifier = Modifier
                     .testTag("parkPullRefreshIndicator")
                     .align(Alignment.TopCenter)
-                    .offset { IntOffset(0, (-44f * (1f - visible) + 10f).dp.toPx().roundToInt()) }
                     .size(40.dp)
                     .graphicsLayer {
-                        this.alpha = alpha
+                        translationY = pull * 0.5f - indicatorHalf
+                        val p = presence.value
+                        val fraction = (pull / threshold).coerceIn(0f, 1.6f)
+                        alpha = (p * (fraction / 0.35f).coerceIn(0f, 1f)).coerceIn(0f, 1f)
+                        val grow = if (isRefreshing) 1f else fraction.coerceIn(0f, 1f)
+                        val scale = p * (0.55f + 0.45f * grow)
                         scaleX = scale
                         scaleY = scale
                     }
@@ -554,8 +608,10 @@ fun PullToRefreshBox(
                 if (isRefreshing) {
                     CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
                 } else {
-                    val ringProgress = visible
                     Canvas(Modifier.size(22.dp)) {
+                        val fraction = (pull / threshold).coerceIn(0f, 1.6f)
+                        val done = completed
+                        val ringProgress = if (done) 1f else fraction.coerceIn(0f, 1f)
                         val stroke = 2.4.dp.toPx()
                         drawArc(
                             color = colors.surfaceVariant,
@@ -565,7 +621,7 @@ fun PullToRefreshBox(
                             style = Stroke(stroke, cap = StrokeCap.Round),
                         )
                         drawArc(
-                            color = if (ringProgress >= 1f) colors.primary else colors.primary,
+                            color = colors.primary,
                             startAngle = -90f - 90f * ringProgress,
                             sweepAngle = 360f * ringProgress,
                             useCenter = false,
@@ -589,7 +645,6 @@ fun PullToRefreshBox(
                                 cap = StrokeCap.Round,
                             )
                         } else if (ringProgress > 0.05f) {
-                            // 小箭头提示尚未达到松手刷新阈值
                             val cx = size.width / 2f
                             val cy = size.height / 2f
                             val r = size.minDimension * 0.13f

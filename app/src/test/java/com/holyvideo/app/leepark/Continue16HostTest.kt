@@ -272,7 +272,7 @@ class Continue16HostTest {
                     }
                     RootGlassHeader(
                         title = "我的",
-                        actionLabel = "HentaiPark",
+                        actionLabel = "HolyVideo",
                         scrolled = false,
                         backdrop = backdrop,
                         modifier = Modifier.align(Alignment.TopCenter),
@@ -284,7 +284,8 @@ class Continue16HostTest {
         pump(page)
         val texts = nodes(page).mapNotNull(::textOf)
         assertTrue("title missing in $texts", "我的" in texts)
-        assertTrue("action missing in $texts", "HentaiPark" in texts)
+        assertTrue("action missing in $texts", "HolyVideo" in texts)
+        assertTrue("legacy brand must not be shown: $texts", "HentaiPark" !in texts)
         assertTrue("content missing in $texts", "滚动卡片" in texts)
         assertTrue("expected header height, got ${headerHeight.value}", headerHeight.value > 0.dp)
     }

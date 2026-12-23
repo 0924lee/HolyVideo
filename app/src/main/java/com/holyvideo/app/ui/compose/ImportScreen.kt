@@ -168,12 +168,12 @@ internal fun ImportPage(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
         ) { _ ->
             HolyPage(
-                title = "导入",
+                title = hostTr("导入"),
                 pageGlass = true,
                 glassHeader = true,
                 navigationIcon = {
                     GlassIconButton(onClick = onBack) {
-                        Icon(HolyIcons.Back, contentDescription = "返回", tint = colors.onSurface)
+                        Icon(HolyIcons.Back, contentDescription = hostTr("返回"), tint = colors.onSurface)
                     }
                 },
                 pageOverlay = {
@@ -190,7 +190,7 @@ internal fun ImportPage(
                     ) {
                         ImportMethod.entries.forEach { entry ->
                             GlassPopupItem(
-                                text = entry.menuLabel,
+                                text = hostTr(entry.menuLabel),
                                 selected = entry == method,
                                 onClick = {
                                     menu = false
@@ -223,11 +223,11 @@ internal fun ImportPage(
                                 tint = colors.onSurface,
                             )
                             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                Text("导入方式", color = colors.onSurface, style = styles.body1)
-                                Text("从哪里加入目录", color = colors.onSurfaceVariantSummary, style = styles.body2)
+                                Text(hostTr("导入方式"), color = colors.onSurface, style = styles.body1)
+                                Text(hostTr("从哪里加入目录"), color = colors.onSurfaceVariantSummary, style = styles.body2)
                             }
                             Text(
-                                method.menuLabel,
+                                hostTr(method.menuLabel),
                                 modifier = Modifier.glassPopupAnchorValue(methodAnchor),
                                 color = colors.onSurfaceVariantSummary,
                                 style = styles.body2,
@@ -284,15 +284,15 @@ internal fun FileImportForm(
     }
     Column(Modifier.fillMaxWidth().padding(top = 12.dp).animateContentSize(tween(motion))) {
         Text(
-            "支持 Markdown、CSV、JSON。点按钮才打开文件选择。",
+            hostTr("支持 Markdown、CSV、JSON。点按钮才打开文件选择。"),
             color = colors.onSurfaceVariantSummary,
             style = styles.footnote1,
         )
         Column(Modifier.padding(top = 12.dp)) {
             GuideButton(
-                label = "选择文件",
-                successCopy = "已导入",
-                failureCopy = message.lineSequence().firstOrNull()?.take(36)?.ifBlank { null } ?: "没有选择文件",
+                label = hostTr("选择文件"),
+                successCopy = hostTr("已导入"),
+                failureCopy = message.lineSequence().firstOrNull()?.take(36)?.ifBlank { null } ?: hostTr("没有选择文件"),
                 successPulse = successPulse,
                 failurePulse = failurePulse,
                 enabled = enabled,

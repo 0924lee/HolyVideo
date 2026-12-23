@@ -86,7 +86,7 @@ internal object LeeParkThemeSnapshot {
         return raw.lowercase().takeIf { it in VALID }
     }
 
-    /** 完整外观 Map，供 Flutter 主题桥接读取。旧格式只包含 theme。 */
+    /** 完整外观 Map，供宿主外观读取。旧格式只包含 theme。 */
     fun readMap(context: Context): Map<String, Any>? = readMap(file(context))
 
     fun readMap(target: File): Map<String, Any>? =

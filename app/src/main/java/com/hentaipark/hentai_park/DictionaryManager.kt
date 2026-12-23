@@ -193,8 +193,7 @@ internal fun DictionaryManager(prefs: ReaderPreferences, initial: String? = null
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(prefs.tr("翻译包管理"), style = MaterialTheme.typography.titleLarge,
-                fontFamily = androidx.compose.ui.text.font.FontFamily.Serif)
+            Text(prefs.tr("翻译包管理"), style = MaterialTheme.typography.titleLarge)
             Button(enabled = !busy && targets.isNotEmpty() && !allInstalled, onClick = { operate {
                 val failures = mutableListOf<String>()
                 var done = 0

@@ -3,6 +3,8 @@
 
 package com.holyvideo.app.ui.compose.liquid
 
+import com.holyvideo.app.ui.compose.hostTr
+
 // Adapted from compose-miuix-ui example LiquidGlassNavigationBar.kt.
 // The capsule layout follows tag v0.9.4. The rim follows tag v0.9.5-rc01 EdgeStroke.
 // That example is adapted from Kyant0/AndroidLiquidGlass — https://github.com/Kyant0/AndroidLiquidGlass (Apache 2.0).
@@ -703,12 +705,12 @@ internal fun TabFace(
     ) {
         Icon(
             tabIcon(tab),
-            contentDescription = ShellNavigation.label(tab),
+            contentDescription = hostTr(ShellNavigation.label(tab)),
             modifier = Modifier.size(icon),
             tint = color,
         )
         Text(
-            ShellNavigation.label(tab),
+            hostTr(ShellNavigation.label(tab)),
             color = color,
             fontSize = label,
             lineHeight = line,

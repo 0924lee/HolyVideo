@@ -67,7 +67,7 @@ internal suspend fun checkInstalledPlugins(context: Context, prefs: ReaderPrefer
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,checkSoftware:()->Unit,leave:()->Unit) {
+internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,leave:()->Unit) {
     val context=LocalContext.current
     val version=remember { context.packageManager.getPackageInfo(context.packageName,0).versionName.orEmpty() }
     val scope=rememberCoroutineScope()
@@ -151,9 +151,7 @@ internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,ch
         } else leave()
     }
     BackHandler(onBack = ::closePage)
-    SettingsLayout(prefs, prefs.tr("站点管理"), ::closePage, backEnabled = !batchBusy, actions = {
-        ParkTool(prefs.tr("软件更新"), enabled = !busy && !managing, onClick = checkSoftware)
-    }) {
+    SettingsLayout(prefs, prefs.tr("站点管理"), ::closePage, backEnabled = !batchBusy) {
         FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (managing) {
                 ParkTool(prefs.tr(if (batchPicked.size == rows.size) "取消全选" else "全选"),

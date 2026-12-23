@@ -3,8 +3,10 @@ package com.holyvideo.app.ui.compose
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -24,8 +26,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.holyvideo.app.leepark.ParkLanguage
 import com.holyvideo.app.catalog.PlayerSettings
 import com.holyvideo.app.catalog.ScaleMode
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SliderDefaults
@@ -53,11 +60,14 @@ fun SettingsScreen(
     extraBottom: Dp = 0.dp,
     allowHttpSources: Boolean = false,
     onAllowHttpSources: ((Boolean) -> Unit)? = null,
+    language: String = "",
+    onLanguage: ((String) -> Unit)? = null,
 ) {
     var baseline by remember { mutableStateOf(settings.normalized()) }
     var current by remember { mutableStateOf(settings.normalized()) }
     var muteBase by remember { mutableStateOf(muted) }
     var soundOff by remember { mutableStateOf(muted) }
+    var languageOpen by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { ScreenLog.open("settings") }
     LaunchedEffect(settings) {
         val incoming = settings.normalized()
@@ -82,7 +92,7 @@ fun SettingsScreen(
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
     HolyPage(
-        title = "设置",
+        title = hostTr("设置"),
         reserveInsets = onClose == null,
         extraBottom = extraBottom,
         pageGlass = true,
@@ -90,7 +100,7 @@ fun SettingsScreen(
         headerActions = {
             if (onClose != null) {
                 Text(
-                    "关闭",
+                    hostTr("关闭"),
                     modifier = Modifier
                         .clickable(onClick = onClose)
                         .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -100,22 +110,35 @@ fun SettingsScreen(
             }
         },
     ) {
-        if (onOpenTheme != null) {
-            SectionLabel("外观")
+        if (onOpenTheme != null || onLanguage != null) {
+            SectionLabel(hostTr("外观"))
             CatalogGlassCard {
-                NavRow(
-                    title = "主题设置",
-                    summary = "更多主题选项",
-                    icon = HolyIcons.Palette,
-                    onClick = onOpenTheme,
-                )
+                if (onOpenTheme != null) {
+                    NavRow(
+                        title = hostTr("主题设置"),
+                        summary = hostTr("更多主题选项"),
+                        icon = HolyIcons.Palette,
+                        onClick = onOpenTheme,
+                    )
+                }
+                if (onOpenTheme != null && onLanguage != null) Hairline()
+                if (onLanguage != null) {
+                    val summary = if (language.isBlank()) hostTr("跟随系统")
+                    else ParkLanguage.displayName(language)
+                    NavRow(
+                        title = hostTr("界面语言"),
+                        summary = summary,
+                        icon = HolyIcons.Language,
+                        onClick = { languageOpen = true },
+                    )
+                }
             }
         }
-        SectionLabel("播放")
+        SectionLabel(hostTr("播放"))
         CatalogGlassCard {
             SettingSliderRow(
-                title = "倍速",
-                summary = "当前这条立即换速",
+                title = hostTr("倍速"),
+                summary = hostTr("当前这条立即换速"),
                 value = PlayerSettings.speedLabel(current.speed),
                 icon = HolyIcons.Speed,
                 index = PlayerSettings.SPEEDS.indexOf(PlayerSettings.coerceSpeed(current.speed)).coerceAtLeast(0),
@@ -125,59 +148,59 @@ fun SettingsScreen(
                 onFinished = { ScreenLog.action("settings", "speed") },
             )
             Hairline()
-            ToggleRow("循环当前", "优先本集；开着时不进下一集", current.loop, icon = HolyIcons.Loop) {
+            ToggleRow(hostTr("循环当前"), hostTr("优先本集；开着时不进下一集"), current.loop, icon = HolyIcons.Loop) {
                 push(current.copy(loop = it), "loop")
             }
             Hairline()
-            ToggleRow("自动下一集", "关循环时播完进下一集/下一条", current.autoNext, icon = HolyIcons.SwipePlay) {
+            ToggleRow(hostTr("自动下一集"), hostTr("关循环时播完进下一集/下一条"), current.autoNext, icon = HolyIcons.SwipePlay) {
                 push(current.copy(autoNext = it), "auto-next")
             }
             Hairline()
-            ToggleRow("长按二倍速", "按住临时 2 倍，松手恢复", current.longPressSpeed, icon = HolyIcons.Fast) {
+            ToggleRow(hostTr("长按二倍速"), hostTr("按住临时 2 倍，松手恢复"), current.longPressSpeed, icon = HolyIcons.Fast) {
                 push(current.copy(longPressSpeed = it), "long-press-speed")
             }
             Hairline()
-            ToggleRow("滑到就播", "关掉后要点一下", current.autoplay, icon = HolyIcons.SwipePlay) {
+            ToggleRow(hostTr("滑到就播"), hostTr("关掉后要点一下"), current.autoplay, icon = HolyIcons.SwipePlay) {
                 push(current.copy(autoplay = it), "autoplay")
             }
             Hairline()
-            ToggleRow("记住每条的进度", "回来时从上次继续", current.resumePosition, icon = HolyIcons.Bookmark) {
+            ToggleRow(hostTr("记住每条的进度"), hostTr("回来时从上次继续"), current.resumePosition, icon = HolyIcons.Bookmark) {
                 push(current.copy(resumePosition = it), "resume")
             }
             Hairline()
-            ToggleRow("预取下一条", "提前缓存下一条开头", current.prefetch, icon = HolyIcons.Prefetch) {
+            ToggleRow(hostTr("预取下一条"), hostTr("提前缓存下一条开头"), current.prefetch, icon = HolyIcons.Prefetch) {
                 push(current.copy(prefetch = it), "prefetch")
             }
             Hairline()
-            ToggleRow("X 播放器预热", "只预热 X 的下一条", current.xWarm, icon = HolyIcons.Warm) {
+            ToggleRow(hostTr("X 播放器预热"), hostTr("只预热 X 的下一条"), current.xWarm, icon = HolyIcons.Warm) {
                 push(current.copy(xWarm = it), "x-warm")
             }
         }
 
-        SectionLabel("声音")
+        SectionLabel(hostTr("声音"))
         CatalogGlassCard {
-            ToggleRow("静音", "关闭视频声音", soundOff, icon = HolyIcons.Mute) {
+            ToggleRow(hostTr("静音"), hostTr("关闭视频声音"), soundOff, icon = HolyIcons.Mute) {
                 soundOff = it
                 ScreenLog.action("settings", "mute")
                 onMuted(it)
             }
             Hairline()
-            ToggleRow("其他应用占用时停止", "关掉则只暂停", current.releaseOnAudioFocusLoss, icon = HolyIcons.AudioFocus) {
+            ToggleRow(hostTr("其他应用占用时停止"), hostTr("关掉则只暂停"), current.releaseOnAudioFocusLoss, icon = HolyIcons.AudioFocus) {
                 push(current.copy(releaseOnAudioFocusLoss = it), "audio-focus")
             }
             Hairline()
-            ToggleRow("移动网络播放前提示", "蜂窝网络先问再播", current.confirmMobileData, icon = HolyIcons.Cellular) {
+            ToggleRow(hostTr("移动网络播放前提示"), hostTr("蜂窝网络先问再播"), current.confirmMobileData, icon = HolyIcons.Cellular) {
                 push(current.copy(confirmMobileData = it), "mobile-confirm")
             }
         }
 
-        SectionLabel("画面")
+        SectionLabel(hostTr("画面"))
         CatalogGlassCard {
             val scales = listOf(ScaleMode.AUTO, ScaleMode.CONTAIN, ScaleMode.COVER)
-            val scaleLabels = listOf("自动", "完整", "铺满")
+            val scaleLabels = listOf(hostTr("自动"), hostTr("完整"), hostTr("铺满"))
             SettingSliderRow(
-                title = "比例",
-                summary = "自动：竖屏铺满，横屏完整",
+                title = hostTr("比例"),
+                summary = hostTr("自动：竖屏铺满，横屏完整"),
                 value = scaleLabels[scales.indexOf(current.scale).coerceAtLeast(0)],
                 icon = HolyIcons.Frame,
                 index = scales.indexOf(current.scale).coerceAtLeast(0),
@@ -188,16 +211,16 @@ fun SettingsScreen(
             )
         }
 
-        SectionLabel("界面")
+        SectionLabel(hostTr("界面"))
         CatalogGlassCard {
-            ToggleRow("资源预览图", "关闭后只显示来源图标", current.coverPreviews, icon = HolyIcons.Cover) {
+            ToggleRow(hostTr("资源预览图"), hostTr("关闭后只显示来源图标"), current.coverPreviews, icon = HolyIcons.Cover) {
                 push(current.copy(coverPreviews = it), "cover-previews")
             }
             if (onAllowHttpSources != null) {
                 Hairline()
                 ToggleRow(
-                    "允许导入 HTTP 源",
-                    "默认关闭。打开后预览会标出明文地址",
+                    hostTr("允许导入 HTTP 源"),
+                    hostTr("默认关闭。打开后预览会标出明文地址"),
                     allowHttpSources,
                     icon = HolyIcons.Import,
                 ) { onAllowHttpSources(it) }
@@ -206,8 +229,8 @@ fun SettingsScreen(
             val hides = PlayerSettings.HIDE_OPTIONS_MS
             val hideIndex = hides.indexOf(PlayerSettings.coerceHideMs(current.landscapeHideMs)).coerceAtLeast(0)
             SettingSliderRow(
-                title = "横屏自动隐藏",
-                summary = "到时收起横屏界面",
+                title = hostTr("横屏自动隐藏"),
+                summary = hostTr("到时收起横屏界面"),
                 value = PlayerSettings.hideLabel(hides[hideIndex]),
                 icon = HolyIcons.Landscape,
                 index = hideIndex,
@@ -217,23 +240,23 @@ fun SettingsScreen(
                 onFinished = { ScreenLog.action("settings", "landscape-hide") },
             )
             Hairline()
-            ToggleRow("跟随传感器旋转", "随手机方向转", current.followSensor, icon = HolyIcons.Rotate) {
+            ToggleRow(hostTr("跟随传感器旋转"), hostTr("随手机方向转"), current.followSensor, icon = HolyIcons.Rotate) {
                 push(current.copy(followSensor = it), "sensor")
             }
             Hairline()
-            ToggleRow("播放时屏幕常亮", "播放页不熄屏", current.keepScreenOn, icon = HolyIcons.Sun) {
+            ToggleRow(hostTr("播放时屏幕常亮"), hostTr("播放页不熄屏"), current.keepScreenOn, icon = HolyIcons.Sun) {
                 push(current.copy(keepScreenOn = it), "keep-screen")
             }
         }
 
-        SectionLabel("清晰度")
+        SectionLabel(hostTr("清晰度"))
         CatalogGlassCard {
-            ToggleRow("记住清晰度", "下次沿用这次的选择", current.rememberQuality, icon = HolyIcons.Sliders) {
+            ToggleRow(hostTr("记住清晰度"), hostTr("下次沿用这次的选择"), current.rememberQuality, icon = HolyIcons.Sliders) {
                 push(current.copy(rememberQuality = it), "quality")
             }
         }
 
-        SectionLabel("缓存")
+        SectionLabel(hostTr("缓存"))
         CatalogGlassCard {
             CacheLimit(
                 mb = current.cacheLimitMb,
@@ -241,25 +264,25 @@ fun SettingsScreen(
                 onFinished = { ScreenLog.action("settings", "cache-limit") },
             )
             Hairline()
-            ActionRow("清除播放缓存", icon = HolyIcons.Trash, onClick = {
+            ActionRow(hostTr("清除播放缓存"), icon = HolyIcons.Trash, onClick = {
                 ScreenLog.action("settings", "clear-cache")
                 onClearCache()
             })
         }
 
-        SectionLabel("调试")
+        SectionLabel(hostTr("调试"))
         CatalogGlassCard {
-            ToggleRow("调试日志", "打开后记在本机并显示耗时", current.debugLog, icon = HolyIcons.Log) {
+            ToggleRow(hostTr("调试日志"), hostTr("打开后记在本机并显示耗时"), current.debugLog, icon = HolyIcons.Log) {
                 push(current.copy(debugLog = it), "debug-log")
             }
             Hairline()
-            ActionRow("导出调试日志", icon = HolyIcons.Export, onClick = {
+            ActionRow(hostTr("导出调试日志"), icon = HolyIcons.Export, onClick = {
                 ScreenLog.action("settings", "export-debug")
                 onExportDebug()
             })
             Hairline()
             ActionRow(
-                "检测更新",
+                hostTr("检测更新"),
                 onClick = onCheckUpdate,
                 icon = remember { MiuixIcons.Symbol.Promotions.toImageVector() },
                 summary = updateSummary,
@@ -268,11 +291,66 @@ fun SettingsScreen(
             if (onOpenAbout != null) {
                 Hairline()
                 NavRow(
-                    title = "关于",
+                    title = hostTr("关于"),
                     summary = "",
                     icon = HolyIcons.Info,
                     onClick = onOpenAbout,
                 )
+            }
+        }
+    }
+    if (languageOpen && onLanguage != null) {
+        LanguagePickerDialog(
+            current = language,
+            onSelect = { tag ->
+                languageOpen = false
+                onLanguage(tag)
+            },
+            onDismiss = { languageOpen = false },
+        )
+    }
+}
+
+@Composable
+private fun LanguagePickerDialog(
+    current: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val styles = MiuixTheme.textStyles
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.defaultColors()) {
+                Column(Modifier.padding(vertical = 8.dp)) {
+                    Text(
+                        hostTr("界面语言"),
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                        color = colors.onSurface,
+                        style = styles.title4,
+                    )
+                    for ((tag, _) in ParkLanguage.options) {
+                        val label = if (tag.isEmpty()) hostTr("跟随系统") else ParkLanguage.displayName(tag)
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onSelect(tag) }
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                label,
+                                modifier = Modifier.weight(1f),
+                                color = if (tag == current) colors.primary else colors.onSurface,
+                                style = styles.body1,
+                            )
+                            if (tag == current) {
+                                Text("✓", color = colors.primary, style = styles.body1)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -313,8 +391,8 @@ internal fun CacheLimit(
     headerModifier: Modifier = Modifier,
 ) {
     SettingSliderRow(
-        title = "缓存上限",
-        summary = "从 128 MB 到 10 GB，每档 128 MB。",
+        title = hostTr("缓存上限"),
+        summary = hostTr("从 128 MB 到 10 GB，每档 128 MB。"),
         value = PlayerSettings.cacheLabel(mb),
         icon = HolyIcons.Layers,
         index = PlayerSettings.cacheStepIndex(mb),

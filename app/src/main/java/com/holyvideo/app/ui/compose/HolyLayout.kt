@@ -190,6 +190,26 @@ internal object HolyIcons {
         lineTo(13.2f, 12f)
         close()
     }
+    val Language: ImageVector = drawn("Language") {
+        // 统一 24dp 线面图标：地球经纬线，与宿主设置项同一笔画观感。
+        path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
+            disc(12f, 12f, 8.4f)
+            disc(12f, 12f, 6.7f)
+        }
+        path(fill = SolidColor(Color.Black)) {
+            // 内圈经线与纬线，嵌入圆环内形成与设置项统一的 24dp 地球图标。
+            moveTo(6.4f, 11.15f)
+            lineTo(17.6f, 11.15f)
+            lineTo(17.6f, 12.85f)
+            lineTo(6.4f, 12.85f)
+            close()
+            moveTo(11.15f, 6.4f)
+            lineTo(12.85f, 6.4f)
+            lineTo(12.85f, 17.6f)
+            lineTo(11.15f, 17.6f)
+            close()
+        }
+    }
     val Info: ImageVector = drawn("Info") {
         path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
             disc(12f, 12f, 9f)

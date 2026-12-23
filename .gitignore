@@ -20,15 +20,3 @@ cookies.txt
 accounts.db
 tools/x-catalog/.venv/
 rust/cms-tls/target/
-
-# Flutter module tool state. LeePark source stays; the AAR repo is rebuilt.
-leepark/.dart_tool/
-leepark/.android/
-leepark/.ios/
-leepark/.flutter-plugins
-leepark/.flutter-plugins-dependencies
-leepark/.packages
-leepark/build/
-leepark/android/.gradle/
-leepark/android/local.properties
-leepark/android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java

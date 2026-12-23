@@ -620,7 +620,7 @@ internal fun ReverseSearch(store:ProgressStore,prefs:ReaderPreferences,catalog:L
             contentPadding = PaddingValues(horizontal = inset, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             item {
-                Text(tr("寻找图片出处"), style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Serif)
+                Text(tr("寻找图片出处"), style = MaterialTheme.typography.headlineSmall)
                 Text(tr("从截图或插画查找出处，再用作品名或番号搜索资源"), Modifier.padding(top = 4.dp, bottom = 8.dp),
                     style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
             }

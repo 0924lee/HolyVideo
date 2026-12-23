@@ -1872,7 +1872,6 @@ private fun ChapterVideo(store:ProgressStore,work:LibraryWork,chapter:OfflineCha
             ParkBackButton(prefs) { leave(back) }
             Box(Modifier.weight(1f)) {
                 RemoteText(work.title, translation.enabled(prefs), prefs, MaterialTheme.typography.titleLarge.copy(
-                    fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
                     fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), maxLines = 1)
             }
             PageTranslationAction(prefs, translation, true) { translation = it }
@@ -1904,7 +1903,6 @@ private fun ChapterVideo(store:ProgressStore,work:LibraryWork,chapter:OfflineCha
                     activeTranslation,
                     prefs,
                     MaterialTheme.typography.titleLarge.copy(
-                        fontFamily = FontFamily.Serif,
                         fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                     ),
                     selectable = true,

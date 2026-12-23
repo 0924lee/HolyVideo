@@ -306,7 +306,7 @@ internal fun AggregateSearch(
     if(saveError)Text(prefs.tr("保存失败，请重试"))
     LazyColumn(state=list, contentPadding = PaddingValues(bottom = 16.dp)){
         if(!metadataMode && refs.isNotEmpty()) item {
-            Text(prefs.tr("直达作品"),Modifier.padding(horizontal=16.dp, vertical = 4.dp),style=MaterialTheme.typography.titleMedium,fontFamily=FontFamily.Serif)
+            Text(prefs.tr("直达作品"),Modifier.padding(horizontal=16.dp, vertical = 4.dp),style=MaterialTheme.typography.titleMedium)
             FlowRow(Modifier.padding(horizontal=16.dp), horizontalArrangement = Arrangement.spacedBy(ParkGap.s)) {
                 for(ref in refs) AssistChip(onClick={openRef(ref)},label={
                     Text((referenceSites.firstOrNull{it.optString("key")==ref.source}?.optString("name") ?: ref.source)+"  "+ref.id)

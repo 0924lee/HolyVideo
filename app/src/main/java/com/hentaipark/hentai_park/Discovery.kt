@@ -1144,7 +1144,7 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
                                         title,
                                         linkTranslation,
                                         prefs,
-                                        MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Serif),
+                                        MaterialTheme.typography.bodyLarge,
                                         maxLines = 2,
                                     )
                                 } else if (!live) {
@@ -1184,7 +1184,7 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
                         ).padding(horizontal = ParkGap.page, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        RemoteText(item.optString("title"), translated, prefs, MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Serif), cardTitle = true)
+                        RemoteText(item.optString("title"), translated, prefs, MaterialTheme.typography.titleMedium, cardTitle = true)
                         item.optString("uploaded").takeIf { it.isNotBlank() }?.let {
                             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -1214,7 +1214,7 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
                     }
                     ListItem(headlineContent={
                         RemoteText(item.optString("title").ifBlank { item.optString("name") }, translated, prefs,
-                            LocalTextStyle.current.copy(fontFamily = FontFamily.Serif), cardTitle = true)
+                            LocalTextStyle.current, cardTitle = true)
                     },
                     supportingContent = if (synopsis.isEmpty()) null else {{
                         Text(synopsis, maxLines = 2, overflow = TextOverflow.Ellipsis)

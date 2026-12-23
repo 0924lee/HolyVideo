@@ -34,7 +34,7 @@ import kotlinx.coroutines.launch
 internal val settingsGroups = listOf(
     "使用" to listOf("外观", "阅读", "播放设置", "短视频", "书架与下载", "搜索与翻译"),
     "连接与隐私" to listOf("网络", "隐私与安全", "订阅与通知","内容过滤"),
-    "数据" to listOf("站点", "存储", "备份", "关于"),
+    "数据" to listOf("站点", "存储", "备份", "运行日志"),
 )
 internal fun settingsIcon(section: String) = when (section) {
     "外观" -> R.drawable.settings_palette
@@ -50,18 +50,15 @@ internal fun settingsIcon(section: String) = when (section) {
     "站点" -> R.drawable.tune
     "存储" -> R.drawable.settings_storage
     "备份" -> R.drawable.settings_backup
+    "运行日志" -> R.drawable.settings_info
     else -> R.drawable.settings_info
 }
 internal val languages = mapOf("" to "跟随系统", "zh-Hans" to "简体中文", "zh-Hant" to "繁體中文",
     "en" to "English", "ja" to "日本語", "ko" to "한국어", "es" to "Español", "ru" to "Русский", "ar" to "العربية")
 internal fun translationCode(locale: String) = when (locale) { "zh-Hans" -> "zh-CN"; "zh-Hant" -> "zh-TW"; else -> locale }
 internal val translationLanguages = languages.filterKeys(String::isNotEmpty).mapKeys { translationCode(it.key) }
-private val accents = mapOf(0xFFC96442L to "陶土", 0xFFB8862FL to "琥珀", 0xFF5F8A62L to "青苔",
-    0xFF4F6FB8L to "靛蓝", 0xFF8A5C9EL to "梅紫", 0xFFC25878L to "樱粉")
-
 internal fun ReaderPreferences.sectionSummary(section: String): String = when(section) {
-    "外观" -> tr(listOf("跟随系统","浅色","深色").getOrElse(mode){"跟随系统"}) + " · " +
-        (languages[language]?.takeIf { language.isNotEmpty() } ?: tr("跟随系统"))
+    "外观" -> tr("每行封面数") + " · " + tr("屏幕刷新率")
     "阅读" -> tr(listOf("上下滚动（条漫）","左右翻页（从左到右）","左右翻页（日漫，从右到左）")[readerMode])
     "播放设置" -> tr("长按 {speed} 倍速，双击跳转 {seconds} 秒", mapOf("speed" to videoLongPressSpeed.toString(), "seconds" to videoDoubleTapSeekSeconds.toString()))
     "短视频" -> tr("预加载 {preload} 条，保留已看 {retained} 条",mapOf("preload" to shortPreload.toString(),"retained" to shortRetain.toString()))
@@ -73,6 +70,7 @@ internal fun ReaderPreferences.sectionSummary(section: String): String = when(se
     "订阅与通知" -> tr(if(subscriptionHours>0) "自动检查" else "已关闭")
     "存储" -> tr("缓存、下载、数据库占用与清理")
     "备份" -> tr(if(backupHours>0) "自动备份已开启" else "自动备份已关闭")
+    "运行日志" -> tr("查看应用错误、崩溃堆栈与系统退出信息")
     else -> ""
 }
 
@@ -87,8 +85,10 @@ internal fun SettingsLayout(
     contentScrolled: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)), contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
+    // 与宿主 HolyPage(glassHeader=true) 一致：仅保留底部系统栏安全区，不再横向裁切（ColorOS 会误报右侧 inset），
+    // 顶栏 GlassTopAppBar 自己处理状态栏延伸。
+    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.fillMaxSize()) {
             // 宿主官方 GlassTopAppBar：顶栏延伸到状态栏后方（GlassTopAppBar 自己处理状态栏内边距），
             // 不再用静态玻璃条和底部边线。
             CatalogGlassHeader(
@@ -125,12 +125,11 @@ internal fun SettingChevron() {
 }
 
 @Composable
-internal fun SettingsPage(prefs: ReaderPreferences, section: String, appUpdateCheck: AppUpdateCheck, back: () -> Unit,
+internal fun SettingsPage(prefs: ReaderPreferences, section: String, back: () -> Unit,
     backups: () -> Unit, updates: () -> Unit, subscriptions: () -> Unit, categories: () -> Unit) {
     val scope = rememberCoroutineScope()
     val activity = LocalActivity.current
     val context = LocalContext.current
-    val notices = remember { SnackbarHostState() }
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var retryWrite by remember(section) { mutableStateOf<(suspend ()->Unit)?>(null) }
@@ -147,40 +146,11 @@ internal fun SettingsPage(prefs: ReaderPreferences, section: String, appUpdateCh
             finally { saving = false; pendingBack = false }
         }
     }
-    var showLicenses by rememberSaveable(section) { mutableStateOf(false) }
-    var showLogs by rememberSaveable(section) { mutableStateOf(false) }
-    if (showLogs) {
-        RuntimeLogPage(prefs) { showLogs = false }
-        return
-    }
-    if (showLicenses) {
-        AppLicenses(prefs) { showLicenses = false }
-        return
-    }
     BackHandler(onBack = ::leave)
-    SettingsScrollPage(prefs, prefs.tr(section), ::leave, notices) {
+    SettingsScrollPage(prefs, prefs.tr(section), ::leave) {
         when (section) {
             "内容过滤" -> BlockSettings(prefs, !saving) { patch, done -> save { prefs.changeBlockRules(patch); done() } }
             "外观" -> {
-                SettingsGroup {
-                    SettingsInset {
-                        Text(prefs.tr("主题"), style = MaterialTheme.typography.bodyLarge)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(ParkGap.s)) {
-                            listOf("跟随", "浅色", "深色").forEachIndexed { mode, label ->
-                                ParkFilterChip(prefs.mode == mode, { save { prefs.theme(mode) } },
-                                    { Text(prefs.tr(label)) }, enabled = !saving)
-                            }
-                        }
-                    }
-                    SettingsDivider()
-                    SettingsInset {
-                        AccentChoices(prefs, !saving) { seed -> save { prefs.changeAccent(seed) } }
-                    }
-                    SettingsDivider()
-                    SettingChoice(prefs.tr("界面语言"), prefs.language, languages + ("" to prefs.tr("跟随系统")), !saving) {
-                        save { prefs.saveLanguage(it); activity?.recreate() }
-                    }
-                }
                 SettingsGroup {
                     InterestSetting(prefs, !saving) { selected -> save { prefs.setOnboardingCategories(selected) } }
                     SettingsDivider()
@@ -345,107 +315,8 @@ internal fun SettingsPage(prefs: ReaderPreferences, section: String, appUpdateCh
                 SettingsDivider()
                 SettingAction(prefs.tr("订阅与通知设置"), open = subscriptions)
             }
-            "关于" -> {
-                SettingsGroup {
-                    SettingsInset {
-                        Text("HentaiPark", style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Serif)
-                        Text(
-                            prefs.tr("可插拔的多站点漫画、图集、视频、小说与游戏客户端。内容来自第三方站点，仅限成年人在合法地区使用。"),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                SettingsGroup(title = prefs.tr("更新")) {
-                    for (isApp in listOf(true, false)) {
-                        val enabled = if (isApp) prefs.autoAppUpdates else prefs.autoSourceUpdates
-                        val title = if (isApp) "启动时检查软件更新" else "启动时检查插件更新"
-                        val summary = if (isApp) "每次启动检查软件版本，有更新时提示，确认后在应用内下载并由系统确认安装。" else "每次启动检查官方插件，有更新时提示，确认后才安装。"
-                        SettingsSwitch(prefs.tr(title), enabled, !saving, prefs.tr(summary)) {
-                            save { prefs.updateChecks(isApp, it) }
-                        }
-                        SettingsDivider()
-                    }
-                    SettingsSwitch(prefs.tr("不再提示版本降级"), prefs.ignoreAppDowngrade, !saving,
-                        prefs.tr("当前版本高于正式版时，不再提示安装较低的正式版本。")) {
-                        save { prefs.updateIgnoreAppDowngrade(it) }
-                    }
-                    SettingsDivider()
-                    SettingsInset {
-                        appUpdateCheck.checkedVersion?.let { Text("HentaiPark v$it", style = MaterialTheme.typography.bodyMedium) }
-                        val checking = appUpdateCheck.loading
-                        FilledTonalButton(enabled = appUpdateCheck.canCheck, onClick = appUpdateCheck::check) {
-                            if (checking) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                            else Icon(painterResource(R.drawable.refresh_action), contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(ParkGap.s))
-                            Text(prefs.tr(if (checking) "正在检查软件更新…" else "检查软件更新"))
-                        }
-                    }
-                }
-                val feedback = appUpdateCheck.notice
-                LaunchedEffect(appUpdateCheck.requests, feedback) {
-                    if (appUpdateCheck.requests > 0 && feedback != null) {
-                        notices.showSnackbar(prefs.tr(feedback))
-                        if (appUpdateCheck.notice == feedback) appUpdateCheck.notice = null
-                    }
-                }
-                SettingsGroup(title = prefs.tr("诊断")) {
-                    SettingAction(prefs.tr("运行日志"), prefs.tr("查看应用错误、崩溃堆栈与系统退出信息")) { showLogs = true }
-                    SettingsDivider()
-                    SettingAction(prefs.tr("开源许可证"), "AGPL-3.0-only") { showLicenses = true }
-                }
-            }
         }
         if (failed) Failure("保存失败，请重试", prefs::tr) { retryWrite?.let(::save) }
-    }
-}
-
-@Composable
-private fun AppLicenses(prefs: ReaderPreferences, dismiss: () -> Unit) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    var selected by rememberSaveable { mutableStateOf<String?>(null) }
-    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    val assets = context.assets
-    val files by produceState<List<String>?>(null, assets) {
-        value = withContext(Dispatchers.IO) { assets.list("licenses")?.filter { it.endsWith(".txt") }?.sorted() ?: emptyList() }
-    }
-    val name = selected
-    val paragraphs by produceState<Result<List<String>>?>(null, name, files) {
-        value = null
-        if (name != null && name in files.orEmpty()) value = withContext(Dispatchers.IO) {
-            runCatching { assets.open("licenses/$name").bufferedReader().use { it.readText() }.split(Regex("\\n\\s*\\n")) }
-        }
-    }
-    fun leave() { if (selected == null) dismiss() else selected = null }
-    BackHandler(onBack = ::leave)
-    SettingsLayout(prefs, name?.removeSuffix(".txt") ?: prefs.tr("开源许可证"), ::leave) {
-        if (name == null) {
-            androidx.compose.foundation.lazy.LazyColumn(state = listState,
-                contentPadding = PaddingValues(horizontal = ParkGap.page, vertical = ParkGap.s)) {
-                val entries = files.orEmpty()
-                items(entries.size, key = { entries[it] }) { index ->
-                    val top = if (index == 0) ParkRadii.medium else 0.dp
-                    val bottom = if (index == entries.lastIndex) ParkRadii.medium else 0.dp
-                    Surface(shape = RoundedCornerShape(top, top, bottom, bottom),
-                        color = settingsGroupColor(), contentColor = MaterialTheme.colorScheme.onSurface) {
-                        Column {
-                            SettingAction(entries[index].removeSuffix(".txt")) { selected = entries[index] }
-                            if (index < entries.lastIndex) SettingsDivider()
-                        }
-                    }
-                }
-            }
-        } else if (paragraphs?.isFailure == true) {
-            Text(prefs.tr("加载失败"), Modifier.padding(16.dp))
-        } else {
-            androidx.compose.foundation.text.selection.SelectionContainer {
-                androidx.compose.foundation.lazy.LazyColumn(contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val lines = paragraphs?.getOrNull().orEmpty()
-                    items(lines.size) { index -> Text(lines[index],style = MaterialTheme.typography.bodyMedium) }
-                }
-            }
-        }
     }
 }
 
@@ -458,7 +329,7 @@ internal fun DownloadLimitSheet(prefs: ReaderPreferences, dismiss: () -> Unit) {
     val height = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
     ModalBottomSheet(onDismissRequest={ if(!saving) dismiss() },sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
         Column(Modifier.fillMaxWidth().heightIn(max=height*.85f).verticalScroll(rememberScrollState())
-            .padding(horizontal=16.dp,vertical=12.dp)) {
+            .padding(horizontal=16.dp,vertical=12.dp).navigationBarsPadding()) {
             DownloadLimits(prefs,!saving) { key,value ->
                 saving=true
                 scope.launch {
@@ -506,33 +377,6 @@ private fun DownloadLimitSlider(label: String, saved: Int, enabled: Boolean, cha
 }
 
 @Composable
-private fun AccentChoices(prefs: ReaderPreferences, enabled: Boolean, choose: (Long) -> Unit) {
-    val colors = if (prefs.accentSeed in accents) accents else accents + (prefs.accentSeed to "当前")
-    val dark = prefs.mode == 2 || prefs.mode == 0 && isSystemInDarkTheme()
-    Text(prefs.tr("强调色"), style = MaterialTheme.typography.bodyLarge)
-    Text(prefs.tr("只用在主要操作、进度、未读和选中状态上"), style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
-    FlowRow(Modifier.widthIn(max = 360.dp).fillMaxWidth().selectableGroup(),
-        horizontalArrangement = Arrangement.SpaceBetween) {
-        for ((seed, name) in colors) {
-            val active = seed == prefs.accentSeed
-            val scheme = remember(seed, dark) { parkColors(dark, Color(seed.toInt())) }
-            val label = prefs.tr(name)
-            Box(Modifier.size(48.dp).selectable(active, enabled = enabled, role = Role.RadioButton) { choose(seed) }
-                .semantics { contentDescription = label }.padding(6.dp).background(scheme.primary, CircleShape)
-                .then(if (active) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier),
-                contentAlignment = Alignment.Center) {
-                if (active) Icon(painterResource(R.drawable.check_action), null, Modifier.size(20.dp), tint = scheme.onPrimary)
-            }
-        }
-    }
-    val preview = prefs.tr("预览") + " · " + prefs.tr(colors.getValue(prefs.accentSeed))
-    Text(preview, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
 private fun InterestSetting(prefs: ReaderPreferences, enabled: Boolean, save: (Set<String>) -> Unit) {
     val domains = remember(prefs.domainOrder) { uniffi.park_ffi.discoveryDomains(prefs.domainOrder, "all", "all") }
     var open by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
@@ -541,7 +385,7 @@ private fun InterestSetting(prefs: ReaderPreferences, enabled: Boolean, save: (S
     SettingAction(prefs.tr("发现页的分类"), summary, enabled) { open = true }
     if (open) ModalBottomSheet(onDismissRequest = { open = false },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp).navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(prefs.tr("发现页的分类"), style = MaterialTheme.typography.titleLarge)
             Text(prefs.tr("发现页会为这些分类放上书架。所有分类仍可在发现页顶部切换。"))
@@ -562,7 +406,7 @@ internal fun <T> SettingChoice(title: String, value: T, options: Map<T,String>, 
     if (expanded) ModalBottomSheet(onDismissRequest = { expanded = false },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         val height = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
-        Column(Modifier.fillMaxWidth().heightIn(max = height * .7f).verticalScroll(rememberScrollState()).selectableGroup()) {
+        Column(Modifier.fillMaxWidth().heightIn(max = height * .7f).verticalScroll(rememberScrollState()).navigationBarsPadding().selectableGroup()) {
             Text(title, Modifier.padding(horizontal = ParkGap.page, vertical = ParkGap.s).semantics { heading() },
                 style = MaterialTheme.typography.titleMedium)
             options.forEach { (id, label) ->
