@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.HolyVideo.LeePark" parent="Theme.HolyVideo">
+        <item name="android:windowBackground">#152033</item>
+    </style>
+</resources>

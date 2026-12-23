@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -304,6 +305,37 @@ internal fun LibraryBody(
     var viewportTop by remember { mutableFloatStateOf(0f) }
     var viewportBottom by remember { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
+    var morphDisguised by remember { mutableStateOf(LeeParkMorphPrefs.readDisguised(context)) }
+    var morphAnchor by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var morphing by remember { mutableStateOf(false) }
+    var morphProgress by remember { mutableFloatStateOf(0f) }
+    val collapsed by remember(scroll, density) {
+        androidx.compose.runtime.derivedStateOf {
+            scroll.value >= with(density) { 24.dp.toPx() }
+        }
+    }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                morphing = false
+                morphProgress = 0f
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(morphing) {
+        if (morphing) {
+            delay(900L)
+            morphing = false
+            morphProgress = 0f
+        }
+    }
+    val morphPaused = !active || draggingId != null || promptOpen || menu || morphing
+    val depthActive = morphProgress > 0.001f
+    val listScale = 1f - 0.06f * morphProgress
+    val listAlpha = 1f - 0.75f * morphProgress
     HolyPage(
         title = hostTr(title),
         extraBottom = extraBottom,
@@ -317,6 +349,25 @@ internal fun LibraryBody(
             viewportBottom = bottom
         },
         headerActions = {
+            LeeParkMorphCapsule(
+                collapsed = collapsed,
+                disguised = morphDisguised,
+                paused = morphPaused,
+                onToggleDisguised = {
+                    val next = !morphDisguised
+                    morphDisguised = next
+                    val firstHint = LeeParkMorphPrefs.saveDisguised(context, next)
+                    if (firstHint || !next) showMorphDisguiseToast(context, next)
+                },
+                onTrigger = {
+                    if (!morphing) {
+                        menu = false
+                        morphing = true
+                    }
+                },
+                onAnchorMeasured = { rect -> morphAnchor = rect },
+                modifier = Modifier.padding(end = 6.dp),
+            )
             GlassIconButton(
                 onClick = { menu = true },
                 modifier = Modifier.glassPopupAnchor(menuAnchor, cornerRadius = 22.dp),
@@ -379,6 +430,12 @@ internal fun LibraryBody(
                     },
                 )
             }
+            LeeParkMorphOverlay(
+                active = morphing,
+                anchorRect = morphAnchor,
+                onProgress = { morphProgress = it },
+                onLaunched = {},
+            )
         },
     ) {
         if (refreshing || refreshStatus.isNotBlank()) {
@@ -415,41 +472,65 @@ internal fun LibraryBody(
                 EmptyLibraryMark()
             }
         }
-        CatalogReorderColumn(
-            catalogs = catalogs,
-            draggingId = draggingId,
-            enabled = active && !menu && !importing && !refreshing && !promptOpen,
-            motionScale = rememberAnimatorScale(),
-            scroll = scroll,
-            viewportTop = viewportTop,
-            viewportBottom = viewportBottom,
-            bottomGuard = with(density) { extraBottom.toPx() },
-            onBegin = onBeginDrag,
-            onCommit = onCommitDrag,
-            onCancel = onCancelDrag,
-        ) { item, modifier, frame ->
-            CatalogCard(
-                item = item,
-                busy = busy,
-                previews = previews,
-                onPlay = { onPlay(item) },
-                onUpdate = { onUpdate(item) },
-                onRename = { onRename(item) },
-                onDelete = { onDelete(item) },
-                onPluginCookie = if (item.sourcePlatform == com.holyvideo.app.plugin.PluginRepository.PLATFORM) ({ onPluginCookie(item) }) else null,
-                cmsCategoryCount = cmsCategoryCounts[item.id] ?: 0,
-                pluginSummary = pluginSummaries[item.id].orEmpty(),
-                pluginCoverHint = pluginCardCovers[item.id].orEmpty(),
-                onCmsCover = { onCmsCover(item.id) },
-                onPluginCover = { onPluginCover(item.id) },
-                onPluginCoverRepair = { url -> onPluginCoverRepair(item.id, url) },
-                actionsEnabled = frame.actionsEnabled,
-                plate = frame.plate,
-                lift = frame.lift,
-                rotation = frame.rotation,
-                receiveTouches = frame.receiveTouches,
-                modifier = modifier,
-            )
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .then(
+                    if (depthActive) {
+                        Modifier.graphicsLayer {
+                            scaleX = listScale
+                            scaleY = listScale
+                            alpha = listAlpha
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                val radius = (8f * morphProgress).dp.toPx()
+                                if (radius > 0.5f) {
+                                    renderEffect = android.graphics.RenderEffect.createBlurEffect(
+                                        radius,
+                                        radius,
+                                        android.graphics.Shader.TileMode.CLAMP,
+                                    ).asComposeRenderEffect()
+                                }
+                            }
+                        }
+                    } else Modifier,
+                ),
+        ) {
+            CatalogReorderColumn(
+                catalogs = catalogs,
+                draggingId = draggingId,
+                enabled = active && !menu && !importing && !refreshing && !promptOpen && !morphing,
+                motionScale = rememberAnimatorScale(),
+                scroll = scroll,
+                viewportTop = viewportTop,
+                viewportBottom = viewportBottom,
+                bottomGuard = with(density) { extraBottom.toPx() },
+                onBegin = onBeginDrag,
+                onCommit = onCommitDrag,
+                onCancel = onCancelDrag,
+            ) { item, modifier, frame ->
+                CatalogCard(
+                    item = item,
+                    busy = busy,
+                    previews = previews,
+                    onPlay = { onPlay(item) },
+                    onUpdate = { onUpdate(item) },
+                    onRename = { onRename(item) },
+                    onDelete = { onDelete(item) },
+                    onPluginCookie = if (item.sourcePlatform == com.holyvideo.app.plugin.PluginRepository.PLATFORM) ({ onPluginCookie(item) }) else null,
+                    cmsCategoryCount = cmsCategoryCounts[item.id] ?: 0,
+                    pluginSummary = pluginSummaries[item.id].orEmpty(),
+                    pluginCoverHint = pluginCardCovers[item.id].orEmpty(),
+                    onCmsCover = { onCmsCover(item.id) },
+                    onPluginCover = { onPluginCover(item.id) },
+                    onPluginCoverRepair = { url -> onPluginCoverRepair(item.id, url) },
+                    actionsEnabled = frame.actionsEnabled,
+                    plate = frame.plate,
+                    lift = frame.lift,
+                    rotation = frame.rotation,
+                    receiveTouches = frame.receiveTouches,
+                    modifier = modifier,
+                )
+            }
         }
     }
 }

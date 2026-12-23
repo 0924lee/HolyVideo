@@ -21,7 +21,9 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import com.holyvideo.app.leepark.miuix3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -948,6 +950,8 @@ private fun ComicChapterContent(
                                         ReaderChapterEnd(
                                             prefs = prefs,
                                             hasNext = true,
+                                            // 条漫由外层 LazyColumn 滚动，只有独立的翻页画面需要自己的滚动容器。
+                                            modifier = Modifier.verticalScroll(rememberScrollState()),
                                             onNext = { changeChapter(1) },
                                             onBack = back,
                                             foreground = readingForeground,

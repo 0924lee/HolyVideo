@@ -20,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.WindowCompat
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -870,7 +871,31 @@ open class MainActivity : ComponentActivity() {
                         } else if (!prefs.onboarded && !locked) {
                             OnboardingSetup(prefs)
                         } else {
-                            Box(Modifier.fillMaxSize()) {
+                            val fromMorph = remember { intent?.getBooleanExtra("leepark_morph_entry", false) == true }
+                            val motionOn = com.holyvideo.app.ui.compose.rememberAnimatorScale() > 0f
+                            val entryScale = remember { androidx.compose.animation.core.Animatable(if (fromMorph && motionOn) 1.04f else 1f) }
+                            val entryAlpha = remember { androidx.compose.animation.core.Animatable(if (fromMorph && motionOn) 0.25f else 1f) }
+                            LaunchedEffect(fromMorph, motionOn) {
+                                if (fromMorph && motionOn) {
+                                    val ms = com.holyvideo.app.shell.MotionPace.tweenMs(220)
+                                    kotlinx.coroutines.coroutineScope {
+                                        launch { entryScale.animateTo(1f, androidx.compose.animation.core.tween(ms, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
+                                        launch { entryAlpha.animateTo(1f, androidx.compose.animation.core.tween(ms, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
+                                    }
+                                } else {
+                                    entryScale.snapTo(1f)
+                                    entryAlpha.snapTo(1f)
+                                }
+                            }
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        scaleX = entryScale.value
+                                        scaleY = entryScale.value
+                                        alpha = entryAlpha.value
+                                    },
+                            ) {
                                 if (unlockedOnce && prefs.onboarded) {
                                     navigation.SaveableStateProvider("library") {
                                         TranslationPage(store) {

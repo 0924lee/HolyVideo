@@ -492,7 +492,6 @@ internal fun ReaderChapterEnd(
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            modifier = Modifier.verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
