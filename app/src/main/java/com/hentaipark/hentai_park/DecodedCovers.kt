@@ -14,32 +14,40 @@ internal val LocalDecodedCovers = compositionLocalOf<DecodedCovers?> { null }
 // 网络请求仍使用站点的并发上限。只限制同时做校验和像素解码的任务数。
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 internal val coverDecodeDispatcher = Dispatchers.IO.limitedParallelism(2)
-internal data class CoverLoad(val bitmap: Bitmap, val reused: Boolean)
+internal data class CoverLoad(val bitmap: Bitmap, val reused: Boolean, val isFullQuality: Boolean = true)
 
 /** 只保留当前前台会话的列表封面。淘汰时视图可能还在使用图片，不主动 recycle。 */
 internal class DecodedCovers {
     private class Entry(
-        val bitmap: Bitmap, val fingerprint: ByteArray,
-        val loader: WeakReference<SourceImages>, val row: WeakReference<JSONObject>,
-        val downsampled: Boolean,
+        val bitmap: Bitmap,
+        val fingerprint: ByteArray,
+        val loader: WeakReference<SourceImages>,
+        val row: WeakReference<JSONObject>,
+        val isFullQuality: Boolean,
     )
 
     private val limit = minOf(Runtime.getRuntime().maxMemory() / 8, 32L * 1024 * 1024).toInt()
     private val memory = object : LruCache<CoverKey, Entry>(limit) {
         override fun sizeOf(key: CoverKey, value: Entry) = value.bitmap.allocationByteCount.coerceAtLeast(256 * 1024)
     }
+    private val downsampledBitmaps = java.util.Collections.newSetFromMap(java.util.WeakHashMap<Bitmap, Boolean>())
     private var generation = 0L
 
     private fun Entry.satisfies(minWidthPx: Int, minHeightPx: Int): Boolean {
         if (bitmap.isRecycled) return false
-        if (minWidthPx <= 0 || minHeightPx <= 0) return !downsampled
-        return !downsampled || (bitmap.width >= minWidthPx && bitmap.height >= minHeightPx)
+        if (isFullQuality) return true
+        if (minWidthPx <= 0 || minHeightPx <= 0) return false
+        return bitmap.width >= minWidthPx && bitmap.height >= minHeightPx
     }
+
+    @Synchronized
+    fun isFullQuality(bitmap: Bitmap): Boolean = !downsampledBitmaps.contains(bitmap)
 
     @Synchronized
     fun clear() {
         generation++
         memory.evictAll()
+        downsampledBitmaps.clear()
     }
 
     // 仅同一个原生加载器、同一条结果可立即复用，刷新或切换账号后重新经过原生图片授权。
@@ -50,7 +58,6 @@ internal class DecodedCovers {
         }?.bitmap
     }
 
-    // 返回主页时加载器可能已重建。原生授权返回的是临时文件，在持有租约时核对内容。
     fun load(
         key: CoverKey,
         row: JSONObject?,
@@ -59,6 +66,21 @@ internal class DecodedCovers {
         minWidthPx: Int = 0,
         minHeightPx: Int = 0,
         decode: () -> Bitmap,
+    ): CoverLoad = loadImage(key, row, loader, path, minWidthPx, minHeightPx) {
+        val bmp = decode()
+        val full = minWidthPx <= 0 || minHeightPx <= 0
+        DecodedImage(bmp, if (full) 1 else 2, cappedByBudget = false, bmp.width, bmp.height)
+    }
+
+    // 返回主页时加载器可能已重建。原生授权返回的是临时文件，在持有租约时核对内容。
+    fun loadImage(
+        key: CoverKey,
+        row: JSONObject?,
+        loader: SourceImages,
+        path: String,
+        minWidthPx: Int = 0,
+        minHeightPx: Int = 0,
+        decode: () -> DecodedImage,
     ): CoverLoad {
         val version = synchronized(this) { generation }
         val hash = MessageDigest.getInstance("SHA-256")
@@ -72,27 +94,30 @@ internal class DecodedCovers {
         }
         val fingerprint = hash.digest()
         val cached = memory.get(key)
-        val hit = cached?.takeIf {
+        val hitEntry = cached?.takeIf {
             it.fingerprint.contentEquals(fingerprint) && it.satisfies(minWidthPx, minHeightPx)
-        }?.bitmap
-        val isDownsampled = minWidthPx > 0 && minHeightPx > 0
-        val image = hit ?: decode()
-        val entryDownsampled = if (hit != null && cached != null) cached.downsampled else isDownsampled
+        }
+        val decoded = if (hitEntry == null) decode() else null
+        val image = hitEntry?.bitmap ?: requireNotNull(decoded).bitmap
+        val entryFullQuality = hitEntry?.isFullQuality ?: requireNotNull(decoded).isFullQuality
         synchronized(this) {
+            if (entryFullQuality) downsampledBitmaps.remove(image) else downsampledBitmaps.add(image)
             if (generation == version && image.allocationByteCount <= limit / 2) {
-                // 不允许小图覆盖同键下已经缓存的更高分辨率版本。
                 val existing = memory.get(key)
-                val keepExisting = existing != null &&
+                val keepExistingPixels = existing != null &&
                     !existing.bitmap.isRecycled &&
                     existing.fingerprint.contentEquals(fingerprint) &&
                     existing.bitmap.width >= image.width &&
                     existing.bitmap.height >= image.height &&
-                    (!existing.downsampled || entryDownsampled)
-                if (!keepExisting) {
-                    memory.put(key, Entry(image, fingerprint, WeakReference(loader), WeakReference(row), entryDownsampled))
+                    (existing.isFullQuality || !entryFullQuality)
+                if (keepExistingPixels) {
+                    // 保留更高分辨率像素的同时，将复用绑定更新到当前已通过授权的 loader 与 row。
+                    memory.put(key, Entry(existing.bitmap, fingerprint, WeakReference(loader), WeakReference(row), existing.isFullQuality))
+                } else {
+                    memory.put(key, Entry(image, fingerprint, WeakReference(loader), WeakReference(row), entryFullQuality))
                 }
             }
         }
-        return CoverLoad(image, hit != null)
+        return CoverLoad(image, hitEntry != null, entryFullQuality)
     }
 }

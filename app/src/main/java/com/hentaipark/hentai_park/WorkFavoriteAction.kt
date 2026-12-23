@@ -41,38 +41,47 @@ internal fun WorkFavoriteAction(store: ProgressStore, prefs: ReaderPreferences, 
     var saveFailed by remember {mutableStateOf(false)}
     var choosingCategory by rememberSaveable(source,id) { mutableStateOf(false) }
     var similarWork by rememberSaveable(source,id) { mutableStateOf<String?>(null) }
-    suspend fun save(categories: List<Long>? = null) {
-        val snapshot = latestSummaryProvider().toString()
+    var pendingSnapshot by remember(source, id) { mutableStateOf<JSONObject?>(null) }
+    suspend fun save(snapshot: JSONObject, categories: List<Long>? = null) {
+        val payload = snapshot.toString()
         val change = withContext(Dispatchers.IO) {
-            store.changeFavoriteWithUndo(source, snapshot, !favorite, categories)
+            store.changeFavoriteWithUndo(source, payload, !favorite, categories)
         }
+        pendingSnapshot = null
         undo.favorite(change)
         changed(change.favorite)
     }
-    if (choosingCategory) FavoriteCategories(store,prefs,source,id,{choosingCategory=false;cancelled()},"收藏到") { categories ->
-        save(categories)
+    if (choosingCategory) FavoriteCategories(store,prefs,source,id,{choosingCategory=false;pendingSnapshot=null;cancelled()},"收藏到") { categories ->
+        val snapshot = pendingSnapshot ?: latestSummaryProvider()
+        save(snapshot, categories)
         choosingCategory = false
         saveFailed = false
     }
     fun changeFavorite(checkSimilar: Boolean) {
         if (saving) return
-        val snapshot = latestSummaryProvider()
         saving = true
+        val snapshot = latestSummaryProvider()
         scope.launch {
             try {
                 val match = if (checkSimilar && !favorite) withContext(Dispatchers.IO) {
                     store.similarFavorite(source, id, snapshot.getString("title"))
                 } else null
                 when {
-                    match != null -> similarWork = JSONObject().put("source",match.source)
-                        .put("id",match.id).put("title",match.title).toString()
-                    !favorite && prefs.askCategory && withContext(Dispatchers.IO) { store.libraryCategories(null,null).isNotEmpty() } ->
+                    match != null -> {
+                        pendingSnapshot = null
+                        similarWork = JSONObject().put("source",match.source)
+                            .put("id",match.id).put("title",match.title).toString()
+                    }
+                    !favorite && prefs.askCategory && withContext(Dispatchers.IO) { store.libraryCategories(null,null).isNotEmpty() } -> {
+                        pendingSnapshot = snapshot
                         choosingCategory = true
-                    else -> save()
+                    }
+                    else -> save(snapshot)
                 }
                 saveFailed = false
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: StorageException) {
+                pendingSnapshot = null
                 saveFailed = true
                 latestSaveFailed?.invoke()
             }

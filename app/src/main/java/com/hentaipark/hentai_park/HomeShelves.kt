@@ -46,8 +46,76 @@ internal class HomeShelves {
     var failed by mutableStateOf(false)
     var revision by mutableIntStateOf(0)
     val previews = mutableStateMapOf<String, HomeFeed>()
+    // 仅按站存放已验证的安全投影，非 Compose 状态，避免写入时触发列表结构重算。
+    val projections = mutableMapOf<String, DiscoverCommittedProjection>()
     var showBlocked by mutableStateOf(false)
     var translation by mutableStateOf(PageTranslation.Default)
+}
+
+internal data class DiscoverCommittedProjection(
+    val session: HomeFeed,
+    val filterJson: String,
+    val showBlocked: Boolean,
+    val columns: Int,
+    val batchVersion: Int,
+    val rows: List<JSONObject>,
+)
+
+/**
+ * 仅当会话、规则快照、showBlocked 和列数完全一致时，才允许在下一批次过滤完成前
+ * 继续展示上一份安全投影（避免快照→实网替换时退回两行骨架并关闭图片句柄）。
+ * 规则、身份、可见性或列数变化时必须立即返回 false，杜绝闪现未过滤内容。
+ */
+internal fun canKeepPreviousProjection(
+    previous: DiscoverCommittedProjection?,
+    session: HomeFeed,
+    filterJson: String,
+    showBlocked: Boolean,
+    columns: Int,
+): Boolean = previous != null &&
+    previous.session === session &&
+    previous.filterJson == filterJson &&
+    previous.showBlocked == showBlocked &&
+    previous.columns == columns
+
+private val discoverVisualFields = listOf(
+    "id", "title", "subtitle", "cover", "coverAspect", "coverBlurred", "pages", "rating", "likes",
+    "views", "language", "category", "badge", "duration", "length", "uploaded", "workCode",
+    "uploader", "author", "locked", "previewOnly", "commentsAvailable", "presentation", "mediaKind",
+    "tavernKind", "voiceLanguageStatus", "voiceMediaForm", "voiceNodeType", "contentDomain",
+    "contentRating", "coverRating", "isNsfw", "chapterCount",
+)
+
+internal fun isSameDiscoverWorkVisual(a: JSONObject, b: JSONObject): Boolean {
+    if (a === b) return true
+    for (field in discoverVisualFields) {
+        if (a.optString(field) != b.optString(field)) return false
+        if (a.optBoolean(field, false) != b.optBoolean(field, false)) return false
+    }
+    return a.optJSONArray("tags")?.toString() == b.optJSONArray("tags")?.toString() &&
+        a.optJSONArray("authors")?.toString() == b.optJSONArray("authors")?.toString()
+}
+
+/** 内容等价时复用上一批 JSONObject 行引用，避免仅因新实例更换而重启图片请求或淡入。 */
+internal fun reuseEquivalentRows(previous: List<JSONObject>, next: List<JSONObject>): List<JSONObject> {
+    if (previous.isEmpty() || next.isEmpty()) return next
+    val byId = HashMap<String, JSONObject>(previous.size)
+    for (row in previous) {
+        val id = row.optString("id")
+        if (id.isNotBlank()) byId[id] = row
+    }
+    var reusedAny = false
+    val merged = ArrayList<JSONObject>(next.size)
+    for (row in next) {
+        val old = byId[row.optString("id")]
+        if (old != null && isSameDiscoverWorkVisual(old, row)) {
+            merged.add(old)
+            reusedAny = true
+        } else {
+            merged.add(row)
+        }
+    }
+    return if (reusedAny) merged else next
 }
 
 private fun JSONArray?.names(): List<String> = buildList {
@@ -528,38 +596,106 @@ private fun HomeShelf(
     val retry = { scope.launch { load(retry = true) }; Unit }
     val filterJson = prefs.filterJson
     val needsFilter = !home.showBlocked && prefs.hasBlockRules
+    val batchVersion = session.batchVersion
+    val cachedProjection = home.projections[id]
+    val reusablePrevious = if (canKeepPreviousProjection(cachedProjection, session, filterJson, home.showBlocked, spec.columns)) {
+        cachedProjection
+    } else null
+    val hasCommittedMatch = reusablePrevious != null && reusablePrevious.batchVersion == batchVersion
     val unfilteredRows by remember(session, spec.columns) {
         derivedStateOf { session.items.take(spec.columns) }
     }
-    val sourceItems by remember(session, needsFilter) {
-        derivedStateOf { if (needsFilter) session.items.toList() else emptyList() }
+    val capturedFilter = if (needsFilter && !hasCommittedMatch) {
+        val snapshot = session.items.toList()
+        Triple(session to batchVersion, filterJson to spec.columns, snapshot)
+    } else null
+    var committedProjection by remember(session, filterJson, home.showBlocked, spec.columns) {
+        mutableStateOf(reusablePrevious)
     }
-    val filterKey = if (needsFilter) Triple(session, sourceItems, filterJson to spec.columns) else null
-    val filteredState by produceState<Pair<Any, List<JSONObject>>?>(
-        initialValue = null,
-        key1 = filterKey,
+    if (committedProjection != null && !canKeepPreviousProjection(committedProjection, session, filterJson, home.showBlocked, spec.columns)) {
+        committedProjection = null
+    }
+    val filteredState by produceState<DiscoverCommittedProjection?>(
+        initialValue = reusablePrevious,
+        key1 = session,
+        key2 = batchVersion,
+        key3 = Triple(filterJson, home.showBlocked, spec.columns),
     ) {
-        val key = filterKey ?: return@produceState
-        val projected = withContext(Dispatchers.Default) {
-            prefs.contentFilter().use { filter ->
-                projectDiscoverPreviewRows(
-                    source = id,
-                    items = sourceItems,
-                    limit = spec.columns,
-                    showBlocked = false,
-                    hasBlockRules = true,
-                    match = { source, item -> filter.matchItem(source, item) },
-                )
-            }
+        if (!needsFilter) {
+            value = null
+            return@produceState
         }
-        value = key to projected
+        val existing = home.projections[id]
+        if (canKeepPreviousProjection(existing, session, filterJson, home.showBlocked, spec.columns) &&
+            existing?.batchVersion == batchVersion
+        ) {
+            value = existing
+            return@produceState
+        }
+        val req = capturedFilter ?: return@produceState
+        val capturedJson = req.second.first
+        val capturedLimit = req.second.second
+        val capturedItems = req.third
+        val prevRows = if (canKeepPreviousProjection(existing, session, capturedJson, false, capturedLimit)) {
+            existing?.rows.orEmpty()
+        } else emptyList()
+        val projected = withContext(Dispatchers.Default) {
+            val rawProjected = if (capturedItems.isEmpty()) {
+                emptyList()
+            } else {
+                ContentFilter(capturedJson).use { filter ->
+                    projectDiscoverPreviewRows(
+                        source = id,
+                        items = capturedItems,
+                        limit = capturedLimit,
+                        showBlocked = false,
+                        hasBlockRules = true,
+                        match = { source, item -> filter.matchItem(source, item) },
+                    )
+                }
+            }
+            reuseEquivalentRows(prevRows, rawProjected)
+        }
+        val next = DiscoverCommittedProjection(
+            session = session,
+            filterJson = capturedJson,
+            showBlocked = false,
+            columns = capturedLimit,
+            batchVersion = batchVersion,
+            rows = projected,
+        )
+        home.projections[id] = next
+        committedProjection = next
+        value = next
     }
-    val filtering = needsFilter && filteredState?.first != filterKey
+    val currentSafeProjection = when {
+        hasCommittedMatch -> reusablePrevious
+        canKeepPreviousProjection(filteredState, session, filterJson, home.showBlocked, spec.columns) -> filteredState
+        canKeepPreviousProjection(committedProjection, session, filterJson, home.showBlocked, spec.columns) -> committedProjection
+        else -> null
+    }
     val rows: List<JSONObject> = when {
-        !needsFilter -> unfilteredRows
-        filteredState?.first == filterKey -> filteredState?.second.orEmpty()
-        else -> emptyList()
+        !needsFilter -> remember(unfilteredRows, reusablePrevious) {
+            val prevRows = reusablePrevious?.rows.orEmpty()
+            reuseEquivalentRows(prevRows, unfilteredRows)
+        }
+        session.items.isEmpty() && !session.restoring && !session.loading -> emptyList()
+        else -> currentSafeProjection?.rows.orEmpty()
     }
+    SideEffect {
+        if (!needsFilter) {
+            val next = DiscoverCommittedProjection(
+                session = session,
+                filterJson = filterJson,
+                showBlocked = home.showBlocked,
+                columns = spec.columns,
+                batchVersion = batchVersion,
+                rows = rows,
+            )
+            home.projections[id] = next
+        }
+    }
+    val filtering = needsFilter && currentSafeProjection == null && session.items.isNotEmpty()
     LaunchedEffect(session, active) {
         if (!active) return@LaunchedEffect
         if (session.needsRefresh || session.items.isEmpty() || session.error != null) load()
@@ -570,16 +706,20 @@ private fun HomeShelf(
     }
     LaunchedEffect(session, active, needsImages) {
         if (!active || !needsImages) return@LaunchedEffect
+        var localHandle: SourceImages? = null
         try {
-            receiveHandle(context, { s, r -> s.sourceImages(id, store, r) }) { images = it }
+            receiveHandle(context, { s, r -> s.sourceImages(id, store, r) }) {
+                localHandle = it
+                images = it
+            }
             awaitCancellation()
         } catch (e: CancellationException) {
             throw e
         } catch (_: SourceFailure) {
-            images = null
+            if (images === localHandle) images = null
         } finally {
-            images?.close()
-            images = null
+            localHandle?.close()
+            if (localHandle != null && images === localHandle) images = null
         }
     }
     val inlineRetry = rows.isEmpty() && repeatedError && session.error != null
@@ -637,9 +777,18 @@ private fun HomeShelf(
             }
         } else {
             val visibleRows = rows.take(spec.columns)
-            Column(
+            BoxWithConstraints(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 4.dp, bottom = 12.dp),
             ) {
+                val density = LocalDensity.current
+                val aspect = spec.aspect.coerceIn(0.45f, 2.4f)
+                val (targetWidthPx, targetHeightPx) = remember(maxWidth, density.density, spec.columns, aspect) {
+                    val gapPx = with(density) { 8.dp.toPx() }
+                    val rowWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+                    val tileWidthPx = ((rowWidthPx - gapPx * (spec.columns - 1)) / spec.columns.coerceAtLeast(1)).coerceAtLeast(1f)
+                    val tileHeightPx = tileWidthPx / aspect
+                    bucketDecodePx((tileWidthPx * 1.5f).toInt()) to bucketDecodePx((tileHeightPx * 1.5f).toInt())
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -659,6 +808,8 @@ private fun HomeShelf(
                                 spec = spec,
                                 live = live,
                                 kind = kind,
+                                targetWidthPx = targetWidthPx,
+                                targetHeightPx = targetHeightPx,
                                 changed = changed,
                                 openExisting = { source, work -> open(source, JSONObject().put("id", work)) },
                                 open = { row -> selected = null; open(id, row) },
@@ -687,6 +838,8 @@ private fun DiscoverWorkTile(
     spec: DiscoverShelfSpec,
     live: Boolean,
     kind: String,
+    targetWidthPx: Int,
+    targetHeightPx: Int,
     changed: () -> Unit,
     openExisting: (String, String) -> Unit,
     open: (JSONObject) -> Unit,
@@ -701,18 +854,6 @@ private fun DiscoverWorkTile(
     val origin = rememberCoverOrigin(source, row)
     val favorite = progress.isFavorite(source, workId)
     val coverUrl = row.optString("cover")
-    val configuration = LocalConfiguration.current
-    val density = LocalDensity.current
-    val aspect = spec.aspect.coerceIn(0.45f, 2.4f)
-    val (targetWidthPx, targetHeightPx) = remember(configuration.screenWidthDp, density.density, spec.columns, aspect) {
-        val cardWidthDp = (configuration.screenWidthDp - 24).coerceAtLeast(1)
-        val contentWidthDp = (cardWidthDp - 24 - 8 * (spec.columns - 1)).coerceAtLeast(1)
-        val tileWidthDp = contentWidthDp.toFloat() / spec.columns.coerceAtLeast(1)
-        val tileHeightDp = tileWidthDp / aspect
-        val w = bucketDecodePx((tileWidthDp * density.density * 1.5f).toInt())
-        val h = bucketDecodePx((tileHeightDp * density.density * 1.5f).toInt())
-        w to h
-    }
     val duration = row.optString("duration").ifBlank { row.optString("length") }
     val pages = row.optInt("pages")
     val coverTag = duration.ifBlank {

@@ -59,11 +59,16 @@ internal fun OnlinePicture(images:SourceImages?,url:String,title:String,prefs:Re
     val memory = LocalDecodedCovers.current
     val decodeW = if (cover && thumb == null) targetWidthPx else 0
     val decodeH = if (cover && thumb == null) targetHeightPx else 0
+    val needsFullUpgrade = decodeW == 0 && decodeH == 0
     var attempt by remember(url){mutableIntStateOf(0)}
-    var result by remember(images,url,thumb,origin?.row,decodeW,decodeH) {
-        val visible = anchor?.transfer()
+    val initialVisible = remember(images, url, thumb, origin?.row, decodeW, decodeH) {
+        anchor?.transfer()
             ?: if (anchor != null && images != null) memory?.current(anchor, images, decodeW, decodeH) else null
-        mutableStateOf(visible?.let { CoverLoad(it, true) })
+    }
+    val initialIsSufficient = initialVisible != null && (!needsFullUpgrade || memory?.isFullQuality(initialVisible) != false)
+    val preview = if (initialVisible != null && !initialIsSufficient) initialVisible else null
+    var result by remember(images,url,thumb,origin?.row,decodeW,decodeH) {
+        mutableStateOf(if (initialIsSufficient) CoverLoad(requireNotNull(initialVisible), true, true) else null)
     }
     var failed by remember(images,url,thumb){mutableStateOf(false)}
     if (result == null) LaunchedEffect(images,url,thumb,origin?.row,attempt,decodeW,decodeH){
@@ -75,13 +80,13 @@ internal fun OnlinePicture(images:SourceImages?,url:String,title:String,prefs:Re
             result=withContext(Dispatchers.IO){
                 loader.load(url,request).use { asset ->
                     val path = asset.path()
-                    fun decode() = readPreviewBitmap(path, thumb, decodeW, decodeH)
+                    fun decodeInfo() = readPreviewBitmapInfo(path, thumb, decodeW, decodeH)
                         ?: run {asset.invalidate();throw IOException()}
-                    if (!cover) CoverLoad(decode(), false)
+                    if (!cover) decodeInfo().let { CoverLoad(it.bitmap, false, it.isFullQuality) }
                     else withContext(coverDecodeDispatcher) {
                         if (memory != null && anchor?.row != null) {
-                            memory.load(anchor.key, anchor.row, loader, path, decodeW, decodeH, ::decode)
-                        } else CoverLoad(decode(), false)
+                            memory.loadImage(anchor.key, anchor.row, loader, path, decodeW, decodeH, ::decodeInfo)
+                        } else decodeInfo().let { CoverLoad(it.bitmap, false, it.isFullQuality) }
                     }
                 }
             }
@@ -89,12 +94,12 @@ internal fun OnlinePicture(images:SourceImages?,url:String,title:String,prefs:Re
         catch(_:Exception){failed=true}
         finally {withContext(NonCancellable){watcher.cancelAndJoin();request.close()}}
     }
-    val bitmap = result?.bitmap
+    val bitmap = result?.bitmap ?: preview
     val position = anchor?.attach(bitmap) ?: Modifier
     Box(modifier.then(position),contentAlignment=androidx.compose.ui.Alignment.Center){
         when {
-            failed && failureContent!=null -> failureContent()
-            failed->TextButton(onClick={attempt++}){Text(prefs.tr("重试"))}
+            bitmap == null && failed && failureContent!=null -> failureContent()
+            bitmap == null && failed->TextButton(onClick={attempt++}){Text(prefs.tr("重试"))}
             bitmap==null->{
                 val show by produceState(!cover, url, attempt) {
                     if (cover) { delay(150);value=true }
@@ -102,7 +107,7 @@ internal fun OnlinePicture(images:SourceImages?,url:String,title:String,prefs:Re
                 if (show) CircularProgressIndicator(Modifier.size(24.dp))
             }
             cover->{
-                LoadedCover(bitmap, title, prefs, sourceBlurred, origin?.detail == true || result?.reused == true)
+                LoadedCover(bitmap, title, prefs, sourceBlurred, origin?.detail == true || result?.reused == true || preview != null)
             }
             else->ArticleBitmap(bitmap,title,expanded,onZoom,onStep,8f,active=active)
         }
