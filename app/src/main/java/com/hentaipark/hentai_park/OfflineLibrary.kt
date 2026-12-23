@@ -64,8 +64,6 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
     val shelves = remember(store, prefs, sourceRevision, prefs.incognito, HomeSnapshots.revision) { HomeShelves() }
     var confirmHomeTranslation by rememberSaveable { mutableStateOf(false) }
     if (confirmHomeTranslation) PageTranslationSheet(prefs, shelves.translation, { confirmHomeTranslation=false }) { shelves.translation=it }
-    var homeScopeSheet by rememberSaveable { mutableStateOf(false) }
-    if (homeScopeSheet) HomeScopeSheet(prefs, homeDomain, { homeDomain = it }) { homeScopeSheet = false }
     val domainStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     var history by rememberSaveable { mutableStateOf(false) }
     var globalHistory by rememberSaveable { mutableStateOf(false) }
@@ -80,8 +78,6 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
     val libraryAnchors = remember { rootLabels.map { WorkAnchorState() } }
     val myContentBackdrop = rememberCatalogBackdrop()
     var myHeaderHeight by remember { mutableStateOf(0.dp) }
-    // 站点详情会暂时替换发现页。保留每个分区的列表状态，使返回时仍能按条目键定位。
-    val homeLists = prefs.homeDomains.associateWith { domain -> key(domain) { rememberLazyListState() } }
     LaunchedEffect(history) { if (!history) domainStates.removeState("full-history") }
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -162,6 +158,9 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
         discover = true
     }
     LaunchedEffect(tab, homeDomain, discover, settings, chapterId, history) { lastBackAt = 0L }
+    LaunchedEffect(homeDomain, prefs.homeDomains) {
+        if (homeDomain.isNotEmpty() && homeDomain !in prefs.homeDomains) homeDomain = ""
+    }
     LaunchedEffect(activity?.libraryLink) {
         if(activity?.libraryLink==true) {
             tab=1;shelfUpdates=true
@@ -563,7 +562,8 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                     scope.launch { runBulk { row -> store.favoriteWithCategories(row.source, row.favoriteSummary(), ids) } }
                 }
             }
-            val limitedOverview = if (homeDomain.isEmpty() && (prefs.homeMedia != "all" || prefs.homeDimension != "all")) prefs.homeDomains.toSet() else null
+            val effectiveHomeDomain = homeDomain.takeIf { it in prefs.homeDomains }.orEmpty()
+            val limitedOverview = if (effectiveHomeDomain.isEmpty() && (prefs.homeMedia != "all" || prefs.homeDimension != "all")) prefs.homeDomains.toSet() else null
             if (history) {
                 domainStates.SaveableStateProvider("full-history") {
                     val initialDomain = if (globalHistory) "" else homeDomain
@@ -614,33 +614,6 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                         android.widget.Toast.LENGTH_SHORT,
                     ).show()
                 }
-                @Composable
-                fun DiscoveryToolbar() {
-                    HomeBar(
-                        prefs = prefs,
-                        onHome = { homeDomain = "" },
-                        onRankings = openRankings,
-                        onReverseSearch = openReverseSearch,
-                        onSearch = openSearch,
-                        onOpenScope = { homeScopeSheet = true },
-                        onSubscriptions = { subscriptions = true },
-                        onAllSites = openAllSites.takeIf { homeDomain.isNotEmpty() },
-                        onHistory = { openHistory(global = true) },
-                        onTranslate = { confirmHomeTranslation = true },
-                        showBlocked = shelves.showBlocked,
-                        onToggleBlocked = toggleBlocked,
-                        onTavern = { tavern = true },
-                    )
-                }
-                @Composable
-                fun DiscoveryCategories() {
-                    DomainLinks(
-                        prefs = prefs,
-                        current = homeDomain,
-                        openScope = { homeScopeSheet = true },
-                        openAllSites = openAllSites,
-                    ) { homeDomain = it }
-                }
                 val recentPositions by produceState<Result<WorkCardProgress>?>(null,tab,retry,undoRevision,prefs.dataSaver,tabRows,isGrid,phoneLibrary) {
                     if (tab == 0 && !prefs.dataSaver || tab == 1 && phoneLibrary && isGrid) value = try { Result.success(withContext(Dispatchers.IO) {
                         loadWorkCardProgress(store)
@@ -651,90 +624,42 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                     if (tab != 0) WorkCardProgress.Empty else (data ?: WorkCardProgress.Empty).withFavorites(
                         catalog.asSequence().filter { it.favorite }.map { it.source to it.workId }.toSet())
                 }
-                // Keep the first item stable while async history is inserted above the keyed shelves.
-                fun LazyListScope.recentHistory() = item(key = "recent-history") {
-                    Spacer(Modifier.height(1.dp))
-                    if (prefs.dataSaver) {
-                        Column(Modifier.padding(horizontal=16.dp, vertical=8.dp)) {
-                            Text(prefs.tr("省流量模式"), style=MaterialTheme.typography.labelLarge)
-                            Text(prefs.tr(if (prefs.dataSavingMode=="super") "主页和域页仅显示站点入口；站点页不自动加载作品，只响应搜索"
-                                else "主页和域页仅显示站点入口，进入站点后再加载作品"),style=MaterialTheme.typography.bodySmall)
-                        }
-                        return@item
-                    }
-                    if (visibleHistory.value?.isFailure==true || recentPositions?.isFailure==true) {
-                        Failure("加载失败",prefs::tr) { retry++ };return@item
-                    }
-                    val history = recentPositions?.getOrNull() ?: return@item
-                    val rows=entries.asSequence().filter { row ->
-                        val domain=row.contentDomain ?: siteByKey[row.source]?.optString("category")
-                        history.position(row.source, row.workId) != null && (homeDomain.isEmpty() || domain==homeDomain) &&
-                            (limitedOverview==null || domain in limitedOverview)
-                    }.take(20).toList()
-                    if (rows.isEmpty()) return@item
-                    Column {
-                        ParkSectionHeader(
-                            title = prefs.tr("继续看"),
-                            titleStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        ) {
-                            TextButton(
-                                onClick = { openHistory(global = false) },
-                                modifier = Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                            ) {
-                                Text(prefs.tr("全部"), style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
-                        RecentHistoryCards(store,prefs,rows,history,siteByKey,shelves.translation.enabled(prefs),
-                            changed={retry++},openExisting={site,id->
-                                val match=catalog.firstOrNull { it.source==site && it.workId==id }
-                                if(match!=null) openDetails(match)
-                                else openDiscovery(site, id)
-                            }) { row, resume ->
-                            if (resume) open(row) else openDetails(row)
-                        }
-                    }
-                }
-                val phoneHome = tab==0 && configuration.smallestScreenWidthDp < 600
-                if (tab == 0 && homeDomain.isNotEmpty() && homeDomain in prefs.homeDomains) {
-                    domainStates.SaveableStateProvider(homeDomain) {
-                        Column(Modifier.fillMaxSize()) {
-                            if (phoneHome) {
-                                DiscoveryToolbar()
-                                DiscoveryCategories()
-                                ActiveScopeBar(
-                                    prefs = prefs,
-                                    current = homeDomain,
-                                    openSheet = { homeScopeSheet = true },
-                                ) { homeDomain = it }
-                            }
-                            PullToRefreshBox(isRefreshing=refreshing,onRefresh={ refresh() }) {
-                                LazyColumn(
-                                    state = homeLists.getValue(homeDomain),
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(bottom = 16.dp + rootInset),
-                                ) {
-                                    if (!phoneHome) {
-                                        item {
-                                            DiscoveryToolbar()
-                                        }
-                                        item {
-                                            DiscoveryCategories()
-                                        }
-                                        item {
-                                            ActiveScopeBar(
-                                                prefs = prefs,
-                                                current = homeDomain,
-                                                openSheet = { homeScopeSheet = true },
-                                            ) { homeDomain = it }
-                                        }
-                                    }
-                                    recentHistory()
-                                    homeShelves(shelves,store,prefs,homeDomain,chapterId==null,shelfProgress,{ retry++ },{homeDomain=it},::openShelf) { openDiscovery() }
-                                }
-                            }
-                        }
-                    }
+                if (tab == 0) {
+                    DiscoverPage(
+                        store = store,
+                        prefs = prefs,
+                        shelves = shelves,
+                        historyEntries = entries,
+                        historyProgress = shelfProgress,
+                        limitedDomains = limitedOverview,
+                        siteByKey = siteByKey,
+                        listState = lists[0],
+                        domain = effectiveHomeDomain,
+                        onDomainChange = { homeDomain = it },
+                        active = chapterId == null,
+                        refreshing = refreshing,
+                        onRefresh = { refresh() },
+                        rootBottomInset = rootInset,
+                        onOpenHistoryDomain = { openHistory(global = false) },
+                        onOpenHistoryGlobal = { openHistory(global = true) },
+                        onOpenWork = { row, resume -> if (resume) open(row) else openDetails(row) },
+                        onOpenExisting = { site, id ->
+                            val match = catalog.firstOrNull { it.source == site && it.workId == id }
+                            if (match != null) openDetails(match) else openDiscovery(site, id)
+                        },
+                        onOpenShelf = ::openShelf,
+                        onOpenDirectory = openAllSites,
+                        onOpenRankings = openRankings,
+                        onReverseSearch = openReverseSearch,
+                        onSearch = openSearch,
+                        onOpenSubscriptions = { subscriptions = true },
+                        onOpenTavern = { tavern = true },
+                        onTranslate = { confirmHomeTranslation = true },
+                        showBlocked = shelves.showBlocked,
+                        onToggleBlocked = toggleBlocked,
+                        onOpenDisplaySettings = { settings = "外观" },
+                        onChanged = { retry++ },
+                    )
                     return@RootNavigation
                 }
                 val palette=MaterialTheme.colorScheme
@@ -758,25 +683,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                         bottom = 12.dp + rootInset,
                     ),
                 ) {
-                    if (!phoneHome && tab == 0) item {
-                        DiscoveryToolbar()
-                    }
                     when (tab) {
-                        0 -> {
-                            if (!phoneHome) {
-                                item {
-                                    DiscoveryCategories()
-                                }
-                                item {
-                                    ActiveScopeBar(
-                                        prefs = prefs,
-                                        current = "",
-                                        openSheet = { homeScopeSheet = true },
-                                    ) { homeDomain = it }
-                                }
-                            }
-                            recentHistory()
-                        }
                         2 -> if (queueActions) item {
                             FlowRow(
                                 Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -960,9 +867,6 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                             selectionMode=true;toggleSelection(row)
                         }
                     }
-                    if (tab == 0) {
-                        homeShelves(shelves,store,prefs,"",chapterId==null,shelfProgress,{ retry++ },{homeDomain=it},::openShelf) { openDiscovery() }
-                    }
                 } }
                 val content: @Composable () -> Unit = {
                     if (tab !in 1..2) pageContent() else Box(Modifier.fillMaxSize()) {
@@ -1038,17 +942,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                         }
                         content()
                     }
-                } else if (phoneHome) Column(Modifier.fillMaxSize()) {
-                    DiscoveryToolbar()
-                    DiscoveryCategories()
-                    ActiveScopeBar(
-                        prefs = prefs,
-                        current = "",
-                        openSheet = { homeScopeSheet = true },
-                    ) { homeDomain = it }
-                    PullToRefreshBox(isRefreshing=refreshing,onRefresh={ refresh() },modifier=Modifier.weight(1f)) { content() }
-                } else if(tab==0) PullToRefreshBox(isRefreshing=refreshing,onRefresh={ refresh() },modifier=Modifier.fillMaxSize()) { content() }
-                else if (tab == 3) Box(Modifier.fillMaxSize()) {
+                } else if (tab == 3) Box(Modifier.fillMaxSize()) {
                     content()
                     // 宿主同款 GlassTopAppBar：内容从底栏上方穿过顶栏，顶栏按滚动状态做渐进模糊。
                     val pageBackdrop = LocalParkBackgroundBackdrop.current ?: LocalCatalogPageBackdrop.current

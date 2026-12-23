@@ -241,6 +241,7 @@ internal fun CatalogGlassCard(
 @Composable
 internal fun CatalogGlassPanel(
     modifier: Modifier = Modifier.fillMaxWidth(),
+    cornerRadius: androidx.compose.ui.unit.Dp = GlassCardDefaults.CornerRadius,
     press: InteractionSource? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -254,7 +255,7 @@ internal fun CatalogGlassPanel(
     Box(
         modifier
             .then(if (press != null) Modifier.glassPress(press) else Modifier)
-            .clip(RoundedCornerShape(GlassCardDefaults.CornerRadius)),
+            .clip(RoundedCornerShape(cornerRadius)),
     ) {
         Box(
             Modifier.matchParentSize().overscanGlass(16.dp).glassPanel(

@@ -209,8 +209,10 @@ class Continue21LogicTest {
         assertTrue(refreshTab0.contains("finally { refreshing=false }"))
 
         val domain = source("app/src/main/java/com/hentaipark/hentai_park/DomainNavigation.kt")
-        assertFalse(domain.contains("text = \"HentaiPark\""))
-        assertTrue(domain.contains("text = \"HolyVideo\""))
+        assertFalse(domain.contains("HentaiPark"))
+        val discoverPage = source("app/src/main/java/com/hentaipark/hentai_park/DiscoverPage.kt")
+        assertFalse(discoverPage.contains("HentaiPark"))
+        assertTrue(discoverPage.contains("prefs.tr(\"发现\")"))
         val notify = source("app/src/main/java/com/hentaipark/hentai_park/DownloadQueue.kt")
         assertFalse(notify.contains("?: \"HentaiPark\""))
         assertTrue(notify.contains("?: \"HolyVideo\""))

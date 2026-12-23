@@ -51,6 +51,7 @@ import com.holyvideo.app.ui.compose.LocalCatalogPageBackdrop
 import com.holyvideo.app.ui.compose.PortraitSheet
 import com.holyvideo.app.ui.compose.CatalogWashTone
 import com.holyvideo.app.ui.compose.GroupedSurface
+import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.basic.Card as MiuixCard
 import top.yukonga.miuix.kmp.basic.CardDefaults as MiuixCardDefaults
 import top.yukonga.miuix.kmp.basic.Scaffold as MiuixScaffold
@@ -101,14 +102,19 @@ internal class ParkDialogEntry(
     val host: ParkDialogHostState,
 ) {
     var closing by mutableStateOf(false)
-        private set
     var mounted by mutableStateOf(false)
     var locals by mutableStateOf<CompositionLocalContext?>(null)
     var onDismiss by mutableStateOf<() -> Unit>({})
     var sheetContainerColor by mutableStateOf(Color.Unspecified)
     var sheetContentColor by mutableStateOf(Color.Unspecified)
     var sheetContent by mutableStateOf<@Composable ColumnScope.() -> Unit>({})
+    var sheetPaddedContent: (@Composable (PaddingValues) -> Unit)? by mutableStateOf(null)
     var sheetShow by mutableStateOf(true)
+    var sheetPersistent by mutableStateOf(false)
+    var sheetProgressiveBlur by mutableStateOf(false)
+    var sheetTitle by mutableStateOf<String?>(null)
+    var sheetBackdrop by mutableStateOf<Backdrop?>(null)
+    var sheetDismissFinished by mutableStateOf<(() -> Unit)?>(null)
 
     /** 用户点遮罩/返回/下拉：询问父级关闭；父级因 busy 拒绝时保持显示。 */
     fun requestDismiss() {
@@ -150,8 +156,9 @@ internal fun ParkDialogHostRenderer(host: ParkDialogHostState) {
     val count = host.entries.size
     val snapshot = ArrayList<ParkDialogEntry>(count)
     for (index in 0 until count) host.entries.getOrNull(index)?.let(snapshot::add)
-    BackHandler(enabled = snapshot.isNotEmpty()) {
-        snapshot.lastOrNull()?.requestDismiss()
+    val backEntry = snapshot.lastOrNull { it.sheetShow && !it.closing }
+    BackHandler(enabled = backEntry != null) {
+        backEntry?.requestDismiss()
     }
     snapshot.forEach { entry ->
         key(entry.id) { ParkSheetDialogEntry(entry) }
@@ -239,6 +246,10 @@ private fun ParkGlassSheetOverlay(
     locals: CompositionLocalContext?,
     containerColor: Color = Color.Unspecified,
     contentColor: Color = Color.Unspecified,
+    progressiveBlur: Boolean = false,
+    title: String? = null,
+    backdrop: Backdrop? = null,
+    paddedContent: (@Composable (PaddingValues) -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -248,7 +259,7 @@ private fun ParkGlassSheetOverlay(
         CatalogWashTone.plate(MaterialTheme.colorScheme.background.luminance() < 0.5f)
     }
     val sheetContentColor = if (contentColor.isSpecified) contentColor else colors.onSurface
-    val backdrop = LocalParkBackgroundBackdrop.current ?: LocalCatalogPageBackdrop.current
+    val sample = backdrop ?: LocalParkBackgroundBackdrop.current ?: LocalCatalogPageBackdrop.current
     Box(Modifier.fillMaxSize()) {
         MiuixScaffold(
             containerColor = Color.Transparent,
@@ -257,17 +268,19 @@ private fun ParkGlassSheetOverlay(
             GlassBottomSheet(
                 onDismissRequest = onDismissRequest,
                 show = show,
-                backdrop = backdrop,
-                progressiveBlur = false,
+                backdrop = sample,
+                progressiveBlur = progressiveBlur,
+                title = title,
                 insideMargin = DpSize(16.dp, 0.dp),
                 material = GlassBottomSheetDefaults.material(),
                 stroke = GlassBottomSheetDefaults.stroke(),
                 containerColor = plate,
                 onDismissFinished = onDismissFinished,
-            ) { _ ->
+            ) { innerPadding ->
                 ProvideDialogLocals(locals) {
                     CompositionLocalProvider(LocalContentColor provides sheetContentColor) {
-                        Column(Modifier.fillMaxWidth()) { content() }
+                        if (paddedContent != null) paddedContent(innerPadding)
+                        else Column(Modifier.fillMaxWidth()) { content() }
                     }
                 }
             }
@@ -280,10 +293,21 @@ private fun ParkSheetDialogEntry(entry: ParkDialogEntry) {
     ParkGlassSheetOverlay(
         show = entry.sheetShow,
         onDismissRequest = { entry.requestDismiss() },
-        onDismissFinished = { entry.finishDismiss() },
+        onDismissFinished = {
+            if (entry.sheetPersistent) {
+                entry.sheetDismissFinished?.invoke()
+                entry.mounted = false
+                entry.sheetShow = false
+                entry.host.remove(entry)
+            } else entry.finishDismiss()
+        },
         locals = entry.locals,
         containerColor = entry.sheetContainerColor,
         contentColor = entry.sheetContentColor,
+        progressiveBlur = entry.sheetProgressiveBlur,
+        title = entry.sheetTitle,
+        backdrop = entry.sheetBackdrop,
+        paddedContent = entry.sheetPaddedContent,
     ) { entry.sheetContent.invoke(this) }
 }
 
@@ -407,6 +431,110 @@ fun AlertDialog(
     }
 }
 
+// ---------- Persistent GlassBottomSheet (kept composed across show changes) ----------
+
+/**
+ * 常驻组合的宿主 GlassBottomSheet：通过 [show] 切换显隐，关闭时仍保留组合以完整播放
+ * 退场动画；[progressiveBlur] 为 true 时头部渐进模糊，内容必须消费 [PaddingValues]。
+ */
+@Composable
+internal fun PersistentGlassBottomSheet(
+    show: Boolean,
+    onDismissRequest: () -> Unit,
+    onDismissFinished: () -> Unit = {},
+    title: String? = null,
+    backdrop: Backdrop? = null,
+    progressiveBlur: Boolean = true,
+    containerColor: Color = Color.Unspecified,
+    contentColor: Color = Color.Unspecified,
+    content: @Composable (PaddingValues) -> Unit,
+) {
+    val host = LocalParkDialogHost.current
+    val locals = currentCompositionLocalContext
+    if (host == null) {
+        if (!show) return
+        val colors = MiuixTheme.colorScheme
+        val plate = if (containerColor.isSpecified) {
+            containerColor
+        } else {
+            CatalogWashTone.plate(colors.background.luminance() < 0.5f)
+        }
+        val sheetContentColor = if (contentColor.isSpecified) contentColor else colors.onSurface
+        val sample = backdrop ?: LocalParkBackgroundBackdrop.current ?: LocalCatalogPageBackdrop.current
+        Box(Modifier.fillMaxSize()) {
+            MiuixScaffold(
+                containerColor = Color.Transparent,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            ) { _ ->
+                GlassBottomSheet(
+                    onDismissRequest = onDismissRequest,
+                    show = show,
+                    backdrop = sample,
+                    progressiveBlur = progressiveBlur,
+                    title = title,
+                    insideMargin = DpSize(16.dp, 0.dp),
+                    material = GlassBottomSheetDefaults.material(),
+                    stroke = GlassBottomSheetDefaults.stroke(),
+                    containerColor = plate,
+                    onDismissFinished = onDismissFinished,
+                ) { innerPadding ->
+                    CompositionLocalProvider(LocalContentColor provides sheetContentColor) {
+                        content(innerPadding)
+                    }
+                }
+            }
+        }
+        return
+    }
+    val entry = remember(host) {
+        ParkDialogEntry(host.nextId(), host).apply {
+            sheetPersistent = true
+        }
+    }
+    SideEffect {
+        entry.locals = locals
+        entry.onDismiss = onDismissRequest
+        entry.sheetContainerColor = containerColor
+        entry.sheetContentColor = contentColor
+        entry.sheetProgressiveBlur = progressiveBlur
+        entry.sheetTitle = title
+        entry.sheetBackdrop = backdrop
+        entry.sheetPaddedContent = content
+        entry.sheetDismissFinished = onDismissFinished
+        if (show) {
+            entry.closing = false
+            entry.mounted = true
+            entry.sheetShow = true
+            if (host.entries.none { it === entry }) host.add(entry)
+        } else if (entry.sheetShow) {
+            // 仅触发退场动画；等 GlassBottomSheet 动画结束回调再移出宿主，避免隐藏弹层挡住页面触控。
+            entry.sheetShow = false
+        }
+    }
+    LaunchedEffect(host, entry, show) {
+        if (!show) {
+            // 兜底：退场动画若因系统关闭动画/异常未回调 onDismissFinished，也必须把隐藏弹层移出宿主，
+            // 不能留下透明全屏 overlay 拦截页面触控。
+            delay(700)
+            if (!entry.sheetShow && entry.sheetPersistent) {
+                entry.mounted = false
+                host.remove(entry)
+            }
+        }
+    }
+    DisposableEffect(host, entry) {
+        onDispose {
+            entry.sheetPersistent = false
+            entry.sheetDismissFinished = null
+            entry.sheetPaddedContent = null
+            entry.mounted = false
+            entry.closing = true
+            entry.sheetShow = false
+            host.remove(entry)
+        }
+    }
+}
+
 // ---------- ModalBottomSheet (host GlassBottomSheet) ----------
 
 class SheetState internal constructor(val skipPartiallyExpanded: Boolean)
@@ -455,10 +583,12 @@ fun PullToRefreshBox(
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
+    indicatorTopOffset: Dp = 0.dp,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val density = LocalDensity.current
     val threshold = with(density) { 80.dp.toPx() }
+    val indicatorTop = with(density) { indicatorTopOffset.toPx() }
     val settle = with(density) { 58.dp.toPx() }
     val maxPull = threshold * 1.7f
     val indicatorHalf = with(density) { 20.dp.toPx() }
@@ -590,7 +720,7 @@ fun PullToRefreshBox(
                     .align(Alignment.TopCenter)
                     .size(40.dp)
                     .graphicsLayer {
-                        translationY = pull * 0.5f - indicatorHalf
+                        translationY = pull * 0.5f - indicatorHalf + indicatorTop
                         val p = presence.value
                         val fraction = (pull / threshold).coerceIn(0f, 1.6f)
                         alpha = (p * (fraction / 0.35f).coerceIn(0f, 1f)).coerceIn(0f, 1f)
