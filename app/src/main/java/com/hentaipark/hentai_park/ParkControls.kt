@@ -139,6 +139,27 @@ internal fun ParkTab(
     onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val motionOn = com.holyvideo.app.ui.compose.rememberAnimatorScale() > 0f
+    val animMs = if (motionOn) com.holyvideo.app.shell.MotionPace.tweenMs(160) else 0
+    val textColor by androidx.compose.animation.animateColorAsState(
+        targetValue = when {
+            !enabled -> colors.onSurface.copy(alpha = 0.38f)
+            selected -> colors.primary
+            else -> colors.onSurfaceVariant
+        },
+        animationSpec = androidx.compose.animation.core.tween(animMs),
+        label = "parkTabColor",
+    )
+    val indicatorWidth by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (selected) 24.dp else 0.dp,
+        animationSpec = androidx.compose.animation.core.tween(animMs),
+        label = "parkTabIndicator",
+    )
+    val indicatorAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = androidx.compose.animation.core.tween(animMs),
+        label = "parkTabIndicatorAlpha",
+    )
     Box(
         Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp)
             .combinedClickable(enabled = enabled, role = Role.Tab, onClick = onClick, onLongClick = onLongClick)
@@ -146,16 +167,16 @@ internal fun ParkTab(
         contentAlignment = Alignment.Center,
     ) {
         Text(label, Modifier.padding(horizontal = ParkGap.xs, vertical = ParkGap.s),
-            color = when {
-                !enabled -> colors.onSurface.copy(alpha = 0.38f)
-                selected -> colors.primary
-                else -> colors.onSurfaceVariant
-            },
+            color = textColor,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (selected) Box(Modifier.align(Alignment.BottomCenter).width(24.dp).height(3.dp)
-            .background(colors.primary, RoundedCornerShape(2.dp)))
+        if (indicatorWidth > 0.dp) Box(
+            Modifier.align(Alignment.BottomCenter)
+                .width(indicatorWidth)
+                .height(3.dp)
+                .background(colors.primary.copy(alpha = indicatorAlpha), RoundedCornerShape(2.dp)),
+        )
     }
 }
 
@@ -179,11 +200,19 @@ internal fun ParkSearchSurface(
     focused: Boolean, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val motionOn = com.holyvideo.app.ui.compose.rememberAnimatorScale() > 0f
+    val borderColor by androidx.compose.animation.animateColorAsState(
+        targetValue = if (focused) colors.primary.copy(alpha = 0.6f) else androidx.compose.ui.graphics.Color.Transparent,
+        animationSpec = androidx.compose.animation.core.tween(
+            if (motionOn) com.holyvideo.app.shell.MotionPace.tweenMs(160) else 0,
+        ),
+        label = "parkSearchBorder",
+    )
     // 宿主搜索/输入控件：46dp 全圆角胶囊、secondaryContainer 填充，仅聚焦时描主色细边。
     Surface(
         modifier = modifier.heightIn(min = 46.dp), shape = CircleShape,
         color = colors.secondaryContainer,
-        border = if (focused) BorderStroke(1.dp, colors.primary.copy(alpha = 0.6f)) else null,
+        border = if (borderColor.alpha > 0.01f) BorderStroke(1.dp, borderColor) else null,
     ) {
         // Row 自身撑到与胶囊相同的 46dp 最小高度并垂直居中，避免外层 Surface 被 heightIn 撑高时内容贴顶偏上。
         Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).padding(start = 16.dp, end = 4.dp),

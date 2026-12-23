@@ -168,6 +168,32 @@ internal fun DiscoverPage(
     val contentScrolled by remember(listState) {
         derivedStateOf { listState.canScrollBackward || scrollBehavior.state.overscrollOffset < -1f }
     }
+    var visibleSiteKeys by remember { mutableStateOf<Set<String>?>(null) }
+    val scrollingFast by remember(listState) { derivedStateOf { listState.isScrollInProgress } }
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            buildSet {
+                for (item in listState.layoutInfo.visibleItemsInfo) {
+                    val key = item.key as? String
+                    if (key != null && key.startsWith("site/")) add(key)
+                }
+            }
+        }.collect { keys ->
+            if (visibleSiteKeys != keys) visibleSiteKeys = keys
+        }
+    }
+    val decodeTargets = remember(configuration.screenWidthDp, density.density) {
+        val rowWidthPx = with(density) { (configuration.screenWidthDp.dp - 48.dp).toPx() }.coerceAtLeast(1f)
+        val gapPx = with(density) { 8.dp.toPx() }
+        val wideW = ((rowWidthPx - gapPx) / 2f).coerceAtLeast(1f)
+        val wideH = wideW / (16f / 9f)
+        val tallW = ((rowWidthPx - gapPx * 2f) / 3f).coerceAtLeast(1f)
+        val tallH = tallW / 0.7f
+        mapOf(
+            2 to (bucketDecodePx((wideW * 1.5f).toInt()) to bucketDecodePx((wideH * 1.5f).toInt())),
+            3 to (bucketDecodePx((tallW * 1.5f).toInt()) to bucketDecodePx((tallH * 1.5f).toInt())),
+        )
+    }
 
     LaunchedEffect(domain) {
         listState.scrollToItem(0)
@@ -386,6 +412,9 @@ internal fun DiscoverPage(
                     homeShelves(
                         home = shelves, store = store, prefs = prefs,
                         domain = domain, active = active, progress = historyProgress,
+                        visibleSiteKeys = visibleSiteKeys,
+                        scrollingFast = scrollingFast,
+                        decodeTargets = decodeTargets,
                         changed = onChanged,
                         enter = onDomainChange,
                         open = onOpenShelf,
@@ -423,15 +452,22 @@ internal fun DiscoverPage(
             onDomainSelect = onDomainChange,
         )
 
-        if (activeScope) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .offset { IntOffset(0, headerHeightPx.intValue + scopeGapPx) }
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.TopStart,
-            ) {
+        val scopeMotionMs = if (com.holyvideo.app.ui.compose.rememberAnimatorScale() > 0f) {
+            com.holyvideo.app.shell.MotionPace.tweenMs(180)
+        } else 0
+        androidx.compose.animation.AnimatedVisibility(
+            visible = activeScope,
+            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(scopeMotionMs)) +
+                androidx.compose.animation.expandVertically(androidx.compose.animation.core.tween(scopeMotionMs)),
+            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(scopeMotionMs)) +
+                androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.tween(scopeMotionMs)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .offset { IntOffset(0, headerHeightPx.intValue + scopeGapPx) }
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp),
+        ) {
+            Box(contentAlignment = Alignment.TopStart) {
                 ActiveScopeBar(
                     prefs = prefs,
                     current = domain,

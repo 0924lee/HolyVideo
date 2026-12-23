@@ -361,6 +361,21 @@ fun AlertDialog(
     properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
 ) {
     val colors = MiuixTheme.colorScheme
+    val motionOn = com.holyvideo.app.ui.compose.rememberAnimatorScale() > 0f
+    val dialogAlpha = remember { Animatable(if (motionOn) 0f else 1f) }
+    val dialogScale = remember { Animatable(if (motionOn) 0.94f else 1f) }
+    LaunchedEffect(motionOn) {
+        if (motionOn) {
+            val ms = MotionPace.tweenMs(180)
+            kotlinx.coroutines.coroutineScope {
+                launch { dialogAlpha.animateTo(1f, tween(ms, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
+                launch { dialogScale.animateTo(1f, tween(ms, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
+            }
+        } else {
+            dialogAlpha.snapTo(1f)
+            dialogScale.snapTo(1f)
+        }
+    }
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = properties,
@@ -379,7 +394,13 @@ fun AlertDialog(
                 chromeDp = PortraitSheet.PROMPT_CHROME_DP,
             ).dp
             MiuixCard(
-                modifier = modifier.fillMaxWidth(),
+                modifier = modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        alpha = dialogAlpha.value
+                        scaleX = dialogScale.value
+                        scaleY = dialogScale.value
+                    },
                 colors = MiuixCardDefaults.defaultColors(
                     color = containerColor,
                     contentColor = colors.onSurface,

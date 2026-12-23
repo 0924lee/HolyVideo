@@ -74,6 +74,15 @@ fun SwipeToDismissBox(
     enableDismissFromEndToStart: Boolean = true,
     content: @Composable () -> Unit,
 ) {
+    val animatedOffset by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = state.offset,
+        animationSpec = if (com.holyvideo.app.ui.compose.rememberAnimatorScale() > 0f) {
+            androidx.compose.animation.core.spring(dampingRatio = 0.9f, stiffness = 500f)
+        } else {
+            androidx.compose.animation.core.snap()
+        },
+        label = "swipeOffset",
+    )
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -92,8 +101,10 @@ fun SwipeToDismissBox(
                 )
             },
     ) {
-        backgroundContent()
-        Box(Modifier.graphicsLayer { translationX = state.offset }) { content() }
+        if (kotlin.math.abs(animatedOffset) > 0.5f) {
+            backgroundContent()
+        }
+        Box(Modifier.graphicsLayer { translationX = animatedOffset }) { content() }
     }
 }
 
