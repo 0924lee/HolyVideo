@@ -294,7 +294,12 @@ private fun ParkSheetDialogEntry(entry: ParkDialogEntry) {
         show = entry.sheetShow,
         onDismissRequest = { entry.requestDismiss() },
         onDismissFinished = {
-            if (entry.sheetPersistent) entry.sheetDismissFinished?.invoke() else entry.finishDismiss()
+            if (entry.sheetPersistent) {
+                entry.sheetDismissFinished?.invoke()
+                entry.mounted = false
+                entry.sheetShow = false
+                entry.host.remove(entry)
+            } else entry.finishDismiss()
         },
         locals = entry.locals,
         containerColor = entry.sheetContainerColor,
@@ -447,6 +452,7 @@ internal fun PersistentGlassBottomSheet(
     val host = LocalParkDialogHost.current
     val locals = currentCompositionLocalContext
     if (host == null) {
+        if (!show) return
         val colors = MiuixTheme.colorScheme
         val plate = if (containerColor.isSpecified) {
             containerColor
@@ -483,7 +489,6 @@ internal fun PersistentGlassBottomSheet(
     val entry = remember(host) {
         ParkDialogEntry(host.nextId(), host).apply {
             sheetPersistent = true
-            sheetShow = show
         }
     }
     SideEffect {
@@ -496,12 +501,28 @@ internal fun PersistentGlassBottomSheet(
         entry.sheetBackdrop = backdrop
         entry.sheetPaddedContent = content
         entry.sheetDismissFinished = onDismissFinished
-        entry.closing = false
-        entry.mounted = show
-        entry.sheetShow = show
+        if (show) {
+            entry.closing = false
+            entry.mounted = true
+            entry.sheetShow = true
+            if (host.entries.none { it === entry }) host.add(entry)
+        } else if (entry.sheetShow) {
+            // 仅触发退场动画；等 GlassBottomSheet 动画结束回调再移出宿主，避免隐藏弹层挡住页面触控。
+            entry.sheetShow = false
+        }
+    }
+    LaunchedEffect(host, entry, show) {
+        if (!show) {
+            // 兜底：退场动画若因系统关闭动画/异常未回调 onDismissFinished，也必须把隐藏弹层移出宿主，
+            // 不能留下透明全屏 overlay 拦截页面触控。
+            delay(700)
+            if (!entry.sheetShow && entry.sheetPersistent) {
+                entry.mounted = false
+                host.remove(entry)
+            }
+        }
     }
     DisposableEffect(host, entry) {
-        host.add(entry)
         onDispose {
             entry.sheetPersistent = false
             entry.sheetDismissFinished = null

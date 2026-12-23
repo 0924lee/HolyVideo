@@ -2,8 +2,11 @@ package com.holyvideo.app.leepark
 
 import android.app.Dialog
 import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -258,6 +261,55 @@ class Continue23DiscoverRedesignHostTest {
         val labels = texts(page)
         assertTrue("sheet title/body missing: $labels", "筛选" in labels && "sheet-body" in labels)
         assertNull("GlassBottomSheet must render in main window", latestDialog())
+    }
+
+    @Test
+    fun closedPersistentSheetsDoNotBlockTouches() {
+        val activity = activity()
+        val page = ComposeView(activity)
+        activity.setContentView(page)
+        val clicks = mutableIntStateOf(0)
+        val show = mutableStateOf(false)
+        page.setContent {
+            HostMaterialTheme {
+                Box(Modifier.fillMaxSize()) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .clickable { clicks.intValue++ }
+                            .testTag("touch-target"),
+                    )
+                    PersistentGlassBottomSheet(
+                        show = false,
+                        onDismissRequest = {},
+                        title = "隐藏一",
+                        backdrop = null,
+                        content = { innerPadding ->
+                            Column(Modifier.padding(innerPadding)) { Text("hidden-sheet-one") }
+                        },
+                    )
+                    PersistentGlassBottomSheet(
+                        show = show.value,
+                        onDismissRequest = { show.value = false },
+                        title = "隐藏二",
+                        backdrop = null,
+                        content = { innerPadding ->
+                            Column(Modifier.padding(innerPadding)) { Text("hidden-sheet-two") }
+                        },
+                    )
+                }
+            }
+        }
+        pump(page)
+        val labels = texts(page)
+        assertTrue("closed sheets must not compose overlays: $labels", "hidden-sheet-one" !in labels && "hidden-sheet-two" !in labels)
+        val center = tag(page, "touch-target")?.boundsInRoot?.center ?: error("touch target missing")
+        val now = SystemClock.uptimeMillis()
+        page.dispatchTouchEvent(MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, center.x, center.y, 0))
+        shadowOf(Looper.getMainLooper()).idleFor(16, TimeUnit.MILLISECONDS)
+        page.dispatchTouchEvent(MotionEvent.obtain(now, now + 16, MotionEvent.ACTION_UP, center.x, center.y, 0))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("touches must reach page under closed sheets", 1, clicks.intValue)
     }
 
     private fun latestDialog(): Dialog? = try {

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,53 +75,73 @@ internal fun RecentHistoryCards(
         "tavern-session" -> prefs.tr("酒馆")
         else -> sites[row.source]?.optString("name")?.takeIf(String::isNotBlank) ?: row.source
     }
-    Column(Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // SmallTitle 默认 InsideMargin(28.dp, 8.dp)，严格保持在卡片外部正上方。
-            SmallTitle(text = prefs.tr("继续看"), modifier = Modifier.weight(1f))
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val cardWidth = (maxWidth - 24.dp).coerceAtLeast(0.dp)
+        val columns = when {
+            cardWidth >= 760.dp -> 4
+            cardWidth >= 520.dp -> 3
+            cardWidth >= 260.dp -> 2
+            else -> 1
+        }
+        val collapsible = rows.size > columns
+        val visibleRows = if (expanded) rows else rows.take(columns)
+        Column(Modifier.fillMaxWidth()) {
             Row(
-                modifier = Modifier
-                    .heightIn(min = 40.dp)
-                    .clip(CircleShape)
-                    .clickable(role = Role.Button, onClick = onAll)
-                    .padding(start = 12.dp, end = 16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    prefs.tr("全部"),
-                    style = MiuixTheme.textStyles.button,
-                    color = colors.primary,
-                )
-                Icon(
-                    painterResource(R.drawable.settings_next),
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = colors.primary,
-                )
-            }
-        }
-        CatalogGlassPanel(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp)
-                .padding(bottom = 12.dp),
-            cornerRadius = CardDefaults.CornerRadius,
-        ) {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val columns = when {
-                    maxWidth >= 760.dp -> 4
-                    maxWidth >= 520.dp -> 3
-                    maxWidth >= 260.dp -> 2
-                    else -> 1
+                // SmallTitle 默认 InsideMargin(28.dp, 8.dp)，严格保持在卡片外部正上方。
+                SmallTitle(text = prefs.tr("继续看"), modifier = Modifier.weight(1f))
+                if (collapsible) {
+                    Row(
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button) { expanded = !expanded }
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            prefs.tr(if (expanded) "收起" else "展开"),
+                            style = MiuixTheme.textStyles.button,
+                            color = colors.onSurfaceVariantSummary,
+                        )
+                    }
                 }
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 40.dp)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button, onClick = onAll)
+                        .padding(start = 10.dp, end = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        prefs.tr("全部"),
+                        style = MiuixTheme.textStyles.button,
+                        color = colors.primary,
+                    )
+                    Icon(
+                        painterResource(R.drawable.settings_next),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = colors.primary,
+                    )
+                }
+            }
+            CatalogGlassPanel(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 12.dp),
+                cornerRadius = CardDefaults.CornerRadius,
+            ) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    rows.chunked(columns).forEach { chunk ->
+                    visibleRows.chunked(columns).forEach { chunk ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
