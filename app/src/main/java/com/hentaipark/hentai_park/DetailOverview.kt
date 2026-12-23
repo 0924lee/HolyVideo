@@ -40,7 +40,7 @@ internal fun DetailOverview(item: JSONObject, preview: JSONObject?, site: JSONOb
     val info: @Composable ()->Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(ParkGap.s)) {
             val heading = if (phone) MaterialTheme.typography.titleLarge.copy(lineHeight=1.3.em) else MaterialTheme.typography.headlineSmall
-            RemoteText(title,translating,prefs,heading.copy(fontFamily=FontFamily.Serif,fontWeight=FontWeight.SemiBold))
+            RemoteText(title,translating,prefs,heading.copy(fontWeight=FontWeight.SemiBold))
             val subtitle=item.optString("subtitle").ifBlank { preview?.optString("subtitle").orEmpty() }
             if(subtitle.isNotBlank() && subtitle!=title) RemoteText(subtitle,translating,prefs,MaterialTheme.typography.bodyMedium)
             val name=site.optString("name")

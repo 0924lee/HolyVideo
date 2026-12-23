@@ -124,7 +124,7 @@ class Continue18TextFieldHostTest {
         val page = ComposeView(activity)
         activity.setContentView(page)
         val restingValue = mutableStateOf("")
-        val floatingValue = mutableStateOf("HentaiPark")
+        val floatingValue = mutableStateOf("HolyVideo")
         var restOuter: Rect? = null
         var floatOuter: Rect? = null
         page.setContent {

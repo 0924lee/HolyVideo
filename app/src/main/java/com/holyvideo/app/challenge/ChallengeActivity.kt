@@ -80,6 +80,9 @@ class ChallengeActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this) { cancelShown() }
         setContent {
             HolyTheme {
+                com.holyvideo.app.ui.compose.HostLocalization(
+                    com.holyvideo.app.leepark.ParkLanguage.selected(this),
+                ) {
                 SyncSystemBars()
                 ChallengeScreen(
                     site = site.value,
@@ -89,6 +92,7 @@ class ChallengeActivity : AppCompatActivity() {
                     onReload = { shown?.let { view.loadUrl(it.pageUrl) } },
                     onDone = { confirm(auto = false) },
                 )
+                }
             }
         }
         lifecycleScope.launch {

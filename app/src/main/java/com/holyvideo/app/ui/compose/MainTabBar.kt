@@ -388,7 +388,7 @@ private fun widestLabelDp(): Float {
     val density = LocalDensity.current
     val widest = ShellNavigation.tabs.maxOf { tab ->
         measurer.measure(
-            text = ShellNavigation.label(tab),
+            text = hostTr(ShellNavigation.label(tab)),
             style = TextStyle(
                 fontSize = FloatingBarSpec.LABEL_SP.sp,
                 lineHeight = FloatingBarSpec.LABEL_LINE_SP.sp,

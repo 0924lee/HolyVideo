@@ -45,6 +45,7 @@ fun QualityScreen(
     val resolved = SourceVariants.choose(variants, tier)
     val showHighest = variants.size > 1 || tier.kind != QualityTier.MAX
     val note = SourceVariants.sheetNote(variants, tier, telegram, pikpak)
+    val qualityDescription = hostTr("清晰度。{note}", mapOf("note" to note))
     DisposableEffect(Unit) {
         ScreenLog.action("quality", "shown")
         onDispose { ScreenLog.action("quality", "close") }
@@ -52,7 +53,7 @@ fun QualityScreen(
     Box(
         Modifier
             .fillMaxSize()
-            .semantics { contentDescription = "清晰度。$note" },
+            .semantics { contentDescription = qualityDescription },
     ) {
         QualityDropdown(
             showHighest = showHighest,
@@ -115,7 +116,7 @@ private fun BoxScope.QualityDropdown(
     ) {
         if (showHighest) {
             GlassPopupItem(
-                text = "始终最高可用",
+                text = hostTr("始终最高可用"),
                 selected = tier.kind == QualityTier.MAX,
                 onClick = { onPick(QualityTier.HIGHEST) },
             )
@@ -124,7 +125,7 @@ private fun BoxScope.QualityDropdown(
             val playing = variant.url == resolvedUrl
             GlassPopupItem(
                 text = SourceVariants.menuTitle(variant),
-                summary = if (playing) "正在播放" else null,
+                summary = if (playing) hostTr("正在播放") else null,
                 selected = playing,
                 onClick = { onPick(qualityTierForRow(variants, variant)) },
             )

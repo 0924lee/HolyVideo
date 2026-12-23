@@ -77,6 +77,9 @@ object QualitySheet {
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
             setContent {
+                com.holyvideo.app.ui.compose.HostLocalization(
+                    com.holyvideo.app.leepark.ParkLanguage.selected(activity),
+                ) {
                 QualitySheetTheme {
                     QualityScreen(
                         variants = variants,
@@ -98,6 +101,7 @@ object QualitySheet {
                         },
                         onPick = { picked -> beginClose(picked) },
                     )
+                }
                 }
             }
         }

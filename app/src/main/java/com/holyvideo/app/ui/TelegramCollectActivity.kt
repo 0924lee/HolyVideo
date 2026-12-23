@@ -18,6 +18,9 @@ class TelegramCollectActivity : AppCompatActivity() {
         enableEdgeToEdge()
         setContent {
             HolyTheme {
+                com.holyvideo.app.ui.compose.HostLocalization(
+                    com.holyvideo.app.leepark.ParkLanguage.selected(this),
+                ) {
                 SyncSystemBars()
                 TelegramCollectScreen(
                     model = model,
@@ -27,6 +30,7 @@ class TelegramCollectActivity : AppCompatActivity() {
                         finish()
                     },
                 )
+                }
             }
         }
     }

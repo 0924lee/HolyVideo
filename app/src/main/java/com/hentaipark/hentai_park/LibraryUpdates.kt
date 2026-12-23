@@ -66,8 +66,8 @@ internal fun LibraryUpdates(store:ProgressStore,prefs:ReaderPreferences,changed:
     var editing by remember { mutableStateOf(false) }
     var editError by remember { mutableStateOf(false) }
     val entries = remember(data) { data?.optJSONArray("items").objects() }
-    val dateFormat=remember(prefs.language) {
-        val locale=prefs.language.takeIf { it.isNotBlank() }?.let(Locale::forLanguageTag) ?: Locale.getDefault()
+    val dateFormat=remember(prefs.copy.locale()) {
+        val locale=Locale.forLanguageTag(prefs.copy.locale())
         DateFormat.getDateInstance(DateFormat.MEDIUM,locale)
     }
     fun key(row: JSONObject) = ChapterKey(row.getString("source"), row.getString("id"), row.getString("chapter"))

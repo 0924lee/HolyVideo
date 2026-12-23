@@ -1,6 +1,7 @@
 package com.hentaipark.hentai_park
 
 import com.holyvideo.app.R
+import com.holyvideo.app.leepark.ParkLanguage
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
@@ -61,7 +62,7 @@ internal suspend fun deliverSubscriptionUpdates(context: Context, store: Progres
     val manager = context.getSystemService(NotificationManager::class.java)
     if (!manager.areNotificationsEnabled() || Build.VERSION.SDK_INT >= 33 &&
         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return@withContext
-    val locale = settings.optString("language").ifBlank { context.resources.configuration.locales[0].toLanguageTag() }
+    val locale = ParkLanguage.effectiveTag(context)
     CopyCatalog(locale, null).use { copy ->
         fun tr(key: String) = copy.text(key, emptyMap())
         if (Build.VERSION.SDK_INT >= 26) {
@@ -100,7 +101,7 @@ internal suspend fun deliverLibraryUpdates(context:Context,result:JSONObject)=wi
     val manager=context.getSystemService(NotificationManager::class.java)
     if(cfg.optBoolean("incognito") || !manager.areNotificationsEnabled() || Build.VERSION.SDK_INT>=33 &&
         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) return@withContext
-    val locale=cfg.optString("language").ifBlank {context.resources.configuration.locales[0].toLanguageTag()}
+    val locale=ParkLanguage.effectiveTag(context)
     CopyCatalog(locale,null).use { copy ->
         val channel="library_updates"
         if(Build.VERSION.SDK_INT>=26) manager.createNotificationChannel(NotificationChannel(channel,copy.text("书库更新",emptyMap()),NotificationManager.IMPORTANCE_DEFAULT))

@@ -169,7 +169,7 @@ internal fun FeedArticle(
                                 title,
                                 translating,
                                 prefs,
-                                MaterialTheme.typography.headlineSmall.copy(fontFamily = FontFamily.Serif),
+                                MaterialTheme.typography.headlineSmall,
                             )
                             detail.optString("uploaded").takeIf(String::isNotBlank)?.let {
                                 Spacer(Modifier.height(ParkGap.s))

@@ -132,8 +132,7 @@ internal fun AuthorVideos(store: ProgressStore, prefs: ReaderPreferences, source
                 linkHeader = {
                     val saved = playlists.lists[source to url]?.visible(prefs)
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        Text(author, style = MaterialTheme.typography.titleLarge,
-                            fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold)
+                        Text(author, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                         if (saved != null) PlaylistPosition(store, prefs, saved)
                         if (collection != null || failure != null)
                             Text(prefs.tr("已找到 {count} 条视频", mapOf("count" to count.toString())))
@@ -353,7 +352,7 @@ private fun AuthorPlaylistPlayer(store: ProgressStore, prefs: ReaderPreferences,
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
             ) { content() }
-        } else ModalBottomSheet(onDismissRequest = dismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        } else ModalBottomSheet(onDismissRequest = dismiss,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             content()
         }

@@ -85,7 +85,9 @@ internal fun ReaderTheme(
     dark: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val scheme = remember(dark, prefs.accent) { parkColors(dark, prefs.accent) }
+    val appearance = com.holyvideo.app.leepark.LocalParkAppearance.current
+    val accent = Color(appearance.accent)
+    val scheme = remember(dark, accent) { parkColors(dark, accent) }
     MaterialTheme(colorScheme = scheme, shapes = parkShapes, content = content)
 }
 
@@ -676,7 +678,6 @@ internal fun ParkEmptyState(
         Text(
             text = title,
             style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
-            fontFamily = FontFamily.Serif,
             fontWeight = FontWeight.SemiBold,
             color = colors.onSurface,
             textAlign = TextAlign.Center,

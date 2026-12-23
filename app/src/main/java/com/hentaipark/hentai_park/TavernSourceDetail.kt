@@ -169,7 +169,7 @@ internal fun TavernSourceDetail(store: ProgressStore, source: String, id: String
                 if (cover.isNotBlank()) OnlinePicture(images, cover, title, prefs, cover = true,
                     sourceBlurred = summary.optBoolean("coverBlurred"), modifier = Modifier.size(112.dp).clip(MaterialTheme.shapes.small))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ParkGap.s)) {
-                    Text(title, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif,
+                    Text(title, style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold)
                     if (character) Button(enabled = !busy, onClick = { action("创建会话失败") {
                         val previous = if (prefs.incognito) emptyList() else withContext(Dispatchers.IO) { asset.sessions(store) }

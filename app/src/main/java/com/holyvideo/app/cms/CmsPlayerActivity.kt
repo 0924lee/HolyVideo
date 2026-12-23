@@ -49,11 +49,15 @@ class CmsPlayerActivity : ComponentActivity() {
         }
         setContent {
             HolyTheme(Appearance().forPlaybackChrome()) {
+                com.holyvideo.app.ui.compose.HostLocalization(
+                    com.holyvideo.app.leepark.ParkLanguage.selected(this),
+                ) {
                 CmsPlayerScreen(
                     model = model,
                     onBack = { finish() },
                     onRotate = { toggleOrientation() },
                 )
+                }
             }
         }
     }

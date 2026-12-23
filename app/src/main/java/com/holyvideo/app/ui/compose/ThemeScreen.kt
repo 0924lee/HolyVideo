@@ -67,13 +67,13 @@ fun ThemeScreen(
     val anchor = rememberGlassPopupAnchor()
     val colors = MiuixTheme.colorScheme
     HolyPage(
-        title = "主题设置",
+        title = hostTr("主题设置"),
         extraBottom = extraBottom,
         pageGlass = true,
         glassHeader = true,
         navigationIcon = {
             GlassIconButton(onClick = onBack) {
-                Icon(HolyIcons.Back, contentDescription = "返回", tint = colors.onSurface)
+                Icon(HolyIcons.Back, contentDescription = hostTr("返回"), tint = colors.onSurface)
             }
         },
         pageOverlay = {
@@ -86,7 +86,7 @@ fun ThemeScreen(
                 sizing = GlassPopupSizing(minWidth = 112.dp),
             ) {
                 GlassPopupItem(
-                    text = "默认",
+                    text = hostTr("默认"),
                     selected = !appearance.customBackground,
                     onClick = {
                         menu = false
@@ -94,7 +94,7 @@ fun ThemeScreen(
                     },
                 )
                 GlassPopupItem(
-                    text = "自定义",
+                    text = hostTr("自定义"),
                     selected = appearance.customBackground,
                     onClick = {
                         menu = false
@@ -140,7 +140,7 @@ internal fun ThemeSettingsBody(
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             CatalogGlassCard {
                 ToggleRow(
-                    title = "跟随系统",
+                    title = hostTr("跟随系统"),
                     summary = "",
                     checked = followSystem,
                     icon = HolyIcons.Sun,
@@ -169,12 +169,12 @@ internal fun ThemeSettingsBody(
                     Icon(HolyIcons.Frame, contentDescription = null, modifier = Modifier.size(24.dp), tint = colors.onSurface)
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text(
-                            "背景",
+                            hostTr("背景"),
                             color = colors.onSurface,
                             style = MiuixTheme.textStyles.body1,
                         )
                         Text(
-                            "仅用于目录和设置页",
+                            hostTr("仅用于目录和设置页"),
                             color = colors.onSurfaceVariantSummary,
                             style = MiuixTheme.textStyles.body2,
                             maxLines = 1,
@@ -183,7 +183,7 @@ internal fun ThemeSettingsBody(
                         )
                     }
                     Text(
-                        if (appearance.customBackground) "自定义" else "默认",
+                        if (appearance.customBackground) hostTr("自定义") else hostTr("默认"),
                         modifier = Modifier.glassPopupAnchorValue(backgroundAnchor),
                         color = colors.onSurfaceVariantSummary,
                         style = MiuixTheme.textStyles.body2,
@@ -191,8 +191,8 @@ internal fun ThemeSettingsBody(
                 }
                 if (appearance.customBackground) {
                     SettingSliderRow(
-                        title = "透明度",
-                        summary = "0 默认渐变，100 铺满照片",
+                        title = hostTr("透明度"),
+                        summary = hostTr("0 默认渐变，100 铺满照片"),
                         summaryMaxLines = 1,
                         value = appearance.backgroundOpacity.coerceIn(0, 100).toString(),
                         icon = HolyIcons.Frame,
@@ -209,8 +209,8 @@ internal fun ThemeSettingsBody(
             }
             CatalogGlassCard {
                 ToggleRow(
-                    title = "Monet 颜色",
-                    summary = effect.monetNote ?: "用系统强调色",
+                    title = hostTr("Monet 颜色"),
+                    summary = hostTr(effect.monetNote ?: hostTr("用系统强调色")),
                     checked = appearance.monet,
                     enabled = effect.monetNote == null,
                     icon = HolyIcons.Palette,
@@ -219,8 +219,8 @@ internal fun ThemeSettingsBody(
             }
             CatalogGlassCard {
                 ToggleRow(
-                    title = "模糊",
-                    summary = effect.blurNote ?: "模糊目录和设置，播放页透出视频",
+                    title = hostTr("模糊"),
+                    summary = hostTr(effect.blurNote ?: hostTr("模糊目录和设置，播放页透出视频")),
                     checked = appearance.blur,
                     enabled = effect.blurNote == null,
                     icon = HolyIcons.Blur,
@@ -229,8 +229,8 @@ internal fun ThemeSettingsBody(
             }
             CatalogGlassCard {
                 ToggleRow(
-                    title = "迷你底栏",
-                    summary = "开启为短胶囊，关闭为宽扁底栏",
+                    title = hostTr("迷你底栏"),
+                    summary = hostTr("开启为短胶囊，关闭为宽扁底栏"),
                     checked = appearance.floatingBar,
                     icon = HolyIcons.Capsule,
                     summaryMaxLines = 1,
@@ -238,8 +238,8 @@ internal fun ThemeSettingsBody(
             }
             CatalogGlassCard {
                 ToggleRow(
-                    title = "液态玻璃",
-                    summary = effect.glassNote ?: "折射目录和设置，播放页透出视频",
+                    title = hostTr("液态玻璃"),
+                    summary = hostTr(effect.glassNote ?: hostTr("折射目录和设置，播放页透出视频")),
                     checked = appearance.liquidGlass,
                     enabled = effect.glassNote == null,
                     icon = HolyIcons.Droplet,
@@ -264,14 +264,14 @@ internal fun ThemeModePreviews(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         ThemeModeCard(
-            title = "浅色",
+            title = hostTr("浅色"),
             dark = false,
             selected = !effectiveDark,
             onClick = onSelectLight,
             modifier = Modifier.weight(1f),
         )
         ThemeModeCard(
-            title = "深色",
+            title = hostTr("深色"),
             dark = true,
             selected = effectiveDark,
             onClick = onSelectDark,

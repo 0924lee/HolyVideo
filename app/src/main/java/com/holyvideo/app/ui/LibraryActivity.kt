@@ -47,7 +47,7 @@ class LibraryActivity : AppCompatActivity() {
         pendingGenerated = null
         if (uri == null || text == null) return@registerForActivityResult
         contentResolver.openOutputStream(uri)?.use { stream -> stream.write(text.toByteArray(Charsets.UTF_8)) }
-        Toast.makeText(this, "已导出", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, com.holyvideo.app.ui.compose.hostText(this, "已导出"), Toast.LENGTH_SHORT).show()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,6 +55,9 @@ class LibraryActivity : AppCompatActivity() {
         enableEdgeToEdge()
         setContent {
             HolyTheme {
+                com.holyvideo.app.ui.compose.HostLocalization(
+                    com.holyvideo.app.leepark.ParkLanguage.selected(this),
+                ) {
                 SyncSystemBars()
                 var importing by remember { mutableStateOf(false) }
                 val ease = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
@@ -84,6 +87,7 @@ class LibraryActivity : AppCompatActivity() {
                             onPlay = { id -> model.play(id) },
                         )
                     }
+                }
                 }
             }
         }

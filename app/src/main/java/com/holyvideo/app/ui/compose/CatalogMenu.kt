@@ -17,15 +17,18 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  */
 @Composable
 internal fun catalogMenuWidth(
-    labels: List<String> = listOf("资源更新", "资源导入", "资源导出", "秘密基地"),
+    labels: List<String> = emptyList(),
 ): Dp {
-    if (labels.isEmpty()) return 0.dp
+    val actual = labels.ifEmpty {
+        listOf(hostTr("资源更新"), hostTr("资源导入"), hostTr("资源导出"), hostTr("秘密基地"))
+    }
+    if (actual.isEmpty()) return 0.dp
     val style = TextStyle(
         fontSize = MiuixTheme.textStyles.body1.fontSize,
         fontWeight = FontWeight.Medium,
     )
     val measurer = rememberTextMeasurer()
-    val widest = labels.maxOf { label ->
+    val widest = actual.maxOf { label ->
         measurer.measure(label, style = style, maxLines = 1, softWrap = false).size.width
     }
     return with(LocalDensity.current) { widest.toDp() } + GlassPopupDefaults.ItemPaddingHorizontal * 2 + 2.dp

@@ -22,7 +22,7 @@ class XCollectActivity : AppCompatActivity() {
         contentResolver.openOutputStream(uri)?.use { stream ->
             stream.write(text.toByteArray(Charsets.UTF_8))
         }
-        Toast.makeText(this, "已导出", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, com.holyvideo.app.ui.compose.hostText(this, "已导出"), Toast.LENGTH_SHORT).show()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -30,6 +30,9 @@ class XCollectActivity : AppCompatActivity() {
         enableEdgeToEdge()
         setContent {
             HolyTheme {
+                com.holyvideo.app.ui.compose.HostLocalization(
+                    com.holyvideo.app.leepark.ParkLanguage.selected(this),
+                ) {
                 SyncSystemBars()
                 XCollectScreen(
                     model = model,
@@ -43,6 +46,7 @@ class XCollectActivity : AppCompatActivity() {
                         finish()
                     },
                 )
+                }
             }
         }
     }

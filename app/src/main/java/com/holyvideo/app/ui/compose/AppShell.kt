@@ -80,7 +80,10 @@ fun AppShell(
     catalogBackground: ImageBitmap? = null,
     onPickBackground: () -> Unit = {},
     catalogBar: CatalogBarLink = CatalogBarLink(),
+    language: String = "",
+    onLanguage: (String) -> Unit = {},
 ) {
+    HostLocalization(language) {
     HolyTheme(appearance) {
         val density = LocalDensity.current
         val ime = WindowInsets.ime.getBottom(density)
@@ -158,9 +161,12 @@ fun AppShell(
                     onExportAll = onExportAll,
                     onPickBackground = onPickBackground,
                     catalogBar = catalogBar,
+                    language = language,
+                    onLanguage = onLanguage,
                 )
             }
         }
+    }
     }
 }
 
@@ -259,6 +265,8 @@ private fun CatalogPager(
     onExportAll: () -> Unit,
     onPickBackground: () -> Unit,
     catalogBar: CatalogBarLink,
+    language: String = "",
+    onLanguage: (String) -> Unit = {},
 ) {
     CatalogTabPager(place = place, onTab = onTab, catalogBar = catalogBar) { page ->
         if (page == 0) {
@@ -286,6 +294,8 @@ private fun CatalogPager(
                 extraBottom = extraBottom,
                 allowHttpSources = allowHttp,
                 onAllowHttpSources = library::setAllowHttpSources,
+                language = language,
+                onLanguage = onLanguage,
             )
         }
     }

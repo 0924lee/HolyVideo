@@ -152,11 +152,11 @@ internal fun UpdateSheet(
                                         modifier = Modifier.fillMaxWidth(),
                                         colors = cardColors,
                                     ) {
-                                        UpdateInfoRow("目标版本", offer.versionName)
+                                        UpdateInfoRow(hostTr("目标版本"), offer.versionName)
                                         Hairline()
-                                        UpdateInfoRow("发版时间", displayPublishedAt(offer.publishedAt))
+                                        UpdateInfoRow(hostTr("发版时间"), displayPublishedAt(offer.publishedAt))
                                         Hairline()
-                                        UpdateInfoRow("更新内容", offer.changelog.ifBlank { " " }, wrap = true)
+                                        UpdateInfoRow(hostTr("更新内容"), offer.changelog.ifBlank { " " }, wrap = true)
                                     }
                                 }
                             }
@@ -167,7 +167,7 @@ internal fun UpdateSheet(
                                     .padding(top = 16.dp, bottom = 12.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                FooterButton("稍后", onClick = onLater)
+                                FooterButton(hostTr("稍后"), onClick = onLater)
                                 FooterButton(
                                     label,
                                     onClick = { if (accepts) onAction() },

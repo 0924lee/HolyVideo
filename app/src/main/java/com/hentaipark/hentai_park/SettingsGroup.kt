@@ -13,9 +13,11 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.painterResource
 import com.holyvideo.app.ui.compose.CatalogGlassCard
+import com.holyvideo.app.ui.compose.HolySwitch
 import com.holyvideo.app.ui.compose.catalogPageSamplesGlass
 
 @Composable
@@ -60,13 +62,18 @@ internal fun SettingsInset(content: @Composable ColumnScope.() -> Unit) {
         verticalArrangement = Arrangement.spacedBy(ParkGap.xs), content = content)
 }
 
+/**
+ * 设置行与宿主 SettingsScreen 的 ToggleRow / NavRow 保持同一套尺寸、字阶、图标与内边距：
+ * 24dp 无底图标、body1 标题、footnote1 说明、宿主 HolySwitch 与右侧 chevron。
+ */
 @Composable
 private fun SettingsIcon(icon: Int) {
-    val palette = MaterialTheme.colorScheme
-    Box(Modifier.size(36.dp).background(palette.secondaryContainer, MaterialTheme.shapes.small),
-        contentAlignment = Alignment.Center) {
-        Icon(painterResource(icon), null, Modifier.size(21.dp), tint = palette.onSecondaryContainer)
-    }
+    Icon(
+        painterResource(icon),
+        contentDescription = null,
+        modifier = Modifier.size(24.dp),
+        tint = MaterialTheme.colorScheme.onSurface,
+    )
 }
 
 @Composable
@@ -78,14 +85,43 @@ internal fun SettingsSwitch(
     icon: Int? = null,
     change: (Boolean) -> Unit,
 ) {
-    ListItem(
-        leadingContent = icon?.let { { SettingsIcon(it) } },
-        headlineContent = { Text(title) },
-        supportingContent = detail?.let { { Text(it) } },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        trailingContent = { Switch(checked, onCheckedChange = null, enabled = enabled) },
-        modifier = Modifier.toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = change),
-    )
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = change)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            Box(Modifier.padding(end = 12.dp)) { SettingsIcon(icon) }
+        }
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                title,
+                color = colors.onSurface,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!detail.isNullOrBlank()) {
+                Text(
+                    detail,
+                    modifier = Modifier.padding(top = 2.dp),
+                    color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    softWrap = true,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        HolySwitch(
+            checked = checked,
+            onCheckedChange = if (enabled) change else null,
+            enabled = enabled,
+        )
+    }
 }
 
 @Composable
@@ -96,25 +132,53 @@ internal fun SettingAction(
     icon: Int? = null,
     open: () -> Unit,
 ) {
-    ListItem(
-        leadingContent = icon?.let { { SettingsIcon(it) } },
-        headlineContent = { Text(title) },
-        supportingContent = subtitle?.let { { Text(it) } },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        trailingContent = { SettingChevron() },
-        modifier = Modifier.clickable(enabled = enabled, role = Role.Button, onClick = open),
-    )
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable(enabled = enabled, role = Role.Button, onClick = open)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            Box(Modifier.padding(end = 12.dp)) { SettingsIcon(icon) }
+        }
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                title,
+                color = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f),
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    subtitle,
+                    modifier = Modifier.padding(top = 2.dp),
+                    color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        SettingChevron()
+    }
 }
 
 @Composable
 internal fun SettingsSliderLabel(label: String, value: Int) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(ParkGap.m)) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-        Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer) {
-            Text(value.toString(), Modifier.padding(horizontal = ParkGap.m, vertical = ParkGap.xs),
-                style = MaterialTheme.typography.labelLarge)
-        }
+        Text(
+            value.toString(),
+            modifier = Modifier.padding(start = 12.dp),
+            color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.bodyLarge,
+        )
     }
 }

@@ -116,7 +116,7 @@ class Continue17HostTest {
                         Text("inset=${LocalRootContentBottomInset.current.value}")
                         RootGlassHeader(
                             title = "我的",
-                            actionLabel = "HentaiPark",
+                            actionLabel = null,
                             scrolled = false,
                             backdrop = background,
                             modifier = Modifier.align(Alignment.TopCenter),
@@ -130,7 +130,7 @@ class Continue17HostTest {
         val texts = nodes(page).mapNotNull(::textOf)
         assertTrue("expected recorded background backdrop in $texts", "background=true" in texts)
         assertTrue("expected root title in $texts", "我的" in texts)
-        assertTrue("expected root action in $texts", "HentaiPark" in texts)
+        assertTrue("legacy brand must not be shown: $texts", "HentaiPark" !in texts)
         assertTrue("expected header height, got ${headerHeight.value}", headerHeight.value > 0.dp)
     }
 
@@ -144,7 +144,6 @@ class Continue17HostTest {
                 val recent = recentHistoryTitleStyle(160.dp)
                 val shelf = workTileTitleStyle(160.dp)
                 val expected = MaterialTheme.typography.bodyMedium.copy(
-                    fontFamily = FontFamily.Serif,
                     fontWeight = FontWeight.Medium,
                 )
                 val sizesMatch = recent.fontSize == shelf.fontSize &&

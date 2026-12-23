@@ -197,7 +197,7 @@ fun LibraryScreen(
         is LibraryDialog.Notice -> PromptDialog(
             title = shown.title,
             message = shown.message,
-            confirm = "知道了",
+            confirm = hostTr("知道了"),
             dismiss = null,
             onConfirm = { prompt = null },
             onDismiss = { prompt = null },
@@ -209,11 +209,11 @@ fun LibraryScreen(
         }
         is LibraryDialog.Delete -> {
             val catalog = shown.catalog
-            val message = "只从这台手机删掉这份目录，不会删除原帖。"
+            val message = hostTr("只从这台手机删掉这份目录，不会删除原帖。")
             PromptDialog(
-                title = "移除「${catalog.displayTitle()}」",
+                title = hostTr("移除") + "「${catalog.displayTitle()}」",
                 message = message,
-                confirm = "移除",
+                confirm = hostTr("移除"),
                 destructive = true,
                 onConfirm = {
                     ScreenLog.action("library", "delete")
@@ -292,6 +292,7 @@ internal fun LibraryBody(
     val styles = MiuixTheme.textStyles
     val busy = refreshing
     val locked = importing
+    val noExportText = hostTr("还没有可导出的目录")
     val menuAnchor = rememberGlassPopupAnchor()
     var menu by remember { mutableStateOf(false) }
     LaunchedEffect(active) {
@@ -304,7 +305,7 @@ internal fun LibraryBody(
     var viewportBottom by remember { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
     HolyPage(
-        title = title,
+        title = hostTr(title),
         extraBottom = extraBottom,
         canvas = if (catalogPageSamplesGlass()) Color.Transparent else null,
         pageGlass = true,
@@ -322,7 +323,7 @@ internal fun LibraryBody(
             ) {
                 Icon(
                     HolyIcons.Menu,
-                    contentDescription = "目录操作",
+                    contentDescription = hostTr("目录操作"),
                     modifier = Modifier.size(22.dp).glassPopupAnchorContent(menuAnchor),
                     tint = colors.onSurface,
                 )
@@ -340,7 +341,7 @@ internal fun LibraryBody(
                 },
             ) {
                 GlassPopupItem(
-                    text = "资源更新",
+                    text = hostTr("资源更新"),
                     enabled = canUpdate,
                     onClick = {
                         menu = false
@@ -349,7 +350,7 @@ internal fun LibraryBody(
                 )
                 Hairline()
                 GlassPopupItem(
-                    text = "资源导入",
+                    text = hostTr("资源导入"),
                     enabled = catalogBatchEnabled(locked, busy, catalogs.isNotEmpty(), "导入"),
                     onClick = {
                         menu = false
@@ -358,12 +359,12 @@ internal fun LibraryBody(
                 )
                 Hairline()
                 GlassPopupItem(
-                    text = "资源导出",
+                    text = hostTr("资源导出"),
                     enabled = canExport,
                     onClick = {
                         menu = false
                         if (catalogs.isEmpty()) {
-                            Toast.makeText(context, "还没有可导出的目录", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, noExportText, Toast.LENGTH_SHORT).show()
                         } else {
                             onExportAll()
                         }
@@ -371,7 +372,7 @@ internal fun LibraryBody(
                 )
                 Hairline()
                 GlassPopupItem(
-                    text = "秘密基地",
+                    text = hostTr("秘密基地"),
                     onClick = {
                         menu = false
                         openLeePark(context)
@@ -392,7 +393,7 @@ internal fun LibraryBody(
                     style = styles.body2,
                 )
                 if (refreshing) {
-                    TextAction("取消", onClick = onCancelRefresh)
+                    TextAction(hostTr("取消"), onClick = onCancelRefresh)
                 }
             }
         }
@@ -560,7 +561,7 @@ internal fun EmptyLibraryMark() {
                 )
             }
             Text(
-                "还没有目录",
+                hostTr("还没有目录"),
                 modifier = Modifier.padding(top = 8.dp),
                 color = colors.onSurfaceVariantSummary,
                 style = styles.body2,
@@ -660,20 +661,20 @@ internal fun CatalogCard(
         if (!plugin || !failed || remote.isEmpty()) return@LaunchedEffect
         onPluginCoverRepair(remote)
     }
-    val kind = "导入"
+    val kind = hostTr("导入")
     val missing = (item.clipCount - item.playableCount).coerceAtLeast(0)
     val detail = if (cms) {
         com.holyvideo.app.cms.CmsCardCopy.subtitle(
             com.holyvideo.app.cms.CmsUrls.host(item.sourceAccounts.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()),
         )
     } else if (plugin) {
-        "插件 · ${item.fileName.ifBlank { "外部源" }}"
+        hostTr("插件") + " · " + item.fileName.ifBlank { hostTr("外部源") }
     } else if (park) {
-        "网站 · ${item.fileName.ifBlank { "站点" }}"
+        hostTr("网站") + " · " + item.fileName.ifBlank { hostTr("站点") }
     } else if (missing == 0) {
-        "$kind · ${item.clipCount} 条可播放"
+        "$kind · ${item.clipCount} " + hostTr("条可播放")
     } else {
-        "$kind · ${item.clipCount} 条 · $missing 条暂无直链"
+        "$kind · ${item.clipCount} " + hostTr("条") + " · $missing " + hostTr("条暂无直链")
     }
     val sourceHandles = if (item.sourcePlatform == "pikpak" || cms) {
         item.sourceAccounts.lineSequence().filter { it.isNotBlank() }.map { it.trim() }.toList()
@@ -682,10 +683,15 @@ internal fun CatalogCard(
     }
     val footer = when {
         cms -> com.holyvideo.app.cms.CmsCardCopy.stats(cmsCategoryCount)
-        plugin -> pluginSummary.ifBlank { "外部源插件" }
-        park -> "点按进入站点"
+        plugin -> pluginSummary.ifBlank { hostTr("外部源插件") }
+        park -> hostTr("点按进入站点")
         else -> item.fileName
     }
+    val updateLabel = hostTr("更新")
+    val renameLabel = hostTr("重命名")
+    val manageLabel = hostTr("管理")
+    val removeLabel = hostTr("移除")
+    val playLabel = hostTr("播放")
     val glass = catalogPageSamplesGlass()
     val playPress = remember { MutableInteractionSource() }
     val actions = !busy && actionsEnabled && receiveTouches
@@ -725,7 +731,7 @@ internal fun CatalogCard(
                 val actionInset = (8.dp + 4.dp).roundToPx()
                 val gap = 4.dp.roundToPx()
                 val actionBudget = (textWidth - actionInset).coerceAtLeast(0)
-                val buttonWidths = listOf("更新", "改名", "移除", "播放").map { label ->
+                val buttonWidths = listOf(updateLabel, renameLabel, removeLabel, playLabel).map { label ->
                     subcompose("probe-$label") {
                         val textWidthPx = rememberTextMeasurer().measure(
                             text = label,
@@ -777,14 +783,14 @@ internal fun CatalogCard(
                             modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, bottom = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            TextAction("更新", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, onClick = onUpdate)
-                            TextAction("改名", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, onClick = onRename)
+                            TextAction(updateLabel, enabled = if (receiveTouches) actions else true, clicks = receiveTouches, onClick = onUpdate)
+                            TextAction(renameLabel, enabled = if (receiveTouches) actions else true, clicks = receiveTouches, onClick = onRename)
                             if (onPluginCookie != null) {
-                                TextAction("管理", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, onClick = onPluginCookie)
+                                TextAction(manageLabel, enabled = if (receiveTouches) actions else true, clicks = receiveTouches, onClick = onPluginCookie)
                             }
-                            TextAction("移除", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, destructive = true, onClick = onDelete)
+                            TextAction(removeLabel, enabled = if (receiveTouches) actions else true, clicks = receiveTouches, destructive = true, onClick = onDelete)
                             if (showPlay) {
-                                TextAction("播放", enabled = if (receiveTouches) actions else true, clicks = receiveTouches, emphasize = true, onClick = onPlay)
+                                TextAction(playLabel, enabled = if (receiveTouches) actions else true, clicks = receiveTouches, emphasize = true, onClick = onPlay)
                             }
                         }
                     }
@@ -1107,6 +1113,8 @@ private fun PluginManageDialog(
 ) {
     var paste by remember { mutableStateOf("") }
     var cookieError by remember { mutableStateOf<String?>(null) }
+    val emptyCookieText = hostTr("尚未保存本源 Cookie")
+    val pasteErrorText = hostTr("请粘贴 Cookie 文本")
     var loginError by remember { mutableStateOf<String?>(null) }
     var values by remember(loginFields) {
         mutableStateOf(loginFields.associate { it.name to "" })
@@ -1114,9 +1122,9 @@ private fun PluginManageDialog(
     val dark = catalogWashDark()
     val plate = CatalogWashTone.plate(dark)
     PromptDialog(
-        title = "管理 · " + title,
+        title = hostTr("管理") + " · " + title,
         message = "",
-        confirm = "完成",
+        confirm = hostTr("完成"),
         onConfirm = onDismiss,
         onDismiss = onDismiss,
         panelColor = plate,
@@ -1128,7 +1136,7 @@ private fun PluginManageDialog(
             style = MiuixTheme.textStyles.body1,
         )
         Text(
-            cookieSummary.ifBlank { "尚未保存本源 Cookie" },
+            cookieSummary.ifBlank { emptyCookieText },
             modifier = Modifier.padding(top = 4.dp),
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             style = MiuixTheme.textStyles.footnote1,
@@ -1148,23 +1156,23 @@ private fun PluginManageDialog(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             TextAction(
-                "保存 Cookie",
+                hostTr("保存 Cookie"),
                 onClick = {
-                    if (paste.isBlank()) cookieError = "请粘贴 Cookie 文本"
+                    if (paste.isBlank()) cookieError = pasteErrorText
                     else onSaveCookie(paste)
                 },
             )
-            TextAction("清除 Cookie", onClick = onClearCookie, destructive = true)
+            TextAction(hostTr("清除 Cookie"), onClick = onClearCookie, destructive = true)
         }
         if (accountEnabled) {
             Text(
-                "账号",
+                hostTr("账号"),
                 modifier = Modifier.padding(top = 16.dp),
                 color = MiuixTheme.colorScheme.onSurface,
                 style = MiuixTheme.textStyles.body1,
             )
             Text(
-                if (loggedIn) "已登录" else "未登录",
+                if (loggedIn) hostTr("已登录") else hostTr("未登录"),
                 modifier = Modifier.padding(top = 4.dp),
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 style = MiuixTheme.textStyles.footnote1,
@@ -1226,7 +1234,7 @@ private fun PluginManageDialog(
             } else {
                 Box(Modifier.padding(top = 8.dp)) {
                     TextAction(
-                    "退出登录",
+                    hostTr("退出登录"),
                     destructive = true,
                     onClick = onLogout,
                 )
@@ -1240,17 +1248,18 @@ private fun PluginManageDialog(
 private fun RenameDialog(catalog: CatalogEntity, onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var name by remember(catalog.id) { mutableStateOf(catalog.displayTitle()) }
     var error by remember(catalog.id) { mutableStateOf<String?>(null) }
+    val invalidNameText = hostTr("名称不符合要求。")
     var shake by remember(catalog.id) { mutableIntStateOf(0) }
     PromptDialog(
-        title = "改名",
+        title = hostTr("重命名"),
         message = "",
-        confirm = "保存",
+        confirm = hostTr("保存"),
         onConfirm = {
             val problem = try {
                 CatalogNames.apply(catalog, name)
                 null
             } catch (invalid: IllegalArgumentException) {
-                invalid.message ?: "名称不符合要求。"
+                invalid.message ?: invalidNameText
             }
             if (problem != null) {
                 error = problem
@@ -1268,7 +1277,7 @@ private fun RenameDialog(catalog: CatalogEntity, onDismiss: () -> Unit, onSave: 
                 error = null
             },
             modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-            label = "显示名称",
+            label = hostTr("显示名称"),
             error = error,
             shakeToken = shake,
             singleLine = true,
@@ -1284,9 +1293,9 @@ private fun LoginDialog(message: String, onDismiss: () -> Unit, onContinue: (Str
     var error by remember { mutableStateOf<String?>(null) }
     var shake by remember { mutableIntStateOf(0) }
     PromptDialog(
-        title = "X 登录",
+        title = hostTr("X 登录"),
         message = message,
-        confirm = "继续",
+        confirm = hostTr("继续"),
         onConfirm = {
             val problem = try {
                 XCookiePaste.choose(paste, "", "", null, rememberLogin, Instant.now())
@@ -1329,7 +1338,7 @@ private fun LoginDialog(message: String, onDismiss: () -> Unit, onContinue: (Str
             title = XCollectCopy.helpTitle,
             message = "",
             notes = XCollectCopy.helpSections,
-            confirm = "知道了",
+            confirm = hostTr("知道了"),
             dismiss = null,
             onConfirm = { help = false },
             onDismiss = { help = false },
@@ -1341,17 +1350,18 @@ private fun LoginDialog(message: String, onDismiss: () -> Unit, onContinue: (Str
 private fun SourceDialog(prompt: LibraryDialog.Configure, onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var handles by remember(prompt.id) { mutableStateOf("") }
     var error by remember(prompt.id) { mutableStateOf<String?>(null) }
+    val invalidUserText = hostTr("用户名不符合 X 账号格式。")
     var shake by remember(prompt.id) { mutableIntStateOf(0) }
     PromptDialog(
-        title = "设置「${prompt.title}」的来源",
+        title = hostTr("设置") + " · " + prompt.title,
         message = prompt.message,
-        confirm = "保存并更新",
+        confirm = hostTr("保存并更新"),
         onConfirm = {
             val problem = try {
                 CatalogSource.configure(handles)
                 null
             } catch (invalid: IllegalArgumentException) {
-                invalid.message ?: "用户名不符合 X 账号格式。"
+                invalid.message ?: invalidUserText
             }
             if (problem != null) {
                 error = problem
@@ -1369,7 +1379,7 @@ private fun SourceDialog(prompt: LibraryDialog.Configure, onDismiss: () -> Unit,
                 error = null
             },
             modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-            label = "X 用户名，多个用空格",
+            label = hostTr("X 用户名，多个用空格"),
             error = error,
             shakeToken = shake,
             singleLine = true,

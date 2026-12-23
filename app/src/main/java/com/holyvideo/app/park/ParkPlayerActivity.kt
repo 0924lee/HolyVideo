@@ -48,6 +48,9 @@ class ParkPlayerActivity : ComponentActivity() {
         }
         setContent {
             HolyTheme(Appearance().forPlaybackChrome()) {
+                com.holyvideo.app.ui.compose.HostLocalization(
+                    com.holyvideo.app.leepark.ParkLanguage.selected(this),
+                ) {
                 val player = remember(playback.url) {
                     ExoPlayer.Builder(this@ParkPlayerActivity).build().apply {
                         setMediaItem(MediaItem.fromUri(playback.url))
@@ -73,8 +76,9 @@ class ParkPlayerActivity : ComponentActivity() {
                             .clickable { finish() }
                             .padding(8.dp),
                     ) {
-                        Icon(HolyIcons.Back, contentDescription = "返回", tint = Color.White)
+                        Icon(HolyIcons.Back, contentDescription = com.holyvideo.app.ui.compose.hostText(this@ParkPlayerActivity, "返回"), tint = Color.White)
                     }
+                }
                 }
             }
         }

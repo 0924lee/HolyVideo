@@ -93,6 +93,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
     var detail by rememberSaveable { mutableStateOf(false) }
     var backups by rememberSaveable { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf<String?>(null) }
+    var runtimeLogs by rememberSaveable { mutableStateOf(false) }
     var siteOrder by rememberSaveable { mutableStateOf(false) }
     var plugins by rememberSaveable { mutableStateOf(false) }
     var shelfUpdates by rememberSaveable { mutableStateOf(false) }
@@ -130,8 +131,6 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
     var onlineId by rememberSaveable { mutableStateOf<String?>(null) }
     var onlineEpisode by rememberSaveable { mutableStateOf<String?>(null) }
     var incomingChanges by remember {mutableStateOf(emptyList<PluginChange>())}
-    var manualUpdate by remember {mutableIntStateOf(0)}
-    val appUpdateCheck = remember { AppUpdateCheck() }
     var tavern by rememberSaveable { mutableStateOf(false) }
     var session by rememberSaveable { mutableStateOf<String?>(null) }
     val favoritesFilters = rememberLibraryFilters()
@@ -238,6 +237,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
     }
     BackHandler(true) {
         when {
+            runtimeLogs -> runtimeLogs = false
             siteOrder -> siteOrder = false
             settings != null -> settings = null
             openingDownload || detail || chapterId != null -> back()
@@ -254,8 +254,8 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
             }
         }
     }
-    ClientUpdates(prefs,manualUpdate,appUpdateCheck,homeVisible=!discover && !plugins && !libraryUpdates && !authorPlaylists && !subscriptions && !backups && settings == null && !tavern && session==null && !detail && chapterId==null,
-        pluginsVisible=plugins,aboutVisible=settings=="关于",onReview={incomingChanges=it;plugins=true})
+    ClientUpdates(prefs,homeVisible=!discover && !plugins && !libraryUpdates && !authorPlaylists && !subscriptions && !backups && settings == null && !tavern && session==null && !detail && chapterId==null && !runtimeLogs,
+        onReview={incomingChanges=it;plugins=true})
     if (authorPlaylists) {
         SavedAuthorPlaylists(store, prefs) { authorPlaylists = false }
         return
@@ -264,7 +264,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
         FavoriteMigration(store,prefs,migration) { migration=emptyList();selectionMode=false;selectedWorks=emptySet();retry++ }
         return
     }
-    if (plugins) { PluginManager(prefs,incomingChanges,{manualUpdate++}) { incomingChanges=emptyList();plugins=false;sourceRevision++ }; return }
+    if (plugins) { PluginManager(prefs,incomingChanges) { incomingChanges=emptyList();plugins=false;sourceRevision++ }; return }
     if (siteOrder) { SiteOrderPage(prefs, { found -> incomingChanges=found; plugins=true }) { siteOrder = false; sourceRevision++ }; return }
     if (discover) {
         domainStates.SaveableStateProvider(discoveryRoute) {
@@ -310,6 +310,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
     if (exportFiles) { ExportLibrary(prefs) { exportFiles=false }; return }
     if (folderLibrary) { FolderLibrary(prefs) { folderLibrary = false }; return }
     if (backups) { Backups(store,prefs,restored) { backups=false; retry++ }; return }
+    if (runtimeLogs) { RuntimeLogPage(prefs) { runtimeLogs = false }; return }
     if (categories) { CategoryManager(store, prefs) { categories = false; retry++ }; return }
     settings?.let { section ->
         if (section == "存储") {
@@ -320,7 +321,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
             }) { settings = null; retry++ }
             return
         }
-        SettingsPage(prefs, section, appUpdateCheck, { settings = null }, { backups = true },
+        SettingsPage(prefs, section, { settings = null }, { backups = true },
             { libraryUpdates = true }, { subscriptions = true }, { categories = true })
         return
     }
@@ -335,7 +336,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                 Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = ParkGap.iconEdge, end = ParkGap.page), verticalAlignment=Alignment.CenterVertically) {
                     ParkBackButton(prefs, onClick=::back)
                     Text(selected.title, Modifier.weight(1f).padding(vertical=8.dp),
-                        style=MaterialTheme.typography.titleLarge, fontFamily=FontFamily.Serif)
+                        style=MaterialTheme.typography.titleLarge)
                 }
                 if (tab == 1 && selected.source != "local") TextButton(onClick = {
                     openDiscovery(selected.source, selected.workId)
@@ -468,6 +469,12 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                 if(tab==0) {
                     if (prefs.dataSaver) return
                     shelves.previews.clear();shelves.catalog=null;shelves.revision++;retry++
+                    // 发现页本身由 shelves.retry 重新拉取；短暂保持刷新状态让指示器完整展示并收回。
+                    refreshing=true
+                    scope.launch {
+                        try { kotlinx.coroutines.delay(450) }
+                        finally { refreshing=false }
+                    }
                     return
                 }
                 refreshing=true
@@ -802,7 +809,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                             item {
                                 var failed by remember { mutableStateOf(false) }
                                 var saving by remember { mutableStateOf(false) }
-                                Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(horizontal = ParkGap.page).padding(top = ParkGap.m)) {
+                                Column(Modifier.fillMaxWidth().padding(horizontal = ParkGap.page).padding(top = ParkGap.m)) {
                                     SettingsGroup {
                                         SettingsSwitch(prefs.tr("无痕模式"), prefs.incognito, !saving,
                                             prefs.tr("暂停记录历史、阅读进度与已读状态"), R.drawable.visibility_off) { enabled ->
@@ -819,7 +826,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                             }
                             for ((group, sections) in settingsGroups) {
                                 item(key = "settings/$group") {
-                                    Box(Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(horizontal = ParkGap.page).padding(top = ParkGap.xl)) {
+                                    Box(Modifier.fillMaxWidth().padding(horizontal = ParkGap.page).padding(top = ParkGap.xl)) {
                                         SettingsGroup(prefs.tr(group)) {
                                             sections.forEachIndexed { index, section ->
                                                 if (index > 0) SettingsDivider()
@@ -830,6 +837,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                                                     when (section) {
                                                         "备份" -> backups = true
                                                         "站点" -> siteOrder = true
+                                                        "运行日志" -> runtimeLogs = true
                                                         else -> settings = section
                                                     }
                                                 }
@@ -1052,7 +1060,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                     }
                     RootGlassHeader(
                         title = prefs.tr(rootLabels[3]),
-                        actionLabel = "HentaiPark",
+                        actionLabel = null,
                         scrolled = lists[3].canScrollBackward,
                         backdrop = headerBackdrop,
                         modifier = Modifier.align(Alignment.TopCenter),
@@ -1154,7 +1162,7 @@ private fun LazyListScope.libraryRows(
             }
         },
             headlineContent = { RemoteText(row.title, translate && row.source!="local" && row.source!="tavern-session", prefs,
-                if(favoriteStats!=null) MaterialTheme.typography.bodyMedium else LocalTextStyle.current.copy(fontFamily = FontFamily.Serif)) },
+                if(favoriteStats!=null) MaterialTheme.typography.bodyMedium else LocalTextStyle.current) },
             supportingContent = {
                 Column {
                 if(favoriteStats==null)
@@ -1190,7 +1198,7 @@ internal fun LibraryEmptyState(prefs: ReaderPreferences, icon: Int, title: Strin
             }
             if (!compactAction) Spacer(Modifier.height(16.dp))
             val titleStyle=MaterialTheme.typography.titleLarge
-            Text(prefs.tr(title),style=titleStyle,fontFamily=FontFamily.Serif,fontWeight=androidx.compose.ui.text.font.FontWeight.SemiBold,
+            Text(prefs.tr(title),style=titleStyle,fontWeight=androidx.compose.ui.text.font.FontWeight.SemiBold,
                 lineHeight=if(extraActionSpace>0.dp) titleStyle.lineHeight*.98f else titleStyle.lineHeight,
                 letterSpacing=if(LocalConfiguration.current.smallestScreenWidthDp >= 600) 0.sp else if(LocalDensity.current.fontScale > 1f) .07.sp else .035.sp,
                 textAlign=androidx.compose.ui.text.style.TextAlign.Center)

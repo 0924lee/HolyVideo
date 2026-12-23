@@ -78,7 +78,7 @@ internal fun PromptDialog(
                         .padding(horizontal = 20.dp, vertical = 16.dp),
                 ) {
                     Text(
-                        title,
+                        hostTr(title),
                         color = colors.onSurface,
                         style = styles.title4,
                         maxLines = 1,
@@ -93,14 +93,14 @@ internal fun PromptDialog(
                         if (notes != null) {
                             notes.forEachIndexed { index, (heading, lines) ->
                                 Text(
-                                    heading,
+                                    hostTr(heading),
                                     modifier = Modifier.padding(top = if (index == 0) 4.dp else 12.dp),
                                     color = colors.onSurface,
                                     style = styles.body1,
                                 )
                                 lines.forEach { line ->
                                     Text(
-                                        line,
+                                        hostTr(line),
                                         modifier = Modifier.padding(top = 4.dp),
                                         color = colors.onSurfaceVariantSummary,
                                         style = styles.body2,
@@ -108,7 +108,7 @@ internal fun PromptDialog(
                                 }
                             }
                         } else if (message.isNotBlank()) {
-                            Text(message, color = colors.onSurfaceVariantSummary, style = styles.body2)
+                            Text(hostTr(message), color = colors.onSurfaceVariantSummary, style = styles.body2)
                         }
                         extra()
                     }
@@ -117,8 +117,8 @@ internal fun PromptDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (dismiss != null) TextAction(dismiss, onClick = onDismiss)
-                        TextAction(confirm, onClick = onConfirm, emphasize = !destructive, destructive = destructive)
+                        if (dismiss != null) TextAction(hostTr(dismiss), onClick = onDismiss)
+                        TextAction(hostTr(confirm), onClick = onConfirm, emphasize = !destructive, destructive = destructive)
                     }
                 }
             }

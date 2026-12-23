@@ -52,15 +52,19 @@ object SettingsSheet {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
             setContent {
                 HolyTheme {
-                    SettingsScreen(
-                        settings = settings,
-                        muted = muted,
-                        onSettings = onSettings,
-                        onMuted = onMuted,
-                        onClearCache = onClearCache,
-                        onExportDebug = onExportDebug,
-                        onClose = { dialog.dismiss() },
-                    )
+                    com.holyvideo.app.ui.compose.HostLocalization(
+                        com.holyvideo.app.leepark.ParkLanguage.selected(activity),
+                    ) {
+                        SettingsScreen(
+                            settings = settings,
+                            muted = muted,
+                            onSettings = onSettings,
+                            onMuted = onMuted,
+                            onClearCache = onClearCache,
+                            onExportDebug = onExportDebug,
+                            onClose = { dialog.dismiss() },
+                        )
+                    }
                 }
             }
         }

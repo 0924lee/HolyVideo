@@ -365,7 +365,6 @@ internal fun ParkSectionHeader(
     title: String,
     modifier: Modifier = Modifier,
     titleStyle: TextStyle = MaterialTheme.typography.titleMedium.copy(
-        fontFamily = FontFamily.Serif,
         fontWeight = FontWeight.SemiBold,
     ),
     trailing: (@Composable () -> Unit)? = null,

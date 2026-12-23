@@ -146,6 +146,7 @@ class FeedActivity : AppCompatActivity() {
             shellPlace.value = value
         }
     private val appearanceState = mutableStateOf(Appearance())
+    private var hostLanguage by mutableStateOf("")
     private var catalogBackground by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
     private var backgroundPainted = false
     private var catalogMix by mutableFloatStateOf(0f)
@@ -286,7 +287,7 @@ class FeedActivity : AppCompatActivity() {
     private val backgroundPicker = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@registerForActivityResult
         if (!CatalogBackgroundStore.save(this, uri)) {
-            Toast.makeText(this, "没能保存这张图片", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, com.holyvideo.app.ui.compose.hostText(this, "没能保存这张图片"), Toast.LENGTH_SHORT).show()
             return@registerForActivityResult
         }
         val shown = appearanceState.value
@@ -312,7 +313,7 @@ class FeedActivity : AppCompatActivity() {
         pendingGenerated = null
         if (uri == null || text == null) return@registerForActivityResult
         contentResolver.openOutputStream(uri)?.use { stream -> stream.write(text.toByteArray(Charsets.UTF_8)) }
-        Toast.makeText(this, "已导出", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, com.holyvideo.app.ui.compose.hostText(this, "已导出"), Toast.LENGTH_SHORT).show()
     }
     private val exportAll = registerForActivityResult(ActivityResultContracts.CreateDocument(DocumentSave.PLAYLIST_MIME)) { uri ->
         if (uri != null) libraryModel.exportAll(uri)
@@ -335,11 +336,11 @@ class FeedActivity : AppCompatActivity() {
                 }
                 val message = DocumentSave.savedMessage(documentId)
                 runOnUiThread {
-                    if (!isFinishing) Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    if (!isFinishing) Toast.makeText(this, com.holyvideo.app.ui.compose.hostText(this, message), Toast.LENGTH_LONG).show()
                 }
             } catch (error: Exception) {
                 runOnUiThread {
-                    if (!isFinishing) Toast.makeText(this, error.message ?: "保存失败", Toast.LENGTH_LONG).show()
+                    if (!isFinishing) Toast.makeText(this, error.message?.let { com.holyvideo.app.ui.compose.hostText(this, it) } ?: com.holyvideo.app.ui.compose.hostText(this, "保存失败"), Toast.LENGTH_LONG).show()
                 }
             }
         }, "holyvideo-debug-export").apply { isDaemon = true }.start()
@@ -351,6 +352,7 @@ class FeedActivity : AppCompatActivity() {
         val splashHoldUntil = SystemClock.uptimeMillis() + SPLASH_HOLD_MS
         splashScreen.setKeepOnScreenCondition { SystemClock.uptimeMillis() < splashHoldUntil }
         super.onCreate(savedInstanceState)
+        hostLanguage = com.holyvideo.app.leepark.ParkLanguage.selected(this)
         // Default enableEdgeToEdge draws light/dark nav scrims. On CMS source pages the
         // tab bar is hidden, so that scrim showed as a bottom strip over the wash.
         enableEdgeToEdge(
@@ -631,12 +633,12 @@ class FeedActivity : AppCompatActivity() {
                 }
                 launch {
                     model.toasts.collect { message ->
-                        Toast.makeText(this@FeedActivity, message, Toast.LENGTH_LONG).show()
+                        Toast.makeText(this@FeedActivity, com.holyvideo.app.ui.compose.hostText(this@FeedActivity, message), Toast.LENGTH_LONG).show()
                     }
                 }
                 launch {
                     libraryModel.toasts.collect { message ->
-                        Toast.makeText(this@FeedActivity, message, Toast.LENGTH_LONG).show()
+                        Toast.makeText(this@FeedActivity, com.holyvideo.app.ui.compose.hostText(this@FeedActivity, message), Toast.LENGTH_LONG).show()
                     }
                 }
                 launch {
@@ -698,8 +700,8 @@ class FeedActivity : AppCompatActivity() {
         bootPikPak(state.clips)
         binding.loading.visibility = if (state.loading && state.clips.isEmpty()) View.VISIBLE else View.GONE
         binding.empty.visibility = if (!state.loading && state.clips.isEmpty()) View.VISIBLE else View.GONE
-        binding.emptyText.text = state.emptyHint
-        binding.emptyAction.text = if (state.account.isNotBlank()) "清除筛选" else "导入文件"
+        binding.emptyText.text = com.holyvideo.app.ui.compose.hostText(this, state.emptyHint)
+        binding.emptyAction.text = com.holyvideo.app.ui.compose.hostText(this, if (state.account.isNotBlank()) "清除筛选" else "导入文件")
         binding.catalogButton.text = state.title.ifBlank { "HolyVideo" }
         binding.accountButton.text = state.accountLabel
         adapter.muted = state.muted
@@ -1735,7 +1737,7 @@ class FeedActivity : AppCompatActivity() {
             CmsRangeCache.clear()
             CmsDiskRangeCache.clearAll()
         }
-        Toast.makeText(this, if (cleared) "已清除播放缓存" else "没能清除缓存", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, com.holyvideo.app.ui.compose.hostText(this, if (cleared) "已清除播放缓存" else "没能清除缓存"), Toast.LENGTH_SHORT).show()
     }
 
     private fun bindUpdateSheet() {
@@ -1750,19 +1752,21 @@ class FeedActivity : AppCompatActivity() {
         binding.updateHost.setContent {
             val state by updates.state.collectAsState()
             val appearance by appearanceState
-            UpdateSheetHost(
-                state = state,
-                appearance = appearance,
-                wash = CatalogWashPaint(
-                    image = catalogBackground,
-                    photo = appearance.backgroundOpacity / 100f,
-                ),
-                onLater = updates::dismiss,
-                onAction = { updates.onAction(this@FeedActivity) },
-                onHostOpen = { open ->
-                    binding.updateHost.visibility = if (open) View.VISIBLE else View.GONE
-                },
-            )
+            com.holyvideo.app.ui.compose.HostLocalization(hostLanguage) {
+                UpdateSheetHost(
+                    state = state,
+                    appearance = appearance,
+                    wash = CatalogWashPaint(
+                        image = catalogBackground,
+                        photo = appearance.backgroundOpacity / 100f,
+                    ),
+                    onLater = updates::dismiss,
+                    onAction = { updates.onAction(this@FeedActivity) },
+                    onHostOpen = { open ->
+                        binding.updateHost.visibility = if (open) View.VISIBLE else View.GONE
+                    },
+                )
+            }
         }
     }
 
@@ -1784,17 +1788,19 @@ class FeedActivity : AppCompatActivity() {
         }
         host.setContent {
             val appearance by appearanceState
-            SourceImportSheetHost(
-                library = libraryModel,
-                appearance = appearance,
-                wash = CatalogWashPaint(
-                    image = catalogBackground,
-                    photo = appearance.backgroundOpacity / 100f,
-                ),
-                onHostOpen = { open ->
-                    host.visibility = if (open) View.VISIBLE else View.GONE
-                },
-            )
+            com.holyvideo.app.ui.compose.HostLocalization(hostLanguage) {
+                SourceImportSheetHost(
+                    library = libraryModel,
+                    appearance = appearance,
+                    wash = CatalogWashPaint(
+                        image = catalogBackground,
+                        photo = appearance.backgroundOpacity / 100f,
+                    ),
+                    onHostOpen = { open ->
+                        host.visibility = if (open) View.VISIBLE else View.GONE
+                    },
+                )
+            }
         }
     }
 
@@ -1856,6 +1862,13 @@ class FeedActivity : AppCompatActivity() {
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                 )
             },
+            language = hostLanguage,
+            onLanguage = { tag ->
+                com.holyvideo.app.leepark.ParkLanguage.write(this, tag)
+                hostLanguage = tag
+                val effective = com.holyvideo.app.leepark.ParkLanguage.effectiveTag(this, tag)
+                java.util.Locale.setDefault(java.util.Locale.forLanguageTag(effective))
+            },
         )
     }
 
@@ -1887,23 +1900,25 @@ class FeedActivity : AppCompatActivity() {
         val currentPlace by shellPlace
         val appearance by appearanceState
         val mix = if (!mixReady && currentPlace.tab != MainTab.Play) 1f else catalogMix
-        SharedTabBar(
-            place = currentPlace,
-            appearance = appearance,
-            landscape = landscape,
-            chromeVisible = chromeVisible,
-            slot = catalogBackdrop,
-            catalogMix = mix,
-            onTab = ::selectTab,
-            onBarHeight = { height ->
-                if (height != barHeightPx) {
-                    barHeightPx = height
-                    applyPlaybackInset()
-                }
-            },
-            onKeyboard = ::onKeyboard,
-            catalogBar = catalogBarLink,
-        )
+        com.holyvideo.app.ui.compose.HostLocalization(hostLanguage) {
+            SharedTabBar(
+                place = currentPlace,
+                appearance = appearance,
+                landscape = landscape,
+                chromeVisible = chromeVisible,
+                slot = catalogBackdrop,
+                catalogMix = mix,
+                onTab = ::selectTab,
+                onBarHeight = { height ->
+                    if (height != barHeightPx) {
+                        barHeightPx = height
+                        applyPlaybackInset()
+                    }
+                },
+                onKeyboard = ::onKeyboard,
+                catalogBar = catalogBarLink,
+            )
+        }
     }
 
     private fun onKeyboard(open: Boolean) {
@@ -2273,7 +2288,7 @@ class FeedActivity : AppCompatActivity() {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this, "没有可打开链接的应用", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, com.holyvideo.app.ui.compose.hostText(this, "没有可打开链接的应用"), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -2281,7 +2296,7 @@ class FeedActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val count = (application as HolyVideoApp).repository.rematchPost(clip.catalogId, clip.postId)
             val message = if (count > 0) "匹配到 $count 条直链" else "还是没有直链"
-            Toast.makeText(this@FeedActivity, message, Toast.LENGTH_SHORT).show()
+            Toast.makeText(this@FeedActivity, com.holyvideo.app.ui.compose.hostText(this@FeedActivity, message), Toast.LENGTH_SHORT).show()
             model.refresh()
         }
     }
@@ -2296,7 +2311,7 @@ class FeedActivity : AppCompatActivity() {
     private fun lockOrientation(enabled: Boolean) {
         if (model.ui.value.player.followSensor) {
             model.updatePlayer { it.copy(followSensor = false) }
-            Toast.makeText(this, "已改回手动控制方向", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, com.holyvideo.app.ui.compose.hostText(this, "已改回手动控制方向"), Toast.LENGTH_SHORT).show()
         }
         setLandscape(enabled)
     }
@@ -2440,8 +2455,8 @@ class FeedActivity : AppCompatActivity() {
 
     private fun applyTopChrome() {
         FeedTopBar.apply(binding.topBar, landscape, chromeVisible)
-        binding.chromeLabel.text = if (chromeVisible) "隐藏" else "显示"
-        binding.chromeToggle.contentDescription = if (chromeVisible) "隐藏界面" else "显示界面"
+        binding.chromeLabel.text = com.holyvideo.app.ui.compose.hostText(this, if (chromeVisible) "隐藏" else "显示")
+        binding.chromeToggle.contentDescription = com.holyvideo.app.ui.compose.hostText(this, if (chromeVisible) "隐藏界面" else "显示界面")
         if (landscape) {
             binding.topBar.gravity = Gravity.CENTER_VERTICAL or if (chromeVisible) Gravity.START else Gravity.END
         }
@@ -2692,7 +2707,7 @@ class FeedActivity : AppCompatActivity() {
                 }
             } catch (_: Exception) {
                 runOnUiThread {
-                    if (!isFinishing) Toast.makeText(this, "暂时导不出调试日志", Toast.LENGTH_SHORT).show()
+                    if (!isFinishing) Toast.makeText(this, com.holyvideo.app.ui.compose.hostText(this, "暂时导不出调试日志"), Toast.LENGTH_SHORT).show()
                 }
             }
         }, "holyvideo-debug-export").apply { isDaemon = true }.start()

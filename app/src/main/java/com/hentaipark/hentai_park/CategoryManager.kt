@@ -250,7 +250,7 @@ internal fun CategoryManager(store: ProgressStore, prefs: ReaderPreferences, lea
                 Icon(painterResource(R.drawable.category_action),null,Modifier.size(32.dp),tint=colors.onSurfaceVariant)
             }
             Spacer(Modifier.height(16.dp))
-            Text(prefs.tr("还没有分类"),style=MaterialTheme.typography.titleLarge,fontFamily=FontFamily.Serif,
+            Text(prefs.tr("还没有分类"),style=MaterialTheme.typography.titleLarge,
                 fontWeight=FontWeight.SemiBold,textAlign=TextAlign.Center)
             Spacer(Modifier.height(8.dp))
             Text(prefs.tr("分类用于整理收藏和下载；一部作品可以同时属于多个分类"),style=MaterialTheme.typography.bodyMedium,

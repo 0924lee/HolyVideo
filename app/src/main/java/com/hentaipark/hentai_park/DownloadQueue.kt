@@ -121,7 +121,7 @@ class DownloadService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val next = requested
         try {
-            val title = next?.title ?: "HentaiPark"
+            val title = next?.title ?: "HolyVideo"
             if (Build.VERSION.SDK_INT >= 26) getSystemService(NotificationManager::class.java)
                 .createNotificationChannel(NotificationChannel(CHANNEL, title, NotificationManager.IMPORTANCE_LOW))
             val note = notification(title, next?.notice)
