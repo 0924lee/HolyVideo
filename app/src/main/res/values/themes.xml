@@ -21,4 +21,8 @@
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
     </style>
+
+    <style name="Theme.HolyVideo.LeePark" parent="Theme.HolyVideo">
+        <item name="android:windowBackground">#C5D9EE</item>
+    </style>
 </resources>

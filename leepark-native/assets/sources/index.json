@@ -1,7 +1,21 @@
 {
   "name": "HentaiPark 官方源",
   "apiVersion": 2,
-  "retiredStoreFields": {"pica": [["credentials", "password"], ["credentials", "email"], ["name"]]},
+  "retiredStoreFields": {
+    "pica": [
+      [
+        "credentials",
+        "password"
+      ],
+      [
+        "credentials",
+        "email"
+      ],
+      [
+        "name"
+      ]
+    ]
+  },
   "sources": [
     {
       "key": "chub",
@@ -106,7 +120,7 @@
     {
       "key": "feedheiliao",
       "name": "黑料网",
-      "version": "0.0.13",
+      "version": "0.0.14",
       "type": "article",
       "category": "feed",
       "file": "feedheiliao.js",
@@ -116,7 +130,7 @@
     {
       "key": "feedmrds",
       "name": "每日大赛",
-      "version": "0.0.13",
+      "version": "0.0.14",
       "type": "article",
       "category": "feed",
       "file": "feedmrds.js",
@@ -126,7 +140,7 @@
     {
       "key": "feed51cg",
       "name": "51吃瓜网",
-      "version": "0.0.13",
+      "version": "0.0.14",
       "type": "article",
       "category": "feed",
       "file": "feed51cg.js",
@@ -226,7 +240,7 @@
     {
       "key": "jm",
       "name": "禁漫天堂",
-      "version": "0.0.22",
+      "version": "0.0.23",
       "type": "comic",
       "category": "doujin",
       "file": "jm.js",
@@ -266,7 +280,7 @@
     {
       "key": "hanime1",
       "name": "Hanime1",
-      "version": "0.0.13",
+      "version": "0.0.14",
       "type": "video",
       "category": "anime",
       "file": "hanime1.js",
@@ -286,7 +300,7 @@
     {
       "key": "rule34video",
       "name": "Rule34Video",
-      "version": "0.0.12",
+      "version": "0.0.13",
       "type": "video",
       "category": "anime",
       "file": "rule34video.js",
@@ -446,7 +460,7 @@
     {
       "key": "rouvideo",
       "name": "肉视频",
-      "version": "0.0.3",
+      "version": "0.0.4",
       "type": "video",
       "category": "adult",
       "file": "rouvideo.js",
@@ -566,7 +580,7 @@
     {
       "key": "rouvideo-drama",
       "name": "肉视频短剧",
-      "version": "0.0.3",
+      "version": "0.0.4",
       "type": "video",
       "category": "aiDrama",
       "file": "rouvideo-drama.js",
@@ -666,7 +680,7 @@
     {
       "key": "pixiv",
       "name": "Pixiv",
-      "version": "0.0.15",
+      "version": "0.0.16",
       "type": "comic",
       "category": "other",
       "file": "pixiv.js",
@@ -696,7 +710,7 @@
     {
       "key": "myfans",
       "name": "myfans.jp",
-      "version": "0.0.13",
+      "version": "0.0.14",
       "type": "comic",
       "category": "other",
       "file": "myfans.js",

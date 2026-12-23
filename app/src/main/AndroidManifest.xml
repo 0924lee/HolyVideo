@@ -124,7 +124,7 @@
             android:exported="false"
             android:launchMode="singleTop"
             android:process=":leepark"
-            android:theme="@style/Theme.HolyVideo"
+            android:theme="@style/Theme.HolyVideo.LeePark"
             android:windowSoftInputMode="adjustResize" />
 
         <service
