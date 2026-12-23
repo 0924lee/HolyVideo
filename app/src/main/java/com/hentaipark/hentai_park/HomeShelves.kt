@@ -217,6 +217,21 @@ internal fun discoverShelfSpec(category: String): DiscoverShelfSpec = when (cate
     else -> DiscoverShelfSpec(columns = 3, aspect = 0.7f)
 }
 
+/** Lazy 布局可反复查询 key/type；只有真正组合该站的预览才需要序列化请求。 */
+internal class DiscoverShelfSlot(val site: JSONObject, category: String, dataSaver: Boolean) {
+    val id = site.getString("key")
+    val key = "site/$id"
+    val spec = discoverShelfSpec(category)
+    private val hasPreview = !dataSaver && site.optJSONObject("entryFeed") != null
+    val contentType = when {
+        !hasPreview -> "site-card-header"
+        category == "live" -> "site-card-live"
+        spec.columns <= 2 -> "site-card-wide"
+        else -> "site-card-tall"
+    }
+    val arguments by lazy(LazyThreadSafetyMode.NONE) { if (hasPreview) site.entryArguments() else null }
+}
+
 @Composable
 internal fun DiscoverDomainTitle(title: String, filterLabel: String, onFilter: () -> Unit) {
     val colors = MiuixTheme.colorScheme
@@ -301,30 +316,20 @@ internal fun LazyListScope.homeShelves(
     } else listOf(domain)
     val ordered = prefs.displayOrder.apply(catalog)
     val hidden = prefs.hiddenHomeSources
+    val dataSaver = prefs.dataSaver
+    val expandedDomains = prefs.expandedDomains
     val grouped = ordered.filter { site ->
         !site.optBoolean("rankingOnly") && !site.optBoolean("metadata") && !site.optBoolean("reverseOnly") &&
-            !site.optBoolean("unavailable") && (prefs.dataSaver || site.optBoolean("feed") || site.optBoolean("subscription")) &&
+            !site.optBoolean("unavailable") && (dataSaver || site.optBoolean("feed") || site.optBoolean("subscription")) &&
             site.getString("key") !in hidden
     }.groupBy { it.optString("category") }
     val hiddenCount = ordered.count { it.getString("key") in hidden }
-    val errors = if (prefs.dataSaver) emptyList() else domains.flatMap { category ->
-        val sites = grouped[category].orEmpty()
-        if (domain.isNotEmpty() || category in prefs.expandedDomains) sites else sites.take(1)
-    }.mapNotNull { site ->
-        val id = site.getString("key")
-        val feed = home.previews[id] ?: return@mapNotNull null
-        val error = feed.error ?: return@mapNotNull null
-        if (id in hidden || feed.items.isNotEmpty() ||
-            error !in setOf("无法解析站点域名", "网络连接失败")) null else id to error
-    }
-    // Keep the shared explanation in the first affected row so it cannot scroll out
-    // of view when a second request fails and the lazy list preserves its anchor.
-    val repeated = errors.groupBy({ it.second }, { it.first }).values.flatMap { it.drop(1) }.toSet()
+    // 错误与重试由各卡片自己展示，目录不订阅预览会话的注册或加载状态。
     var count = 0
     for (category in domains) {
         val sites = grouped[category].orEmpty()
         if (sites.isEmpty()) continue
-        val expanded = category in prefs.expandedDomains
+        val expanded = category in expandedDomains
         val visibleSites = if (domain.isNotEmpty() || expanded) sites else sites.take(1)
         item(key = "domain/$category", contentType = "domain-title") {
             DiscoverDomainTitle(
@@ -334,27 +339,19 @@ internal fun LazyListScope.homeShelves(
             )
         }
         items(
-            visibleSites,
-            key = { "site/" + it.getString("key") },
-            contentType = { site ->
-                when {
-                    prefs.dataSaver || site.getString("key") in hidden || site.entryArguments() == null -> "site-card-header"
-                    category == "live" -> "site-card-live"
-                    discoverShelfSpec(category).columns <= 2 -> "site-card-wide"
-                    else -> "site-card-tall"
-                }
-            },
-        ) { site ->
+            visibleSites.map { DiscoverShelfSlot(it, category, dataSaver) },
+            key = { it.key },
+            contentType = { it.contentType },
+        ) { slot ->
             HomeShelf(
                 home = home,
                 store = store,
                 prefs = prefs,
-                site = site,
+                slot = slot,
                 active = active,
                 progress = progress,
                 changed = changed,
                 open = open,
-                repeatedError = site.getString("key") in repeated,
                 category = category,
                 canSwitch = sites.size > 1,
                 onSwitchSite = { onOpenSitePicker(category, sites) },
@@ -363,7 +360,7 @@ internal fun LazyListScope.homeShelves(
                 onToggleExpand = { onToggleDomain(category) },
                 showEnter = domain.isEmpty(),
                 onEnterDomain = { enter(category) },
-                onHideSite = { onHideSite(site) },
+                onHideSite = { onHideSite(slot.site) },
                 onPreferenceError = onPreferenceError,
             )
         }
@@ -534,12 +531,11 @@ private fun HomeShelf(
     home: HomeShelves,
     store: ProgressStore,
     prefs: ReaderPreferences,
-    site: JSONObject,
+    slot: DiscoverShelfSlot,
     active: Boolean,
     progress: WorkCardProgress,
     changed: () -> Unit,
     open: (String, JSONObject?) -> Unit,
-    repeatedError: Boolean,
     category: String,
     canSwitch: Boolean,
     onSwitchSite: () -> Unit,
@@ -551,11 +547,12 @@ private fun HomeShelf(
     onHideSite: () -> Unit,
     onPreferenceError: () -> Unit,
 ) {
-    val id = site.getString("key")
+    val site = slot.site
+    val id = slot.id
     val visible = id !in prefs.hiddenHomeSources
-    val arguments = remember(site) { site.entryArguments() }
+    val arguments = slot.arguments
     val kind = site.optString("type")
-    val spec = remember(category) { discoverShelfSpec(category) }
+    val spec = slot.spec
     val live = category == "live"
     var selected by remember(id) { mutableStateOf<JSONObject?>(null) }
     selected?.let { row ->
@@ -751,28 +748,12 @@ private fun HomeShelf(
             if (localHandle != null && images === localHandle) images = null
         }
     }
-    val inlineRetry = rows.isEmpty() && repeatedError && session.error != null
     val catalog = home.catalog.orEmpty()
     CatalogGlassPanel(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp),
         cornerRadius = CardDefaults.CornerRadius,
     ) {
         CardHeader()
-        if (inlineRetry) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    prefs.tr(requireNotNull(session.error)),
-                    modifier = Modifier.weight(1f),
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-                TextButton(onClick = retry) { Text(prefs.tr("重试")) }
-            }
-            return@CatalogGlassPanel
-        }
         if (rows.isEmpty()) {
             when {
                 session.error == "这个站点需要登录后才能浏览" -> Column(
