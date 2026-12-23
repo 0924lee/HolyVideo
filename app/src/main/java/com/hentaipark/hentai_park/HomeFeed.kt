@@ -17,16 +17,28 @@ internal class HomeFeed(val arguments: String, private val store: ProgressStore?
     val needsRefresh get() = page == 1 || previewing
     private var previewing = false
 
-    private fun discardPreview() {
+    internal fun discardPreview(bumpVersion: Boolean = true) {
         if (!previewing) return
         items.clear()
         firstBatchSize = 0
         previewing = false
-        batchVersion++
+        if (bumpVersion) batchVersion++
     }
     val items = mutableStateListOf<JSONObject>()
     var batchVersion by mutableIntStateOf(0)
         private set
+    var demandRevision by mutableIntStateOf(0)
+        private set
+    private var pendingDemand = false
+    private var pendingInteractive = false
+    private var pendingRetryHint = false
+
+    fun consumePendingRetry(): Boolean {
+        val flag = pendingRetryHint
+        pendingRetryHint = false
+        return flag
+    }
+
     var firstBatchSize by mutableIntStateOf(0)
         private set
     private val seen = mutableSetOf<String>()
@@ -47,8 +59,28 @@ internal class HomeFeed(val arguments: String, private val store: ProgressStore?
     suspend fun load(
         context: Context, source: String, retry: Boolean, reader: ManualSiteReader,
         replacingPreview: () -> Unit,
+    ) = loadWithFetcher(
+        context = context,
+        source = source,
+        retry = retry,
+        replacingPreview = replacingPreview,
+        fetchPage = { ctx, src, args, interactive ->
+            reader.homePage(ctx, src, args, interactive = interactive)
+        },
+    )
+
+    internal suspend fun loadWithFetcher(
+        context: Context, source: String, retry: Boolean,
+        replacingPreview: () -> Unit,
+        fetchPage: suspend (Context, String, String, Boolean) -> String,
     ) {
-        if (loading || (!retry && (error != null || automaticPaused || !more))) return
+        if (loading) {
+            // 旧任务正在退出（如快速回滑取消后的不可取消清理），记录新需求待其退出后由存活订阅者接手。
+            pendingDemand = true
+            pendingInteractive = pendingInteractive || retry
+            return
+        }
+        if (!retry && (error != null || automaticPaused || !more)) return
         if (retry && (restartRequired || !more)) {
             page = 1
             offset = 0
@@ -67,7 +99,7 @@ internal class HomeFeed(val arguments: String, private val store: ProgressStore?
         try {
             if (page == 1 && store != null) {
                 val ticket = HomeSnapshots.ticket(context, store, source, arguments)
-                if (previewing && snapshot?.identity != ticket?.identity) discardPreview()
+                if (previewing && snapshot?.identity != ticket?.identity) discardPreview(bumpVersion = true)
                 snapshot = ticket
                 if (!previewing && ticket != null) {
                     val cached = HomeSnapshots.read(context, ticket)
@@ -84,7 +116,7 @@ internal class HomeFeed(val arguments: String, private val store: ProgressStore?
             repeat(3) {
                 val args = JSONArray(arguments)
                 args.getJSONObject(1).put("page", page).put("offset", offset).put("cursor", cursor)
-                val body = reader.homePage(context, source, args.toString(), interactive = retry)
+                val body = fetchPage(context, source, args.toString(), retry)
                 val seenSnapshot = seen.toSet()
                 // 页面不可见时允许取消解析结果；后台完成预去重，主线程复核 seen 并原子提交。
                 val (result, rawCount, candidates) = withContext(Dispatchers.Default) {
@@ -114,7 +146,7 @@ internal class HomeFeed(val arguments: String, private val store: ProgressStore?
                 var changed = false
                 if (previewing && (fresh.isNotEmpty() || !result.optBoolean("hasNext"))) {
                     replacingPreview()
-                    discardPreview()
+                    discardPreview(bumpVersion = false)
                     changed = true
                 }
                 if (fresh.isNotEmpty()) {
@@ -158,6 +190,15 @@ internal class HomeFeed(val arguments: String, private val store: ProgressStore?
             error = sourceMessage(e)
         } finally {
             loading = false
+            if (pendingDemand) {
+                val interactive = pendingInteractive
+                pendingDemand = false
+                pendingInteractive = false
+                if (interactive || (error == null && !automaticPaused && more)) {
+                    pendingRetryHint = interactive
+                    demandRevision++
+                }
+            }
         }
     }
 }

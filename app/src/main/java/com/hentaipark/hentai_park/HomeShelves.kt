@@ -78,12 +78,27 @@ internal fun canKeepPreviousProjection(
     previous.showBlocked == showBlocked &&
     previous.columns == columns
 
+/** 发现页封面身份键：仅与图片内容及隐私遮罩相关，不受观看数/版本/标签格式变化影响。 */
+internal data class CoverBindingKey(
+    val source: String,
+    val workId: String,
+    val coverUrl: String,
+    val coverBlurred: Boolean,
+)
+
+internal fun coverBindingKey(source: String, row: JSONObject): CoverBindingKey = CoverBindingKey(
+    source = source,
+    workId = row.optString("id"),
+    coverUrl = row.optString("cover"),
+    coverBlurred = row.optBoolean("coverBlurred"),
+)
+
 private val discoverVisualFields = listOf(
     "id", "title", "subtitle", "cover", "coverAspect", "coverBlurred", "pages", "rating", "likes",
     "views", "language", "category", "badge", "duration", "length", "uploaded", "workCode",
     "uploader", "author", "locked", "previewOnly", "commentsAvailable", "presentation", "mediaKind",
     "tavernKind", "voiceLanguageStatus", "voiceMediaForm", "voiceNodeType", "contentDomain",
-    "contentRating", "coverRating", "isNsfw", "chapterCount",
+    "contentRating", "coverRating", "isNsfw", "chapterCount", "version", "platform",
 )
 
 internal fun isSameDiscoverWorkVisual(a: JSONObject, b: JSONObject): Boolean {
@@ -93,7 +108,9 @@ internal fun isSameDiscoverWorkVisual(a: JSONObject, b: JSONObject): Boolean {
         if (a.optBoolean(field, false) != b.optBoolean(field, false)) return false
     }
     return a.optJSONArray("tags")?.toString() == b.optJSONArray("tags")?.toString() &&
-        a.optJSONArray("authors")?.toString() == b.optJSONArray("authors")?.toString()
+        a.optJSONArray("authors")?.toString() == b.optJSONArray("authors")?.toString() &&
+        a.optJSONArray("editions")?.toString() == b.optJSONArray("editions")?.toString() &&
+        a.optJSONArray("platforms")?.toString() == b.optJSONArray("platforms")?.toString()
 }
 
 /** 内容等价时复用上一批 JSONObject 行引用，避免仅因新实例更换而重启图片请求或淡入。 */
@@ -316,7 +333,18 @@ internal fun LazyListScope.homeShelves(
                 onFilter = onOpenScope,
             )
         }
-        items(visibleSites, key = { "site/" + it.getString("key") }, contentType = { "site-card" }) { site ->
+        items(
+            visibleSites,
+            key = { "site/" + it.getString("key") },
+            contentType = { site ->
+                when {
+                    prefs.dataSaver || site.getString("key") in hidden || site.entryArguments() == null -> "site-card-header"
+                    category == "live" -> "site-card-live"
+                    discoverShelfSpec(category).columns <= 2 -> "site-card-wide"
+                    else -> "site-card-tall"
+                }
+            },
+        ) { site ->
             HomeShelf(
                 home = home,
                 store = store,
@@ -373,34 +401,32 @@ private fun DiscoverShelfPlaceholder(prefs: ReaderPreferences, category: String)
             Spacer(Modifier.width(8.dp))
             Box(Modifier.width(96.dp).height(14.dp).clip(RoundedCornerShape(6.dp)).background(colors.surfaceContainerHigh))
         }
-        DiscoverShelfSkeletonContent(columns = spec.columns, aspect = spec.aspect)
+        DiscoverShelfSkeletonContent(columns = spec.columns, aspect = spec.aspect, live = category == "live")
     }
 }
 
 @Composable
-private fun DiscoverShelfSkeletonContent(columns: Int, aspect: Float) {
+private fun DiscoverShelfSkeletonContent(columns: Int, aspect: Float, live: Boolean = false) {
     val colors = MiuixTheme.colorScheme
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+    // 与实卡共用单行结构与边距（top 4dp / bottom 12dp / horizontal 12dp），消除两行骨架变一行实卡的高度跳变。
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 4.dp, bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        repeat(2) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                repeat(columns) {
-                    Column(Modifier.weight(1f)) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(aspect.coerceIn(0.45f, 2.4f))
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(colors.surfaceContainerHigh),
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Box(Modifier.fillMaxWidth(0.86f).height(10.dp).clip(RoundedCornerShape(4.dp)).background(colors.surfaceContainerHigh))
-                    }
+        repeat(columns) {
+            Column(Modifier.weight(1f)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(aspect.coerceIn(0.45f, 2.4f))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.surfaceContainerHigh),
+                )
+                if (!live) {
+                    Spacer(Modifier.height(4.dp))
+                    Box(Modifier.fillMaxWidth(0.86f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(colors.surfaceContainerHigh))
+                    Spacer(Modifier.height(4.dp))
+                    Box(Modifier.fillMaxWidth(0.52f).height(10.dp).clip(RoundedCornerShape(4.dp)).background(colors.surfaceContainerHigh))
                 }
             }
         }
@@ -636,11 +662,8 @@ private fun HomeShelf(
         val capturedJson = req.second.first
         val capturedLimit = req.second.second
         val capturedItems = req.third
-        val prevRows = if (canKeepPreviousProjection(existing, session, capturedJson, false, capturedLimit)) {
-            existing?.rows.orEmpty()
-        } else emptyList()
         val projected = withContext(Dispatchers.Default) {
-            val rawProjected = if (capturedItems.isEmpty()) {
+            if (capturedItems.isEmpty()) {
                 emptyList()
             } else {
                 ContentFilter(capturedJson).use { filter ->
@@ -654,7 +677,6 @@ private fun HomeShelf(
                     )
                 }
             }
-            reuseEquivalentRows(prevRows, rawProjected)
         }
         val next = DiscoverCommittedProjection(
             session = session,
@@ -675,10 +697,7 @@ private fun HomeShelf(
         else -> null
     }
     val rows: List<JSONObject> = when {
-        !needsFilter -> remember(unfilteredRows, reusablePrevious) {
-            val prevRows = reusablePrevious?.rows.orEmpty()
-            reuseEquivalentRows(prevRows, unfilteredRows)
-        }
+        !needsFilter -> unfilteredRows
         session.items.isEmpty() && !session.restoring && !session.loading -> emptyList()
         else -> currentSafeProjection?.rows.orEmpty()
     }
@@ -696,27 +715,37 @@ private fun HomeShelf(
         }
     }
     val filtering = needsFilter && currentSafeProjection == null && session.items.isNotEmpty()
-    LaunchedEffect(session, active) {
+    LaunchedEffect(session, active, session.demandRevision) {
         if (!active) return@LaunchedEffect
-        if (session.needsRefresh || session.items.isEmpty() || session.error != null) load()
+        val interactive = session.consumePendingRetry()
+        if (interactive || session.needsRefresh || session.items.isEmpty() || session.error != null) {
+            load(retry = interactive)
+        }
     }
     var images by remember(session) { mutableStateOf<SourceImages?>(null) }
+    var imagesFailed by remember(session) { mutableStateOf(false) }
+    var imagesRetry by remember(session) { mutableIntStateOf(0) }
     val needsImages by remember(session, rows) {
         derivedStateOf { rows.any { it.optString("cover").startsWith("https://") } }
     }
-    LaunchedEffect(session, active, needsImages) {
+    LaunchedEffect(session, active, needsImages, imagesRetry) {
         if (!active || !needsImages) return@LaunchedEffect
+        imagesFailed = false
         var localHandle: SourceImages? = null
         try {
             receiveHandle(context, { s, r -> s.sourceImages(id, store, r) }) {
                 localHandle = it
                 images = it
+                imagesFailed = false
             }
             awaitCancellation()
         } catch (e: CancellationException) {
             throw e
         } catch (_: SourceFailure) {
-            if (images === localHandle) images = null
+            if (localHandle == null || images === localHandle) {
+                if (images === localHandle) images = null
+                imagesFailed = true
+            }
         } finally {
             localHandle?.close()
             if (localHandle != null && images === localHandle) images = null
@@ -762,7 +791,7 @@ private fun HomeShelf(
                     TextButton(onClick = retry) { Text(prefs.tr("重试")) }
                 }
                 filtering || session.restoring || session.loading || (session.needsRefresh && !session.automaticPaused) ->
-                    DiscoverShelfSkeletonContent(columns = spec.columns, aspect = spec.aspect)
+                    DiscoverShelfSkeletonContent(columns = spec.columns, aspect = spec.aspect, live = live)
                 else -> Column(
                     modifier = Modifier.fillMaxWidth().padding(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -803,6 +832,11 @@ private fun HomeShelf(
                                 catalog = catalog,
                                 row = row,
                                 images = images,
+                                imagesFailed = imagesFailed,
+                                onImagesRetry = {
+                                    imagesFailed = false
+                                    imagesRetry++
+                                },
                                 progress = progress,
                                 translated = home.translation.enabled(prefs),
                                 spec = spec,
@@ -833,6 +867,8 @@ private fun DiscoverWorkTile(
     catalog: List<JSONObject>,
     row: JSONObject,
     images: SourceImages?,
+    imagesFailed: Boolean = false,
+    onImagesRetry: () -> Unit = {},
     progress: WorkCardProgress,
     translated: Boolean,
     spec: DiscoverShelfSpec,
@@ -851,9 +887,13 @@ private fun DiscoverWorkTile(
     val category = site.optString("category")
     val colors = MiuixTheme.colorScheme
     val context = LocalContext.current
-    val origin = rememberCoverOrigin(source, row)
-    val favorite = progress.isFavorite(source, workId)
     val coverUrl = row.optString("cover")
+    val coverBlurred = row.optBoolean("coverBlurred")
+    val bindingKey = remember(source, workId, coverUrl, coverBlurred) {
+        CoverBindingKey(source, workId, coverUrl, coverBlurred)
+    }
+    val origin = rememberDiscoverCoverOrigin(source, workId, coverUrl, row)
+    val favorite = progress.isFavorite(source, workId)
     val duration = row.optString("duration").ifBlank { row.optString("length") }
     val pages = row.optInt("pages")
     val coverTag = duration.ifBlank {
@@ -879,11 +919,14 @@ private fun DiscoverWorkTile(
                     title = title,
                     prefs = prefs,
                     cover = true,
-                    sourceBlurred = row.optBoolean("coverBlurred"),
+                    sourceBlurred = coverBlurred,
                     origin = origin,
                     modifier = Modifier.fillMaxSize(),
                     targetWidthPx = targetWidthPx,
                     targetHeightPx = targetHeightPx,
+                    stableKey = bindingKey,
+                    hostFailed = imagesFailed,
+                    onHostRetry = onImagesRetry,
                 )
             } else {
                 CoverPlaceholder(kind, if (live) title else null, Modifier.fillMaxSize(), subdued = true)
@@ -963,15 +1006,24 @@ private fun DiscoverWorkTile(
             } else {
                 MiuixTheme.textStyles.footnote1.copy(fontWeight = FontWeight.Medium)
             }
-            RemoteText(
-                title,
-                translated && source !in setOf("local", "tavern-session"),
-                prefs,
-                titleStyle,
-                maxLines = 2,
-                cardTitle = true,
-            )
-            val meta = workCardMetadata(row, kind, category, prefs)
+            if (!translated || source in setOf("local", "tavern-session")) {
+                Text(
+                    title,
+                    style = titleStyle,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else {
+                RemoteText(
+                    title,
+                    true,
+                    prefs,
+                    titleStyle,
+                    maxLines = 2,
+                    cardTitle = true,
+                )
+            }
+            val meta = remember(row, kind, category, prefs.copy) { workCardMetadata(row, kind, category, prefs) }
             if (meta.isNotBlank()) {
                 Text(
                     meta,
