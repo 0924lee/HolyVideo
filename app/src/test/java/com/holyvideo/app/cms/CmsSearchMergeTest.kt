@@ -37,6 +37,18 @@ class CmsSearchMergeTest {
         assertEquals(listOf("row-0", "row-1"), blankKeys)
     }
 
+    @Test
+    fun postAndVideoWithSameIdKeepSeparateIds() {
+        val video = item("7", "视频")
+        val post = item("7", "帖子").copy(kind = "post", stream = "post")
+        assertTrue(CmsSearchMerge.stableId(video) != CmsSearchMerge.stableId(post))
+        assertTrue(CmsSearchMerge.stableId(post).startsWith("post:"))
+        val merged = CmsSearchMerge.append(listOf(video), listOf(post))
+        assertEquals(2, merged.size)
+        assertEquals("视频", merged[0].name)
+        assertEquals("帖子", merged[1].name)
+    }
+
     private fun item(id: String, name: String) = CmsItem(
         vodId = id,
         name = name,

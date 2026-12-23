@@ -74,6 +74,9 @@ data class CmsPlayerUi(
     val categoryTag: String = "",
     val totalEpisodes: Int = 0,
     val finished: Int = -1,
+    /** Plugin-declared rungs for the current episode, empty when the HLS menu applies. */
+    val pluginQualities: List<com.holyvideo.app.plugin.PluginPlayQuality> = emptyList(),
+    val pluginQualityId: String = "",
 )
 
 
@@ -115,6 +118,8 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
     private var seekWait: CmsSeekWait.Tracker? = null
     private val resolvedPlayback = ConcurrentHashMap<String, com.holyvideo.app.plugin.PluginPlayResult>()
     private val resolvingPlayback = ConcurrentHashMap<String, CompletableDeferred<com.holyvideo.app.plugin.PluginPlayResult?>>()
+    /** User-selected plugin quality id, kept across episodes when that episode declares it. */
+    private var selectedPluginQualityId: String? = null
     private var seenHeights: List<Int>? = null
     private var openGeneration = 0
     private var openJob: Job? = null
@@ -296,6 +301,34 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         refreshClock()
     }
 
+    /** Switch to a plugin-declared independent URL and resume at the current position. */
+    fun selectPluginQuality(id: String) {
+        val loaded = session ?: return
+        val qualityId = id.trim()
+        if (qualityId.isEmpty()) return
+        if (_ui.value.pluginQualities.none { it.id == qualityId }) return
+        if (qualityId == _ui.value.pluginQualityId) return
+        val position = playback.position()
+        remember()
+        resetRetryBudget(cancelJob = true)
+        cancelOpenWatchdog()
+        historyStartMs = 0L
+        selectedPluginQualityId = qualityId
+        standbyJob?.cancel()
+        standbyPreparing = -1
+        standbyAdoptPending = false
+        if (standbyEpisode >= 0) {
+            standbyEpisode = -1
+            publishStandby()
+        }
+        playback.pause()
+        keepSpinner()
+        val generation = beginOpen(keepWarmEpisode = loaded.episodeIndex)
+        openJob = viewModelScope.launch {
+            openCurrentOrRetry(loaded, positionOverride = position, generation = generation)
+        }
+    }
+
     fun setSpeed(speed: Float) {
         val chosen = PlayerSettings.coerceSpeed(speed)
         playback.setSpeed(chosen)
@@ -468,7 +501,17 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         val window = playback.window()
         val positive = playback.videoHeights().filter { it > 0 }.distinct().sorted()
         val current = playback.videoHeight()
-        val mode = reconcileQuality(positive)
+        // Declared plugin qualities own the URL menu; keep HLS track selection
+        // automatic inside the selected stream until a source without a declared
+        // multi-quality menu returns to the existing height menu.
+        val declared = _ui.value.pluginQualities.isNotEmpty()
+        val mode = if (declared) {
+            if (_ui.value.qualityMode != QualityMode.Auto) playback.selectAuto()
+            seenHeights = null
+            QualityMode.Auto
+        } else {
+            reconcileQuality(positive)
+        }
         val position = playback.position()
         resolveSeekWait(position)
         _ui.update {
@@ -661,7 +704,7 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         // wait cue until after plugin resolve returned.
         markWait(CmsWaitEvent.Open)
         _ui.update { it.copy(error = "", showPoster = false) }
-        val play = if (loaded.lazyPlayback) {
+        val resolvedPlay = if (loaded.lazyPlayback) {
             val resolved = try {
                 resolveLazy(loaded, listed, loaded.episodeIndex)
             } catch (error: CancellationException) {
@@ -685,6 +728,20 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
             com.holyvideo.app.plugin.PluginPlayResult(listed.url)
         }
         if (generation != openGeneration) return CmsOpenAttempt.Stale
+        val choice = CmsPluginQualityPlan.select(resolvedPlay, selectedPluginQualityId)
+        val play = if (choice.url.isBlank() || choice.url == resolvedPlay.url) resolvedPlay else resolvedPlay.copy(url = choice.url)
+        val declaredMenu = choice.options.isNotEmpty()
+        if (declaredMenu && _ui.value.qualityMode != QualityMode.Auto) {
+            playback.selectAuto()
+            seenHeights = null
+        }
+        _ui.update {
+            it.copy(
+                pluginQualities = choice.options,
+                pluginQualityId = choice.selectedId,
+                qualityMode = if (declaredMenu) QualityMode.Auto else it.qualityMode,
+            )
+        }
         val episode = listed.copy(url = play.url)
         if (play.headers.isNotEmpty()) {
             CmsPlayHeaders.remember(play.url, play.headers)
@@ -840,13 +897,14 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
                     val current = session?.episodeIndex
                     if (current != index) return@launch
                 }
-                val play = if (loaded.lazyPlayback) {
+                val resolvedPlay = if (loaded.lazyPlayback) {
                     runCatching { resolveLazy(loaded, episode, index) }.getOrNull()
                 } else {
                     episode.url.trim().takeIf { it.isNotEmpty() }?.let {
                         com.holyvideo.app.plugin.PluginPlayResult(url = it)
                     }
-                } ?: return@launch
+                }
+                val play = resolvedPlay?.let { CmsPluginQualityPlan.apply(it, selectedPluginQualityId) } ?: return@launch
                 if (cancelFlag.get() || CmsPlayPreheat.playerOwns(play.url)) return@launch
                 runCatching {
                     warmPlayMedia(loaded, play) {
@@ -913,13 +971,14 @@ class CmsPlayerViewModel(app: Application) : AndroidViewModel(app) {
         // Mark the target before resolve so a swipe onto this episode can adopt it.
         standbyPreparing = index
         if (reResolve) forgetResolvedAt(loaded, index)
-        val play = if (loaded.lazyPlayback) {
+        val resolvedPlay = if (loaded.lazyPlayback) {
             runCatching { resolveLazy(loaded, episode, index) }.getOrNull()
         } else {
             episode.url.trim().takeIf { it.isNotEmpty() }?.let {
                 com.holyvideo.app.plugin.PluginPlayResult(url = it)
             }
         }
+        val play = resolvedPlay?.let { CmsPluginQualityPlan.apply(it, selectedPluginQualityId) }
         if (play == null) {
             if (!standbyRetryUsed && loaded.lazyPlayback) {
                 standbyRetryUsed = true

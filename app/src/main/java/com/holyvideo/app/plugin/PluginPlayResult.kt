@@ -40,34 +40,37 @@ object PluginPlayInfo {
         val streams = data["streams"] as? JsonObject
         var main = scalar(streams?.get("main")).ifBlank { scalar(data["video_url"]) }.ifBlank { scalar(data["url"]) }
         val hevc = scalar(streams?.get("hevc")).ifBlank { scalar(data["video_url_hevc"]) }
-        val qualities = qualities(data["qualities"] as? JsonArray)
-        if (main.isBlank()) {
-            main = pickQualityUrl(qualities)
-        }
+        val explicitBase = scalar(data["playlistBaseUrl"])
+        val rawQualities = data["qualities"] as? JsonArray
+        // Quality playlists can resolve relative URIs against the top-level base or
+        // any HTTPS address already supplied by another quality.
+        val qualityBase = explicitBase.ifBlank { main }.ifBlank { hevc }.ifBlank {
+            rawQualities?.firstNotNullOfOrNull { element ->
+                (element as? JsonObject)?.let { obj ->
+                    scalar(obj["url"]).ifBlank { scalar(obj["video_url"]) }.ifBlank {
+                        val qStreams = obj["streams"] as? JsonObject
+                        scalar(qStreams?.get("main")).ifBlank { scalar(qStreams?.get("hevc")) }
+                    }
+                }
+            }.orEmpty()
+        }.takeIf { it.startsWith("https://") }
         val headers = headers(data["headers"] as? JsonObject)
         val decrypt = decrypt(data["decrypt"])
-        val baseHint = scalar(data["playlistBaseUrl"]).ifBlank { main }.ifBlank { hevc }
-            .takeIf { it.startsWith("https://") }
         val children = inlineChildren(data["inlinePlaylists"] as? JsonObject)
         val playlist = scalar(data["playlist"])
         val playlistHevc = scalar(data["playlistHevc"])
         val owner = sourceId.ifBlank { "play" }
-        val registered = linkedMapOf<String, String>()
-        fun host(text: String): String? {
-            if (text.isBlank()) return null
-            registered[text]?.let { return it }
-            // A blank or non-HTTPS base is allowed (HGhubX register_inline_playlist).
-            val inlineUrl = runCatching {
-                PluginInlinePlaylists.register(owner, text, baseHint, children)
-            }.getOrNull() ?: return null
-            registered[text] = inlineUrl
-            return inlineUrl
+        val registry = InlinePlaylistRegistry(owner, children)
+        val qualities = parseQualities(rawQualities, registry, qualityBase)
+        if (main.isBlank()) {
+            main = pickQualityUrl(qualities)
         }
+        val baseHint = explicitBase.ifBlank { main }.ifBlank { hevc }.takeIf { it.startsWith("https://") }
         // Main slot: `playlist` (inline master) replaces video_url, like HGhubX.
         // HEVC slot: `playlistHevc` only fills the spare address; the multi-bitrate
         // video_url stays the default.
-        var url = host(playlist) ?: main
-        var hevcUrl = host(playlistHevc) ?: hevc
+        var url = registry.host(playlist, baseHint) ?: main
+        var hevcUrl = registry.host(playlistHevc, baseHint) ?: hevc
         if (url.isBlank()) url = hevcUrl
         if (url.isBlank() && qualities.isNotEmpty()) {
             url = pickQualityUrl(qualities)
@@ -82,7 +85,34 @@ object PluginPlayInfo {
         )
     }
 
-    fun qualities(array: JsonArray?): List<PluginPlayQuality> {
+    private class InlinePlaylistRegistry(
+        private val owner: String,
+        private val children: Map<String, String>,
+    ) {
+        private val registered = linkedMapOf<String, String>()
+
+        fun host(text: String, base: String?): String? {
+            if (text.isBlank()) return null
+            val cleanBase = base?.trim().orEmpty()
+            val key = cleanBase + "\u0000" + text
+            registered[key]?.let { return it }
+            // A blank or non-HTTPS base is allowed (HGhubX register_inline_playlist).
+            val inlineUrl = runCatching {
+                PluginInlinePlaylists.register(owner, text, cleanBase.ifBlank { null }, children)
+            }.getOrNull() ?: return null
+            registered[key] = inlineUrl
+            return inlineUrl
+        }
+    }
+
+    fun qualities(array: JsonArray?): List<PluginPlayQuality> =
+        parseQualities(array, InlinePlaylistRegistry("play", emptyMap()), null)
+
+    private fun parseQualities(
+        array: JsonArray?,
+        registry: InlinePlaylistRegistry,
+        baseHint: String?,
+    ): List<PluginPlayQuality> {
         if (array == null || array.isEmpty()) return emptyList()
         val out = ArrayList<PluginPlayQuality>(minOf(array.size, 16))
         for (element in array) {
@@ -90,18 +120,22 @@ object PluginPlayInfo {
             val obj = element as? JsonObject ?: continue
             val id = scalar(obj["id"]).ifBlank { scalar(obj["key"]) }.ifBlank { scalar(obj["name"]) }
             val label = scalar(obj["label"]).ifBlank { scalar(obj["name"]) }.ifBlank { id }.ifBlank { "画质" }
+            val streams = obj["streams"] as? JsonObject
             val url = scalar(obj["url"]).ifBlank { scalar(obj["video_url"]) }.ifBlank {
-                val streams = obj["streams"] as? JsonObject
                 scalar(streams?.get("main")).ifBlank { scalar(streams?.get("hevc")) }
             }
             val isDefault = flag(obj["default"]) || flag(obj["isDefault"])
             val isAuto = flag(obj["auto"]) || flag(obj["isAuto"]) ||
                 label.equals("auto", true) || id.equals("auto", true)
             val playlist = scalar(obj["playlist"])
+            val playlistBase = scalar(obj["playlistBaseUrl"]).ifBlank {
+                url.takeIf { it.startsWith("https://") }.orEmpty()
+            }.ifBlank { baseHint.orEmpty() }.ifBlank { null }
+            val inlineUrl = if (playlist.isNotBlank()) registry.host(playlist, playlistBase) else null
             val finalUrl = when {
-                url.startsWith("https://") -> url
-                playlist.isNotBlank() -> ""
-                else -> url
+                inlineUrl != null -> inlineUrl
+                url.isNotBlank() -> url
+                else -> ""
             }
             if (id.isBlank() && finalUrl.isBlank() && playlist.isBlank()) continue
             out += PluginPlayQuality(

@@ -156,6 +156,8 @@ import com.holyvideo.app.cms.CmsProbe
 import com.holyvideo.app.cms.CmsPosterCopy
 import com.holyvideo.app.cms.CmsPosterFrame
 import com.holyvideo.app.cms.CmsQuery
+import com.holyvideo.app.cms.CmsSeasons
+import com.holyvideo.app.cms.CmsSortChoice
 import com.holyvideo.app.cms.CmsSearchHistory
 import com.holyvideo.app.cms.CmsSearchMerge
 import com.holyvideo.app.cms.CmsSessions
@@ -241,7 +243,7 @@ fun CmsSourceScreen(
     var rows by remember { mutableStateOf<List<CmsItem>>(emptyList()) }
     var names by remember { mutableStateOf<List<String>>(emptyList()) }
     var sorts by remember { mutableStateOf<List<PluginSort>>(emptyList()) }
-    var sortIndex by remember(place.cmsListKind, place.cmsListId) { mutableIntStateOf(0) }
+    var sortKey by remember(catalogId, place.cmsListKind, place.cmsListId) { mutableStateOf("") }
     var page by remember { mutableIntStateOf(1) }
     var pageCount by remember { mutableIntStateOf(1) }
     var loading by remember { mutableStateOf(true) }
@@ -440,7 +442,7 @@ fun CmsSourceScreen(
     }
     val authorDirectory = listing && place.cmsListKind == "authors" && place.cmsListId.isBlank()
     val tagDirectory = listing && place.cmsListKind == "tags" && place.cmsListId.isBlank()
-    LaunchedEffect(catalogId, submitted, listing, place.cmsListKind, place.cmsListId, sortIndex, refresh, plugin, catalogReady) {
+    LaunchedEffect(catalogId, submitted, listing, place.cmsListKind, place.cmsListId, sortKey, refresh, plugin, catalogReady) {
         if (!cmsSourceCanLoad(catalogId, catalogReady)) return@LaunchedEffect
         if (authorDirectory) {
             page = 1
@@ -500,9 +502,8 @@ fun CmsSourceScreen(
             while (true) {
                 var failure: Exception? = null
                 try {
-                    cmsDirectoryFlow(app, plugin, catalogId, kind, place.cmsListId, sortIndex, refresh > 0 || retries > 0).collect { directory ->
+                    cmsDirectoryFlow(app, plugin, catalogId, kind, place.cmsListId, sortKey, refresh > 0 || retries > 0).collect { directory ->
                         sorts = directory.sorts
-                        if (sortIndex > directory.sorts.lastIndex) sortIndex = 0
                         when {
                             directory.fallback -> searchFallback = true
                             directory.names.isNotEmpty() && directory.rows.isEmpty() -> names = directory.names
@@ -581,7 +582,7 @@ fun CmsSourceScreen(
             rows = visibleRows,
             names = names,
             sorts = sorts,
-            sortIndex = sortIndex,
+            sortIndex = CmsSortChoice.index(sorts, sortKey),
             previews = previews,
             pluginCatalog = if (plugin) catalogId else "",
             warmCatalog = catalogId,
@@ -598,7 +599,7 @@ fun CmsSourceScreen(
             query = query,
             onQuery = { query = it },
             onSubmit = { submitSearch() },
-            onSort = { sortIndex = it },
+            onSort = { index -> sortKey = sorts.getOrNull(index)?.key.orEmpty() },
             onName = { name ->
                 val next = when (place.cmsListKind) {
                     "topics" -> "topic"
@@ -640,7 +641,16 @@ fun CmsSourceScreen(
                                 if (plugin) app.repository.plugins.search(catalogId, submitted, next)
                                 else app.repository.cms.search(catalogId, submitted, next)
                             } else {
-                                cmsPage(app, plugin, catalogId, place.cmsListKind, place.cmsListId, sorts.getOrNull(sortIndex)?.key.orEmpty(), next, false)
+                                cmsPage(
+                                    app,
+                                    plugin,
+                                    catalogId,
+                                    place.cmsListKind,
+                                    place.cmsListId,
+                                    CmsSortChoice.selected(sorts, sortKey)?.key.orEmpty(),
+                                    next,
+                                    false,
+                                )
                             }
                         }.getOrNull()
                         if (loaded != null) {
@@ -1035,7 +1045,7 @@ private fun cmsDirectoryFlow(
     catalogId: String,
     kind: String,
     id: String,
-    sortIndex: Int,
+    sortKey: String,
     force: Boolean,
 ): Flow<CmsDirectory> = flow {
     if (!plugin && kind != "latest" && kind != "channel" && kind != "search") {
@@ -1073,18 +1083,19 @@ private fun cmsDirectoryFlow(
             return@flow
         }
     }
-    val channelSorts = if (kind == "channel") {
-        runCatching { plugins.document(catalogId).channel(id)?.sorts.orEmpty() }.getOrDefault(emptyList())
-    } else {
-        emptyList()
-    }
-    val sort = channelSorts.getOrNull(sortIndex)?.key
-        ?: channelSorts.firstOrNull { it.default }?.key
-        ?: channelSorts.firstOrNull()?.key.orEmpty()
+    val sorts = runCatching {
+        val document = plugins.document(catalogId)
+        when (kind) {
+            "channel" -> document.channel(id)?.sorts.orEmpty()
+            "tag", "author", "topic" -> document.catalogSorts
+            else -> emptyList()
+        }
+    }.getOrDefault(emptyList())
+    val sort = CmsSortChoice.selected(sorts, sortKey)?.key.orEmpty()
     cmsPageFlow(app, true, catalogId, kind, id, sort, 1, force).collect { loaded ->
         emit(
-            if (loaded == null) CmsDirectory(sorts = channelSorts)
-            else CmsDirectory(rows = loaded.items, pageCount = loaded.pageCount, sorts = channelSorts),
+            if (loaded == null) CmsDirectory(sorts = sorts)
+            else CmsDirectory(rows = loaded.items, pageCount = loaded.pageCount, sorts = sorts),
         )
     }
 }
@@ -1113,9 +1124,9 @@ private fun cmsPageFlow(
         "latest" -> plugins.browseFlow(catalogId, null, page, force).collect { emit(it) }
         "ranking" -> plugins.rankingsFlow(catalogId, page, force).collect { emit(it) }
         "search" -> plugins.searchFlow(catalogId, id, page, force).collect { emit(it) }
-        "tag" -> plugins.tagVideosFlow(catalogId, id, page, force).collect { emit(it) }
-        "topic" -> plugins.topicVideosFlow(catalogId, id, page, force).collect { emit(it) }
-        "author" -> plugins.authorVideosFlow(catalogId, id, page, force).collect { emit(it) }
+        "tag" -> plugins.tagVideosFlow(catalogId, id, page, force, sortKey).collect { emit(it) }
+        "topic" -> plugins.topicVideosFlow(catalogId, id, page, force, sortKey).collect { emit(it) }
+        "author" -> plugins.authorVideosFlow(catalogId, id, page, force, sortKey).collect { emit(it) }
         "channel" -> {
             val channel = runCatching { plugins.document(catalogId).channel(id) }.getOrNull()
             val typeId = if (channel == null) id else PluginRoutes.chip(channel, sortKey)
@@ -2255,6 +2266,7 @@ fun CmsDetailScreen(
     onBack: () -> Unit,
     onOpenTag: (String) -> Unit,
     onOpenDetail: (String, String, String, String) -> Unit,
+    onSwitchSeason: (String, String, String, String) -> Unit,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as HolyVideoApp
@@ -2275,6 +2287,7 @@ fun CmsDetailScreen(
     var blurbOverflow by remember(place.cmsVodId) { mutableStateOf(false) }
     var windowIndex by remember(place.cmsVodId) { mutableIntStateOf(0) }
     var showAll by remember(place.cmsVodId) { mutableStateOf(false) }
+    var seasonExtra by remember(place.cmsCatalogId, place.cmsVodId) { mutableStateOf<List<CmsItem>>(emptyList()) }
     var continued by remember(place.cmsVodId) { mutableStateOf(CmsWatch.choose(null, emptyMap(), "", "", emptyList(), emptyList())) }
     LaunchedEffect(place.cmsCatalogId, place.cmsVodId, plugin) {
         if (detail == null) loading = true
@@ -2297,6 +2310,9 @@ fun CmsDetailScreen(
                             incoming.copy(
                                 tags = incoming.tags.ifEmpty { previous.tags },
                                 related = incoming.related.ifEmpty { previous.related },
+                                seasons = incoming.seasons.ifEmpty { previous.seasons },
+                                seriesId = incoming.seriesId.ifBlank { previous.seriesId },
+                                season = if (incoming.season > 0) incoming.season else previous.season,
                             )
                         }
                         detail = merged
@@ -2340,6 +2356,57 @@ fun CmsDetailScreen(
         }
     }
     val shown = detail
+    val seasonChoices = remember(
+        shown?.item?.vodId,
+        shown?.item?.name,
+        shown?.seriesId,
+        shown?.season,
+        shown?.seasons,
+        shown?.related,
+        seasonExtra,
+    ) {
+        if (shown == null) emptyList() else CmsSeasons.options(shown, seasonExtra)
+    }
+    val currentVodId = shown?.item?.vodId.orEmpty()
+    // A source that declares series_id discovers same-series cards through its
+    // own search; explicit seasons already present need no extra request.
+    LaunchedEffect(
+        place.cmsCatalogId,
+        place.cmsVodId,
+        place.cmsStream,
+        shown?.item?.vodId,
+        shown?.seriesId,
+        shown?.seasons?.size,
+        plugin,
+    ) {
+        seasonExtra = emptyList()
+        val current = shown ?: return@LaunchedEffect
+        if (!plugin || place.cmsStream == PluginRoutes.POST) return@LaunchedEffect
+        if (current.item.kind == PluginRoutes.POST) return@LaunchedEffect
+        val series = current.seriesId.ifBlank { current.item.seriesId }.trim()
+        if (series.isEmpty() || current.seasons.size >= 2) return@LaunchedEffect
+        val query = CmsSeasons.query(current.item.name)
+        if (query.isEmpty()) return@LaunchedEffect
+        val found = LinkedHashMap<String, CmsItem>()
+        try {
+            var page = 1
+            while (page <= 2) {
+                var pageCount = 1
+                app.repository.plugins.searchFlow(place.cmsCatalogId, query, page, false).collect { pageData ->
+                    pageCount = pageData.pageCount
+                    pageData.items.forEach { item ->
+                        if (CmsSeasons.sameSeries(series, item)) found.putIfAbsent(item.vodId, item)
+                    }
+                    if (found.isNotEmpty()) seasonExtra = found.values.toList()
+                }
+                if (page >= pageCount.coerceAtMost(2)) break
+                page += 1
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+        }
+    }
     LaunchedEffect(shown, place.cmsCatalogId, place.cmsVodId) {
         val current = shown ?: return@LaunchedEffect
         val saved = app.settings.readCmsWatch()[CmsWatch.key(place.cmsCatalogId, place.cmsVodId)]?.let(CmsWatch::decode)
@@ -2513,6 +2580,20 @@ fun CmsDetailScreen(
                                     CmsPlayerActivity.launch(context, session.id)
                                 },
                             )
+                        }
+                    }
+                }
+            }
+            if (seasonChoices.size > 1) {
+                item(key = "cms-seasons") {
+                    CmsChips(
+                        labels = seasonChoices.map(CmsSeasons::label),
+                        selected = CmsSeasons.selectedIndex(seasonChoices, currentVodId),
+                        gutter = HolyPageGutterDp.dp,
+                    ) { index ->
+                        val target = seasonChoices.getOrNull(index)
+                        if (target != null && target.vodId != currentVodId) {
+                            onSwitchSeason(target.vodId, target.name, target.pic, "")
                         }
                     }
                 }
@@ -3495,9 +3576,10 @@ private fun CmsCoverCell(
     onTag: ((String) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    val badge = CmsPosterCopy.episodeBadge(item.remarks, item.playFrom, item.playUrl)
-    val meta = CmsPosterCopy.metaLine(item.score, item.tag, item.typeName, item.area)
-    val score = CmsPosterCopy.scoreText(item.score)
+    val post = item.kind == PluginRoutes.POST
+    val badge = if (post) "帖子" else CmsPosterCopy.episodeBadge(item.remarks, item.playFrom, item.playUrl)
+    val meta = CmsPosterCopy.metaLine(if (post) "" else item.score, item.tag, item.typeName, item.area)
+    val score = if (post) null else CmsPosterCopy.scoreText(item.score)
     val hits = CmsPosterCopy.hitsText(item.hits) ?: CmsPosterCopy.durationText(item.duration)
     val marks = CmsPosterCopy.marks(item.marks)
     val tag = CmsPosterCopy.tagParts(item.tag).firstOrNull()

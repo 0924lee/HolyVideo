@@ -358,11 +358,13 @@ class PluginRepository(
         if (hit == null) emptyList() else PluginPages.searchHot(hit.json)
     }
 
-    fun tagVideosFlow(catalogId: String, tag: String, page: Int, force: Boolean = false): Flow<CmsPage> = flow {
+    fun tagVideosFlow(catalogId: String, tag: String, page: Int, force: Boolean = false, sort: String = ""): Flow<CmsPage> = flow {
         val safe = page.coerceAtLeast(1)
         val query = tag.trim()
-        val cached = if (force) null else freshPage(catalogId, "tag", query, safe) { PluginPages.page(it, safe) }
-        CmsCacheFirst.updates(cached) { fetchTagVideos(catalogId, query, safe) }.collect { emit(it) }
+        val order = sort.trim()
+        val cacheKey = cacheQuery(query, order)
+        val cached = if (force) null else freshPage(catalogId, "tag", cacheKey, safe) { PluginPages.page(it, safe) }
+        CmsCacheFirst.updates(cached) { fetchTagVideos(catalogId, query, safe, order) }.collect { emit(it) }
     }
 
     suspend fun tagVideos(catalogId: String, tag: String, page: Int): CmsPage = tagVideosFlow(catalogId, tag, page).first()
@@ -375,10 +377,18 @@ class PluginRepository(
 
     suspend fun topics(catalogId: String, page: Int, force: Boolean = false): CmsPage? = topicsFlow(catalogId, page, force).first()
 
-    fun topicVideosFlow(catalogId: String, topic: String, page: Int, force: Boolean = false): Flow<CmsPage> = flow {
+    fun topicVideosFlow(
+        catalogId: String,
+        topic: String,
+        page: Int,
+        force: Boolean = false,
+        sort: String = "",
+    ): Flow<CmsPage> = flow {
         val safe = page.coerceAtLeast(1)
-        val cached = if (force) null else freshPage(catalogId, "topic", topic, safe) { PluginPages.page(it, safe, albums = true) }
-        CmsCacheFirst.updates(cached) { fetchTopicVideos(catalogId, topic, safe, force) }.collect { emit(it) }
+        val order = sort.trim()
+        val cacheKey = cacheQuery(topic, order)
+        val cached = if (force) null else freshPage(catalogId, "topic", cacheKey, safe) { PluginPages.page(it, safe, albums = true) }
+        CmsCacheFirst.updates(cached) { fetchTopicVideos(catalogId, topic, safe, force, order) }.collect { emit(it) }
     }
 
     suspend fun topicVideos(catalogId: String, topic: String, page: Int): CmsPage = topicVideosFlow(catalogId, topic, page).first()
@@ -516,10 +526,18 @@ class PluginRepository(
 
     suspend fun tagDirectory(catalogId: String): CmsTagDirectory = tagDirectoryFlow(catalogId).first()
 
-    fun authorVideosFlow(catalogId: String, author: String, page: Int, force: Boolean = false): Flow<CmsPage> = flow {
+    fun authorVideosFlow(
+        catalogId: String,
+        author: String,
+        page: Int,
+        force: Boolean = false,
+        sort: String = "",
+    ): Flow<CmsPage> = flow {
         val safe = page.coerceAtLeast(1)
-        val cached = if (force) null else freshPage(catalogId, "authorVideos", author, safe) { PluginPages.works(it, safe) }
-        CmsCacheFirst.updates(cached) { fetchAuthorVideos(catalogId, author, safe) }.collect { emit(it) }
+        val order = sort.trim()
+        val cacheKey = cacheQuery(author, order)
+        val cached = if (force) null else freshPage(catalogId, "authorVideos", cacheKey, safe) { PluginPages.works(it, safe) }
+        CmsCacheFirst.updates(cached) { fetchAuthorVideos(catalogId, author, safe, order) }.collect { emit(it) }
     }
 
     suspend fun authorVideos(catalogId: String, author: String, page: Int): CmsPage {
@@ -898,11 +916,12 @@ class PluginRepository(
         )
     }
 
-    private suspend fun fetchTagVideos(catalogId: String, tag: String, page: Int): CmsPage {
+    private suspend fun fetchTagVideos(catalogId: String, tag: String, page: Int, sort: String = ""): CmsPage {
         val quoted = jsonQuote(tag)
-        val payload = optionalRaw(catalogId, "tagVideos", """{"tag":$quoted,"page":$page,"size":20}""")
+        val tail = if (sort.isBlank()) "" else ",\"sort\":${jsonQuote(sort)}"
+        val payload = optionalRaw(catalogId, "tagVideos", "{\"tag\":$quoted,\"page\":$page,\"size\":20$tail}")
         if (payload == null) return search(catalogId, tag, page)
-        storeRaw(catalogId, "tag", tag, page, payload)
+        storeRaw(catalogId, "tag", cacheQuery(tag, sort), page, payload)
         return finishPage(catalogId, "tag", page, PluginPages.page(payload, page))
     }
 
@@ -920,9 +939,16 @@ class PluginRepository(
         return finishPage(catalogId, "topics", page, PluginPages.page(hit.json, page, albums = true))
     }
 
-    private suspend fun fetchTopicVideos(catalogId: String, topic: String, page: Int, force: Boolean): CmsPage {
+    private suspend fun fetchTopicVideos(
+        catalogId: String,
+        topic: String,
+        page: Int,
+        force: Boolean,
+        sort: String = "",
+    ): CmsPage {
         val (id, slug) = com.holyvideo.app.cms.CmsTopicRef.unpack(topic)
-        val args = """{"topic":${jsonQuote(id)},"slug":${jsonQuote(slug)},"page":$page,"size":20}"""
+        val tail = if (sort.isBlank()) "" else ",\"sort\":${jsonQuote(sort)}"
+        val args = """{"topic":${jsonQuote(id)},"slug":${jsonQuote(slug)},"page":$page,"size":20$tail}"""
         val hit = methods.resolve(
             catalogId,
             "topic",
@@ -932,7 +958,7 @@ class PluginRepository(
             { it.items.isNotEmpty() },
         ) { method -> invoke(catalogId, method, args) }
         if (hit == null) return CmsPage(emptyList(), page, 0, 0)
-        storeRaw(catalogId, "topic", topic, page, hit.json)
+        storeRaw(catalogId, "topic", cacheQuery(topic, sort), page, hit.json)
         return finishPage(catalogId, "topic", page, PluginPages.page(hit.json, page, albums = true))
     }
 
@@ -992,24 +1018,35 @@ class PluginRepository(
         return ready
     }
 
-    private suspend fun fetchAuthorVideos(catalogId: String, author: String, page: Int): CmsPage {
+    private suspend fun fetchAuthorVideos(
+        catalogId: String,
+        author: String,
+        page: Int,
+        sort: String = "",
+    ): CmsPage {
         val (sourceId, name) = CmsAuthorRef.unpack(author)
+        val tail = if (sort.isBlank()) "" else ",\"sort\":${jsonQuote(sort)}"
         if (sourceId.isNotBlank()) {
             val byId = optionalRaw(
                 catalogId,
                 "userVideos",
-                """{"id":${PluginPages.idLiteral(sourceId, ::jsonQuote)},"page":$page,"size":20}""",
+                """{"id":${PluginPages.idLiteral(sourceId, ::jsonQuote)},"page":$page,"size":20$tail}""",
             )
             if (byId != null) {
-                storeRaw(catalogId, "authorVideos", author, page, byId)
+                storeRaw(catalogId, "authorVideos", cacheQuery(author, sort), page, byId)
                 return finishPage(catalogId, "authorVideos", page, PluginPages.works(byId, page))
             }
         }
         val key = jsonQuote(name)
-        val args = """{"author":$key,"username":$key,"page":$page,"size":20}"""
+        val args = """{"author":$key,"username":$key,"page":$page,"size":20$tail}"""
         val payload = optionalRaw(catalogId, "authorVideos", args) ?: return search(catalogId, name, page)
-        storeRaw(catalogId, "authorVideos", author, page, payload)
+        storeRaw(catalogId, "authorVideos", cacheQuery(author, sort), page, payload)
         return finishPage(catalogId, "authorVideos", page, PluginPages.works(payload, page))
+    }
+
+    private fun cacheQuery(raw: String, sort: String): String {
+        val order = sort.trim()
+        return if (order.isEmpty()) raw else raw + "\u001f" + order
     }
 
     private suspend fun fetchRankings(catalogId: String, page: Int, force: Boolean): CmsPage? {

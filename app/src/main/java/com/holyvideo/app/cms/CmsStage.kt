@@ -577,6 +577,7 @@ object CmsQualities {
     const val EMPTY = "这一集没有多档。"
 
     fun label(height: Int): String = when {
+        height >= 4320 -> "8K"
         height >= 2160 -> "4K"
         height >= 1440 -> "2K"
         height >= 1080 -> "1080P"

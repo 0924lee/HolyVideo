@@ -118,6 +118,25 @@ object ShellNavigation {
     }
 
     /**
+     * Switch the current detail to another season in place: the previous detail
+     * is not pushed onto the back stack, so repeatedly switching seasons does
+     * not stack playback/detail pages.
+     */
+    fun switchCmsDetail(place: ShellPlace, vodId: String, title: String, pic: String, stream: String = ""): ShellPlace {
+        if (place.page != ShellPage.CmsDetail || place.cmsVodId.isBlank()) {
+            return openCmsDetail(place, vodId, title, pic, stream)
+        }
+        return place.copy(
+            tab = MainTab.Resources,
+            page = ShellPage.CmsDetail,
+            cmsVodId = vodId,
+            cmsTitle = title,
+            cmsPic = pic,
+            cmsStream = stream,
+        )
+    }
+
+    /**
      * Subpages return to their parent. A title detail returns to the source home.
      * Resources and settings return to playback.
      * Playback itself is the root, so the activity can finish.

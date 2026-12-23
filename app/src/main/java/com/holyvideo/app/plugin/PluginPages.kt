@@ -77,6 +77,11 @@ object PluginPages {
         val totalEpisodes = number(data, "total_episodes", "totalEpisodes").takeIf { it > 0 }
             ?: lines.maxOfOrNull { it.episodes.size }?.takeIf { it > 0 }
             ?: 0
+        val seasons = array(data, "seasons").mapNotNull { element ->
+            (element as? JsonObject)?.let(::item)
+        }.filter { season ->
+            season.vodId.isNotBlank() && season.name.isNotBlank() && season.kind != PluginRoutes.POST
+        }
         return CmsDetail(
             shown,
             if (lines.isEmpty()) listOf(CmsLine("播放", listOf(CmsEpisode("播放", "", vodId)))) else lines,
@@ -87,6 +92,9 @@ object PluginPages {
             counts,
             finished,
             totalEpisodes,
+            seriesId = parsed.seriesId,
+            season = parsed.season,
+            seasons = seasons,
         )
     }
 
@@ -514,6 +522,10 @@ object PluginPages {
         val pics = pictures(obj)
         val remarks = scalar(obj["remarks"]).ifBlank { scalar(obj["vod_remarks"]) }.ifBlank { scalar(obj["episode"]) }
             .ifBlank { if (albums) albumCount(obj) else episodeCount(obj) }
+        val rawKind = scalar(obj["kind"]).trim().lowercase()
+        val kind = if (rawKind == PluginRoutes.POST) PluginRoutes.POST else rawKind
+        val seriesId = scalar(obj["series_id"]).ifBlank { scalar(obj["seriesId"]) }
+        val season = number(obj, "season").takeIf { it > 0 } ?: 0
         return CmsItem(
             vodId = scalar(obj["id"]).ifBlank { scalar(obj["vod_id"]) }.ifBlank { scalar(obj["video_id"]) },
             name = scalar(obj["name"]).ifBlank { scalar(obj["title"]) }.ifBlank { scalar(obj["vod_name"]) },
@@ -526,6 +538,7 @@ object PluginPages {
             area = scalar(obj["area"]).ifBlank { scalar(obj["vod_area"]) },
             remarks = remarks,
             pics = pics,
+            stream = if (kind == PluginRoutes.POST) PluginRoutes.POST else "",
             score = scalar(obj["score"]).ifBlank { scalar(obj["vod_score"]) }.ifBlank { scalar(obj["rating"]) },
             hits = scalar(obj["hits"]).ifBlank { scalar(obj["vod_hits"]) }.ifBlank { scalar(obj["views"]) }
                 .ifBlank { scalar(obj["playCount"]) }.ifBlank { heat(obj) },
@@ -533,6 +546,9 @@ object PluginPages {
             marks = cornerMarks(obj),
             slug = scalar(obj["slug"]),
             duration = present(obj, "duration", "vod_duration").orEmpty(),
+            kind = kind,
+            seriesId = seriesId,
+            season = season,
         )
     }
 
@@ -616,6 +632,7 @@ object PluginPages {
         return detail.copy(
             item = withCover(detail.item, origin),
             related = detail.related.map { withCover(it, origin) },
+            seasons = detail.seasons.map { withCover(it, origin) },
             bodyImages = detail.bodyImages.map { PluginCover.absolute(it, origin) }.filter { it.isNotBlank() }.distinct(),
         )
     }

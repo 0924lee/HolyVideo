@@ -486,23 +486,58 @@ class PluginHost(
         } catch (_: Exception) {
             throw PluginInputException("选择器无法使用。")
         }
-        val array = buildJsonArray {
-            nodes.take(RESULT_LIMIT).forEach { element ->
-                add(
-                    buildJsonObject {
-                        put("text", element.text())
-                        put("html", element.html())
-                        put(
-                            "attrs",
-                            buildJsonObject {
-                                element.attributes().forEach { attr -> put(attr.key, attr.value) }
-                            },
-                        )
-                    },
-                )
+        // Stream the JSON into one buffer instead of building a tree of JsonElements:
+        // 5000 matched nodes with text/html/attrs would otherwise duplicate every
+        // string multiple times while the response is assembled.
+        val count = minOf(nodes.size, RESULT_LIMIT)
+        val out = StringBuilder(minOf(html.length * 2 + 64, 4 * 1024 * 1024))
+        out.append("{\"items\":[")
+        for (index in 0 until count) {
+            val element = nodes[index]
+            if (index > 0) out.append(',')
+            out.append("{\"text\":")
+            appendJsonString(out, element.text())
+            out.append(",\"html\":")
+            appendJsonString(out, element.html())
+            out.append(",\"attrs\":{")
+            var firstAttr = true
+            element.attributes().forEach { attr ->
+                if (!firstAttr) out.append(',')
+                firstAttr = false
+                appendJsonString(out, attr.key)
+                out.append(':')
+                appendJsonString(out, attr.value)
+            }
+            out.append("}}")
+        }
+        out.append("]}")
+        return out.toString()
+    }
+
+    private fun appendJsonString(out: StringBuilder, value: String) {
+        out.append('"')
+        for (ch in value) {
+            when (ch) {
+                '"' -> out.append("\\\"")
+                '\\' -> out.append("\\\\")
+                '\b' -> out.append("\\b")
+                '\u000C' -> out.append("\\f")
+                '\n' -> out.append("\\n")
+                '\r' -> out.append("\\r")
+                '\t' -> out.append("\\t")
+                else -> if (ch < ' ') {
+                    out.append("\\u")
+                    val code = ch.code
+                    out.append("0123456789abcdef"[(code shr 12) and 0xf])
+                    out.append("0123456789abcdef"[(code shr 8) and 0xf])
+                    out.append("0123456789abcdef"[(code shr 4) and 0xf])
+                    out.append("0123456789abcdef"[code and 0xf])
+                } else {
+                    out.append(ch)
+                }
             }
         }
-        return buildJsonObject { put("items", array) }.toString()
+        out.append('"')
     }
 
     private fun info(): String {
@@ -840,7 +875,7 @@ class PluginHost(
         const val RESPONSE_LIMIT = 2 * 1024 * 1024
         const val BODY_LIMIT = 256 * 1024
         const val HTML_LIMIT = 2 * 1024 * 1024
-        const val RESULT_LIMIT = 200
+        const val RESULT_LIMIT = 5000
         const val DEFAULT_TIMEOUT = 10_000
         const val MAX_REDIRECTS = 5
         const val CHALLENGE_MESSAGE = "站点要求先完成人机验证。"

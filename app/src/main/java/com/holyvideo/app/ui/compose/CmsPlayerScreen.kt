@@ -136,6 +136,7 @@ import com.holyvideo.app.cms.CmsCommentTime
 import com.holyvideo.app.data.CatalogBackgroundStore
 import com.holyvideo.app.cms.CmsHeadline
 import com.holyvideo.app.plugin.PluginCoverChain
+import com.holyvideo.app.plugin.PluginPlayQuality
 import com.holyvideo.app.cms.CmsMotionClock
 import com.holyvideo.app.cms.CmsWait
 import com.holyvideo.app.cms.CmsWaitCue
@@ -409,6 +410,8 @@ fun CmsPlayerScreen(
             CmsQualitySheet(
                 heights = state.qualities,
                 mode = state.qualityMode,
+                declared = state.pluginQualities,
+                declaredId = state.pluginQualityId,
                 onDismiss = { qualityOpen = false },
                 onAuto = {
                     qualityOpen = false
@@ -417,6 +420,10 @@ fun CmsPlayerScreen(
                 onSelect = { height ->
                     qualityOpen = false
                     model.selectQuality(height)
+                },
+                onSelectDeclared = { id ->
+                    qualityOpen = false
+                    model.selectPluginQuality(id)
                 },
             )
         }
@@ -1710,9 +1717,12 @@ private fun CmsPlayerTagCapsule(
 private fun CmsQualitySheet(
     heights: List<Int>,
     mode: QualityMode,
+    declared: List<PluginPlayQuality> = emptyList(),
+    declaredId: String = "",
     onDismiss: () -> Unit,
     onAuto: () -> Unit,
     onSelect: (Int) -> Unit,
+    onSelectDeclared: (String) -> Unit = {},
 ) {
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)).cmsPressed(onClick = onDismiss))
@@ -1726,7 +1736,21 @@ private fun CmsQualitySheet(
                 .padding(16.dp),
         ) {
             Text("清晰度", color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body1)
-            if (heights.isEmpty()) {
+            if (declared.isNotEmpty()) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    declared.forEach { quality ->
+                        CmsEpisodeChip(
+                            quality.label.ifBlank { quality.id },
+                            cleartext = false,
+                            selected = quality.id == declaredId,
+                        ) { onSelectDeclared(quality.id) }
+                    }
+                }
+            } else if (heights.isEmpty()) {
                 Text(
                     CmsQualities.EMPTY,
                     modifier = Modifier.padding(top = 12.dp),
