@@ -101,6 +101,8 @@ data class PluginDocument(
     val author: String = "",
     val signaturePresent: Boolean,
     val accountLogin: PluginAccountLogin? = null,
+    /** Top-level `catalog.sorts`: server sort options for tags, author works and topics. */
+    val catalogSorts: List<PluginSort> = emptyList(),
 ) {
     val catalogId: String get() = PluginIds.catalogId(id)
 
@@ -199,6 +201,7 @@ object PluginPackageParser {
         val catalog = manifest["catalog"] as? JsonObject
         val shortcuts = chips(catalog?.get("shortcuts") as? JsonArray)
         val channels = channels(catalog?.get("channels") as? JsonArray)
+        val catalogSorts = sorts(catalog?.get("sorts"))
         val cover = cover(manifest)
         val poster = poster(manifest)
         val signature = root.containsKey("signature") ||
@@ -226,6 +229,7 @@ object PluginPackageParser {
             author = author,
             signaturePresent = signature,
             accountLogin = accountLogin,
+            catalogSorts = catalogSorts,
         )
     }
 

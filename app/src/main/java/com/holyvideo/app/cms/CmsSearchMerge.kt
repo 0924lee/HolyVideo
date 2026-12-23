@@ -6,7 +6,11 @@ package com.holyvideo.app.cms
  * rows and still give every cell a unique key.
  */
 object CmsSearchMerge {
-    fun stableId(item: CmsItem): String = item.vodId.ifBlank { item.name }.trim()
+    fun stableId(item: CmsItem): String {
+        val raw = item.vodId.ifBlank { item.name }.trim()
+        if (raw.isEmpty()) return raw
+        return if (item.kind == com.holyvideo.app.plugin.PluginRoutes.POST) "post:$raw" else raw
+    }
 
     /** Keep the first occurrence of each stable id; append only unseen rows. */
     fun append(existing: List<CmsItem>, incoming: List<CmsItem>): List<CmsItem> {

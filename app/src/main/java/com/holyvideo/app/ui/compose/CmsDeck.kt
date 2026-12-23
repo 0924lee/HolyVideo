@@ -204,6 +204,9 @@ internal fun CmsDetailSlides(place: ShellPlace, library: LibraryViewModel) {
                     onOpenDetail = { vodId, title, pic, stream ->
                         library.requestPlace(ShellNavigation.openCmsDetail(shown, vodId, title, pic, stream))
                     },
+                    onSwitchSeason = { vodId, title, pic, stream ->
+                        library.requestPlace(ShellNavigation.switchCmsDetail(shown, vodId, title, pic, stream))
+                    },
                 )
             }
         }

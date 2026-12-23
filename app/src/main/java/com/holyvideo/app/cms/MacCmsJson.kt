@@ -30,6 +30,11 @@ data class CmsItem(
     val marks: List<String> = emptyList(),
     val slug: String = "",
     val duration: String = "",
+    /** Optional card kind: "post" for a mixed post card, blank for older sources. */
+    val kind: String = "",
+    /** Same-source series metadata from SourceVideoCard. */
+    val seriesId: String = "",
+    val season: Int = 0,
 )
 
 data class CmsPage(
@@ -50,6 +55,10 @@ data class CmsDetail(
     /** -1 unknown, 0 updating, 1 finished. Prefer detail over list cards. */
     val finished: Int = -1,
     val totalEpisodes: Int = 0,
+    /** Same-source season metadata from SourceVideoDetail. */
+    val seriesId: String = "",
+    val season: Int = 0,
+    val seasons: List<CmsItem> = emptyList(),
 )
 
 object MacCmsJson {
