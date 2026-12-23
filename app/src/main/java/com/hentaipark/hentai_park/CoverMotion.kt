@@ -121,7 +121,7 @@ internal class CoverFlight(val image: Bitmap, val from: Rect, val target: CoverO
     val clip = Path()
 }
 
-internal class CoverOrigin(val key: CoverKey, val detail: Boolean, private val motion: CoverMotion?, val row: JSONObject? = null) {
+internal class CoverOrigin(val key: CoverKey, val detail: Boolean, private val motion: CoverMotion?, var row: JSONObject? = null) {
     var bitmap: Bitmap? = motion?.seed(key, detail)
     var bounds by mutableStateOf<Rect?>(null)
 
@@ -172,6 +172,16 @@ internal fun rememberCoverOrigin(source: String, row: JSONObject): CoverOrigin {
     val host = LocalCoverMotion.current
     val key = CoverKey(source, row.optString("id"), row.optString("cover"))
     return remember(host, key, row) { CoverOrigin(key, false, host, row) }
+}
+
+/** 发现页专用：按作品与封面地址稳定复用 CoverOrigin，仅在 SideEffect 同步最新 row 引用。 */
+@Composable
+internal fun rememberDiscoverCoverOrigin(source: String, workId: String, coverUrl: String, row: JSONObject): CoverOrigin {
+    val host = LocalCoverMotion.current
+    val key = remember(source, workId, coverUrl) { CoverKey(source, workId, coverUrl) }
+    val origin = remember(host, key) { CoverOrigin(key, false, host, row) }
+    SideEffect { origin.row = row }
+    return origin
 }
 
 @Composable

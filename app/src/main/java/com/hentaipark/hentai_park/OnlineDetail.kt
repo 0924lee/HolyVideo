@@ -54,24 +54,26 @@ import kotlin.math.roundToLong
 internal fun OnlinePicture(images:SourceImages?,url:String,title:String,prefs:ReaderPreferences,cover:Boolean=false,sourceBlurred:Boolean=false,
                           modifier:Modifier=Modifier,expanded:Boolean=false,onZoom:(Boolean)->Unit={},onStep:(Int)->Unit={},thumb:JSONObject?=null,
                           origin:CoverOrigin?=null,failureContent:(@Composable ()->Unit)?=null,active:Boolean=true,
-                          targetWidthPx:Int=0,targetHeightPx:Int=0) {
+                          targetWidthPx:Int=0,targetHeightPx:Int=0,
+                          stableKey:Any?=null,hostFailed:Boolean=false,onHostRetry:(()->Unit)?=null) {
     val anchor = origin?.takeIf { cover && !prefs.blurCovers && !sourceBlurred && thumb == null && it.key.url == url }
     val memory = LocalDecodedCovers.current
     val decodeW = if (cover && thumb == null) targetWidthPx else 0
     val decodeH = if (cover && thumb == null) targetHeightPx else 0
     val needsFullUpgrade = decodeW == 0 && decodeH == 0
+    val rowKey: Any? = stableKey ?: origin?.row
     var attempt by remember(url){mutableIntStateOf(0)}
-    val initialVisible = remember(images, url, thumb, origin?.row, decodeW, decodeH) {
+    val initialVisible = remember(images, url, thumb, rowKey, decodeW, decodeH) {
         anchor?.transfer()
             ?: if (anchor != null && images != null) memory?.current(anchor, images, decodeW, decodeH) else null
     }
     val initialIsSufficient = initialVisible != null && (!needsFullUpgrade || memory?.isFullQuality(initialVisible) != false)
     val preview = if (initialVisible != null && !initialIsSufficient) initialVisible else null
-    var result by remember(images,url,thumb,origin?.row,decodeW,decodeH) {
+    var result by remember(url, thumb, rowKey, decodeW, decodeH, if (stableKey == null) images else Unit) {
         mutableStateOf(if (initialIsSufficient) CoverLoad(requireNotNull(initialVisible), true, true) else null)
     }
-    var failed by remember(images,url,thumb){mutableStateOf(false)}
-    if (result == null) LaunchedEffect(images,url,thumb,origin?.row,attempt,decodeW,decodeH){
+    var failed by remember(images,url,thumb,rowKey){mutableStateOf(false)}
+    if (result == null) LaunchedEffect(images,url,thumb,rowKey,attempt,decodeW,decodeH){
         val loader=images ?: return@LaunchedEffect
         val request=Request()
         val watcher=launch(start=CoroutineStart.UNDISPATCHED){try{awaitCancellation()}finally{request.cancel()}}
@@ -96,10 +98,14 @@ internal fun OnlinePicture(images:SourceImages?,url:String,title:String,prefs:Re
     }
     val bitmap = result?.bitmap ?: preview
     val position = anchor?.attach(bitmap) ?: Modifier
+    val effectiveFailed = failed || (hostFailed && images == null)
+    val retryAction: () -> Unit = {
+        if (hostFailed && images == null && onHostRetry != null) onHostRetry() else attempt++
+    }
     Box(modifier.then(position),contentAlignment=androidx.compose.ui.Alignment.Center){
         when {
-            bitmap == null && failed && failureContent!=null -> failureContent()
-            bitmap == null && failed->TextButton(onClick={attempt++}){Text(prefs.tr("重试"))}
+            bitmap == null && effectiveFailed && failureContent!=null -> failureContent()
+            bitmap == null && effectiveFailed->TextButton(onClick=retryAction){Text(prefs.tr("重试"))}
             bitmap==null->{
                 val show by produceState(!cover, url, attempt) {
                     if (cover) { delay(150);value=true }
