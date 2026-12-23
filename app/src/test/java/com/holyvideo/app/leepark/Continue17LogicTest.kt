@@ -54,7 +54,7 @@ class Continue17LogicTest {
 
         val nav = source("app/src/main/java/com/hentaipark/hentai_park/RootNavigation.kt")
         assertTrue(nav.contains("LocalParkBackgroundBackdrop.current"))
-        assertTrue(nav.contains("if (selected == 3) Modifier else Modifier.statusBarsPadding()"))
+        assertTrue(nav.contains("if (selected == 0 || selected == 3) Modifier else Modifier.statusBarsPadding()"))
         assertFalse(nav.contains("padding(bottom = barHeight)"))
         assertFalse(nav.contains("padding(bottom = barInset)"))
 

@@ -102,13 +102,12 @@ class Continue18LogicTest {
         assertTrue(kit.contains("if (active) colors.secondaryContainer else colors.surfaceContainer"))
         assertTrue(kit.contains("MaterialTheme.typography.bodyMedium"))
 
-        val home = source("app/src/main/java/com/hentaipark/hentai_park/DomainNavigation.kt")
-        val homeBar = home.substring(home.indexOf("internal fun HomeBar("), home.indexOf("internal fun DomainLinks("))
-        assertTrue(homeBar.contains("ParkHeaderGlass {"))
-        assertTrue(homeBar.contains("onSubscriptions"))
-        assertTrue(homeBar.contains("onRankings"))
-        assertTrue(homeBar.contains("onSearch"))
-        assertTrue(homeBar.contains("onTavern"))
+        val discover = source("app/src/main/java/com/hentaipark/hentai_park/DiscoverPage.kt")
+        assertTrue(discover.contains("GlassTopAppBar("))
+        assertTrue(discover.contains("onOpenSubscriptions"))
+        assertTrue(discover.contains("onOpenRankings"))
+        assertTrue(discover.contains("onSearch"))
+        assertTrue(discover.contains("onOpenTavern"))
 
         val library = source("app/src/main/java/com/hentaipark/hentai_park/LibraryFilters.kt")
         val header = library.substring(library.indexOf("internal fun LibraryHeader("), library.indexOf("internal fun LibraryScopeChoices("))
@@ -128,7 +127,7 @@ class Continue18LogicTest {
         assertTrue(nav.contains("parkDragTranslation(selected, fraction, dragTabWidth.floatValue)"))
         assertTrue(nav.contains("parkDragAlpha(selected, fraction) * pageAlpha.value"))
         val layer = nav.indexOf(".graphicsLayer {")
-        val status = nav.indexOf(".then(if (selected == 3) Modifier else Modifier.statusBarsPadding())")
+        val status = nav.indexOf(".then(if (selected == 0 || selected == 3) Modifier else Modifier.statusBarsPadding())")
         assertTrue("layer=$layer status=$status", layer in 0 until status)
         assertTrue(nav.contains("if (!dragFraction.floatValue.isNaN())"))
 

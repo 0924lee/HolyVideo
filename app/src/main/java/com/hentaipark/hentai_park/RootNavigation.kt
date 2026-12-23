@@ -135,7 +135,7 @@ internal fun RootNavigation(selected: Int, tr: (String) -> String, select: (Int)
                                 pageAlpha.value
                             }
                         }
-                        .then(if (selected == 3) Modifier else Modifier.statusBarsPadding()),
+                        .then(if (selected == 0 || selected == 3) Modifier else Modifier.statusBarsPadding()),
                 ) { content() }
             }
         }

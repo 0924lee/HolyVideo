@@ -27,9 +27,10 @@ class Continue19LogicTest {
         assertTrue(controls.contains("Modifier.background(card)"))
 
         // 第 18 轮玻璃顶栏仍保留在发现/收藏/下载根页，不因本次修复被撤回。
-        val home = source("app/src/main/java/com/hentaipark/hentai_park/DomainNavigation.kt")
-        val homeBar = home.substring(home.indexOf("internal fun HomeBar("), home.indexOf("internal fun DomainLinks("))
-        assertTrue(homeBar.contains("ParkHeaderGlass {"))
+        val discover = source("app/src/main/java/com/hentaipark/hentai_park/DiscoverPage.kt")
+        assertTrue(discover.contains("GlassTopAppBar("))
+        assertTrue(discover.contains("CatalogGlassPanel("))
+        assertTrue(discover.contains("PersistentGlassBottomSheet(") || discover.contains("HomeScopeSheet("))
         val library = source("app/src/main/java/com/hentaipark/hentai_park/LibraryFilters.kt")
         val header = library.substring(library.indexOf("internal fun LibraryHeader("), library.indexOf("internal fun LibraryScopeChoices("))
         assertTrue(header.contains("ParkHeaderGlass {"))

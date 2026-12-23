@@ -15,9 +15,12 @@ import uniffi.park_ffi.StorageException
 @Composable
 internal fun WorkFavoriteAction(store: ProgressStore, prefs: ReaderPreferences, source: String, id: String,
     summary: JSONObject, favorite: Boolean, catalog: List<JSONObject>, changed: (Boolean) -> Unit,
-    navigate: (JSONObject) -> Unit, cancelled: () -> Unit = {}, trigger: @Composable (Boolean, () -> Unit) -> Unit) {
+    navigate: (JSONObject) -> Unit, cancelled: () -> Unit = {},
+    onSaveFailed: (() -> Unit)? = null,
+    trigger: @Composable (Boolean, () -> Unit) -> Unit) {
     val scope = rememberCoroutineScope()
     val undo = LocalWorkUndo.current
+    val latestSaveFailed by rememberUpdatedState(onSaveFailed)
     var saving by remember {mutableStateOf(false)}
     var saveFailed by remember {mutableStateOf(false)}
     var choosingCategory by rememberSaveable(source,id) { mutableStateOf(false) }
@@ -53,7 +56,10 @@ internal fun WorkFavoriteAction(store: ProgressStore, prefs: ReaderPreferences, 
                 }
                 saveFailed = false
             } catch (cancel: CancellationException) { throw cancel }
-            catch (_: StorageException) { saveFailed = true }
+            catch (_: StorageException) {
+                saveFailed = true
+                latestSaveFailed?.invoke()
+            }
             finally { saving = false }
         }
     }
@@ -71,5 +77,5 @@ internal fun WorkFavoriteAction(store: ProgressStore, prefs: ReaderPreferences, 
             } })
     }
     trigger(!saving) { changeFavorite(true) }
-    if (saveFailed) Text(prefs.tr("保存失败，请重试"))
+    if (saveFailed && onSaveFailed == null) Text(prefs.tr("保存失败，请重试"))
 }
