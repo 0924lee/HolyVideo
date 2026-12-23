@@ -150,7 +150,6 @@ internal fun LazyListScope.homeShelves(
     active: Boolean,
     progress: WorkCardProgress,
     changed: () -> Unit,
-    listState: LazyListState,
     enter: (String) -> Unit,
     open: (String, JSONObject?) -> Unit,
     directory: () -> Unit,
@@ -236,7 +235,6 @@ internal fun LazyListScope.homeShelves(
                 progress = progress,
                 changed = changed,
                 open = open,
-                listState = listState,
                 repeatedError = site.getString("key") in repeated,
                 category = category,
                 canSwitch = sites.size > 1,
@@ -424,7 +422,6 @@ private fun HomeShelf(
     progress: WorkCardProgress,
     changed: () -> Unit,
     open: (String, JSONObject?) -> Unit,
-    listState: LazyListState,
     repeatedError: Boolean,
     category: String,
     canSwitch: Boolean,
@@ -513,32 +510,6 @@ private fun HomeShelf(
         if (!active) return@LaunchedEffect
         if (session.needsRefresh || session.items.isEmpty() || session.error != null) load()
     }
-    val density = LocalDensity.current
-    val edge = remember(density) { with(density) { 240.dp.toPx() } }
-    val lowerEdge = remember(density) { with(density) { 96.dp.toPx() } }
-    LaunchedEffect(session, active, listState, id) {
-        if (!active) return@LaunchedEffect
-        var fills = 0
-        var lastCount = -1
-        snapshotFlow {
-            val layout = listState.layoutInfo
-            val item = layout.visibleItemsInfo.firstOrNull { it.key == "site/$id" }
-            val bottom = item?.let { it.offset + it.size }
-            val nearEnd = bottom != null &&
-                bottom <= layout.viewportEndOffset + edge &&
-                bottom >= layout.viewportEndOffset - lowerEdge
-            Triple(item != null, session.items.size, nearEnd)
-        }.collect { (_, count, nearEnd) ->
-            if (count != lastCount) {
-                lastCount = count
-                fills = 0
-            }
-            if (nearEnd && session.more && session.error == null && !session.loading && fills < 3) {
-                fills++
-                load()
-            }
-        }
-    }
     var images by remember(session) { mutableStateOf<SourceImages?>(null) }
     val needsImages by remember(session) {
         derivedStateOf { session.items.any { it.optString("cover").startsWith("https://") } }
@@ -611,62 +582,37 @@ private fun HomeShelf(
                 }
             }
         } else {
+            val visibleRows = rows.take(spec.columns)
             Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 4.dp, bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                rows.chunked(spec.columns).forEach { chunk ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        chunk.forEach { row ->
-                            key(row.optString("id")) {
-                                DiscoverWorkTile(
-                                    modifier = Modifier.weight(1f),
-                                    store = store,
-                                    prefs = prefs,
-                                    site = site,
-                                    catalog = catalog,
-                                    row = row,
-                                    images = images,
-                                    progress = progress,
-                                    translated = home.translation.enabled(prefs),
-                                    spec = spec,
-                                    live = live,
-                                    kind = kind,
-                                    changed = changed,
-                                    openExisting = { source, work -> open(source, JSONObject().put("id", work)) },
-                                    open = { row -> selected = null; open(id, row) },
-                                    onLongClick = { selected = row },
-                                )
-                            }
-                        }
-                        repeat(spec.columns - chunk.size) { Spacer(Modifier.weight(1f)) }
-                    }
-                }
-                if (session.more || session.error != null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (session.loading) {
-                            CircularProgressIndicator(Modifier.size(24.dp))
-                        } else {
-                            session.error?.let { error ->
-                                Text(
-                                    prefs.tr(error),
-                                    style = MiuixTheme.textStyles.footnote1,
-                                    color = MiuixTheme.colorScheme.error,
-                                    modifier = Modifier.padding(end = 8.dp),
-                                )
-                            }
-                            TextButton(onClick = retry) {
-                                Text(prefs.tr(if (session.error == null) "加载更多" else "重试"))
-                            }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    visibleRows.forEach { row ->
+                        key(row.optString("id")) {
+                            DiscoverWorkTile(
+                                modifier = Modifier.weight(1f),
+                                store = store,
+                                prefs = prefs,
+                                site = site,
+                                catalog = catalog,
+                                row = row,
+                                images = images,
+                                progress = progress,
+                                translated = home.translation.enabled(prefs),
+                                spec = spec,
+                                live = live,
+                                kind = kind,
+                                changed = changed,
+                                openExisting = { source, work -> open(source, JSONObject().put("id", work)) },
+                                open = { row -> selected = null; open(id, row) },
+                                onLongClick = { selected = row },
+                            )
                         }
                     }
+                    repeat(spec.columns - visibleRows.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }

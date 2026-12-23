@@ -135,10 +135,7 @@ class Continue23DiscoverRedesignHostTest {
                         tabs = listOf("全部", "吃瓜", "三次元美图", "二次元美图"),
                         selectedIndex = 1,
                         onSelect = {},
-                        allSitesLabel = "全部站点",
-                        onAllSites = {},
                         contentScrolled = false,
-                        tabSurfaceAlpha = 0f,
                         scrollBehavior = scroll,
                         backdrop = null,
                         scopeActive = true,
@@ -155,7 +152,7 @@ class Continue23DiscoverRedesignHostTest {
         val labels = texts(page)
         assertTrue("top bar title missing: $labels", "发现" in labels)
         assertTrue("domain tabs missing: $labels", "全部" in labels && "吃瓜" in labels)
-        assertTrue("all sites entry missing: $labels", "全部站点 ›" in labels)
+        assertTrue("top bar should not show all sites link: $labels", labels.none { it.contains("全部站点") })
         val filter = tag(page, "discover-filter-button") ?: error("filter button missing")
         val search = tag(page, "discover-search-button") ?: error("search button missing")
         val menu = tag(page, "discover-menu-button") ?: error("menu button missing")

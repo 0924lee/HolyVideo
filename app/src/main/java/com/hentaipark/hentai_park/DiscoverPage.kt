@@ -1,7 +1,6 @@
 package com.hentaipark.hentai_park
 
 import com.holyvideo.app.R
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -52,7 +51,6 @@ import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassIconDropdownMenu
-import top.yukonga.miuix.kmp.glass.GlassMotion
 import top.yukonga.miuix.kmp.glass.GlassScrollableTabRow
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
@@ -163,11 +161,6 @@ internal fun DiscoverPage(
     val contentScrolled by remember(listState) {
         derivedStateOf { listState.canScrollBackward || scrollBehavior.state.overscrollOffset < -1f }
     }
-    val tabSurfaceAlpha by animateFloatAsState(
-        targetValue = if (contentScrolled) 1f else 0f,
-        animationSpec = GlassMotion.topBarButtonFloat(),
-        label = "discoverTabSurfaceAlpha",
-    )
     val activeScope = activeScopeFilterText(prefs).isNotEmpty()
 
     LaunchedEffect(domain) {
@@ -388,7 +381,6 @@ internal fun DiscoverPage(
                         home = shelves, store = store, prefs = prefs,
                         domain = domain, active = active, progress = historyProgress,
                         changed = onChanged,
-                        listState = listState,
                         enter = onDomainChange,
                         open = onOpenShelf,
                         directory = onOpenDirectory,
@@ -415,7 +407,6 @@ internal fun DiscoverPage(
             domains = prefs.homeDomains,
             selectedDomain = domain,
             contentScrolled = contentScrolled,
-            tabSurfaceAlpha = tabSurfaceAlpha,
             scrollBehavior = scrollBehavior,
             backdrop = headerBackdrop,
             scopeActive = activeScope,
@@ -424,7 +415,6 @@ internal fun DiscoverPage(
             menuAnchor = menuAnchor,
             onMenuClick = { menuOpen = !menuOpen },
             onDomainSelect = onDomainChange,
-            onAllSites = onOpenDirectory,
         )
 
         if (activeScope) {
@@ -498,7 +488,6 @@ private fun DiscoverTopBar(
     domains: List<String>,
     selectedDomain: String,
     contentScrolled: Boolean,
-    tabSurfaceAlpha: Float,
     scrollBehavior: MiuixScrollBehaviorState,
     backdrop: Backdrop?,
     scopeActive: Boolean,
@@ -507,7 +496,6 @@ private fun DiscoverTopBar(
     menuAnchor: top.yukonga.miuix.kmp.glass.GlassPopupAnchor,
     onMenuClick: () -> Unit,
     onDomainSelect: (String) -> Unit,
-    onAllSites: () -> Unit,
 ) {
     val tabs = listOf(prefs.tr("全部")) + domains.map { prefs.tr(domainNames[it] ?: it) }
     val selectedIndex = if (selectedDomain.isEmpty()) 0 else (domains.indexOf(selectedDomain) + 1).coerceAtLeast(0)
@@ -519,10 +507,7 @@ private fun DiscoverTopBar(
             if (index == 0) onDomainSelect("")
             else domains.getOrNull(index - 1)?.let(onDomainSelect)
         },
-        allSitesLabel = prefs.tr("全部站点"),
-        onAllSites = onAllSites,
         contentScrolled = contentScrolled,
-        tabSurfaceAlpha = tabSurfaceAlpha,
         scrollBehavior = scrollBehavior,
         backdrop = backdrop,
         scopeActive = scopeActive,
@@ -543,10 +528,7 @@ internal fun DiscoverTopBarContent(
     tabs: List<String>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
-    allSitesLabel: String,
-    onAllSites: () -> Unit,
     contentScrolled: Boolean,
-    tabSurfaceAlpha: Float,
     scrollBehavior: MiuixScrollBehaviorState,
     backdrop: Backdrop?,
     scopeActive: Boolean,
@@ -630,37 +612,16 @@ internal fun DiscoverTopBarContent(
             }
         },
         bottomContent = {
-            Row(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                GlassScrollableTabRow(
-                    tabs = tabs,
-                    selectedIndex = selectedIndex,
-                    onSelect = onSelect,
-                    backdrop = backdrop,
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(start = 8.dp, end = 4.dp),
-                    surfaceAlpha = tabSurfaceAlpha,
-                )
-                Row(
-                    modifier = Modifier
-                        .heightIn(min = 40.dp)
-                        .clip(CircleShape)
-                        .clickable(role = Role.Button, onClick = onAllSites)
-                        .padding(start = 4.dp, end = 12.dp)
-                        .testTag("discover-all-sites"),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "$allSitesLabel ›",
-                        style = MiuixTheme.textStyles.button,
-                        color = colors.primary,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
+            GlassScrollableTabRow(
+                tabs = tabs,
+                selectedIndex = selectedIndex,
+                onSelect = onSelect,
+                backdrop = backdrop,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                // 始终采样玻璃材质，让未选中的胶囊保持通透而不是静止时变成不透明白底。
+                surfaceAlpha = 1f,
+            )
         },
     )
 }

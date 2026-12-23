@@ -20,9 +20,9 @@ class Continue23DiscoverRedesignLogicTest {
         assertTrue(discover.contains("prefs.tr(\"发现\")"))
         assertTrue(discover.contains("bottomContent = {"))
         assertTrue(discover.contains("GlassScrollableTabRow("))
-        assertTrue(discover.contains("surfaceAlpha = tabSurfaceAlpha"))
+        assertTrue(discover.contains("surfaceAlpha = 1f"))
+        assertTrue(discover.contains("contentPadding = PaddingValues(horizontal = 12.dp)"))
         assertTrue(discover.contains("listState.canScrollBackward || scrollBehavior.state.overscrollOffset < -1f"))
-        assertTrue(discover.contains("animationSpec = GlassMotion.topBarButtonFloat()"))
         assertTrue(discover.contains("bandOverhang = 10.dp"))
         assertTrue(discover.contains("expandable = true"))
         assertTrue(discover.contains("defaultWindowInsetsPadding = false"))
@@ -46,10 +46,10 @@ class Continue23DiscoverRedesignLogicTest {
         for (label in listOf("订阅更新", "图片反搜", "恢复已隐藏站点", "显示设置")) {
             assertTrue("more menu missing $label", discover.contains(label))
         }
-        // bottomContent 右侧“全部站点 ›”。
-        assertTrue(discover.contains("allSitesLabel"))
-        assertTrue(discover.contains("全部站点"))
-        assertTrue(discover.contains("›"))
+        // bottomContent 不再保留右侧“全部站点 ›”链接，域标签左右对称。
+        assertFalse(discover.contains("allSitesLabel"))
+        assertFalse(discover.contains("discover-all-sites"))
+        assertFalse(discover.contains("\" ›\""))
 
         val domain = source("app/src/main/java/com/hentaipark/hentai_park/DomainNavigation.kt")
         assertFalse(domain.contains("fun HomeBar("))
@@ -148,7 +148,11 @@ class Continue23DiscoverRedesignLogicTest {
         assertTrue(shelves.contains(".clip(RoundedCornerShape(10.dp))"))
         assertTrue(shelves.contains("DiscoverWorkTile("))
         assertTrue(shelves.contains("modifier = Modifier.weight(1f)"))
-        assertTrue(shelves.contains("repeat(spec.columns - chunk.size) { Spacer(Modifier.weight(1f)) }"))
+        assertTrue(shelves.contains("val visibleRows = rows.take(spec.columns)"))
+        assertTrue(shelves.contains("visibleRows.forEach"))
+        assertTrue(shelves.contains("repeat(spec.columns - visibleRows.size) { Spacer(Modifier.weight(1f)) }"))
+        assertFalse("site shelf must not paginate/load all rows", shelves.contains("snapshotFlow"))
+        assertFalse("site shelf must not show load-more", shelves.contains("加载更多"))
         assertTrue(shelves.contains("Alignment.BottomStart"))
         assertTrue(shelves.contains("Alignment.TopEnd"))
         assertTrue(shelves.contains("R.drawable.discover_heart"))
@@ -233,7 +237,7 @@ class Continue23DiscoverRedesignLogicTest {
             assertTrue("$name must read MiuixTheme tokens", text.contains("MiuixTheme."))
         }
         val discover = source("app/src/main/java/com/hentaipark/hentai_park/DiscoverPage.kt")
-        assertTrue(discover.contains("MiuixTheme.textStyles.button"))
+        assertTrue(discover.contains("MiuixTheme.textStyles.footnote1"))
         assertTrue(discover.contains("MiuixTheme.colorScheme"))
         val catalogGlass = source("app/src/main/java/com/holyvideo/app/ui/compose/CatalogGlass.kt")
         assertTrue(catalogGlass.contains("cornerRadius: androidx.compose.ui.unit.Dp = GlassCardDefaults.CornerRadius"))
