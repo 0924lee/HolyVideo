@@ -18,15 +18,31 @@ internal fun WorkFavoriteAction(store: ProgressStore, prefs: ReaderPreferences, 
     navigate: (JSONObject) -> Unit, cancelled: () -> Unit = {},
     onSaveFailed: (() -> Unit)? = null,
     trigger: @Composable (Boolean, () -> Unit) -> Unit) {
+    WorkFavoriteAction(
+        store = store, prefs = prefs, source = source, id = id,
+        summaryProvider = { summary }, favorite = favorite, catalog = catalog,
+        changed = changed, navigate = navigate, cancelled = cancelled,
+        onSaveFailed = onSaveFailed, trigger = trigger,
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun WorkFavoriteAction(store: ProgressStore, prefs: ReaderPreferences, source: String, id: String,
+    summaryProvider: () -> JSONObject, favorite: Boolean, catalog: List<JSONObject>, changed: (Boolean) -> Unit,
+    navigate: (JSONObject) -> Unit, cancelled: () -> Unit = {},
+    onSaveFailed: (() -> Unit)? = null,
+    trigger: @Composable (Boolean, () -> Unit) -> Unit) {
     val scope = rememberCoroutineScope()
     val undo = LocalWorkUndo.current
     val latestSaveFailed by rememberUpdatedState(onSaveFailed)
+    val latestSummaryProvider by rememberUpdatedState(summaryProvider)
     var saving by remember {mutableStateOf(false)}
     var saveFailed by remember {mutableStateOf(false)}
     var choosingCategory by rememberSaveable(source,id) { mutableStateOf(false) }
     var similarWork by rememberSaveable(source,id) { mutableStateOf<String?>(null) }
     suspend fun save(categories: List<Long>? = null) {
-        val snapshot = summary.toString()
+        val snapshot = latestSummaryProvider().toString()
         val change = withContext(Dispatchers.IO) {
             store.changeFavoriteWithUndo(source, snapshot, !favorite, categories)
         }
@@ -39,8 +55,8 @@ internal fun WorkFavoriteAction(store: ProgressStore, prefs: ReaderPreferences, 
         saveFailed = false
     }
     fun changeFavorite(checkSimilar: Boolean) {
-        val snapshot = summary
         if (saving) return
+        val snapshot = latestSummaryProvider()
         saving = true
         scope.launch {
             try {

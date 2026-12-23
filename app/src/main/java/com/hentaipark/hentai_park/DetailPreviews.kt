@@ -26,8 +26,15 @@ import uniffi.park_ffi.BrowseMethod
 import uniffi.park_ffi.SourceImages
 
 @Suppress("DEPRECATION")
-internal fun readPreviewBitmap(path: String, thumb: JSONObject?): android.graphics.Bitmap? {
-    if (thumb == null || !thumb.has("offsetX") && !thumb.has("offsetY")) return readBitmap(path)
+internal fun readPreviewBitmap(
+    path: String,
+    thumb: JSONObject?,
+    targetWidthPx: Int = 0,
+    targetHeightPx: Int = 0,
+): android.graphics.Bitmap? {
+    if (thumb == null || !thumb.has("offsetX") && !thumb.has("offsetY")) {
+        return readBitmapForTarget(path, targetWidthPx, targetHeightPx)
+    }
     val x = thumb.optInt("offsetX")
     val y = thumb.optInt("offsetY")
     val width = thumb.optInt("width")

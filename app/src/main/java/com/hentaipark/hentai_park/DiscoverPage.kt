@@ -146,8 +146,16 @@ internal fun DiscoverPage(
     var pickingId by remember { mutableStateOf<String?>(null) }
     val menuAnchor = rememberGlassPopupAnchor()
     val scrollBehavior = MiuixScrollBehavior()
+    val activeScope = activeScopeFilterText(prefs).isNotEmpty()
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
     val headerHeightPx = remember { mutableIntStateOf(0) }
-    var headerMaxPx by remember { mutableIntStateOf(0) }
+    var headerMaxPx by remember(
+        configuration.screenWidthDp,
+        configuration.fontScale,
+        density.density,
+        prefs.locale,
+        activeScope,
+    ) { mutableIntStateOf(headerHeightPx.intValue) }
 
     val pageBackdrop = LocalParkBackgroundBackdrop.current ?: LocalCatalogPageBackdrop.current
     val discoverContentBackdrop = rememberCatalogBackdrop()
@@ -161,7 +169,6 @@ internal fun DiscoverPage(
     val contentScrolled by remember(listState) {
         derivedStateOf { listState.canScrollBackward || scrollBehavior.state.overscrollOffset < -1f }
     }
-    val activeScope = activeScopeFilterText(prefs).isNotEmpty()
 
     LaunchedEffect(domain) {
         listState.scrollToItem(0)

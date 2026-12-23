@@ -89,6 +89,43 @@ internal fun rememberDownloadInfo(store: ProgressStore, row: LibraryWork, online
 internal fun DownloadRowInfo.fraction(): Double? =
     if (total == 0uL) null else (done.toDouble() / total.toDouble()).coerceIn(0.0, 1.0)
 
+private class DownloadProgressGeometry {
+    var widthPx = -1f
+    var heightPx = -1f
+    var strokeWidthPx = -1f
+    var radiusPx = -1f
+    val outline = Path()
+    val segment = Path()
+    val measure = PathMeasure()
+    var totalLength = 0f
+    var stroke = Stroke(0f)
+
+    fun update(w: Float, h: Float, strokeW: Float, cornerRadius: Float) {
+        if (w == widthPx && h == heightPx && strokeW == strokeWidthPx && cornerRadius == radiusPx) return
+        widthPx = w
+        heightPx = h
+        strokeWidthPx = strokeW
+        radiusPx = cornerRadius
+        val inset = strokeW / 2f
+        val radius = (cornerRadius - inset).coerceAtLeast(0f)
+        val rect = Rect(inset, inset, w - inset, h - inset)
+        outline.reset()
+        outline.moveTo(w / 2f, inset)
+        outline.lineTo(rect.right - radius, inset)
+        outline.arcTo(Rect(rect.right - radius * 2, inset, rect.right, inset + radius * 2), -90f, 90f, false)
+        outline.lineTo(rect.right, rect.bottom - radius)
+        outline.arcTo(Rect(rect.right - radius * 2, rect.bottom - radius * 2, rect.right, rect.bottom), 0f, 90f, false)
+        outline.lineTo(inset + radius, rect.bottom)
+        outline.arcTo(Rect(inset, rect.bottom - radius * 2, inset + radius * 2, rect.bottom), 90f, 90f, false)
+        outline.lineTo(inset, inset + radius)
+        outline.arcTo(Rect(inset, inset, inset + radius * 2, inset + radius * 2), 180f, 90f, false)
+        outline.close()
+        measure.setPath(outline, true)
+        totalLength = measure.length
+        stroke = Stroke(strokeW)
+    }
+}
+
 @Composable
 internal fun DownloadCoverProgress(state: Int?, fraction: Double?) {
     val color = when (state) {
@@ -101,33 +138,19 @@ internal fun DownloadCoverProgress(state: Int?, fraction: Double?) {
     val phase = if (state == 1) rememberInfiniteTransition(label = "download").animateFloat(
         0f, 1f, infiniteRepeatable(tween(1900, easing = LinearEasing)), label = "position"
     ) else null
+    val geometry = remember { DownloadProgressGeometry() }
     Canvas(Modifier.fillMaxSize()) {
-        val width = 1.5.dp.toPx()
-        val inset = width / 2
-        val radius = (ParkRadii.small.toPx() - inset).coerceAtLeast(0f)
-        val rect = Rect(inset, inset, size.width - inset, size.height - inset)
-        val path = Path().apply {
-            moveTo(size.width / 2, inset)
-            lineTo(rect.right - radius, inset)
-            arcTo(Rect(rect.right - radius*2, inset, rect.right, inset + radius*2), -90f, 90f, false)
-            lineTo(rect.right, rect.bottom - radius)
-            arcTo(Rect(rect.right - radius*2, rect.bottom - radius*2, rect.right, rect.bottom), 0f, 90f, false)
-            lineTo(inset + radius, rect.bottom)
-            arcTo(Rect(inset, rect.bottom - radius*2, inset + radius*2, rect.bottom), 90f, 90f, false)
-            lineTo(inset, inset + radius)
-            arcTo(Rect(inset, inset, inset + radius*2, inset + radius*2), 180f, 90f, false)
-            close()
-        }
-        val style = Stroke(width)
+        geometry.update(size.width, size.height, 1.5.dp.toPx(), ParkRadii.small.toPx())
         if (state != 1 && state != 2) {
-            drawPath(path, color, style = style)
+            drawPath(geometry.outline, color, style = geometry.stroke)
         } else {
-            drawPath(path, color.copy(alpha = 0.3f), style = style)
-            val measure = PathMeasure().apply { setPath(path, true) }
-            val length = measure.length * (fraction?.toFloat() ?: 1f)
+            drawPath(geometry.outline, color.copy(alpha = 0.3f), style = geometry.stroke)
+            val length = geometry.totalLength * (fraction?.toFloat() ?: 1f)
             fun segment(start: Float, end: Float, tint: Color) {
-                val part = Path()
-                if (measure.getSegment(start, end, part)) drawPath(part, tint, style = style)
+                geometry.segment.reset()
+                if (geometry.measure.getSegment(start, end, geometry.segment)) {
+                    drawPath(geometry.segment, tint, style = geometry.stroke)
+                }
             }
             if (fraction != null) segment(0f, length, color)
             if (phase != null) {
@@ -193,7 +216,7 @@ internal fun DownloadTaskAction(store: ProgressStore, row: LibraryWork, state: I
             scope.launch {
                 try {
                     withContext(Dispatchers.IO) { store.setDownloadQueued(row.source,row.workId,state!=1) }
-                    DownloadChanges.notifyQueued()
+                    DownloadChanges.notifyQueueState()
                 } catch (_:StorageException) {
                     android.widget.Toast.makeText(context, prefs.tr("保存失败，请重试"), android.widget.Toast.LENGTH_SHORT).show()
                 }

@@ -25,7 +25,16 @@ import uniffi.park_ffi.*
 internal object DownloadChanges {
     var revision by mutableIntStateOf(0)
         private set
-    fun notifyQueued() { revision++ }
+    var queueRevision by mutableIntStateOf(0)
+        private set
+    fun notifyQueued() {
+        revision++
+        queueRevision++
+    }
+    /** 仅队列运行态变化（如暂停/继续），不影响收藏统计。 */
+    fun notifyQueueState() {
+        queueRevision++
+    }
 }
 
 @Composable

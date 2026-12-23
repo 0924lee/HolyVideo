@@ -46,7 +46,12 @@ import com.holyvideo.app.ui.compose.catalogPageGlass
 import com.holyvideo.app.ui.compose.rememberCatalogBackdrop
 import com.holyvideo.app.ui.compose.rememberCatalogPageBackdrop
 import com.holyvideo.app.ui.compose.toMiuix
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -134,12 +139,18 @@ fun rememberParkAppearance(context: Context): State<ParkAppearance> {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(context, lifecycle) {
         val handler = Handler(Looper.getMainLooper())
-        fun refreshNow() {
-            val next = ParkAppearance.read(context)
-            if (next != state.value) state.value = next
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val triggers = Channel<Unit>(Channel.CONFLATED)
+        scope.launch {
+            for (@Suppress("UNUSED_VARIABLE") unit in triggers) {
+                val next = ParkAppearance.read(context)
+                withContext(Dispatchers.Main.immediate) {
+                    if (next != state.value) state.value = next
+                }
+            }
         }
         fun refresh() {
-            if (Looper.myLooper() == Looper.getMainLooper()) refreshNow() else handler.post { refreshNow() }
+            triggers.trySend(Unit)
         }
         val observer = object : FileObserver(context.filesDir.absolutePath, CLOSE_WRITE or MOVED_TO or CREATE or DELETE or MOVED_FROM or ATTRIB) {
             override fun onEvent(event: Int, path: String?) {
@@ -147,25 +158,41 @@ fun rememberParkAppearance(context: Context): State<ParkAppearance> {
             }
         }
         runCatching { observer.startWatching() }
-        val lifecycleObserver = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) refresh()
-        }
-        lifecycle.addObserver(lifecycleObserver)
-        // 轮询兜底：部分设备 FileObserver 在应用退后台/重进时丢事件；Handler 同时保证主线程快照写入。
+        // 轮询兜底：部分设备 FileObserver 在退后台/重进时丢事件；仅在前台启用，实际读盘在 IO 协程执行。
         var active = true
+        var polling = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         val poll = object : Runnable {
             override fun run() {
-                if (!active) return
-                refreshNow()
+                if (!active || !polling) return
+                refresh()
                 handler.postDelayed(this, 600L)
             }
         }
-        handler.postDelayed(poll, 600L)
+        if (polling) handler.postDelayed(poll, 600L)
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    polling = true
+                    refresh()
+                    handler.removeCallbacks(poll)
+                    handler.postDelayed(poll, 600L)
+                }
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    polling = false
+                    handler.removeCallbacks(poll)
+                }
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(lifecycleObserver)
         onDispose {
             active = false
+            polling = false
             handler.removeCallbacks(poll)
             runCatching { observer.stopWatching() }
             lifecycle.removeObserver(lifecycleObserver)
+            triggers.close()
+            scope.cancel()
         }
     }
     return state
