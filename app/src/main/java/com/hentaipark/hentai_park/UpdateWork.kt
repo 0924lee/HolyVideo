@@ -136,6 +136,7 @@ class LibraryUpdateJob : JobService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val running = mutableMapOf<Int, Job>()
     override fun onStartJob(params: JobParameters): Boolean {
+        ensureParkRuntimeInitialized(this)
         running[params.jobId] = scope.launch {
             var retry = false
             try {

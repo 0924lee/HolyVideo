@@ -727,6 +727,7 @@ open class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ensureParkRuntimeInitialized(this)
         libraryLink=intent.action==OPEN_LIBRARY_UPDATES
         authPending = savedInstanceState?.getBoolean("credentialPending") == true
         subscriptionLink=intent.action==OPEN_SUBSCRIPTIONS

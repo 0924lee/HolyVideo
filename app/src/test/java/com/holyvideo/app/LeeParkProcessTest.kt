@@ -24,8 +24,9 @@ class LeeParkProcessTest {
         val application = manifest.substringBefore("<activity")
         assertFalse(application.contains("android:process"))
         assertFalse(application.contains("enableOnBackInvokedCallback"))
+        assertFalse("all :leepark components must be merged into the main process", manifest.contains("android:process=\":leepark\""))
         val native = openingTag(manifest, "com.holyvideo.app.leepark.LeeParkNativeActivity")
-        assertTrue(native.contains("android:process=\":leepark\""))
+        assertFalse(native.contains("android:process"))
         assertTrue(native.contains("android:exported=\"false\""))
         listOf(
             "com.hentaipark.hentai_park.LibraryUpdateJob",
@@ -33,8 +34,11 @@ class LeeParkProcessTest {
             "com.hentaipark.hentai_park.DownloadService",
             "com.hentaipark.hentai_park.VoicePlaybackService",
             "com.hentaipark.hentai_park.UpgradeRecoveryJob",
+            "com.hentaipark.hentai_park.UpgradeReceiver",
+            "com.hentaipark.hentai_park.ExportFileProvider",
+            "com.hentaipark.hentai_park.MainActivity",
         ).forEach { name ->
-            assertTrue(name, openingTag(manifest, name).contains("android:process=\":leepark\""))
+            assertFalse(name, openingTag(manifest, name).contains("android:process"))
         }
         listOf(
             "com.Leepark.Lee_park.MainActivity",
@@ -53,20 +57,34 @@ class LeeParkProcessTest {
     @Test
     fun leeParkProcessSkipsTheMainStartupAndIsolatesWebViewBeforeIt() {
         val app = repoFile("app/src/main/java/com/holyvideo/app/HolyVideoApp.kt")
-        val attach = app.substring(app.indexOf("override fun attachBaseContext"), app.indexOf("override fun onCreate"))
-        assertTrue(attach.contains("isLeeParkProcess(currentProcessName())"))
-        assertTrue(attach.contains("isolateLeeParkWebViewDirectory()"))
-        val onCreate = app.substring(app.indexOf("override fun onCreate"))
-        val branch = onCreate.indexOf("isLeeParkProcess(currentProcessName())")
-        val library = onCreate.indexOf("LibraryRepository")
-        assertTrue(branch in 0 until library)
-        assertTrue(onCreate.substring(branch, library).contains("return"))
-        assertTrue(onCreate.contains("NativeCrashLog.install"))
+        assertFalse(app.contains("isolateLeeParkWebViewDirectory"))
+        assertFalse(app.contains("isLeeParkProcess"))
+        assertFalse(app.contains("themeSnapshotReady"))
+        assertFalse(app.contains("awaitStartupThemeSnapshot"))
+        assertTrue(app.contains("NativeCrashLog.install"))
+        assertTrue(app.contains("installLoopbackProxyBypass()"))
+        assertTrue(app.contains("override fun onTrimMemory("))
+        assertTrue(app.contains("DecodedCovers.clearAll()"))
+        assertTrue(app.contains("DecodedCovers.trimAll(0.5f)"))
         assertFalse(app.contains("FlutterEngine"))
-        val process = repoFile("app/src/main/java/com/holyvideo/app/HolyVideoProcess.kt")
-        assertTrue(process.contains("Application.getProcessName()"))
-        assertTrue(process.contains("WebView.setDataDirectorySuffix(LEEPARK_WEBVIEW_SUFFIX)"))
-        assertTrue(process.contains("Build.VERSION.SDK_INT >= 28"))
+
+        val parkApp = repoFile("app/src/main/java/com/hentaipark/hentai_park/ParkApplication.kt")
+        assertFalse("must not override global Media3 Log.setLogger", parkApp.contains("Log.setLogger"))
+        assertTrue(parkApp.contains("ensureParkRuntimeInitialized"))
+        assertTrue(parkApp.contains("loopbackProxyInstalled"))
+
+        val profile = repoFile("app/src/main/java/com/hentaipark/hentai_park/LeeParkWebProfile.kt")
+        assertTrue(profile.contains("DEFAULT_PROFILE_NAME = \"leepark_default\""))
+        assertTrue(profile.contains("canClearAllCookies()"))
+
+        val theme = repoFile("app/src/main/java/com/holyvideo/app/leepark/ParkTheme.kt")
+        assertTrue(theme.contains("collectAsStateWithLifecycle"))
+        assertFalse(theme.contains("FileObserver"))
+        assertFalse(theme.contains("600L"))
+
+        val entry = repoFile("app/src/main/java/com/holyvideo/app/ui/compose/LeeParkEntry.kt")
+        assertFalse(entry.contains("awaitStartupThemeSnapshot"))
+        assertTrue(entry.contains("releaseLeeParkPlayers(context)"))
     }
 
     @Test

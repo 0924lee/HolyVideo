@@ -25,6 +25,7 @@ class LiveCaptureService:Service(){
     private var wake:PowerManager.WakeLock?=null
     override fun onBind(intent:Intent?):IBinder?=null
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
+        ensureParkRuntimeInitialized(this)
         if(intent==null){stopSelf(startId);return START_NOT_STICKY}
         val source=intent.getStringExtra("source").orEmpty()
         val work=intent.getStringExtra("work").orEmpty()
