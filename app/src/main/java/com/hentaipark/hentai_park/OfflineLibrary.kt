@@ -518,6 +518,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                             else -> withContext(Dispatchers.IO) { store.libraryCategories(null,null).first { it.name==filters.category }.id }
                         }
                         val raw=sourceCall(context){s,r->s.checkFavorites(store,selectedCategory,downloadDirectory(context,prefs.downloadDirectory),true,r)}
+                        ParkSettingsCache.invalidate(context)
                         prefs.updateOutcome(org.json.JSONObject(raw))
                     }catch(e:kotlinx.coroutines.CancellationException){throw e}
                     catch(_:Exception){prefs.tr("站点加载失败，请重试")}

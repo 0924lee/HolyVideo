@@ -1367,7 +1367,7 @@ private fun CmsRailBlock(
             ) {
                 items(row.items.size, key = { index ->
                     val item = row.items[index]
-                    item.vodId.ifBlank { item.name } + index
+                    "${item.vodId.ifBlank { item.name }}#$index"
                 }, contentType = { "cms-shelf-card" }) { index ->
                     val item = row.items[index]
                     CmsCoverCell(

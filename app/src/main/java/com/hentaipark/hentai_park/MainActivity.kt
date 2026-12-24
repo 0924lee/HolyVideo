@@ -46,7 +46,7 @@ internal class ReaderPreferences(activity: Activity, internal val store: Progres
     private val file = File(activity.filesDir, "park/settings.json")
     val authorPlaylists = AuthorPlaylistStore(File(file.parentFile, "author_playlists.json"))
     private val data = ParkSettingsCache.read(file)
-    fun lastLibraryCheck(): Long = ParkSettingsCache.read(file).optLong("lastLibraryUpdate")
+    fun lastLibraryCheck(): Long = ParkSettingsCache.readLong(file, "lastLibraryUpdate")
     val fullOnboarding = !data.optBoolean("onboarded") && (data.length() == 0 || data.optBoolean("adultConfirmed"))
     var redactedLogs by mutableStateOf(data.optString("logMode") == "redacted")
         private set
