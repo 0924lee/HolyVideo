@@ -4,13 +4,16 @@ use crate::catalog_models::{ClipBuild, FeedClip, ParsedFile, PostRecord, SourceD
 use crate::catalog_parsers;
 use crate::catalog_source;
 use crate::cms_directory;
+use crate::cms_hls;
 use crate::cms_import;
+use crate::cms_strategy;
 use crate::cover_cipher;
 use crate::error::{BizError, BizResult, ErrorKind};
 use crate::import_router;
 use crate::mac_cms;
 use crate::plugin_package;
 use crate::plugin_pages;
+use crate::player_strategy;
 use crate::plugin_play;
 use crate::share_code;
 use crate::source_variants::{self, QualityTier, SourceVariant};
@@ -528,6 +531,218 @@ fn dispatch(op: &str, payload: &Value) -> BizResult<Value> {
                 payload_str(payload, "fileName"),
                 &used,
             )))
+        }
+        "cmsSearch.stableId" => {
+            let item: cms_strategy::MergeItem = serde_json::from_value(
+                payload.get("item").cloned().unwrap_or(Value::Null),
+            )
+            .map_err(|e| BizError::native(format!("merge item payload: {}", e)))?;
+            Ok(Value::String(cms_strategy::stable_id(&item)))
+        }
+        "cmsSearch.gridKey" => {
+            let item: cms_strategy::MergeItem = serde_json::from_value(
+                payload.get("item").cloned().unwrap_or(Value::Null),
+            )
+            .map_err(|e| BizError::native(format!("merge item payload: {}", e)))?;
+            let index = payload.get("index").and_then(Value::as_i64).unwrap_or(0) as i32;
+            Ok(Value::String(cms_strategy::grid_key(&item, index)))
+        }
+        "cmsSearch.append" => {
+            let existing: Vec<cms_strategy::MergeItem> = serde_json::from_value(
+                payload.get("existing").cloned().unwrap_or(Value::Array(Vec::new())),
+            )
+            .map_err(|e| BizError::native(format!("existing items payload: {}", e)))?;
+            let incoming: Vec<cms_strategy::MergeItem> = serde_json::from_value(
+                payload.get("incoming").cloned().unwrap_or(Value::Array(Vec::new())),
+            )
+            .map_err(|e| BizError::native(format!("incoming items payload: {}", e)))?;
+            let indices: Vec<Value> = cms_strategy::append_indices(&existing, &incoming)
+                .into_iter()
+                .map(|i| Value::from(i as i64))
+                .collect();
+            Ok(Value::Array(indices))
+        }
+        "cmsSeasons.isVideoSeason" | "cmsSeasons.sameSeries" | "cmsSeasons.label" => {
+            let item: crate::mac_cms::CmsItem = serde_json::from_value(
+                payload.get("item").cloned().unwrap_or(Value::Null),
+            )
+            .map_err(|e| BizError::native(format!("season item payload: {}", e)))?;
+            match op {
+                "cmsSeasons.isVideoSeason" => Ok(Value::Bool(cms_strategy::is_video_season(&item))),
+                "cmsSeasons.sameSeries" => Ok(Value::Bool(cms_strategy::same_series(
+                    payload_str(payload, "seriesId"),
+                    &item,
+                ))),
+                _ => Ok(Value::String(cms_strategy::season_label(&item))),
+            }
+        }
+        "cmsSeasons.query" => Ok(Value::String(cms_strategy::season_query(payload_str(payload, "title")))),
+        "cmsSeasons.selectedIndex" => {
+            let ids: Vec<String> = payload
+                .get("vodIds")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+                .unwrap_or_default();
+            Ok(Value::from(cms_strategy::season_selected_index(
+                &ids,
+                payload_str(payload, "vodId"),
+            )))
+        }
+        "cmsSeasons.options" => {
+            let detail: crate::mac_cms::CmsDetail = serde_json::from_value(
+                payload.get("detail").cloned().unwrap_or(Value::Null),
+            )
+            .map_err(|e| BizError::native(format!("detail payload: {}", e)))?;
+            let extra: Vec<crate::mac_cms::CmsItem> = serde_json::from_value(
+                payload.get("extra").cloned().unwrap_or(Value::Array(Vec::new())),
+            )
+            .map_err(|e| BizError::native(format!("extra items payload: {}", e)))?;
+            let out = cms_strategy::season_options(&cms_strategy::SeasonsOptionsInput { detail, extra });
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "cmsPlayCacheKey.normalizeUrl" => {
+            let out = cms_strategy::normalize_url(payload_str(payload, "url"));
+            let mut map = Map::new();
+            map.insert("clear".into(), Value::Bool(out.clear));
+            map.insert("base".into(), Value::String(out.base));
+            map.insert("stripped".into(), Value::String(out.stripped));
+            Ok(Value::Object(map))
+        }
+        "cmsPlayCacheKey.stripClear" => Ok(Value::String(cms_strategy::strip_clear(payload_str(
+            payload, "url",
+        )))),
+        "cmsPlayCacheKey.stripVolatileQuery" => Ok(Value::String(cms_strategy::strip_volatile_query(
+            payload_str(payload, "url"),
+        ))),
+        "cmsPlayCacheKey.shouldPersist" => {
+            let bytes = cms_strategy::decode_bytes_base64(payload, "bytesBase64")?;
+            Ok(Value::Bool(cms_strategy::should_persist_to_disk(
+                payload_str(payload, "url"),
+                payload_str(payload, "contentType"),
+                &bytes,
+            )))
+        }
+        "cmsDiskRange.entryId" => Ok(Value::String(cms_strategy::disk_entry_id(
+            payload_str(payload, "stableKey"),
+            payload.get("start").and_then(Value::as_i64).unwrap_or(0),
+        ))),
+        "cmsMediaHead.takePlan" => {
+            let plan = cms_strategy::head_take_plan(
+                payload.get("position").and_then(Value::as_i64).unwrap_or(0),
+                payload.get("length").and_then(Value::as_i64).unwrap_or(0),
+                payload_bool(payload, "hasHead"),
+                payload.get("headSize").and_then(Value::as_u64).unwrap_or(0) as usize,
+                payload.get("warmHeadBytes").and_then(Value::as_i64).unwrap_or(0),
+                payload.get("rangeMaxSlice").and_then(Value::as_i64).unwrap_or(0) as i32,
+            );
+            let mut map = Map::new();
+            map.insert("useHead".into(), Value::Bool(plan.use_head));
+            map.insert("from".into(), Value::from(plan.from));
+            map.insert("want".into(), Value::from(plan.want));
+            map.insert("rangeLimit".into(), Value::from(plan.range_limit));
+            Ok(Value::Object(map))
+        }
+        "cmsPlayPreheat.parseCacheKey" => {
+            let parsed = cms_strategy::parse_cache_key(payload_str(payload, "key"));
+            Ok(match parsed {
+                Some(key) => {
+                    let mut map = Map::new();
+                    map.insert("catalogId".into(), Value::String(key.catalog_id));
+                    map.insert("vodId".into(), Value::String(key.vod_id));
+                    map.insert("lineIndex".into(), Value::from(key.line_index));
+                    map.insert("episodeIndex".into(), Value::from(key.episode_index));
+                    Value::Object(map)
+                }
+                None => Value::Null,
+            })
+        }
+        "cmsPlayPreheat.planWarm" => {
+            let extra = cms_strategy::parse_headers_payload(payload, "extraHeaders")?;
+            let play = cms_strategy::parse_headers_payload(payload, "playHeaders")?;
+            let decrypt_kind = payload.get("decryptKind").and_then(Value::as_str);
+            let plan = cms_strategy::plan_warm(
+                payload_str(payload, "url"),
+                decrypt_kind,
+                payload.get("decryptKeySize").and_then(Value::as_u64).unwrap_or(0) as usize,
+                payload_str(payload, "apiOrigin"),
+                payload_bool(payload, "attachSite"),
+                &extra,
+                &play,
+            );
+            let mut map = Map::new();
+            map.insert(
+                "headers".into(),
+                Value::Array(
+                    plan.headers
+                        .into_iter()
+                        .map(|header| {
+                            let mut row = Map::new();
+                            row.insert("name".into(), Value::String(header.name));
+                            row.insert("value".into(), Value::String(header.value));
+                            Value::Object(row)
+                        })
+                        .collect(),
+                ),
+            );
+            map.insert("useBrowser".into(), Value::Bool(plan.use_browser));
+            map.insert("mode".into(), Value::String(plan.mode.to_string()));
+            Ok(Value::Object(map))
+        }
+        "cmsHls.extractTargets" => {
+            let initial = payload.get("initialSegments").and_then(Value::as_i64).unwrap_or(6) as i32;
+            let out = cms_hls::extract_targets(
+                payload_str(payload, "playlistText"),
+                payload_str(payload, "playlistUrl"),
+                initial,
+            );
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "cmsHls.guessType" => Ok(Value::String(cms_hls::guess_type(
+            payload_str(payload, "url"),
+            payload_bool(payload, "isPlaylist"),
+        ))),
+        "neighbor.startupBytes" => {
+            let bit_rate = payload.get("bitRate").and_then(Value::as_i64).unwrap_or(0) as i32;
+            Ok(Value::from(player_strategy::startup_bytes(
+                bit_rate,
+                payload_bool(payload, "ahead"),
+            )))
+        }
+        "neighbor.hole" => Ok(Value::from(player_strategy::startup_hole(
+            payload.get("cachedBytes").and_then(Value::as_i64).unwrap_or(0),
+            payload.get("wanted").and_then(Value::as_i64).unwrap_or(0),
+        ))),
+        "neighbor.httpOnly" => {
+            let targets: Vec<player_strategy::NeighborTarget> = serde_json::from_value(
+                payload.get("neighbors").cloned().unwrap_or(Value::Array(Vec::new())),
+            )
+            .map_err(|e| BizError::native(format!("neighbors payload: {}", e)))?;
+            let out = player_strategy::http_only(&targets);
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "neighbor.preloadPlan" => {
+            let targets: Vec<player_strategy::NeighborTarget> = serde_json::from_value(
+                payload.get("targets").cloned().unwrap_or(Value::Array(Vec::new())),
+            )
+            .map_err(|e| BizError::native(format!("targets payload: {}", e)))?;
+            let headers = cms_strategy::parse_headers_payload(payload, "headers")?;
+            let plan = player_strategy::preload_plan(
+                &targets,
+                &headers,
+                payload_str(payload, "defaultAgent"),
+            );
+            let mut map = Map::new();
+            map.insert(
+                "ordered".into(),
+                serde_json::to_value(&plan.ordered).map_err(|e| BizError::native(e.to_string()))?,
+            );
+            map.insert("agent".into(), Value::String(plan.agent));
+            map.insert(
+                "requestHeaders".into(),
+                serde_json::to_value(&plan.request_headers)
+                    .map_err(|e| BizError::native(e.to_string()))?,
+            );
+            Ok(Value::Object(map))
         }
         "catalogExport.zip" => {
             let listed: Vec<catalog_export::ListedCatalogInput> = serde_json::from_value(

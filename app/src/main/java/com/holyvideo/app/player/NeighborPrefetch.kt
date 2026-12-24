@@ -1,5 +1,19 @@
 package com.holyvideo.app.player
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.expectBooleanValue
+import com.holyvideo.app.business.expectIntValue
+import com.holyvideo.app.business.expectJsonArray
+import com.holyvideo.app.business.expectJsonObject
+import com.holyvideo.app.business.expectStringValue
+import com.holyvideo.app.business.objBool
+import com.holyvideo.app.business.objInt
+import com.holyvideo.app.business.objString
+import com.holyvideo.app.business.strictMap
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.io.InterruptedIOException
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
@@ -168,7 +182,25 @@ internal class HttpNeighborPrefetch(
         fired = false
     }
 
-    private fun httpOnly(neighbors: List<NeighborTarget>): List<NeighborTarget> {
+    internal fun httpOnly(neighbors: List<NeighborTarget>): List<NeighborTarget> {
+        when (val result = HostBusinessNative.call("neighbor.httpOnly", buildJsonObject {
+            put("neighbors", buildJsonArray { neighbors.forEach { add(neighborTargetJson(it)) } })
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("neighbor.httpOnly") { data ->
+                    expectJsonArray(data, "neighbor.httpOnly").mapIndexed { index, item ->
+                        toNeighborTarget(item, "neighbor.httpOnly[$index]")
+                    }
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return httpOnlyLegacy(neighbors)
+    }
+
+    internal fun httpOnlyLegacy(neighbors: List<NeighborTarget>): List<NeighborTarget> {
         val http = neighbors.filter { it.url.startsWith("http://") || it.url.startsWith("https://") }
         val ahead = http.filter { it.ahead }.distinctBy { it.url }
         val behind = http.filterNot { it.ahead }.distinctBy { it.url }.filter { item -> ahead.none { it.url == item.url } }
@@ -251,4 +283,20 @@ internal class ReadAbort(private val closeUpstream: () -> Unit) {
         }
         return value
     }
+}
+
+
+internal fun neighborTargetJson(target: NeighborTarget) = buildJsonObject {
+    put("url", target.url)
+    put("bitRate", target.bitRate)
+    put("ahead", target.ahead)
+}
+
+internal fun toNeighborTarget(el: kotlinx.serialization.json.JsonElement, what: String): NeighborTarget {
+    val obj = expectJsonObject(el, what)
+    return NeighborTarget(
+        url = objString(obj, "url", what),
+        bitRate = objInt(obj, "bitRate", what),
+        ahead = objBool(obj, "ahead", what),
+    )
 }

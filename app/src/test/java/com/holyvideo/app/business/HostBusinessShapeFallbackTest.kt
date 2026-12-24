@@ -12,9 +12,23 @@ import com.holyvideo.app.catalog.SourceVariants
 import com.holyvideo.app.catalog.VideoAsset
 import com.holyvideo.app.cms.CmsAuthorDirectory
 import com.holyvideo.app.cms.CmsCardSeed
+import com.holyvideo.app.cms.CmsDetail
 import com.holyvideo.app.cms.CmsDirectoryCache
+import com.holyvideo.app.cms.CmsDiskRangeCache
+import com.holyvideo.app.cms.CmsHlsPreheat
 import com.holyvideo.app.cms.CmsImportPlan
+import com.holyvideo.app.cms.CmsItem
+import com.holyvideo.app.cms.CmsMediaHeadCache
+import com.holyvideo.app.cms.CmsPlayCacheKey
+import com.holyvideo.app.cms.CmsPlayDecrypt
+import com.holyvideo.app.cms.CmsPlayPreheat
+import com.holyvideo.app.cms.CmsSearchMerge
+import com.holyvideo.app.cms.CmsSeasons
 import com.holyvideo.app.cms.CmsTagDirectory
+import com.holyvideo.app.player.HttpNeighborPrefetch
+import com.holyvideo.app.player.NeighborPreloader
+import com.holyvideo.app.player.NeighborStartup
+import com.holyvideo.app.player.NeighborTarget
 import com.holyvideo.app.cms.SubscriptionSite
 import com.holyvideo.app.data.CatalogEntity
 import com.holyvideo.app.data.ClipEntity
@@ -25,6 +39,7 @@ import com.holyvideo.app.plugin.PluginInlinePlaylists
 import com.holyvideo.app.plugin.PluginPackageParser
 import com.holyvideo.app.plugin.PluginPages
 import com.holyvideo.app.plugin.PluginPlayInfo
+import com.holyvideo.app.plugin.PluginPlayResult
 import com.holyvideo.app.plugin.ShareCode
 import com.holyvideo.app.xcollect.XCatalogWriter
 import com.holyvideo.app.xcollect.XCookiePaste
@@ -247,6 +262,166 @@ class HostBusinessShapeFallbackTest {
             { CmsImportPlan.shortHash("https://a") },
         )
 
+        // CMS search merge / seasons / cache / HLS / preheat / player strategies
+        val shapeItem = CmsItem(
+            vodId = "1", name = "甲", pic = "", blurb = "", typeName = "",
+            year = "", area = "", remarks = "",
+        )
+        fallback("cmsSearch.stableId", wrongObject, { CmsSearchMerge.stableIdLegacy(shapeItem) }, { CmsSearchMerge.stableId(shapeItem) })
+        fallback("cmsSearch.gridKey", wrongObject, { CmsSearchMerge.gridKeyLegacy(shapeItem, 2) }, { CmsSearchMerge.gridKey(shapeItem, 2) })
+        fallback(
+            "cmsSearch.append",
+            wrongObject,
+            { CmsSearchMerge.appendLegacy(listOf(shapeItem), listOf(shapeItem)) },
+            { CmsSearchMerge.append(listOf(shapeItem), listOf(shapeItem)) },
+        )
+        fallback(
+            "cmsSearch.append",
+            JsonArray(listOf(JsonPrimitive(99))),
+            { CmsSearchMerge.appendLegacy(listOf(shapeItem), listOf(shapeItem)) },
+            { CmsSearchMerge.append(listOf(shapeItem), listOf(shapeItem)) },
+        )
+        val shapeDetail = CmsDetail(
+            item = shapeItem.copy(seriesId = "s", season = 1),
+            lines = emptyList(),
+            lineIndex = 0,
+            seriesId = "s",
+            season = 1,
+            seasons = listOf(shapeItem.copy(vodId = "2", name = "乙", seriesId = "s", season = 2)),
+        )
+        fallback("cmsSeasons.isVideoSeason", wrongObject, { CmsSeasons.isVideoSeasonLegacy(shapeItem) }, { CmsSeasons.isVideoSeason(shapeItem) })
+        fallback("cmsSeasons.sameSeries", wrongObject, { CmsSeasons.sameSeriesLegacy("s", shapeItem) }, { CmsSeasons.sameSeries("s", shapeItem) })
+        fallback("cmsSeasons.label", wrongObject, { CmsSeasons.labelLegacy(shapeItem) }, { CmsSeasons.label(shapeItem) })
+        fallback("cmsSeasons.query", wrongObject, { CmsSeasons.queryLegacy("示例 第2季") }, { CmsSeasons.query("示例 第2季") })
+        fallback("cmsSeasons.selectedIndex", wrongObject, { CmsSeasons.selectedIndexLegacy(listOf(shapeItem), "1") }, { CmsSeasons.selectedIndex(listOf(shapeItem), "1") })
+        fallback("cmsSeasons.options", wrongObject, { CmsSeasons.optionsLegacy(shapeDetail) }, { CmsSeasons.options(shapeDetail) })
+        fallback(
+            "cmsPlayCacheKey.stripClear",
+            wrongObject,
+            { CmsPlayCacheKey.stripClearLegacy("https://cdn/a${CmsPlayCacheKey.CLEAR_SUFFIX}") },
+            { CmsPlayCacheKey.stripClear("https://cdn/a${CmsPlayCacheKey.CLEAR_SUFFIX}") },
+        )
+        fallback(
+            "cmsPlayCacheKey.stripVolatileQuery",
+            wrongObject,
+            { CmsPlayCacheKey.stripVolatileQueryLegacy("https://cdn/a?sign=x&keep=1") },
+            { CmsPlayCacheKey.stripVolatileQuery("https://cdn/a?sign=x&keep=1") },
+        )
+        fallback(
+            "cmsPlayCacheKey.shouldPersist",
+            wrongObject,
+            { CmsPlayCacheKey.shouldPersistToDiskLegacy("https://cdn/a.mp4", "video/mp4", byteArrayOf(1, 2)) },
+            { CmsPlayCacheKey.shouldPersistToDisk("https://cdn/a.mp4", "video/mp4", byteArrayOf(1, 2)) },
+        )
+        val shapeUrl = "https://cdn.example/shape-key.mp4?sign=x"
+        CmsPlayCacheKey.forgetSource("shapecat")
+        val normBefore = HostBusinessNative.shapeFallbackCount()
+        HostBusinessNative.testCallOverride = { calledOp, _ ->
+            if (calledOp == "cmsPlayCacheKey.normalizeUrl") HostBusinessResult.Success(wrongObject) else null
+        }
+        try {
+            CmsPlayCacheKey.rememberEpisode(shapeUrl, "shapecat", "vod", 0, 1)
+            val id = "ep:shapecat\u0000vod\u00000\u00001"
+            assertEquals(id, CmsPlayCacheKey.stableLegacy(shapeUrl))
+            assertEquals(id, CmsPlayCacheKey.stable(shapeUrl))
+            assertTrue(HostBusinessNative.shapeFallbackCount() > normBefore)
+        } finally {
+            HostBusinessNative.testCallOverride = null
+            CmsPlayCacheKey.forgetSource("shapecat")
+        }
+        val headUrl = "https://cdn.example/shape-head.mp4"
+        CmsMediaHeadCache.clear()
+        CmsMediaHeadCache.put(headUrl, CmsMediaHeadCache.Entry(ByteArray(64) { it.toByte() }, totalLength = 1000L))
+        val headBefore = HostBusinessNative.shapeFallbackCount()
+        HostBusinessNative.testCallOverride = { calledOp, _ ->
+            if (calledOp == "cmsMediaHead.takePlan") HostBusinessResult.Success(wrongObject) else null
+        }
+        try {
+            val legacyEntry = CmsMediaHeadCache.takePrefixLegacy(headUrl, 0L, 16L)
+            val actualEntry = CmsMediaHeadCache.takePrefix(headUrl, 0L, 16L)
+            assertEquals(legacyEntry?.totalLength, actualEntry?.totalLength)
+            assertEquals(legacyEntry?.bytes?.toList(), actualEntry?.bytes?.toList())
+            assertTrue(HostBusinessNative.shapeFallbackCount() > headBefore)
+        } finally {
+            HostBusinessNative.testCallOverride = null
+            CmsMediaHeadCache.clear()
+        }
+        val hlsText = "#EXTM3U\n#EXTINF:1,\nseg.ts\n"
+        fallback(
+            "cmsHls.extractTargets",
+            wrongObject,
+            { CmsHlsPreheat.extractTargetsLegacy(hlsText, "https://cdn.example/a.m3u8", 2) },
+            { CmsHlsPreheat.extractTargets(hlsText, "https://cdn.example/a.m3u8", 2) },
+        )
+        fallback(
+            "cmsHls.guessType",
+            wrongObject,
+            { CmsHlsPreheat.guessTypeLegacy("https://cdn.example/a.ts", byteArrayOf(1)) },
+            { CmsHlsPreheat.guessType("https://cdn.example/a.ts", byteArrayOf(1)) },
+        )
+        val shapePlay = PluginPlayResult(url = "https://cdn.example/warm.mp4", headers = mapOf("X" to "1"))
+        val preheatBefore = HostBusinessNative.shapeFallbackCount()
+        HostBusinessNative.testCallOverride = { calledOp, _ ->
+            if (calledOp == "cmsPlayPreheat.planWarm") HostBusinessResult.Success(wrongObject) else null
+        }
+        try {
+            assertEquals(null, CmsPlayPreheat.warmPlan(shapePlay, "https://api.example", true))
+            assertTrue(HostBusinessNative.shapeFallbackCount() > preheatBefore)
+        } finally {
+            HostBusinessNative.testCallOverride = null
+        }
+        val parseKeyUrl = "https://cdn.example/shape-parse.mp4?sign=a"
+        CmsPlayPreheat.forgetSource("shapeparse")
+        CmsPlayCacheKey.forgetSource("shapeparse")
+        val parseBefore = HostBusinessNative.shapeFallbackCount()
+        HostBusinessNative.testCallOverride = { calledOp, _ ->
+            if (calledOp == "cmsPlayPreheat.parseCacheKey") HostBusinessResult.Success(wrongObject) else null
+        }
+        try {
+            CmsPlayPreheat.put("shapeparse\u0000vod\u00001\u00002\u0000token", PluginPlayResult(url = parseKeyUrl))
+            assertEquals("ep:shapeparse\u0000vod\u00001\u00002", CmsPlayCacheKey.stableLegacy(parseKeyUrl))
+            assertTrue(HostBusinessNative.shapeFallbackCount() > parseBefore)
+        } finally {
+            HostBusinessNative.testCallOverride = null
+            CmsPlayPreheat.forgetSource("shapeparse")
+            CmsPlayCacheKey.forgetSource("shapeparse")
+        }
+        fallback(
+            "cmsDiskRange.entryId",
+            wrongObject,
+            { CmsDiskRangeCache.entryIdLegacy("key", 1L) },
+            { CmsDiskRangeCache.entryId("key", 1L) },
+        )
+        fallback(
+            "neighbor.startupBytes",
+            wrongObject,
+            { NeighborStartup.bytesLegacy(1_000_000, true) },
+            { NeighborStartup.bytes(1_000_000, true) },
+        )
+        fallback(
+            "neighbor.hole",
+            JsonPrimitive("bad"),
+            { NeighborStartup.holeLegacy(10L, 100L) },
+            { NeighborStartup.hole(10L, 100L) },
+        )
+        val neighborTargets = listOf(NeighborTarget("https://b", 1, false), NeighborTarget("https://a", 1, true))
+        fallback(
+            "neighbor.httpOnly",
+            wrongObject,
+            { HttpNeighborPrefetch({}, {}).httpOnlyLegacy(neighborTargets) },
+            { HttpNeighborPrefetch({}, {}).httpOnly(neighborTargets) },
+        )
+        val planBefore = HostBusinessNative.shapeFallbackCount()
+        HostBusinessNative.testCallOverride = { calledOp, _ ->
+            if (calledOp == "neighbor.preloadPlan") HostBusinessResult.Success(wrongObject) else null
+        }
+        try {
+            assertEquals(null, NeighborPreloader.nativePreloadPlan(neighborTargets, emptyMap()))
+            assertTrue(HostBusinessNative.shapeFallbackCount() > planBefore)
+        } finally {
+            HostBusinessNative.testCallOverride = null
+        }
+
         // X
         val xUserRoot = json.parseToJsonElement(validXUser).jsonObject
         val xLinkedRoot = json.parseToJsonElement(validXLinked).jsonObject
@@ -420,6 +595,59 @@ class HostBusinessShapeFallbackTest {
             CmsImportPlan.shortHash("https://a")
             XCookiePaste.parse("auth_token=t; ct0=c", Instant.EPOCH)
             XCookiePaste.choose("", "t", "c", XSession("s", "c"), true, Instant.EPOCH)
+            val shapeItem = CmsItem(vodId = "1", name = "甲", pic = "", blurb = "", typeName = "", year = "", area = "", remarks = "")
+            CmsSearchMerge.stableId(shapeItem)
+            CmsSearchMerge.gridKey(shapeItem, 0)
+            CmsSearchMerge.append(listOf(shapeItem), listOf(shapeItem))
+            val shapeDetail = CmsDetail(
+                item = shapeItem.copy(seriesId = "s", season = 1),
+                lines = emptyList(),
+                lineIndex = 0,
+                seriesId = "s",
+                season = 1,
+                seasons = listOf(shapeItem.copy(vodId = "2", name = "乙", seriesId = "s", season = 2)),
+            )
+            CmsSeasons.isVideoSeason(shapeItem)
+            CmsSeasons.sameSeries("s", shapeItem)
+            CmsSeasons.label(shapeItem)
+            CmsSeasons.query("示例 第2季")
+            CmsSeasons.selectedIndex(listOf(shapeItem), "1")
+            CmsSeasons.options(shapeDetail)
+            CmsPlayCacheKey.stripClear("https://cdn/a${CmsPlayCacheKey.CLEAR_SUFFIX}")
+            CmsPlayCacheKey.stripVolatileQuery("https://cdn/a?sign=x&keep=1")
+            CmsPlayCacheKey.shouldPersistToDisk("https://cdn/a.mp4", "video/mp4", byteArrayOf(1, 2))
+            CmsPlayCacheKey.rememberEpisode("https://cdn.example/valid-key.mp4?sign=x", "validcat", "vod", 0, 1)
+            CmsPlayCacheKey.stable("https://cdn.example/valid-key.mp4?sign=y")
+            CmsPlayCacheKey.stripClear("https://cdn/a${CmsPlayCacheKey.CLEAR_SUFFIX}")
+            CmsPlayCacheKey.forgetSource("validcat")
+            CmsMediaHeadCache.clear()
+            CmsMediaHeadCache.put("https://cdn.example/valid-head.mp4", CmsMediaHeadCache.Entry(ByteArray(64), totalLength = 1000L))
+            CmsMediaHeadCache.takePrefix("https://cdn.example/valid-head.mp4", 0L, 16L)
+            CmsMediaHeadCache.takePrefix("https://cdn.example/valid-head.mp4", 100L, 16L)
+            CmsMediaHeadCache.clear()
+            CmsHlsPreheat.extractTargets("#EXTM3U\n#EXTINF:1,\nseg.ts\n", "https://cdn.example/a.m3u8", 2)
+            CmsHlsPreheat.guessType("https://cdn.example/a.ts", byteArrayOf(1))
+            CmsPlayPreheat.warmPlan(
+                PluginPlayResult(url = "https://cdn.example/valid-warm.mp4", headers = mapOf("X" to "1")),
+                "https://api.example",
+                true,
+            )
+            CmsPlayPreheat.warmPlan(
+                PluginPlayResult(url = "https://cdn.example/valid-warm.mp4", headers = emptyMap(), decrypt = CmsPlayDecrypt("mp4-cenc", ByteArray(16), ByteArray(16))),
+                "https://x.com",
+                true,
+            )
+            CmsPlayPreheat.put("validpre\u0000vod\u00001\u00002\u0000token", PluginPlayResult(url = "https://cdn.example/valid-pre.mp4"))
+            CmsPlayPreheat.forgetSource("validpre")
+            CmsPlayCacheKey.forgetSource("validpre")
+            CmsDiskRangeCache.entryId("key", 1L)
+            NeighborStartup.bytes(1_000_000, true)
+            NeighborStartup.hole(10L, 100L)
+            HttpNeighborPrefetch({}, {}).httpOnly(listOf(NeighborTarget("https://a", 1, true)))
+            NeighborPreloader.nativePreloadPlan(
+                listOf(NeighborTarget("https://a", 1, true)),
+                mapOf("Referer" to "https://ref.example/"),
+            )
 
             val xUserRoot = json.parseToJsonElement("""{"data":{"user":{"result":{"__typename":"User","rest_id":"1","core":{"screen_name":"@Demo"},"legacy":{}}}}}""").jsonObject
             val xLinkedRoot = json.parseToJsonElement("""{"data":{"tweetResult":{"result":{"__typename":"Tweet","rest_id":"1","legacy":{"full_text":"hi"}}}}}""").jsonObject

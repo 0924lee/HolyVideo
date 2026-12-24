@@ -25,3 +25,6 @@ pub mod catalog_export;
 pub mod cms_import;
 pub mod refs;
 pub mod x_cookie;
+pub mod cms_hls;
+pub mod cms_strategy;
+pub mod player_strategy;

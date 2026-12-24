@@ -1,17 +1,13 @@
 package com.holyvideo.app.player
 
-/**
- * How many bytes of an HTTP neighbor to put in the shared Media3 cache.
- *
- * The player built by GSY is Media3's default DefaultLoadControl:
- * playback does not start until about [PLAYER_START_MS] of media is buffered. A fixed 768KB
- * window is shorter than that at the high bitrates X stores for the default highest rung,
- * so the next swipe still waits on the network after the cache is "full".
- *
- * The next item gets a longer window than the previous one. Both are capped so a high
- * bitrate cannot turn one neighbor into a full-file download. Unknown bitrate keeps the
- * old 768KB floor instead of inventing a rate.
- */
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.expectLongValue
+import com.holyvideo.app.business.invalidShape
+import com.holyvideo.app.business.strictMap
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
 internal object NeighborStartup {
     const val FLOOR_BYTES = 768L * 1024L
     const val AHEAD_CAP_BYTES = 8L * 1024L * 1024L
@@ -30,6 +26,25 @@ internal object NeighborStartup {
     const val BEHIND_MS = 1_500L
 
     fun bytes(bitRate: Int, ahead: Boolean): Long {
+        when (val result = HostBusinessNative.call("neighbor.startupBytes", buildJsonObject {
+            put("bitRate", bitRate)
+            put("ahead", ahead)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("neighbor.startupBytes") { data ->
+                    val value = expectLongValue(data, "neighbor.startupBytes")
+                    if (value < 0L) invalidShape("neighbor.startupBytes=$value")
+                    value
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return bytesLegacy(bitRate, ahead)
+    }
+
+    internal fun bytesLegacy(bitRate: Int, ahead: Boolean): Long {
         val cap = if (ahead) AHEAD_CAP_BYTES else BEHIND_CAP_BYTES
         if (bitRate <= 0) return minOf(FLOOR_BYTES, cap)
         val windowMs = if (ahead) AHEAD_MS else BEHIND_MS
@@ -39,6 +54,25 @@ internal object NeighborStartup {
 
     /** Network bytes still required so [wanted] bytes from the start are in cache. */
     fun hole(cachedBytes: Long, wanted: Long): Long {
+        when (val result = HostBusinessNative.call("neighbor.hole", buildJsonObject {
+            put("cachedBytes", cachedBytes)
+            put("wanted", wanted)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("neighbor.hole") { data ->
+                    val value = expectLongValue(data, "neighbor.hole")
+                    if (value < 0L) invalidShape("neighbor.hole=$value")
+                    value
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return holeLegacy(cachedBytes, wanted)
+    }
+
+    internal fun holeLegacy(cachedBytes: Long, wanted: Long): Long {
         return (wanted - cachedBytes.coerceAtLeast(0L)).coerceAtLeast(0L)
     }
 }

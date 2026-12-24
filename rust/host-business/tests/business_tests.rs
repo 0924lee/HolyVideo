@@ -408,3 +408,166 @@ fn cms_import_plan_new_id_and_short_hash() {
     taken2.insert(format!("maccms.example.com.{}", cms_import::short_hash("a")));
     assert_eq!(cms_import::new_id("Example.com", "a", &mut taken2), format!("maccms.example.com.{}.2", cms_import::short_hash("a")));
 }
+
+#[test]
+fn cms_search_merge_and_seasons_strategies() {
+    use host_business::cms_strategy::{self, MergeItem};
+    use host_business::mac_cms::{CmsDetail, CmsItem};
+    let video = MergeItem { vod_id: "7".into(), name: "视频".into(), kind: String::new() };
+    let post = MergeItem { vod_id: "7".into(), name: "帖子".into(), kind: "post".into() };
+    assert_eq!(cms_strategy::stable_id(&video), "7");
+    assert_eq!(cms_strategy::stable_id(&post), "post:7");
+    assert_eq!(cms_strategy::grid_key(&MergeItem::default(), 2), "row-2");
+    let existing = vec![video.clone()];
+    let incoming = vec![video.clone(), post.clone(), MergeItem::default()];
+    assert_eq!(cms_strategy::append_indices(&existing, &incoming), vec![1, 2]);
+
+    assert_eq!(cms_strategy::season_query("示例 第2季"), "示例");
+    assert_eq!(cms_strategy::season_query("示例 Season 3"), "示例");
+    assert_eq!(cms_strategy::season_query("Sample S2"), "Sample");
+    assert_eq!(cms_strategy::season_query("FPS2"), "FPS2");
+    assert_eq!(cms_strategy::season_query("普通标题"), "普通标题");
+    assert_eq!(cms_strategy::season_query("第2季"), "第2季");
+    let base = CmsItem {
+        vod_id: "s2".into(),
+        name: "示例 第2季".into(),
+        stream: String::new(),
+        series_id: "series-9".into(),
+        season: 2,
+        ..Default::default()
+    };
+    let s1 = CmsItem { vod_id: "s1".into(), name: "示例 第1季".into(), series_id: "series-9".into(), season: 1, ..Default::default() };
+    let s3 = CmsItem { vod_id: "s3".into(), name: "示例 第3季".into(), series_id: "series-9".into(), season: 3, ..Default::default() };
+    let other = CmsItem { vod_id: "x".into(), name: "别的".into(), series_id: "other".into(), season: 1, ..Default::default() };
+    let post_item = CmsItem { vod_id: "p".into(), name: "帖子".into(), kind: "post".into(), series_id: "series-9".into(), season: 4, ..Default::default() };
+    let detail = CmsDetail {
+        item: base.clone(),
+        series_id: "series-9".into(),
+        season: 2,
+        seasons: vec![s1, base.clone()],
+        related: vec![s3, other, post_item],
+        ..Default::default()
+    };
+    let options = cms_strategy::season_options(&cms_strategy::SeasonsOptionsInput { detail, extra: vec![] });
+    assert_eq!(options.iter().map(|i| i.vod_id.as_str()).collect::<Vec<_>>(), vec!["s1", "s2", "s3"]);
+    assert_eq!(cms_strategy::season_label(&options[0]), "第1季");
+    assert_eq!(cms_strategy::season_selected_index(&["s1".into(), "s2".into()], "s2"), 1);
+    assert_eq!(cms_strategy::season_selected_index(&[], "x"), 0);
+}
+
+#[test]
+fn cms_cache_key_head_hls_and_preheat_strategies() {
+    use host_business::cms_hls;
+    use host_business::cms_strategy;
+    assert_eq!(
+        cms_strategy::strip_volatile_query("https://cdn.example/a/b.mp4?sign=abc&Expires=99&keep=1"),
+        "https://cdn.example/a/b.mp4?keep=1"
+    );
+    let normalized = cms_strategy::normalize_url("https://cdn.example/a.mp4?sign=abc");
+    assert!(!normalized.clear);
+    assert_eq!(normalized.stripped, "https://cdn.example/a.mp4");
+    let clear = cms_strategy::normalize_url(&format!("https://cdn.example/a.mp4?sign=abc{}", cms_strategy::CLEAR_SUFFIX));
+    assert!(clear.clear);
+    assert_eq!(clear.base, "https://cdn.example/a.mp4?sign=abc");
+    let live = "#EXTM3U\n#EXTINF:1,\na.ts\n".as_bytes();
+    assert!(!cms_strategy::should_persist_to_disk("https://x/live.m3u8", "application/vnd.apple.mpegurl", live));
+    let vod = "#EXTM3U\n#EXT-X-ENDLIST\n".as_bytes();
+    assert!(cms_strategy::should_persist_to_disk("https://x/vod.m3u8", "application/vnd.apple.mpegurl", vod));
+    assert!(cms_strategy::should_persist_to_disk("https://x/a.mp4", "video/mp4", b"abc"));
+    assert_eq!(cms_strategy::disk_entry_id("key", 0).len(), 64);
+
+    let plan = cms_strategy::head_take_plan(0, 256, true, 1024, 2 * 1024 * 1024, 32 * 1024 * 1024);
+    assert!(plan.use_head);
+    assert_eq!((plan.from, plan.want), (0, 256));
+    let miss = cms_strategy::head_take_plan(2000, 10, true, 1024, 2 * 1024 * 1024, 32 * 1024 * 1024);
+    assert!(!miss.use_head);
+    assert_eq!(miss.range_limit, 10);
+    let parsed = cms_strategy::parse_cache_key("src\u{0}vod\u{0}2\u{0}3\u{0}token").unwrap();
+    assert_eq!((parsed.catalog_id.as_str(), parsed.vod_id.as_str(), parsed.line_index, parsed.episode_index), ("src", "vod", 2, 3));
+    assert!(cms_strategy::parse_cache_key("short\u{0}key").is_none());
+    let merged = cms_strategy::merge_warm_headers(
+        &[("Range".into(), "bytes=0-".into()), ("Referer".into(), "https://a".into()), ("X".into(), "1".into())],
+        &[("Host".into(), "h".into()), ("Referer".into(), "https://b".into()), ("Empty".into(), " ".into())],
+    );
+    let merged_pairs: Vec<(String, String)> = merged.into_iter().map(|h| (h.name, h.value)).collect();
+    assert_eq!(merged_pairs, vec![("Referer".into(), "https://b".into()), ("X".into(), "1".into())]);
+    let warm = cms_strategy::plan_warm(
+        "https://cdn.example/a.m3u8",
+        None,
+        0,
+        "https://api.example",
+        true,
+        &[],
+        &[],
+    );
+    assert!(warm.use_browser);
+    assert_eq!(warm.mode, "hls");
+    let warm = cms_strategy::plan_warm(
+        "https://cdn.example/play",
+        None,
+        0,
+        "https://x.com",
+        true,
+        &[],
+        &[],
+    );
+    assert!(!warm.use_browser);
+    assert_eq!(warm.mode, "hlsAndHead");
+    let warm = cms_strategy::plan_warm(
+        "https://cdn.example/a.mp4",
+        Some("mp4-cenc"),
+        16,
+        "https://api.example",
+        false,
+        &[],
+        &[],
+    );
+    assert_eq!(warm.mode, "cenc");
+
+    let media = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-KEY:METHOD=AES-128,URI=\"keys/1.key\",IV=0x1\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4.0,\nseg0.ts\n#EXTINF:4.0,\nseg1.ts\n#EXTINF:4.0,\nseg2.ts\n";
+    let targets = cms_hls::extract_targets(media, "https://cdn.example/vod/index.m3u8", 2);
+    assert_eq!(targets.variant_url, None);
+    assert_eq!(targets.asset_urls, vec![
+        "https://cdn.example/vod/keys/1.key",
+        "https://cdn.example/vod/init.mp4",
+        "https://cdn.example/vod/seg0.ts",
+        "https://cdn.example/vod/seg1.ts",
+    ]);
+    assert_eq!(targets.segment_urls.len(), 3);
+    let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\nhi.m3u8\n";
+    let targets = cms_hls::extract_targets(master, "https://cdn.example/master.m3u8", 6);
+    assert_eq!(targets.variant_url.as_deref(), Some("https://cdn.example/low.m3u8"));
+    assert!(targets.asset_urls.is_empty());
+    assert_eq!(cms_hls::guess_type("https://cdn/play", true), "application/vnd.apple.mpegurl");
+    assert_eq!(cms_hls::guess_type("https://cdn/a.ts", false), "video/mp2t");
+}
+
+#[test]
+fn player_neighbor_strategies() {
+    use host_business::player_strategy::{self, NeighborTarget};
+    assert_eq!(player_strategy::startup_bytes(0, true), 768 * 1024);
+    assert_eq!(player_strategy::startup_bytes(40_000_000, true), 8 * 1024 * 1024);
+    assert_eq!(player_strategy::startup_bytes(10_000_000, false), 10_000_000i64 * 1500 / 8000);
+    assert_eq!(player_strategy::startup_hole(100, 500), 400);
+    assert_eq!(player_strategy::startup_hole(-5, 500), 500);
+    let targets = vec![
+        NeighborTarget { url: "holyvideo-tg://1".into(), bit_rate: 0, ahead: true },
+        NeighborTarget { url: "https://b".into(), bit_rate: 1000, ahead: false },
+        NeighborTarget { url: "https://a".into(), bit_rate: 1000, ahead: true },
+        NeighborTarget { url: "https://a".into(), bit_rate: 2000, ahead: true },
+        NeighborTarget { url: "https://b".into(), bit_rate: 2000, ahead: false },
+    ];
+    let ordered = player_strategy::http_only(&targets);
+    assert_eq!(ordered.iter().map(|t| t.url.as_str()).collect::<Vec<_>>(), vec!["https://a", "https://b"]);
+    let headers = vec![
+        ("User-Agent".to_string(), "Custom".to_string()),
+        ("Referer".to_string(), "https://ref".to_string()),
+        ("allowCrossProtocolRedirects".to_string(), "true".to_string()),
+    ];
+    let plan = player_strategy::preload_plan(&targets, &headers, "Default");
+    assert_eq!(plan.agent, "Custom");
+    assert_eq!(plan.request_headers.len(), 1);
+    assert_eq!(plan.request_headers[0].name, "Referer");
+    assert_eq!(plan.ordered[0].url, "https://a");
+    assert_eq!(plan.ordered[0].length, player_strategy::startup_bytes(1000, true));
+}

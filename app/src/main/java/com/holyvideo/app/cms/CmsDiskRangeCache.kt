@@ -1,6 +1,13 @@
 package com.holyvideo.app.cms
 
 import android.content.Context
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.expectStringValue
+import com.holyvideo.app.business.invalidShape
+import com.holyvideo.app.business.strictMap
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -271,7 +278,26 @@ internal object CmsDiskRangeCache {
         }
     }
 
-    private fun entryId(stableKey: String, start: Long): String {
+    internal fun entryId(stableKey: String, start: Long): String {
+        when (val result = HostBusinessNative.call("cmsDiskRange.entryId", buildJsonObject {
+            put("stableKey", stableKey)
+            put("start", start)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("cmsDiskRange.entryId") { data ->
+                    val id = expectStringValue(data, "cmsDiskRange.entryId")
+                    if (!id.matches(Regex("[0-9a-f]{64}"))) invalidShape("cmsDiskRange.entryId=$id")
+                    id
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return entryIdLegacy(stableKey, start)
+    }
+
+    internal fun entryIdLegacy(stableKey: String, start: Long): String {
         val digest = MessageDigest.getInstance("SHA-256")
             .digest("$stableKey|$start".toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { b -> "%02x".format(b) }
