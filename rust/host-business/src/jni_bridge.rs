@@ -1,0 +1,556 @@
+use crate::catalog_joiner;
+use crate::catalog_models::{ClipBuild, FeedClip, ParsedFile, PostRecord, SourceDocument};
+use crate::catalog_parsers;
+use crate::catalog_source;
+use crate::cms_directory;
+use crate::cover_cipher;
+use crate::error::{BizError, BizResult, ErrorKind};
+use crate::import_router;
+use crate::mac_cms;
+use crate::plugin_package;
+use crate::plugin_pages;
+use crate::plugin_play;
+use crate::share_code;
+use crate::source_variants::{self, QualityTier, SourceVariant};
+use crate::subscription;
+use crate::x_catalog_writer;
+use crate::x_handles;
+use crate::x_safety;
+use crate::x_timeline;
+use jni::objects::{JByteArray, JClass, JString};
+use jni::sys::{jbyteArray, jstring};
+use jni::JNIEnv;
+use serde_json::{Map, Value};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+fn envelope_ok(data: Value) -> String {
+    let mut map = Map::new();
+    map.insert("ok".into(), Value::Bool(true));
+    map.insert("data".into(), data);
+    Value::Object(map).to_string()
+}
+
+fn envelope_err(error: &BizError) -> String {
+    let mut map = Map::new();
+    map.insert("ok".into(), Value::Bool(false));
+    map.insert("kind".into(), Value::String(error_kind_name(error.kind).into()));
+    map.insert("message".into(), Value::String(error.message.clone()));
+    Value::Object(map).to_string()
+}
+
+fn error_kind_name(kind: ErrorKind) -> &'static str {
+    match kind {
+        ErrorKind::PluginInput => "pluginInput",
+        ErrorKind::CmsNotJson => "cmsNotJson",
+        ErrorKind::CmsHtml => "cmsHtml",
+        ErrorKind::CmsProtocol => "cmsProtocol",
+        ErrorKind::CmsNoPlayable => "cmsNoPlayable",
+        ErrorKind::CmsRejected => "cmsRejected",
+        ErrorKind::IllegalArgument => "illegalArgument",
+        ErrorKind::XCollect => "xCollect",
+        ErrorKind::Fallback => "fallback",
+        ErrorKind::Native => "native",
+    }
+}
+
+fn payload_str<'a>(payload: &'a Value, key: &str) -> &'a str {
+    payload.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+fn payload_bool(payload: &Value, key: &str) -> bool {
+    payload.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn dispatch(op: &str, payload: &Value) -> BizResult<Value> {
+    match op {
+        "share.decode" => {
+            let json = share_code::decode(payload_str(payload, "text"))?;
+            Ok(Value::String(json))
+        }
+        "share.decodeBody" => {
+            let json = share_code::decode_body(payload_str(payload, "body"))?;
+            Ok(Value::String(json))
+        }
+        "import.route" => {
+            let decision = import_router::route(payload_str(payload, "raw"))?;
+            Ok(serde_json::to_value(decision).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "subscription.looksLike" => {
+            let result = subscription::looks_like(payload_str(payload, "text"))?;
+            Ok(Value::Bool(result))
+        }
+        "subscription.parse" => {
+            let result = subscription::parse(payload_str(payload, "text"), payload_bool(payload, "allowHttp"))?;
+            Ok(serde_json::to_value(result).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "subscription.merge" => {
+            let texts: Vec<String> = payload
+                .get("texts")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let result = subscription::merge(&texts, payload_bool(payload, "allowHttp"))?;
+            Ok(serde_json::to_value(result).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "pluginPackage.looksLikePackage" => {
+            Ok(Value::Bool(plugin_package::looks_like_package(payload_str(payload, "text"))?))
+        }
+        "pluginPackage.looksLikeBundle" => {
+            Ok(Value::Bool(plugin_package::looks_like_bundle(payload_str(payload, "text"))?))
+        }
+        "pluginPackage.parse" => {
+            let document = plugin_package::parse_document(payload_str(payload, "text"))?;
+            Ok(serde_json::to_value(document).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "pluginPackage.parseBundle" => {
+            let (documents, skipped) = plugin_package::parse_bundle(payload_str(payload, "text"))?;
+            let mut map = Map::new();
+            map.insert(
+                "documents".into(),
+                serde_json::to_value(documents).map_err(|e| BizError::native(e.to_string()))?,
+            );
+            map.insert(
+                "skipped".into(),
+                Value::Array(skipped.into_iter().map(Value::String).collect()),
+            );
+            Ok(Value::Object(map))
+        }
+        "catalog.parseFile" => {
+            let parsed = catalog_parsers::parse_file(
+                payload_str(payload, "fileName"),
+                payload_str(payload, "text"),
+            )?;
+            Ok(serde_json::to_value(parsed).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "catalog.parseJson" => {
+            let parsed = catalog_parsers::parse_json(
+                payload_str(payload, "fileName"),
+                payload_str(payload, "text"),
+            )?;
+            Ok(serde_json::to_value(parsed).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "catalog.parseMarkdown" => {
+            let parsed = catalog_parsers::parse_markdown(
+                payload_str(payload, "fileName"),
+                payload_str(payload, "text"),
+            );
+            Ok(serde_json::to_value(parsed).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "catalog.parseCsv" => {
+            let parsed = catalog_parsers::parse_csv(
+                payload_str(payload, "fileName"),
+                payload_str(payload, "text"),
+            );
+            Ok(serde_json::to_value(parsed).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "catalog.parseCsvRows" => {
+            let rows = catalog_parsers::parse_csv_rows(payload_str(payload, "text"));
+            let value = Value::Array(
+                rows.into_iter()
+                    .map(|row| Value::Array(row.into_iter().map(Value::String).collect()))
+                    .collect(),
+            );
+            Ok(value)
+        }
+        "catalog.suggestName" => {
+            let posts: Vec<PostRecord> = serde_json::from_value(
+                payload.get("posts").cloned().unwrap_or(Value::Array(Vec::new())),
+            )
+            .map_err(|e| BizError::native(format!("posts payload: {}", e)))?;
+            Ok(Value::String(catalog_parsers::suggest_name(
+                payload_str(payload, "fileName"),
+                &posts,
+                payload_str(payload, "metaName"),
+            )))
+        }
+        "catalog.groupName" => {
+            let posts: Vec<PostRecord> = serde_json::from_value(
+                payload.get("posts").cloned().unwrap_or(Value::Array(Vec::new())),
+            )
+            .map_err(|e| BizError::native(format!("posts payload: {}", e)))?;
+            Ok(Value::String(catalog_parsers::group_name(&posts)))
+        }
+        "catalog.canonicalPostUrl" => Ok(Value::String(catalog_parsers::canonical_post_url(
+            payload_str(payload, "account"),
+            payload_str(payload, "postId"),
+            payload_str(payload, "raw"),
+        ))),
+        "catalog.parseStatus" => {
+            let parsed = catalog_parsers::parse_status(payload_str(payload, "raw"));
+            Ok(match parsed {
+                Some((user, id)) => Value::Array(vec![Value::String(user), Value::String(id)]),
+                None => Value::Null,
+            })
+        }
+        "catalogSource.resolve" => {
+            let found = catalog_source::resolve_from_payload(payload)?;
+            Ok(serde_json::to_value(found).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "catalogSource.configure" => {
+            let found = catalog_source::configure(payload_str(payload, "raw"))?;
+            Ok(serde_json::to_value(found).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "catalogSource.label" => {
+            let handles: Vec<String> = payload
+                .get("handles")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+                .unwrap_or_default();
+            Ok(Value::String(catalog_source::label(
+                payload_str(payload, "platform"),
+                &handles,
+            )))
+        }
+        "catalogSource.encodeAccounts" => {
+            let handles: Vec<String> = payload
+                .get("handles")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+                .unwrap_or_default();
+            Ok(Value::String(catalog_source::encode_accounts(&handles)))
+        }
+        "catalogSource.decodeAccounts" => {
+            let handles = catalog_source::decode_accounts(payload_str(payload, "raw"));
+            Ok(Value::Array(handles.into_iter().map(Value::String).collect()))
+        }
+        "catalogJoiner.build" => {
+            let build = catalog_joiner::build_from_payload(payload)?;
+            Ok(serde_json::to_value(build).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "catalogJoiner.indexOf" => {
+            let index = catalog_joiner::index_from_payload(payload)?;
+            let mut entries = Vec::new();
+            for (post_id, assets) in index {
+                let mut map = Map::new();
+                map.insert("postId".into(), Value::String(post_id));
+                map.insert(
+                    "assets".into(),
+                    serde_json::to_value(assets).map_err(|e| BizError::native(e.to_string()))?,
+                );
+                entries.push(Value::Object(map));
+            }
+            Ok(Value::Array(entries))
+        }
+        "catalogJoiner.newestFirst" => {
+            let clips: Vec<FeedClip> = serde_json::from_value(
+                payload.get("clips").cloned().unwrap_or(Value::Array(Vec::new())),
+            )
+            .map_err(|e| BizError::native(format!("clips payload: {}", e)))?;
+            let out = catalog_joiner::newest_first(&clips);
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "sourceVariants.normalize" => source_variants::normalize_json(payload),
+        "sourceVariants.cleanLabel" => Ok(Value::String(source_variants::clean_label(payload_str(
+            payload, "raw",
+        )))),
+        "sourceVariants.encode" => {
+            let variants: Vec<SourceVariant> = serde_json::from_value(
+                payload.get("variants").cloned().unwrap_or(Value::Array(Vec::new())),
+            )
+            .map_err(|e| BizError::native(format!("variants payload: {}", e)))?;
+            Ok(Value::String(source_variants::encode(&variants)))
+        }
+        "sourceVariants.decode" => {
+            let raw = payload.get("raw").and_then(Value::as_str);
+            let out = source_variants::decode(raw);
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "sourceVariants.select" | "sourceVariants.choose" => {
+            let variants: Vec<SourceVariant> = serde_json::from_value(
+                payload.get("variants").cloned().unwrap_or(Value::Array(Vec::new())),
+            )
+            .map_err(|e| BizError::native(format!("variants payload: {}", e)))?;
+            let tier: QualityTier = serde_json::from_value(
+                payload.get("tier").cloned().unwrap_or(Value::Null),
+            )
+            .unwrap_or_else(|_| QualityTier::highest());
+            let out = if op == "sourceVariants.select" {
+                source_variants::select(&variants, &tier)
+            } else {
+                source_variants::choose(&variants, &tier)
+            };
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "pluginPages.page" => {
+            let out = plugin_pages::page(
+                payload_str(payload, "text"),
+                payload.get("fallbackPage").and_then(Value::as_i64).unwrap_or(1) as i32,
+                payload_bool(payload, "albums"),
+            )?;
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "pluginPages.works" => {
+            let out = plugin_pages::works(
+                payload_str(payload, "text"),
+                payload.get("fallbackPage").and_then(Value::as_i64).unwrap_or(1) as i32,
+            )?;
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "pluginPages.detail" => {
+            let out = plugin_pages::detail(payload_str(payload, "text"), payload_str(payload, "vodId"))?;
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "pluginPages.comments" => {
+            let out = plugin_pages::comments(
+                payload_str(payload, "text"),
+                payload.get("episode").and_then(Value::as_i64).unwrap_or(1) as i32,
+            )?;
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "pluginPages.segments" => {
+            let out = plugin_pages::segments(payload_str(payload, "text"))?;
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "pluginPages.attachPlayback" => {
+            let detail: crate::mac_cms::CmsDetail =
+                serde_json::from_value(payload.get("detail").cloned().unwrap_or(Value::Null))
+                    .map_err(|e| BizError::native(format!("detail payload: {}", e)))?;
+            let out = plugin_pages::attach_playback(
+                &detail,
+                payload_str(payload, "postPayload"),
+                payload_str(payload, "playbackPayload"),
+                payload_str(payload, "origin"),
+            )?;
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "pluginPages.body" => {
+            let out = plugin_pages::body(payload_str(payload, "html"));
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "pluginPages.prose" => Ok(Value::String(plugin_pages::prose(
+            payload_str(payload, "blurb"),
+            payload_str(payload, "body"),
+        ))),
+        "pluginPages.playbackUrl" => {
+            Ok(Value::String(plugin_pages::playback_url(payload_str(payload, "text"))?))
+        }
+        "pluginPages.runtimeCategories" => {
+            let out = plugin_pages::runtime_categories(payload_str(payload, "text"))?;
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "pluginPages.tags" => {
+            let out = plugin_pages::tags(payload_str(payload, "text"))?;
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "pluginPages.searchHot" => {
+            let out = plugin_pages::search_hot(payload_str(payload, "text"))?;
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "pluginPages.authorDirectory" => {
+            let out = plugin_pages::author_directory(payload_str(payload, "text"))?;
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "pluginPages.tagDirectory" => {
+            let out = plugin_pages::tag_directory(payload_str(payload, "text"))?;
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "pluginPages.related" => {
+            let out = plugin_pages::related(payload_str(payload, "text"))?;
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "pluginPages.mirrors" => {
+            let out = plugin_pages::mirrors(payload_str(payload, "text"))?;
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "pluginPages.withCoversPage" => {
+            let page: crate::mac_cms::CmsPage =
+                serde_json::from_value(payload.get("page").cloned().unwrap_or(Value::Null))
+                    .map_err(|e| BizError::native(format!("page payload: {}", e)))?;
+            let out = plugin_pages::with_covers_page(&page, payload_str(payload, "origin"));
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "pluginPages.withCoversDetail" => {
+            let detail: crate::mac_cms::CmsDetail =
+                serde_json::from_value(payload.get("detail").cloned().unwrap_or(Value::Null))
+                    .map_err(|e| BizError::native(format!("detail payload: {}", e)))?;
+            let out = plugin_pages::with_covers_detail(&detail, payload_str(payload, "origin"));
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "pluginPages.withCoversItems" => {
+            let items: Vec<crate::mac_cms::CmsItem> =
+                serde_json::from_value(payload.get("items").cloned().unwrap_or(Value::Array(Vec::new())))
+                    .map_err(|e| BizError::native(format!("items payload: {}", e)))?;
+            let out = plugin_pages::with_covers_items(&items, payload_str(payload, "origin"));
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "pluginInline.register" => {
+            let out = plugin_play::register_from_payload(payload)?;
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "pluginPlay.parse" => {
+            let out = plugin_play::parse_from_payload(payload)?;
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "macCms.categories" => {
+            let out = mac_cms::categories(payload_str(payload, "text"))?;
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "macCms.page" => {
+            let out = mac_cms::page(payload_str(payload, "text"), payload_str(payload, "api"))?;
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "macCms.detail" => {
+            let out = mac_cms::detail(
+                payload_str(payload, "text"),
+                payload_str(payload, "api"),
+                payload_str(payload, "vodId"),
+            )?;
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "cmsDirectoryCache.writeTags" => {
+            let directory: cms_directory::CmsTagDirectory = serde_json::from_value(
+                payload.get("directory").cloned().unwrap_or(Value::Null),
+            )
+            .map_err(|e| BizError::native(format!("tags directory payload: {}", e)))?;
+            Ok(Value::String(cms_directory::write_tags(&directory)))
+        }
+        "cmsDirectoryCache.readTags" => {
+            let out = cms_directory::read_tags(payload_str(payload, "payload"))?;
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "cmsDirectoryCache.writeAuthors" => {
+            let directory: cms_directory::CmsAuthorDirectory = serde_json::from_value(
+                payload.get("directory").cloned().unwrap_or(Value::Null),
+            )
+            .map_err(|e| BizError::native(format!("authors directory payload: {}", e)))?;
+            Ok(Value::String(cms_directory::write_authors(&directory)))
+        }
+        "cmsDirectoryCache.readAuthors" => {
+            let out = cms_directory::read_authors(payload_str(payload, "payload"))?;
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "xTimeline.user" => {
+            let root = x_timeline::parse_root_object(payload)?;
+            let user = x_timeline::user(&root)?;
+            Ok(serde_json::to_value(user).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "xTimeline.page" => {
+            let root = x_timeline::parse_root_element(payload)?;
+            let result = x_timeline::page(&root, payload_bool(payload, "includeNestedReposts"))?;
+            Ok(serde_json::to_value(result).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "xTimeline.linkedTweet" => {
+            let root = x_timeline::parse_root_object(payload)?;
+            let result = x_timeline::linked_tweet(&root)?;
+            Ok(serde_json::to_value(result).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "xHandles.normalize" => {
+            Ok(Value::String(x_handles::normalize(payload_str(payload, "raw"))?))
+        }
+        "xHandles.userId" => Ok(Value::String(x_handles::user_id(payload_str(payload, "raw"))?)),
+        "xSafety.disallowed" => {
+            let parts: Vec<String> = payload
+                .get("parts")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+                .unwrap_or_default();
+            let refs: Vec<&str> = parts.iter().map(|s| s.as_str()).collect();
+            Ok(Value::Bool(x_safety::disallowed(&refs)))
+        }
+        "xCatalogWriter.build" => {
+            let draft = x_catalog_writer::build_from_payload(payload)?;
+            Ok(serde_json::to_value(draft).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "coverCipher.material" => {
+            let bytes = cover_cipher::material(payload_str(payload, "raw"))?;
+            Ok(Value::Array(bytes.into_iter().map(|b| Value::from(b as i64)).collect()))
+        }
+        _ => Err(BizError::native(format!("unknown host business op: {}", op))),
+    }
+}
+
+fn return_string(env: &mut JNIEnv, text: String) -> jstring {
+    env.new_string(text)
+        .map(|value| value.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_holyvideo_app_business_HostBusinessNative_nativeCall<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    op: JString<'local>,
+    payload: JString<'local>,
+) -> jstring {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let op: String = match env.get_string(&op) {
+            Ok(value) => value.into(),
+            Err(_) => return None,
+        };
+        let payload_text: String = match env.get_string(&payload) {
+            Ok(value) => value.into(),
+            Err(_) => return None,
+        };
+        let payload_value: Value = match serde_json::from_str(&payload_text) {
+            Ok(value) => value,
+            Err(error) => {
+                let err = BizError::native(format!("payload json: {}", error));
+                return Some(envelope_err(&err));
+            }
+        };
+        match dispatch(&op, &payload_value) {
+            Ok(data) => Some(envelope_ok(data)),
+            Err(error) => Some(envelope_err(&error)),
+        }
+    }));
+    match outcome {
+        Ok(Some(text)) => return_string(&mut env, text),
+        Ok(None) => std::ptr::null_mut(),
+        Err(_) => {
+            let err = BizError::native("host business panic");
+            return_string(&mut env, envelope_err(&err))
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_holyvideo_app_business_HostBusinessNative_nativeDecryptCover<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    encrypted: JByteArray<'local>,
+    algorithm: JString<'local>,
+    key: JString<'local>,
+    iv: JString<'local>,
+) -> jbyteArray {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let bytes = match env.convert_byte_array(&encrypted) {
+            Ok(bytes) => bytes,
+            Err(_) => return Ok(None),
+        };
+        let algorithm: String = match env.get_string(&algorithm) {
+            Ok(value) => value.into(),
+            Err(_) => return Ok(None),
+        };
+        let key: String = match env.get_string(&key) {
+            Ok(value) => value.into(),
+            Err(_) => return Ok(None),
+        };
+        let iv: String = match env.get_string(&iv) {
+            Ok(value) => value.into(),
+            Err(_) => return Ok(None),
+        };
+        let plain = cover_cipher::decrypt(&bytes, &algorithm, &key, &iv)?;
+        Ok::<Option<Vec<u8>>, BizError>(Some(plain))
+    }));
+    match outcome {
+        Ok(Ok(Some(plain))) => match env.byte_array_from_slice(&plain) {
+            Ok(array) => array.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        },
+        Ok(Ok(None)) => std::ptr::null_mut(),
+        Ok(Err(error)) => {
+            let _ = env.throw_new("java/lang/IllegalArgumentException", error.message);
+            std::ptr::null_mut()
+        }
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+// Expose types for unit tests in other modules without warnings.
+#[allow(dead_code)]
+fn _keep_types(_: Option<ClipBuild>, _: Option<ParsedFile>, _: Option<SourceDocument>) {}

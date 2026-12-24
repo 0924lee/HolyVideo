@@ -20,6 +20,7 @@ cookies.txt
 accounts.db
 tools/x-catalog/.venv/
 rust/cms-tls/target/
+rust/host-business/target/
 
 # Kotlin compiler session caches.
 .kotlin/

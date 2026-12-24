@@ -1,7 +1,15 @@
 package com.holyvideo.app.xcollect
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.toXLinkedTweet
+import com.holyvideo.app.business.toXTimelinePage
+import com.holyvideo.app.business.toXUserProfile
 import com.holyvideo.app.catalog.SourceVariant
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
@@ -57,6 +65,15 @@ internal object XTimeline {
     )
 
     fun user(root: JsonObject): XUserProfile? {
+        when (val outcome = HostBusinessNative.call("xTimeline.user", buildJsonObject { put("root", root.toString()) })) {
+            is HostBusinessResult.Success -> return outcome.data.takeUnless { it is JsonNull }?.let(::toXUserProfile)
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return userLegacy(root)
+    }
+
+    internal fun userLegacy(root: JsonObject): XUserProfile? {
         val result = root.obj("data")?.obj("user")?.obj("result") ?: return null
         if (result.str("__typename") == "UserUnavailable") return null
         val legacy = result.obj("legacy")
@@ -70,6 +87,18 @@ internal object XTimeline {
     }
 
     fun page(root: JsonElement, includeNestedReposts: Boolean = false): XTimelinePage {
+        when (val outcome = HostBusinessNative.call("xTimeline.page", buildJsonObject {
+            put("root", root.toString())
+            put("includeNestedReposts", includeNestedReposts)
+        })) {
+            is HostBusinessResult.Success -> return toXTimelinePage(outcome.data)
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return pageLegacy(root, includeNestedReposts)
+    }
+
+    internal fun pageLegacy(root: JsonElement, includeNestedReposts: Boolean = false): XTimelinePage {
         val posts = mutableListOf<XRawPost>()
         var cursor: String? = null
         fun walk(element: JsonElement, insideQuote: Boolean) {
@@ -164,6 +193,15 @@ internal object XTimeline {
      * TweetWithVisibilityResults, be a retweet, or only quote the post with the video.
      */
     fun linkedTweet(root: JsonObject): XLinkedTweet? {
+        when (val outcome = HostBusinessNative.call("xTimeline.linkedTweet", buildJsonObject { put("root", root.toString()) })) {
+            is HostBusinessResult.Success -> return outcome.data.takeUnless { it is JsonNull }?.let(::toXLinkedTweet)
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return linkedTweetLegacy(root)
+    }
+
+    internal fun linkedTweetLegacy(root: JsonObject): XLinkedTweet? {
         val result = root.obj("data")?.obj("tweetResult")?.obj("result") ?: return null
         val tweet = unwrapTweet(result) ?: return null
         if (isUnavailable(tweet)) return null

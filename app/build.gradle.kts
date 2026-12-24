@@ -1,3 +1,5 @@
+import org.gradle.api.tasks.testing.Test
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -97,11 +99,15 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
         unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.maxHeapSize = "2g"
+        }
     }
 
     sourceSets.named("main") {
         jniLibs.srcDir("build/cms-tls/jniLibs")
         jniLibs.srcDir("build/plugin-qjs/jniLibs")
+        jniLibs.srcDir("build/host-business/jniLibs")
         // 移植的 Hentai-Park Rust 核心：libpark_ffi.so 与 uniffi 生成的 Kotlin 绑定。
         jniLibs.srcDir(file("build/generated/leepark-native/jniLibs"))
         kotlin.directories.add(file("build/generated/leepark-native/kotlin").absolutePath)
@@ -198,6 +204,32 @@ val buildCmsTls = tasks.register<Exec>("buildCmsTls") {
     outputs.dir(layout.buildDirectory.dir("cms-tls/jniLibs"))
 }
 
+val buildHostBusiness = tasks.register<Exec>("buildHostBusiness") {
+    val script = rootProject.layout.projectDirectory.file("rust/host-business/build-android.sh")
+    commandLine("bash", script.asFile.absolutePath, "android")
+    workingDir(rootProject.layout.projectDirectory)
+    environment("ANDROID_HOME", System.getenv("ANDROID_HOME") ?: "/workspace/android-sdk")
+    environment("ANDROID_SDK_ROOT", System.getenv("ANDROID_SDK_ROOT") ?: System.getenv("ANDROID_HOME") ?: "/workspace/android-sdk")
+    inputs.file(script)
+    inputs.dir(rootProject.layout.projectDirectory.dir("rust/host-business/src"))
+    inputs.file(rootProject.layout.projectDirectory.file("rust/host-business/Cargo.toml"))
+    inputs.file(rootProject.layout.projectDirectory.file("rust/host-business/Cargo.lock"))
+    inputs.file(rootProject.layout.projectDirectory.file("rust/host-business/rust-toolchain.toml"))
+    outputs.dir(layout.buildDirectory.dir("host-business/jniLibs"))
+}
+
+val buildHostBusinessHost = tasks.register<Exec>("buildHostBusinessHost") {
+    val script = rootProject.layout.projectDirectory.file("rust/host-business/build-android.sh")
+    commandLine("bash", script.asFile.absolutePath, "host")
+    workingDir(rootProject.layout.projectDirectory)
+    inputs.file(script)
+    inputs.dir(rootProject.layout.projectDirectory.dir("rust/host-business/src"))
+    inputs.file(rootProject.layout.projectDirectory.file("rust/host-business/Cargo.toml"))
+    inputs.file(rootProject.layout.projectDirectory.file("rust/host-business/Cargo.lock"))
+    inputs.file(rootProject.layout.projectDirectory.file("rust/host-business/rust-toolchain.toml"))
+    outputs.dir(layout.buildDirectory.dir("host-business/linux-x86_64"))
+}
+
 val buildQuickJs = tasks.register<Exec>("buildQuickJs") {
     val script = rootProject.layout.projectDirectory.file("native/build-quickjs.sh")
     commandLine("bash", script.asFile.absolutePath, "android")
@@ -245,7 +277,17 @@ tasks.configureEach {
         dependsOn(buildCmsTls)
         dependsOn(buildQuickJs)
         dependsOn(buildLeeParkNative)
+        dependsOn(buildHostBusiness)
     }
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(buildHostBusinessHost)
+    val hostLib = layout.buildDirectory.file("host-business/linux-x86_64/libhost_business.so").get().asFile.absolutePath
+    systemProperty("hv.business.path", hostLib)
+    val round = providers.gradleProperty("hvTestRound").orElse("0").get()
+    inputs.property("hvTestRound", round)
+    systemProperty("hv.test.round", round)
 }
 
 configurations.configureEach {

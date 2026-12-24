@@ -1,7 +1,14 @@
 package com.holyvideo.app.cms
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.toCmsCategory
+import com.holyvideo.app.business.toCmsDetail
+import com.holyvideo.app.business.toCmsPage
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -67,6 +74,18 @@ object MacCmsJson {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     fun categories(text: String): List<CmsCategory> {
+        when (val result = HostBusinessNative.call("macCms.categories", buildJsonObject { put("text", text) })) {
+            is HostBusinessResult.Success -> {
+                val array = result.data as? JsonArray ?: return emptyList()
+                return array.map(::toCmsCategory)
+            }
+            is HostBusinessResult.Failure -> throwCmsFailureOrFallback(result)
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return categoriesLegacy(text)
+    }
+
+    internal fun categoriesLegacy(text: String): List<CmsCategory> {
         val root = objectOrThrow(text)
         val array = root["class"] as? JsonArray
         reject(root, array?.isNotEmpty() == true)
@@ -80,6 +99,18 @@ object MacCmsJson {
     }
 
     fun page(text: String, api: String): CmsPage {
+        when (val result = HostBusinessNative.call("macCms.page", buildJsonObject {
+            put("text", text)
+            put("api", api)
+        })) {
+            is HostBusinessResult.Success -> return toCmsPage(result.data)
+            is HostBusinessResult.Failure -> throwCmsFailureOrFallback(result)
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return pageLegacy(text, api)
+    }
+
+    internal fun pageLegacy(text: String, api: String): CmsPage {
         val root = objectOrThrow(text)
         val list = root["list"] as? JsonArray
         reject(root, list?.isNotEmpty() == true)
@@ -97,6 +128,19 @@ object MacCmsJson {
     }
 
     fun detail(text: String, api: String, vodId: String): CmsDetail {
+        when (val result = HostBusinessNative.call("macCms.detail", buildJsonObject {
+            put("text", text)
+            put("api", api)
+            put("vodId", vodId)
+        })) {
+            is HostBusinessResult.Success -> return toCmsDetail(result.data)
+            is HostBusinessResult.Failure -> throwCmsFailureOrFallback(result)
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return detailLegacy(text, api, vodId)
+    }
+
+    internal fun detailLegacy(text: String, api: String, vodId: String): CmsDetail {
         val root = objectOrThrow(text)
         val list = root["list"] as? JsonArray
         reject(root, list?.isNotEmpty() == true)
@@ -110,6 +154,17 @@ object MacCmsJson {
             throw CmsError.NoPlayable("没有可播地址。有的站只在单独的 detail 接口给地址，这里不会去解。")
         }
         return CmsDetail(parsed, lines, PlayUrlParser.preferred(lines).coerceAtLeast(0))
+    }
+
+    private fun throwCmsFailureOrFallback(result: HostBusinessResult.Failure) {
+        when (result.kind) {
+            "cmsNotJson" -> throw CmsError.NotJson(result.message)
+            "cmsHtml" -> throw CmsError.Html(result.message)
+            "cmsProtocol" -> throw CmsError.Protocol(result.message)
+            "cmsNoPlayable" -> throw CmsError.NoPlayable(result.message)
+            "cmsRejected" -> throw CmsError.Rejected(result.message)
+            else -> Unit
+        }
     }
 
     private fun item(obj: JsonObject, api: String): CmsItem {

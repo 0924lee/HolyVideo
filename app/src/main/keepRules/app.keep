@@ -51,6 +51,8 @@
 # CMS rustls is loaded by JNI name. R8 must not rename the class or the native methods.
 -keep class com.holyvideo.app.cms.CmsRustls { *; }
 -keep class com.holyvideo.app.plugin.QuickJsNative { *; }
+# 宿主纯业务 Rust 库 libhost_business.so 通过 JNI 名字绑定 nativeCall / nativeDecryptCover。
+-keep class com.holyvideo.app.business.HostBusinessNative { *; }
 
 # 宿主仍直接使用的两个 LeePark 非 Flutter 辅助类；R8 保留其名称与成员。
 -keep class com.Leepark.Lee_park.LeeParkThemeSnapshot { *; }

@@ -1,5 +1,8 @@
 package com.holyvideo.app.plugin
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.toImportDecision
 import com.holyvideo.app.cms.ApiClass
 import com.holyvideo.app.cms.CmsPayload
 import com.holyvideo.app.cms.CmsUrls
@@ -7,6 +10,8 @@ import com.holyvideo.app.cms.SubscriptionParser
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.net.URI
 import java.net.URLDecoder
 
@@ -28,17 +33,29 @@ object ImportFormatRouter {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     fun route(raw: String): ImportDecision {
+        when (val result = HostBusinessNative.call("import.route", buildJsonObject { put("raw", raw) })) {
+            is HostBusinessResult.Success -> {
+                val mapped = runCatching { toImportDecision(result.data) }.getOrNull()
+                if (mapped != null) return mapped
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return routeLegacy(raw)
+    }
+
+    internal fun routeLegacy(raw: String): ImportDecision {
         val text = raw.removePrefix("﻿").trim()
         if (text.isEmpty()) return ImportDecision.Failed("请输入内容。")
         if (text.startsWith("hghubx://")) return deepLink(text)
         if (ShareCode.matches(text)) return share(text)
-        if (PluginPackageParser.looksLikePackage(text)) return pluginOrFail(text)
-        if (PluginPackageParser.looksLikeBundle(text)) return bundleOrFail(text)
+        if (PluginPackageParser.looksLikePackageLegacy(text)) return pluginOrFail(text)
+        if (PluginPackageParser.looksLikeBundleLegacy(text)) return bundleOrFail(text)
         val revealed = CmsPayload.reveal(text)
-        if (revealed != text && PluginPackageParser.looksLikePackage(revealed)) return pluginOrFail(revealed)
-        if (revealed != text && PluginPackageParser.looksLikeBundle(revealed)) return bundleOrFail(revealed)
+        if (revealed != text && PluginPackageParser.looksLikePackageLegacy(revealed)) return pluginOrFail(revealed)
+        if (revealed != text && PluginPackageParser.looksLikeBundleLegacy(revealed)) return bundleOrFail(revealed)
         if (ShareCode.matches(revealed)) return share(revealed)
-        if (SubscriptionParser.looksLike(revealed)) return ImportDecision.MacCms(revealed)
+        if (SubscriptionParser.looksLikeLegacy(revealed)) return ImportDecision.MacCms(revealed)
         if (hasPosts(revealed)) return ImportDecision.Playlist(revealed)
         if (plainHttpsUrl(text)) return httpsAddress(expandImportUrl(text))
         return ImportDecision.Plain(text)
@@ -100,7 +117,7 @@ object ImportFormatRouter {
 
     private fun share(text: String): ImportDecision {
         val json = try {
-            ShareCode.decode(text)
+            ShareCode.decodeLegacy(text)
         } catch (error: PluginInputException) {
             return ImportDecision.Failed(error.message ?: "分享码无法解码。")
         }
@@ -109,7 +126,7 @@ object ImportFormatRouter {
 
     private fun pluginOrFail(text: String): ImportDecision {
         return try {
-            ImportDecision.Plugin(PluginPackageParser.parse(text))
+            ImportDecision.Plugin(PluginPackageParser.parseLegacy(text))
         } catch (error: PluginInputException) {
             ImportDecision.Failed(error.message ?: "这不是可用的插件包。")
         }
@@ -117,7 +134,7 @@ object ImportFormatRouter {
 
     private fun bundleOrFail(text: String): ImportDecision {
         return try {
-            val (documents, skipped) = PluginPackageParser.parseBundle(text)
+            val (documents, skipped) = PluginPackageParser.parseBundleLegacy(text)
             if (documents.size == 1 && skipped.isEmpty()) {
                 ImportDecision.Plugin(documents.single())
             } else {

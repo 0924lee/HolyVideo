@@ -1,13 +1,21 @@
 package com.holyvideo.app.catalog
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.toSourceVariant
+import com.holyvideo.app.business.variantJson
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonPrimitive
 import kotlin.math.abs
 
 /**
@@ -94,6 +102,15 @@ object SourceVariants {
         .thenBy { it.url }
 
     fun cleanLabel(raw: String): String {
+        when (val result = HostBusinessNative.call("sourceVariants.cleanLabel", buildJsonObject { put("raw", raw) })) {
+            is HostBusinessResult.Success -> return result.data.jsonPrimitive.contentOrNull.orEmpty()
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return cleanLabelLegacy(raw)
+    }
+
+    internal fun cleanLabelLegacy(raw: String): String {
         val text = raw.trim()
         if (text.isBlank() || text.length > 24) return ""
         if (text.contains("://") || text.contains('/')) return ""
@@ -102,6 +119,29 @@ object SourceVariants {
     }
 
     fun normalize(
+        raw: List<SourceVariant>,
+        bestUrl: String,
+        width: Int,
+        height: Int,
+        bitRate: Int,
+    ): List<SourceVariant> {
+        when (val result = HostBusinessNative.call("sourceVariants.normalize", buildJsonObject {
+            put("raw", buildJsonArray { raw.forEach { add(variantJson(it)) } })
+            put("bestUrl", bestUrl)
+            put("width", width)
+            put("height", height)
+            put("bitRate", bitRate)
+        })) {
+            is HostBusinessResult.Success -> {
+                return (result.data as? JsonArray).orEmpty().map(::toSourceVariant)
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return normalizeLegacy(raw, bestUrl, width, height, bitRate)
+    }
+
+    internal fun normalizeLegacy(
         raw: List<SourceVariant>,
         bestUrl: String,
         width: Int,
@@ -136,7 +176,26 @@ object SourceVariants {
     }
 
     fun select(variants: List<SourceVariant>, tier: QualityTier): SourceVariant? {
-        return choose(variants.filter { it.url.startsWith("http://") || it.url.startsWith("https://") }, tier)
+        when (val result = callChoice("sourceVariants.select", variants, tier)) {
+            is HostBusinessResult.Success -> return result.data.takeUnless { it is JsonNull }?.let(::toSourceVariant)
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return selectLegacy(variants, tier)
+    }
+
+    internal fun selectLegacy(variants: List<SourceVariant>, tier: QualityTier): SourceVariant? {
+        return chooseLegacy(variants.filter { it.url.startsWith("http://") || it.url.startsWith("https://") }, tier)
+    }
+
+    private fun callChoice(op: String, variants: List<SourceVariant>, tier: QualityTier): HostBusinessResult {
+        return HostBusinessNative.call(op, buildJsonObject {
+            put("variants", buildJsonArray { variants.forEach { add(variantJson(it)) } })
+            put("tier", buildJsonObject {
+                put("kind", tier.kind)
+                put("value", tier.value)
+            })
+        })
     }
 
     /**
@@ -144,6 +203,15 @@ object SourceVariants {
      * Those urls are not catalog addresses and are never written by [normalize].
      */
     fun choose(variants: List<SourceVariant>, tier: QualityTier): SourceVariant? {
+        when (val result = callChoice("sourceVariants.choose", variants, tier)) {
+            is HostBusinessResult.Success -> return result.data.takeUnless { it is JsonNull }?.let(::toSourceVariant)
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return chooseLegacy(variants, tier)
+    }
+
+    internal fun chooseLegacy(variants: List<SourceVariant>, tier: QualityTier): SourceVariant? {
         val ranked = variants
             .filter { playableReference(it.url) }
             .sortedWith(rank)
@@ -182,6 +250,17 @@ object SourceVariants {
     }
 
     fun encode(variants: List<SourceVariant>): String {
+        when (val result = HostBusinessNative.call("sourceVariants.encode", buildJsonObject {
+            put("variants", buildJsonArray { variants.forEach { add(variantJson(it)) } })
+        })) {
+            is HostBusinessResult.Success -> return result.data.jsonPrimitive.contentOrNull.orEmpty()
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return encodeLegacy(variants)
+    }
+
+    internal fun encodeLegacy(variants: List<SourceVariant>): String {
         if (variants.isEmpty()) return ""
         val array = JsonArray(variants.map { variant ->
             JsonObject(
@@ -199,6 +278,19 @@ object SourceVariants {
     }
 
     fun decode(raw: String?): List<SourceVariant> {
+        when (val result = HostBusinessNative.call("sourceVariants.decode", buildJsonObject {
+            if (raw == null) put("raw", JsonNull) else put("raw", raw)
+        })) {
+            is HostBusinessResult.Success -> {
+                return (result.data as? JsonArray).orEmpty().map(::toSourceVariant)
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return decodeLegacy(raw)
+    }
+
+    internal fun decodeLegacy(raw: String?): List<SourceVariant> {
         val text = raw?.trim().orEmpty()
         if (text.isBlank() || text == "[]") return emptyList()
         return try {
@@ -212,7 +304,7 @@ object SourceVariants {
                     height = obj.int("height"),
                     bitRate = obj.int("bitRate"),
                     contentType = obj.primitive("contentType"),
-                    label = cleanLabel(obj.primitive("label")),
+                    label = cleanLabelLegacy(obj.primitive("label")),
                 )
             }
         } catch (_: Exception) {

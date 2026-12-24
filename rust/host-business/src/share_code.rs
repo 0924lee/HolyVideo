@@ -1,0 +1,65 @@
+use crate::cms_urls::payload;
+use crate::error::{BizError, BizResult};
+use crate::json_compat::utf16_len;
+use flate2::read::MultiGzDecoder;
+use std::io::Read;
+
+pub const PREFIX: &str = "hghubx-src://";
+pub const MAX_BODY_CHARS: usize = 512 * 1024;
+pub const MAX_UNZIPPED: usize = 2 * 1024 * 1024;
+
+pub fn matches(text: &str) -> bool {
+    text.trim().starts_with(PREFIX)
+}
+
+pub fn decode(text: &str) -> BizResult<String> {
+    let trimmed = text.trim();
+    let body = if let Some(rest) = trimmed.strip_prefix(PREFIX) {
+        rest.trim().to_string()
+    } else {
+        trimmed.to_string()
+    };
+    decode_body(&body)
+}
+
+pub fn decode_body(body: &str) -> BizResult<String> {
+    let compact: String = body.chars().filter(|c| !c.is_whitespace()).collect();
+    if compact.is_empty() {
+        return Err(BizError::plugin_input("分享码是空的。"));
+    }
+    if utf16_len(&compact) > MAX_BODY_CHARS {
+        return Err(BizError::plugin_input("分享码太长。"));
+    }
+    let bytes = payload::decode_base64(&compact)
+        .ok_or_else(|| BizError::plugin_input("分享码无法解码。"))?;
+    let json = ungzip(&bytes)?;
+    let text = String::from_utf8_lossy(&json);
+    let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text).trim().to_string();
+    if !text.starts_with('{') {
+        return Err(BizError::plugin_input("分享码里不是插件包。"));
+    }
+    Ok(text)
+}
+
+fn ungzip(bytes: &[u8]) -> BizResult<Vec<u8>> {
+    let mut decoder = MultiGzDecoder::new(bytes);
+    let mut out = Vec::new();
+    let mut buffer = [0u8; 8192];
+    let mut total = 0usize;
+    loop {
+        match decoder.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                total += read;
+                if total > MAX_UNZIPPED {
+                    return Err(BizError::plugin_input("分享码解开后太大。"));
+                }
+                out.extend_from_slice(&buffer[..read]);
+            }
+            Err(_) => {
+                return Err(BizError::plugin_input("分享码无法解压。"));
+            }
+        }
+    }
+    Ok(out)
+}

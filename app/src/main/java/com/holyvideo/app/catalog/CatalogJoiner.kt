@@ -1,7 +1,43 @@
 package com.holyvideo.app.catalog
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.feedClipJson
+import com.holyvideo.app.business.postJson
+import com.holyvideo.app.business.toClipBuild
+import com.holyvideo.app.business.toFeedClip
+import com.holyvideo.app.business.toVideoAsset
+import com.holyvideo.app.business.videoAssetJson
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+
 object CatalogJoiner {
     fun build(posts: List<PostRecord>, playables: Map<String, List<VideoAsset>> = emptyMap()): ClipBuild {
+        when (val result = HostBusinessNative.call("catalogJoiner.build", buildJsonObject {
+            put("posts", buildJsonArray { posts.forEach { add(postJson(it)) } })
+            put("playables", buildJsonArray {
+                playables.forEach { (postId, assets) ->
+                    add(buildJsonObject {
+                        put("postId", postId)
+                        put("assets", buildJsonArray { assets.forEach { add(videoAssetJson(it)) } })
+                    })
+                }
+            })
+        })) {
+            is HostBusinessResult.Success -> return toClipBuild(result.data)
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return buildLegacy(posts, playables)
+    }
+
+    internal fun buildLegacy(posts: List<PostRecord>, playables: Map<String, List<VideoAsset>> = emptyMap()): ClipBuild {
         val expanded = mutableListOf<FeedClip>()
         posts.forEach { post ->
             if (post.postId.isBlank()) return@forEach
@@ -31,12 +67,32 @@ object CatalogJoiner {
             }
         }
         return ClipBuild(
-            clips = newestFirst(deduped.values.toList()),
+            clips = newestFirstLegacy(deduped.values.toList()),
             duplicatesSkipped = skipped,
         )
     }
 
     fun indexOf(posts: List<PostRecord>): Map<String, List<VideoAsset>> {
+        when (val result = HostBusinessNative.call("catalogJoiner.indexOf", buildJsonObject {
+            put("posts", buildJsonArray { posts.forEach { add(postJson(it)) } })
+        })) {
+            is HostBusinessResult.Success -> {
+                val out = linkedMapOf<String, List<VideoAsset>>()
+                (result.data as? JsonArray).orEmpty().forEach { entry ->
+                    val row = entry as? kotlinx.serialization.json.JsonObject ?: return@forEach
+                    val postId = row["postId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val assets = (row["assets"] as? JsonArray).orEmpty().map(::toVideoAsset)
+                    out[postId] = assets
+                }
+                return out
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return indexOfLegacy(posts)
+    }
+
+    internal fun indexOfLegacy(posts: List<PostRecord>): Map<String, List<VideoAsset>> {
         val map = linkedMapOf<String, MutableList<VideoAsset>>()
         posts.forEach { post ->
             val assets = post.videos.filter { it.mp4Url.isNotBlank() }
@@ -76,7 +132,7 @@ object CatalogJoiner {
         val variants = if (asset == null) {
             emptyList()
         } else {
-            SourceVariants.normalize(asset.variants, asset.mp4Url, asset.width, asset.height, asset.bitRate)
+            SourceVariants.normalizeLegacy(asset.variants, asset.mp4Url, asset.width, asset.height, asset.bitRate)
         }
         return FeedClip(
             itemKey = "${post.postId}#$keyPart",
@@ -101,6 +157,19 @@ object CatalogJoiner {
     }
 
     fun newestFirst(clips: List<FeedClip>): List<FeedClip> {
+        when (val result = HostBusinessNative.call("catalogJoiner.newestFirst", buildJsonObject {
+            put("clips", buildJsonArray { clips.forEach { add(feedClipJson(it)) } })
+        })) {
+            is HostBusinessResult.Success -> {
+                return (result.data as? JsonArray).orEmpty().map(::toFeedClip)
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return newestFirstLegacy(clips)
+    }
+
+    internal fun newestFirstLegacy(clips: List<FeedClip>): List<FeedClip> {
         return clips.withIndex()
             .sortedWith(
                 compareByDescending<IndexedValue<FeedClip>> { it.value.createdAtEpochMs }

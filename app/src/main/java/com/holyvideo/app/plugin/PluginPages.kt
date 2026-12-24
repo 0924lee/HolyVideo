@@ -1,5 +1,20 @@
 package com.holyvideo.app.plugin
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.cmsDetailJson
+import com.holyvideo.app.business.cmsItemJson
+import com.holyvideo.app.business.cmsPageJson
+import com.holyvideo.app.business.toCmsAuthorDirectory
+import com.holyvideo.app.business.toCmsCategory
+import com.holyvideo.app.business.toCmsCommentPage
+import com.holyvideo.app.business.toCmsDetail
+import com.holyvideo.app.business.toCmsEpisode
+import com.holyvideo.app.business.toCmsItem
+import com.holyvideo.app.business.toCmsPage
+import com.holyvideo.app.business.toCmsTagDirectory
+import com.holyvideo.app.business.toPluginHotSearch
+import com.holyvideo.app.business.toPostBody
 import com.holyvideo.app.cms.CmsAuthor
 import com.holyvideo.app.cms.CmsAuthorDirectory
 import com.holyvideo.app.cms.CmsCategory
@@ -22,22 +37,52 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 
 data class PostBody(val text: String, val images: List<String>)
 
 object PluginPages {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
-    fun page(text: String, fallbackPage: Int, albums: Boolean = false): CmsPage =
-        listing(text, fallbackPage, albums, requireId = false, limit = 20)
+    fun page(text: String, fallbackPage: Int, albums: Boolean = false): CmsPage {
+        when (val result = HostBusinessNative.call("pluginPages.page", buildJsonObject {
+            put("text", text)
+            put("fallbackPage", fallbackPage)
+            put("albums", albums)
+        })) {
+            is HostBusinessResult.Success -> return toCmsPage(result.data)
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return pageLegacy(text, fallbackPage, albums)
+    }
 
-    fun works(text: String, fallbackPage: Int): CmsPage =
-        listing(text, fallbackPage, albums = false, requireId = true, limit = null)
+    internal fun pageLegacy(text: String, fallbackPage: Int, albums: Boolean = false): CmsPage =
+        listingLegacy(text, fallbackPage, albums, requireId = false, limit = 20)
 
-    private fun listing(text: String, fallbackPage: Int, albums: Boolean, requireId: Boolean, limit: Int?): CmsPage {
+    fun works(text: String, fallbackPage: Int): CmsPage {
+        when (val result = HostBusinessNative.call("pluginPages.works", buildJsonObject {
+            put("text", text)
+            put("fallbackPage", fallbackPage)
+        })) {
+            is HostBusinessResult.Success -> return toCmsPage(result.data)
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return worksLegacy(text, fallbackPage)
+    }
+
+    internal fun worksLegacy(text: String, fallbackPage: Int): CmsPage =
+        listingLegacy(text, fallbackPage, albums = false, requireId = true, limit = null)
+
+    private fun listingLegacy(text: String, fallbackPage: Int, albums: Boolean, requireId: Boolean, limit: Int?): CmsPage {
         val top = objectOf(text)
         // A topic answers with its own card beside a nested page of works.
         val root = (top["videos"] as? JsonObject)
@@ -61,6 +106,18 @@ object PluginPages {
     }
 
     fun detail(text: String, vodId: String): CmsDetail {
+        when (val result = HostBusinessNative.call("pluginPages.detail", buildJsonObject {
+            put("text", text)
+            put("vodId", vodId)
+        })) {
+            is HostBusinessResult.Success -> return toCmsDetail(result.data)
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return detailLegacy(text, vodId)
+    }
+
+    internal fun detailLegacy(text: String, vodId: String): CmsDetail {
         val root = objectOf(text)
         val data = (root["data"] as? JsonObject) ?: root
         val parsed = item(data).let { if (it.vodId.isBlank()) it.copy(vodId = vodId) else it }
@@ -70,8 +127,8 @@ object PluginPages {
             (element as? JsonObject)?.let(::item)
         }
         val index = lines.indexOfFirst { line -> line.name.isNotBlank() }.coerceAtLeast(0)
-        val body = body(scalar(data["content"]).ifBlank { scalar(data["vod_content"]) })
-        val shown = parsed.copy(blurb = prose(parsed.blurb, body.text))
+        val body = bodyLegacy(scalar(data["content"]).ifBlank { scalar(data["vod_content"]) })
+        val shown = parsed.copy(blurb = proseLegacy(parsed.blurb, body.text))
         val counts = countsOf(data)
         val finished = finishedFlag(data)
         val totalEpisodes = number(data, "total_episodes", "totalEpisodes").takeIf { it > 0 }
@@ -99,6 +156,18 @@ object PluginPages {
     }
 
     fun comments(text: String, episode: Int = 1): CmsCommentPage {
+        when (val result = HostBusinessNative.call("pluginPages.comments", buildJsonObject {
+            put("text", text)
+            put("episode", episode)
+        })) {
+            is HostBusinessResult.Success -> return toCmsCommentPage(result.data)
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return commentsLegacy(text, episode)
+    }
+
+    internal fun commentsLegacy(text: String, episode: Int = 1): CmsCommentPage {
         val root = objectOf(text)
         val data = (root["data"] as? JsonObject) ?: root
         val ep = number(data, "ep", "episode").takeIf { it > 0 } ?: episode.coerceAtLeast(1)
@@ -185,6 +254,17 @@ object PluginPages {
     fun idArgs(id: String, quote: (String) -> String): String = """{"id":${idLiteral(id, quote)}}"""
 
     fun segments(text: String): List<CmsEpisode> {
+        when (val result = HostBusinessNative.call("pluginPages.segments", buildJsonObject { put("text", text) })) {
+            is HostBusinessResult.Success -> {
+                return (result.data as? kotlinx.serialization.json.JsonArray).orEmpty().map(::toCmsEpisode)
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return segmentsLegacy(text)
+    }
+
+    internal fun segmentsLegacy(text: String): List<CmsEpisode> {
         val data = payload(text)
         val raw = array(data, "videos", "video_list", "segments")
         return raw.mapIndexedNotNull { position, element ->
@@ -212,7 +292,21 @@ object PluginPages {
      * An empty placeholder line is left in place when nothing here is playable.
      */
     fun attachPlayback(detail: CmsDetail, postPayload: String, playbackPayload: String, origin: String): CmsDetail {
-        val segments = segments(playbackPayload).mapNotNull { episode ->
+        when (val result = HostBusinessNative.call("pluginPages.attachPlayback", buildJsonObject {
+            put("detail", cmsDetailJson(detail))
+            put("postPayload", postPayload)
+            put("playbackPayload", playbackPayload)
+            put("origin", origin)
+        })) {
+            is HostBusinessResult.Success -> return toCmsDetail(result.data)
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return attachPlaybackLegacy(detail, postPayload, playbackPayload, origin)
+    }
+
+    internal fun attachPlaybackLegacy(detail: CmsDetail, postPayload: String, playbackPayload: String, origin: String): CmsDetail {
+        val segments = segmentsLegacy(playbackPayload).mapNotNull { episode ->
             val url = PluginCover.absolute(episode.url, origin)
             if (url.isBlank()) null else episode.copy(url = url)
         }
@@ -221,7 +315,7 @@ object PluginPages {
         }
         val direct = listOf(playbackPayload, postPayload).firstNotNullOfOrNull { payload ->
             if (payload.isBlank()) return@firstNotNullOfOrNull null
-            PluginCover.absolute(playbackUrl(payload), origin).ifBlank { null }
+            PluginCover.absolute(playbackUrlLegacy(payload), origin).ifBlank { null }
         }
         if (direct != null) {
             val title = detail.lines.firstOrNull()?.episodes?.firstOrNull()?.title?.ifBlank { null } ?: "播放"
@@ -238,6 +332,15 @@ object PluginPages {
     }
 
     fun body(html: String): PostBody {
+        when (val result = HostBusinessNative.call("pluginPages.body", buildJsonObject { put("html", html) })) {
+            is HostBusinessResult.Success -> return toPostBody(result.data)
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return bodyLegacy(html)
+    }
+
+    internal fun bodyLegacy(html: String): PostBody {
         if (html.isBlank()) return PostBody("", emptyList())
         val source = html
             .replace(Regex("(?is)<script\\b[^>]*>.*?</script>"), " ")
@@ -264,6 +367,18 @@ object PluginPages {
     }
 
     fun prose(blurb: String, body: String): String {
+        when (val result = HostBusinessNative.call("pluginPages.prose", buildJsonObject {
+            put("blurb", blurb)
+            put("body", body)
+        })) {
+            is HostBusinessResult.Success -> return result.data.jsonPrimitive.contentOrNull.orEmpty()
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return proseLegacy(blurb, body)
+    }
+
+    internal fun proseLegacy(blurb: String, body: String): String {
         val intro = blurb.trim()
         val article = body.trim()
         if (intro.isBlank()) return article
@@ -279,6 +394,15 @@ object PluginPages {
     }
 
     fun playbackUrl(text: String): String {
+        when (val result = HostBusinessNative.call("pluginPages.playbackUrl", buildJsonObject { put("text", text) })) {
+            is HostBusinessResult.Success -> return result.data.jsonPrimitive.contentOrNull.orEmpty()
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return playbackUrlLegacy(text)
+    }
+
+    internal fun playbackUrlLegacy(text: String): String {
         val root = objectOf(text)
         val data = (root["data"] as? JsonObject) ?: root
         val streams = data["streams"] as? JsonObject
@@ -288,6 +412,17 @@ object PluginPages {
     }
 
     fun runtimeCategories(text: String): List<CmsCategory> {
+        when (val result = HostBusinessNative.call("pluginPages.runtimeCategories", buildJsonObject { put("text", text) })) {
+            is HostBusinessResult.Success -> {
+                return (result.data as? kotlinx.serialization.json.JsonArray).orEmpty().map(::toCmsCategory)
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return runtimeCategoriesLegacy(text)
+    }
+
+    internal fun runtimeCategoriesLegacy(text: String): List<CmsCategory> {
         val root = objectOf(text)
         if (root.isEmpty()) return emptyList()
         val items = (root["items"] as? JsonArray)
@@ -321,6 +456,17 @@ object PluginPages {
     }
 
     fun tags(text: String): List<String> {
+        when (val result = HostBusinessNative.call("pluginPages.tags", buildJsonObject { put("text", text) })) {
+            is HostBusinessResult.Success -> {
+                return (result.data as? kotlinx.serialization.json.JsonArray).orEmpty().map { it.jsonPrimitive.contentOrNull.orEmpty() }
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return tagsLegacy(text)
+    }
+
+    internal fun tagsLegacy(text: String): List<String> {
         val root = objectOf(text)
         if (root.isEmpty()) return emptyList()
         return strings(root, "items", "tags")
@@ -328,6 +474,17 @@ object PluginPages {
 
     /** Hot search titles from searchHot / api_search_hot. Missing method payloads stay empty. */
     fun searchHot(text: String): List<PluginHotSearch> {
+        when (val result = HostBusinessNative.call("pluginPages.searchHot", buildJsonObject { put("text", text) })) {
+            is HostBusinessResult.Success -> {
+                return (result.data as? kotlinx.serialization.json.JsonArray).orEmpty().map(::toPluginHotSearch)
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return searchHotLegacy(text)
+    }
+
+    internal fun searchHotLegacy(text: String): List<PluginHotSearch> {
         val root = objectOf(text)
         if (root.isEmpty()) return emptyList()
         val items = array(root, "items", "list", "rankList")
@@ -346,6 +503,15 @@ object PluginPages {
 
     /** Author rows from fields the payload actually carries. Media rows are not renamed into people. */
     fun authorDirectory(text: String): CmsAuthorDirectory {
+        when (val result = HostBusinessNative.call("pluginPages.authorDirectory", buildJsonObject { put("text", text) })) {
+            is HostBusinessResult.Success -> return toCmsAuthorDirectory(result.data)
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return authorDirectoryLegacy(text)
+    }
+
+    internal fun authorDirectoryLegacy(text: String): CmsAuthorDirectory {
         val (scope, people) = directoryItems(objectOf(text), "authors", "items", "list") { obj ->
             val username = scalar(obj["username"])
             val name = present(obj, "name", "nickname", "username", "title", "author") ?: return@directoryItems null
@@ -431,6 +597,15 @@ object PluginPages {
 
     /** Grouped tag catalog. Heat and totals stay hidden unless the payload has them. */
     fun tagDirectory(text: String): CmsTagDirectory {
+        when (val result = HostBusinessNative.call("pluginPages.tagDirectory", buildJsonObject { put("text", text) })) {
+            is HostBusinessResult.Success -> return toCmsTagDirectory(result.data)
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return tagDirectoryLegacy(text)
+    }
+
+    internal fun tagDirectoryLegacy(text: String): CmsTagDirectory {
         val root = payload(text)
         val explicit = (root["groups"] as? JsonArray) ?: (root["categories"] as? JsonArray)
         if (explicit != null) {
@@ -463,11 +638,36 @@ object PluginPages {
     }
 
     fun related(text: String): List<CmsItem> {
+        when (val result = HostBusinessNative.call("pluginPages.related", buildJsonObject { put("text", text) })) {
+            is HostBusinessResult.Success -> {
+                return (result.data as? kotlinx.serialization.json.JsonArray).orEmpty().map(::toCmsItem)
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return relatedLegacy(text)
+    }
+
+    internal fun relatedLegacy(text: String): List<CmsItem> {
         val root = objectOf(text)
         return array(root, "items", "related").mapNotNull { element -> (element as? JsonObject)?.let(::item) }
     }
 
     fun mirrors(text: String): List<Pair<String, String>> {
+        when (val result = HostBusinessNative.call("pluginPages.mirrors", buildJsonObject { put("text", text) })) {
+            is HostBusinessResult.Success -> {
+                return (result.data as? kotlinx.serialization.json.JsonArray).orEmpty().map { entry ->
+                    val obj = entry as? JsonObject ?: JsonObject(emptyMap())
+                    (obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()) to (obj["url"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                }
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return mirrorsLegacy(text)
+    }
+
+    internal fun mirrorsLegacy(text: String): List<Pair<String, String>> {
         val root = objectOf(text)
         return array(root, "items", "mirrors").mapNotNull { element ->
             val obj = element as? JsonObject ?: return@mapNotNull null
@@ -625,10 +825,34 @@ object PluginPages {
     }
 
     fun withCovers(page: CmsPage, origin: String): CmsPage {
+        when (val result = HostBusinessNative.call("pluginPages.withCoversPage", buildJsonObject {
+            put("page", cmsPageJson(page))
+            put("origin", origin)
+        })) {
+            is HostBusinessResult.Success -> return toCmsPage(result.data)
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return withCoversPageLegacy(page, origin)
+    }
+
+    internal fun withCoversPageLegacy(page: CmsPage, origin: String): CmsPage {
         return page.copy(items = page.items.map { withCover(it, origin) })
     }
 
     fun withCovers(detail: CmsDetail, origin: String): CmsDetail {
+        when (val result = HostBusinessNative.call("pluginPages.withCoversDetail", buildJsonObject {
+            put("detail", cmsDetailJson(detail))
+            put("origin", origin)
+        })) {
+            is HostBusinessResult.Success -> return toCmsDetail(result.data)
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return withCoversDetailLegacy(detail, origin)
+    }
+
+    internal fun withCoversDetailLegacy(detail: CmsDetail, origin: String): CmsDetail {
         return detail.copy(
             item = withCover(detail.item, origin),
             related = detail.related.map { withCover(it, origin) },
@@ -637,7 +861,21 @@ object PluginPages {
         )
     }
 
-    fun withCovers(items: List<CmsItem>, origin: String): List<CmsItem> = items.map { withCover(it, origin) }
+    fun withCovers(items: List<CmsItem>, origin: String): List<CmsItem> {
+        when (val result = HostBusinessNative.call("pluginPages.withCoversItems", buildJsonObject {
+            put("items", buildJsonArray { items.forEach { add(cmsItemJson(it)) } })
+            put("origin", origin)
+        })) {
+            is HostBusinessResult.Success -> {
+                return (result.data as? kotlinx.serialization.json.JsonArray).orEmpty().map(::toCmsItem)
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return withCoversItemsLegacy(items, origin)
+    }
+
+    internal fun withCoversItemsLegacy(items: List<CmsItem>, origin: String): List<CmsItem> = items.map { withCover(it, origin) }
 
     private fun withCover(item: CmsItem, origin: String): CmsItem {
         val pics = (listOf(item.pic) + item.pics)

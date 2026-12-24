@@ -1,0 +1,284 @@
+use host_business::catalog_joiner;
+use host_business::catalog_models;
+use host_business::catalog_models::{PostRecord, VideoAsset};
+use host_business::catalog_parsers;
+use host_business::catalog_source;
+use host_business::cms_directory::{self, CmsAuthor, CmsAuthorDirectory, CmsTagChip, CmsTagDirectory, CmsTagGroup};
+use host_business::cms_urls::{self, ApiClass};
+use host_business::cover_cipher;
+use host_business::import_router;
+use host_business::mac_cms;
+use host_business::plugin_package;
+use host_business::plugin_pages;
+use host_business::plugin_play;
+use host_business::share_code;
+use host_business::source_variants::{self, QualityTier, SourceVariant};
+use host_business::subscription;
+use host_business::time;
+use host_business::x_catalog_writer;
+use host_business::x_handles;
+use host_business::x_safety;
+use host_business::x_timeline;
+use serde_json::json;
+
+#[test]
+fn urls_classification_and_blocked_hosts() {
+    assert_eq!(cms_urls::classify_api("https://Example.com/api.php/"), ApiClass::Https("https://example.com/api.php".into()));
+    assert_eq!(cms_urls::classify_api("http://example.com/a"), ApiClass::Http("http://example.com/a".into()));
+    assert_eq!(cms_urls::classify_api(""), ApiClass::Rejected("地址是空的".into()));
+    assert_eq!(cms_urls::classify_api("https://127.0.0.1/a"), ApiClass::Rejected("内网或本机地址".into()));
+    assert!(cms_urls::blocked_host("localhost"));
+    assert!(cms_urls::blocked_host("[::1]"));
+    assert!(!cms_urls::blocked_host("example.com"));
+    assert_eq!(cms_urls::cms_host("https://Example.com/a"), "example.com");
+    assert_eq!(cms_urls::cms_resolve_cover("https://api.example.com/x", "/a.jpg"), "https://api.example.com/a.jpg");
+    let json = br#"{"api_site":{"a":"https://example.com/x"}}"#;
+    let base58 = cms_urls::payload::encode_base58(json);
+    assert_eq!(cms_urls::payload::reveal(&base58), String::from_utf8(json.to_vec()).unwrap());
+}
+
+#[test]
+fn share_code_roundtrip_errors_and_gzip_limits() {
+    use flate2::write::GzEncoder;
+    use flate2::Compression;
+    use base64::Engine;
+    use std::io::Write;
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(br#"{"a":1}"#).unwrap();
+    let gz = encoder.finish().unwrap();
+    let body = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&gz);
+    assert_eq!(share_code::decode(&format!("hghubx-src://{body}")).unwrap(), r#"{"a":1}"#);
+    assert_eq!(share_code::decode(" ").unwrap_err().message, "分享码是空的。");
+    assert_eq!(share_code::decode("not-base64!").unwrap_err().message, "分享码无法解码。");
+    let mut huge = GzEncoder::new(Vec::new(), Compression::default());
+    huge.write_all(&vec![b'a'; 2 * 1024 * 1024 + 10]).unwrap();
+    let huge_body = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(huge.finish().unwrap());
+    assert_eq!(share_code::decode(&huge_body).unwrap_err().message, "分享码解开后太大。");
+}
+
+#[test]
+fn plugin_package_and_import_router() {
+    let pack = json!({
+        "schemaVersion": 1,
+        "manifest": {
+            "id": "com.example.a",
+            "version": "1.0",
+            "apiVersion": "1",
+            "runtime": {"kind": "quickjs", "entry": "inline"},
+            "network": {"origins": ["https://*.example.com"]},
+            "capabilities": {"home": true}
+        },
+        "code": "module.exports={}"
+    });
+    let text = pack.to_string();
+    assert!(plugin_package::looks_like_package(&text).unwrap());
+    let doc = plugin_package::parse_document(&text).unwrap();
+    assert_eq!(doc.id, "com.example.a");
+    assert_eq!(doc.origins, vec!["https://example.com"]);
+    assert_eq!(plugin_package::parse_document("{}").unwrap_err().message, "这不是插件包。");
+    let bundle = json!({"bundleVersion":1,"sources":[pack.clone(), {"schemaVersion":1,"manifest":{"id":"bad"}}]}).to_string();
+    let (docs, skipped) = plugin_package::parse_bundle(&bundle).unwrap();
+    assert_eq!(docs.len(), 1);
+    assert_eq!(skipped.len(), 1);
+    match import_router::route("cdn.example/list.json").unwrap() {
+        import_router::ImportDecision::Fetch { url } => assert_eq!(url, "https://cdn.example/list.json"),
+        other => panic!("unexpected {other:?}"),
+    }
+    match import_router::route("hghubx://import?url=http%3A%2F%2Fa%2Fb").unwrap() {
+        import_router::ImportDecision::Failed { message } => assert!(message.contains("HTTPS")),
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[test]
+fn subscription_parse_and_merge() {
+    let doc = r#"{"api_site":{"one":{"name":"甲","api":"https://Example.com/api.php/"},"two":"http://x.example/a","bad":"https://127.0.0.1/a"}}"#;
+    let draft = subscription::parse(doc, false).unwrap();
+    assert_eq!(draft.items.len(), 1);
+    assert_eq!(draft.items[0].api, "https://example.com/api.php");
+    assert_eq!(draft.http_skipped, 1);
+    assert_eq!(draft.rejected, 1);
+    let merged = subscription::merge(&[doc.to_string(), doc.to_string()], false).unwrap();
+    assert_eq!(merged.items.len(), 1);
+    assert_eq!(merged.sources.len(), 2);
+    assert!(subscription::looks_like(doc).unwrap());
+    let empty = subscription::parse("bad", false).unwrap();
+    assert!(empty.items.is_empty());
+    assert_eq!(empty.sources, vec!["bad"]);
+}
+
+#[test]
+fn catalog_parsers_and_joiner() {
+    let json = r#"{"posts":[{"account":"Anaimiya","id":100,"url":"https://x.com/Anaimiya/status/100","caption":"海边","created_at_shanghai":"2026-02-01 12:00:00","videos":[{"media_key":"7_1","media_type":"video","duration_ms":15000,"width":720,"height":1280,"best_mp4_url":"https://video.twimg.com/a.mp4","best_mp4_bit_rate":1200000}]}]}"#;
+    let parsed = catalog_parsers::parse_json("videos.json", json).unwrap();
+    assert_eq!(parsed.suggested_name, "奶咪");
+    assert_eq!(parsed.posts.len(), 1);
+    assert_eq!(parsed.posts[0].post_id, "100");
+    assert_eq!(parsed.posts[0].videos[0].duration_label, "0:15");
+    let built = catalog_joiner::build(&parsed.posts, &[]);
+    assert_eq!(built.clips.len(), 1);
+    assert_eq!(built.clips[0].item_key, "100#7_1");
+    assert_eq!(built.clips[0].created_at_epoch_ms, time::parse_epoch_millis("2026-02-01 12:00:00"));
+    let csv = "\u{FEFF}账号,发帖时间（上海时区）,时长,标题,原帖链接\nAnaimiya,2026-04-01 10:00:00,0:21,\"hello, world\",https://x.com/Anaimiya/status/111\n";
+    let csv_parsed = catalog_parsers::parse_csv("a.csv", csv);
+    assert_eq!(csv_parsed.posts[0].caption, "hello, world");
+    let md = "| 账号 | 帖子 |\n| --- | --- |\n| u | https://x.com/u/status/9 |";
+    let md_parsed = catalog_parsers::parse_markdown("x.md", md);
+    assert_eq!(md_parsed.posts[0].post_id, "9");
+    assert_eq!(catalog_parsers::parse_status("https://x.com/i/status/55?s=20"), Some((String::new(), "55".into())));
+    assert_eq!(catalog_parsers::canonical_post_url("u", "5", ""), "https://x.com/u/status/5");
+    assert_eq!(catalog_parsers::parse_csv_rows("a,\"b,c\"\n").len(), 1);
+    let broken = catalog_parsers::parse_file("broken.md", "# only").unwrap();
+    assert!(broken.warnings.iter().any(|w| w.contains("没有找到")));
+}
+
+#[test]
+fn source_variants_and_catalog_source() {
+    let raw = vec![
+        SourceVariant { url: "https://video.twimg.com/1280x720/a.mp4".into(), width: 0, height: 0, bit_rate: 800, content_type: "video/mp4".into(), label: "720p".into() },
+        SourceVariant { url: "https://cdn.example/b.m3u8".into(), width: 0, height: 0, bit_rate: 0, content_type: "application/vnd.apple.mpegurl".into(), label: "".into() },
+    ];
+    let normalized = source_variants::normalize(raw, "https://cdn.example/best.mp4", 720, 1280, 1000);
+    assert_eq!(normalized[0].url, "https://cdn.example/best.mp4");
+    assert_eq!(normalized.len(), 2);
+    assert_eq!(normalized[0].width, 720);
+    assert!(normalized.iter().any(|v| v.url == "https://video.twimg.com/1280x720/a.mp4"));
+    assert_eq!(source_variants::clean_label("1080p"), "1080p");
+    assert_eq!(source_variants::clean_label("https://x"), "");
+    let encoded = source_variants::encode(&normalized);
+    assert_eq!(source_variants::decode(Some(&encoded)), normalized);
+    assert_eq!(source_variants::select(&normalized, &QualityTier::highest()).unwrap().url, normalized[0].url);
+    let doc = catalog_models::SourceDocument {
+        raw_text: r#"{"meta":{"account":"Demo"}}"#.into(),
+        posts: vec![PostRecord { account: "Demo".into(), post_id: "1".into(), post_url: "https://x.com/Demo/status/1".into(), ..Default::default() }],
+        ..Default::default()
+    };
+    let resolved = catalog_source::resolve(&doc, false);
+    assert_eq!(resolved.kind, "X");
+    assert_eq!(resolved.handles, vec!["Demo"]);
+    assert_eq!(catalog_source::configure("a b c").unwrap().handles.len(), 3);
+    assert_eq!(catalog_source::label("x", &["a".into(), "b".into()]), "来源 @a @b");
+    let _ = VideoAsset::default();
+}
+
+#[test]
+fn x_timeline_safety_handles_and_writer() {
+    assert_eq!(x_handles::normalize("https://x.com/Demo/").unwrap(), "Demo");
+    assert!(x_handles::normalize("https://x.com/home").is_err());
+    assert_eq!(x_handles::user_id(" 123 ").unwrap(), "123");
+    assert!(x_safety::disallowed(&["20岁 色情"]));
+    assert!(!x_safety::disallowed(&["21岁 色情"]));
+    assert!(!x_safety::disallowed(&["today with kids"]));
+    let root = json!({
+      "entryId": "tweet-1",
+      "content": {"itemContent": {"tweet_results": {"result": {
+        "__typename": "Tweet", "rest_id": "1880000000000000001",
+        "legacy": {
+          "full_text": "hello", "created_at": "Mon Dec 01 00:00:00 +0000 2025",
+          "extended_entities": {"media": [{
+            "type": "video", "id_str": "k1", "media_url_https": "https://pbs.twimg.com/a.jpg",
+            "original_info": {"width": 1280, "height": 720},
+            "video_info": {"duration_millis": 15000, "variants": [{"url": "https://video.twimg.com/a.mp4", "bitrate": 1000000, "content_type": "video/mp4"}]}
+          }]}
+        }
+      }}}}
+    });
+    let parsed = x_timeline::page(&root, false).unwrap();
+    assert_eq!(parsed.posts.len(), 1);
+    assert_eq!(parsed.posts[0].videos[0].width, 1280);
+    let collected = time::parse_iso_offset_datetime("2026-11-20T00:00:00Z").unwrap();
+    let draft = x_catalog_writer::build(&parsed.posts, "Demo", "1", collected, false, false, false, 400);
+    assert_eq!(draft.kept, 1);
+    assert!(draft.json.contains("\"best_mp4_url\": \"https://video.twimg.com/a.mp4\""));
+    assert!(draft.markdown.contains("| Demo | 2025-12-01 08:00:00 | 0:15 | [hello](https://x.com/Demo/status/1880000000000000001) |"));
+}
+
+#[test]
+fn cover_decrypt_and_errors() {
+    // AES-128-CBC(PKCS7) of "cover" with key 0123456789abcdef / iv abcdef0123456789.
+    let cipher = [0x91u8, 0x0a, 0x54, 0xc0, 0x4a, 0xe8, 0xdb, 0x3e, 0x65, 0x44, 0x35, 0xdf, 0x39, 0x22, 0x0a, 0xa0];
+    let _ = cipher;
+    assert_eq!(cover_cipher::material("0123456789abcdef").unwrap().len(), 16);
+    assert_eq!(cover_cipher::decrypt(&[], "aes-128-cbc", "0123456789abcdef", "abcdef0123456789").unwrap(), Vec::<u8>::new());
+    assert_eq!(cover_cipher::decrypt(&[0u8; 16], "aes-128-cbc", "0123456789abcdef", "abcdef0123456789").unwrap_err().message, "封面没有解开。");
+    assert_eq!(cover_cipher::decrypt(&[0u8; 16], "rot13", "0123456789abcdef", "abcdef0123456789").unwrap_err().message, "不认识这种封面加密。");
+    assert_eq!(cover_cipher::material("bad").unwrap_err().message, "封面密钥无法识别。");
+}
+
+#[test]
+fn mac_cms_and_directory_cache() {
+    let api = "https://api.example.com/vod";
+    let cats = mac_cms::categories(r#"{"class":[{"type_id":1,"type_name":"电影"}]}"#).unwrap();
+    assert_eq!(cats[0].type_id, "1");
+    assert_eq!(mac_cms::categories("").unwrap_err().message, "响应是空的。");
+    assert_eq!(mac_cms::categories("<html><title>x</title></html>").unwrap_err().kind, host_business::error::ErrorKind::CmsHtml);
+    let page = mac_cms::page(r#"{"list":[{"vod_id":"1","vod_name":"甲","vod_pic":"/a.jpg"}],"page":2,"pagecount":3,"total":4}"#, api).unwrap();
+    assert_eq!(page.items[0].pic, "https://api.example.com/a.jpg");
+    let detail = mac_cms::detail(r#"{"list":[{"vod_id":"1","vod_name":"甲","vod_play_from":"m3u8$$$mp4","vod_play_url":"a$https://cdn/a.m3u8$$$b$https://cdn/b.mp4"}]}"#, api, "1").unwrap();
+    assert_eq!(detail.line_index, 0);
+    assert_eq!(detail.lines.len(), 2);
+    assert_eq!(mac_cms::detail(r#"{"list":[{"vod_id":"1","vod_name":"甲"}]}"#, api, "1").unwrap_err().kind, host_business::error::ErrorKind::CmsNoPlayable);
+    let tags = CmsTagDirectory {
+        groups: vec![CmsTagGroup { title: "G".into(), tags: vec![CmsTagChip { name: "a".into(), heat: None }] }],
+        total: Some(3),
+        group_count: Some(1),
+        missing: false,
+    };
+    let encoded = cms_directory::write_tags(&tags);
+    assert_eq!(encoded, r#"{"total":3,"groupCount":1,"missing":false,"groups":[{"title":"G","tags":[{"name":"a","heat":""}]}]}"#);
+    assert_eq!(cms_directory::read_tags(&encoded).unwrap(), Some(tags));
+    let authors = CmsAuthorDirectory {
+        people: vec![CmsAuthor { id: "1".into(), name: "甲".into(), fans: Some("10".into()), ..Default::default() }],
+        total: Some(1),
+        missing: false,
+        pages: 2,
+    };
+    let author_json = cms_directory::write_authors(&authors);
+    assert_eq!(cms_directory::read_authors(&author_json).unwrap(), Some(authors));
+}
+
+#[test]
+fn plugin_pages_and_play_info() {
+    let page = plugin_pages::page(r#"{"items":[{"id":"1","name":"甲","title":"x","poster":"/a.jpg"}],"pagination":{"page":2,"pages":4,"total":9}}"#, 1, false).unwrap();
+    assert_eq!(page.page, 2);
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(plugin_pages::works(r#"{"items":[{"id":"","name":"no id"},{"id":"2","name":"ok"}]}"#, 1).unwrap().items.len(), 1);
+    let detail = plugin_pages::detail(r#"{"id":"42","title":"示例","content":"<p>正文 &amp; 更多</p><img src='/a.jpg'>","lines":[{"name":"A","episodes":[{"title":"第1集","url":"https://cdn/1.mp4","ep":1}]}]}"#, "42").unwrap();
+    assert_eq!(detail.item.blurb, "正文 & 更多");
+    assert_eq!(detail.body_images, vec!["/a.jpg"]);
+    let body = plugin_pages::body("<script>x</script><p>Hello&nbsp;World</p><img data-src='/a.jpg'>");
+    assert_eq!(body.text, "Hello World");
+    assert_eq!(body.images, vec!["/a.jpg"]);
+    assert_eq!(plugin_pages::prose("简介", "前文 简介 后文"), "前文 简介 后文");
+    let page = plugin_pages::page(r#"{"items":[{"id":"1","name":"甲","poster":"/a.jpg"}]}"#, 1, false).unwrap();
+    let covered = plugin_pages::with_covers_page(&page, "https://cdn.example/play/");
+    assert_eq!(covered.items[0].pic, "https://cdn.example/a.jpg");
+    let comments = plugin_pages::comments(r#"{"items":[{"text":"好","nickname":"甲","like_count":"1.2万"}],"ep":2,"page":3,"pages":4,"total":5}"#, 1).unwrap();
+    assert_eq!(comments.ep, 2);
+    assert_eq!(comments.items[0].like_count, 12000);
+    let attached = plugin_pages::attach_playback(&detail, "", r#"{"videos":[{"index":1,"url":"https://cdn/2.m3u8"}]}"#, "https://cdn.example").unwrap();
+    assert_eq!(attached.lines[0].episodes[0].url, "https://cdn/2.m3u8");
+    let parsed = plugin_play::parse_play_info(
+        r#"{"video_url":"https://cdn.example/a.mp4","decrypt":{"kind":"mp4-cenc","key":"00112233445566778899aabbccddeeff","encoding":"hex"},"headers":{"Referer":"https://site.example","Cookie":"x"},"qualities":[{"id":"hd","label":"1080p","url":"https://cdn.example/hd.mp4","default":true}]}"#,
+        "demo",
+        "0000000000000000",
+    )
+    .unwrap();
+    assert_eq!(parsed.result.url, "https://cdn.example/a.mp4");
+    assert_eq!(parsed.result.headers.len(), 1);
+    assert_eq!(parsed.result.decrypt.unwrap().key.len(), 16);
+    assert_eq!(parsed.result.qualities.len(), 1);
+    let inline = plugin_play::register_inline(
+        "#EXTM3U\n#EXTINF:1,\nseg.ts\n",
+        Some("https://cdn.example/play/"),
+        &[],
+        "0123456789abcdef",
+    )
+    .unwrap();
+    assert_eq!(inline.url, "https://cdn.example/__holyvideo_inline__/0123456789abcdef/index.m3u8");
+    assert_eq!(inline.entries.last().unwrap().body, "#EXTM3U\n#EXTINF:1,\nhttps://cdn.example/play/seg.ts");
+    let play = plugin_play::parse_play_info(r##"{"playlist":"#EXTM3U\nseg.ts\n","playlistBaseUrl":"https://cdn.example/play/"}"##, "demo", "0000000000000000").unwrap();
+    assert!(play.result.url.contains("/__holyvideo_inline__/"));
+    assert!(!play.entries.is_empty());
+    assert_eq!(plugin_play::register_inline("bad", None, &[], "0123456789abcdef").unwrap_err().message, "内联播放列表必须以 #EXTM3U 开头。");
+}

@@ -1,6 +1,12 @@
 package com.holyvideo.app.plugin
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
 import com.holyvideo.app.cms.CmsPayload
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.Base64
@@ -27,12 +33,34 @@ object ShareCode {
     }
 
     fun decode(text: String): String {
+        when (val result = HostBusinessNative.call("share.decode", buildJsonObject { put("text", text) })) {
+            is HostBusinessResult.Success -> return result.data.jsonPrimitive.contentOrNull.orEmpty()
+            is HostBusinessResult.Failure -> if (result.kind == "pluginInput") {
+                throw PluginInputException(result.message, result.message)
+            }
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return decodeLegacy(text)
+    }
+
+    internal fun decodeLegacy(text: String): String {
         val trimmed = text.trim()
         val body = if (trimmed.startsWith(PREFIX)) trimmed.removePrefix(PREFIX).trim() else trimmed
-        return decodeBody(body)
+        return decodeBodyLegacy(body)
     }
 
     fun decodeBody(body: String): String {
+        when (val result = HostBusinessNative.call("share.decodeBody", buildJsonObject { put("body", body) })) {
+            is HostBusinessResult.Success -> return result.data.jsonPrimitive.contentOrNull.orEmpty()
+            is HostBusinessResult.Failure -> if (result.kind == "pluginInput") {
+                throw PluginInputException(result.message, result.message)
+            }
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return decodeBodyLegacy(body)
+    }
+
+    internal fun decodeBodyLegacy(body: String): String {
         val compact = body.filter { !it.isWhitespace() }
         if (compact.isEmpty()) throw PluginInputException("分享码是空的。")
         if (compact.length > MAX_BODY_CHARS) throw PluginInputException("分享码太长。")

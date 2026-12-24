@@ -1,5 +1,7 @@
 package com.holyvideo.app.plugin
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessNativeException
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
@@ -13,6 +15,15 @@ data class CoverCipherSpec(
 
 object CoverCipher {
     fun decrypt(bytes: ByteArray, spec: CoverCipherSpec): ByteArray {
+        try {
+            HostBusinessNative.decryptCover(bytes, spec.algorithm, spec.key, spec.iv)?.let { return it }
+        } catch (error: HostBusinessNativeException) {
+            throw PluginInputException(error.message ?: "封面没有解开。")
+        }
+        return decryptLegacy(bytes, spec)
+    }
+
+    internal fun decryptLegacy(bytes: ByteArray, spec: CoverCipherSpec): ByteArray {
         if (!spec.algorithm.equals("aes-128-cbc", ignoreCase = true)) {
             throw PluginInputException("不认识这种封面加密。")
         }

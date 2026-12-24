@@ -1,0 +1,21 @@
+[package]
+name = "host_business"
+version = "0.1.0"
+edition = "2021"
+description = "Pure host business parsing and catalog helpers for HolyVideo"
+license = "GPL-3.0-only"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { version = "=1.0.157", features = ["preserve_order", "arbitrary_precision"] }
+regex = "=1.13.2"
+jni = "=0.21.1"
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
+base64 = "=0.22.1"
+aes = "=0.8.4"
+cbc = { version = "=0.1.2", features = ["alloc", "block-padding"] }
+cipher = { version = "=0.4.4", features = ["alloc", "block-padding"] }
+chrono = { version = "=0.4.46", default-features = false, features = ["std", "alloc"] }
