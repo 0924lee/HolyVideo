@@ -2,7 +2,8 @@ package com.holyvideo.app.plugin
 
 import com.holyvideo.app.business.HostBusinessNative
 import com.holyvideo.app.business.HostBusinessResult
-import com.holyvideo.app.business.toPluginPlayResult
+import com.holyvideo.app.business.strictMap
+import com.holyvideo.app.business.toNativePlayOutput
 import com.holyvideo.app.cms.CmsClearKey
 import com.holyvideo.app.cms.CmsHeaderPolicy
 import com.holyvideo.app.cms.CmsPlayDecrypt
@@ -52,21 +53,14 @@ object PluginPlayInfo {
             put("scopeSeed", scopeSeed)
         })) {
             is HostBusinessResult.Success -> {
-                val root = outcome.data.jsonObject
-                val parsed = toPluginPlayResult(root["result"] ?: JsonNull)
-                val entries = root["entries"]
-                if (entries is kotlinx.serialization.json.JsonArray) {
-                    entries.forEach { entry ->
-                        val obj = entry.jsonObject
-                        PluginInlinePlaylists.putRaw(
-                            sourceId = owner,
-                            url = obj["url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                            body = obj["body"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                            contentType = obj["contentType"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                        )
+                val mapped = outcome.strictMap("pluginPlay.parse") { toNativePlayOutput(it) }
+                if (mapped.isSuccess) {
+                    val output = mapped.getOrThrow()
+                    output.entries.forEach { entry ->
+                        PluginInlinePlaylists.putRaw(owner, entry.url, entry.body, entry.contentType)
                     }
+                    return output.result
                 }
-                return parsed
             }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit

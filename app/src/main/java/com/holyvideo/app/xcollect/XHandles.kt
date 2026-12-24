@@ -2,6 +2,8 @@ package com.holyvideo.app.xcollect
 
 import com.holyvideo.app.business.HostBusinessNative
 import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.expectStringValue
+import com.holyvideo.app.business.strictMap
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -110,7 +112,12 @@ object XHandles {
 
     fun normalize(raw: String): String {
         when (val result = HostBusinessNative.call("xHandles.normalize", buildJsonObject { put("raw", raw) })) {
-            is HostBusinessResult.Success -> return result.data.jsonPrimitive.contentOrNull.orEmpty()
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("xHandles.normalize") {
+                    expectStringValue(it, "xHandles.normalize")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> if (result.kind == "xCollect") {
                 throw XCollectException(result.message)
             }
@@ -129,7 +136,12 @@ object XHandles {
     /** Blank is allowed. Anything else must be digits, including ids longer than a screen name. */
     fun userId(raw: String): String {
         when (val result = HostBusinessNative.call("xHandles.userId", buildJsonObject { put("raw", raw) })) {
-            is HostBusinessResult.Success -> return result.data.jsonPrimitive.contentOrNull.orEmpty()
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("xHandles.userId") {
+                    expectStringValue(it, "xHandles.userId")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> if (result.kind == "xCollect") {
                 throw XCollectException(result.message)
             }

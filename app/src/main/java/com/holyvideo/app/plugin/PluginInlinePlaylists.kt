@@ -2,6 +2,8 @@ package com.holyvideo.app.plugin
 
 import com.holyvideo.app.business.HostBusinessNative
 import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.strictMap
+import com.holyvideo.app.business.toNativeInlineRegistration
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -99,21 +101,14 @@ object PluginInlinePlaylists {
             put("scope", scope)
         })) {
             is HostBusinessResult.Success -> {
-                val root = outcome.data.jsonObject
-                val url = root["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val entries = root["entries"]
-                if (entries is JsonArray) {
-                    entries.forEach { entry ->
-                        val obj = entry.jsonObject
-                        putRaw(
-                            sourceId = sourceId,
-                            url = obj["url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                            body = obj["body"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                            contentType = obj["contentType"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                        )
+                val mapped = outcome.strictMap("pluginInline.register") { toNativeInlineRegistration(it) }
+                if (mapped.isSuccess) {
+                    val registration = mapped.getOrThrow()
+                    registration.entries.forEach { entry ->
+                        putRaw(sourceId, entry.url, entry.body, entry.contentType)
                     }
+                    return registration.url
                 }
-                return url
             }
             is HostBusinessResult.Failure -> if (outcome.kind == "pluginInput") {
                 throw PluginInputException(outcome.message, outcome.message)

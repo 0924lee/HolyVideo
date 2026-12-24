@@ -2,6 +2,9 @@ package com.holyvideo.app.plugin
 
 import com.holyvideo.app.business.HostBusinessNative
 import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.expectBooleanValue
+import com.holyvideo.app.business.strictMap
+import com.holyvideo.app.business.toPluginBundle
 import com.holyvideo.app.business.toPluginDocument
 import com.holyvideo.app.cms.ApiClass
 import com.holyvideo.app.cms.CmsUrls
@@ -167,7 +170,12 @@ object PluginPackageParser {
 
     fun looksLikePackage(text: String): Boolean {
         when (val result = HostBusinessNative.call("pluginPackage.looksLikePackage", buildJsonObject { put("text", text) })) {
-            is HostBusinessResult.Success -> return result.data.jsonPrimitive.booleanOrNull == true
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("pluginPackage.looksLikePackage") {
+                    expectBooleanValue(it, "pluginPackage.looksLikePackage")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -181,7 +189,10 @@ object PluginPackageParser {
 
     fun parse(text: String): PluginDocument {
         when (val result = HostBusinessNative.call("pluginPackage.parse", buildJsonObject { put("text", text) })) {
-            is HostBusinessResult.Success -> return toPluginDocument(result.data)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("pluginPackage.parse") { toPluginDocument(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> if (result.kind == "pluginInput") {
                 throw PluginInputException(result.message, result.message)
             }
@@ -276,7 +287,12 @@ object PluginPackageParser {
 
     fun looksLikeBundle(text: String): Boolean {
         when (val result = HostBusinessNative.call("pluginPackage.looksLikeBundle", buildJsonObject { put("text", text) })) {
-            is HostBusinessResult.Success -> return result.data.jsonPrimitive.booleanOrNull == true
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("pluginPackage.looksLikeBundle") {
+                    expectBooleanValue(it, "pluginPackage.looksLikeBundle")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -295,9 +311,8 @@ object PluginPackageParser {
     fun parseBundle(text: String): Pair<List<PluginDocument>, List<String>> {
         when (val result = HostBusinessNative.call("pluginPackage.parseBundle", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
-                val documents = result.data.jsonObject["documents"]?.jsonArray.orEmpty().map { toPluginDocument(it) }
-                val skipped = result.data.jsonObject["skipped"]?.jsonArray.orEmpty().map { it.jsonPrimitive.contentOrNull.orEmpty() }
-                return documents to skipped
+                val mapped = result.strictMap("pluginPackage.parseBundle") { toPluginBundle(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
             }
             is HostBusinessResult.Failure -> if (result.kind == "pluginInput") {
                 throw PluginInputException(result.message, result.message)

@@ -2,6 +2,8 @@ package com.holyvideo.app.cms
 
 import com.holyvideo.app.business.HostBusinessNative
 import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.expectBooleanValue
+import com.holyvideo.app.business.strictMap
 import com.holyvideo.app.business.toSubscriptionDraft
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -47,7 +49,12 @@ object SubscriptionParser {
 
     fun looksLike(text: String): Boolean {
         when (val result = HostBusinessNative.call("subscription.looksLike", buildJsonObject { put("text", text) })) {
-            is HostBusinessResult.Success -> return result.data.jsonPrimitive.booleanOrNull == true
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("subscription.looksLike") {
+                    expectBooleanValue(it, "subscription.looksLike")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -65,7 +72,10 @@ object SubscriptionParser {
             put("text", text)
             put("allowHttp", allowHttp)
         })) {
-            is HostBusinessResult.Success -> return toSubscriptionDraft(result.data)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("subscription.parse") { toSubscriptionDraft(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -138,7 +148,10 @@ object SubscriptionParser {
             put("texts", buildJsonArray { texts.forEach { add(JsonPrimitive(it)) } })
             put("allowHttp", allowHttp)
         })) {
-            is HostBusinessResult.Success -> return toSubscriptionDraft(result.data)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("subscription.merge") { toSubscriptionDraft(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }

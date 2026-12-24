@@ -2,7 +2,12 @@ package com.holyvideo.app.catalog
 
 import com.holyvideo.app.business.HostBusinessNative
 import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.expectJsonArray
+import com.holyvideo.app.business.expectStringList
+import com.holyvideo.app.business.expectStringValue
+import com.holyvideo.app.business.invalidShape
 import com.holyvideo.app.business.postJson
+import com.holyvideo.app.business.strictMap
 import com.holyvideo.app.business.toParsedFile
 import com.holyvideo.app.pikpak.PikPakPlayback
 import com.holyvideo.app.pikpak.PikPakRef
@@ -41,7 +46,10 @@ object CatalogParsers {
             put("fileName", fileName)
             put("text", text)
         })) {
-            is HostBusinessResult.Success -> return toParsedFile(result.data)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalog.parse") { toParsedFile(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -76,7 +84,10 @@ object CatalogParsers {
             put("fileName", fileName)
             put("text", text)
         })) {
-            is HostBusinessResult.Success -> return toParsedFile(result.data)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalog.parse") { toParsedFile(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -207,7 +218,10 @@ object CatalogParsers {
             put("fileName", fileName)
             put("text", text)
         })) {
-            is HostBusinessResult.Success -> return toParsedFile(result.data)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalog.parse") { toParsedFile(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -259,7 +273,10 @@ object CatalogParsers {
             put("fileName", fileName)
             put("text", text)
         })) {
-            is HostBusinessResult.Success -> return toParsedFile(result.data)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalog.parse") { toParsedFile(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -296,7 +313,10 @@ object CatalogParsers {
             put("posts", buildJsonArray { posts.forEach { add(postJson(it)) } })
             put("metaName", metaName)
         })) {
-            is HostBusinessResult.Success -> return result.data.jsonPrimitive.contentOrNull.orEmpty()
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalog.string") { expectStringValue(it, "catalog.string") }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -324,7 +344,10 @@ object CatalogParsers {
         when (val result = HostBusinessNative.call("catalog.groupName", buildJsonObject {
             put("posts", buildJsonArray { posts.forEach { add(postJson(it)) } })
         })) {
-            is HostBusinessResult.Success -> return result.data.jsonPrimitive.contentOrNull.orEmpty()
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalog.string") { expectStringValue(it, "catalog.string") }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -347,7 +370,10 @@ object CatalogParsers {
             put("postId", postId)
             put("raw", raw)
         })) {
-            is HostBusinessResult.Success -> return result.data.jsonPrimitive.contentOrNull.orEmpty()
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalog.string") { expectStringValue(it, "catalog.string") }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -370,11 +396,18 @@ object CatalogParsers {
     fun parseStatus(raw: String): Pair<String, String>? {
         when (val result = HostBusinessNative.call("catalog.parseStatus", buildJsonObject { put("raw", raw) })) {
             is HostBusinessResult.Success -> {
-                val arr = result.data as? JsonArray
-                if (arr != null && arr.size == 2) {
-                    return arr[0].jsonPrimitive.contentOrNull.orEmpty() to arr[1].jsonPrimitive.contentOrNull.orEmpty()
+                val mapped = result.strictMap("catalog.parseStatus") { data ->
+                    when (data) {
+                        is JsonNull -> null
+                        is JsonArray -> {
+                            if (data.size != 2) invalidShape("catalog.parseStatus 应为两项数组")
+                            expectStringValue(data[0], "catalog.parseStatus[0]") to
+                                expectStringValue(data[1], "catalog.parseStatus[1]")
+                        }
+                        else -> invalidShape("catalog.parseStatus 形状")
+                    }
                 }
-                return null
+                if (mapped.isSuccess) return mapped.getOrThrow()
             }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
@@ -507,10 +540,12 @@ object CatalogParsers {
     fun parseCsvRows(text: String): List<List<String>> {
         when (val result = HostBusinessNative.call("catalog.parseCsvRows", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
-                val array = result.data as? JsonArray ?: return emptyList()
-                return array.map { row ->
-                    (row as? JsonArray).orEmpty().map { cell -> cell.jsonPrimitive.contentOrNull.orEmpty() }
+                val mapped = result.strictMap("catalog.parseCsvRows") { data ->
+                    expectJsonArray(data, "catalog.parseCsvRows").mapIndexed { rowIndex, row ->
+                        expectStringList(row, "catalog.parseCsvRows[$rowIndex]")
+                    }
                 }
+                if (mapped.isSuccess) return mapped.getOrThrow()
             }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit

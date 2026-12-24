@@ -2,6 +2,7 @@ package com.holyvideo.app.plugin
 
 import com.holyvideo.app.business.HostBusinessNative
 import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.strictMap
 import com.holyvideo.app.business.toImportDecision
 import com.holyvideo.app.cms.ApiClass
 import com.holyvideo.app.cms.CmsPayload
@@ -35,8 +36,8 @@ object ImportFormatRouter {
     fun route(raw: String): ImportDecision {
         when (val result = HostBusinessNative.call("import.route", buildJsonObject { put("raw", raw) })) {
             is HostBusinessResult.Success -> {
-                val mapped = runCatching { toImportDecision(result.data) }.getOrNull()
-                if (mapped != null) return mapped
+                val mapped = result.strictMap("import.route") { toImportDecision(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
             }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit

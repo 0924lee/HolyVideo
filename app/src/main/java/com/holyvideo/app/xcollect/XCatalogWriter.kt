@@ -3,6 +3,7 @@ package com.holyvideo.app.xcollect
 import com.holyvideo.app.business.HostBusinessNative
 import com.holyvideo.app.business.HostBusinessResult
 import com.holyvideo.app.business.rawPostJson
+import com.holyvideo.app.business.strictMap
 import com.holyvideo.app.business.toXCatalogDraft
 import com.holyvideo.app.catalog.SourceVariant
 import com.holyvideo.app.catalog.SourceVariants
@@ -61,7 +62,10 @@ internal object XCatalogWriter {
             put("keepForeignVideos", keepForeignVideos)
             put("splitAfter", splitAfter)
         })) {
-            is HostBusinessResult.Success -> return toXCatalogDraft(result.data)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("xCatalogWriter.build") { toXCatalogDraft(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }

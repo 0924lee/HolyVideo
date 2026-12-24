@@ -4,8 +4,11 @@ import com.holyvideo.app.business.HostBusinessNative
 import com.holyvideo.app.business.HostBusinessResult
 import com.holyvideo.app.business.feedClipJson
 import com.holyvideo.app.business.postJson
+import com.holyvideo.app.business.expectJsonArray
+import com.holyvideo.app.business.strictMap
 import com.holyvideo.app.business.toClipBuild
 import com.holyvideo.app.business.toFeedClip
+import com.holyvideo.app.business.toJoinerIndex
 import com.holyvideo.app.business.toVideoAsset
 import com.holyvideo.app.business.videoAssetJson
 import kotlinx.serialization.json.JsonArray
@@ -30,7 +33,10 @@ object CatalogJoiner {
                 }
             })
         })) {
-            is HostBusinessResult.Success -> return toClipBuild(result.data)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalogJoiner.build") { toClipBuild(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -77,14 +83,8 @@ object CatalogJoiner {
             put("posts", buildJsonArray { posts.forEach { add(postJson(it)) } })
         })) {
             is HostBusinessResult.Success -> {
-                val out = linkedMapOf<String, List<VideoAsset>>()
-                (result.data as? JsonArray).orEmpty().forEach { entry ->
-                    val row = entry as? kotlinx.serialization.json.JsonObject ?: return@forEach
-                    val postId = row["postId"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                    val assets = (row["assets"] as? JsonArray).orEmpty().map(::toVideoAsset)
-                    out[postId] = assets
-                }
-                return out
+                val mapped = result.strictMap("catalogJoiner.indexOf") { toJoinerIndex(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
             }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
@@ -161,7 +161,10 @@ object CatalogJoiner {
             put("clips", buildJsonArray { clips.forEach { add(feedClipJson(it)) } })
         })) {
             is HostBusinessResult.Success -> {
-                return (result.data as? JsonArray).orEmpty().map(::toFeedClip)
+                val mapped = result.strictMap("catalogJoiner.newestFirst") { data ->
+                    expectJsonArray(data, "catalogJoiner.newestFirst").map(::toFeedClip)
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
             }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit

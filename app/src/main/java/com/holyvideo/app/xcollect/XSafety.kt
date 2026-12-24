@@ -2,6 +2,8 @@ package com.holyvideo.app.xcollect
 
 import com.holyvideo.app.business.HostBusinessNative
 import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.expectBooleanValue
+import com.holyvideo.app.business.strictMap
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
@@ -34,7 +36,12 @@ object XSafety {
         when (val result = HostBusinessNative.call("xSafety.disallowed", buildJsonObject {
             put("parts", buildJsonArray { parts.forEach { add(JsonPrimitive(it)) } })
         })) {
-            is HostBusinessResult.Success -> return result.data.jsonPrimitive.booleanOrNull == true
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("xSafety.disallowed") {
+                    expectBooleanValue(it, "xSafety.disallowed")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }

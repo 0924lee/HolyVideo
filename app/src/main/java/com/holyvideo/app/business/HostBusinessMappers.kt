@@ -61,310 +61,381 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
-internal fun JsonElement?.asObject(): JsonObject? = this as? JsonObject
-internal fun JsonElement?.asArray(): JsonArray? = this as? JsonArray
-internal fun JsonElement?.str(): String = (this as? JsonPrimitive)?.contentOrNull.orEmpty()
-internal fun JsonElement?.num(): Int = (this as? JsonPrimitive)?.let { it.intOrNull ?: it.contentOrNull?.toIntOrNull() } ?: 0
-internal fun JsonElement?.longNum(): Long = (this as? JsonPrimitive)?.let { it.longOrNull ?: it.contentOrNull?.toLongOrNull() } ?: 0L
-internal fun JsonElement?.flag(): Boolean = (this as? JsonPrimitive)?.booleanOrNull == true
+internal fun toSourceVariant(el: JsonElement): SourceVariant {
+    val obj = expectJsonObject(el, "sourceVariant")
+    return SourceVariant(
+        url = objString(obj, "url", "sourceVariant"),
+        width = objInt(obj, "width", "sourceVariant"),
+        height = objInt(obj, "height", "sourceVariant"),
+        bitRate = objInt(obj, "bitRate", "sourceVariant"),
+        contentType = objString(obj, "contentType", "sourceVariant"),
+        label = objString(obj, "label", "sourceVariant"),
+    )
+}
 
-internal fun objectField(root: JsonObject, key: String): JsonObject = root[key]?.jsonObject ?: JsonObject(emptyMap())
-internal fun arrayField(root: JsonObject, key: String): JsonArray = root[key]?.jsonArray ?: JsonArray(emptyList())
+internal fun toSourceVariantOrNull(el: JsonElement): SourceVariant? =
+    if (el is JsonNull) null else toSourceVariant(el)
 
-internal fun toSourceVariant(el: JsonElement): SourceVariant = SourceVariant(
-    url = el.asObject()?.get("url").str(),
-    width = el.asObject()?.get("width").num(),
-    height = el.asObject()?.get("height").num(),
-    bitRate = el.asObject()?.get("bitRate").num(),
-    contentType = el.asObject()?.get("contentType").str(),
-    label = el.asObject()?.get("label").str(),
-)
+internal fun toVideoAsset(el: JsonElement): VideoAsset {
+    val obj = expectJsonObject(el, "videoAsset")
+    return VideoAsset(
+        mediaKey = objString(obj, "mediaKey", "videoAsset"),
+        mediaType = objString(obj, "mediaType", "videoAsset"),
+        durationMs = objLong(obj, "durationMs", "videoAsset"),
+        durationLabel = objString(obj, "durationLabel", "videoAsset"),
+        width = objInt(obj, "width", "videoAsset"),
+        height = objInt(obj, "height", "videoAsset"),
+        previewImageUrl = objString(obj, "previewImageUrl", "videoAsset"),
+        mp4Url = objString(obj, "mp4Url", "videoAsset"),
+        bitRate = objInt(obj, "bitRate", "videoAsset"),
+        account = objString(obj, "account", "videoAsset"),
+        postUrl = objString(obj, "postUrl", "videoAsset"),
+        caption = objString(obj, "caption", "videoAsset"),
+        createdAtShanghai = objString(obj, "createdAtShanghai", "videoAsset"),
+        possiblySensitive = objBool(obj, "possiblySensitive", "videoAsset"),
+        variants = expectJsonArray(requiredField(obj, "variants", "videoAsset"), "videoAsset.variants")
+            .mapIndexed { index, item -> toSourceVariant(expectJsonObject(item, "videoAsset.variants[$index]")) },
+    )
+}
 
-internal fun toVideoAsset(el: JsonElement): VideoAsset = VideoAsset(
-    mediaKey = el.asObject()?.get("mediaKey").str(),
-    mediaType = el.asObject()?.get("mediaType").str(),
-    durationMs = el.asObject()?.get("durationMs").longNum(),
-    durationLabel = el.asObject()?.get("durationLabel").str(),
-    width = el.asObject()?.get("width").num(),
-    height = el.asObject()?.get("height").num(),
-    previewImageUrl = el.asObject()?.get("previewImageUrl").str(),
-    mp4Url = el.asObject()?.get("mp4Url").str(),
-    bitRate = el.asObject()?.get("bitRate").num(),
-    account = el.asObject()?.get("account").str(),
-    postUrl = el.asObject()?.get("postUrl").str(),
-    caption = el.asObject()?.get("caption").str(),
-    createdAtShanghai = el.asObject()?.get("createdAtShanghai").str(),
-    possiblySensitive = el.asObject()?.get("possiblySensitive").flag(),
-    variants = arrayField(el.asObject() ?: JsonObject(emptyMap()), "variants").map(::toSourceVariant),
-)
+internal fun toPostRecord(el: JsonElement): PostRecord {
+    val obj = expectJsonObject(el, "postRecord")
+    return PostRecord(
+        account = objString(obj, "account", "postRecord"),
+        postId = objString(obj, "postId", "postRecord"),
+        postUrl = objString(obj, "postUrl", "postRecord"),
+        caption = objString(obj, "caption", "postRecord"),
+        createdAtShanghai = objString(obj, "createdAtShanghai", "postRecord"),
+        durationLabel = objString(obj, "durationLabel", "postRecord"),
+        possiblySensitive = objBool(obj, "possiblySensitive", "postRecord"),
+        videos = expectJsonArray(requiredField(obj, "videos", "postRecord"), "postRecord.videos")
+            .mapIndexed { index, item -> toVideoAsset(expectJsonObject(item, "postRecord.videos[$index]")) },
+    )
+}
 
-internal fun toPostRecord(el: JsonElement): PostRecord = PostRecord(
-    account = el.asObject()?.get("account").str(),
-    postId = el.asObject()?.get("postId").str(),
-    postUrl = el.asObject()?.get("postUrl").str(),
-    caption = el.asObject()?.get("caption").str(),
-    createdAtShanghai = el.asObject()?.get("createdAtShanghai").str(),
-    durationLabel = el.asObject()?.get("durationLabel").str(),
-    possiblySensitive = el.asObject()?.get("possiblySensitive").flag(),
-    videos = arrayField(el.asObject() ?: JsonObject(emptyMap()), "videos").map(::toVideoAsset),
-)
-
-internal fun toParsedFile(el: JsonElement): ParsedFile = ParsedFile(
-    suggestedName = el.asObject()?.get("suggestedName").str(),
-    format = el.asObject()?.get("format").str(),
-    posts = arrayField(el.asObject() ?: JsonObject(emptyMap()), "posts").map(::toPostRecord),
-    warnings = arrayField(el.asObject() ?: JsonObject(emptyMap()), "warnings").map { it.str() },
-)
+internal fun toParsedFile(el: JsonElement): ParsedFile {
+    val obj = expectJsonObject(el, "parsedFile")
+    return ParsedFile(
+        suggestedName = objString(obj, "suggestedName", "parsedFile"),
+        format = objString(obj, "format", "parsedFile"),
+        posts = expectJsonArray(requiredField(obj, "posts", "parsedFile"), "parsedFile.posts")
+            .mapIndexed { index, item -> toPostRecord(expectJsonObject(item, "parsedFile.posts[$index]")) },
+        warnings = objStringList(obj, "warnings", "parsedFile"),
+    )
+}
 
 internal fun toFeedClip(el: JsonElement): FeedClip {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
+    val obj = expectJsonObject(el, "feedClip")
     return FeedClip(
-        itemKey = obj["itemKey"].str(),
-        postId = obj["postId"].str(),
-        mediaKey = obj["mediaKey"].str(),
-        account = obj["account"].str(),
-        postUrl = obj["postUrl"].str(),
-        caption = obj["caption"].str(),
-        createdAtShanghai = obj["createdAtShanghai"].str(),
-        createdAtEpochMs = obj["createdAtEpochMs"].longNum(),
-        possiblySensitive = obj["possiblySensitive"].flag(),
-        mediaType = obj["mediaType"].str(),
-        durationMs = obj["durationMs"].longNum(),
-        durationLabel = obj["durationLabel"].str(),
-        width = obj["width"].num(),
-        height = obj["height"].num(),
-        previewImageUrl = obj["previewImageUrl"].str(),
-        mp4Url = obj["mp4Url"].str(),
-        bitRate = obj["bitRate"].num(),
-        variants = arrayField(obj, "variants").map(::toSourceVariant),
-        sortIndex = obj["sortIndex"].num(),
+        itemKey = objString(obj, "itemKey", "feedClip"),
+        postId = objString(obj, "postId", "feedClip"),
+        mediaKey = objString(obj, "mediaKey", "feedClip"),
+        account = objString(obj, "account", "feedClip"),
+        postUrl = objString(obj, "postUrl", "feedClip"),
+        caption = objString(obj, "caption", "feedClip"),
+        createdAtShanghai = objString(obj, "createdAtShanghai", "feedClip"),
+        createdAtEpochMs = objLong(obj, "createdAtEpochMs", "feedClip"),
+        possiblySensitive = objBool(obj, "possiblySensitive", "feedClip"),
+        mediaType = objString(obj, "mediaType", "feedClip"),
+        durationMs = objLong(obj, "durationMs", "feedClip"),
+        durationLabel = objString(obj, "durationLabel", "feedClip"),
+        width = objInt(obj, "width", "feedClip"),
+        height = objInt(obj, "height", "feedClip"),
+        previewImageUrl = objString(obj, "previewImageUrl", "feedClip"),
+        mp4Url = objString(obj, "mp4Url", "feedClip"),
+        bitRate = objInt(obj, "bitRate", "feedClip"),
+        variants = expectJsonArray(requiredField(obj, "variants", "feedClip"), "feedClip.variants")
+            .mapIndexed { index, item -> toSourceVariant(expectJsonObject(item, "feedClip.variants[$index]")) },
+        sortIndex = objInt(obj, "sortIndex", "feedClip"),
     )
 }
 
 internal fun toClipBuild(el: JsonElement): ClipBuild {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
+    val obj = expectJsonObject(el, "clipBuild")
     return ClipBuild(
-        clips = arrayField(obj, "clips").map(::toFeedClip),
-        duplicatesSkipped = obj["duplicatesSkipped"].num(),
+        clips = expectJsonArray(requiredField(obj, "clips", "clipBuild"), "clipBuild.clips")
+            .mapIndexed { index, item -> toFeedClip(expectJsonObject(item, "clipBuild.clips[$index]")) },
+        duplicatesSkipped = objInt(obj, "duplicatesSkipped", "clipBuild"),
     )
 }
 
+internal fun toJoinerIndex(el: JsonElement): Map<String, List<VideoAsset>> {
+    val entries = expectJsonArray(el, "joinerIndex")
+    val out = linkedMapOf<String, List<VideoAsset>>()
+    entries.forEachIndexed { index, entry ->
+        val row = expectJsonObject(entry, "joinerIndex[$index]")
+        val what = "joinerIndex[$index]"
+        val postId = objString(row, "postId", what)
+        val assets = expectJsonArray(requiredField(row, "assets", what), "$what.assets")
+            .mapIndexed { assetIndex, asset ->
+                toVideoAsset(expectJsonObject(asset, "$what.assets[$assetIndex]"))
+            }
+        out[postId] = assets
+    }
+    return out
+}
+
 internal fun toResolvedSource(el: JsonElement): ResolvedSource {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
-    val kind = runCatching { SourceKind.valueOf(obj["kind"].str()) }.getOrDefault(SourceKind.NeedsConfig)
+    val obj = expectJsonObject(el, "resolvedSource")
+    val kindText = objString(obj, "kind", "resolvedSource")
+    val kind = runCatching { SourceKind.valueOf(kindText) }.getOrElse {
+        invalidShape("resolvedSource.kind=$kindText")
+    }
+    objString(obj, "platform", "resolvedSource")
     return ResolvedSource(
         kind = kind,
-        handles = arrayField(obj, "handles").map { it.str() },
-        message = obj["message"].str(),
+        handles = objStringList(obj, "handles", "resolvedSource"),
+        message = objString(obj, "message", "resolvedSource"),
     )
 }
 
 internal fun toSubscriptionDraft(el: JsonElement): SubscriptionDraft {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
-    val items = arrayField(obj, "items").map { item ->
-        val row = item.asObject() ?: JsonObject(emptyMap())
-        SubscriptionSite(
-            key = row["key"].str(),
-            name = row["name"].str(),
-            api = row["api"].str(),
-            host = row["host"].str(),
-            installed = row["installed"].flag(),
-            cleartext = row["cleartext"].flag(),
-        )
-    }
+    val obj = expectJsonObject(el, "subscriptionDraft")
+    val items = expectJsonArray(requiredField(obj, "items", "subscriptionDraft"), "subscriptionDraft.items")
+        .mapIndexed { index, item ->
+            val row = expectJsonObject(item, "subscriptionDraft.items[$index]")
+            val what = "subscriptionDraft.items[$index]"
+            SubscriptionSite(
+                key = objString(row, "key", what),
+                name = objString(row, "name", what),
+                api = objString(row, "api", what),
+                host = objString(row, "host", what),
+                installed = objBool(row, "installed", what),
+                cleartext = objBool(row, "cleartext", what),
+            )
+        }
     return SubscriptionDraft(
         items = items,
-        httpSkipped = obj["httpSkipped"].num(),
-        deduped = obj["deduped"].num(),
-        rejected = obj["rejected"].num(),
-        overLimit = obj["overLimit"].num(),
-        listedApis = arrayField(obj, "listedApis").map { it.str() }.toCollection(linkedSetOf()),
-        sources = arrayField(obj, "sources").map { it.str() },
+        httpSkipped = objInt(obj, "httpSkipped", "subscriptionDraft"),
+        deduped = objInt(obj, "deduped", "subscriptionDraft"),
+        rejected = objInt(obj, "rejected", "subscriptionDraft"),
+        overLimit = objInt(obj, "overLimit", "subscriptionDraft"),
+        listedApis = objStringList(obj, "listedApis", "subscriptionDraft").toCollection(linkedSetOf()),
+        sources = objStringList(obj, "sources", "subscriptionDraft"),
     )
 }
 
 internal fun toPluginSort(el: JsonElement): PluginSort {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
+    val obj = expectJsonObject(el, "pluginSort")
     return PluginSort(
-        key = obj["key"].str(),
-        name = obj["name"].str(),
-        default = obj["default"].flag(),
+        key = objString(obj, "key", "pluginSort"),
+        name = objString(obj, "name", "pluginSort"),
+        default = objBool(obj, "default", "pluginSort"),
+    )
+}
+
+internal fun toPluginChip(el: JsonElement): PluginChip {
+    val obj = expectJsonObject(el, "pluginChip")
+    return PluginChip(
+        id = objString(obj, "id", "pluginChip"),
+        label = objString(obj, "label", "pluginChip"),
+        sorts = expectJsonArray(requiredField(obj, "sorts", "pluginChip"), "pluginChip.sorts")
+            .mapIndexed { index, item -> toPluginSort(expectJsonObject(item, "pluginChip.sorts[$index]")) },
+    )
+}
+
+internal fun toPluginChannel(el: JsonElement): PluginChannel {
+    val obj = expectJsonObject(el, "pluginChannel")
+    return PluginChannel(
+        id = objString(obj, "id", "pluginChannel"),
+        label = objString(obj, "label", "pluginChannel"),
+        sorts = expectJsonArray(requiredField(obj, "sorts", "pluginChannel"), "pluginChannel.sorts")
+            .mapIndexed { index, item -> toPluginSort(expectJsonObject(item, "pluginChannel.sorts[$index]")) },
+        kind = objString(obj, "kind", "pluginChannel"),
+        route = objString(obj, "route", "pluginChannel"),
+    )
+}
+
+private fun toPluginCapabilities(el: JsonElement): PluginCapabilities {
+    val obj = expectJsonObject(el, "capabilities")
+    return PluginCapabilities(
+        home = objBool(obj, "home", "capabilities"),
+        search = objBool(obj, "search", "capabilities"),
+        categories = objBool(obj, "categories", "capabilities"),
+        tags = objBool(obj, "tags", "capabilities"),
+        episodes = objBool(obj, "episodes", "capabilities"),
+        related = objBool(obj, "related", "capabilities"),
+        hls = objBool(obj, "hls", "capabilities"),
+        mp4 = objBool(obj, "mp4", "capabilities"),
+        lines = objBool(obj, "lines", "capabilities"),
+        topics = objBool(obj, "topics", "capabilities"),
+        authors = objBool(obj, "authors", "capabilities"),
+        rankings = objBool(obj, "rankings", "capabilities"),
+        posts = objBool(obj, "posts", "capabilities"),
+        topicsDeclared = objBool(obj, "topicsDeclared", "capabilities"),
+        comments = objBool(obj, "comments", "capabilities"),
+        account = objBool(obj, "account", "capabilities"),
+    )
+}
+
+private fun toPluginAccountField(el: JsonElement): PluginAccountField {
+    val obj = expectJsonObject(el, "accountField")
+    return PluginAccountField(
+        name = objString(obj, "name", "accountField"),
+        type = objString(obj, "type", "accountField"),
+        label = objString(obj, "label", "accountField"),
+        placeholder = objString(obj, "placeholder", "accountField"),
+        required = objBool(obj, "required", "accountField"),
+        minLength = objInt(obj, "minLength", "accountField"),
+        maxLength = objInt(obj, "maxLength", "accountField"),
+    )
+}
+
+private fun toPluginAccountLogin(el: JsonElement): PluginAccountLogin {
+    val obj = expectJsonObject(el, "accountLogin")
+    return PluginAccountLogin(
+        enabled = objBool(obj, "enabled", "accountLogin"),
+        fields = expectJsonArray(requiredField(obj, "fields", "accountLogin"), "accountLogin.fields")
+            .mapIndexed { index, item -> toPluginAccountField(expectJsonObject(item, "accountLogin.fields[$index]")) },
+        submitLabel = objString(obj, "submitLabel", "accountLogin"),
     )
 }
 
 internal fun toPluginDocument(el: JsonElement): PluginDocument {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
-    val capObj = objectField(obj, "capabilities")
-    val capabilities = PluginCapabilities(
-        home = capObj["home"].flag(),
-        search = capObj["search"].flag(),
-        categories = capObj["categories"].flag(),
-        tags = capObj["tags"].flag(),
-        episodes = capObj["episodes"].flag(),
-        related = capObj["related"].flag(),
-        hls = capObj["hls"].flag(),
-        mp4 = capObj["mp4"].flag(),
-        lines = capObj["lines"].flag(),
-        topics = capObj["topics"].flag(),
-        authors = capObj["authors"].flag(),
-        rankings = capObj["rankings"].flag(),
-        posts = capObj["posts"].flag(),
-        topicsDeclared = capObj["topicsDeclared"].flag(),
-        comments = capObj["comments"].flag(),
-        account = capObj["account"].flag(),
-    )
-    val coverObj = obj["cover"]?.asObject()
-    val cover = coverObj?.let {
+    val obj = expectJsonObject(el, "pluginDocument")
+    val what = "pluginDocument"
+    val cover = objOptObject(obj, "cover", what)?.let { row ->
         CoverCipherSpec(
-            algorithm = it["algorithm"].str(),
-            key = it["key"].str(),
-            iv = it["iv"].str(),
+            algorithm = objString(row, "algorithm", "cover"),
+            key = objString(row, "key", "cover"),
+            iv = objString(row, "iv", "cover"),
         )
     }
-    val loginObj = obj["accountLogin"]?.asObject()
-    val login = loginObj?.let { row ->
-        PluginAccountLogin(
-            enabled = row["enabled"].flag(),
-            fields = arrayField(row, "fields").map { fieldEl ->
-                val field = fieldEl.asObject() ?: JsonObject(emptyMap())
-                PluginAccountField(
-                    name = field["name"].str(),
-                    type = field["type"].str(),
-                    label = field["label"].str(),
-                    placeholder = field["placeholder"].str(),
-                    required = field["required"].flag(),
-                    minLength = field["minLength"].num(),
-                    maxLength = field["maxLength"].num(),
-                )
-            },
-            submitLabel = row["submitLabel"].str().ifBlank { "登录" },
-        )
-    }
+    val accountLogin = objOptObject(obj, "accountLogin", what)?.let(::toPluginAccountLogin)
     return PluginDocument(
-        rawJson = obj["rawJson"].str(),
-        id = obj["id"].str(),
-        name = obj["name"].str(),
-        version = obj["version"].str(),
-        apiVersion = obj["apiVersion"].str(),
-        code = obj["code"].str(),
-        updateUrls = arrayField(obj, "updateUrls").map { it.str() },
-        origins = arrayField(obj, "origins").map { it.str() },
-        mediaOrigins = arrayField(obj, "mediaOrigins").map { it.str() },
-        publishOrigins = arrayField(obj, "publishOrigins").map { it.str() },
-        capabilities = capabilities,
-        shortcuts = arrayField(obj, "shortcuts").map { chipEl ->
-            val chip = chipEl.asObject() ?: JsonObject(emptyMap())
-            PluginChip(
-                id = chip["id"].str(),
-                label = chip["label"].str(),
-                sorts = arrayField(chip, "sorts").map(::toPluginSort),
-            )
-        },
-        channels = arrayField(obj, "channels").map { channelEl ->
-            val channel = channelEl.asObject() ?: JsonObject(emptyMap())
-            PluginChannel(
-                id = channel["id"].str(),
-                label = channel["label"].str(),
-                sorts = arrayField(channel, "sorts").map(::toPluginSort),
-                kind = channel["kind"].str(),
-                route = channel["route"].str(),
-            )
-        },
+        rawJson = objString(obj, "rawJson", what),
+        id = objString(obj, "id", what),
+        name = objString(obj, "name", what),
+        version = objString(obj, "version", what),
+        apiVersion = objString(obj, "apiVersion", what),
+        code = objString(obj, "code", what),
+        updateUrls = objStringList(obj, "updateUrls", what),
+        origins = objStringList(obj, "origins", what),
+        mediaOrigins = objStringList(obj, "mediaOrigins", what),
+        publishOrigins = objStringList(obj, "publishOrigins", what),
+        capabilities = toPluginCapabilities(requiredField(obj, "capabilities", what)),
+        shortcuts = expectJsonArray(requiredField(obj, "shortcuts", what), "$what.shortcuts")
+            .mapIndexed { index, item -> toPluginChip(expectJsonObject(item, "$what.shortcuts[$index]")) },
+        channels = expectJsonArray(requiredField(obj, "channels", what), "$what.channels")
+            .mapIndexed { index, item -> toPluginChannel(expectJsonObject(item, "$what.channels[$index]")) },
         cover = cover,
-        poster = obj["poster"].str(),
-        description = obj["description"].str(),
-        author = obj["author"].str(),
-        signaturePresent = obj["signaturePresent"].flag(),
-        accountLogin = login,
-        catalogSorts = arrayField(obj, "catalogSorts").map(::toPluginSort),
+        poster = objString(obj, "poster", what),
+        description = objString(obj, "description", what),
+        author = objString(obj, "author", what),
+        signaturePresent = objBool(obj, "signaturePresent", what),
+        accountLogin = accountLogin,
+        catalogSorts = expectJsonArray(requiredField(obj, "catalogSorts", what), "$what.catalogSorts")
+            .mapIndexed { index, item -> toPluginSort(expectJsonObject(item, "$what.catalogSorts[$index]")) },
     )
 }
 
+internal fun toPluginBundle(el: JsonElement): Pair<List<PluginDocument>, List<String>> {
+    val obj = expectJsonObject(el, "pluginBundle")
+    val documents = expectJsonArray(requiredField(obj, "documents", "pluginBundle"), "pluginBundle.documents")
+        .mapIndexed { index, item ->
+            toPluginDocument(expectJsonObject(item, "pluginBundle.documents[$index]"))
+        }
+    return documents to objStringList(obj, "skipped", "pluginBundle")
+}
+
 internal fun toImportDecision(el: JsonElement): ImportDecision {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
-    return when (obj["kind"].str()) {
-        "Plugin" -> ImportDecision.Plugin(toPluginDocument(obj["document"] ?: JsonNull))
-        "Plugins" -> ImportDecision.Plugins(
-            documents = arrayField(obj, "documents").map(::toPluginDocument),
-            skipped = arrayField(obj, "skipped").map { it.str() },
+    val obj = expectJsonObject(el, "importDecision")
+    val what = "importDecision"
+    return when (val kind = objString(obj, "kind", what)) {
+        "Plugin" -> ImportDecision.Plugin(
+            toPluginDocument(expectJsonObject(requiredField(obj, "document", what), "$what.document")),
         )
-        "Fetch" -> ImportDecision.Fetch(obj["url"].str())
-        "MacCms" -> ImportDecision.MacCms(obj["json"].str())
-        "Playlist" -> ImportDecision.Playlist(obj["text"].str())
-        "Failed" -> ImportDecision.Failed(obj["message"].str())
-        else -> ImportDecision.Plain(obj["text"].str())
+        "Plugins" -> ImportDecision.Plugins(
+            documents = expectJsonArray(requiredField(obj, "documents", what), "$what.documents")
+                .mapIndexed { index, item -> toPluginDocument(expectJsonObject(item, "$what.documents[$index]")) },
+            skipped = objStringList(obj, "skipped", what),
+        )
+        "Fetch" -> ImportDecision.Fetch(objString(obj, "url", what))
+        "MacCms" -> ImportDecision.MacCms(objString(obj, "json", what))
+        "Playlist" -> ImportDecision.Playlist(objString(obj, "text", what))
+        "Failed" -> ImportDecision.Failed(objString(obj, "message", what))
+        "Plain" -> ImportDecision.Plain(objString(obj, "text", what))
+        else -> invalidShape("importDecision.kind=$kind")
     }
 }
 
 internal fun toXUserProfile(el: JsonElement): XUserProfile {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
+    val obj = expectJsonObject(el, "xUserProfile")
     return XUserProfile(
-        id = obj["id"].str(),
-        screenName = obj["screenName"].str(),
-        protectedAccount = obj["protectedAccount"].flag(),
+        id = objString(obj, "id", "xUserProfile"),
+        screenName = objString(obj, "screenName", "xUserProfile"),
+        protectedAccount = objBool(obj, "protectedAccount", "xUserProfile"),
     )
 }
 
+internal fun toXUserProfileOrNull(el: JsonElement): XUserProfile? =
+    if (el is JsonNull) null else toXUserProfile(el)
+
 internal fun toXRawVideo(el: JsonElement): XRawVideo {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
+    val obj = expectJsonObject(el, "xRawVideo")
     return XRawVideo(
-        mediaType = obj["mediaType"].str(),
-        mediaKey = obj["mediaKey"].str(),
-        durationMs = obj["durationMs"].longNum(),
-        width = obj["width"].num(),
-        height = obj["height"].num(),
-        preview = obj["preview"].str(),
-        sourceUserId = obj["sourceUserId"].str(),
-        variants = arrayField(obj, "variants").map(::toSourceVariant),
+        mediaType = objString(obj, "mediaType", "xRawVideo"),
+        mediaKey = objString(obj, "mediaKey", "xRawVideo"),
+        durationMs = objLong(obj, "durationMs", "xRawVideo"),
+        width = objInt(obj, "width", "xRawVideo"),
+        height = objInt(obj, "height", "xRawVideo"),
+        preview = objString(obj, "preview", "xRawVideo"),
+        sourceUserId = objString(obj, "sourceUserId", "xRawVideo"),
+        variants = expectJsonArray(requiredField(obj, "variants", "xRawVideo"), "xRawVideo.variants")
+            .mapIndexed { index, item -> toSourceVariant(expectJsonObject(item, "xRawVideo.variants[$index]")) },
     )
 }
 
 internal fun toXRawPost(el: JsonElement): XRawPost {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
+    val obj = expectJsonObject(el, "xRawPost")
     return XRawPost(
-        id = obj["id"].str(),
-        caption = obj["caption"].str(),
-        createdAt = obj["createdAt"].str(),
-        isRetweet = obj["isRetweet"].flag(),
-        isReply = obj["isReply"].flag(),
-        possiblySensitive = obj["possiblySensitive"].flag(),
-        hashtags = arrayField(obj, "hashtags").map { it.str() },
-        videos = arrayField(obj, "videos").map(::toXRawVideo),
-        linkStatusIds = arrayField(obj, "linkStatusIds").map { it.str() },
+        id = objString(obj, "id", "xRawPost"),
+        caption = objString(obj, "caption", "xRawPost"),
+        createdAt = objString(obj, "createdAt", "xRawPost"),
+        isRetweet = objBool(obj, "isRetweet", "xRawPost"),
+        isReply = objBool(obj, "isReply", "xRawPost"),
+        possiblySensitive = objBool(obj, "possiblySensitive", "xRawPost"),
+        hashtags = objStringList(obj, "hashtags", "xRawPost"),
+        videos = expectJsonArray(requiredField(obj, "videos", "xRawPost"), "xRawPost.videos")
+            .mapIndexed { index, item -> toXRawVideo(expectJsonObject(item, "xRawPost.videos[$index]")) },
+        linkStatusIds = objStringList(obj, "linkStatusIds", "xRawPost"),
     )
 }
 
 internal fun toXTimelinePage(el: JsonElement): XTimelinePage {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
-    val cursorEl = obj["cursor"]
-    val cursor = if (cursorEl == null || cursorEl is JsonNull) null else cursorEl.str()
+    val obj = expectJsonObject(el, "xTimelinePage")
     return XTimelinePage(
-        posts = arrayField(obj, "posts").map(::toXRawPost),
-        cursor = cursor,
+        posts = expectJsonArray(requiredField(obj, "posts", "xTimelinePage"), "xTimelinePage.posts")
+            .mapIndexed { index, item -> toXRawPost(expectJsonObject(item, "xTimelinePage.posts[$index]")) },
+        cursor = objOptString(obj, "cursor", "xTimelinePage"),
     )
 }
 
 internal fun toXLinkedTweet(el: JsonElement): XLinkedTweet {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
+    val obj = expectJsonObject(el, "xLinkedTweet")
     return XLinkedTweet(
-        videos = arrayField(obj, "videos").map(::toXRawVideo),
-        caption = obj["caption"].str(),
-        hashtags = arrayField(obj, "hashtags").map { it.str() },
+        videos = expectJsonArray(requiredField(obj, "videos", "xLinkedTweet"), "xLinkedTweet.videos")
+            .mapIndexed { index, item -> toXRawVideo(expectJsonObject(item, "xLinkedTweet.videos[$index]")) },
+        caption = objString(obj, "caption", "xLinkedTweet"),
+        hashtags = objStringList(obj, "hashtags", "xLinkedTweet"),
     )
 }
 
+internal fun toXLinkedTweetOrNull(el: JsonElement): XLinkedTweet? =
+    if (el is JsonNull) null else toXLinkedTweet(el)
+
 internal fun toXCatalogDraft(el: JsonElement): XCatalogDraft {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
+    val obj = expectJsonObject(el, "xCatalogDraft")
     return XCatalogDraft(
-        json = obj["json"].str(),
-        markdown = obj["markdown"].str(),
-        kept = obj["kept"].num(),
-        skippedRetweets = obj["skippedRetweets"].num(),
-        skippedReplies = obj["skippedReplies"].num(),
-        skippedNoVideo = obj["skippedNoVideo"].num(),
-        skippedForeign = obj["skippedForeign"].num(),
-        skippedSafety = obj["skippedSafety"].num(),
-        safetyIds = arrayField(obj, "safetyIds").map { it.str() },
+        json = objString(obj, "json", "xCatalogDraft"),
+        markdown = objString(obj, "markdown", "xCatalogDraft"),
+        kept = objInt(obj, "kept", "xCatalogDraft"),
+        skippedRetweets = objInt(obj, "skippedRetweets", "xCatalogDraft"),
+        skippedReplies = objInt(obj, "skippedReplies", "xCatalogDraft"),
+        skippedNoVideo = objInt(obj, "skippedNoVideo", "xCatalogDraft"),
+        skippedForeign = objInt(obj, "skippedForeign", "xCatalogDraft"),
+        skippedSafety = objInt(obj, "skippedSafety", "xCatalogDraft"),
+        safetyIds = objStringList(obj, "safetyIds", "xCatalogDraft"),
     )
 }
 
@@ -463,144 +534,156 @@ internal fun rawPostJson(post: XRawPost): JsonObject = buildJsonObject {
 }
 
 
-internal fun nullableStr(el: JsonElement?): String? {
-    if (el == null || el is JsonNull) return null
-    return (el as? JsonPrimitive)?.contentOrNull
-}
-
-internal fun nullableInt(el: JsonElement?): Int? {
-    if (el == null || el is JsonNull) return null
-    return (el as? JsonPrimitive)?.intOrNull
-}
-
 internal fun toCmsCategory(el: JsonElement): CmsCategory {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
-    return CmsCategory(obj["typeId"].str(), obj["typeName"].str())
+    val obj = expectJsonObject(el, "cmsCategory")
+    return CmsCategory(
+        objString(obj, "typeId", "cmsCategory"),
+        objString(obj, "typeName", "cmsCategory"),
+    )
 }
 
 internal fun toCmsItem(el: JsonElement): CmsItem {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
+    val obj = expectJsonObject(el, "cmsItem")
+    val what = "cmsItem"
     return CmsItem(
-        vodId = obj["vodId"].str(),
-        name = obj["name"].str(),
-        pic = obj["pic"].str(),
-        blurb = obj["blurb"].str(),
-        typeName = obj["typeName"].str(),
-        year = obj["year"].str(),
-        area = obj["area"].str(),
-        remarks = obj["remarks"].str(),
-        playFrom = obj["playFrom"].str(),
-        playUrl = obj["playUrl"].str(),
-        stream = obj["stream"].str(),
-        pics = arrayField(obj, "pics").map { it.str() },
-        score = obj["score"].str(),
-        hits = obj["hits"].str(),
-        tag = obj["tag"].str(),
-        marks = arrayField(obj, "marks").map { it.str() },
-        slug = obj["slug"].str(),
-        duration = obj["duration"].str(),
-        kind = obj["kind"].str(),
-        seriesId = obj["seriesId"].str(),
-        season = obj["season"].num(),
+        vodId = objString(obj, "vodId", what),
+        name = objString(obj, "name", what),
+        pic = objString(obj, "pic", what),
+        blurb = objString(obj, "blurb", what),
+        typeName = objString(obj, "typeName", what),
+        year = objString(obj, "year", what),
+        area = objString(obj, "area", what),
+        remarks = objString(obj, "remarks", what),
+        playFrom = objString(obj, "playFrom", what),
+        playUrl = objString(obj, "playUrl", what),
+        stream = objString(obj, "stream", what),
+        pics = objStringList(obj, "pics", what),
+        score = objString(obj, "score", what),
+        hits = objString(obj, "hits", what),
+        tag = objString(obj, "tag", what),
+        marks = objStringList(obj, "marks", what),
+        slug = objString(obj, "slug", what),
+        duration = objString(obj, "duration", what),
+        kind = objString(obj, "kind", what),
+        seriesId = objString(obj, "seriesId", what),
+        season = objInt(obj, "season", what),
     )
 }
 
 internal fun toCmsEpisode(el: JsonElement): CmsEpisode {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
+    val obj = expectJsonObject(el, "cmsEpisode")
     return CmsEpisode(
-        title = obj["title"].str(),
-        url = obj["url"].str(),
-        token = obj["token"].str(),
+        title = objString(obj, "title", "cmsEpisode"),
+        url = objString(obj, "url", "cmsEpisode"),
+        token = objString(obj, "token", "cmsEpisode"),
     )
 }
 
 internal fun toCmsLine(el: JsonElement): CmsLine {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
+    val obj = expectJsonObject(el, "cmsLine")
     return CmsLine(
-        name = obj["name"].str(),
-        episodes = arrayField(obj, "episodes").map(::toCmsEpisode),
+        name = objString(obj, "name", "cmsLine"),
+        episodes = expectJsonArray(requiredField(obj, "episodes", "cmsLine"), "cmsLine.episodes")
+            .mapIndexed { index, item -> toCmsEpisode(expectJsonObject(item, "cmsLine.episodes[$index]")) },
     )
 }
 
 internal fun toCmsPage(el: JsonElement): CmsPage {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
+    val obj = expectJsonObject(el, "cmsPage")
     return CmsPage(
-        items = arrayField(obj, "items").map(::toCmsItem),
-        page = obj["page"].num(),
-        pageCount = obj["pageCount"].num(),
-        total = obj["total"].num(),
+        items = expectJsonArray(requiredField(obj, "items", "cmsPage"), "cmsPage.items")
+            .mapIndexed { index, item -> toCmsItem(expectJsonObject(item, "cmsPage.items[$index]")) },
+        page = objInt(obj, "page", "cmsPage"),
+        pageCount = objInt(obj, "pageCount", "cmsPage"),
+        total = objInt(obj, "total", "cmsPage"),
     )
 }
 
 internal fun toCmsDetail(el: JsonElement): CmsDetail {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
-    val countsObj = objectField(obj, "counts")
+    val obj = expectJsonObject(el, "cmsDetail")
+    val countsObj = objObject(obj, "counts", "cmsDetail")
     return CmsDetail(
-        item = toCmsItem(obj["item"] ?: JsonNull),
-        lines = arrayField(obj, "lines").map(::toCmsLine),
-        lineIndex = obj["lineIndex"].num(),
-        tags = arrayField(obj, "tags").map { it.str() },
-        related = arrayField(obj, "related").map(::toCmsItem),
-        bodyImages = arrayField(obj, "bodyImages").map { it.str() },
+        item = toCmsItem(expectJsonObject(requiredField(obj, "item", "cmsDetail"), "cmsDetail.item")),
+        lines = expectJsonArray(requiredField(obj, "lines", "cmsDetail"), "cmsDetail.lines")
+            .mapIndexed { index, item -> toCmsLine(expectJsonObject(item, "cmsDetail.lines[$index]")) },
+        lineIndex = objInt(obj, "lineIndex", "cmsDetail"),
+        tags = objStringList(obj, "tags", "cmsDetail"),
+        related = expectJsonArray(requiredField(obj, "related", "cmsDetail"), "cmsDetail.related")
+            .mapIndexed { index, item -> toCmsItem(expectJsonObject(item, "cmsDetail.related[$index]")) },
+        bodyImages = objStringList(obj, "bodyImages", "cmsDetail"),
         counts = CmsCounts(
-            like = countsObj["like"].longNum(),
-            collect = countsObj["collect"].longNum(),
-            comment = countsObj["comment"].longNum(),
+            like = objLong(countsObj, "like", "cmsCounts"),
+            collect = objLong(countsObj, "collect", "cmsCounts"),
+            comment = objLong(countsObj, "comment", "cmsCounts"),
         ),
-        finished = obj["finished"].num(),
-        totalEpisodes = obj["totalEpisodes"].num(),
-        seriesId = obj["seriesId"].str(),
-        season = obj["season"].num(),
-        seasons = arrayField(obj, "seasons").map(::toCmsItem),
+        finished = objInt(obj, "finished", "cmsDetail"),
+        totalEpisodes = objInt(obj, "totalEpisodes", "cmsDetail"),
+        seriesId = objString(obj, "seriesId", "cmsDetail"),
+        season = objInt(obj, "season", "cmsDetail"),
+        seasons = expectJsonArray(requiredField(obj, "seasons", "cmsDetail"), "cmsDetail.seasons")
+            .mapIndexed { index, item -> toCmsItem(expectJsonObject(item, "cmsDetail.seasons[$index]")) },
     )
 }
 
 internal fun toCmsTagChip(el: JsonElement): CmsTagChip {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
-    return CmsTagChip(obj["name"].str(), nullableStr(obj["heat"]))
+    val obj = expectJsonObject(el, "cmsTagChip")
+    return CmsTagChip(
+        name = objString(obj, "name", "cmsTagChip"),
+        heat = objOptString(obj, "heat", "cmsTagChip"),
+    )
 }
 
 internal fun toCmsTagGroup(el: JsonElement): CmsTagGroup {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
+    val obj = expectJsonObject(el, "cmsTagGroup")
     return CmsTagGroup(
-        title = obj["title"].str(),
-        tags = arrayField(obj, "tags").map(::toCmsTagChip),
+        title = objString(obj, "title", "cmsTagGroup"),
+        tags = expectJsonArray(requiredField(obj, "tags", "cmsTagGroup"), "cmsTagGroup.tags")
+            .mapIndexed { index, item -> toCmsTagChip(expectJsonObject(item, "cmsTagGroup.tags[$index]")) },
     )
 }
 
 internal fun toCmsTagDirectory(el: JsonElement): CmsTagDirectory {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
+    val obj = expectJsonObject(el, "cmsTagDirectory")
     return CmsTagDirectory(
-        groups = arrayField(obj, "groups").map(::toCmsTagGroup),
-        total = nullableInt(obj["total"]),
-        groupCount = nullableInt(obj["groupCount"]),
-        missing = obj["missing"].flag(),
+        groups = expectJsonArray(requiredField(obj, "groups", "cmsTagDirectory"), "cmsTagDirectory.groups")
+            .mapIndexed { index, item -> toCmsTagGroup(expectJsonObject(item, "cmsTagDirectory.groups[$index]")) },
+        total = objOptInt(obj, "total", "cmsTagDirectory"),
+        groupCount = objOptInt(obj, "groupCount", "cmsTagDirectory"),
+        missing = objBool(obj, "missing", "cmsTagDirectory"),
     )
 }
 
+internal fun toCmsTagDirectoryOrNull(el: JsonElement): CmsTagDirectory? =
+    if (el is JsonNull) null else toCmsTagDirectory(el)
+
 internal fun toCmsAuthor(el: JsonElement): CmsAuthor {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
+    val obj = expectJsonObject(el, "cmsAuthor")
+    val what = "cmsAuthor"
     return CmsAuthor(
-        id = obj["id"].str(),
-        name = obj["name"].str(),
-        fans = nullableStr(obj["fans"]),
-        group = nullableStr(obj["group"]),
-        username = obj["username"].str(),
-        avatar = obj["avatar"].str(),
-        works = nullableStr(obj["works"]),
-        bio = obj["bio"].str(),
+        id = objString(obj, "id", what),
+        name = objString(obj, "name", what),
+        fans = objOptString(obj, "fans", what),
+        group = objOptString(obj, "group", what),
+        username = objString(obj, "username", what),
+        avatar = objString(obj, "avatar", what),
+        works = objOptString(obj, "works", what),
+        bio = objString(obj, "bio", what),
     )
 }
 
 internal fun toCmsAuthorDirectory(el: JsonElement): CmsAuthorDirectory {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
+    val obj = expectJsonObject(el, "cmsAuthorDirectory")
     return CmsAuthorDirectory(
-        people = arrayField(obj, "people").map(::toCmsAuthor),
-        total = nullableInt(obj["total"]),
-        missing = obj["missing"].flag(),
-        pages = obj["pages"].num().coerceAtLeast(1),
+        people = expectJsonArray(requiredField(obj, "people", "cmsAuthorDirectory"), "cmsAuthorDirectory.people")
+            .mapIndexed { index, item -> toCmsAuthor(expectJsonObject(item, "cmsAuthorDirectory.people[$index]")) },
+        total = objOptInt(obj, "total", "cmsAuthorDirectory"),
+        missing = objBool(obj, "missing", "cmsAuthorDirectory"),
+        pages = objInt(obj, "pages", "cmsAuthorDirectory").coerceAtLeast(1),
     )
 }
+
+internal fun toCmsAuthorDirectoryOrNull(el: JsonElement): CmsAuthorDirectory? =
+    if (el is JsonNull) null else toCmsAuthorDirectory(el)
 
 internal fun cmsTagDirectoryJson(directory: CmsTagDirectory): JsonObject = buildJsonObject {
     put("total", directory.total)
@@ -645,43 +728,45 @@ internal fun cmsAuthorDirectoryJson(directory: CmsAuthorDirectory): JsonObject =
 
 
 internal fun toPostBody(el: JsonElement): PostBody {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
+    val obj = expectJsonObject(el, "postBody")
     return PostBody(
-        text = obj["text"].str(),
-        images = arrayField(obj, "images").map { it.str() },
+        text = objString(obj, "text", "postBody"),
+        images = objStringList(obj, "images", "postBody"),
     )
 }
 
 internal fun toPluginHotSearch(el: JsonElement): PluginHotSearch {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
+    val obj = expectJsonObject(el, "pluginHotSearch")
     return PluginHotSearch(
-        videoId = obj["videoId"].str(),
-        title = obj["title"].str(),
-        plays = obj["plays"].str(),
+        videoId = objString(obj, "videoId", "pluginHotSearch"),
+        title = objString(obj, "title", "pluginHotSearch"),
+        plays = objString(obj, "plays", "pluginHotSearch"),
     )
 }
 
 internal fun toCmsComment(el: JsonElement): CmsComment {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
+    val obj = expectJsonObject(el, "cmsComment")
+    val what = "cmsComment"
     return CmsComment(
-        id = obj["id"].str(),
-        nickname = obj["nickname"].str(),
-        avatar = obj["avatar"].str(),
-        text = obj["text"].str(),
-        time = obj["time"].str(),
-        likeCount = obj["likeCount"].longNum(),
-        pinned = obj["pinned"].flag(),
+        id = objString(obj, "id", what),
+        nickname = objString(obj, "nickname", what),
+        avatar = objString(obj, "avatar", what),
+        text = objString(obj, "text", what),
+        time = objString(obj, "time", what),
+        likeCount = objLong(obj, "likeCount", what),
+        pinned = objBool(obj, "pinned", what),
     )
 }
 
 internal fun toCmsCommentPage(el: JsonElement): CmsCommentPage {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
+    val obj = expectJsonObject(el, "cmsCommentPage")
     return CmsCommentPage(
-        ep = obj["ep"].num(),
-        items = arrayField(obj, "items").map(::toCmsComment),
-        page = obj["page"].num(),
-        pages = obj["pages"].num(),
-        total = obj["total"].num(),
+        ep = objInt(obj, "ep", "cmsCommentPage"),
+        items = expectJsonArray(requiredField(obj, "items", "cmsCommentPage"), "cmsCommentPage.items")
+            .mapIndexed { index, item -> toCmsComment(expectJsonObject(item, "cmsCommentPage.items[$index]")) },
+        page = objInt(obj, "page", "cmsCommentPage"),
+        pages = objInt(obj, "pages", "cmsCommentPage"),
+        total = objInt(obj, "total", "cmsCommentPage"),
     )
 }
 
@@ -747,43 +832,95 @@ internal fun cmsDetailJson(detail: CmsDetail): JsonObject = buildJsonObject {
 }
 
 
-internal fun toCmsPlayDecrypt(el: JsonElement?): CmsPlayDecrypt? {
-    val obj = el?.asObject() ?: return null
-    val key = arrayField(obj, "key").map { it.num().toByte() }.toByteArray()
-    val kid = if (obj["kid"] == null || obj["kid"] is JsonNull) {
-        null
-    } else {
-        arrayField(obj, "kid").map { it.num().toByte() }.toByteArray()
-    }
+internal fun toCmsPlayDecryptOrNull(el: JsonElement): CmsPlayDecrypt? {
+    if (el is JsonNull) return null
+    val obj = expectJsonObject(el, "cmsPlayDecrypt")
+    val key = expectByteList(requiredField(obj, "key", "cmsPlayDecrypt"), "cmsPlayDecrypt.key")
+    val kidRaw = requiredField(obj, "kid", "cmsPlayDecrypt")
+    val kid = if (kidRaw is JsonNull) null else expectByteList(kidRaw, "cmsPlayDecrypt.kid")
     return CmsPlayDecrypt(
-        kind = obj["kind"].str(),
+        kind = objString(obj, "kind", "cmsPlayDecrypt"),
         key = key,
         kid = kid,
     )
 }
 
 internal fun toPluginPlayResult(el: JsonElement): PluginPlayResult {
-    val obj = el.asObject() ?: JsonObject(emptyMap())
+    val obj = expectJsonObject(el, "pluginPlayResult")
+    val what = "pluginPlayResult"
     val headers = linkedMapOf<String, String>()
-    arrayField(obj, "headers").forEach { entry ->
-        val row = entry.asObject() ?: return@forEach
-        headers[row["name"].str()] = row["value"].str()
-    }
-    val qualities = arrayField(obj, "qualities").map { entry ->
-        val row = entry.asObject() ?: JsonObject(emptyMap())
-        PluginPlayQuality(
-            id = row["id"].str(),
-            label = row["label"].str(),
-            url = row["url"].str(),
-            isDefault = row["isDefault"].flag(),
-            isAuto = row["isAuto"].flag(),
-        )
-    }
+    expectJsonArray(requiredField(obj, "headers", what), "$what.headers")
+        .forEachIndexed { index, entry ->
+            val row = expectJsonObject(entry, "$what.headers[$index]")
+            headers[objString(row, "name", "$what.headers[$index]")] =
+                objString(row, "value", "$what.headers[$index]")
+        }
+    val qualities = expectJsonArray(requiredField(obj, "qualities", what), "$what.qualities")
+        .mapIndexed { index, entry ->
+            val row = expectJsonObject(entry, "$what.qualities[$index]")
+            val rowWhat = "$what.qualities[$index]"
+            PluginPlayQuality(
+                id = objString(row, "id", rowWhat),
+                label = objString(row, "label", rowWhat),
+                url = objString(row, "url", rowWhat),
+                isDefault = objBool(row, "isDefault", rowWhat),
+                isAuto = objBool(row, "isAuto", rowWhat),
+            )
+        }
     return PluginPlayResult(
-        url = obj["url"].str(),
+        url = objString(obj, "url", what),
         headers = headers,
-        decrypt = toCmsPlayDecrypt(obj["decrypt"]),
+        decrypt = toCmsPlayDecryptOrNull(requiredField(obj, "decrypt", what)),
         qualities = qualities,
-        hevcUrl = obj["hevcUrl"].str(),
+        hevcUrl = objString(obj, "hevcUrl", what),
+    )
+}
+
+internal data class NativeInlineEntry(val url: String, val body: String, val contentType: String)
+
+internal data class NativeInlineRegistration(val url: String, val entries: List<NativeInlineEntry>)
+
+internal data class NativePlayOutput(
+    val result: PluginPlayResult,
+    val entries: List<NativeInlineEntry>,
+)
+
+private fun toNativeInlineEntry(el: JsonElement, what: String): NativeInlineEntry {
+    val obj = expectJsonObject(el, what)
+    val url = objString(obj, "url", what)
+    if (url.isBlank()) invalidShape("$what.url 为空")
+    return NativeInlineEntry(
+        url = url,
+        body = objString(obj, "body", what),
+        contentType = objString(obj, "contentType", what),
+    )
+}
+
+private fun toNativeInlineEntries(el: JsonElement, what: String): List<NativeInlineEntry> =
+    expectJsonArray(el, what).mapIndexed { index, item ->
+        toNativeInlineEntry(item, "$what[$index]")
+    }
+
+internal fun toNativeInlineRegistration(el: JsonElement): NativeInlineRegistration {
+    val obj = expectJsonObject(el, "inlineRegistration")
+    val url = objString(obj, "url", "inlineRegistration")
+    if (url.isBlank()) invalidShape("inlineRegistration.url 为空")
+    return NativeInlineRegistration(
+        url = url,
+        entries = toNativeInlineEntries(
+            requiredField(obj, "entries", "inlineRegistration"),
+            "inlineRegistration.entries",
+        ),
+    )
+}
+
+internal fun toNativePlayOutput(el: JsonElement): NativePlayOutput {
+    val obj = expectJsonObject(el, "pluginPlayOutput")
+    return NativePlayOutput(
+        result = toPluginPlayResult(expectJsonObject(requiredField(obj, "result", "pluginPlayOutput"), "pluginPlayOutput.result")),
+        entries = toNativeInlineEntries(
+            requiredField(obj, "entries", "pluginPlayOutput"),
+            "pluginPlayOutput.entries",
+        ),
     )
 }

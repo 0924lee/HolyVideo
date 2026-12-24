@@ -2,7 +2,10 @@ package com.holyvideo.app.catalog
 
 import com.holyvideo.app.business.HostBusinessNative
 import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.expectStringList
+import com.holyvideo.app.business.expectStringValue
 import com.holyvideo.app.business.sourceDocumentJson
+import com.holyvideo.app.business.strictMap
 import com.holyvideo.app.business.toResolvedSource
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -69,7 +72,10 @@ object CatalogSource {
             put("document", sourceDocumentJson(document))
             put("preferStored", preferStored)
         })) {
-            is HostBusinessResult.Success -> return toResolvedSource(result.data)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalogSource.resolve") { toResolvedSource(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -90,7 +96,10 @@ object CatalogSource {
 
     fun configure(raw: String): ResolvedSource {
         when (val result = HostBusinessNative.call("catalogSource.configure", buildJsonObject { put("raw", raw) })) {
-            is HostBusinessResult.Success -> return toResolvedSource(result.data)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalogSource.configure") { toResolvedSource(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> if (result.kind == "illegalArgument") {
                 throw IllegalArgumentException(result.message)
             }
@@ -113,7 +122,10 @@ object CatalogSource {
             put("platform", platform)
             put("handles", buildJsonArray { handles.forEach { add(JsonPrimitive(it)) } })
         })) {
-            is HostBusinessResult.Success -> return result.data.jsonPrimitive.contentOrNull.orEmpty()
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalogSource.label") { expectStringValue(it, "catalogSource.label") }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -143,7 +155,12 @@ object CatalogSource {
         when (val result = HostBusinessNative.call("catalogSource.encodeAccounts", buildJsonObject {
             put("handles", buildJsonArray { handles.forEach { add(JsonPrimitive(it)) } })
         })) {
-            is HostBusinessResult.Success -> return result.data.jsonPrimitive.contentOrNull.orEmpty()
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalogSource.encodeAccounts") {
+                    expectStringValue(it, "catalogSource.encodeAccounts")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -155,7 +172,10 @@ object CatalogSource {
     fun decodeAccounts(raw: String): List<String> {
         when (val result = HostBusinessNative.call("catalogSource.decodeAccounts", buildJsonObject { put("raw", raw) })) {
             is HostBusinessResult.Success -> {
-                return (result.data as? JsonArray).orEmpty().map { it.jsonPrimitive.contentOrNull.orEmpty() }
+                val mapped = result.strictMap("catalogSource.decodeAccounts") {
+                    expectStringList(it, "catalogSource.decodeAccounts")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
             }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit

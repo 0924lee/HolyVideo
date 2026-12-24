@@ -1,0 +1,401 @@
+package com.holyvideo.app.business
+
+import com.holyvideo.app.catalog.CatalogJoiner
+import com.holyvideo.app.catalog.CatalogParsers
+import com.holyvideo.app.catalog.CatalogSource
+import com.holyvideo.app.catalog.PostRecord
+import com.holyvideo.app.catalog.SourceDocument
+import com.holyvideo.app.catalog.SourceVariants
+import com.holyvideo.app.catalog.VideoAsset
+import com.holyvideo.app.cms.CmsAuthorDirectory
+import com.holyvideo.app.cms.CmsDirectoryCache
+import com.holyvideo.app.cms.CmsTagDirectory
+import com.holyvideo.app.cms.MacCmsJson
+import com.holyvideo.app.cms.SubscriptionParser
+import com.holyvideo.app.plugin.ImportFormatRouter
+import com.holyvideo.app.plugin.PluginInlinePlaylists
+import com.holyvideo.app.plugin.PluginPackageParser
+import com.holyvideo.app.plugin.PluginPages
+import com.holyvideo.app.plugin.PluginPlayInfo
+import com.holyvideo.app.plugin.ShareCode
+import com.holyvideo.app.xcollect.XCatalogWriter
+import com.holyvideo.app.xcollect.XHandles
+import com.holyvideo.app.xcollect.XSafety
+import com.holyvideo.app.xcollect.XTimeline
+import java.time.Instant
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class HostBusinessShapeFallbackTest {
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val scopeRegex = Regex("[0-9a-f]{16}")
+
+    @Test
+    fun wrongNativeShapesFallBackToKotlinLegacy() {
+        val pack = """
+            {"schemaVersion":1,"manifest":{"id":"com.example.shape","name":"形状","version":"1","apiVersion":"1",
+            "runtime":{"kind":"quickjs","entry":"inline"},"capabilities":{"home":true}},"code":"module.exports={}"}
+        """.trimIndent()
+        val bundle = """{"bundleVersion":1,"sources":[$pack]}"""
+        val subscription = """{"api_site":{"one":{"name":"甲","api":"https://cdn.example/api.php"}}}"""
+        val share = ShareCode.encode("""{"a":1}""")
+        val shareBody = share.removePrefix(ShareCode.PREFIX)
+        val validPage = """{"items":[{"id":"1","name":"甲"}],"page":2,"pagecount":3,"total":4}"""
+        val validDetail = """{"id":"1","title":"甲","lines":[{"name":"线路","episodes":[{"title":"第1集","url":"https://cdn.example/a.mp4"}]}]}"""
+        val validBody = """{"text":"正文","images":["/a.jpg"]}"""
+        val validAuthor = """{"people":[{"id":"1","name":"甲","fans":"10","group":"G","username":"u","avatar":"a","works":"2","bio":"b"}],"total":1,"missing":false,"pages":2}"""
+        val validTags = """{"groups":[{"title":"G","tags":[{"name":"a","heat":"1"}]}],"total":1,"groupCount":1,"missing":false}"""
+        val validComment = """{"ep":2,"items":[{"id":"1","nickname":"甲","avatar":"a","text":"好","time":"t","likeCount":3,"pinned":true}],"page":1,"pages":2,"total":1}"""
+        val validCmsPage = """{"list":[{"vod_id":"1","vod_name":"甲","vod_pic":"/a.jpg"}],"page":2,"pagecount":3,"total":4}"""
+        val validCmsDetail = """{"list":[{"vod_id":"1","vod_name":"甲","vod_play_from":"m3u8","vod_play_url":"a${'$'}https://cdn.example/a.m3u8"}]}"""
+        val validXUser = """{"data":{"user":{"result":{"__typename":"User","rest_id":"1","core":{"screen_name":"@Demo"},"legacy":{}}}}}"""
+        val validXLinked = """{"data":{"tweetResult":{"result":{"__typename":"Tweet","rest_id":"1","legacy":{"full_text":"hi"}}}}}"""
+        val validXTimeline = """{"entryId":"tweet-1","content":{"itemContent":{"tweet_results":{"result":{"__typename":"Tweet","rest_id":"1","legacy":{"full_text":"hi"}}}}}}"""
+        val validPlay = """{"video_url":"https://cdn.example/a.mp4"}"""
+        val wrongObject = JsonObject(mapOf("unexpected" to JsonPrimitive(true)))
+        val wrongString = JsonObject(mapOf("value" to JsonPrimitive("not-a-string")))
+
+        // ShareCode
+        fallback("share.decode", wrongString, { ShareCode.decodeLegacy(share) }, { ShareCode.decode(share) })
+        fallback("share.decodeBody", wrongObject, { ShareCode.decodeBodyLegacy(shareBody) }, { ShareCode.decodeBody(shareBody) })
+
+        // Import router
+        fallback("import.route", wrongObject, { ImportFormatRouter.routeLegacy(pack) }, { ImportFormatRouter.route(pack) })
+        fallback(
+            "import.route",
+            buildJsonObject {
+                put("kind", "Plugin")
+                put("document", JsonNull)
+            },
+            { ImportFormatRouter.routeLegacy(pack) },
+            { ImportFormatRouter.route(pack) },
+        )
+        fallback("import.route", buildJsonObject { put("kind", "Unknown") }, { ImportFormatRouter.routeLegacy(pack) }, { ImportFormatRouter.route(pack) })
+
+        // SubscriptionParser
+        fallback("subscription.looksLike", wrongObject, { SubscriptionParser.looksLikeLegacy(subscription) }, { SubscriptionParser.looksLike(subscription) })
+        fallback("subscription.parse", wrongString, { SubscriptionParser.parseLegacy(subscription) }, { SubscriptionParser.parse(subscription) })
+        fallback(
+            "subscription.merge",
+            buildJsonObject {
+                put("items", JsonArray(emptyList()))
+                put("httpSkipped", 0)
+                put("deduped", 0)
+                put("rejected", 0)
+                put("overLimit", 0)
+                put("listedApis", JsonArray(emptyList()))
+            },
+            { SubscriptionParser.mergeLegacy(listOf(subscription)) },
+            { SubscriptionParser.merge(listOf(subscription)) },
+        )
+
+        // PluginPackageParser
+        fallback("pluginPackage.looksLikePackage", JsonPrimitive("true"), { PluginPackageParser.looksLikePackageLegacy(pack) }, { PluginPackageParser.looksLikePackage(pack) })
+        fallback("pluginPackage.parse", wrongObject, { PluginPackageParser.parseLegacy(pack) }, { PluginPackageParser.parse(pack) })
+        fallback("pluginPackage.looksLikeBundle", JsonArray(emptyList()), { PluginPackageParser.looksLikeBundleLegacy(bundle) }, { PluginPackageParser.looksLikeBundle(bundle) })
+        fallback("pluginPackage.parseBundle", wrongObject, { PluginPackageParser.parseBundleLegacy(bundle) }, { PluginPackageParser.parseBundle(bundle) })
+
+        // CatalogParsers
+        val md = "| 账号 | 帖子 |\n| --- | --- |\n| u | https://x.com/u/status/9 |"
+        val csv = "账号,标题,原帖\nA,cap,https://x.com/A/status/5\n"
+        val jsonCatalog = """{"posts":[{"id":"1","account":"a","url":"https://x.com/a/status/1"}]}"""
+        fallback("catalog.parseFile", wrongObject, { CatalogParsers.parseFileLegacy("a.md", md) }, { CatalogParsers.parseFile("a.md", md) })
+        fallback("catalog.parseJson", wrongObject, { CatalogParsers.parseJsonLegacy("a.json", jsonCatalog) }, { CatalogParsers.parseJson("a.json", jsonCatalog) })
+        fallback("catalog.parseMarkdown", wrongObject, { CatalogParsers.parseMarkdownLegacy("a.md", md) }, { CatalogParsers.parseMarkdown("a.md", md) })
+        fallback("catalog.parseCsv", wrongObject, { CatalogParsers.parseCsvLegacy("a.csv", csv) }, { CatalogParsers.parseCsv("a.csv", csv) })
+        fallback("catalog.parseCsvRows", JsonObject(emptyMap()), { CatalogParsers.parseCsvRowsLegacy(csv) }, { CatalogParsers.parseCsvRows(csv) })
+        fallback("catalog.parseCsvRows", JsonArray(listOf(JsonPrimitive("not-row"))), { CatalogParsers.parseCsvRowsLegacy(csv) }, { CatalogParsers.parseCsvRows(csv) })
+        fallback("catalog.parseCsvRows", JsonArray(listOf(JsonArray(listOf(JsonPrimitive(1))))), { CatalogParsers.parseCsvRowsLegacy(csv) }, { CatalogParsers.parseCsvRows(csv) })
+        fallback("catalog.suggestName", wrongObject, { CatalogParsers.suggestNameLegacy("a.json", emptyList(), "") }, { CatalogParsers.suggestName("a.json", emptyList(), "") })
+        fallback("catalog.groupName", wrongObject, { CatalogParsers.groupNameLegacy(emptyList()) }, { CatalogParsers.groupName(emptyList()) })
+        fallback("catalog.canonicalPostUrl", wrongObject, { CatalogParsers.canonicalPostUrlLegacy("u", "1", "") }, { CatalogParsers.canonicalPostUrl("u", "1", "") })
+        fallback("catalog.parseStatus", JsonPrimitive("not-array"), { CatalogParsers.parseStatusLegacy("https://x.com/u/status/9") }, { CatalogParsers.parseStatus("https://x.com/u/status/9") })
+        fallback("catalog.parseStatus", JsonArray(listOf(JsonPrimitive("u"))), { CatalogParsers.parseStatusLegacy("https://x.com/u/status/9") }, { CatalogParsers.parseStatus("https://x.com/u/status/9") })
+        fallback("catalog.parseStatus", JsonArray(listOf(JsonPrimitive(1), JsonPrimitive("9"))), { CatalogParsers.parseStatusLegacy("https://x.com/u/status/9") }, { CatalogParsers.parseStatus("https://x.com/u/status/9") })
+
+        // CatalogSource
+        val doc = SourceDocument(rawText = """{"meta":{"account":"Demo"}}""")
+        fallback("catalogSource.resolve", wrongObject, { CatalogSource.resolveLegacy(doc, false) }, { CatalogSource.resolve(doc, false) })
+        fallback("catalogSource.configure", wrongObject, { CatalogSource.configureLegacy("a") }, { CatalogSource.configure("a") })
+        fallback("catalogSource.label", wrongObject, { CatalogSource.labelLegacy("x", listOf("a")) }, { CatalogSource.label("x", listOf("a")) })
+        fallback("catalogSource.encodeAccounts", wrongObject, { CatalogSource.encodeAccountsLegacy(listOf("a", "b")) }, { CatalogSource.encodeAccounts(listOf("a", "b")) })
+        fallback("catalogSource.decodeAccounts", wrongObject, { CatalogSource.decodeAccountsLegacy("a,b") }, { CatalogSource.decodeAccounts("a,b") })
+
+        // CatalogJoiner
+        val joinPosts = listOf(PostRecord(account = "a", postId = "1", postUrl = "https://x.com/a/status/1", videos = listOf(VideoAsset(mp4Url = "https://cdn/a.mp4"))))
+        fallback("catalogJoiner.build", wrongObject, { CatalogJoiner.buildLegacy(joinPosts) }, { CatalogJoiner.build(joinPosts) })
+        fallback("catalogJoiner.indexOf", wrongObject, { CatalogJoiner.indexOfLegacy(joinPosts) }, { CatalogJoiner.indexOf(joinPosts) })
+        val clips = CatalogJoiner.buildLegacy(joinPosts).clips
+        fallback("catalogJoiner.newestFirst", wrongObject, { CatalogJoiner.newestFirstLegacy(clips) }, { CatalogJoiner.newestFirst(clips) })
+
+        // SourceVariants
+        val variants = SourceVariants.normalizeLegacy(listOf(com.holyvideo.app.catalog.SourceVariant("https://cdn/a.mp4")), "", 0, 0, 0)
+        fallback("sourceVariants.cleanLabel", wrongObject, { SourceVariants.cleanLabelLegacy("1080p") }, { SourceVariants.cleanLabel("1080p") })
+        fallback("sourceVariants.normalize", wrongObject, { SourceVariants.normalizeLegacy(variants, "", 0, 0, 0) }, { SourceVariants.normalize(variants, "", 0, 0, 0) })
+        fallback("sourceVariants.encode", wrongObject, { SourceVariants.encodeLegacy(variants) }, { SourceVariants.encode(variants) })
+        fallback("sourceVariants.decode", wrongObject, { SourceVariants.decodeLegacy("""[{"url":"https://cdn/a.mp4"}]""") }, { SourceVariants.decode("""[{"url":"https://cdn/a.mp4"}]""") })
+        fallback("sourceVariants.select", wrongObject, { SourceVariants.selectLegacy(variants, com.holyvideo.app.catalog.QualityTier.HIGHEST) }, { SourceVariants.select(variants, com.holyvideo.app.catalog.QualityTier.HIGHEST) })
+        fallback("sourceVariants.choose", JsonArray(emptyList()), { SourceVariants.chooseLegacy(variants, com.holyvideo.app.catalog.QualityTier.HIGHEST) }, { SourceVariants.choose(variants, com.holyvideo.app.catalog.QualityTier.HIGHEST) })
+
+        // X
+        val xUserRoot = json.parseToJsonElement(validXUser).jsonObject
+        val xLinkedRoot = json.parseToJsonElement(validXLinked).jsonObject
+        val xPageRoot = json.parseToJsonElement(validXTimeline)
+        fallback("xTimeline.user", JsonArray(emptyList()), { XTimeline.userLegacy(xUserRoot) }, { XTimeline.user(xUserRoot) })
+        fallback("xTimeline.page", JsonObject(emptyMap()), { XTimeline.pageLegacy(xPageRoot) }, { XTimeline.page(xPageRoot) })
+        fallback("xTimeline.linkedTweet", wrongObject, { XTimeline.linkedTweetLegacy(xLinkedRoot) }, { XTimeline.linkedTweet(xLinkedRoot) })
+        fallback("xHandles.normalize", wrongObject, { XHandles.normalizeLegacy("@demo") }, { XHandles.normalize("@demo") })
+        fallback("xHandles.userId", JsonArray(emptyList()), { XHandles.userIdLegacy("123") }, { XHandles.userId("123") })
+        fallback("xSafety.disallowed", JsonPrimitive("false"), { XSafety.disallowedLegacy("loli dance") }, { XSafety.disallowed("loli dance") })
+        fallback("xSafety.disallowed", JsonArray(emptyList()), { XSafety.disallowedLegacy("loli dance") }, { XSafety.disallowed("loli dance") })
+        fallback(
+            "xCatalogWriter.build",
+            wrongObject,
+            { XCatalogWriter.buildLegacy(emptyList(), "Demo", "1", Instant.EPOCH, false, false, false, 400) },
+            { XCatalogWriter.build(emptyList(), "Demo", "1", Instant.EPOCH, false, false, false, 400) },
+        )
+
+        // MacCmsJson
+        fallback("macCms.categories", JsonObject(emptyMap()), { MacCmsJson.categoriesLegacy("""{"class":[{"type_id":1,"type_name":"电影"}]}""") }, { MacCmsJson.categories("""{"class":[{"type_id":1,"type_name":"电影"}]}""") })
+        fallback("macCms.categories", JsonPrimitive("not-array"), { MacCmsJson.categoriesLegacy("""{"class":[{"type_id":1,"type_name":"电影"}]}""") }, { MacCmsJson.categories("""{"class":[{"type_id":1,"type_name":"电影"}]}""") })
+        fallback("macCms.page", wrongObject, { MacCmsJson.pageLegacy(validCmsPage, "https://api.example.com") }, { MacCmsJson.page(validCmsPage, "https://api.example.com") })
+        fallback("macCms.detail", wrongObject, { MacCmsJson.detailLegacy(validCmsDetail, "https://api.example.com", "1") }, { MacCmsJson.detail(validCmsDetail, "https://api.example.com", "1") })
+
+        // CmsDirectoryCache
+        val tags = CmsTagDirectory()
+        val authors = CmsAuthorDirectory()
+        fallback("cmsDirectoryCache.writeTags", wrongObject, { CmsDirectoryCache.writeTagsLegacy(tags) }, { CmsDirectoryCache.writeTags(tags) })
+        fallback("cmsDirectoryCache.readTags", JsonPrimitive(42), { CmsDirectoryCache.readTagsLegacy("""{"groups":[]}""") }, { CmsDirectoryCache.readTags("""{"groups":[]}""") })
+        fallback("cmsDirectoryCache.writeAuthors", wrongObject, { CmsDirectoryCache.writeAuthorsLegacy(authors) }, { CmsDirectoryCache.writeAuthors(authors) })
+        fallback("cmsDirectoryCache.readAuthors", JsonPrimitive(42), { CmsDirectoryCache.readAuthorsLegacy("""{"people":[]}""") }, { CmsDirectoryCache.readAuthors("""{"people":[]}""") })
+
+        // PluginPages
+        val detail = PluginPages.detailLegacy(validDetail, "1")
+        fallback("pluginPages.page", wrongObject, { PluginPages.pageLegacy(validPage, 1) }, { PluginPages.page(validPage, 1) })
+        fallback("pluginPages.works", wrongObject, { PluginPages.worksLegacy(validPage, 1) }, { PluginPages.works(validPage, 1) })
+        fallback("pluginPages.detail", wrongObject, { PluginPages.detailLegacy(validDetail, "1") }, { PluginPages.detail(validDetail, "1") })
+        fallback("pluginPages.comments", wrongObject, { PluginPages.commentsLegacy(validComment) }, { PluginPages.comments(validComment) })
+        fallback("pluginPages.segments", wrongObject, { PluginPages.segmentsLegacy("""{"videos":["https://cdn/a.mp4"]}""") }, { PluginPages.segments("""{"videos":["https://cdn/a.mp4"]}""") })
+        fallback("pluginPages.attachPlayback", wrongObject, { PluginPages.attachPlaybackLegacy(detail, "", "", "https://cdn.example") }, { PluginPages.attachPlayback(detail, "", "", "https://cdn.example") })
+        fallback("pluginPages.body", wrongObject, { PluginPages.bodyLegacy("<p>hi</p>") }, { PluginPages.body("<p>hi</p>") })
+        fallback("pluginPages.prose", wrongObject, { PluginPages.proseLegacy("a", "b") }, { PluginPages.prose("a", "b") })
+        fallback("pluginPages.playbackUrl", wrongObject, { PluginPages.playbackUrlLegacy(validPlay) }, { PluginPages.playbackUrl(validPlay) })
+        fallback("pluginPages.runtimeCategories", wrongObject, { PluginPages.runtimeCategoriesLegacy("""{"items":[{"id":"1","name":"甲"}]}""") }, { PluginPages.runtimeCategories("""{"items":[{"id":"1","name":"甲"}]}""") })
+        fallback("pluginPages.tags", wrongObject, { PluginPages.tagsLegacy("""{"tags":["a"]}""") }, { PluginPages.tags("""{"tags":["a"]}""") })
+        fallback("pluginPages.searchHot", wrongObject, { PluginPages.searchHotLegacy("""{"items":[{"title":"热"}]}""") }, { PluginPages.searchHot("""{"items":[{"title":"热"}]}""") })
+        fallback("pluginPages.authorDirectory", wrongObject, { PluginPages.authorDirectoryLegacy(validAuthor) }, { PluginPages.authorDirectory(validAuthor) })
+        fallback("pluginPages.tagDirectory", wrongObject, { PluginPages.tagDirectoryLegacy(validTags) }, { PluginPages.tagDirectory(validTags) })
+        fallback("pluginPages.related", wrongObject, { PluginPages.relatedLegacy(validPage) }, { PluginPages.related(validPage) })
+        fallback("pluginPages.mirrors", wrongObject, { PluginPages.mirrorsLegacy("""{"items":[{"name":"M","url":"https://m"}]}""") }, { PluginPages.mirrors("""{"items":[{"name":"M","url":"https://m"}]}""") })
+        fallback("pluginPages.withCoversPage", wrongObject, { PluginPages.withCoversPageLegacy(PluginPages.pageLegacy(validPage, 1), "https://cdn.example") }, { PluginPages.withCovers(PluginPages.pageLegacy(validPage, 1), "https://cdn.example") })
+        fallback("pluginPages.withCoversDetail", wrongObject, { PluginPages.withCoversDetailLegacy(detail, "https://cdn.example") }, { PluginPages.withCovers(detail, "https://cdn.example") })
+        fallback("pluginPages.withCoversItems", wrongObject, { PluginPages.withCoversItemsLegacy(listOf(detail.item), "https://cdn.example") }, { PluginPages.withCovers(listOf(detail.item), "https://cdn.example") })
+
+        // PluginPlayInfo / inline playlists
+        fallback("pluginPlay.parse", wrongObject, { PluginPlayInfo.parseLegacy(validPlay, "demo") }, { PluginPlayInfo.parse(validPlay, "demo") })
+        fallback(
+            "pluginPlay.parse",
+            buildJsonObject {
+                put("result", wrongObject)
+                put("entries", JsonArray(emptyList()))
+            },
+            { PluginPlayInfo.parseLegacy(validPlay, "demo") },
+            { PluginPlayInfo.parse(validPlay, "demo") },
+        )
+        assertInlineRegistrationFallback()
+    }
+
+    @Test
+    fun validNativePayloadsMapWithoutShapeFallback() {
+        PluginInlinePlaylists.clear()
+        val before = HostBusinessNative.shapeFallbackCount()
+        try {
+            val pack = """
+                {"schemaVersion":1,"manifest":{"id":"com.example.shape","name":"形状","version":"1","apiVersion":"1",
+                "runtime":{"kind":"quickjs","entry":"inline"},"capabilities":{"home":true}},"code":"module.exports={}"}
+            """.trimIndent()
+            val bundle = """{"bundleVersion":1,"sources":[$pack]}"""
+            val subscription = """{"api_site":{"one":{"name":"甲","api":"https://cdn.example/api.php"}}}"""
+            val share = ShareCode.encode("""{"a":1}""")
+            ShareCode.decode(share)
+            ShareCode.decodeBody(share.removePrefix(ShareCode.PREFIX))
+            ImportFormatRouter.route(pack)
+            SubscriptionParser.looksLike(subscription)
+            SubscriptionParser.parse(subscription)
+            SubscriptionParser.merge(listOf(subscription))
+            PluginPackageParser.looksLikePackage(pack)
+            PluginPackageParser.parse(pack)
+            PluginPackageParser.looksLikeBundle(bundle)
+            PluginPackageParser.parseBundle(bundle)
+            val richPack = """
+                {"schemaVersion":1,"manifest":{"id":"com.example.full","name":"完整","version":"1","apiVersion":"1",
+                "description":"d","author":"a","runtime":{"kind":"quickjs","entry":"inline"},
+                "network":{"origins":["https://example.com"],"mediaOrigins":[],"publishOrigins":[]},
+                "capabilities":{"home":true,"search":true,"lines":true,
+                "catalog":{"categories":true,"tags":true,"topics":true,"authors":true,"rankings":true,"posts":true},
+                "detail":{"episodes":true,"related":true,"comments":true},
+                "playback":{"hls":true,"mp4":true},"account":true},
+                "catalog":{"shortcuts":[{"id":"s","label":"S","sorts":["hot",{"key":"new","name":"新","default":true}]}],
+                "channels":[{"id":"c","label":"C","kind":"post","route":"cat","sorts":["a"]}],"sorts":["hot"]},
+                "cover":{"algorithm":"aes-128-cbc","key":"0123456789abcdef","iv":"abcdef0123456789"},
+                "poster":"https://cdn.example/p.jpg",
+                "account":{"login":{"enabled":true,"fields":[{"name":"u","type":"text","label":"账号","placeholder":"p","required":true,"minLength":1,"maxLength":9}],"submitLabel":"登录"}}},
+                "code":"c","signature":"sig","updateUrls":["https://cdn.example/u.json"]}
+            """.trimIndent()
+            PluginPackageParser.looksLikePackage(richPack)
+            PluginPackageParser.parse(richPack)
+
+            val md = "| 账号 | 帖子 |\n| --- | --- |\n| u | https://x.com/u/status/9 |"
+            val csv = "账号,标题,原帖\nA,cap,https://x.com/A/status/5\n"
+            CatalogParsers.parseFile("a.md", md)
+            CatalogParsers.parseJson("a.json", """{"posts":[{"id":"1","account":"a","url":"https://x.com/a/status/1"}]}""")
+            CatalogParsers.parseMarkdown("a.md", md)
+            CatalogParsers.parseCsv("a.csv", csv)
+            CatalogParsers.parseCsvRows(csv)
+            CatalogParsers.suggestName("a.json", emptyList(), "")
+            CatalogParsers.groupName(emptyList())
+            CatalogParsers.canonicalPostUrl("u", "1", "")
+            CatalogParsers.parseStatus("https://x.com/u/status/9")
+            CatalogParsers.parseStatus("")
+
+            val doc = SourceDocument(rawText = """{"meta":{"account":"Demo"}}""")
+            CatalogSource.resolve(doc, false)
+            CatalogSource.configure("a")
+            CatalogSource.label("x", listOf("a"))
+            CatalogSource.encodeAccounts(listOf("a", "b"))
+            CatalogSource.decodeAccounts("a,b")
+            val posts = listOf(PostRecord(account = "a", postId = "1", postUrl = "https://x.com/a/status/1", videos = listOf(VideoAsset(mp4Url = "https://cdn/a.mp4"))))
+            CatalogJoiner.build(posts)
+            CatalogJoiner.indexOf(posts)
+            val clips = CatalogJoiner.build(posts).clips
+            CatalogJoiner.newestFirst(clips)
+
+            val variants = SourceVariants.normalize(listOf(com.holyvideo.app.catalog.SourceVariant("https://cdn/a.mp4")), "", 0, 0, 0)
+            SourceVariants.cleanLabel("1080p")
+            SourceVariants.normalize(variants, "", 0, 0, 0)
+            SourceVariants.encode(variants)
+            SourceVariants.decode(SourceVariants.encode(variants))
+            SourceVariants.select(variants, com.holyvideo.app.catalog.QualityTier.HIGHEST)
+            SourceVariants.choose(variants, com.holyvideo.app.catalog.QualityTier.HIGHEST)
+
+            val xUserRoot = json.parseToJsonElement("""{"data":{"user":{"result":{"__typename":"User","rest_id":"1","core":{"screen_name":"@Demo"},"legacy":{}}}}}""").jsonObject
+            val xLinkedRoot = json.parseToJsonElement("""{"data":{"tweetResult":{"result":{"__typename":"Tweet","rest_id":"1","legacy":{"full_text":"hi"}}}}}""").jsonObject
+            val xPageRoot = json.parseToJsonElement("""{"entryId":"tweet-1","content":{"itemContent":{"tweet_results":{"result":{"__typename":"Tweet","rest_id":"1","legacy":{"full_text":"hi"}}}}}}""")
+            XTimeline.user(xUserRoot)
+            XTimeline.page(xPageRoot)
+            XTimeline.linkedTweet(xLinkedRoot)
+            XHandles.normalize("@demo")
+            XHandles.userId("123")
+            XSafety.disallowed("safe")
+            XCatalogWriter.build(emptyList(), "Demo", "1", Instant.EPOCH, false, false, false, 400)
+
+            MacCmsJson.categories("""{"class":[{"type_id":1,"type_name":"电影"}]}""")
+            val cmsPage = """{"list":[{"vod_id":"1","vod_name":"甲","vod_pic":"/a.jpg"}],"page":2,"pagecount":3,"total":4}"""
+            val cmsDetail = """{"list":[{"vod_id":"1","vod_name":"甲","vod_play_from":"m3u8","vod_play_url":"a${'$'}https://cdn.example/a.m3u8"}]}"""
+            MacCmsJson.page(cmsPage, "https://api.example.com")
+            MacCmsJson.detail(cmsDetail, "https://api.example.com", "1")
+            CmsDirectoryCache.writeTags(CmsTagDirectory())
+            CmsDirectoryCache.readTags("""{"groups":[]}""")
+            CmsDirectoryCache.readTags("""{"groups":[{"title":"G","tags":[{"name":"a","heat":"1"}]}],"total":1}""")
+            CmsDirectoryCache.writeAuthors(CmsAuthorDirectory())
+            CmsDirectoryCache.readAuthors("""{"people":[]}""")
+            CmsDirectoryCache.readAuthors("""{"people":[{"id":"1","name":"甲","fans":"10","group":"G","username":"u","avatar":"a","works":"2","bio":"b"}],"total":1,"missing":false,"pages":2}""")
+
+            val pluginPage = PluginPages.page("""{"items":[{"id":"1","name":"甲"}]}""", 1)
+            PluginPages.works("""{"items":[{"id":"1","name":"甲"}]}""", 1)
+            val pluginDetail = PluginPages.detail("""{"id":"1","title":"甲","content":"<p>正文</p>","lines":[{"name":"线路","episodes":[{"title":"第1集","url":"https://cdn.example/a.mp4"}]}]}""", "1")
+            PluginPages.comments("""{"ep":2,"items":[{"text":"好","nickname":"甲"}],"page":1,"pages":2,"total":1}""")
+            PluginPages.segments("""{"videos":["https://cdn/a.mp4"]}""")
+            PluginPages.attachPlayback(pluginDetail, "", "", "https://cdn.example")
+            PluginPages.body("<p>hi</p>")
+            PluginPages.prose("a", "b")
+            PluginPages.playbackUrl("""{"video_url":"https://cdn.example/a.mp4"}""")
+            PluginPages.runtimeCategories("""{"items":[{"id":"1","name":"甲"}]}""")
+            PluginPages.tags("""{"tags":["a"]}""")
+            PluginPages.searchHot("""{"items":[{"title":"热"}]}""")
+            PluginPages.authorDirectory("""{"people":[{"id":"1","name":"甲","fans":"10","group":"G","username":"u","avatar":"a","works":"2","bio":"b"}],"total":1,"pages":2}""")
+            PluginPages.tagDirectory("""{"groups":[{"title":"G","tags":[{"name":"a","heat":"1"}]}],"total":1}""")
+            PluginPages.related("""{"items":[{"id":"1","name":"甲"}]}""")
+            PluginPages.mirrors("""{"items":[{"name":"M","url":"https://m"}]}""")
+            PluginPages.withCovers(pluginPage, "https://cdn.example")
+            PluginPages.withCovers(pluginDetail, "https://cdn.example")
+            PluginPages.withCovers(listOf(pluginDetail.item), "https://cdn.example")
+            PluginPages.withCovers(emptyList<com.holyvideo.app.cms.CmsItem>(), "https://cdn.example")
+
+            PluginInlinePlaylists.register("demo", "#EXTM3U\nseg.ts\n", "https://cdn.example/play/")
+            PluginPlayInfo.parse("""{"video_url":"https://cdn.example/a.mp4"}""", "demo")
+            PluginPlayInfo.parse(
+                """{"video_url":"https://cdn.example/a.mp4","headers":{"Referer":"https://site.example/","User-Agent":"Ua/1"},"decrypt":{"kind":"mp4-cenc","key":"00112233445566778899aabbccddeeff","encoding":"hex","kid":"ffeeddccbbaa99887766554433221100"},"qualities":[{"id":"hd","label":"1080p","url":"https://cdn.example/hd.mp4","default":true,"auto":false}]}""",
+                "demo",
+            )
+            PluginPlayInfo.parse(
+                """{"playlist":"#EXTM3U\nseg0.ts\n","playlistBaseUrl":"https://cdn.example/play/","inlinePlaylists":{"child":"#EXTM3U\nseg1.ts\n"}}""",
+                "demo-inline",
+            )
+        } finally {
+            PluginInlinePlaylists.clear()
+            HostBusinessNative.testCallOverride = null
+        }
+        assertEquals("valid native results must not trigger shape fallback", before, HostBusinessNative.shapeFallbackCount())
+    }
+
+    private fun assertInlineRegistrationFallback() {
+        PluginInlinePlaylists.clear()
+        val legacy = PluginInlinePlaylists.registerLegacy("demo", "#EXTM3U\nseg.ts\n", "https://cdn.example/play/")
+        val legacySnapshot = normalizedSnapshot()
+        PluginInlinePlaylists.clear()
+        val before = HostBusinessNative.shapeFallbackCount()
+        HostBusinessNative.testCallOverride = { op, _ ->
+            if (op == "pluginInline.register") HostBusinessResult.Success(JsonObject(mapOf("url" to JsonPrimitive(""), "entries" to JsonObject(emptyMap())))) else null
+        }
+        try {
+            val actual = PluginInlinePlaylists.register("demo", "#EXTM3U\nseg.ts\n", "https://cdn.example/play/")
+            assertEquals(normalize(legacy), normalize(actual))
+            assertEquals(legacySnapshot, normalizedSnapshot())
+            assertTrue("expected shape fallback for pluginInline.register", HostBusinessNative.shapeFallbackCount() > before)
+        } finally {
+            HostBusinessNative.testCallOverride = null
+            PluginInlinePlaylists.clear()
+        }
+    }
+
+    private fun normalizedSnapshot(): Map<String, String> =
+        PluginInlinePlaylists.snapshot().mapKeys { normalize(it.key) }
+            .mapValues { normalize(String(it.value.body, Charsets.UTF_8)) + "|" + it.value.contentType }
+            .toSortedMap()
+
+    private fun normalize(value: String): String = scopeRegex.replace(value, "<SCOPE>")
+
+    private fun <T> fallback(op: String, wrong: JsonElement, legacy: () -> T, actual: () -> T) {
+        val before = HostBusinessNative.shapeFallbackCount()
+        HostBusinessNative.testCallOverride = { calledOp, _ ->
+            if (calledOp == op) HostBusinessResult.Success(wrong) else null
+        }
+        try {
+            val expected = outcome(legacy)
+            val observed = outcome(actual)
+            assertEquals("wrong shape for $op must equal legacy result", expected, observed)
+            assertTrue("wrong shape for $op must request fallback", HostBusinessNative.shapeFallbackCount() > before)
+        } finally {
+            HostBusinessNative.testCallOverride = null
+        }
+    }
+
+    private fun outcome(block: () -> Any?): String {
+        return try {
+            "OK:" + block()
+        } catch (error: Throwable) {
+            "ERR:" + error.javaClass.name + ":" + error.message
+        }
+    }
+}

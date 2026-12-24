@@ -2,7 +2,11 @@ package com.holyvideo.app.catalog
 
 import com.holyvideo.app.business.HostBusinessNative
 import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.expectJsonArray
+import com.holyvideo.app.business.expectStringValue
+import com.holyvideo.app.business.strictMap
 import com.holyvideo.app.business.toSourceVariant
+import com.holyvideo.app.business.toSourceVariantOrNull
 import com.holyvideo.app.business.variantJson
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -103,7 +107,12 @@ object SourceVariants {
 
     fun cleanLabel(raw: String): String {
         when (val result = HostBusinessNative.call("sourceVariants.cleanLabel", buildJsonObject { put("raw", raw) })) {
-            is HostBusinessResult.Success -> return result.data.jsonPrimitive.contentOrNull.orEmpty()
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("sourceVariants.cleanLabel") {
+                    expectStringValue(it, "sourceVariants.cleanLabel")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -133,7 +142,10 @@ object SourceVariants {
             put("bitRate", bitRate)
         })) {
             is HostBusinessResult.Success -> {
-                return (result.data as? JsonArray).orEmpty().map(::toSourceVariant)
+                val mapped = result.strictMap("sourceVariants.normalize") { data ->
+                    expectJsonArray(data, "sourceVariants.normalize").map(::toSourceVariant)
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
             }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
@@ -177,7 +189,10 @@ object SourceVariants {
 
     fun select(variants: List<SourceVariant>, tier: QualityTier): SourceVariant? {
         when (val result = callChoice("sourceVariants.select", variants, tier)) {
-            is HostBusinessResult.Success -> return result.data.takeUnless { it is JsonNull }?.let(::toSourceVariant)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("sourceVariants.select") { toSourceVariantOrNull(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -204,7 +219,10 @@ object SourceVariants {
      */
     fun choose(variants: List<SourceVariant>, tier: QualityTier): SourceVariant? {
         when (val result = callChoice("sourceVariants.choose", variants, tier)) {
-            is HostBusinessResult.Success -> return result.data.takeUnless { it is JsonNull }?.let(::toSourceVariant)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("sourceVariants.choose") { toSourceVariantOrNull(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -253,7 +271,12 @@ object SourceVariants {
         when (val result = HostBusinessNative.call("sourceVariants.encode", buildJsonObject {
             put("variants", buildJsonArray { variants.forEach { add(variantJson(it)) } })
         })) {
-            is HostBusinessResult.Success -> return result.data.jsonPrimitive.contentOrNull.orEmpty()
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("sourceVariants.encode") {
+                    expectStringValue(it, "sourceVariants.encode")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -282,7 +305,10 @@ object SourceVariants {
             if (raw == null) put("raw", JsonNull) else put("raw", raw)
         })) {
             is HostBusinessResult.Success -> {
-                return (result.data as? JsonArray).orEmpty().map(::toSourceVariant)
+                val mapped = result.strictMap("sourceVariants.decode") { data ->
+                    expectJsonArray(data, "sourceVariants.decode").map(::toSourceVariant)
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
             }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit

@@ -2,9 +2,10 @@ package com.holyvideo.app.xcollect
 
 import com.holyvideo.app.business.HostBusinessNative
 import com.holyvideo.app.business.HostBusinessResult
-import com.holyvideo.app.business.toXLinkedTweet
+import com.holyvideo.app.business.strictMap
+import com.holyvideo.app.business.toXLinkedTweetOrNull
 import com.holyvideo.app.business.toXTimelinePage
-import com.holyvideo.app.business.toXUserProfile
+import com.holyvideo.app.business.toXUserProfileOrNull
 import com.holyvideo.app.catalog.SourceVariant
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -66,7 +67,10 @@ internal object XTimeline {
 
     fun user(root: JsonObject): XUserProfile? {
         when (val outcome = HostBusinessNative.call("xTimeline.user", buildJsonObject { put("root", root.toString()) })) {
-            is HostBusinessResult.Success -> return outcome.data.takeUnless { it is JsonNull }?.let(::toXUserProfile)
+            is HostBusinessResult.Success -> {
+                val mapped = outcome.strictMap("xTimeline.user") { toXUserProfileOrNull(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -91,7 +95,10 @@ internal object XTimeline {
             put("root", root.toString())
             put("includeNestedReposts", includeNestedReposts)
         })) {
-            is HostBusinessResult.Success -> return toXTimelinePage(outcome.data)
+            is HostBusinessResult.Success -> {
+                val mapped = outcome.strictMap("xTimeline.page") { toXTimelinePage(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -194,7 +201,10 @@ internal object XTimeline {
      */
     fun linkedTweet(root: JsonObject): XLinkedTweet? {
         when (val outcome = HostBusinessNative.call("xTimeline.linkedTweet", buildJsonObject { put("root", root.toString()) })) {
-            is HostBusinessResult.Success -> return outcome.data.takeUnless { it is JsonNull }?.let(::toXLinkedTweet)
+            is HostBusinessResult.Success -> {
+                val mapped = outcome.strictMap("xTimeline.linkedTweet") { toXLinkedTweetOrNull(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }

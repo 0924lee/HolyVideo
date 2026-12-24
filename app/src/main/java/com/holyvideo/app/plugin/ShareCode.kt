@@ -2,6 +2,8 @@ package com.holyvideo.app.plugin
 
 import com.holyvideo.app.business.HostBusinessNative
 import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.expectStringValue
+import com.holyvideo.app.business.strictMap
 import com.holyvideo.app.cms.CmsPayload
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -34,7 +36,10 @@ object ShareCode {
 
     fun decode(text: String): String {
         when (val result = HostBusinessNative.call("share.decode", buildJsonObject { put("text", text) })) {
-            is HostBusinessResult.Success -> return result.data.jsonPrimitive.contentOrNull.orEmpty()
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("share.decode") { expectStringValue(it, "share.decode") }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> if (result.kind == "pluginInput") {
                 throw PluginInputException(result.message, result.message)
             }
@@ -51,7 +56,10 @@ object ShareCode {
 
     fun decodeBody(body: String): String {
         when (val result = HostBusinessNative.call("share.decodeBody", buildJsonObject { put("body", body) })) {
-            is HostBusinessResult.Success -> return result.data.jsonPrimitive.contentOrNull.orEmpty()
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("share.decodeBody") { expectStringValue(it, "share.decodeBody") }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> if (result.kind == "pluginInput") {
                 throw PluginInputException(result.message, result.message)
             }

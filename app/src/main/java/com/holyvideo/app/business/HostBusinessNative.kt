@@ -2,10 +2,12 @@ package com.holyvideo.app.business
 
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -26,11 +28,22 @@ internal sealed interface HostBusinessResult {
 internal object HostBusinessNative {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val loaded = AtomicBoolean(false)
+    private val shapeFallbacks = AtomicInteger(0)
     @Volatile private var attempted = false
     @Volatile var lastError: String? = null
         private set
 
+    /** Test-only seam for proving malformed Success envelopes fall back to Kotlin. */
+    @Volatile
+    internal var testCallOverride: ((String, JsonObject) -> HostBusinessResult?)? = null
+
     fun isAvailable(): Boolean = load()
+
+    internal fun noteShapeFallback() {
+        shapeFallbacks.incrementAndGet()
+    }
+
+    internal fun shapeFallbackCount(): Int = shapeFallbacks.get()
 
     private fun load(): Boolean {
         if (loaded.get()) return true
@@ -75,6 +88,9 @@ internal object HostBusinessNative {
     }
 
     fun call(op: String, payload: JsonObject): HostBusinessResult {
+        testCallOverride?.let { override ->
+            override(op, payload)?.let { return it }
+        }
         if (!load()) return HostBusinessResult.Unavailable
         return try {
             val raw = nativeCall(op, payload.toString()) ?: run {
@@ -82,12 +98,28 @@ internal object HostBusinessNative {
                 return HostBusinessResult.Unavailable
             }
             val root = json.parseToJsonElement(raw).jsonObject
-            val ok = root["ok"]?.jsonPrimitive?.booleanOrNull == true
-            if (ok) {
+            val okElement = root["ok"] as? JsonPrimitive
+            if (okElement == null || okElement is JsonNull || okElement.isString || okElement.booleanOrNull == null) {
+                lastError = "malformed host_business envelope for $op"
+                return HostBusinessResult.Unavailable
+            }
+            if (okElement.booleanOrNull == true) {
+                if (!root.containsKey("data")) {
+                    lastError = "host_business Success without data for $op"
+                    return HostBusinessResult.Unavailable
+                }
                 HostBusinessResult.Success(root["data"] ?: JsonNull)
             } else {
-                val kind = root["kind"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val message = root["message"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val kindElement = root["kind"] as? JsonPrimitive
+                val messageElement = root["message"] as? JsonPrimitive
+                if (kindElement == null || kindElement is JsonNull || !kindElement.isString ||
+                    messageElement == null || messageElement is JsonNull || !messageElement.isString
+                ) {
+                    lastError = "malformed host_business failure envelope for $op"
+                    return HostBusinessResult.Unavailable
+                }
+                val kind = kindElement.content
+                val message = messageElement.content
                 if (kind == "native" || kind == "fallback") {
                     lastError = message.ifBlank { "host_business fallback requested" }
                     HostBusinessResult.Unavailable

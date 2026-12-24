@@ -2,6 +2,8 @@ package com.holyvideo.app.cms
 
 import com.holyvideo.app.business.HostBusinessNative
 import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.expectJsonArray
+import com.holyvideo.app.business.strictMap
 import com.holyvideo.app.business.toCmsCategory
 import com.holyvideo.app.business.toCmsDetail
 import com.holyvideo.app.business.toCmsPage
@@ -76,8 +78,10 @@ object MacCmsJson {
     fun categories(text: String): List<CmsCategory> {
         when (val result = HostBusinessNative.call("macCms.categories", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
-                val array = result.data as? JsonArray ?: return emptyList()
-                return array.map(::toCmsCategory)
+                val mapped = result.strictMap("macCms.categories") { data ->
+                    expectJsonArray(data, "macCms.categories").map(::toCmsCategory)
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
             }
             is HostBusinessResult.Failure -> throwCmsFailureOrFallback(result)
             HostBusinessResult.Unavailable -> Unit
@@ -103,7 +107,10 @@ object MacCmsJson {
             put("text", text)
             put("api", api)
         })) {
-            is HostBusinessResult.Success -> return toCmsPage(result.data)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("macCms.page") { toCmsPage(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> throwCmsFailureOrFallback(result)
             HostBusinessResult.Unavailable -> Unit
         }
@@ -133,7 +140,10 @@ object MacCmsJson {
             put("api", api)
             put("vodId", vodId)
         })) {
-            is HostBusinessResult.Success -> return toCmsDetail(result.data)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("macCms.detail") { toCmsDetail(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> throwCmsFailureOrFallback(result)
             HostBusinessResult.Unavailable -> Unit
         }

@@ -4,8 +4,10 @@ import com.holyvideo.app.business.HostBusinessNative
 import com.holyvideo.app.business.HostBusinessResult
 import com.holyvideo.app.business.cmsAuthorDirectoryJson
 import com.holyvideo.app.business.cmsTagDirectoryJson
-import com.holyvideo.app.business.toCmsAuthorDirectory
-import com.holyvideo.app.business.toCmsTagDirectory
+import com.holyvideo.app.business.expectStringValue
+import com.holyvideo.app.business.strictMap
+import com.holyvideo.app.business.toCmsAuthorDirectoryOrNull
+import com.holyvideo.app.business.toCmsTagDirectoryOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -27,7 +29,12 @@ internal object CmsDirectoryCache {
         when (val result = HostBusinessNative.call("cmsDirectoryCache.writeTags", buildJsonObject {
             put("directory", cmsTagDirectoryJson(directory))
         })) {
-            is HostBusinessResult.Success -> return result.data.jsonPrimitive.contentOrNull.orEmpty()
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("cmsDirectoryCache.writeTags") {
+                    expectStringValue(it, "cmsDirectoryCache.writeTags")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -69,7 +76,10 @@ internal object CmsDirectoryCache {
 
     fun readTags(payload: String): CmsTagDirectory? {
         when (val result = HostBusinessNative.call("cmsDirectoryCache.readTags", buildJsonObject { put("payload", payload) })) {
-            is HostBusinessResult.Success -> return if (result.data is JsonNull) null else toCmsTagDirectory(result.data)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("cmsDirectoryCache.readTags") { toCmsTagDirectoryOrNull(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -100,7 +110,12 @@ internal object CmsDirectoryCache {
         when (val result = HostBusinessNative.call("cmsDirectoryCache.writeAuthors", buildJsonObject {
             put("directory", cmsAuthorDirectoryJson(directory))
         })) {
-            is HostBusinessResult.Success -> return result.data.jsonPrimitive.contentOrNull.orEmpty()
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("cmsDirectoryCache.writeAuthors") {
+                    expectStringValue(it, "cmsDirectoryCache.writeAuthors")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -136,7 +151,10 @@ internal object CmsDirectoryCache {
 
     fun readAuthors(payload: String): CmsAuthorDirectory? {
         when (val result = HostBusinessNative.call("cmsDirectoryCache.readAuthors", buildJsonObject { put("payload", payload) })) {
-            is HostBusinessResult.Success -> return if (result.data is JsonNull) null else toCmsAuthorDirectory(result.data)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("cmsDirectoryCache.readAuthors") { toCmsAuthorDirectoryOrNull(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }

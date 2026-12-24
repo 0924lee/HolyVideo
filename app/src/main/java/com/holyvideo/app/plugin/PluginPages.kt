@@ -5,6 +5,12 @@ import com.holyvideo.app.business.HostBusinessResult
 import com.holyvideo.app.business.cmsDetailJson
 import com.holyvideo.app.business.cmsItemJson
 import com.holyvideo.app.business.cmsPageJson
+import com.holyvideo.app.business.expectJsonArray
+import com.holyvideo.app.business.expectJsonObject
+import com.holyvideo.app.business.expectStringList
+import com.holyvideo.app.business.expectStringValue
+import com.holyvideo.app.business.objString
+import com.holyvideo.app.business.strictMap
 import com.holyvideo.app.business.toCmsAuthorDirectory
 import com.holyvideo.app.business.toCmsCategory
 import com.holyvideo.app.business.toCmsCommentPage
@@ -57,7 +63,10 @@ object PluginPages {
             put("fallbackPage", fallbackPage)
             put("albums", albums)
         })) {
-            is HostBusinessResult.Success -> return toCmsPage(result.data)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("pluginPages.page") { toCmsPage(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -72,7 +81,10 @@ object PluginPages {
             put("text", text)
             put("fallbackPage", fallbackPage)
         })) {
-            is HostBusinessResult.Success -> return toCmsPage(result.data)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("pluginPages.works") { toCmsPage(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -110,7 +122,10 @@ object PluginPages {
             put("text", text)
             put("vodId", vodId)
         })) {
-            is HostBusinessResult.Success -> return toCmsDetail(result.data)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("pluginPages.detail") { toCmsDetail(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -160,7 +175,10 @@ object PluginPages {
             put("text", text)
             put("episode", episode)
         })) {
-            is HostBusinessResult.Success -> return toCmsCommentPage(result.data)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("pluginPages.comments") { toCmsCommentPage(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -256,7 +274,10 @@ object PluginPages {
     fun segments(text: String): List<CmsEpisode> {
         when (val result = HostBusinessNative.call("pluginPages.segments", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
-                return (result.data as? kotlinx.serialization.json.JsonArray).orEmpty().map(::toCmsEpisode)
+                val mapped = result.strictMap("pluginPages.segments") { data ->
+                    expectJsonArray(data, "pluginPages.segments").map(::toCmsEpisode)
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
             }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
@@ -298,7 +319,10 @@ object PluginPages {
             put("playbackPayload", playbackPayload)
             put("origin", origin)
         })) {
-            is HostBusinessResult.Success -> return toCmsDetail(result.data)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("pluginPages.attachPlayback") { toCmsDetail(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -333,7 +357,10 @@ object PluginPages {
 
     fun body(html: String): PostBody {
         when (val result = HostBusinessNative.call("pluginPages.body", buildJsonObject { put("html", html) })) {
-            is HostBusinessResult.Success -> return toPostBody(result.data)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("pluginPages.body") { toPostBody(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -371,7 +398,12 @@ object PluginPages {
             put("blurb", blurb)
             put("body", body)
         })) {
-            is HostBusinessResult.Success -> return result.data.jsonPrimitive.contentOrNull.orEmpty()
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("pluginPages.prose") {
+                    expectStringValue(it, "pluginPages.prose")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -395,7 +427,12 @@ object PluginPages {
 
     fun playbackUrl(text: String): String {
         when (val result = HostBusinessNative.call("pluginPages.playbackUrl", buildJsonObject { put("text", text) })) {
-            is HostBusinessResult.Success -> return result.data.jsonPrimitive.contentOrNull.orEmpty()
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("pluginPages.playbackUrl") {
+                    expectStringValue(it, "pluginPages.playbackUrl")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -414,7 +451,10 @@ object PluginPages {
     fun runtimeCategories(text: String): List<CmsCategory> {
         when (val result = HostBusinessNative.call("pluginPages.runtimeCategories", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
-                return (result.data as? kotlinx.serialization.json.JsonArray).orEmpty().map(::toCmsCategory)
+                val mapped = result.strictMap("pluginPages.runtimeCategories") { data ->
+                    expectJsonArray(data, "pluginPages.runtimeCategories").map(::toCmsCategory)
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
             }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
@@ -458,7 +498,10 @@ object PluginPages {
     fun tags(text: String): List<String> {
         when (val result = HostBusinessNative.call("pluginPages.tags", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
-                return (result.data as? kotlinx.serialization.json.JsonArray).orEmpty().map { it.jsonPrimitive.contentOrNull.orEmpty() }
+                val mapped = result.strictMap("pluginPages.tags") { data ->
+                    expectStringList(data, "pluginPages.tags")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
             }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
@@ -476,7 +519,10 @@ object PluginPages {
     fun searchHot(text: String): List<PluginHotSearch> {
         when (val result = HostBusinessNative.call("pluginPages.searchHot", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
-                return (result.data as? kotlinx.serialization.json.JsonArray).orEmpty().map(::toPluginHotSearch)
+                val mapped = result.strictMap("pluginPages.searchHot") { data ->
+                    expectJsonArray(data, "pluginPages.searchHot").map(::toPluginHotSearch)
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
             }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
@@ -504,7 +550,10 @@ object PluginPages {
     /** Author rows from fields the payload actually carries. Media rows are not renamed into people. */
     fun authorDirectory(text: String): CmsAuthorDirectory {
         when (val result = HostBusinessNative.call("pluginPages.authorDirectory", buildJsonObject { put("text", text) })) {
-            is HostBusinessResult.Success -> return toCmsAuthorDirectory(result.data)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("pluginPages.authorDirectory") { toCmsAuthorDirectory(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -598,7 +647,10 @@ object PluginPages {
     /** Grouped tag catalog. Heat and totals stay hidden unless the payload has them. */
     fun tagDirectory(text: String): CmsTagDirectory {
         when (val result = HostBusinessNative.call("pluginPages.tagDirectory", buildJsonObject { put("text", text) })) {
-            is HostBusinessResult.Success -> return toCmsTagDirectory(result.data)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("pluginPages.tagDirectory") { toCmsTagDirectory(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -640,7 +692,10 @@ object PluginPages {
     fun related(text: String): List<CmsItem> {
         when (val result = HostBusinessNative.call("pluginPages.related", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
-                return (result.data as? kotlinx.serialization.json.JsonArray).orEmpty().map(::toCmsItem)
+                val mapped = result.strictMap("pluginPages.related") { data ->
+                    expectJsonArray(data, "pluginPages.related").map(::toCmsItem)
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
             }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
@@ -656,10 +711,14 @@ object PluginPages {
     fun mirrors(text: String): List<Pair<String, String>> {
         when (val result = HostBusinessNative.call("pluginPages.mirrors", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
-                return (result.data as? kotlinx.serialization.json.JsonArray).orEmpty().map { entry ->
-                    val obj = entry as? JsonObject ?: JsonObject(emptyMap())
-                    (obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()) to (obj["url"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                val mapped = result.strictMap("pluginPages.mirrors") { data ->
+                    expectJsonArray(data, "pluginPages.mirrors").mapIndexed { index, entry ->
+                        val obj = expectJsonObject(entry, "pluginPages.mirrors[$index]")
+                        val what = "pluginPages.mirrors[$index]"
+                        objString(obj, "name", what) to objString(obj, "url", what)
+                    }
                 }
+                if (mapped.isSuccess) return mapped.getOrThrow()
             }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
@@ -829,7 +888,10 @@ object PluginPages {
             put("page", cmsPageJson(page))
             put("origin", origin)
         })) {
-            is HostBusinessResult.Success -> return toCmsPage(result.data)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("pluginPages.withCoversPage") { toCmsPage(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -845,7 +907,10 @@ object PluginPages {
             put("detail", cmsDetailJson(detail))
             put("origin", origin)
         })) {
-            is HostBusinessResult.Success -> return toCmsDetail(result.data)
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("pluginPages.withCoversDetail") { toCmsDetail(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
         }
@@ -867,7 +932,10 @@ object PluginPages {
             put("origin", origin)
         })) {
             is HostBusinessResult.Success -> {
-                return (result.data as? kotlinx.serialization.json.JsonArray).orEmpty().map(::toCmsItem)
+                val mapped = result.strictMap("pluginPages.withCoversItems") { data ->
+                    expectJsonArray(data, "pluginPages.withCoversItems").map(::toCmsItem)
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
             }
             is HostBusinessResult.Failure -> Unit
             HostBusinessResult.Unavailable -> Unit
