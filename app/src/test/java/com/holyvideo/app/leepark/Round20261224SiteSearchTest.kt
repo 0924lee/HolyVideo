@@ -136,6 +136,34 @@ class Round20261224SiteSearchTest {
     }
 
     @Test
+    fun ordinarySiteBrowsingKeepsOriginalEntriesOutsideSearchShell() {
+        val discovery = source("app/src/main/java/com/hentaipark/hentai_park/Discovery.kt")
+        val actions = source("app/src/main/java/com/hentaipark/hentai_park/SiteBrowserHeader.kt")
+        assertTrue(discovery.contains("val searchShell = postTarget == null && searchLink == null && chart == null && linkHeader == null && !metadata && searching"))
+        assertTrue(discovery.contains("if (!searchShell && (sitePage || feedPage || postTarget != null))"))
+        assertTrue(discovery.contains("SiteBrowseActions(prefs, busy, feedPage, article, listMode, showBlocked, supportsPreviews, hidePreviews,"))
+        for (callback in listOf("settings =", "refresh =", "toggleLayout =", "choosePage =", "toggleBlocked =", "togglePreviews =")) {
+            assertTrue("SiteBrowseActions missing $callback", discovery.contains(callback))
+        }
+        assertTrue(discovery.contains("SiteNavigation(tabs, feed.takeUnless { searching }, ranking"))
+        for (label in listOf("站点设置", "刷新", "切换为卡片", "切换为单行列表", "跳转指定页", "回到顶部", "隐藏已屏蔽内容", "显示已屏蔽内容", "隐藏仅供预览的作品", "显示仅供预览的作品")) {
+            assertTrue("ordinary browse action missing $label", actions.contains(label))
+        }
+        assertFalse("ordinary browse must not be wrapped by search shell", Regex("val searchShell = [^\n]*&& !metadata\n").containsMatchIn(discovery))
+    }
+
+    @Test
+    fun searchResultCardLongPressOpensExistingWorkActionsMenu() {
+        val search = source("app/src/main/java/com/hentaipark/hentai_park/SiteSearchPage.kt")
+        val discovery = source("app/src/main/java/com/hentaipark/hentai_park/Discovery.kt")
+        assertTrue(search.contains("onLongClick: () -> Unit"))
+        assertTrue(search.contains("combinedClickable(onClick = onClick, onLongClick = onLongClick)"))
+        assertTrue(discovery.contains("onLongClick = { workMenu = group.primary }"))
+        assertTrue(discovery.contains("workMenu?.let { selected ->"))
+        assertTrue(discovery.contains("BrowseWorkActions("))
+    }
+
+    @Test
     fun siteSearchUiMatchesDesignAndPersistentSheets() {
         val search = source("app/src/main/java/com/hentaipark/hentai_park/SiteSearchPage.kt")
         val discovery = source("app/src/main/java/com/hentaipark/hentai_park/Discovery.kt")

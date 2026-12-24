@@ -549,7 +549,8 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
     val searching = query.isNotEmpty() || useInitialFilters || searchOnly
     val ranking = postTarget == null && !searching && (board || feeds.isEmpty() && boards.isNotEmpty())
     val metadata=metadataView || site.optBoolean("metadataOnly")
-    val searchShell = postTarget == null && searchLink == null && chart == null && linkHeader == null && !metadata
+    // 新搜索外壳只用于真正的站内搜索界面；普通站点浏览页继续使用原有工具栏与入口。
+    val searchShell = postTarget == null && searchLink == null && chart == null && linkHeader == null && !metadata && searching
     if (searchShell && id == null) UseReaderToolbar()
     val method=when {
         postTarget != null -> BrowseMethod.SUBSCRIPTION_POSTS
@@ -1262,6 +1263,7 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
                             detailGroup = group
                             detailSheetShow = true
                         },
+                        onLongClick = { workMenu = group.primary },
                         modifier = Modifier.animateItem(placementSpec = searchPlacement),
                     )
                 }

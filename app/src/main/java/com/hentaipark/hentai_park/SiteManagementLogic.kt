@@ -70,3 +70,6 @@ internal fun siteOriginLabel(site: JSONObject): String = when (site.optString("o
     "official" -> "官方"
     else -> "第三方"
 }
+
+internal fun enabledSiteCount(sites: List<JSONObject>): Int =
+    sites.count { it.optBoolean("enabled", true) }

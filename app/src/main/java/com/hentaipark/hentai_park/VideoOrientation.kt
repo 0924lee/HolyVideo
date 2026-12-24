@@ -30,15 +30,22 @@ internal fun VideoOrientationKeeper(
     display: VideoDisplay,
     enabled: Boolean = true,
 ) {
-    if (activity == null || !enabled) return
-    val restore = remember(activity) { activity.requestedOrientation }
-    LaunchedEffect(activity, display) {
-        val next = videoOrientationRequest(display, restore)
-        if (activity.requestedOrientation != next) activity.requestedOrientation = next
+    // 所有组合调用必须保持固定顺序：用 key 控制 effect，而不是在 remember 之前提前 return。
+    val restore = remember(activity) {
+        activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
-    DisposableEffect(activity) {
+    LaunchedEffect(activity, display, enabled) {
+        val host = activity ?: return@LaunchedEffect
+        if (!enabled) return@LaunchedEffect
+        val next = videoOrientationRequest(display, restore)
+        if (host.requestedOrientation != next) host.requestedOrientation = next
+    }
+    DisposableEffect(activity, enabled) {
         onDispose {
-            if (activity.requestedOrientation != restore) activity.requestedOrientation = restore
+            val host = activity
+            if (enabled && host != null && host.requestedOrientation != restore) {
+                host.requestedOrientation = restore
+            }
         }
     }
 }

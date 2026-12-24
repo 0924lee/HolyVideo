@@ -61,12 +61,14 @@ class Round20261224VideoOrientationTest {
         assertFalse(stage.contains("ActivityInfo.SCREEN_ORIENTATION_PORTRAIT"))
         assertFalse(stage.contains("ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE"))
         val keeper = File(root, "app/src/main/java/com/hentaipark/hentai_park/VideoOrientation.kt").readText()
-        assertTrue(keeper.contains("LaunchedEffect(activity, display)"))
+        assertTrue(keeper.contains("LaunchedEffect(activity, display, enabled)"))
         val keeperCode = keeper.lines().filterNot { line ->
             val trimmed = line.trim()
             trimmed.startsWith("*") || trimmed.startsWith("/*") || trimmed.startsWith("//")
         }.joinToString("\n")
         assertFalse(keeperCode.contains("windowFocusCount"))
+        assertFalse("keeper must not early-return before remember/effects", keeperCode.contains("if (activity == null || !enabled) return"))
+        assertTrue(keeperCode.indexOf("remember(activity)") in 0 until keeperCode.lastIndexOf("LaunchedEffect(activity"))
     }
 
     @Test
@@ -108,6 +110,40 @@ class Round20261224VideoOrientationTest {
         assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, activity.requestedOrientation)
 
         keep.value = false
+        pump(page)
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, activity.requestedOrientation)
+    }
+
+    @Test
+    fun keeperEnabledToggleKeepsCompositionStableAndRestoresWithoutRegression() {
+        val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        val page = ComposeView(activity)
+        activity.setContentView(page)
+        val display = mutableStateOf(VideoDisplay.Landscape)
+        val enabled = mutableStateOf(true)
+        val unrelated = mutableIntStateOf(0)
+        page.setContent {
+            @Suppress("UNUSED_VARIABLE")
+            val tick = unrelated.intValue
+            VideoOrientationKeeper(activity, display.value, enabled = enabled.value)
+        }
+        pump(page)
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, activity.requestedOrientation)
+
+        enabled.value = false
+        pump(page)
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, activity.requestedOrientation)
+
+        enabled.value = true
+        pump(page)
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, activity.requestedOrientation)
+
+        display.value = VideoDisplay.Portrait
+        pump(page)
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT, activity.requestedOrientation)
+
+        enabled.value = false
         pump(page)
         assertEquals(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, activity.requestedOrientation)
     }

@@ -505,7 +505,7 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, review: (List<uniffi.park_f
     }
     val tabs = listOf(prefs.tr("全部")) + domains.map { prefs.tr(domainNames[it] ?: it) }
     val selectedIndex = category?.let { domains.indexOf(it) + 1 }?.takeIf { it > 0 } ?: 0
-    val enabledCount = displaySites.count { it.optBoolean("enabled", true) }
+    val enabledCount = enabledSiteCount(sites)
     val windowWidthDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.toFloat()
 
     Box(Modifier.fillMaxSize()) {
@@ -535,7 +535,7 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, review: (List<uniffi.park_f
                 item(key = "site-status", span = { GridItemSpan(maxLineSpan) }) {
                     SiteStatusStrip(
                         enabled = enabledCount,
-                        total = displaySites.size,
+                        total = sites.size,
                         probing = probe != null,
                         checking = checking,
                         canEdit = canEdit,
@@ -854,32 +854,31 @@ internal fun SiteOrderPage(prefs: ReaderPreferences, review: (List<uniffi.park_f
             onFinished = { sweeping = false },
         )
 
-        if (managing) {
-            SiteBatchDock(
-                modifier = Modifier.align(Alignment.BottomCenter),
-                allPicked = displaySites.isNotEmpty() && displaySites.all { it.getString("key") in picked },
-                pickedCount = picked.size,
-                total = displaySites.size,
-                batchBusy = batchBusy,
-                motionOn = motionOn,
-                backdrop = headerBackdrop,
-                onSelectAll = {
-                    val keys = displaySites.map { it.getString("key") }
-                    val all = keys.isNotEmpty() && keys.all { it in picked }
-                    picked = if (all) picked - keys.toSet() else (picked + keys).distinct()
-                },
-                onEnable = { batchApply("enable") },
-                onDisable = { batchApply("disable") },
-                onMore = { batchMoreOpen = true },
-                onDone = {
-                    if (!batchBusy) {
-                        managing = false
-                        picked = emptyList()
-                        batchFailures = emptyList()
-                    }
-                },
-            )
-        }
+        SiteBatchDock(
+            show = managing,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            allPicked = displaySites.isNotEmpty() && displaySites.all { it.getString("key") in picked },
+            pickedCount = picked.size,
+            total = displaySites.size,
+            batchBusy = batchBusy,
+            motionOn = motionOn,
+            backdrop = headerBackdrop,
+            onSelectAll = {
+                val keys = displaySites.map { it.getString("key") }
+                val all = keys.isNotEmpty() && keys.all { it in picked }
+                picked = if (all) picked - keys.toSet() else (picked + keys).distinct()
+            },
+            onEnable = { batchApply("enable") },
+            onDisable = { batchApply("disable") },
+            onMore = { batchMoreOpen = true },
+            onDone = {
+                if (!batchBusy) {
+                    managing = false
+                    picked = emptyList()
+                    batchFailures = emptyList()
+                }
+            },
+        )
 
         SnackbarHost(
             hostState = snackbarHostState,
@@ -1209,6 +1208,7 @@ private fun SiteBentoCard(
 
 @Composable
 private fun SiteBatchDock(
+    show: Boolean,
     modifier: Modifier,
     allPicked: Boolean,
     pickedCount: Int,
@@ -1224,12 +1224,9 @@ private fun SiteBatchDock(
 ) {
     val prefs = LocalParkPreferences.current
     val colors = MiuixTheme.colorScheme
-    val dark = colors.background.luminance() < 0.5f
-    var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { shown = true }
     val enterSpec = if (motionOn) spring<androidx.compose.ui.unit.IntOffset>(dampingRatio = 0.75f, stiffness = 420f) else tween(0)
     AnimatedVisibility(
-        visible = shown,
+        visible = show,
         enter = slideInVertically(enterSpec) { it / 2 } + fadeIn(tween(if (motionOn) 220 else 0, easing = easeOutCubic)),
         exit = slideOutVertically(tween(if (motionOn) 180 else 0)) { it / 2 } + fadeOut(tween(if (motionOn) 180 else 0)),
         modifier = modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 12.dp),
@@ -1462,12 +1459,7 @@ private fun SiteGlobalSettingsSheet(
     val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
     val colors = MiuixTheme.colorScheme
     val scope = rememberCoroutineScope()
-    var mirrorDraft by rememberSaveable { mutableStateOf(prefs.pluginMirror) }
-    var savingMirror by remember { mutableStateOf(false) }
     var saveFailed by remember { mutableStateOf(false) }
-    LaunchedEffect(show, prefs.pluginMirror) {
-        if (show && !savingMirror) mirrorDraft = prefs.pluginMirror
-    }
     PersistentGlassBottomSheet(
         show = show,
         onDismissRequest = onDismissRequest,
@@ -1543,40 +1535,16 @@ private fun SiteGlobalSettingsSheet(
             }
             SettingsGroup(prefs.tr("镜像配置")) {
                 SettingsInset {
-                    OutlinedTextField(
-                        value = mirrorDraft,
-                        onValueChange = { mirrorDraft = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        enabled = canEdit && !savingMirror,
-                        label = { Text(prefs.tr("插件镜像地址")) },
-                        placeholder = { Text(prefs.tr("留空使用默认官方仓库")) },
+                    Text(
+                        prefs.tr("暂不支持自定义插件镜像"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurface,
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(enabled = canEdit && !savingMirror && mirrorDraft.trim() != prefs.pluginMirror, onClick = {
-                            savingMirror = true
-                            saveFailed = false
-                            scope.launch {
-                                try { prefs.updatePluginMirror(mirrorDraft) }
-                                catch (e: CancellationException) { throw e }
-                                catch (_: Exception) { saveFailed = true }
-                                finally { savingMirror = false }
-                            }
-                        }) { Text(prefs.tr("保存镜像")) }
-                        if (prefs.pluginMirror.isNotBlank()) {
-                            TextButton(enabled = canEdit && !savingMirror, onClick = {
-                                mirrorDraft = ""
-                                savingMirror = true
-                                saveFailed = false
-                                scope.launch {
-                                    try { prefs.updatePluginMirror("") }
-                                    catch (e: CancellationException) { throw e }
-                                    catch (_: Exception) { saveFailed = true }
-                                    finally { savingMirror = false }
-                                }
-                            }) { Text(prefs.tr("恢复默认")) }
-                        }
-                    }
+                    Text(
+                        prefs.tr("当前原生插件下载与更新接口不支持镜像地址，插件仍从声明的原地址获取。"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariantSummary,
+                    )
                 }
             }
             SettingsGroup(prefs.tr("站点排序")) {

@@ -3,6 +3,7 @@ package com.holyvideo.app.leepark
 import com.hentaipark.hentai_park.ProbeLatencyTier
 import com.hentaipark.hentai_park.SiteDisplayOrder
 import com.hentaipark.hentai_park.dragMoveRequest
+import com.hentaipark.hentai_park.enabledSiteCount
 import com.hentaipark.hentai_park.moveItem
 import com.hentaipark.hentai_park.probeLatencyLabel
 import com.hentaipark.hentai_park.probeLatencyTier
@@ -14,6 +15,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.json.JSONObject
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -77,6 +79,20 @@ class Round20261224SiteManagementTest {
     }
 
     @Test
+    fun enabledCountUsesEverySiteNotOnlyCurrentFilteredList() {
+        val sites = listOf(
+            JSONObject().put("key", "a").put("enabled", true),
+            JSONObject().put("key", "b").put("enabled", false),
+            JSONObject().put("key", "c"),
+        )
+        assertEquals(2, enabledSiteCount(sites))
+        val site = source("app/src/main/java/com/hentaipark/hentai_park/SiteOrderPage.kt")
+        assertTrue(site.contains("val enabledCount = enabledSiteCount(sites)"))
+        assertTrue(site.contains("total = sites.size"))
+        assertFalse(site.contains("displaySites.count { it.optBoolean(\"enabled\", true) }"))
+    }
+
+    @Test
     fun siteManagementMatchesBentoDesignAndKeepsExistingEntries() {
         val site = source("app/src/main/java/com/hentaipark/hentai_park/SiteOrderPage.kt")
         val install = source("app/src/main/java/com/hentaipark/hentai_park/SiteInstallDialogs.kt")
@@ -118,9 +134,11 @@ class Round20261224SiteManagementTest {
         assertTrue(site.contains("立即检查更新"))
         assertTrue(site.contains("测速并发数"))
         assertTrue(site.contains("镜像配置"))
+        assertTrue("mirror setting must not pretend to work", site.contains("暂不支持自定义插件镜像"))
+        assertFalse(site.contains("updatePluginMirror"))
+        assertFalse("pluginMirror preference must be removed until supported", prefs.contains("pluginMirror"))
         assertTrue(site.contains("updateProbeConcurrency"))
         assertTrue(prefs.contains("siteProbeConcurrency"))
-        assertTrue(prefs.contains("pluginMirror"))
         assertTrue(site.contains("order.measure(context, prefs.probeConcurrency)"))
         assertTrue(displayOrder.contains("suspend fun measure(context: Context, concurrency: Int = 12)"))
         assertTrue(displayOrder.contains("suspend fun measureSite("))
@@ -143,6 +161,10 @@ class Round20261224SiteManagementTest {
         assertTrue(site.contains("批量停用"))
         assertTrue(site.contains("全选"))
         assertTrue(site.contains("完成"))
+        assertTrue(site.contains("show = managing"))
+        assertTrue(site.contains("visible = show"))
+        assertFalse("batch dock must remain composed so exit animation plays",
+            Regex("if \\(managing\\) \\{\\s*SiteBatchDock\\(").containsMatchIn(site))
         assertTrue(site.contains("AnimatedContent"))
         assertTrue(site.contains("slideInVertically"))
         assertTrue(site.contains("RadarSpeedSweepOverlay"))
