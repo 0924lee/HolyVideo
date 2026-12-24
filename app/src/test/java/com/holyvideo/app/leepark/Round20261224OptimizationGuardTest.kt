@@ -93,4 +93,26 @@ class Round20261224OptimizationGuardTest {
         assertTrue(bundle.contains("contentType = { \"bundle-cue\" }"))
         assertTrue(bundle.contains("contentType = { \"bundle-paragraph\" }"))
     }
+
+    @Test
+    fun auditFixesStayInPlace() {
+        val painter = source("app/src/main/java/com/holyvideo/app/ui/compose/effect/BgEffectPainter.kt")
+        assertTrue(painter.contains("val brush: Brush by lazy"))
+        val cms = source("app/src/main/java/com/holyvideo/app/ui/compose/CmsBrowseScreens.kt")
+        assertTrue(cms.contains("\"\${item.vodId.ifBlank { item.name }}#\$index\""))
+        val offline = source("app/src/main/java/com/hentaipark/hentai_park/OfflineLibrary.kt")
+        assertTrue(offline.contains("checkFavorites(store,selectedCategory"))
+        assertTrue(offline.contains("ParkSettingsCache.invalidate(context)"))
+        val feed = source("app/src/main/java/com/holyvideo/app/ui/FeedActivity.kt")
+        val clearBody = feed.substringAfter("private fun clearPlaybackCache()").substringBefore("private fun bindUpdateSheet()")
+        assertTrue(clearBody.contains("Dispatchers.IO"))
+        assertTrue(clearBody.contains("CmsDiskRangeCache.clearAll()"))
+        val library = source("app/src/main/java/com/holyvideo/app/ui/compose/LibraryScreen.kt")
+        assertTrue(library.contains("emptyLibraryGlyphLock"))
+        val rust = source("rust/cms-tls/src/jni_bridge.rs")
+        assertTrue(rust.contains("const MAX_READ_BUF: usize = 256 * 1024;"))
+        assertTrue(rust.contains("if offset < 0"))
+        val qjs = source("native/hv_qjs.c")
+        assertTrue(qjs.contains("Never invoke JVM class loading or method lookup while holding g_quickjs_cache_lock."))
+    }
 }

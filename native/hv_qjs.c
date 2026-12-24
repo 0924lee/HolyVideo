@@ -45,32 +45,34 @@ static void cache_quickjs_class(JNIEnv *env) {
         pthread_mutex_unlock(&g_quickjs_cache_lock);
         return;
     }
+    pthread_mutex_unlock(&g_quickjs_cache_lock);
+
+    /* Never invoke JVM class loading or method lookup while holding g_quickjs_cache_lock. */
     local = (*env)->FindClass(env, "com/holyvideo/app/plugin/QuickJsNative");
     if (local == NULL) {
         (*env)->ExceptionClear(env);
-        pthread_mutex_unlock(&g_quickjs_cache_lock);
         return;
     }
     global = (jclass)(*env)->NewGlobalRef(env, local);
     (*env)->DeleteLocalRef(env, local);
     if (global == NULL) {
-        pthread_mutex_unlock(&g_quickjs_cache_lock);
         return;
     }
     mid = load_dispatch_method(env, global);
     if (mid == NULL) {
         (*env)->ExceptionClear(env);
         (*env)->DeleteGlobalRef(env, global);
-        pthread_mutex_unlock(&g_quickjs_cache_lock);
         return;
     }
-    if (g_quickjs_class != NULL) {
+    pthread_mutex_lock(&g_quickjs_cache_lock);
+    if (g_quickjs_class != NULL && g_quickjs_dispatch != NULL) {
+        pthread_mutex_unlock(&g_quickjs_cache_lock);
         (*env)->DeleteGlobalRef(env, global);
     } else {
         g_quickjs_class = global;
         g_quickjs_dispatch = mid;
+        pthread_mutex_unlock(&g_quickjs_cache_lock);
     }
-    pthread_mutex_unlock(&g_quickjs_cache_lock);
 }
 
 static jclass quickjs_class(JNIEnv *env, jmethodID *mid_out) {

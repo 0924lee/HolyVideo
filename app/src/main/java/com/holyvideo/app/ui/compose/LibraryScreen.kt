@@ -614,14 +614,18 @@ internal fun launcherGlyph(source: Bitmap): Bitmap {
 }
 
 private val emptyLibraryGlyph = java.util.concurrent.atomic.AtomicReference<ImageBitmap?>(null)
+private val emptyLibraryGlyphLock = Any()
 
-/** Decode and process once off the main thread; the first frame falls back to the old synchronous decode. */
+/** Decode and process once off the main thread; concurrent callers wait for the same result. */
 internal fun prewarmEmptyLibraryGlyph(context: android.content.Context): ImageBitmap? {
     emptyLibraryGlyph.get()?.let { return it }
-    val prepared = BitmapFactory.decodeResource(context.resources, R.drawable.ic_launcher_monochrome)
-        ?.let { launcherGlyph(it).asImageBitmap() }
-    if (prepared != null) emptyLibraryGlyph.compareAndSet(null, prepared)
-    return emptyLibraryGlyph.get()
+    synchronized(emptyLibraryGlyphLock) {
+        emptyLibraryGlyph.get()?.let { return it }
+        val prepared = BitmapFactory.decodeResource(context.resources, R.drawable.ic_launcher_monochrome)
+            ?.let { launcherGlyph(it).asImageBitmap() }
+        if (prepared != null) emptyLibraryGlyph.set(prepared)
+        return emptyLibraryGlyph.get()
+    }
 }
 
 @Composable

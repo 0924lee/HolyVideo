@@ -31,6 +31,12 @@ class ParkSettingsCacheTest {
             file.setLastModified(stamp)
             ParkSettingsCache.invalidate(file)
             assertEquals(251L, ParkSettingsCache.read(file).optLong("lastLibraryUpdate"))
+
+            // Mutating the returned JSONObject must not pollute the shared cache.
+            val copy = ParkSettingsCache.read(file)
+            copy.put("lastLibraryUpdate", 999L)
+            assertEquals(251L, ParkSettingsCache.read(file).optLong("lastLibraryUpdate"))
+            assertEquals(251L, ParkSettingsCache.readLong(file, "lastLibraryUpdate"))
         } finally {
             dir.deleteRecursively()
         }

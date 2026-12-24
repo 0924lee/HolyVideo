@@ -1725,19 +1725,29 @@ class FeedActivity : AppCompatActivity() {
     }
 
     private fun clearPlaybackCache() {
-        val cleared = try {
-            GSYVideoManager.instance().clearAllDefaultCache(applicationContext)
-            true
-        } catch (_: Exception) {
-            false
-        }
-        // CMS plugin player disk pool (filesDir/cms-play-cache) + in-memory windows.
+        // 内存窗口立即清空；磁盘清理与 CmsDiskRangeCache 的索引等待/删文件必须离主线程执行。
         runCatching {
             CmsMediaHeadCache.clear()
             CmsRangeCache.clear()
-            CmsDiskRangeCache.clearAll()
         }
-        Toast.makeText(this, com.holyvideo.app.ui.compose.hostText(this, if (cleared) "已清除播放缓存" else "没能清除缓存"), Toast.LENGTH_SHORT).show()
+        val app = applicationContext
+        lifecycleScope.launch {
+            val cleared = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val ok = try {
+                    GSYVideoManager.instance().clearAllDefaultCache(app)
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+                runCatching { CmsDiskRangeCache.clearAll() }
+                ok
+            }
+            Toast.makeText(
+                this@FeedActivity,
+                com.holyvideo.app.ui.compose.hostText(this@FeedActivity, if (cleared) "已清除播放缓存" else "没能清除缓存"),
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
     }
 
     private fun bindUpdateSheet() {

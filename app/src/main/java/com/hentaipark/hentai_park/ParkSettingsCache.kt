@@ -22,7 +22,8 @@ internal object ParkSettingsCache {
     }
     private var cachedFile: File? = null
     private var cachedStamp: Pair<Long, Long>? = null
-    private var cached = JSONObject()
+    private var cachedText = "{}"
+    private var cachedParsed = JSONObject()
 
     fun file(context: Context): File =
         File(context.applicationContext.filesDir, "park/settings.json")
@@ -34,18 +35,31 @@ internal object ParkSettingsCache {
         runCatching { prewarmExecutor.execute { runCatching { read(target) } } }
     }
 
-    fun read(target: File): JSONObject = synchronized(lock) {
+    private fun refreshLocked(target: File) {
         val stamp = if (target.isFile) target.lastModified() to target.length() else null
-        if (cachedFile == target && cachedStamp == stamp) return cached
-        val loaded = if (stamp != null) {
-            runCatching { JSONObject(target.readText()) }.getOrElse { JSONObject() }
+        if (cachedFile == target && cachedStamp == stamp) return
+        val raw = if (stamp != null) {
+            runCatching { target.readText() }.getOrElse { "{}" }
         } else {
-            JSONObject()
+            "{}"
         }
+        val parsed = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
         cachedFile = target
         cachedStamp = stamp
-        cached = loaded
-        loaded
+        cachedText = if (parsed.length() == 0 && raw != "{}") "{}" else raw
+        cachedParsed = parsed
+    }
+
+    /** Returns an independent copy so callers mutating the JSONObject cannot corrupt the shared cache. */
+    fun read(target: File): JSONObject = synchronized(lock) {
+        refreshLocked(target)
+        JSONObject(cachedText)
+    }
+
+    /** Reads a scalar Long field directly from the cached JSON without allocating a copy. */
+    fun readLong(target: File, key: String, default: Long = 0L): Long = synchronized(lock) {
+        refreshLocked(target)
+        cachedParsed.optLong(key, default)
     }
 
     fun invalidate(context: Context) = invalidate(file(context))

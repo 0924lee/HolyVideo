@@ -47,11 +47,14 @@ fn return_string(env: &mut JNIEnv, text: String) -> jstring {
     env.new_string(text).map(|value| value.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
+const MAX_READ_BUF: usize = 256 * 1024;
+
 fn read_slice(buf: &mut Vec<u8>, len: usize) -> &mut [u8] {
-    if buf.len() < len {
-        buf.resize(len, 0);
+    let capped = len.min(MAX_READ_BUF);
+    if buf.len() < capped {
+        buf.resize(capped, 0);
     }
-    &mut buf[..len]
+    &mut buf[..capped]
 }
 
 fn bytes_as_i8(bytes: &[u8]) -> &[i8] {
@@ -212,6 +215,10 @@ pub extern "system" fn Java_com_holyvideo_app_cms_CmsRustls_nativeRead<'local>(
     if length <= 0 {
         return 0;
     }
+    if offset < 0 {
+        let _ = env.throw_new("java/lang/ArrayIndexOutOfBoundsException", "negative offset");
+        return -1;
+    }
     let Some(session) = sessions().lock().ok().and_then(|map| map.get(&handle).cloned()) else {
         return -1;
     };
@@ -252,7 +259,7 @@ pub extern "system" fn Java_com_holyvideo_app_cms_CmsRustls_nativeClose<'local>(
 
 #[cfg(test)]
 mod tests {
-    use super::{bytes_as_i8, read_slice};
+    use super::{bytes_as_i8, read_slice, MAX_READ_BUF};
 
     #[test]
     fn read_slice_reuses_buffer_capacity_and_preserves_bytes() {
@@ -282,5 +289,10 @@ mod tests {
         let third = read_slice(&mut buf, 16);
         assert_eq!(third.len(), 16);
         assert_eq!(buf.as_ptr(), grown_ptr);
+
+        // Oversized request is capped to MAX_READ_BUF.
+        let huge = read_slice(&mut buf, MAX_READ_BUF * 8);
+        assert_eq!(huge.len(), MAX_READ_BUF);
+        assert_eq!(buf.len(), MAX_READ_BUF);
     }
 }
