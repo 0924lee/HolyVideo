@@ -1,7 +1,19 @@
 package com.holyvideo.app.catalog
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.catalogEntityJson
+import com.holyvideo.app.business.clipEntityJson
+import com.holyvideo.app.business.expectJsonArray
+import com.holyvideo.app.business.expectStringValue
+import com.holyvideo.app.business.invalidShape
+import com.holyvideo.app.business.postJson
+import com.holyvideo.app.business.strictMap
+import com.holyvideo.app.business.toPostRecord
+import com.holyvideo.app.catalog.CatalogSource.decodeAccountsLegacy
 import com.holyvideo.app.data.CatalogEntity
 import com.holyvideo.app.data.ClipEntity
+import java.util.Base64
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -19,6 +31,33 @@ data class ListedCatalog(
 
 object CatalogExport {
     fun zip(listed: List<ListedCatalog>): ByteArray {
+        when (val result = HostBusinessNative.call("catalogExport.zip", buildJsonObject {
+            put("listed", buildJsonArray {
+                listed.forEach { item ->
+                    add(buildJsonObject {
+                        put("catalog", catalogEntityJson(item.catalog))
+                        put("clips", buildJsonArray { item.clips.forEach { add(clipEntityJson(it)) } })
+                    })
+                }
+            })
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalogExport.zip") { data ->
+                    val encoded = expectStringValue(data, "catalogExport.zip")
+                    if (encoded.isBlank()) invalidShape("catalogExport.zip 为空")
+                    Base64.getDecoder().decode(encoded)
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> if (result.kind == "illegalArgument") {
+                throw IllegalArgumentException(result.message)
+            }
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return zipLegacy(listed)
+    }
+
+    internal fun zipLegacy(listed: List<ListedCatalog>): ByteArray {
         if (listed.isEmpty()) throw IllegalArgumentException("还没有可导出的目录。")
         val used = mutableSetOf<String>()
         val buffer = ByteArrayOutputStream()
@@ -26,7 +65,7 @@ object CatalogExport {
             for (item in listed) {
                 val title = item.catalog.displayTitle()
                 val name = entryName(title, item.catalog.fileName, used)
-                val json = document(item.catalog, postsOf(item.clips))
+                val json = documentLegacy(item.catalog, postsOfLegacy(item.clips))
                 zip.putNextEntry(ZipEntry(name))
                 zip.write(json.toByteArray(Charsets.UTF_8))
                 zip.closeEntry()
@@ -36,7 +75,24 @@ object CatalogExport {
     }
 
     fun document(catalog: CatalogEntity, posts: List<PostRecord>): String {
-        val handles = if (catalog.sourcePlatform == "x") catalog.sourceHandles() else emptyList()
+        when (val result = HostBusinessNative.call("catalogExport.document", buildJsonObject {
+            put("catalog", catalogEntityJson(catalog))
+            put("posts", buildJsonArray { posts.forEach { add(postJson(it)) } })
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalogExport.document") {
+                    expectStringValue(it, "catalogExport.document")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return documentLegacy(catalog, posts)
+    }
+
+    internal fun documentLegacy(catalog: CatalogEntity, posts: List<PostRecord>): String {
+        val handles = if (catalog.sourcePlatform == "x") decodeAccountsLegacy(catalog.sourceAccounts) else emptyList()
         val telegramAccount = if (catalog.sourcePlatform == "telegram") {
             catalog.sourceAccounts.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
         } else {
@@ -65,6 +121,24 @@ object CatalogExport {
     }
 
     fun postsOf(clips: List<ClipEntity>): List<PostRecord> {
+        when (val result = HostBusinessNative.call("catalogExport.postsOf", buildJsonObject {
+            put("clips", buildJsonArray { clips.forEach { add(clipEntityJson(it)) } })
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalogExport.postsOf") { data ->
+                    expectJsonArray(data, "catalogExport.postsOf").mapIndexed { index, item ->
+                        toPostRecord(item)
+                    }
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return postsOfLegacy(clips)
+    }
+
+    internal fun postsOfLegacy(clips: List<ClipEntity>): List<PostRecord> {
         val groups = linkedMapOf<String, MutableList<ClipEntity>>()
         clips.sortedWith(compareByDescending<ClipEntity> { it.createdAtEpochMs }.thenBy { it.sortIndex })
             .forEach { clip -> groups.getOrPut(clip.postId) { mutableListOf() }.add(clip) }
@@ -84,6 +158,30 @@ object CatalogExport {
     }
 
     fun entryName(title: String, fileName: String, used: MutableSet<String>): String {
+        when (val result = HostBusinessNative.call("catalogExport.entryName", buildJsonObject {
+            put("title", title)
+            put("fileName", fileName)
+            put("used", buildJsonArray { used.forEach { add(JsonPrimitive(it)) } })
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalogExport.entryName") { data ->
+                    val name = expectStringValue(data, "catalogExport.entryName")
+                    if (name.isBlank() || name in used) invalidShape("catalogExport.entryName=$name")
+                    name
+                }
+                if (mapped.isSuccess) {
+                    val name = mapped.getOrThrow()
+                    used += name
+                    return name
+                }
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return entryNameLegacy(title, fileName, used)
+    }
+
+    internal fun entryNameLegacy(title: String, fileName: String, used: MutableSet<String>): String {
         val fromTitle = title.replace(Regex("""[^\w.\-\u4e00-\u9fff]+"""), "_").trim('_').take(40)
         val fromFile = fileName.substringBeforeLast('.').ifBlank { "catalog" }
             .replace(Regex("""[^\w.\-\u4e00-\u9fff]+"""), "_").trim('_').take(40)
@@ -98,7 +196,7 @@ object CatalogExport {
     }
 
     private fun videoOf(clip: ClipEntity): VideoAsset {
-        val stored = SourceVariants.decode(clip.variantsJson)
+        val stored = SourceVariants.decodeLegacy(clip.variantsJson)
         val variants = if (stored.isNotEmpty()) {
             stored
         } else if (clip.mp4Url.startsWith("http://") || clip.mp4Url.startsWith("https://")) {

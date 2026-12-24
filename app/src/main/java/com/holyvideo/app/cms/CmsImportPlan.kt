@@ -1,5 +1,19 @@
 package com.holyvideo.app.cms
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.cmsCardSeedJson
+import com.holyvideo.app.business.expectJsonArray
+import com.holyvideo.app.business.expectStringValue
+import com.holyvideo.app.business.invalidShape
+import com.holyvideo.app.business.strictMap
+import com.holyvideo.app.business.subscriptionSiteJson
+import com.holyvideo.app.business.toCmsCardSeed
+import com.holyvideo.app.business.toCmsWrite
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.security.MessageDigest
 
 data class CmsCardSeed(
@@ -27,6 +41,24 @@ sealed class CmsWrite {
  */
 object CmsImportPlan {
     fun plan(existing: List<CmsCardSeed>, sites: List<SubscriptionSite>, takenIds: Set<String>): List<CmsWrite> {
+        when (val result = HostBusinessNative.call("cmsImport.plan", buildJsonObject {
+            put("existing", buildJsonArray { existing.forEach { add(cmsCardSeedJson(it)) } })
+            put("sites", buildJsonArray { sites.forEach { add(subscriptionSiteJson(it)) } })
+            put("takenIds", buildJsonArray { takenIds.forEach { add(JsonPrimitive(it)) } })
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("cmsImport.plan") { data ->
+                    expectJsonArray(data, "cmsImport.plan").map { toCmsWrite(it) }
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return planLegacy(existing, sites, takenIds)
+    }
+
+    internal fun planLegacy(existing: List<CmsCardSeed>, sites: List<SubscriptionSite>, takenIds: Set<String>): List<CmsWrite> {
         val byApi = existing.associateBy { it.api }
         val taken = takenIds.toMutableSet()
         return sites.map { site ->
@@ -39,24 +71,65 @@ object CmsImportPlan {
                     previousName = match.name,
                 )
             } else {
-                val id = newId(site.host, site.api, taken)
+                val id = newIdLegacy(site.host, site.api, taken)
                 CmsWrite.Insert(id, site)
             }
         }
     }
 
     fun missing(existing: List<CmsCardSeed>, listedApis: Set<String>): List<CmsCardSeed> {
+        when (val result = HostBusinessNative.call("cmsImport.missing", buildJsonObject {
+            put("existing", buildJsonArray { existing.forEach { add(cmsCardSeedJson(it)) } })
+            put("listedApis", buildJsonArray { listedApis.forEach { add(JsonPrimitive(it)) } })
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("cmsImport.missing") { data ->
+                    expectJsonArray(data, "cmsImport.missing").map { toCmsCardSeed(it) }
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return missingLegacy(existing, listedApis)
+    }
+
+    internal fun missingLegacy(existing: List<CmsCardSeed>, listedApis: Set<String>): List<CmsCardSeed> {
         return existing.filter { it.api.isNotBlank() && it.api !in listedApis }
     }
 
     fun newId(host: String, api: String, taken: MutableSet<String>): String {
+        when (val result = HostBusinessNative.call("cmsImport.newId", buildJsonObject {
+            put("host", host)
+            put("api", api)
+            put("taken", buildJsonArray { taken.forEach { add(JsonPrimitive(it)) } })
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("cmsImport.newId") { data ->
+                    val id = expectStringValue(data, "cmsImport.newId")
+                    if (id.isBlank() || id in taken) invalidShape("cmsImport.newId=$id")
+                    id
+                }
+                if (mapped.isSuccess) {
+                    val id = mapped.getOrThrow()
+                    taken += id
+                    return id
+                }
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return newIdLegacy(host, api, taken)
+    }
+
+    internal fun newIdLegacy(host: String, api: String, taken: MutableSet<String>): String {
         val safeHost = host.lowercase().replace(Regex("[^a-z0-9.-]"), "-").trim('-').ifBlank { "site" }
         val base = "maccms.$safeHost"
         if (base !in taken) {
             taken += base
             return base
         }
-        val hashed = "$base.${shortHash(api)}"
+        val hashed = "$base.${shortHashLegacy(api)}"
         if (hashed !in taken) {
             taken += hashed
             return hashed
@@ -69,6 +142,22 @@ object CmsImportPlan {
     }
 
     fun shortHash(api: String): String {
+        when (val result = HostBusinessNative.call("cmsImport.shortHash", buildJsonObject { put("api", api) })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("cmsImport.shortHash") { data ->
+                    val hash = expectStringValue(data, "cmsImport.shortHash")
+                    if (!hash.matches(Regex("[0-9a-f]{8}"))) invalidShape("cmsImport.shortHash=$hash")
+                    hash
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return shortHashLegacy(api)
+    }
+
+    internal fun shortHashLegacy(api: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(api.toByteArray(Charsets.UTF_8))
         return digest.take(4).joinToString("") { "%02x".format(it) }
     }

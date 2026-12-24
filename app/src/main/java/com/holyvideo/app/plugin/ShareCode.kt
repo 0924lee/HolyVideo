@@ -28,6 +28,20 @@ object ShareCode {
     fun matches(text: String): Boolean = text.trim().startsWith(PREFIX)
 
     fun encode(json: String): String {
+        when (val result = HostBusinessNative.call("share.encode", buildJsonObject { put("json", json) })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("share.encode") { expectStringValue(it, "share.encode") }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> if (result.kind == "pluginInput") {
+                throw PluginInputException(result.message, result.message)
+            }
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return encodeLegacy(json)
+    }
+
+    internal fun encodeLegacy(json: String): String {
         val gzipped = ByteArrayOutputStream()
         GZIPOutputStream(gzipped).use { it.write(json.toByteArray(Charsets.UTF_8)) }
         val body = Base64.getUrlEncoder().withoutPadding().encodeToString(gzipped.toByteArray())

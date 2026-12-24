@@ -1,15 +1,23 @@
 package com.holyvideo.app.business
 
+import com.holyvideo.app.catalog.CatalogExport
 import com.holyvideo.app.catalog.CatalogJoiner
 import com.holyvideo.app.catalog.CatalogParsers
+import com.holyvideo.app.catalog.ListedCatalog
+import com.holyvideo.app.catalog.SourceVariant
 import com.holyvideo.app.catalog.CatalogSource
 import com.holyvideo.app.catalog.PostRecord
 import com.holyvideo.app.catalog.SourceDocument
 import com.holyvideo.app.catalog.SourceVariants
 import com.holyvideo.app.catalog.VideoAsset
 import com.holyvideo.app.cms.CmsAuthorDirectory
+import com.holyvideo.app.cms.CmsCardSeed
 import com.holyvideo.app.cms.CmsDirectoryCache
+import com.holyvideo.app.cms.CmsImportPlan
 import com.holyvideo.app.cms.CmsTagDirectory
+import com.holyvideo.app.cms.SubscriptionSite
+import com.holyvideo.app.data.CatalogEntity
+import com.holyvideo.app.data.ClipEntity
 import com.holyvideo.app.cms.MacCmsJson
 import com.holyvideo.app.cms.SubscriptionParser
 import com.holyvideo.app.plugin.ImportFormatRouter
@@ -19,8 +27,10 @@ import com.holyvideo.app.plugin.PluginPages
 import com.holyvideo.app.plugin.PluginPlayInfo
 import com.holyvideo.app.plugin.ShareCode
 import com.holyvideo.app.xcollect.XCatalogWriter
+import com.holyvideo.app.xcollect.XCookiePaste
 import com.holyvideo.app.xcollect.XHandles
 import com.holyvideo.app.xcollect.XSafety
+import com.holyvideo.app.xcollect.XSession
 import com.holyvideo.app.xcollect.XTimeline
 import java.time.Instant
 import kotlinx.serialization.json.Json
@@ -66,6 +76,7 @@ class HostBusinessShapeFallbackTest {
         val wrongString = JsonObject(mapOf("value" to JsonPrimitive("not-a-string")))
 
         // ShareCode
+        fallback("share.encode", wrongObject, { ShareCode.encodeLegacy("""{"a":1}""") }, { ShareCode.encode("""{"a":1}""") })
         fallback("share.decode", wrongString, { ShareCode.decodeLegacy(share) }, { ShareCode.decode(share) })
         fallback("share.decodeBody", wrongObject, { ShareCode.decodeBodyLegacy(shareBody) }, { ShareCode.decodeBody(shareBody) })
 
@@ -147,6 +158,95 @@ class HostBusinessShapeFallbackTest {
         fallback("sourceVariants.select", wrongObject, { SourceVariants.selectLegacy(variants, com.holyvideo.app.catalog.QualityTier.HIGHEST) }, { SourceVariants.select(variants, com.holyvideo.app.catalog.QualityTier.HIGHEST) })
         fallback("sourceVariants.choose", JsonArray(emptyList()), { SourceVariants.chooseLegacy(variants, com.holyvideo.app.catalog.QualityTier.HIGHEST) }, { SourceVariants.choose(variants, com.holyvideo.app.catalog.QualityTier.HIGHEST) })
 
+        // CatalogExport
+        val exportCatalog = CatalogEntity(
+            id = "c",
+            name = "目录",
+            sourceKind = "imported",
+            fileName = "demo.json",
+            storedPath = "",
+            importedAt = 0L,
+            clipCount = 1,
+            playableCount = 1,
+            sourcePlatform = "x",
+            sourceAccounts = "@Demo",
+        )
+        val exportClips = listOf(
+            ClipEntity(
+                catalogId = "c",
+                itemKey = "p#m",
+                postId = "p",
+                mediaKey = "m",
+                account = "Demo",
+                postUrl = "https://x.com/Demo/status/p",
+                caption = "cap",
+                createdAtShanghai = "2026-01-01 00:00:00",
+                createdAtEpochMs = 1L,
+                possiblySensitive = false,
+                mediaType = "video",
+                durationMs = 1000L,
+                durationLabel = "00:01",
+                width = 1280,
+                height = 720,
+                previewImageUrl = "",
+                mp4Url = "https://cdn.example/a.mp4",
+                bitRate = 100,
+                sortIndex = 0,
+            ),
+        )
+        fallback(
+            "catalogExport.postsOf",
+            wrongObject,
+            { CatalogExport.postsOfLegacy(exportClips) },
+            { CatalogExport.postsOf(exportClips) },
+        )
+        fallback(
+            "catalogExport.document",
+            wrongObject,
+            { CatalogExport.documentLegacy(exportCatalog, CatalogExport.postsOfLegacy(exportClips)) },
+            { CatalogExport.document(exportCatalog, CatalogExport.postsOf(exportClips)) },
+        )
+        fallback(
+            "catalogExport.entryName",
+            wrongObject,
+            { CatalogExport.entryNameLegacy("目录", "demo.json", linkedSetOf("目录.json")) },
+            { CatalogExport.entryName("目录", "demo.json", linkedSetOf("目录.json")) },
+        )
+        fallback(
+            "catalogExport.zip",
+            wrongObject,
+            { CatalogExport.zipLegacy(listOf(ListedCatalog(exportCatalog, exportClips))).size },
+            { CatalogExport.zip(listOf(ListedCatalog(exportCatalog, exportClips))).size },
+        )
+
+        // CmsImportPlan
+        val seeds = listOf(CmsCardSeed("old", "https://a/api.php", "甲", ""))
+        val sites = listOf(SubscriptionSite("a", "乙", "https://a/api.php", "a.example"))
+        fallback(
+            "cmsImport.plan",
+            wrongObject,
+            { CmsImportPlan.planLegacy(seeds, sites, setOf("old")) },
+            { CmsImportPlan.plan(seeds, sites, setOf("old")) },
+        )
+        fallback(
+            "cmsImport.missing",
+            wrongObject,
+            { CmsImportPlan.missingLegacy(seeds, emptySet()) },
+            { CmsImportPlan.missing(seeds, emptySet()) },
+        )
+        fallback(
+            "cmsImport.newId",
+            wrongObject,
+            { CmsImportPlan.newIdLegacy("A Site", "https://a", mutableSetOf()) },
+            { CmsImportPlan.newId("A Site", "https://a", mutableSetOf()) },
+        )
+        fallback(
+            "cmsImport.shortHash",
+            wrongObject,
+            { CmsImportPlan.shortHashLegacy("https://a") },
+            { CmsImportPlan.shortHash("https://a") },
+        )
+
         // X
         val xUserRoot = json.parseToJsonElement(validXUser).jsonObject
         val xLinkedRoot = json.parseToJsonElement(validXLinked).jsonObject
@@ -156,6 +256,13 @@ class HostBusinessShapeFallbackTest {
         fallback("xTimeline.linkedTweet", wrongObject, { XTimeline.linkedTweetLegacy(xLinkedRoot) }, { XTimeline.linkedTweet(xLinkedRoot) })
         fallback("xHandles.normalize", wrongObject, { XHandles.normalizeLegacy("@demo") }, { XHandles.normalize("@demo") })
         fallback("xHandles.userId", JsonArray(emptyList()), { XHandles.userIdLegacy("123") }, { XHandles.userId("123") })
+        fallback("xCookie.parse", wrongObject, { XCookiePaste.parseLegacy("auth_token=t; ct0=c", Instant.EPOCH) }, { XCookiePaste.parse("auth_token=t; ct0=c", Instant.EPOCH) })
+        fallback(
+            "xCookie.choose",
+            wrongObject,
+            { XCookiePaste.chooseLegacy("", "t", "c", XSession("s", "c"), true, Instant.EPOCH) },
+            { XCookiePaste.choose("", "t", "c", XSession("s", "c"), true, Instant.EPOCH) },
+        )
         fallback("xSafety.disallowed", JsonPrimitive("false"), { XSafety.disallowedLegacy("loli dance") }, { XSafety.disallowed("loli dance") })
         fallback("xSafety.disallowed", JsonArray(emptyList()), { XSafety.disallowedLegacy("loli dance") }, { XSafety.disallowed("loli dance") })
         fallback(
@@ -287,6 +394,32 @@ class HostBusinessShapeFallbackTest {
             SourceVariants.decode(SourceVariants.encode(variants))
             SourceVariants.select(variants, com.holyvideo.app.catalog.QualityTier.HIGHEST)
             SourceVariants.choose(variants, com.holyvideo.app.catalog.QualityTier.HIGHEST)
+            ShareCode.encode("""{"hello":"世界"}""")
+            val exportCatalog = CatalogEntity(
+                id = "c", name = "目录", sourceKind = "imported", fileName = "demo.json", storedPath = "",
+                importedAt = 0L, clipCount = 1, playableCount = 1, sourcePlatform = "x", sourceAccounts = "@Demo",
+            )
+            val exportClips = listOf(
+                ClipEntity(
+                    catalogId = "c", itemKey = "p#m", postId = "p", mediaKey = "m", account = "Demo",
+                    postUrl = "https://x.com/Demo/status/p", caption = "cap",
+                    createdAtShanghai = "2026-01-01 00:00:00", createdAtEpochMs = 1L, possiblySensitive = false,
+                    mediaType = "video", durationMs = 1000L, durationLabel = "00:01", width = 1280, height = 720,
+                    previewImageUrl = "", mp4Url = "https://cdn.example/a.mp4", bitRate = 100, sortIndex = 0,
+                ),
+            )
+            val exportedPosts = CatalogExport.postsOf(exportClips)
+            CatalogExport.document(exportCatalog, exportedPosts)
+            CatalogExport.entryName("目录", "demo.json", linkedSetOf())
+            CatalogExport.zip(listOf(ListedCatalog(exportCatalog, exportClips)))
+            val seeds = listOf(CmsCardSeed("old", "https://a/api.php", "甲", ""))
+            val sites = listOf(SubscriptionSite("a", "乙", "https://a/api.php", "a.example"))
+            CmsImportPlan.plan(seeds, sites, setOf("old"))
+            CmsImportPlan.missing(seeds, emptySet())
+            CmsImportPlan.newId("A Site", "https://a", mutableSetOf())
+            CmsImportPlan.shortHash("https://a")
+            XCookiePaste.parse("auth_token=t; ct0=c", Instant.EPOCH)
+            XCookiePaste.choose("", "t", "c", XSession("s", "c"), true, Instant.EPOCH)
 
             val xUserRoot = json.parseToJsonElement("""{"data":{"user":{"result":{"__typename":"User","rest_id":"1","core":{"screen_name":"@Demo"},"legacy":{}}}}}""").jsonObject
             val xLinkedRoot = json.parseToJsonElement("""{"data":{"tweetResult":{"result":{"__typename":"Tweet","rest_id":"1","legacy":{"full_text":"hi"}}}}}""").jsonObject

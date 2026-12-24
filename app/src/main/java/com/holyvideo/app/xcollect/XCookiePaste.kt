@@ -1,6 +1,14 @@
 package com.holyvideo.app.xcollect
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.strictMap
+import com.holyvideo.app.business.toLoginChoice
+import com.holyvideo.app.business.toParsedLogin
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -33,6 +41,23 @@ internal object XCookiePaste {
     private val kept = setOf("auth_token", "ct0")
 
     fun parse(text: String, now: Instant): ParsedLogin {
+        when (val result = HostBusinessNative.call("xCookie.parse", buildJsonObject {
+            put("text", text)
+            put("nowEpochMs", now.toEpochMilli())
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("xCookie.parse") { toParsedLogin(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> if (result.kind == "xCollect") {
+                throw XCollectException(result.message)
+            }
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return parseLegacy(text, now)
+    }
+
+    internal fun parseLegacy(text: String, now: Instant): ParsedLogin {
         val stripped = text.trim().removePrefix("Cookie:").removePrefix("cookie:").trim()
         if (stripped.isEmpty()) {
             throw XCollectException("请贴上 cookie。应用不会读取浏览器。")
@@ -68,6 +93,35 @@ internal object XCookiePaste {
         remember: Boolean,
         now: Instant,
     ): LoginChoice {
+        when (val result = HostBusinessNative.call("xCookie.choose", buildJsonObject {
+            put("paste", paste)
+            put("authToken", authToken)
+            put("ct0", ct0)
+            put("savedAuthToken", if (saved != null) JsonPrimitive(saved.authToken) else JsonNull)
+            put("savedCt0", if (saved != null) JsonPrimitive(saved.ct0) else JsonNull)
+            put("remember", remember)
+            put("nowEpochMs", now.toEpochMilli())
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("xCookie.choose") { toLoginChoice(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> if (result.kind == "xCollect") {
+                throw XCollectException(result.message)
+            }
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return chooseLegacy(paste, authToken, ct0, saved, remember, now)
+    }
+
+    internal fun chooseLegacy(
+        paste: String,
+        authToken: String,
+        ct0: String,
+        saved: XSession?,
+        remember: Boolean,
+        now: Instant,
+    ): LoginChoice {
         val blob = paste.trim().ifEmpty {
             val tokenField = authToken.trim()
             val csrfField = ct0.trim()
@@ -78,7 +132,7 @@ internal object XCookiePaste {
             }
         }
         if (blob.isNotEmpty()) {
-            val parsed = parse(blob, now)
+            val parsed = parseLegacy(blob, now)
             return LoginChoice(parsed.session, remember, parsed.expiresAtMillis)
         }
         val token = authToken.trim()

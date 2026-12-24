@@ -1,8 +1,11 @@
 use crate::cms_urls::payload;
 use crate::error::{BizError, BizResult};
 use crate::json_compat::utf16_len;
+use base64::Engine;
 use flate2::read::MultiGzDecoder;
-use std::io::Read;
+use flate2::write::GzEncoder;
+use flate2::Compression;
+use std::io::{Read, Write};
 
 pub const PREFIX: &str = "hghubx-src://";
 pub const MAX_BODY_CHARS: usize = 512 * 1024;
@@ -10,6 +13,18 @@ pub const MAX_UNZIPPED: usize = 2 * 1024 * 1024;
 
 pub fn matches(text: &str) -> bool {
     text.trim().starts_with(PREFIX)
+}
+
+pub fn encode(json: &str) -> BizResult<String> {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder
+        .write_all(json.as_bytes())
+        .map_err(|_| BizError::plugin_input("分享码无法编码。"))?;
+    let gzipped = encoder
+        .finish()
+        .map_err(|_| BizError::plugin_input("分享码无法编码。"))?;
+    let body = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(gzipped);
+    Ok(format!("{}{}", PREFIX, body))
 }
 
 pub fn decode(text: &str) -> BizResult<String> {

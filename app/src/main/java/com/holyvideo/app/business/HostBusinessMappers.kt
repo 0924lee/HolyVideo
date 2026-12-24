@@ -9,8 +9,12 @@ import com.holyvideo.app.catalog.SourceDocument
 import com.holyvideo.app.catalog.SourceKind
 import com.holyvideo.app.catalog.SourceVariant
 import com.holyvideo.app.catalog.VideoAsset
+import com.holyvideo.app.data.CatalogEntity
+import com.holyvideo.app.data.ClipEntity
 import com.holyvideo.app.cms.CmsAuthor
 import com.holyvideo.app.cms.CmsAuthorDirectory
+import com.holyvideo.app.cms.CmsCardSeed
+import com.holyvideo.app.cms.CmsWrite
 import com.holyvideo.app.cms.CmsCategory
 import com.holyvideo.app.cms.CmsComment
 import com.holyvideo.app.cms.CmsCommentPage
@@ -40,6 +44,8 @@ import com.holyvideo.app.plugin.PluginChip
 import com.holyvideo.app.plugin.PluginDocument
 import com.holyvideo.app.plugin.PluginSort
 import com.holyvideo.app.xcollect.XCatalogDraft
+import com.holyvideo.app.xcollect.LoginChoice
+import com.holyvideo.app.xcollect.ParsedLogin
 import com.holyvideo.app.xcollect.XLinkedTweet
 import com.holyvideo.app.xcollect.XRawPost
 import com.holyvideo.app.xcollect.XRawVideo
@@ -192,18 +198,7 @@ internal fun toResolvedSource(el: JsonElement): ResolvedSource {
 internal fun toSubscriptionDraft(el: JsonElement): SubscriptionDraft {
     val obj = expectJsonObject(el, "subscriptionDraft")
     val items = expectJsonArray(requiredField(obj, "items", "subscriptionDraft"), "subscriptionDraft.items")
-        .mapIndexed { index, item ->
-            val row = expectJsonObject(item, "subscriptionDraft.items[$index]")
-            val what = "subscriptionDraft.items[$index]"
-            SubscriptionSite(
-                key = objString(row, "key", what),
-                name = objString(row, "name", what),
-                api = objString(row, "api", what),
-                host = objString(row, "host", what),
-                installed = objBool(row, "installed", what),
-                cleartext = objBool(row, "cleartext", what),
-            )
-        }
+        .mapIndexed { index, item -> toSubscriptionSite(item) }
     return SubscriptionDraft(
         items = items,
         httpSkipped = objInt(obj, "httpSkipped", "subscriptionDraft"),
@@ -922,5 +917,133 @@ internal fun toNativePlayOutput(el: JsonElement): NativePlayOutput {
             requiredField(obj, "entries", "pluginPlayOutput"),
             "pluginPlayOutput.entries",
         ),
+    )
+}
+
+
+internal fun toSubscriptionSite(el: JsonElement): SubscriptionSite {
+    val row = expectJsonObject(el, "subscriptionSite")
+    val what = "subscriptionSite"
+    return SubscriptionSite(
+        key = objString(row, "key", what),
+        name = objString(row, "name", what),
+        api = objString(row, "api", what),
+        host = objString(row, "host", what),
+        installed = objBool(row, "installed", what),
+        cleartext = objBool(row, "cleartext", what),
+    )
+}
+
+internal fun subscriptionSiteJson(site: SubscriptionSite): JsonObject = buildJsonObject {
+    put("key", site.key)
+    put("name", site.name)
+    put("api", site.api)
+    put("host", site.host)
+    put("installed", site.installed)
+    put("cleartext", site.cleartext)
+}
+
+internal fun toCmsCardSeed(el: JsonElement): CmsCardSeed {
+    val obj = expectJsonObject(el, "cmsCardSeed")
+    val what = "cmsCardSeed"
+    return CmsCardSeed(
+        id = objString(obj, "id", what),
+        api = objString(obj, "api", what),
+        name = objString(obj, "name", what),
+        customName = objString(obj, "customName", what),
+    )
+}
+
+internal fun cmsCardSeedJson(seed: CmsCardSeed): JsonObject = buildJsonObject {
+    put("id", seed.id)
+    put("api", seed.api)
+    put("name", seed.name)
+    put("customName", seed.customName)
+}
+
+internal fun toCmsWrite(el: JsonElement): CmsWrite {
+    val obj = expectJsonObject(el, "cmsWrite")
+    val what = "cmsWrite"
+    val kind = objString(obj, "kind", what)
+    val id = objString(obj, "id", what)
+    val site = toSubscriptionSite(requiredField(obj, "site", what))
+    return when (kind) {
+        "Insert" -> CmsWrite.Insert(id, site)
+        "Update" -> CmsWrite.Update(
+            id = id,
+            site = site,
+            keepName = objBool(obj, "keepName", what),
+            previousName = objString(obj, "previousName", what),
+        )
+        else -> invalidShape("cmsWrite.kind=$kind")
+    }
+}
+
+internal fun catalogEntityJson(catalog: CatalogEntity): JsonObject = buildJsonObject {
+    put("id", catalog.id)
+    put("name", catalog.name)
+    put("sourceKind", catalog.sourceKind)
+    put("fileName", catalog.fileName)
+    put("storedPath", catalog.storedPath)
+    put("importedAt", catalog.importedAt)
+    put("clipCount", catalog.clipCount)
+    put("playableCount", catalog.playableCount)
+    put("customName", catalog.customName)
+    put("sourcePlatform", catalog.sourcePlatform)
+    put("sourceAccounts", catalog.sourceAccounts)
+    put("refreshedAt", catalog.refreshedAt)
+    put("coverUrl", catalog.coverUrl)
+    put("listOrder", catalog.listOrder)
+}
+
+internal fun clipEntityJson(clip: ClipEntity): JsonObject = buildJsonObject {
+    put("catalogId", clip.catalogId)
+    put("itemKey", clip.itemKey)
+    put("postId", clip.postId)
+    put("mediaKey", clip.mediaKey)
+    put("account", clip.account)
+    put("postUrl", clip.postUrl)
+    put("caption", clip.caption)
+    put("createdAtShanghai", clip.createdAtShanghai)
+    put("createdAtEpochMs", clip.createdAtEpochMs)
+    put("possiblySensitive", clip.possiblySensitive)
+    put("mediaType", clip.mediaType)
+    put("durationMs", clip.durationMs)
+    put("durationLabel", clip.durationLabel)
+    put("width", clip.width)
+    put("height", clip.height)
+    put("previewImageUrl", clip.previewImageUrl)
+    put("mp4Url", clip.mp4Url)
+    put("bitRate", clip.bitRate)
+    put("sortIndex", clip.sortIndex)
+    put("variantsJson", clip.variantsJson)
+}
+
+private fun toSession(obj: JsonObject, what: String): com.holyvideo.app.xcollect.XSession =
+    com.holyvideo.app.xcollect.XSession(
+        authToken = objString(obj, "authToken", what),
+        ct0 = objString(obj, "ct0", what),
+    )
+
+private fun optLongField(obj: JsonObject, key: String, what: String): Long? {
+    val value = requiredField(obj, key, what)
+    if (value is JsonNull) return null
+    return expectLongValue(value, "$what.$key")
+}
+
+internal fun toParsedLogin(el: JsonElement): ParsedLogin {
+    val obj = expectJsonObject(el, "parsedLogin")
+    return ParsedLogin(
+        session = toSession(obj, "parsedLogin"),
+        expiresAtMillis = optLongField(obj, "expiresAtMillis", "parsedLogin"),
+    )
+}
+
+internal fun toLoginChoice(el: JsonElement): LoginChoice {
+    val obj = expectJsonObject(el, "loginChoice")
+    return LoginChoice(
+        session = toSession(obj, "loginChoice"),
+        save = objBool(obj, "save", "loginChoice"),
+        expiresAtMillis = optLongField(obj, "expiresAtMillis", "loginChoice"),
     )
 }

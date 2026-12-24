@@ -282,3 +282,129 @@ fn plugin_pages_and_play_info() {
     assert!(!play.entries.is_empty());
     assert_eq!(plugin_play::register_inline("bad", None, &[], "0123456789abcdef").unwrap_err().message, "内联播放列表必须以 #EXTM3U 开头。");
 }
+
+#[test]
+fn share_encode_and_catalog_export_helpers() {
+    assert_eq!(share_code::decode(&share_code::encode("{\"a\":\"中文\"}").unwrap()).unwrap(), "{\"a\":\"中文\"}");
+    assert!(share_code::encode("{\"a\":1}").unwrap().starts_with("hghubx-src://"));
+    use host_business::catalog_export::{self, CatalogExportInput, ClipEntity, ListedCatalogInput};
+    let clips = vec![
+        ClipEntity {
+            post_id: "p1".into(),
+            media_key: "m1".into(),
+            account: "a".into(),
+            post_url: "https://x.com/a/status/p1".into(),
+            caption: "cap".into(),
+            created_at_shanghai: "2026-01-01 00:00:00".into(),
+            created_at_epoch_ms: 100,
+            media_type: "".into(),
+            duration_ms: 1000,
+            width: 1280,
+            height: 720,
+            mp4_url: "https://cdn/a.mp4".into(),
+            bit_rate: 100,
+            sort_index: 1,
+            ..Default::default()
+        },
+        ClipEntity {
+            post_id: "p2".into(),
+            media_key: "-100:7".into(),
+            account: "a".into(),
+            post_url: "https://t.me/a/7".into(),
+            created_at_epoch_ms: 200,
+            media_type: "telegram".into(),
+            created_at_shanghai: "2026-01-02 00:00:00".into(),
+            sort_index: 0,
+            ..Default::default()
+        },
+    ];
+    let posts = catalog_export::posts_of(&clips);
+    assert_eq!(posts.len(), 2);
+    assert_eq!(posts[0].post_id, "p2");
+    assert_eq!(posts[0].videos[0].media_type, "telegram");
+    let catalog = CatalogExportInput {
+        name: "目录".into(),
+        custom_name: "  ".into(),
+        file_name: "demo.json".into(),
+        source_platform: "telegram".into(),
+        source_accounts: "\n@demo\n".into(),
+        ..serde_json::from_value(json!({})).unwrap()
+    };
+    assert_eq!(catalog.display_title(), "目录");
+    let document = catalog_export::document(&catalog, &posts);
+    assert!(document.contains("\"account\":\"@demo\""));
+    assert!(document.contains("\"chat_id\":-100"));
+    assert!(!document.ends_with("\\n") && document.ends_with('\n'));
+    assert_eq!(catalog_export::entry_name(" 片名/第1集 ", "a.json", &[]), "片名_第1集.json");
+    let used = vec!["片名.json".to_string()];
+    assert_eq!(catalog_export::entry_name("片名", "a.json", &used), "片名-2.json");
+    let zip = catalog_export::zip_bytes(&[ListedCatalogInput { catalog: Some(catalog), clips }]).unwrap();
+    assert_eq!(&zip[..4], b"PK\x03\x04");
+    assert!(catalog_export::zip_bytes(&[]).is_err());
+}
+
+#[test]
+fn x_cookie_parse_and_choose() {
+    use host_business::x_cookie;
+    let now = 1_800_000_000_000i64;
+    let parsed = x_cookie::parse(
+        "guest_id=g; auth_token=token%2Dvalue; ct0=\"ct0-value\"",
+        now,
+    )
+    .unwrap();
+    assert_eq!(parsed.auth_token, "token-value");
+    assert_eq!(parsed.ct0, "ct0-value");
+    assert_eq!(parsed.expires_at_millis, None);
+    let netscape = "#HttpOnly_.x.com\tTRUE\t/\tTRUE\t0\tguest_id\tg\n.x.com\tTRUE\t/\tTRUE\t1893456000\tauth_token\tt\n.x.com\tTRUE\t/\tTRUE\t2000000000\tct0\tc";
+    let from_file = x_cookie::parse(netscape, now).unwrap();
+    assert_eq!(from_file.expires_at_millis, Some(1893456000_000));
+    let as_json = x_cookie::parse(
+        r#"[{"name":"auth_token","value":"t","expirationDate":1893456000},{"name":"ct0","value":"c"}]"#,
+        now,
+    )
+    .unwrap();
+    assert_eq!(as_json.expires_at_millis, Some(1893456000_000));
+    assert_eq!(
+        x_cookie::parse("auth_token=t", now).unwrap_err().message,
+        "cookie 里缺少 ct0。请贴完整的登录 cookie。"
+    );
+    assert_eq!(
+        x_cookie::parse(".x.com\tTRUE\t/\tTRUE\t1\tauth_token\tt\n.x.com\tTRUE\t/\tTRUE\t0\tct0\tc", now)
+            .unwrap_err()
+            .message,
+        "这段 cookie 里的登录已经过期。请再贴一次新的。"
+    );
+    let saved = x_cookie::choose("", "", "", Some(("st", "sc")), true, now).unwrap();
+    assert_eq!((saved.auth_token.as_str(), saved.ct0.as_str(), saved.save), ("st", "sc", false));
+    let blob = x_cookie::choose("", "auth_token=t; ct0=c", "", None, true, now).unwrap();
+    assert_eq!((blob.auth_token.as_str(), blob.save), ("t", true));
+    assert!(x_cookie::choose("", "", "", None, true, now).is_err());
+}
+
+#[test]
+fn cms_import_plan_new_id_and_short_hash() {
+    use host_business::cms_import;
+    use std::collections::HashSet;
+    let payload = json!({
+        "existing":[{"id":"old","api":"https://a/api.php","name":"旧名","customName":"自定义"}],
+        "sites":[
+            {"key":"a","name":"新名","api":"https://a/api.php","host":"a.com","installed":false,"cleartext":false},
+            {"key":"b","name":"乙","api":"https://b/api.php","host":"B Site!","installed":false,"cleartext":false}
+        ],
+        "takenIds":["old"]
+    });
+    let plan = cms_import::plan_payload(&payload).unwrap();
+    assert_eq!(plan[0]["kind"], "Update");
+    assert_eq!(plan[0]["keepName"], true);
+    assert_eq!(plan[0]["previousName"], "旧名");
+    assert_eq!(plan[1]["kind"], "Insert");
+    assert_eq!(plan[1]["id"], "maccms.b-site");
+    assert_eq!(cms_import::short_hash("https://a/api.php"), "f771c1ca");
+    let mut taken = HashSet::new();
+    assert_eq!(cms_import::new_id("Example.com", "a", &mut taken), "maccms.example.com");
+    assert_eq!(cms_import::new_id("Example.com", "a", &mut taken), format!("maccms.example.com.{}", cms_import::short_hash("a")));
+    let mut taken2 = HashSet::new();
+    taken2.insert("maccms.example.com".to_string());
+    taken2.insert(format!("maccms.example.com.{}", cms_import::short_hash("a")));
+    assert_eq!(cms_import::new_id("Example.com", "a", &mut taken2), format!("maccms.example.com.{}.2", cms_import::short_hash("a")));
+}

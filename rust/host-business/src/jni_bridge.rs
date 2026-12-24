@@ -1,8 +1,10 @@
+use crate::catalog_export;
 use crate::catalog_joiner;
 use crate::catalog_models::{ClipBuild, FeedClip, ParsedFile, PostRecord, SourceDocument};
 use crate::catalog_parsers;
 use crate::catalog_source;
 use crate::cms_directory;
+use crate::cms_import;
 use crate::cover_cipher;
 use crate::error::{BizError, BizResult, ErrorKind};
 use crate::import_router;
@@ -14,6 +16,7 @@ use crate::share_code;
 use crate::source_variants::{self, QualityTier, SourceVariant};
 use crate::subscription;
 use crate::x_catalog_writer;
+use crate::x_cookie;
 use crate::x_handles;
 use crate::x_safety;
 use crate::x_timeline;
@@ -63,6 +66,9 @@ fn payload_bool(payload: &Value, key: &str) -> bool {
 
 fn dispatch(op: &str, payload: &Value) -> BizResult<Value> {
     match op {
+        "share.encode" => {
+            Ok(Value::String(share_code::encode(payload_str(payload, "json"))?))
+        }
         "share.decode" => {
             let json = share_code::decode(payload_str(payload, "text"))?;
             Ok(Value::String(json))
@@ -438,6 +444,97 @@ fn dispatch(op: &str, payload: &Value) -> BizResult<Value> {
             let root = x_timeline::parse_root_object(payload)?;
             let result = x_timeline::linked_tweet(&root)?;
             Ok(serde_json::to_value(result).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "xCookie.parse" => {
+            let parsed = x_cookie::parse(
+                payload_str(payload, "text"),
+                payload.get("nowEpochMs").and_then(Value::as_i64).unwrap_or(0),
+            )?;
+            let mut map = Map::new();
+            map.insert("authToken".into(), Value::String(parsed.auth_token));
+            map.insert("ct0".into(), Value::String(parsed.ct0));
+            map.insert(
+                "expiresAtMillis".into(),
+                parsed.expires_at_millis.map(Value::from).unwrap_or(Value::Null),
+            );
+            Ok(Value::Object(map))
+        }
+        "xCookie.choose" => {
+            let saved = payload.get("savedAuthToken").and_then(Value::as_str).zip(
+                payload.get("savedCt0").and_then(Value::as_str),
+            );
+            let choice = x_cookie::choose(
+                payload_str(payload, "paste"),
+                payload_str(payload, "authToken"),
+                payload_str(payload, "ct0"),
+                saved,
+                payload_bool(payload, "remember"),
+                payload.get("nowEpochMs").and_then(Value::as_i64).unwrap_or(0),
+            )?;
+            let mut map = Map::new();
+            map.insert("authToken".into(), Value::String(choice.auth_token));
+            map.insert("ct0".into(), Value::String(choice.ct0));
+            map.insert("save".into(), Value::Bool(choice.save));
+            map.insert(
+                "expiresAtMillis".into(),
+                choice.expires_at_millis.map(Value::from).unwrap_or(Value::Null),
+            );
+            Ok(Value::Object(map))
+        }
+        "cmsImport.plan" => cms_import::plan_payload(payload),
+        "cmsImport.missing" => cms_import::missing_payload(payload),
+        "cmsImport.newId" => {
+            let taken: Vec<String> = payload
+                .get("taken")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+                .unwrap_or_default();
+            let mut set: std::collections::HashSet<String> = taken.into_iter().collect();
+            let id = cms_import::new_id(
+                payload_str(payload, "host"),
+                payload_str(payload, "api"),
+                &mut set,
+            );
+            Ok(Value::String(id))
+        }
+        "cmsImport.shortHash" => Ok(Value::String(cms_import::short_hash(payload_str(payload, "api")))),
+        "catalogExport.postsOf" => {
+            let clips: Vec<catalog_export::ClipEntity> = serde_json::from_value(
+                payload.get("clips").cloned().unwrap_or(Value::Array(Vec::new())),
+            )
+            .map_err(|e| BizError::native(format!("clips payload: {}", e)))?;
+            let posts = catalog_export::posts_of(&clips);
+            Ok(serde_json::to_value(posts).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "catalogExport.document" => {
+            let catalog: catalog_export::CatalogExportInput = serde_json::from_value(
+                payload.get("catalog").cloned().unwrap_or(Value::Null),
+            )
+            .map_err(|e| BizError::native(format!("catalog payload: {}", e)))?;
+            let posts: Vec<PostRecord> = serde_json::from_value(
+                payload.get("posts").cloned().unwrap_or(Value::Array(Vec::new())),
+            )
+            .map_err(|e| BizError::native(format!("posts payload: {}", e)))?;
+            Ok(Value::String(catalog_export::document(&catalog, &posts)))
+        }
+        "catalogExport.entryName" => {
+            let used: Vec<String> = payload
+                .get("used")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+                .unwrap_or_default();
+            Ok(Value::String(catalog_export::entry_name(
+                payload_str(payload, "title"),
+                payload_str(payload, "fileName"),
+                &used,
+            )))
+        }
+        "catalogExport.zip" => {
+            let listed: Vec<catalog_export::ListedCatalogInput> = serde_json::from_value(
+                payload.get("listed").cloned().unwrap_or(Value::Array(Vec::new())),
+            )
+            .map_err(|e| BizError::native(format!("listed payload: {}", e)))?;
+            Ok(Value::String(catalog_export::zip_payload(&listed)?))
         }
         "xHandles.normalize" => {
             Ok(Value::String(x_handles::normalize(payload_str(payload, "raw"))?))

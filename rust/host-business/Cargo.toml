@@ -19,3 +19,4 @@ aes = "=0.8.4"
 cbc = { version = "=0.1.2", features = ["alloc", "block-padding"] }
 cipher = { version = "=0.4.4", features = ["alloc", "block-padding"] }
 chrono = { version = "=0.4.46", default-features = false, features = ["std", "alloc"] }
+sha2 = "=0.10.9"
