@@ -45,8 +45,6 @@ object NativeCrashLog {
 
     fun install(context: Context) {
         val app = context.applicationContext
-        // Remove dynamic text from existing local diagnostics before recording.
-        runCatching { readStored(app) }
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             try {
@@ -66,7 +64,11 @@ object NativeCrashLog {
             }
         }
         worker.execute {
-            try { collectExits(app) } catch (_: Throwable) {
+            try {
+                // Remove dynamic text from existing local diagnostics before recording exits.
+                runCatching { readStored(app) }
+                collectExits(app)
+            } catch (_: Throwable) {
                 // The read method retries and reports collection errors to Dart.
             }
         }
@@ -152,7 +154,8 @@ object NativeCrashLog {
         if (Build.VERSION.SDK_INT < 30) return
         val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val preferences = context.getSharedPreferences("crash_diagnostics", Context.MODE_PRIVATE)
-        val importedThrough = preferences.getLong("imported_through", 0)
+        var importedThrough = preferences.getLong("imported_through", 0)
+        var importedDirty = false
         val known = readStored(context).map { it.optString("time") + it.optJSONObject("fields")?.optString("reason") }.toMutableSet()
         // Oldest first on disk, so rotation keeps the latest incidents.
         for (exit in manager.getHistoricalProcessExitReasons(context.packageName, 0, 20).sortedBy { it.timestamp }) {
@@ -182,14 +185,21 @@ object NativeCrashLog {
                     .put("reason", reason).put("exitStatus", exit.status.toString()),
             )
             if (!actionable(record.getJSONObject("fields"))) {
-                check(preferences.edit().putLong("imported_through", exit.timestamp).commit())
+                importedThrough = exit.timestamp
+                importedDirty = true
                 continue
             }
             if (!known.add(record.getString("time") + reason)) continue
             // Exit descriptions, ANR traces and tombstones may contain user
             // content or paths. Only the structured reason/status are collected.
             append(context, record)
-            check(preferences.edit().putLong("imported_through", exit.timestamp).commit())
+            importedThrough = exit.timestamp
+            importedDirty = true
+        }
+        // A single background write is sufficient: appended records are de-duplicated
+        // against readStored() on the next run if the process stops before apply lands.
+        if (importedDirty) {
+            preferences.edit().putLong("imported_through", importedThrough).apply()
         }
     }
 }

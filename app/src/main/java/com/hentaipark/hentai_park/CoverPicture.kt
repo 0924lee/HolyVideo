@@ -67,28 +67,55 @@ private fun blurCover(source: Bitmap, size: IntSize, radius: Float): Bitmap {
     val scratch = IntArray(pixels.size)
     output.getPixels(pixels, 0, width, 0, 0, width, height)
     val reach = (scale * radius).roundToInt().coerceAtLeast(1)
-    fun pass(input: IntArray, result: IntArray, across: Int, lines: Int, transpose: Boolean) {
-        val divisor = reach * 2 + 1
-        for (line in 0 until lines) {
-            for (offset in 0 until across) {
-                var a = 0; var r = 0; var g = 0; var b = 0
-                for (delta in -reach..reach) {
-                    val i = (offset + delta).coerceIn(0, across - 1)
-                    val color = input[if (transpose) i * width + line else line * width + i]
-                    a += color ushr 24
-                    r += (color ushr 16) and 255
-                    g += (color ushr 8) and 255
-                    b += color and 255
-                }
-                result[if (transpose) offset * width + line else line * width + offset] =
-                    ((a / divisor) shl 24) or ((r / divisor) shl 16) or ((g / divisor) shl 8) or (b / divisor)
-            }
-        }
-    }
     repeat(3) {
-        pass(pixels, scratch, width, height, false)
-        pass(scratch, pixels, height, width, true)
+        boxBlurPass(pixels, scratch, width, height, reach, transpose = false)
+        boxBlurPass(scratch, pixels, width, height, reach, transpose = true)
     }
     output.setPixels(pixels, 0, width, 0, 0, width, height)
     return output
+}
+
+/**
+ * One box-blur pass with a sliding window. It produces the same clamped-edge integer
+ * averages as the old nested loop, including when the radius exceeds the line length.
+ */
+internal fun boxBlurPass(
+    input: IntArray,
+    result: IntArray,
+    width: Int,
+    height: Int,
+    reach: Int,
+    transpose: Boolean,
+) {
+    if (width <= 0 || height <= 0) return
+    val across = if (transpose) height else width
+    val lines = if (transpose) width else height
+    val divisor = reach * 2 + 1
+    fun index(line: Int, pos: Int) = if (transpose) pos * width + line else line * width + pos
+    fun clamped(value: Int) = value.coerceIn(0, across - 1)
+    for (line in 0 until lines) {
+        var a = 0
+        var r = 0
+        var g = 0
+        var b = 0
+        for (delta in -reach..reach) {
+            val color = input[index(line, clamped(delta))]
+            a += color ushr 24
+            r += (color ushr 16) and 255
+            g += (color ushr 8) and 255
+            b += color and 255
+        }
+        for (offset in 0 until across) {
+            result[index(line, offset)] =
+                ((a / divisor) shl 24) or ((r / divisor) shl 16) or ((g / divisor) shl 8) or (b / divisor)
+            if (offset + 1 < across) {
+                val leaving = input[index(line, clamped(offset - reach))]
+                val entering = input[index(line, clamped(offset + 1 + reach))]
+                a += (entering ushr 24) - (leaving ushr 24)
+                r += ((entering ushr 16) and 255) - ((leaving ushr 16) and 255)
+                g += ((entering ushr 8) and 255) - ((leaving ushr 8) and 255)
+                b += (entering and 255) - (leaving and 255)
+            }
+        }
+    }
 }

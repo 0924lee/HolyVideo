@@ -126,6 +126,7 @@ internal suspend fun checkAutomaticUpdates(context: Context, store: ProgressStor
     deliverSubscriptionUpdates(context, store)
     if (cfg.optInt("libraryUpdateHours", 0) > 0 && !withContext(Dispatchers.IO) { updateSettings(context).optBoolean("incognito") }) {
         val result = sourceCall(context) { service, request -> service.checkFavorites(store, null, downloadDirectory(context,cfg.optString("downloadDirectory")), false, request) }
+        ParkSettingsCache.invalidate(context)
         val outcome=JSONObject(result)
         UnseenLibraryUpdates.add(outcome.optInt("chapters"))
         deliverLibraryUpdates(context,outcome)

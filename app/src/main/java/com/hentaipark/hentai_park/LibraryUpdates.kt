@@ -119,6 +119,7 @@ internal fun LibraryUpdates(store:ProgressStore,prefs:ReaderPreferences,changed:
             error=false;result=null
             try{
                 result=JSONObject(sourceCall(context){s,r->s.checkFavorites(store,category,downloadDirectory(context,prefs.downloadDirectory),true,r)})
+                ParkSettingsCache.invalidate(context)
                 result?.let { deliverLibraryUpdates(context,it) }
             }catch(e:CancellationException){throw e}catch(_:Exception){error=true}
             finally{job=null;revision++;changed()}

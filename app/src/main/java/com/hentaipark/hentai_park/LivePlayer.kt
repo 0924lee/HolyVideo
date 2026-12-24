@@ -35,6 +35,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -57,8 +58,8 @@ internal fun CaptureButton(
     tint: Color? = null,
 ) {
     val context = LocalContext.current
-    val running by LiveCaptureService.busy.collectAsState()
-    val failures by LiveCaptureService.failures.collectAsState()
+    val running by LiveCaptureService.busy.collectAsStateWithLifecycle()
+    val failures by LiveCaptureService.failures.collectAsStateWithLifecycle()
     val active = source to work in running
     var stopping by remember(source, work) { mutableStateOf(false) }
     LaunchedEffect(active) { if (!active) stopping = false }
@@ -131,7 +132,7 @@ internal fun LivePlayer(
     val fullscreen = displayMode != VideoDisplay.Inline
     val multiWindow = remember(activity, configuration) { activity?.isInMultiWindowMode == true }
 
-    val runningRecordings by LiveCaptureService.busy.collectAsState()
+    val runningRecordings by LiveCaptureService.busy.collectAsStateWithLifecycle()
     val recordingActive = source to work in runningRecordings
     var recordingStopping by remember(source, work) { mutableStateOf(false) }
     LaunchedEffect(recordingActive) { if (!recordingActive) recordingStopping = false }
@@ -483,7 +484,7 @@ internal fun LivePlayer(
 
 @Composable
 internal fun rememberRecordings(store: ProgressStore, enabled: Boolean, revision: Int): State<Result<List<JSONObject>>?> {
-    val running by LiveCaptureService.busy.collectAsState()
+    val running by LiveCaptureService.busy.collectAsStateWithLifecycle()
     return produceState<Result<List<JSONObject>>?>(null, store, enabled, running to revision) {
         if (!enabled) return@produceState
         do {
@@ -776,7 +777,7 @@ internal fun RecordingEntry(
     val id = row.getString("id")
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val running by LiveCaptureService.busy.collectAsState()
+    val running by LiveCaptureService.busy.collectAsStateWithLifecycle()
     val active = (row.optString("source") to row.optString("work")) in running
     val unavailable = row.optBoolean("unavailable")
     val parts = row.optJSONArray("volumes")

@@ -216,7 +216,7 @@ internal fun CoverMotionHost(enabled: Boolean, content: @Composable () -> Unit) 
                 val fit = maxOf(rect.width / image.width, rect.height / image.height)
                 val width = (image.width * fit).roundToInt().coerceAtLeast(1)
                 val height = (image.height * fit).roundToInt().coerceAtLeast(1)
-                clipPath(flight.clip.apply { reset(); addRoundRect(RoundRect(rect, radius)) }) {
+                clipPath(flight.clip.apply { rewind(); addRoundRect(RoundRect(rect, radius)) }) {
                     drawImage(flight.texture,
                         dstOffset = (rect.center - Offset(width / 2f, height / 2f)).round(),
                         dstSize = IntSize(width, height))

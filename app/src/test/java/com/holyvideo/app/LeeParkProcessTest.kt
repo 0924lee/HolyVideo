@@ -56,7 +56,7 @@ class LeeParkProcessTest {
         val attach = app.substring(app.indexOf("override fun attachBaseContext"), app.indexOf("override fun onCreate"))
         assertTrue(attach.contains("isLeeParkProcess(currentProcessName())"))
         assertTrue(attach.contains("isolateLeeParkWebViewDirectory()"))
-        val onCreate = app.substring(app.indexOf("override fun onCreate"), app.indexOf("private fun savedCacheBytes"))
+        val onCreate = app.substring(app.indexOf("override fun onCreate"))
         val branch = onCreate.indexOf("isLeeParkProcess(currentProcessName())")
         val library = onCreate.indexOf("LibraryRepository")
         assertTrue(branch in 0 until library)

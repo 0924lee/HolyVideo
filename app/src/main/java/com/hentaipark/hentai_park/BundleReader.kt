@@ -23,6 +23,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -288,7 +289,18 @@ internal fun BundleReader(
                             )
                         }
                     }
-                    items(book.blocks) { block ->
+                    itemsIndexed(
+                        book.blocks,
+                        key = { index, _ -> "bundle-block/$index" },
+                        contentType = { _, block ->
+                            when {
+                                block.kind == "text" -> "bundle-block-text"
+                                byId[block.asset] == null -> "bundle-block-missing"
+                                byId[block.asset]?.kind == "image" -> "bundle-block-image"
+                                else -> "bundle-block-file"
+                            }
+                        },
+                    ) { _, block ->
                         when (block.kind) {
                             "text" -> Box(Modifier.padding(horizontal = ParkGap.page, vertical = ParkGap.xs)) {
                                 RemoteText(block.text.orEmpty(), translating, prefs, bodyStyle, selectable = true)
@@ -325,7 +337,7 @@ internal fun BundleReader(
                             }
                         }
                     }
-                    items(currentEntries, key = { it.id }) { asset ->
+                    items(currentEntries, key = { it.id }, contentType = { "bundle-entry" }) { asset ->
                         ListItem(
                             leadingContent = { Icon(painterResource(voiceFileIcon(asset.kind)), contentDescription = null) },
                             headlineContent = { Text(asset.name) },
@@ -424,7 +436,8 @@ private fun BundleResource(
             contentPadding = PaddingValues(ParkGap.page),
             verticalArrangement = Arrangement.spacedBy(ParkGap.m),
         ) {
-            items(loadedCues) { cue ->
+            items(loadedCues.size, key = { index -> "cue/$index" }, contentType = { "bundle-cue" }) { index ->
+                val cue = loadedCues[index]
                 Column {
                     Text(
                         text = videoTime(cue.startMs),
@@ -449,8 +462,8 @@ private fun BundleResource(
             contentPadding = PaddingValues(ParkGap.page),
             verticalArrangement = Arrangement.spacedBy(ParkGap.m),
         ) {
-            items(paragraphs) { paragraph ->
-                RemoteText(paragraph.trim(), translating, prefs, bodyStyle, selectable = true)
+            items(paragraphs.size, key = { index -> "paragraph/$index" }, contentType = { "bundle-paragraph" }) { index ->
+                RemoteText(paragraphs[index].trim(), translating, prefs, bodyStyle, selectable = true)
             }
         }
         return

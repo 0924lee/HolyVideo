@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -95,7 +96,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
     var shelfUpdates by rememberSaveable { mutableStateOf(false) }
     var authorPlaylists by rememberSaveable { mutableStateOf(false) }
     var libraryUpdates by rememberSaveable { mutableStateOf(false) }
-    val unseenChapters by UnseenLibraryUpdates.count.collectAsState()
+    val unseenChapters by UnseenLibraryUpdates.count.collectAsStateWithLifecycle()
     LaunchedEffect(libraryUpdates, tab, shelfUpdates, unseenChapters) { if (libraryUpdates || tab == 1 && shelfUpdates) UnseenLibraryUpdates.seen() }
     var subscriptions by rememberSaveable { mutableStateOf(false) }
     var subscriptionEvents by rememberSaveable { mutableStateOf(false) }

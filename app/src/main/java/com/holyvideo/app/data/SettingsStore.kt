@@ -20,8 +20,14 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.util.concurrent.atomic.AtomicLong
 
 private val Context.settingsDataStore by preferencesDataStore(name = "holyvideo")
+
+data class StartupSettings(
+    val appearance: Appearance,
+    val cacheLimitMb: Int,
+)
 
 data class PlaybackSelection(
     val catalogId: String = "",
@@ -164,19 +170,33 @@ class SettingsStore internal constructor(
         store.edit { it[intPreferencesKey(indexKey(key))] = index }
     }
 
-    val appearance: Flow<Appearance> = store.data.map { prefs ->
-        Appearance.decode(
-            choice = prefs[KEY_THEME_CHOICE],
-            monet = prefs[KEY_THEME_MONET],
-            blur = prefs[KEY_THEME_BLUR],
-            floating = prefs[KEY_THEME_FLOATING],
-            glass = prefs[KEY_THEME_GLASS],
-            background = prefs[KEY_THEME_BACKGROUND],
-            opacity = prefs[KEY_THEME_BACKGROUND_OPACITY],
+    private fun decodeAppearance(prefs: Preferences): Appearance = Appearance.decode(
+        choice = prefs[KEY_THEME_CHOICE],
+        monet = prefs[KEY_THEME_MONET],
+        blur = prefs[KEY_THEME_BLUR],
+        floating = prefs[KEY_THEME_FLOATING],
+        glass = prefs[KEY_THEME_GLASS],
+        background = prefs[KEY_THEME_BACKGROUND],
+        opacity = prefs[KEY_THEME_BACKGROUND_OPACITY],
+    )
+
+    val appearance: Flow<Appearance> = store.data.map(::decodeAppearance)
+
+    suspend fun readAppearance(): Appearance = appearance.first()
+
+    /** Reads the theme and playback cache limit from one DataStore snapshot for startup. */
+    suspend fun readStartup(): StartupSettings {
+        val prefs = store.data.first()
+        return StartupSettings(
+            appearance = decodeAppearance(prefs),
+            cacheLimitMb = PlayerSettings.readCacheMb(prefs[KEY_CACHE_MB]),
         )
     }
 
-    suspend fun readAppearance(): Appearance = appearance.first()
+    private val appearanceWrites = AtomicLong(0L)
+    private val themeSnapshotLock = Any()
+
+    fun appearanceRevision(): Long = appearanceWrites.get()
 
     suspend fun writeAppearance(value: Appearance) {
         val stored = value.normalized()
@@ -189,7 +209,22 @@ class SettingsStore internal constructor(
             prefs[KEY_THEME_BACKGROUND] = stored.customBackground
             prefs[KEY_THEME_BACKGROUND_OPACITY] = stored.backgroundOpacity
         }
-        appContext?.let { LeeParkThemeSnapshot.write(it, stored) }
+        synchronized(themeSnapshotLock) {
+            appearanceWrites.incrementAndGet()
+            appContext?.let { LeeParkThemeSnapshot.write(it, stored) }
+        }
+    }
+
+    /**
+     * Writes the startup theme snapshot only when no newer appearance edit has landed while
+     * DataStore was being read. This prevents the background startup write from replacing a
+     * fresh user change with an older value.
+     */
+    fun writeStartupThemeSnapshot(appearance: Appearance, expectedRevision: Long) {
+        synchronized(themeSnapshotLock) {
+            if (appearanceWrites.get() != expectedRevision) return
+            appContext?.let { LeeParkThemeSnapshot.write(it, appearance) }
+        }
     }
 
     suspend fun seedSignature(): String = store.data.first()[KEY_SEED].orEmpty()

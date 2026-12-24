@@ -2,7 +2,6 @@ package com.holyvideo.app
 
 import android.app.Application
 import android.content.Context
-import com.shuyu.gsyvideoplayer.cache.CacheFactory
 import com.shuyu.gsyvideoplayer.player.PlayerFactory
 import com.shuyu.gsyvideoplayer.utils.Debuger
 import com.shuyu.gsyvideoplayer.utils.GSYVideoType
@@ -13,7 +12,8 @@ import com.holyvideo.app.data.SettingsStore
 import com.holyvideo.app.shell.stored
 import com.holyvideo.app.pikpak.PikPakStreamSource
 import com.holyvideo.app.player.NeighborPreloader
-import com.Leepark.Lee_park.LeeParkThemeSnapshot
+import com.holyvideo.app.player.installSafeExoCacheManager
+import com.holyvideo.app.player.playbackCacheConfig
 import com.Leepark.Lee_park.NativeCrashLog
 import com.holyvideo.app.park.ParkWebWindow
 import com.holyvideo.app.player.PlaybackDebug
@@ -23,9 +23,12 @@ import com.holyvideo.app.cms.CmsDiskRangeCache
 import com.holyvideo.app.plugin.PluginCoverBridge
 import com.holyvideo.app.plugin.RustlsPluginWire
 import java.io.File
-import kotlinx.coroutines.runBlocking
+import java.util.concurrent.CountDownLatch
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import tv.danmaku.ijk.media.exo2.Exo2PlayerManager
-import tv.danmaku.ijk.media.exo2.ExoPlayerCacheManager
 import tv.danmaku.ijk.media.exo2.ExoSourceManager
 
 class HolyVideoApp : Application() {
@@ -35,6 +38,14 @@ class HolyVideoApp : Application() {
         private set
     lateinit var preloader: NeighborPreloader
         private set
+
+    private val startupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val themeSnapshotReady = CountDownLatch(1)
+
+    /** LeePark must see the same theme snapshot as the startup DataStore value before reading it. */
+    internal fun awaitStartupThemeSnapshot() {
+        themeSnapshotReady.await()
+    }
 
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
@@ -56,21 +67,34 @@ class HolyVideoApp : Application() {
         CmsDiskRangeCache.init(this)
         Debuger.disable()
         PlayerFactory.setPlayManager(Exo2PlayerManager::class.java)
-        CacheFactory.setCacheManager(ExoPlayerCacheManager::class.java)
+        installSafeExoCacheManager()
         GSYVideoType.setShowType(GSYVideoType.SCREEN_TYPE_FULL)
         GSYVideoType.setRenderType(GSYVideoType.TEXTURE)
         settings = SettingsStore(this)
-        try {
-            runBlocking {
-                LeeParkThemeSnapshot.write(this@HolyVideoApp, settings.readAppearance())
+        val startupRevision = settings.appearanceRevision()
+        startupScope.launch {
+            try {
+                val startup = try {
+                    settings.readStartup()
+                } catch (_: Exception) {
+                    null
+                }
+                if (startup != null) {
+                    try {
+                        settings.writeStartupThemeSnapshot(startup.appearance, startupRevision)
+                    } catch (_: Exception) {
+                        // 主题快照写失败不挡启动；:leepark 读不到时仍用自身 settings。
+                    }
+                    playbackCacheConfig.provide(PlayerSettings.cacheBytes(startup.cacheLimitMb))
+                } else {
+                    playbackCacheConfig.provide(PlayerSettings.cacheBytes(PlayerSettings.DEFAULT_CACHE_MB))
+                }
+            } finally {
+                themeSnapshotReady.countDown()
             }
-        } catch (_: Exception) {
-            // 主题快照写失败不挡启动；:leepark 读不到时仍用自身 settings。
         }
-        try {
-            ExoSourceManager.setCacheMaxSize(savedCacheBytes())
-        } catch (_: Exception) {
-            // Cache was already created in this process.
+        startupScope.launch(Dispatchers.Default) {
+            runCatching { com.holyvideo.app.ui.compose.prewarmEmptyLibraryGlyph(this@HolyVideoApp) }
         }
         ExoSourceManager.setHttpConnectTimeout(12_000)
         ExoSourceManager.setHttpReadTimeout(20_000)
@@ -80,14 +104,5 @@ class HolyVideoApp : Application() {
         preloader = NeighborPreloader(this)
         repository.start()
         TelegramClient.get(this).prewarm()
-    }
-
-    private fun savedCacheBytes(): Long {
-        val mb = try {
-            runBlocking { settings.cacheLimitMb() }
-        } catch (_: Exception) {
-            PlayerSettings.DEFAULT_CACHE_MB
-        }
-        return PlayerSettings.cacheBytes(mb)
     }
 }

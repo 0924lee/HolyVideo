@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import com.holyvideo.app.leepark.miuix3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,7 +52,7 @@ private fun largestPane(window: Rect, folds: List<FoldingFeature>, rtl: Boolean)
 @Composable
 internal fun FoldViewport(activity: Activity, content: @Composable () -> Unit) {
     val layouts = remember(activity) { WindowInfoTracker.getOrCreate(activity).windowLayoutInfo(activity) }
-    val info by layouts.collectAsState(initial = null)
+    val info by layouts.collectAsStateWithLifecycle(initialValue = null)
     val folds = remember(info) { info?.displayFeatures?.filterIsInstance<FoldingFeature>().orEmpty() }
     var origin by remember { mutableStateOf(IntOffset.Zero) }
     BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInWindow().round() }) {

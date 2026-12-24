@@ -266,7 +266,7 @@ internal fun Discovery(store: ProgressStore, prefs: ReaderPreferences, initialSo
                     if(term.isNotBlank()) metadataSearch=term
                 }
             }
-            LazyColumn(state=directoryList){items(sites,key={it.getString("key")}){site->
+            LazyColumn(state=directoryList){items(sites,key={it.getString("key")},contentType={"directory-site"}){site->
                 ListItem(headlineContent={Text(site.optString("name",site.getString("key")))},modifier=Modifier.clickable{source=site.getString("key")})
             }}
             return@Column
@@ -300,7 +300,7 @@ internal fun Discovery(store: ProgressStore, prefs: ReaderPreferences, initialSo
             (domains + ordinary.keys.filterNot { it in domains }).forEach { category ->
                 val rows = ordinary[category].orEmpty()
                 if (rows.isNotEmpty()) {
-                    item(key = "domain/"+category) {
+                    item(key = "domain/"+category, contentType = "directory-domain") {
                         Row(Modifier.fillMaxWidth().padding(horizontal=16.dp), verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
                             Text(prefs.tr(domainNames[category] ?: "站点"), Modifier.weight(1f), style=MaterialTheme.typography.titleMedium)
                             if (category in domains) TextButton(enabled=!opening, onClick={
@@ -315,7 +315,7 @@ internal fun Discovery(store: ProgressStore, prefs: ReaderPreferences, initialSo
                             }) { Text(prefs.tr("进入域")) }
                         }
                     }
-                    items(rows, key={it.getString("key")}) { site ->
+                    items(rows, key={it.getString("key")}, contentType={"directory-site-row"}) { site ->
                         val siteKey=site.getString("key")
                         DirectorySiteRow(site,prefs,accounts,open={source=siteKey},settings={promptManaged=it;optionsSite=siteKey},
                             search={dedicatedSearch=true;source=siteKey},ranking={initialFeed=it;source=siteKey},
@@ -1235,7 +1235,7 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
             ),
             verticalArrangement = if (searchShell) Arrangement.spacedBy(12.dp) else Arrangement.Top,
         ) {
-            if (linkHeader != null) item(key = "link-header") { linkHeader() }
+            if (linkHeader != null) item(key = "link-header", contentType = "link-header") { linkHeader() }
             if (searchShell && searchSummary != null) {
                 item(key = "search-summary", contentType = "summary") {
                     SmartFacetGlassCard(
@@ -1268,7 +1268,11 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
                     )
                 }
             } else if (grid) {
-                items((view.size + columns - 1) / columns) { rowIndex ->
+                items(
+                    (view.size + columns - 1) / columns,
+                    key = { rowIndex -> "grid-row/$rowIndex" },
+                    contentType = { "feed-grid-row" },
+                ) { rowIndex ->
                     val start = rowIndex * columns
                     val group = view.subList(start, minOf(start + columns, view.size))
                     Row(
@@ -1341,7 +1345,13 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
                         repeat(columns - group.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
-            } else items(view){item->
+            } else items(
+                view,
+                key = { row ->
+                    row.optString("id").ifBlank { row.optString("workId").ifBlank { row.toString() } }
+                },
+                contentType = { "feed-list-row" },
+            ){item->
                 val key=if(ranking) item.optString("workId").ifBlank {item.optString("id")} else item.optString("id")
                 val boardKind=spec?.optString("kind","work")
                 val keyword=item.optString("keyword").ifBlank{item.optString("title")}

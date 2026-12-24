@@ -31,6 +31,9 @@
 -keep class tv.danmaku.ijk.media.exo2.ExoPlayerCacheManager {
     public <init>();
 }
+-keep class com.holyvideo.app.player.SafeExoPlayerCacheManager {
+    public <init>();
+}
 -keep class com.shuyu.gsyvideoplayer.player.IjkPlayerManager {
     public <init>();
 }
@@ -49,35 +52,13 @@
 -keep class com.holyvideo.app.cms.CmsRustls { *; }
 -keep class com.holyvideo.app.plugin.QuickJsNative { *; }
 
-# The blank media page calls this bridge by name. R8 must keep the methods.
--keepclassmembers class com.holyvideo.app.cms.WebViewMediaWire$Bridge {
-    @android.webkit.JavascriptInterface <methods>;
-}
-
 # 宿主仍直接使用的两个 LeePark 非 Flutter 辅助类；R8 保留其名称与成员。
 -keep class com.Leepark.Lee_park.LeeParkThemeSnapshot { *; }
 -keep class com.Leepark.Lee_park.NativeCrashLog { *; }
 
-# Park source and browser WebViews call these bridges by name.
--keepclassmembers class com.holyvideo.app.park.ParkEngine$SourceRuntime$JsBridge {
-    @android.webkit.JavascriptInterface <methods>;
-}
--keepclassmembers class com.holyvideo.app.park.ParkBrowser$Bridge {
-    @android.webkit.JavascriptInterface <methods>;
-}
--keepclassmembers class com.holyvideo.app.park.ParkBrowserMedia$Bridge {
-    @android.webkit.JavascriptInterface <methods>;
-}
-
-# CMS playback builds Media3 HLS and progressive sources itself.
-# Keep the public factory constructors the player calls.
--keep class androidx.media3.exoplayer.hls.HlsMediaSource$Factory {
-    public <init>(androidx.media3.datasource.DataSource$Factory);
-    public <init>(androidx.media3.exoplayer.hls.HlsDataSourceFactory);
-}
--keep class androidx.media3.exoplayer.source.ProgressiveMediaSource$Factory {
-    public <init>(androidx.media3.datasource.DataSource$Factory);
-}
+# CMS playback constructs Media3 HLS/progressive factories directly, and Media3's own
+# consumer rules keep the reflective DefaultMediaSourceFactory constructors. No extra
+# app-level Media3 factory rules are needed.
 
 # Hentai-Park Rust 核心（uniffi 0.32 + JNA）通过反射按名字查找 UniffiLib 方法与
 # JNA 回调接口，R8 不得重命名或裁掉这些成员；原生库 libpark_ffi.so 由 JNA 加载。
@@ -87,9 +68,9 @@
 -keepclassmembers class * implements com.sun.jna.Library { <methods>; }
 -keepclassmembers class * implements com.sun.jna.Callback { <methods>; }
 -dontwarn java.awt.**
--keep class com.holyvideo.app.leepark.** { *; }
+# com.holyvideo.app.leepark.** contains normal Compose/Miuix code reached directly, plus
+# LeeParkNativeActivity reached from the manifest. No reflection or by-name loading was
+# found there, so R8 can shrink/rename it like the rest of the app.
 
-# WebView JS bridges added by the native LeePark source browser / pages.
--keepclassmembers class * {
-    @android.webkit.JavascriptInterface <methods>;
-}
+# @JavascriptInterface methods are already kept by the default Android rules in
+# proguard-android-optimize.txt; the previous duplicate bridge rules were removed.
