@@ -2,6 +2,7 @@ package com.holyvideo.app.ui.compose
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +46,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * Page glass and cards read this. The self-built bar reads the shell layer instead.
  */
 internal val LocalCatalogPageBackdrop = staticCompositionLocalOf<Backdrop?> { null }
+internal val LocalCatalogLightweightPanels = staticCompositionLocalOf { false }
 
 /**
  * Backdrop recorded from one page's scrolling content, including the page plate.
@@ -243,9 +245,30 @@ internal fun CatalogGlassPanel(
     modifier: Modifier = Modifier.fillMaxWidth(),
     cornerRadius: androidx.compose.ui.unit.Dp = GlassCardDefaults.CornerRadius,
     press: InteractionSource? = null,
+    lightweight: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val backdrop = LocalCatalogPageBackdrop.current
+    if ((lightweight || LocalCatalogLightweightPanels.current) && !LocalCatalogBarePage.current) {
+        val dark = catalogWashDark()
+        val shape = RoundedCornerShape(cornerRadius)
+        val surfaceFill = if (dark) {
+            CatalogWashTone.card(true).copy(alpha = 0.78f)
+        } else {
+            Color.White.copy(alpha = 0.76f)
+        }
+        val rim = if (dark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.65f)
+        Box(
+            modifier
+                .then(if (press != null) Modifier.glassPress(press) else Modifier)
+                .clip(shape)
+                .background(surfaceFill)
+                .border(0.6.dp, rim, shape),
+        ) {
+            Column(Modifier.fillMaxWidth(), content = content)
+        }
+        return
+    }
     if (backdrop == null || !isRuntimeShaderSupported()) {
         GroupCard(modifier, content)
         return

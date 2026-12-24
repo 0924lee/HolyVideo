@@ -2,6 +2,7 @@ package com.hentaipark.hentai_park
 
 import com.holyvideo.app.R
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -23,13 +24,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -49,9 +51,11 @@ import com.holyvideo.app.ui.compose.GroupedSurface
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.material.GlassDefaults
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import uniffi.park_ffi.ProgressStore
 import uniffi.park_ffi.SourceImages
@@ -137,32 +141,81 @@ internal fun SiteSearchTopBar(
 ) {
     val colors = MiuixTheme.colorScheme
     val dark = colors.background.luminance() < 0.5f
-    GlassTopAppBar(
-        title = siteName,
-        isContentScrolled = contentScrolled,
-        scrollBehavior = scrollBehavior,
-        expandable = false,
-        progressiveBlur = backdrop != null,
-        backdrop = backdrop,
-        bandOverhang = 10.dp,
-        style = GlassDefaults.style(dark),
-        defaultWindowInsetsPadding = true,
-        modifier = modifier,
-        navigationIcon = {
-            GlassIconButton(onClick = onBack) {
-                Icon(
-                    painterResource(R.drawable.back_action),
-                    contentDescription = prefs.tr("返回"),
-                    modifier = Modifier.size(24.dp),
-                    tint = colors.onSurface,
-                )
-            }
-        },
-        actions = actions,
-        bottomContent = {
-            Column(Modifier.fillMaxWidth().padding(bottom = 6.dp), content = bottomContent)
-        },
+    val density = LocalDensity.current
+    val motionOn = rememberAnimatorScale() > 0f
+    val basePlate = CatalogWashTone.plate(dark)
+    val tintAlpha by animateFloatAsState(
+        targetValue = if (contentScrolled) (if (dark) 0.78f else 0.80f) else (if (dark) 0.90f else 0.92f),
+        animationSpec = tween(if (motionOn) 180 else 0),
+        label = "searchTopBarTintAlpha",
     )
+    val dividerAlpha by animateFloatAsState(
+        targetValue = if (contentScrolled) 0.42f else 0f,
+        animationSpec = tween(if (motionOn) 180 else 0),
+        label = "searchTopBarDividerAlpha",
+    )
+    val blurPx = with(density) { 18.dp.toPx() }
+    val useShaderBlur = backdrop != null && isRuntimeShaderSupported()
+    val buttonFill = if (dark) colors.surfaceContainerHigh.copy(alpha = 0.82f) else Color.White.copy(alpha = 0.86f)
+    Box(modifier.fillMaxWidth().clipToBounds()) {
+        // 受控玻璃底严格裁切在顶栏自身高度内：
+        // 1) 避免 0.9.5-rc06 ProgressiveTopAppBarBand 对高 bottomContent 向下溢出 48~60dp 糊掉卡片；
+        // 2) 即使某站点 LayerBackdrop 未就绪，仍有柔和同色系底色托住标题、按钮与标签，杜绝全透明叠图。
+        Box(
+            Modifier
+                .matchParentSize()
+                .then(
+                    if (useShaderBlur) {
+                        Modifier.textureBlur(
+                            backdrop = backdrop,
+                            shape = RectangleShape,
+                            blurRadiusX = blurPx,
+                            blurRadiusY = blurPx,
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
+                .background(basePlate.copy(alpha = tintAlpha)),
+        )
+        GlassTopAppBar(
+            title = siteName,
+            isContentScrolled = contentScrolled,
+            scrollBehavior = scrollBehavior,
+            expandable = false,
+            progressiveBlur = false,
+            backdrop = backdrop,
+            bandBrush = SolidColor(Color.Transparent),
+            bandOverhang = 0.dp,
+            style = GlassDefaults.style(dark),
+            fill = buttonFill,
+            defaultWindowInsetsPadding = false,
+            modifier = Modifier.fillMaxWidth(),
+            navigationIcon = {
+                GlassIconButton(onClick = onBack) {
+                    Icon(
+                        painterResource(R.drawable.back_action),
+                        contentDescription = prefs.tr("返回"),
+                        modifier = Modifier.size(24.dp),
+                        tint = colors.onSurface,
+                    )
+                }
+            },
+            actions = actions,
+            bottomContent = {
+                Column(Modifier.fillMaxWidth().padding(bottom = 6.dp), content = bottomContent)
+            },
+        )
+        if (dividerAlpha > 0.01f) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(0.5.dp)
+                    .background(colors.dividerLine.copy(alpha = dividerAlpha)),
+            )
+        }
+    }
 }
 
 @Composable
@@ -292,42 +345,25 @@ internal fun SiteSearchSortBar(
 ) {
     val prefs = LocalParkPreferences.current
     val colors = MiuixTheme.colorScheme
-    val motionOn = rememberAnimatorScale() > 0f
+    val dark = colors.background.luminance() < 0.5f
+    val selectedBg = lerp(colors.surface, colors.primary, if (dark) 0.24f else 0.14f)
+    val unselectedBg = colors.surfaceContainerHigh
+    val filterBg = if (filterCount > 0) selectedBg else unselectedBg
     Row(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
+            .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Box(
-            Modifier
-                .weight(1f)
-                .height(36.dp)
-                .clipToBounds()
-                .graphicsLayer(compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen)
-                .drawWithContent {
-                    drawContent()
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            colorStops = arrayOf(
-                                0f to Color.Black,
-                                0.93f to Color.Black,
-                                1f to Color.Transparent,
-                            ),
-                        ),
-                        blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
-                    )
-                },
-        ) {
+        Box(Modifier.weight(1f).clipToBounds()) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(end = 10.dp),
+                    .height(36.dp)
+                    .horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 tabs.forEachIndexed { index, label ->
                     val selected = index == selectedIndex
@@ -335,16 +371,13 @@ internal fun SiteSearchSortBar(
                         Modifier
                             .height(34.dp)
                             .clip(CircleShape)
-                            .background(
-                                if (selected) colors.primary.copy(alpha = 0.14f)
-                                else colors.surfaceContainerHigh.copy(alpha = 0.72f),
-                            )
+                            .background(if (selected) selectedBg else unselectedBg)
                             .then(
-                                if (selected) Modifier.border(1.dp, colors.primary.copy(alpha = 0.35f), CircleShape)
+                                if (selected) Modifier.border(1.dp, colors.primary.copy(alpha = 0.42f), CircleShape)
                                 else Modifier,
                             )
                             .clickable(role = Role.Tab) { onSelect(index) }
-                            .padding(horizontal = 10.dp),
+                            .padding(horizontal = 7.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -353,24 +386,29 @@ internal fun SiteSearchSortBar(
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                             color = if (selected) colors.primary else colors.onSurfaceVariantSummary,
                             maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
                 extraActions?.invoke(this)
             }
         }
-        // 右侧固定过滤胶囊，和可横滑排序区保留 8dp 间距，不再被截断或遮挡。
+        // 右侧固定过滤胶囊，使用不透明高对比度实底，和可横滑排序区保持清晰间距。
         Surface(
             shape = CircleShape,
-            color = if (filterCount > 0) colors.primary.copy(alpha = 0.14f) else colors.surfaceContainerHigh.copy(alpha = 0.85f),
+            color = filterBg,
             contentColor = if (filterCount > 0) colors.primary else colors.onSurface,
         ) {
             Row(
                 Modifier
-                    .heightIn(min = 36.dp)
+                    .height(34.dp)
                     .clip(CircleShape)
+                    .then(
+                        if (filterCount > 0) Modifier.border(1.dp, colors.primary.copy(alpha = 0.35f), CircleShape)
+                        else Modifier,
+                    )
                     .clickable(role = Role.Button, onClick = onFilter)
-                    .padding(start = 12.dp, end = 8.dp),
+                    .padding(start = 8.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
@@ -379,6 +417,7 @@ internal fun SiteSearchSortBar(
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = if (filterCount > 0) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
+                    softWrap = false,
                 )
                 Icon(
                     painterResource(R.drawable.dropdown_arrow),
@@ -402,7 +441,11 @@ internal fun SmartFacetGlassCard(
 ) {
     val prefs = LocalParkPreferences.current
     val colors = MiuixTheme.colorScheme
-    CatalogGlassPanel(modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp), cornerRadius = 16.dp) {
+    CatalogGlassPanel(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        cornerRadius = 16.dp,
+        lightweight = true,
+    ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -485,7 +528,11 @@ internal fun SearchResultCard(
     val authorLine = remember(row, prefs.locale) { rowAuthorLine(row) }
     val codeLabel = remember(row) { rowWorkCodeLabel(row) }
     val qualityLabel = remember(row) { rowQualityLabel(row) }
-    CatalogGlassPanel(modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp), cornerRadius = 16.dp) {
+    CatalogGlassPanel(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        cornerRadius = 16.dp,
+        lightweight = true,
+    ) {
         Row(
             Modifier
                 .fillMaxWidth()

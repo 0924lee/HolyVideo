@@ -1197,6 +1197,7 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
         if (searchShell && searching && view.isNotEmpty()) summarizeSearchRows(view, selectedFacets.toSet()) else null
     }
     val searchHeaderHeightDp = with(LocalDensity.current) { searchHeaderHeightPx.toDp() }
+    val effectiveSearchHeaderHeightDp = if (searchHeaderHeightPx > 0) searchHeaderHeightDp else 148.dp
     val searchScrolled by remember {
         derivedStateOf { list.canScrollBackward || searchScrollBehavior.state.overscrollOffset < -1f }
     }
@@ -1209,6 +1210,7 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
               .fillMaxSize()
               .then(if (searchShell && searchContentBackdrop != null) Modifier.layerBackdrop(searchContentBackdrop) else Modifier)
       ) {
+    CompositionLocalProvider(com.holyvideo.app.ui.compose.LocalCatalogLightweightPanels provides searchShell) {
     PullToRefreshBox(
         isRefreshing = busy && jumpTarget == 1,
         onRefresh = {
@@ -1217,7 +1219,7 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
         modifier = Modifier.fillMaxWidth()
     ) {
         if (linkHeader == null && view.isEmpty() && problem == null && (!optionsReady || busy && canLoad)) {
-            Box(Modifier.fillMaxSize().padding(top = if (searchShell) searchHeaderHeightDp + 8.dp else 0.dp)) {
+            Box(Modifier.fillMaxSize().padding(top = if (searchShell) effectiveSearchHeaderHeightDp + 10.dp else 0.dp)) {
                 SiteBrowseSkeleton(prefs, grid, columns, gridAspect, live)
             }
             return@PullToRefreshBox
@@ -1234,7 +1236,7 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
                     else Modifier,
                 ),
             contentPadding = PaddingValues(
-                top = if (searchShell) searchHeaderHeightDp + 8.dp else 4.dp,
+                top = if (searchShell) effectiveSearchHeaderHeightDp + 10.dp else 4.dp,
                 bottom = if (searchShell) 24.dp else 16.dp,
             ),
             verticalArrangement = if (searchShell) Arrangement.spacedBy(12.dp) else Arrangement.Top,
@@ -1460,6 +1462,7 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
             }
         }
         WorkScrollToTop(list, prefs, columns, view.size, headerCount)
+    }
     }
       }
       if (searchShell) {

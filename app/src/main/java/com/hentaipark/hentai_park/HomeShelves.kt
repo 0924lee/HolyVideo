@@ -279,6 +279,56 @@ private val discoverImageHandleGate = Semaphore(4)
 
 private enum class DiscoverShelfPhase { Login, Error, Loading, Empty, Ready }
 
+internal data class DiscoverPreparedGroup(
+    val category: String,
+    val sites: List<JSONObject>,
+    val slots: List<DiscoverShelfSlot>,
+    val expanded: Boolean,
+)
+
+internal data class DiscoverPreparedShelves(
+    val groups: List<DiscoverPreparedGroup>,
+    val hiddenCount: Int,
+    val domains: List<String>,
+    val ordered: List<JSONObject>,
+)
+
+internal fun buildDiscoverPreparedShelves(
+    catalog: List<JSONObject>,
+    prefs: ReaderPreferences,
+    domain: String,
+): DiscoverPreparedShelves {
+    val domains = if (domain.isEmpty()) {
+        prefs.homeDomains.filter { prefs.homeCategories.isEmpty() || it in prefs.homeCategories }
+    } else listOf(domain)
+    val ordered = prefs.displayOrder.apply(catalog)
+    val hidden = prefs.hiddenHomeSources
+    val dataSaver = prefs.dataSaver
+    val expandedDomains = prefs.expandedDomains
+    val grouped = ordered.filter { site ->
+        !site.optBoolean("rankingOnly") && !site.optBoolean("metadata") && !site.optBoolean("reverseOnly") &&
+            !site.optBoolean("unavailable") && (dataSaver || site.optBoolean("feed") || site.optBoolean("subscription")) &&
+            site.getString("key") !in hidden
+    }.groupBy { it.optString("category") }
+    val hiddenCount = ordered.count { it.getString("key") in hidden }
+    val groups = ArrayList<DiscoverPreparedGroup>(domains.size)
+    for (category in domains) {
+        val sites = grouped[category].orEmpty()
+        if (sites.isEmpty()) continue
+        val expanded = category in expandedDomains
+        val visibleSites = if (domain.isNotEmpty() || expanded) sites else sites.take(1)
+        groups.add(
+            DiscoverPreparedGroup(
+                category = category,
+                sites = sites,
+                slots = visibleSites.map { DiscoverShelfSlot(it, category, dataSaver) },
+                expanded = expanded,
+            ),
+        )
+    }
+    return DiscoverPreparedShelves(groups, hiddenCount, domains, ordered)
+}
+
 internal fun LazyListScope.homeShelves(
     home: HomeShelves,
     store: ProgressStore,
@@ -298,6 +348,7 @@ internal fun LazyListScope.homeShelves(
     visibleSiteKeys: Set<String>? = null,
     scrollingFast: Boolean = false,
     decodeTargets: Map<Int, Pair<Int, Int>> = emptyMap(),
+    prepared: DiscoverPreparedShelves? = null,
 ) {
     val catalog = home.catalog
     if (catalog == null) {
@@ -328,26 +379,14 @@ internal fun LazyListScope.homeShelves(
         }
         return
     }
-    val domains = if (domain.isEmpty()) {
-        prefs.homeDomains.filter { prefs.homeCategories.isEmpty() || it in prefs.homeCategories }
-    } else listOf(domain)
-    val ordered = prefs.displayOrder.apply(catalog)
+    val plan = prepared ?: buildDiscoverPreparedShelves(catalog, prefs, domain)
     val hidden = prefs.hiddenHomeSources
-    val dataSaver = prefs.dataSaver
-    val expandedDomains = prefs.expandedDomains
-    val grouped = ordered.filter { site ->
-        !site.optBoolean("rankingOnly") && !site.optBoolean("metadata") && !site.optBoolean("reverseOnly") &&
-            !site.optBoolean("unavailable") && (dataSaver || site.optBoolean("feed") || site.optBoolean("subscription")) &&
-            site.getString("key") !in hidden
-    }.groupBy { it.optString("category") }
-    val hiddenCount = ordered.count { it.getString("key") in hidden }
     // 错误与重试由各卡片自己展示，目录不订阅预览会话的注册或加载状态。
     var count = 0
-    for (category in domains) {
-        val sites = grouped[category].orEmpty()
-        if (sites.isEmpty()) continue
-        val expanded = category in expandedDomains
-        val visibleSites = if (domain.isNotEmpty() || expanded) sites else sites.take(1)
+    for (group in plan.groups) {
+        val category = group.category
+        val sites = group.sites
+        val expanded = group.expanded
         item(key = "domain/$category", contentType = "domain-title") {
             DiscoverDomainTitle(
                 title = prefs.tr(domainNames[category] ?: category),
@@ -356,7 +395,7 @@ internal fun LazyListScope.homeShelves(
             )
         }
         items(
-            visibleSites.map { DiscoverShelfSlot(it, category, dataSaver) },
+            group.slots,
             key = { it.key },
             contentType = { it.contentType },
         ) { slot ->
@@ -385,18 +424,18 @@ internal fun LazyListScope.homeShelves(
                 onPreferenceError = onPreferenceError,
             )
         }
-        count += visibleSites.size
+        count += group.slots.size
     }
     if (count == 0) item(key = "shelves-empty") {
-        val enabled = ordered.any { site ->
-            site.getString("key") !in hidden && site.optString("category") in domains && !site.optBoolean("rankingOnly") &&
+        val enabled = plan.ordered.any { site ->
+            site.getString("key") !in hidden && site.optString("category") in plan.domains && !site.optBoolean("rankingOnly") &&
                 !site.optBoolean("metadata") && !site.optBoolean("reverseOnly") && !site.optBoolean("unavailable")
         }
         LibraryEmptyState(
             prefs,
             R.drawable.nav_discovery,
-            if (enabled || hiddenCount > 0) "暂时没有内容" else if (domain.isEmpty()) "还没有启用的站点" else "这个分类还没有启用的站点",
-            if (hiddenCount > 0) "可从更多菜单恢复已隐藏站点" else if (enabled) "可切换分类，或通过站点入口浏览和搜索" else "在站点管理中启用或安装站点",
+            if (enabled || plan.hiddenCount > 0) "暂时没有内容" else if (domain.isEmpty()) "还没有启用的站点" else "这个分类还没有启用的站点",
+            if (plan.hiddenCount > 0) "可从更多菜单恢复已隐藏站点" else if (enabled) "可切换分类，或通过站点入口浏览和搜索" else "在站点管理中启用或安装站点",
         ) {
             Button(onClick = directory) { Text(prefs.tr(if (enabled) "站点" else "查看全部")) }
         }
@@ -850,10 +889,11 @@ private fun HomeShelf(
             }
             DiscoverShelfPhase.Ready -> {
                 val visibleRows = rows.take(spec.columns)
+                val alphaValue = readyAlpha.value
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .graphicsLayer { alpha = readyAlpha.value }
+                        .then(if (alphaValue < 0.999f) Modifier.graphicsLayer { alpha = readyAlpha.value } else Modifier)
                         .padding(horizontal = 12.dp)
                         .padding(top = 4.dp, bottom = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -935,27 +975,9 @@ private fun DiscoverWorkTile(
     val coverTag = duration.ifBlank {
         if (pages > 0) prefs.tr("{value0} 页", mapOf("value0" to pages.toString())) else row.optString("badge")
     }
-    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val motionOn = com.holyvideo.app.ui.compose.rememberAnimatorScale() > 0f
-    val tileScale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (pressed && motionOn) 0.97f else 1f,
-        animationSpec = if (motionOn) {
-            androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 700f)
-        } else {
-            androidx.compose.animation.core.snap()
-        },
-        label = "discoverTileScale",
-    )
     Column(
         modifier = modifier
-            .graphicsLayer {
-                scaleX = tileScale
-                scaleY = tileScale
-            }
             .combinedClickable(
-                interactionSource = interaction,
-                indication = androidx.compose.foundation.LocalIndication.current,
                 onClick = { origin.capture(); open(row) },
                 onLongClick = onLongClick,
             ),
@@ -982,6 +1004,7 @@ private fun DiscoverWorkTile(
                     stableKey = bindingKey,
                     hostFailed = imagesFailed,
                     onHostRetry = onImagesRetry,
+                    animateAppear = false,
                 )
             } else {
                 CoverPlaceholder(kind, if (live) title else null, Modifier.fillMaxSize(), subdued = true)

@@ -75,27 +75,50 @@ class Round20261224SearchAndDiscoverFixTest {
     @Test
     fun sourceGuardsPreventWhiteBarAndDiscoverHandleThrashing() {
         val searchPage = source("app/src/main/java/com/hentaipark/hentai_park/SiteSearchPage.kt")
+        val topStart = searchPage.indexOf("fun SiteSearchTopBar(")
+        val topEnd = searchPage.indexOf("fun SearchGlassIcon(", topStart)
+        val topBar = searchPage.substring(topStart, topEnd)
+        assertTrue(topBar.contains("clipToBounds()"))
+        assertTrue(topBar.contains("defaultWindowInsetsPadding = false"))
+        assertTrue(topBar.contains("progressiveBlur = false"))
+        assertTrue(topBar.contains("bandOverhang = 0.dp"))
+        assertTrue(topBar.contains("textureBlur("))
+        assertTrue(topBar.contains("fill = buttonFill"))
+
         val sortStart = searchPage.indexOf("fun SiteSearchSortBar(")
         val sortEnd = searchPage.indexOf("fun SmartFacetGlassCard(", sortStart)
         val sortBar = searchPage.substring(sortStart, sortEnd)
+        assertTrue(sortBar.contains("Box(Modifier.weight(1f).clipToBounds())"))
         assertTrue(sortBar.contains(".height(36.dp)"))
-        assertTrue(sortBar.contains("BlendMode.DstIn"))
+        assertFalse("sort tabs must not use DstIn fade mask that obscures visible labels", sortBar.contains("BlendMode.DstIn"))
+        assertTrue(sortBar.contains("horizontalScroll(rememberScrollState())"))
+        assertTrue(sortBar.contains("softWrap = false"))
         assertFalse("fading edge box must not use unconstrained fillMaxHeight", sortBar.contains("Brush.horizontalGradient(\n                            listOf(Color.Transparent, colors.surfaceContainer"))
-        assertTrue(searchPage.contains("defaultWindowInsetsPadding = true"))
 
         val discovery = source("app/src/main/java/com/hentaipark/hentai_park/Discovery.kt")
         assertTrue(discovery.contains("if (keyword.isBlank()) return@SiteSearchCapsule"))
-        assertTrue(discovery.contains("padding(top = if (searchShell) searchHeaderHeightDp + 8.dp else 0.dp)"))
+        assertTrue(discovery.contains("val effectiveSearchHeaderHeightDp = if (searchHeaderHeightPx > 0) searchHeaderHeightDp else 148.dp"))
+        assertTrue(discovery.contains("padding(top = if (searchShell) effectiveSearchHeaderHeightDp + 10.dp else 0.dp)"))
+        assertTrue(discovery.contains("LocalCatalogLightweightPanels provides searchShell"))
+
+        val catalogGlass = source("app/src/main/java/com/holyvideo/app/ui/compose/CatalogGlass.kt")
+        assertTrue(catalogGlass.contains("LocalCatalogLightweightPanels"))
 
         val shelves = source("app/src/main/java/com/hentaipark/hentai_park/HomeShelves.kt")
+        assertTrue(shelves.contains("buildDiscoverPreparedShelves"))
         assertTrue(shelves.contains("var feedAdmitted by remember(session)"))
         assertTrue(shelves.contains("var imageAdmitted by remember(session)"))
         assertTrue(shelves.contains("Semaphore(4)"))
         assertFalse("HomeShelf must not use AnimatedContent double-subtree size transform", shelves.contains("label = \"discoverShelfPhase\""))
         assertTrue(shelves.contains("readyAlpha"))
+        assertTrue(shelves.contains("alphaValue < 0.999f"))
+        assertTrue(shelves.contains("animateAppear = false"))
+        assertFalse("DiscoverWorkTile must not keep per-tile animateFloatAsState GPU layer", shelves.contains("label = \"discoverTileScale\""))
 
         val discoverPage = source("app/src/main/java/com/hentaipark/hentai_park/DiscoverPage.kt")
         assertTrue(discoverPage.contains("distinctUntilChanged"))
+        assertTrue(discoverPage.contains("buildDiscoverPreparedShelves("))
+        assertTrue(discoverPage.contains("LocalCatalogLightweightPanels provides true"))
 
         val rootBar = source("app/src/main/java/com/hentaipark/hentai_park/ParkRootBar.kt")
         val tabsStart = rootBar.indexOf(".layerBackdrop(tabsBackdrop)")
@@ -110,7 +133,7 @@ class Round20261224SearchAndDiscoverFixTest {
         val topBarEnd = searchPage.indexOf("fun SearchGlassIcon(", topBarStart)
         val topBar = searchPage.substring(topBarStart, topBarEnd)
         assertTrue(topBar.contains("GlassTopAppBar("))
-        assertTrue(topBar.contains("defaultWindowInsetsPadding = true"))
+        assertTrue(topBar.contains("defaultWindowInsetsPadding = false"))
 
         var headerHeight = 0
         var sortBarHeight = 0
