@@ -588,18 +588,12 @@ private fun ParkLiquidCapsule(
             }
         }
         if (sample && pageBackdrop != null) {
-            // 选中药丸单独采样一次，让图标/标签被折射进液态玻璃。
+            // 选中药丸通过 combined(pageBackdrop, tabsBackdrop) 合成，这里只需录制透明底图标/标签，避免第二次模糊采样 pageBackdrop。
             Row(
                 modifier = Modifier
                     .clearAndSetSemantics {}
                     .alpha(0f)
                     .layerBackdrop(tabsBackdrop)
-                    .drawBackdrop(
-                        backdrop = pageBackdrop,
-                        shape = shapeOf,
-                        effects = glassEffects,
-                        onDrawSurface = glassSurface,
-                    )
                     .height(face.pill)
                     .padding(horizontal = face.inner)
                     .align(Alignment.CenterStart),

@@ -696,7 +696,9 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
     val searchScrollBehavior = MiuixScrollBehavior()
     val searchPageBackdrop = LocalParkBackgroundBackdrop.current ?: LocalCatalogPageBackdrop.current
     val searchContentBackdrop = rememberCatalogBackdrop()
-    val searchHeaderBackdrop: Backdrop? = if (searchPageBackdrop != null && searchContentBackdrop != null) {
+    val searchHeaderBackdrop: Backdrop? = if (!searchShell) {
+        null
+    } else if (searchPageBackdrop != null && searchContentBackdrop != null) {
         rememberCombinedBackdrop(searchPageBackdrop, searchContentBackdrop)
     } else searchContentBackdrop ?: searchPageBackdrop
     var workMenu by remember(source,query,feed) { mutableStateOf<JSONObject?>(null) }
@@ -1215,7 +1217,9 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
         modifier = Modifier.fillMaxWidth()
     ) {
         if (linkHeader == null && view.isEmpty() && problem == null && (!optionsReady || busy && canLoad)) {
-            SiteBrowseSkeleton(prefs, grid, columns, gridAspect, live)
+            Box(Modifier.fillMaxSize().padding(top = if (searchShell) searchHeaderHeightDp + 8.dp else 0.dp)) {
+                SiteBrowseSkeleton(prefs, grid, columns, gridAspect, live)
+            }
             return@PullToRefreshBox
         }
         LazyColumn(
@@ -1500,6 +1504,7 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
                           hint = prefs.tr("在{category}中搜索", mapOf("category" to siteName)),
                           onSearch = {
                               val keyword = input.text.trim()
+                              if (keyword.isBlank()) return@SiteSearchCapsule
                               input = androidx.compose.ui.text.input.TextFieldValue(
                                   keyword,
                                   androidx.compose.ui.text.TextRange(keyword.length),

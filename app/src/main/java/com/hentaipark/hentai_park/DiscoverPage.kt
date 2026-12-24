@@ -39,6 +39,7 @@ import com.holyvideo.app.ui.compose.LocalCatalogPageBackdrop
 import com.holyvideo.app.ui.compose.rememberCatalogBackdrop
 import com.holyvideo.app.ui.compose.liquid.rememberCombinedBackdrop
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.CardDefaults
@@ -178,7 +179,7 @@ internal fun DiscoverPage(
                     if (key != null && key.startsWith("site/")) add(key)
                 }
             }
-        }.collect { keys ->
+        }.distinctUntilChanged().collect { keys ->
             if (visibleSiteKeys != keys) visibleSiteKeys = keys
         }
     }

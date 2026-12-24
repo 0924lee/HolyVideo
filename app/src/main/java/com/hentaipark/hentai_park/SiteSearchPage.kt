@@ -23,9 +23,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -144,7 +146,7 @@ internal fun SiteSearchTopBar(
         backdrop = backdrop,
         bandOverhang = 10.dp,
         style = GlassDefaults.style(dark),
-        defaultWindowInsetsPadding = false,
+        defaultWindowInsetsPadding = true,
         modifier = modifier,
         navigationIcon = {
             GlassIconButton(onClick = onBack) {
@@ -158,7 +160,7 @@ internal fun SiteSearchTopBar(
         },
         actions = actions,
         bottomContent = {
-            Column(Modifier.fillMaxWidth(), content = bottomContent)
+            Column(Modifier.fillMaxWidth().padding(bottom = 6.dp), content = bottomContent)
         },
     )
 }
@@ -173,22 +175,22 @@ internal fun SearchGlassIcon(
 ) {
     val colors = MiuixTheme.colorScheme
     GlassIconButton(onClick = onClick) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
             if (active) {
-                Box(Modifier.matchParentSize().clip(CircleShape).background(colors.primary.copy(alpha = 0.14f)))
+                Box(Modifier.size(32.dp).clip(CircleShape).background(colors.primary.copy(alpha = 0.14f)))
             }
             Icon(
                 painterResource(icon),
                 contentDescription = description,
-                modifier = Modifier.size(24.dp),
+                modifier = Modifier.size(22.dp),
                 tint = if (active) colors.primary else colors.onSurface,
             )
             if (dot) {
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)
-                        .offset(x = 1.dp, y = (-1).dp)
-                        .size(8.dp)
+                        .offset(x = (-3).dp, y = 3.dp)
+                        .size(7.dp)
                         .clip(CircleShape)
                         .background(colors.primary),
                 )
@@ -212,8 +214,8 @@ internal fun SiteSearchCapsule(
     Box(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp)
-            .heightIn(min = 48.dp)
+            .padding(horizontal = 12.dp, vertical = 2.dp)
+            .heightIn(min = 44.dp)
             .clip(RoundedCornerShape(13.dp))
             .then(
                 Modifier.parkGlassBand(13.dp, GroupedSurface.card(MiuixTheme.colorScheme)),
@@ -221,7 +223,7 @@ internal fun SiteSearchCapsule(
             .border(0.6.dp, colors.dividerLine.copy(alpha = 0.45f), RoundedCornerShape(13.dp)),
     ) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 14.dp, end = 4.dp),
+            Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 14.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BasicTextField(
@@ -298,20 +300,40 @@ internal fun SiteSearchSortBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(Modifier.weight(1f).clipToBounds()) {
+        Box(
+            Modifier
+                .weight(1f)
+                .height(36.dp)
+                .clipToBounds()
+                .graphicsLayer(compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen)
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colorStops = arrayOf(
+                                0f to Color.Black,
+                                0.93f to Color.Black,
+                                1f to Color.Transparent,
+                            ),
+                        ),
+                        blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                    )
+                },
+        ) {
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .fillMaxHeight()
                     .horizontalScroll(rememberScrollState())
-                    .padding(end = 12.dp),
+                    .padding(end = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 tabs.forEachIndexed { index, label ->
                     val selected = index == selectedIndex
                     Box(
                         Modifier
-                            .heightIn(min = 36.dp)
+                            .height(34.dp)
                             .clip(CircleShape)
                             .background(
                                 if (selected) colors.primary.copy(alpha = 0.14f)
@@ -322,7 +344,7 @@ internal fun SiteSearchSortBar(
                                 else Modifier,
                             )
                             .clickable(role = Role.Tab) { onSelect(index) }
-                            .padding(horizontal = 12.dp),
+                            .padding(horizontal = 10.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -336,18 +358,6 @@ internal fun SiteSearchSortBar(
                 }
                 extraActions?.invoke(this)
             }
-            // 右缘渐隐边界，提示排序区可横滑，并与固定过滤胶囊保持明确间距。
-            Box(
-                Modifier
-                    .align(Alignment.CenterEnd)
-                    .fillMaxHeight()
-                    .width(14.dp)
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(Color.Transparent, colors.surfaceContainer.copy(alpha = 0.85f)),
-                        ),
-                    ),
-            )
         }
         // 右侧固定过滤胶囊，和可横滑排序区保留 8dp 间距，不再被截断或遮挡。
         Surface(
@@ -543,10 +553,19 @@ internal fun SearchResultCard(
                 }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                val badgeDark = colors.background.luminance() < 0.5f
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (!codeLabel.isNullOrBlank()) SearchBadge(codeLabel, colors.primary.copy(alpha = 0.14f), colors.primary)
-                    if (!qualityLabel.isNullOrBlank()) SearchBadge(qualityLabel, Color(0xFF1E9E5A).copy(alpha = 0.16f), Color(0xFF177A45))
-                    if (group.versionCount > 1) SearchBadge("${group.versionCount} 版本", Color(0xFF8A55D8).copy(alpha = 0.16f), Color(0xFF6E3FB5))
+                    if (!qualityLabel.isNullOrBlank()) SearchBadge(
+                        qualityLabel,
+                        Color(if (badgeDark) 0xFF2ED573 else 0xFF1E9E5A).copy(alpha = 0.16f),
+                        Color(if (badgeDark) 0xFF69E79E else 0xFF177A45),
+                    )
+                    if (group.versionCount > 1) SearchBadge(
+                        "${group.versionCount} 版本",
+                        Color(if (badgeDark) 0xFFB084FF else 0xFF8A55D8).copy(alpha = 0.16f),
+                        Color(if (badgeDark) 0xFFCFAFFF else 0xFF6E3FB5),
+                    )
                 }
                 SearchTitleText(
                     original = title,
@@ -646,12 +665,22 @@ internal fun SearchResultDetailSheet(
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 rowWorkCodeLabel(selectedRow)?.let { SearchBadge(it, colors.primary.copy(alpha = 0.14f), colors.primary) }
-                rowQualityLabel(selectedRow)?.let { SearchBadge(it, Color(0xFF1E9E5A).copy(alpha = 0.16f), Color(0xFF177A45)) }
+                rowQualityLabel(selectedRow)?.let {
+                    SearchBadge(
+                        it,
+                        Color(if (dark) 0xFF2ED573 else 0xFF1E9E5A).copy(alpha = 0.16f),
+                        Color(if (dark) 0xFF69E79E else 0xFF177A45),
+                    )
+                }
                 rowDurationLabel(selectedRow).takeIf { it.isNotBlank() }?.let {
                     SearchBadge(it, colors.surfaceContainerHigh, colors.onSurfaceVariantSummary)
                 }
                 if (activeGroup.versionCount > 1) {
-                    SearchBadge("${activeGroup.versionCount} 版本", Color(0xFF8A55D8).copy(alpha = 0.16f), Color(0xFF6E3FB5))
+                    SearchBadge(
+                        "${activeGroup.versionCount} 版本",
+                        Color(if (dark) 0xFFB084FF else 0xFF8A55D8).copy(alpha = 0.16f),
+                        Color(if (dark) 0xFFCFAFFF else 0xFF6E3FB5),
+                    )
                 }
             }
             if (translatedTitle != null && translatedTitle != title) {

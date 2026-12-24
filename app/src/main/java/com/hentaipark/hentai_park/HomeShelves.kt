@@ -274,8 +274,8 @@ internal fun DiscoverDomainTitle(title: String, filterLabel: String, onFilter: (
     }
 }
 
-// 仅限制同时创建/打开原生 SourceImages 句柄的瞬间并发，避免跨域滑动时同时启动大量远端图片池。
-private val discoverImageHandleGate = Semaphore(2)
+// 限制同时创建/打开原生 SourceImages 句柄的瞬间并发，避免跨域滑动时风暴；放宽至 4 防止慢站点堵塞出图。
+private val discoverImageHandleGate = Semaphore(4)
 
 private enum class DiscoverShelfPhase { Login, Error, Loading, Empty, Ready }
 
@@ -736,9 +736,14 @@ private fun HomeShelf(
         }
     }
     val filtering = needsFilter && currentSafeProjection == null && session.items.isNotEmpty()
-    // 正在快速滚动时，暂缓尚未进入视口的预取站点启动网络请求与图片句柄，停稳或进屏后立即放行。
-    val canLoadFeed = active && (inViewport || !scrollingFast)
-    val canHoldImages = active && (inViewport || (rows.isNotEmpty() && !scrollingFast))
+    // 单调准入：书架一旦进入视口或列表停稳即放行加载与句柄，绝不因微滑抖动反复取消请求或关闭已打开的 SourceImages 句柄。
+    // 当书架真正滚出回收池时，LaunchedEffect 退出 finally 仍会自动关闭 localHandle。
+    var feedAdmitted by remember(session) { mutableStateOf(inViewport || !scrollingFast) }
+    var imageAdmitted by remember(session) { mutableStateOf(inViewport || (rows.isNotEmpty() && !scrollingFast)) }
+    if (active && (inViewport || !scrollingFast)) feedAdmitted = true
+    if (active && (inViewport || (rows.isNotEmpty() && !scrollingFast))) imageAdmitted = true
+    val canLoadFeed = active && feedAdmitted
+    val canHoldImages = active && imageAdmitted
     LaunchedEffect(session, canLoadFeed, session.demandRevision) {
         if (!canLoadFeed) return@LaunchedEffect
         val interactive = session.consumePendingRetry()
@@ -749,9 +754,7 @@ private fun HomeShelf(
     var images by remember(session) { mutableStateOf<SourceImages?>(null) }
     var imagesFailed by remember(session) { mutableStateOf(false) }
     var imagesRetry by remember(session) { mutableIntStateOf(0) }
-    val needsImages by remember(session, rows) {
-        derivedStateOf { rows.any { it.optString("cover").startsWith("https://") } }
-    }
+    val needsImages = remember(rows) { rows.any { it.optString("cover").startsWith("https://") } }
     LaunchedEffect(session, canHoldImages, needsImages, imagesRetry) {
         if (!canHoldImages || !needsImages) return@LaunchedEffect
         imagesFailed = false
@@ -787,7 +790,19 @@ private fun HomeShelf(
         else -> DiscoverShelfPhase.Empty
     }
     val motionOn = com.holyvideo.app.ui.compose.rememberAnimatorScale() > 0f
-    val phaseFadeMs = if (motionOn) com.holyvideo.app.shell.MotionPace.tweenMs(180) else 0
+    val readyAlpha = remember(session) { androidx.compose.animation.core.Animatable(if (shelfPhase == DiscoverShelfPhase.Ready) 1f else 0f) }
+    LaunchedEffect(shelfPhase, motionOn) {
+        if (shelfPhase == DiscoverShelfPhase.Ready) {
+            if (motionOn && !scrollingFast && readyAlpha.value < 1f) {
+                readyAlpha.animateTo(
+                    1f,
+                    tween(com.holyvideo.app.shell.MotionPace.tweenMs(180)),
+                )
+            } else {
+                readyAlpha.snapTo(1f)
+            }
+        }
+    }
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
     val aspect = spec.aspect.coerceIn(0.45f, 2.4f)
@@ -803,80 +818,76 @@ private fun HomeShelf(
         cornerRadius = CardDefaults.CornerRadius,
     ) {
         CardHeader()
-        AnimatedContent(
-            targetState = shelfPhase,
-            transitionSpec = { fadeIn(tween(phaseFadeMs)) togetherWith fadeOut(tween(phaseFadeMs)) },
-            label = "discoverShelfPhase",
-        ) { phase ->
-            when (phase) {
-                DiscoverShelfPhase.Login -> Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                ) { SourceReadFailure(id, session.error.orEmpty(), prefs, retry) }
-                DiscoverShelfPhase.Error -> Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+        // 单层直出避免 AnimatedContent 在玻璃背板内双倍子树测量与高度跳动，Ready 仅走 GPU alpha 淡入。
+        when (shelfPhase) {
+            DiscoverShelfPhase.Login -> Column(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            ) { SourceReadFailure(id, session.error.orEmpty(), prefs, retry) }
+            DiscoverShelfPhase.Error -> Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    prefs.tr(session.error.orEmpty()),
+                    modifier = Modifier.weight(1f),
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                TextButton(onClick = retry) { Text(prefs.tr("重试")) }
+            }
+            DiscoverShelfPhase.Loading ->
+                DiscoverShelfSkeletonContent(columns = spec.columns, aspect = spec.aspect, live = live)
+            DiscoverShelfPhase.Empty -> Column(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    prefs.tr("暂时没有内容"),
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                TextButton(onClick = retry) { Text(prefs.tr("重试")) }
+            }
+            DiscoverShelfPhase.Ready -> {
+                val visibleRows = rows.take(spec.columns)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer { alpha = readyAlpha.value }
+                        .padding(horizontal = 12.dp)
+                        .padding(top = 4.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        prefs.tr(session.error.orEmpty()),
-                        modifier = Modifier.weight(1f),
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                    TextButton(onClick = retry) { Text(prefs.tr("重试")) }
-                }
-                DiscoverShelfPhase.Loading ->
-                    DiscoverShelfSkeletonContent(columns = spec.columns, aspect = spec.aspect, live = live)
-                DiscoverShelfPhase.Empty -> Column(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        prefs.tr("暂时没有内容"),
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                    TextButton(onClick = retry) { Text(prefs.tr("重试")) }
-                }
-                DiscoverShelfPhase.Ready -> {
-                    val visibleRows = rows.take(spec.columns)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
-                            .padding(top = 4.dp, bottom = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        visibleRows.forEach { row ->
-                            key(row.optString("id")) {
-                                DiscoverWorkTile(
-                                    modifier = Modifier.weight(1f),
-                                    store = store,
-                                    prefs = prefs,
-                                    site = site,
-                                    catalog = catalog,
-                                    row = row,
-                                    images = images,
-                                    imagesFailed = imagesFailed,
-                                    onImagesRetry = {
-                                        imagesFailed = false
-                                        imagesRetry++
-                                    },
-                                    progress = progress,
-                                    translated = home.translation.enabled(prefs),
-                                    spec = spec,
-                                    live = live,
-                                    kind = kind,
-                                    targetWidthPx = targetWidthPx,
-                                    targetHeightPx = targetHeightPx,
-                                    changed = changed,
-                                    openExisting = { source, work -> open(source, JSONObject().put("id", work)) },
-                                    open = { row -> selected = null; open(id, row) },
-                                    onLongClick = { selected = row },
-                                )
-                            }
+                    visibleRows.forEach { row ->
+                        key(row.optString("id")) {
+                            DiscoverWorkTile(
+                                modifier = Modifier.weight(1f),
+                                store = store,
+                                prefs = prefs,
+                                site = site,
+                                catalog = catalog,
+                                row = row,
+                                images = images,
+                                imagesFailed = imagesFailed,
+                                onImagesRetry = {
+                                    imagesFailed = false
+                                    imagesRetry++
+                                },
+                                progress = progress,
+                                translated = home.translation.enabled(prefs),
+                                spec = spec,
+                                live = live,
+                                kind = kind,
+                                targetWidthPx = targetWidthPx,
+                                targetHeightPx = targetHeightPx,
+                                changed = changed,
+                                openExisting = { source, work -> open(source, JSONObject().put("id", work)) },
+                                open = { row -> selected = null; open(id, row) },
+                                onLongClick = { selected = row },
+                            )
                         }
-                        repeat(spec.columns - visibleRows.size) { Spacer(Modifier.weight(1f)) }
                     }
+                    repeat(spec.columns - visibleRows.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
