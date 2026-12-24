@@ -35,6 +35,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -57,8 +58,8 @@ internal fun CaptureButton(
     tint: Color? = null,
 ) {
     val context = LocalContext.current
-    val running by LiveCaptureService.busy.collectAsState()
-    val failures by LiveCaptureService.failures.collectAsState()
+    val running by LiveCaptureService.busy.collectAsStateWithLifecycle()
+    val failures by LiveCaptureService.failures.collectAsStateWithLifecycle()
     val active = source to work in running
     var stopping by remember(source, work) { mutableStateOf(false) }
     LaunchedEffect(active) { if (!active) stopping = false }
@@ -131,7 +132,7 @@ internal fun LivePlayer(
     val fullscreen = displayMode != VideoDisplay.Inline
     val multiWindow = remember(activity, configuration) { activity?.isInMultiWindowMode == true }
 
-    val runningRecordings by LiveCaptureService.busy.collectAsState()
+    val runningRecordings by LiveCaptureService.busy.collectAsStateWithLifecycle()
     val recordingActive = source to work in runningRecordings
     var recordingStopping by remember(source, work) { mutableStateOf(false) }
     LaunchedEffect(recordingActive) { if (!recordingActive) recordingStopping = false }
@@ -155,40 +156,52 @@ internal fun LivePlayer(
     }
     BackHandler(enabled = fullscreen || back != null, onBack = leave)
 
-    // System bars & orientation for live fullscreen (exact parity with VOD fullscreen)
-    DisposableEffect(activity, displayMode, multiWindow, windowFocusCount) {
-        if (!fullscreen || activity == null) {
-            barMemory.recorded = false
-            return@DisposableEffect onDispose {}
-        }
-        val window = activity.window
+    // System bars & orientation for live fullscreen (exact parity with VOD fullscreen).
+    // 方向只随 displayMode 请求；窗口焦点变化仅重新隐藏系统栏，不能在 onDispose 还原旧方向。
+    VideoOrientationKeeper(activity, displayMode, enabled = activity != null && !multiWindow)
+    val barsBehavior = remember(activity) {
+        activity?.let { WindowCompat.getInsetsController(it.window, it.window.decorView).systemBarsBehavior } ?: 0
+    }
+    val barsLightNav = remember(activity) {
+        activity?.let { WindowCompat.getInsetsController(it.window, it.window.decorView).isAppearanceLightNavigationBars } ?: false
+    }
+    LaunchedEffect(activity, displayMode, fullscreen, windowFocusCount) {
+        val host = activity ?: return@LaunchedEffect
+        val window = host.window
         val bars = WindowCompat.getInsetsController(window, window.decorView)
-        val portrait = displayMode == VideoDisplay.Portrait
-        val barTypes = if (portrait) WindowInsetsCompat.Type.statusBars() else WindowInsetsCompat.Type.systemBars()
-        val insets = ViewCompat.getRootWindowInsets(window.decorView)
         val status = WindowInsetsCompat.Type.statusBars()
         val nav = WindowInsetsCompat.Type.navigationBars()
+        if (!fullscreen) {
+            if (barMemory.recorded) {
+                if (barMemory.status) bars.show(status)
+                if (barMemory.navigation) bars.show(nav)
+                barMemory.recorded = false
+            }
+            return@LaunchedEffect
+        }
+        val portrait = displayMode == VideoDisplay.Portrait
+        val barTypes = if (portrait) status else WindowInsetsCompat.Type.systemBars()
         if (!barMemory.recorded) {
+            val insets = ViewCompat.getRootWindowInsets(window.decorView)
             barMemory.status = insets?.isVisible(status) != false
             barMemory.navigation = insets?.isVisible(nav) != false
             barMemory.recorded = true
         }
-        val behavior = bars.systemBarsBehavior
-        val prevLightNav = bars.isAppearanceLightNavigationBars
-        val orientation = activity.requestedOrientation
-        if (!multiWindow) {
-            activity.requestedOrientation = if (portrait) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        }
         bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         bars.isAppearanceLightNavigationBars = false
         bars.hide(barTypes)
+    }
+    DisposableEffect(activity) {
         onDispose {
-            if (!multiWindow) activity.requestedOrientation = orientation
-            bars.systemBarsBehavior = behavior
-            bars.isAppearanceLightNavigationBars = prevLightNav
-            if (barMemory.status) bars.show(status)
-            if (barMemory.navigation) bars.show(nav)
+            val host = activity ?: return@onDispose
+            val bars = WindowCompat.getInsetsController(host.window, host.window.decorView)
+            bars.systemBarsBehavior = barsBehavior
+            bars.isAppearanceLightNavigationBars = barsLightNav
+            if (barMemory.recorded) {
+                if (barMemory.status) bars.show(WindowInsetsCompat.Type.statusBars())
+                if (barMemory.navigation) bars.show(WindowInsetsCompat.Type.navigationBars())
+                barMemory.recorded = false
+            }
         }
     }
 
@@ -417,9 +430,10 @@ internal fun LivePlayer(
                             original = title,
                             active = translation.enabled(prefs),
                             prefs = prefs,
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Medium,
                             ),
+                            maxLines = 3,
                             selectable = true,
                         )
                         if (hasChat) {
@@ -470,7 +484,7 @@ internal fun LivePlayer(
 
 @Composable
 internal fun rememberRecordings(store: ProgressStore, enabled: Boolean, revision: Int): State<Result<List<JSONObject>>?> {
-    val running by LiveCaptureService.busy.collectAsState()
+    val running by LiveCaptureService.busy.collectAsStateWithLifecycle()
     return produceState<Result<List<JSONObject>>?>(null, store, enabled, running to revision) {
         if (!enabled) return@produceState
         do {
@@ -600,39 +614,50 @@ internal fun OfflineVideoPlayer(
 
     BackHandler(enabled = fullscreen) { displayMode = VideoDisplay.Inline }
 
-    DisposableEffect(activity, displayMode, multiWindow, windowFocusCount) {
-        if (!fullscreen || activity == null) {
-            barMemory.recorded = false
-            return@DisposableEffect onDispose {}
-        }
-        val window = activity.window
+    VideoOrientationKeeper(activity, displayMode, enabled = activity != null && !multiWindow)
+    val barsBehavior = remember(activity) {
+        activity?.let { WindowCompat.getInsetsController(it.window, it.window.decorView).systemBarsBehavior } ?: 0
+    }
+    val barsLightNav = remember(activity) {
+        activity?.let { WindowCompat.getInsetsController(it.window, it.window.decorView).isAppearanceLightNavigationBars } ?: false
+    }
+    LaunchedEffect(activity, displayMode, fullscreen, windowFocusCount) {
+        val host = activity ?: return@LaunchedEffect
+        val window = host.window
         val bars = WindowCompat.getInsetsController(window, window.decorView)
-        val portrait = displayMode == VideoDisplay.Portrait
-        val barTypes = if (portrait) WindowInsetsCompat.Type.statusBars() else WindowInsetsCompat.Type.systemBars()
-        val insets = ViewCompat.getRootWindowInsets(window.decorView)
         val status = WindowInsetsCompat.Type.statusBars()
         val nav = WindowInsetsCompat.Type.navigationBars()
+        if (!fullscreen) {
+            if (barMemory.recorded) {
+                if (barMemory.status) bars.show(status)
+                if (barMemory.navigation) bars.show(nav)
+                barMemory.recorded = false
+            }
+            return@LaunchedEffect
+        }
+        val portrait = displayMode == VideoDisplay.Portrait
+        val barTypes = if (portrait) status else WindowInsetsCompat.Type.systemBars()
         if (!barMemory.recorded) {
+            val insets = ViewCompat.getRootWindowInsets(window.decorView)
             barMemory.status = insets?.isVisible(status) != false
             barMemory.navigation = insets?.isVisible(nav) != false
             barMemory.recorded = true
         }
-        val behavior = bars.systemBarsBehavior
-        val prevLightNav = bars.isAppearanceLightNavigationBars
-        val orientation = activity.requestedOrientation
-        if (!multiWindow) {
-            activity.requestedOrientation = if (portrait) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        }
         bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         bars.isAppearanceLightNavigationBars = false
         bars.hide(barTypes)
+    }
+    DisposableEffect(activity) {
         onDispose {
-            if (!multiWindow) activity.requestedOrientation = orientation
-            bars.systemBarsBehavior = behavior
-            bars.isAppearanceLightNavigationBars = prevLightNav
-            if (barMemory.status) bars.show(status)
-            if (barMemory.navigation) bars.show(nav)
+            val host = activity ?: return@onDispose
+            val bars = WindowCompat.getInsetsController(host.window, host.window.decorView)
+            bars.systemBarsBehavior = barsBehavior
+            bars.isAppearanceLightNavigationBars = barsLightNav
+            if (barMemory.recorded) {
+                if (barMemory.status) bars.show(WindowInsetsCompat.Type.statusBars())
+                if (barMemory.navigation) bars.show(WindowInsetsCompat.Type.navigationBars())
+                barMemory.recorded = false
+            }
         }
     }
 
@@ -752,7 +777,7 @@ internal fun RecordingEntry(
     val id = row.getString("id")
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val running by LiveCaptureService.busy.collectAsState()
+    val running by LiveCaptureService.busy.collectAsStateWithLifecycle()
     val active = (row.optString("source") to row.optString("work")) in running
     val unavailable = row.optBoolean("unavailable")
     val parts = row.optJSONArray("volumes")

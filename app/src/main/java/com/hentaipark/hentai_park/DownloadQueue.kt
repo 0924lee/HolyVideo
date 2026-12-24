@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
@@ -78,7 +79,7 @@ internal fun DownloadQueue(prefs: ReaderPreferences, catalog: List<LibraryWork>?
     val manager = remember(context) { context.getSystemService(ConnectivityManager::class.java) }
     val wifiOnly = prefs.downloadWifiOnly
     // 由网络回调发布初始值和变化，避免在每次重组时通过 Binder 重查网络。
-    val online by remember(manager, wifiOnly) { manager.connectivity(wifiOnly) }.collectAsState(false)
+    val online by remember(manager, wifiOnly) { manager.connectivity(wifiOnly) }.collectAsStateWithLifecycle(false)
     val workKeys = remember(catalog) {
         catalog?.asSequence()?.filter {
             (it.downloadStatus == 0 || it.downloadStatus == 1) && it.pendingDeletion == null && !it.invalidDownload

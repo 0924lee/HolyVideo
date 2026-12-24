@@ -303,7 +303,7 @@ internal fun ReaderPageImage(
                     Spacer(Modifier.height(10.dp))
                     Text(
                         text = (index + 1).toString(),
-                        style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                         color = foreground.copy(alpha = 0.45f),
                     )
                 }

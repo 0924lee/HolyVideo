@@ -1197,7 +1197,7 @@ private fun CmsSourceHome(
             contentPadding = PaddingValues(top = bar, bottom = 20.dp + navBottom),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            item {
+            item(key = "cms-home-header", contentType = "cms-home-header") {
                 Column(Modifier.padding(horizontal = HolyPageGutterDp.dp)) {
                     Column(
                         Modifier.onSizeChanged { size ->
@@ -1237,13 +1237,13 @@ private fun CmsSourceHome(
                 }
             }
             if (!suggesting && error.isNotBlank() && rails.isEmpty() && !loading) {
-                item {
+                item(key = "cms-home-error", contentType = "cms-home-error") {
                     CmsVerifyErrorCard(error = error, onRetry = onRetry, onVerify = onVerify)
                 }
             }
             if (!suggesting) {
                 rails.forEach { row ->
-                    item(key = row.rail.kind.name + row.rail.id) {
+                    item(key = row.rail.kind.name + row.rail.id, contentType = "cms-home-rail") {
                         CmsRailBlock(row, previews, pluginCatalog, warmCatalog, reload, onOpenRail, onOpenDetail, onOpenTag)
                     }
                 }
@@ -1368,7 +1368,7 @@ private fun CmsRailBlock(
                 items(row.items.size, key = { index ->
                     val item = row.items[index]
                     item.vodId.ifBlank { item.name } + index
-                }) { index ->
+                }, contentType = { "cms-shelf-card" }) { index ->
                     val item = row.items[index]
                     CmsCoverCell(
                         item,
@@ -1514,7 +1514,11 @@ private fun CmsPosterGrid(
                 )
             }
         }
-        itemsIndexed(rows, key = { index, item -> CmsSearchMerge.gridKey(item, index) }) { _, item ->
+        itemsIndexed(
+            rows,
+            key = { index, item -> CmsSearchMerge.gridKey(item, index) },
+            contentType = { _, _ -> "cms-poster-card" },
+        ) { _, item ->
             CmsCoverCell(
                 item,
                 previews,
@@ -1702,7 +1706,7 @@ private fun ColumnScope.CmsAuthorBoard(
         }
         when {
             people.isNotEmpty() -> sections.forEachIndexed { sectionIndex, (title, rows) ->
-                item(key = "author-section\u0001$sectionIndex\u0001$title") {
+                item(key = "author-section\u0001$sectionIndex\u0001$title", contentType = "cms-author-section") {
                     CmsDirectoryCard(palette) {
                         // Group names come from the payload. An ungrouped list gets the design's "全部作者",
                         // even when the page also has named groups.
@@ -1905,7 +1909,7 @@ private fun ColumnScope.CmsTagBoard(
             directory.missing && groups.isEmpty() -> item { CmsDirectoryMessage("这个源没有标签目录。", onRetry) }
             groups.isEmpty() -> item { CmsDirectoryMessage("这里还没有标签。", onRetry) }
             else -> groups.forEachIndexed { groupIndex, group ->
-                item {
+                item(key = "tag-group\u0001$groupIndex\u0001${group.title}", contentType = "cms-tag-group") {
                     CmsDirectoryCard(palette) {
                         Row(
                             Modifier.fillMaxWidth().padding(start = 16.dp, end = 18.dp, top = 16.dp),
@@ -2080,6 +2084,7 @@ private fun CmsDirectoryMessage(text: String, onRetry: () -> Unit, onVerify: (()
 private fun CmsDoorBoard(doors: List<CmsDoor>, onOpen: (CmsDoor) -> Unit) {
     val measurer = rememberTextMeasurer()
     val textStyle = MiuixTheme.textStyles.button
+    val density = LocalDensity.current
     var cursor = 0
     Column(
         Modifier.fillMaxWidth().padding(top = 12.dp),
@@ -2090,7 +2095,7 @@ private fun CmsDoorBoard(doors: List<CmsDoor>, onOpen: (CmsDoor) -> Unit) {
             cursor += count
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val cellWidth = (maxWidth - 8.dp * (count - 1)) / count
-                val inline = with(LocalDensity.current) {
+                val inline = with(density) {
                     row.all { door ->
                         val textWidth = measurer.measure(door.label, style = textStyle, maxLines = 1).size.width.toDp()
                         textWidth + 46.dp <= cellWidth
@@ -2625,7 +2630,11 @@ fun CmsDetailScreen(
                             }
                         }
                         if (plugin && shown.bodyImages.isNotEmpty()) {
-                            items(shown.bodyImages.size) { index ->
+                            items(
+                                shown.bodyImages.size,
+                                key = { index -> "cms-body-image/$index" },
+                                contentType = { "cms-body-image" },
+                            ) { index ->
                                 Box(Modifier.graphicsLayer { alpha = tabFade.value }.padding(horizontal = HolyPageGutterDp.dp, vertical = 8.dp)) {
                                     CmsBodyImage(place.cmsCatalogId, shown.bodyImages[index])
                                 }
@@ -2670,7 +2679,11 @@ fun CmsDetailScreen(
                         }
                         val span = if (showAll || active == null) 0 until episodes.size else active
                         val rowCount = (span.count() + CmsEpisodeGrid.COLUMNS - 1) / CmsEpisodeGrid.COLUMNS
-                        items(rowCount) { row ->
+                        items(
+                            rowCount,
+                            key = { row -> "cms-episode-row/$line/${span.first}-${span.last}/$row" },
+                            contentType = { "cms-episode-row" },
+                        ) { row ->
                             Row(
                                 Modifier.graphicsLayer { alpha = tabFade.value }.fillMaxWidth().padding(horizontal = HolyPageGutterDp.dp, vertical = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2713,7 +2726,11 @@ fun CmsDetailScreen(
                     }
                     CmsDetailTab.Related -> {
                         val relatedRows = shown.related.chunked(2)
-                        items(relatedRows.size) { index ->
+                        items(
+                            relatedRows.size,
+                            key = { index -> "cms-related-row/$index/${relatedRows[index].joinToString("|") { it.vodId.ifBlank { it.name } }}" },
+                            contentType = { "cms-related-row" },
+                        ) { index ->
                             val pair = relatedRows[index]
                             Row(
                                 Modifier.graphicsLayer { alpha = tabFade.value }.fillMaxWidth().padding(horizontal = HolyPageGutterDp.dp, vertical = 6.dp),
@@ -2914,16 +2931,17 @@ private fun CmsHeroCover(
     modifier: Modifier,
 ) {
     var missed by remember(covers, catalogId) { mutableStateOf(false) }
+    val density = LocalDensity.current
     BoxWithConstraints(modifier) {
     val widthPx = if (maxWidth == Dp.Infinity) {
         CoverDecode.MAX_PX
     } else {
-        with(LocalDensity.current) { maxWidth.roundToPx() }
+        with(density) { maxWidth.roundToPx() }
     }
     val heightPx = if (maxHeight == Dp.Infinity) {
         widthPx
     } else {
-        with(LocalDensity.current) { maxHeight.roundToPx() }
+        with(density) { maxHeight.roundToPx() }
     }
     val aspect = if (heightPx <= 0) 1f else widthPx.toFloat() / heightPx.toFloat()
     val box = CoverDecode.box(widthPx, aspect)
@@ -3589,9 +3607,10 @@ private fun CmsCoverCell(
     var missed by remember(covers, pluginCatalog, reload) { mutableStateOf(false) }
     val context = LocalContext.current
     val app = context.applicationContext as HolyVideoApp
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     BoxWithConstraints(modifier) {
-    val widthPx = if (maxWidth == Dp.Infinity) 360 else with(LocalDensity.current) { maxWidth.roundToPx() }
+    val widthPx = if (maxWidth == Dp.Infinity) 360 else with(density) { maxWidth.roundToPx() }
     val box = CoverDecode.box(widthPx, frame)
     val painted = rememberPluginPaint(
         pluginCatalog,
@@ -3879,7 +3898,7 @@ private fun CmsSearchHistoryBlock(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(end = 4.dp),
         ) {
-            items(words, key = { it }) { word ->
+            items(words, key = { it }, contentType = { "cms-history-word" }) { word ->
                 CmsSearchHistoryChip(word) { onPick(word) }
             }
         }

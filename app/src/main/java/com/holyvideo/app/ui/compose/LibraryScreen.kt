@@ -613,14 +613,24 @@ internal fun launcherGlyph(source: Bitmap): Bitmap {
     return copy
 }
 
+private val emptyLibraryGlyph = java.util.concurrent.atomic.AtomicReference<ImageBitmap?>(null)
+
+/** Decode and process once off the main thread; the first frame falls back to the old synchronous decode. */
+internal fun prewarmEmptyLibraryGlyph(context: android.content.Context): ImageBitmap? {
+    emptyLibraryGlyph.get()?.let { return it }
+    val prepared = BitmapFactory.decodeResource(context.resources, R.drawable.ic_launcher_monochrome)
+        ?.let { launcherGlyph(it).asImageBitmap() }
+    if (prepared != null) emptyLibraryGlyph.compareAndSet(null, prepared)
+    return emptyLibraryGlyph.get()
+}
+
 @Composable
 internal fun EmptyLibraryMark() {
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
     val context = LocalContext.current
     val glyph = remember {
-        BitmapFactory.decodeResource(context.resources, R.drawable.ic_launcher_monochrome)
-            ?.let { launcherGlyph(it).asImageBitmap() }
+        prewarmEmptyLibraryGlyph(context)
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val wanted = emptyLibraryMarkSize(maxWidth)

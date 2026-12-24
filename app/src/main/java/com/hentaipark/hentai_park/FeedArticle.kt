@@ -183,7 +183,11 @@ internal fun FeedArticle(
                     }
                     Spacer(Modifier.height(ParkGap.l))
                 }
-                itemsIndexed(blocks) { _, block ->
+                itemsIndexed(
+                    blocks,
+                    key = { index, _ -> "article-block/$index" },
+                    contentType = { _, block -> "article-block-${block.optString("type")}" },
+                ) { _, block ->
                     when (val type = block.optString("type")) {
                         "text" -> {
                             RemoteText(block.optString("text"), translating, prefs, bodyStyle, selectable = true)

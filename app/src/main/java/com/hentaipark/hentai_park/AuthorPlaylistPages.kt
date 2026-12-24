@@ -132,7 +132,7 @@ internal fun AuthorVideos(store: ProgressStore, prefs: ReaderPreferences, source
                 linkHeader = {
                     val saved = playlists.lists[source to url]?.visible(prefs)
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        Text(author, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                        Text(author, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
                         if (saved != null) PlaylistPosition(store, prefs, saved)
                         if (collection != null || failure != null)
                             Text(prefs.tr("已找到 {count} 条视频", mapOf("count" to count.toString())))

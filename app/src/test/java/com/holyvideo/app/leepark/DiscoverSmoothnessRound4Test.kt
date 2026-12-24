@@ -1,5 +1,6 @@
 package com.holyvideo.app.leepark
 
+import android.os.Looper
 import com.hentaipark.hentai_park.DiscoverShelfSlot
 import com.hentaipark.hentai_park.HomeFeed
 import kotlinx.coroutines.CompletableDeferred
@@ -7,6 +8,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -15,11 +17,18 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = android.app.Application::class)
 class DiscoverSmoothnessRound4Test {
+    /** HomeFeed 状态为 Compose Snapshot 状态，用例结束前排空主线程调度，避免污染后续 Compose 用例。 */
+    @After
+    fun flushComposeSnapshotDispatch() {
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
     private class Entry : JSONObject() {
         var reads = 0
         override fun optJSONArray(name: String): JSONArray? {

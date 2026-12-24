@@ -44,45 +44,55 @@ internal class SiteDisplayOrder {
         return output
     }
 
-    suspend fun measure(context: Context) = coroutineScope {
+    private suspend fun probe(context: Context, site: JSONObject): Result {
+        val id = site.getString("key")
+        return withTimeoutOrNull(8_000) {
+            val start = SystemClock.elapsedRealtime()
+            try {
+                val args = site.entryArguments() ?: return@withTimeoutOrNull Result(1)
+                sourceCall(context) { s, r ->
+                    val response = s.browse(id, BrowseMethod.FEED, args, r)
+                    try {
+                        if (response.confirmation != null) Result(1)
+                        else {
+                            val document = JSONObject(requireNotNull(response.content))
+                            if (document.optJSONArray("items") == null && document.optJSONArray("sections") == null)
+                                throw org.json.JSONException("invalid feed")
+                            Result(0, SystemClock.elapsedRealtime() - start)
+                        }
+                    } finally { response.confirmation?.close() }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: SourceFailure.LoginRequired) { Result(1) }
+            catch (_: SourceFailure.Configuration) { Result(1) }
+            catch (_: SourceFailure.Cancelled) { Result(1) }
+            catch (_: SourceFailure.ConfirmationRequired) { Result(1) }
+            catch (_: SourceFailure.Unsupported) { Result(1) }
+            catch (error: Exception) { RuntimeJournal.sourceFailure(RuntimeJournal.Event.SourceProbe, error); Result(2) }
+        } ?: Result(2).also { RuntimeJournal.record(RuntimeJournal.Event.SourceProbe, RuntimeJournal.Code.TIMEOUT) }
+    }
+
+    suspend fun measure(context: Context, concurrency: Int = 12) = coroutineScope {
         done = 0
         total = 0
         val sites = JSONArray(sourceCall(context) { s,r -> s.discoverySources(r) }).objects()
             .filter { it.isOrdinarySite() && !it.optBoolean("unavailable") }
         total = sites.size
-        val slots = Semaphore(12)
+        val slots = Semaphore(concurrency.coerceIn(1, 32))
         val records = sites.map { site -> async {
             val id = site.getString("key")
-            val value = slots.withPermit {
-                withTimeoutOrNull(8_000) {
-                    val start = SystemClock.elapsedRealtime()
-                    try {
-                        val args = site.entryArguments() ?: return@withTimeoutOrNull Result(1)
-                        sourceCall(context) { s,r ->
-                            val response = s.browse(id, BrowseMethod.FEED, args, r)
-                            try {
-                                if (response.confirmation != null) Result(1)
-                                else {
-                                    val document = JSONObject(requireNotNull(response.content))
-                                    if (document.optJSONArray("items") == null && document.optJSONArray("sections") == null)
-                                        throw org.json.JSONException("invalid feed")
-                                    Result(0, SystemClock.elapsedRealtime() - start)
-                                }
-                            } finally { response.confirmation?.close() }
-                        }
-                    } catch (e: CancellationException) { throw e }
-                    catch (_: SourceFailure.LoginRequired) { Result(1) }
-                    catch (_: SourceFailure.Configuration) { Result(1) }
-                    catch (_: SourceFailure.Cancelled) { Result(1) }
-                    catch (_: SourceFailure.ConfirmationRequired) { Result(1) }
-                    catch (_: SourceFailure.Unsupported) { Result(1) }
-                    catch (error: Exception) { RuntimeJournal.sourceFailure(RuntimeJournal.Event.SourceProbe, error); Result(2) }
-                } ?: Result(2).also { RuntimeJournal.record(RuntimeJournal.Event.SourceProbe, RuntimeJournal.Code.TIMEOUT) }
-            }
+            val value = slots.withPermit { probe(context, site) }
             done++
             id to value
         } }.awaitAll()
         ensureActive()
         results = records.toMap()
+    }
+
+    /** 单站测速：把结果写回本次运行的临时测速表，卡片侧延迟胶囊会同步刷新。 */
+    suspend fun measureSite(context: Context, site: JSONObject): Result {
+        val value = probe(context, site)
+        results = results + (site.getString("key") to value)
+        return value
     }
 }

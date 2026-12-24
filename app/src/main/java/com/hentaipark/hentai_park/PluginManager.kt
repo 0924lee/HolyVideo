@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import com.holyvideo.app.leepark.miuix3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -274,27 +275,34 @@ internal fun PluginManager(prefs:ReaderPreferences,initial:List<PluginChange>,le
         revision++
     }
     offer?.let {candidate->
-        PluginReview(prefs,candidate,busy,message,{offer=null}) {
+        PluginReview(prefs,candidate,busy,message,cancel = {offer=null}, confirm = {
             work {
                 sourceCall(context){s,r->s.applyPluginChange(context, candidate, r)}
                 prefs.displayOrder.clear()
                 offer=null;changes=emptyList();revision++
             }
-        }
+        })
     }
 }
 
 @Composable
 internal fun PluginReview(prefs: ReaderPreferences, candidate: PluginOffer, busy: Boolean,
                           message: String?, cancel: () -> Unit, confirm: () -> Unit) {
+    PluginReview(prefs, candidate, busy, message, cancel, confirm, false)
+}
+
+@Composable
+internal fun PluginReview(prefs: ReaderPreferences, candidate: PluginOffer, busy: Boolean,
+                          message: String?, cancel: () -> Unit, confirm: () -> Unit, embedded: Boolean) {
         val info=remember(candidate){JSONObject(candidate.description())}
         val manifest=info.optJSONObject("manifest")
         val old=info.optJSONObject("existing")
         val withdraw=info.optBoolean("withdrawn")
         val reset=info.optBoolean("resetPrivateState")
         val action=when { info.optBoolean("personal")->"卸载";withdraw->"移除";info.optString("origin")=="builtin"->"恢复内置版本";else->"安装" }
-        AlertDialog(onDismissRequest={if(!busy)cancel()},title={Text(manifest?.optString("name") ?: old?.optString("key").orEmpty())},
-            text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        val title = manifest?.optString("name") ?: old?.optString("key").orEmpty()
+        val body: @Composable () -> Unit = {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 val key = manifest?.optString("key").orEmpty().ifBlank { old?.optString("key").orEmpty() }
                 if (key.isNotEmpty()) ReviewField(key)
                 if(reset) Text(prefs.tr("无法核实文件来源。替换后将清除该站点的设置、登录信息、Cookie 和私有数据，需重新登录。书库、阅读进度和下载会保留。"),color=MaterialTheme.colorScheme.error)
@@ -315,15 +323,34 @@ internal fun PluginReview(prefs: ReaderPreferences, candidate: PluginOffer, busy
                 }
                 if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 message?.let{Text(prefs.tr(it))}
-            }},dismissButton={TextButton(enabled=!busy,onClick=cancel){Text(prefs.tr("取消"))}},
-            confirmButton={
+            }
+        }
+        val buttons: @Composable () -> Unit = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(enabled=!busy,onClick=cancel){Text(prefs.tr("取消"))}
                 if(reset) Button(enabled=!busy,onClick=confirm,colors=ButtonDefaults.buttonColors(
                     containerColor=MaterialTheme.colorScheme.error,contentColor=MaterialTheme.colorScheme.onError
                 )){Text(prefs.tr("替换并重置"))}
                 else Button(enabled=!busy,onClick=confirm){Text(prefs.tr(action))}
-            })
+            }
+        }
+        if (embedded) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                body()
+                buttons()
+            }
+        } else {
+            AlertDialog(onDismissRequest={if(!busy)cancel()},title={Text(title)},text={body()},
+                dismissButton={TextButton(enabled=!busy,onClick=cancel){Text(prefs.tr("取消"))}},
+                confirmButton={
+                    if(reset) Button(enabled=!busy,onClick=confirm,colors=ButtonDefaults.buttonColors(
+                        containerColor=MaterialTheme.colorScheme.error,contentColor=MaterialTheme.colorScheme.onError
+                    )){Text(prefs.tr("替换并重置"))}
+                    else Button(enabled=!busy,onClick=confirm){Text(prefs.tr(action))}
+                })
+        }
 }
-
 
 @Composable
 private fun ReviewField(value: String) {
@@ -380,7 +407,7 @@ internal fun PluginMaintenance(source:String,prefs:ReaderPreferences,leave:()->U
     }
     if(offer==null) error?.let{Failure(it,prefs::tr){attempt++}}
     offer?.let { chosen->
-        PluginReview(prefs,chosen,active,error,{offer=null}) {
+        PluginReview(prefs, chosen, active, error, cancel = {offer=null}, confirm = {
             active=true
             scope.launch {
                 try {
@@ -392,6 +419,6 @@ internal fun PluginMaintenance(source:String,prefs:ReaderPreferences,leave:()->U
                 catch(_:Exception){error="站点加载失败，请重试"}
                 finally{active=false}
             }
-        }
+        })
     }
 }

@@ -45,8 +45,8 @@ internal class ReaderPreferences(activity: Activity, internal val store: Progres
     val displayOrder = SiteDisplayOrder()
     private val file = File(activity.filesDir, "park/settings.json")
     val authorPlaylists = AuthorPlaylistStore(File(file.parentFile, "author_playlists.json"))
-    private val data = if (file.exists()) JSONObject(file.readText()) else JSONObject()
-    fun lastLibraryCheck(): Long = if (file.exists()) JSONObject(file.readText()).optLong("lastLibraryUpdate") else 0
+    private val data = ParkSettingsCache.read(file)
+    fun lastLibraryCheck(): Long = ParkSettingsCache.read(file).optLong("lastLibraryUpdate")
     val fullOnboarding = !data.optBoolean("onboarded") && (data.length() == 0 || data.optBoolean("adultConfirmed"))
     var redactedLogs by mutableStateOf(data.optString("logMode") == "redacted")
         private set
@@ -112,6 +112,13 @@ internal class ReaderPreferences(activity: Activity, internal val store: Progres
     suspend fun updateSourceChecks(enabled:Boolean) {
         save("autoSourceUpdates",enabled)
         autoSourceUpdates=enabled
+    }
+    var probeConcurrency by mutableIntStateOf(data.optInt("siteProbeConcurrency", 12).coerceIn(2, 32))
+        private set
+    suspend fun updateProbeConcurrency(value: Int) {
+        val next = value.coerceIn(2, 32)
+        save("siteProbeConcurrency", next)
+        probeConcurrency = next
     }
     var confirmed by mutableStateOf(data.optBoolean("adultConfirmed"))
         private set
@@ -617,7 +624,10 @@ internal class ReaderPreferences(activity: Activity, internal val store: Progres
         backupKeep=count
     }
     private suspend fun save(key: String,value: Any) {
-        withContext(Dispatchers.IO) { store.savePreference(key, value.toString()) }
+        withContext(Dispatchers.IO) {
+            store.savePreference(key, value.toString())
+            ParkSettingsCache.invalidate(file)
+        }
     }
 }
 

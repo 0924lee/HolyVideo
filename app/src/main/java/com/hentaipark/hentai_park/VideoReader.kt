@@ -1596,40 +1596,68 @@ private fun ChapterVideo(store:ProgressStore,work:LibraryWork,chapter:OfflineCha
             if (displayMode != desired) changeDisplay(desired)
         }
     }
-    DisposableEffect(activity, displayMode, multiWindow, windowFocusCount) {
-        if (!fullscreen || activity == null) {
-            barMemory.recorded = false
-            return@DisposableEffect onDispose {}
-        }
-        val window = activity.window
+    // 方向只跟随 displayMode；窗口焦点变化只用于重新隐藏系统栏，不能触发方向还原。
+    val rotate = web == null && !multiWindow
+    VideoOrientationKeeper(activity, displayMode, enabled = rotate)
+    val barsBehavior = remember(activity) {
+        activity?.let {
+            androidx.core.view.WindowCompat.getInsetsController(it.window, it.window.decorView).systemBarsBehavior
+        } ?: 0
+    }
+    val barsLightNav = remember(activity) {
+        activity?.let {
+            androidx.core.view.WindowCompat.getInsetsController(it.window, it.window.decorView).isAppearanceLightNavigationBars
+        } ?: false
+    }
+    LaunchedEffect(activity, displayMode, fullscreen, windowFocusCount) {
+        val host = activity ?: return@LaunchedEffect
+        val window = host.window
         val bars = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
-        val portrait = displayMode == VideoDisplay.Portrait
-        val barTypes = if (portrait) androidx.core.view.WindowInsetsCompat.Type.statusBars()
-            else androidx.core.view.WindowInsetsCompat.Type.systemBars()
-        val insets = androidx.core.view.ViewCompat.getRootWindowInsets(window.decorView)
         val status = androidx.core.view.WindowInsetsCompat.Type.statusBars()
         val nav = androidx.core.view.WindowInsetsCompat.Type.navigationBars()
+        if (!fullscreen) {
+            if (barMemory.recorded) {
+                if (barMemory.status) bars.show(status)
+                if (barMemory.navigation) bars.show(nav)
+                barMemory.recorded = false
+            }
+            return@LaunchedEffect
+        }
         // 横竖屏全屏互切时，上一形态刚请求显示的系统栏尚未反映到窗口状态，只能沿用进入全屏前的记录。
         if (!barMemory.recorded) {
+            val insets = androidx.core.view.ViewCompat.getRootWindowInsets(window.decorView)
             barMemory.status = insets?.isVisible(status) != false
             barMemory.navigation = insets?.isVisible(nav) != false
             barMemory.recorded = true
         }
-        val behavior = bars.systemBarsBehavior
-        val prevLightNav = bars.isAppearanceLightNavigationBars
-        val orientation = activity.requestedOrientation
-        val rotate = web == null && !multiWindow
-        if (rotate) activity.requestedOrientation = if (portrait) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         bars.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         bars.isAppearanceLightNavigationBars = false
-        bars.hide(barTypes)
+        if (displayMode == VideoDisplay.Portrait) {
+            bars.hide(status)
+            bars.show(nav)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                window.isNavigationBarContrastEnforced = false
+            }
+            if (android.os.Build.VERSION.SDK_INT < 35) {
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = android.graphics.Color.BLACK
+            }
+        } else {
+            bars.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+    }
+    DisposableEffect(activity) {
         onDispose {
-            if (rotate) activity.requestedOrientation = orientation
-            bars.systemBarsBehavior = behavior
-            bars.isAppearanceLightNavigationBars = prevLightNav
-            if (barMemory.status) bars.show(status)
-            if (barMemory.navigation) bars.show(nav)
+            val host = activity ?: return@onDispose
+            val window = host.window
+            val bars = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+            bars.systemBarsBehavior = barsBehavior
+            bars.isAppearanceLightNavigationBars = barsLightNav
+            if (barMemory.recorded) {
+                if (barMemory.status) bars.show(androidx.core.view.WindowInsetsCompat.Type.statusBars())
+                if (barMemory.navigation) bars.show(androidx.core.view.WindowInsetsCompat.Type.navigationBars())
+                barMemory.recorded = false
+            }
         }
     }
     fun save(): Deferred<Boolean>? {
@@ -1871,8 +1899,8 @@ private fun ChapterVideo(store:ProgressStore,work:LibraryWork,chapter:OfflineCha
         ) {
             ParkBackButton(prefs) { leave(back) }
             Box(Modifier.weight(1f)) {
-                RemoteText(work.title, translation.enabled(prefs), prefs, MaterialTheme.typography.titleLarge.copy(
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), maxLines = 1)
+                RemoteText(work.title, translation.enabled(prefs), prefs, MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), maxLines = 1)
             }
             PageTranslationAction(prefs, translation, true) { translation = it }
             queue?.let { ParkTool(it.label, onClick = it.open) }
@@ -1902,9 +1930,10 @@ private fun ChapterVideo(store:ProgressStore,work:LibraryWork,chapter:OfflineCha
                     work.title,
                     activeTranslation,
                     prefs,
-                    MaterialTheme.typography.titleLarge.copy(
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
                     ),
+                    maxLines = 3,
                     selectable = true,
                 )
                 val authors = remember(detail) {

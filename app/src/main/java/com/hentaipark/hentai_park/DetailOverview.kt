@@ -39,8 +39,9 @@ internal fun DetailOverview(item: JSONObject, preview: JSONObject?, site: JSONOb
     }
     val info: @Composable ()->Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(ParkGap.s)) {
-            val heading = if (phone) MaterialTheme.typography.titleLarge.copy(lineHeight=1.3.em) else MaterialTheme.typography.headlineSmall
-            RemoteText(title,translating,prefs,heading.copy(fontWeight=FontWeight.SemiBold))
+            // 与宿主详情标题层级对齐：20sp 中等字重，不再用 24sp 粗体与 1.3em 行高撑成多行文字墙。
+            val heading = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium)
+            RemoteText(title, translating, prefs, heading, maxLines = 3)
             val subtitle=item.optString("subtitle").ifBlank { preview?.optString("subtitle").orEmpty() }
             if(subtitle.isNotBlank() && subtitle!=title) RemoteText(subtitle,translating,prefs,MaterialTheme.typography.bodyMedium)
             val name=site.optString("name")

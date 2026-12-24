@@ -20,6 +20,7 @@ class ParkApplication : Application() {
 internal fun installParkProcess(context: android.content.Context) {
     run {
         bypassLoopbackProxy()
+        ParkSettingsCache.prewarm(context)
         NativeCrashLog.install(context)
         RuntimeJournal.start(context)
         // 默认日志会拼接完整的异常栈、媒体地址和本地路径。

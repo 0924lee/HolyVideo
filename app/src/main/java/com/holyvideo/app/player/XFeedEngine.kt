@@ -205,6 +205,7 @@ internal class XFeedEngine(
         val runtime = runtimes[slot]
         runtime.player?.let { return it }
         if (!cacheAcquired) {
+            playbackCacheConfig.ensureConfigured()
             val cache = try {
                 ExoSourceManager.acquireCacheSingleInstance(appContext, null)
             } catch (_: Exception) {

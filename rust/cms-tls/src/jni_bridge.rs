@@ -13,6 +13,7 @@ use crate::engine::{self, Fail, Proxy, Request, Roots};
 
 struct Session {
     reader: engine::Live,
+    read_buf: Vec<u8>,
 }
 
 fn sessions() -> &'static Mutex<HashMap<i64, Arc<Mutex<Session>>>> {
@@ -34,7 +35,9 @@ fn java_strings(env: &mut JNIEnv, values: &JObjectArray) -> Vec<String> {
     let mut out = Vec::with_capacity(len as usize);
     for index in 0..len {
         let Ok(item) = env.get_object_array_element(values, index) else { continue };
-        let text = env.get_string(&JString::from(item)).map(|value| value.into()).unwrap_or_default();
+        let item = env.auto_local(item);
+        let jstr: &JString = (&*item).into();
+        let text = env.get_string(jstr).map(|value| value.into()).unwrap_or_default();
         out.push(text);
     }
     out
@@ -42,6 +45,18 @@ fn java_strings(env: &mut JNIEnv, values: &JObjectArray) -> Vec<String> {
 
 fn return_string(env: &mut JNIEnv, text: String) -> jstring {
     env.new_string(text).map(|value| value.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+fn read_slice(buf: &mut Vec<u8>, len: usize) -> &mut [u8] {
+    if buf.len() < len {
+        buf.resize(len, 0);
+    }
+    &mut buf[..len]
+}
+
+fn bytes_as_i8(bytes: &[u8]) -> &[i8] {
+    // u8 and i8 have identical size (1) and alignment (1).
+    unsafe { std::slice::from_raw_parts(bytes.as_ptr() as *const i8, bytes.len()) }
 }
 
 #[no_mangle]
@@ -138,7 +153,7 @@ fn open_session(
     }
     sessions().lock().map_err(|_| Fail::new(engine::FailKind::Connect))?.insert(
         id,
-        Arc::new(Mutex::new(Session { reader: opened })),
+        Arc::new(Mutex::new(Session { reader: opened, read_buf: Vec::new() })),
     );
     Ok(encoded)
 }
@@ -204,12 +219,14 @@ pub extern "system" fn Java_com_holyvideo_app_cms_CmsRustls_nativeRead<'local>(
         Ok(value) => value,
         Err(_) => return -1,
     };
-    let mut tmp = vec![0u8; length as usize];
-    match locked.reader.read(&mut tmp) {
+    let requested = length as usize;
+    let session = &mut *locked;
+    let slice = read_slice(&mut session.read_buf, requested);
+    match session.reader.read(slice) {
         Ok(0) => -1,
         Ok(size) => {
-            let bytes = tmp[..size].iter().map(|byte| *byte as i8).collect::<Vec<_>>();
-            if env.set_byte_array_region(&buffer, offset, &bytes).is_err() {
+            let bytes = bytes_as_i8(&session.read_buf[..size]);
+            if env.set_byte_array_region(&buffer, offset, bytes).is_err() {
                 let _ = env.throw_new("java/io/IOException", "read");
                 return -1;
             }
@@ -230,5 +247,40 @@ pub extern "system" fn Java_com_holyvideo_app_cms_CmsRustls_nativeClose<'local>(
 ) {
     if let Ok(mut map) = sessions().lock() {
         map.remove(&handle);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{bytes_as_i8, read_slice};
+
+    #[test]
+    fn read_slice_reuses_buffer_capacity_and_preserves_bytes() {
+        let mut buf = Vec::new();
+        let first_ptr;
+        let first_cap;
+        {
+            let first = read_slice(&mut buf, 8);
+            assert_eq!(first.len(), 8);
+            first.copy_from_slice(&[0, 1, 127, 128, 200, 254, 255, 42]);
+        }
+        first_ptr = buf.as_ptr();
+        first_cap = buf.capacity();
+        let second = read_slice(&mut buf, 4);
+        assert_eq!(second.len(), 4);
+        assert_eq!(buf.as_ptr(), first_ptr);
+        assert_eq!(buf.capacity(), first_cap);
+        let raw: Vec<u8> = bytes_as_i8(&buf[..8]).iter().map(|v| *v as u8).collect();
+        assert_eq!(raw, vec![0, 1, 127, 128, 200, 254, 255, 42]);
+        assert_eq!(bytes_as_i8(&buf[..8]).len(), 8);
+        // Grow once, then shrink requests must not reallocate or truncate capacity.
+        {
+            let grown = read_slice(&mut buf, 32);
+            assert_eq!(grown.len(), 32);
+        }
+        let grown_ptr = buf.as_ptr();
+        let third = read_slice(&mut buf, 16);
+        assert_eq!(third.len(), 16);
+        assert_eq!(buf.as_ptr(), grown_ptr);
     }
 }

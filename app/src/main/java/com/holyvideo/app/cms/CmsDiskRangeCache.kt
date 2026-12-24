@@ -8,6 +8,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.LinkedHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -34,24 +35,45 @@ internal object CmsDiskRangeCache {
 
     private val lock = Any()
     private val ready = AtomicBoolean(false)
-    private var root: File? = null
-    private var blobDir: File? = null
+    @Volatile private var root: File? = null
+    @Volatile private var blobDir: File? = null
     private val order = LinkedHashMap<String, Meta>(64, 0.75f, true)
     private var totalBytes = 0L
+    private var initScheduled = false
+    @Volatile private var loaded = CountDownLatch(1)
+    @Volatile private var writerThread: Thread? = null
     private val writer = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "cms-disk-range").apply { isDaemon = true }
+        Thread(r, "cms-disk-range").apply {
+            isDaemon = true
+            writerThread = this
+        }
     }
 
+    /**
+     * Starts index recovery on the background writer. Public cache operations wait for it
+     * before touching [order], while [init] returns without blocking Application startup.
+     */
     fun init(context: Context) {
+        val dir: File
+        val blobs: File
         synchronized(lock) {
-            if (ready.get()) return
-            val dir = File(context.applicationContext.filesDir, "cms-play-cache")
-            val blobs = File(dir, "blobs")
-            if (!blobs.exists()) blobs.mkdirs()
+            if (initScheduled) return
+            initScheduled = true
+            dir = File(context.applicationContext.filesDir, "cms-play-cache")
+            blobs = File(dir, "blobs")
             root = dir
             blobDir = blobs
-            loadIndexLocked()
-            ready.set(true)
+        }
+        writer.execute {
+            try {
+                synchronized(lock) {
+                    if (!blobs.exists()) blobs.mkdirs()
+                    loadIndexLocked()
+                    ready.set(true)
+                }
+            } finally {
+                loaded.countDown()
+            }
         }
     }
 
@@ -59,8 +81,17 @@ internal object CmsDiskRangeCache {
 
     fun stats(): Pair<Int, Long> = synchronized(lock) { order.size to totalBytes }
 
+    /** Waits for the index load unless already on the single writer thread (avoids self-deadlock). */
+    private fun awaitLoaded() {
+        if (root == null) return
+        if (Thread.currentThread() === writerThread) return
+        loaded.await()
+    }
+
     fun clearAll() {
+        awaitLoaded()
         synchronized(lock) {
+            if (!ready.get()) return
             order.clear()
             totalBytes = 0L
             blobDir?.listFiles()?.forEach { runCatching { it.delete() } }
@@ -75,11 +106,13 @@ internal object CmsDiskRangeCache {
         totalLength: Long? = null,
         contentType: String = "application/octet-stream",
     ) {
-        if (!ready.get() || url.isBlank() || bytes.isEmpty() || start < 0L) return
+        if (root == null || url.isBlank() || bytes.isEmpty() || start < 0L) return
         if (bytes.size > MAX_SLICE_BYTES) return
         if (!CmsPlayCacheKey.shouldPersistToDisk(url, contentType, bytes)) return
         val stable = CmsPlayCacheKey.stable(url)
         if (stable.isBlank()) return
+        awaitLoaded()
+        if (!ready.get()) return
         val id = entryId(stable, start)
         val payload = bytes.copyOf()
         val total = totalLength
@@ -132,7 +165,9 @@ internal object CmsDiskRangeCache {
     }
 
     fun get(url: String, start: Long, endInclusive: Long): CmsRangeCache.Slice? {
-        if (!ready.get() || url.isBlank() || endInclusive < start) return null
+        if (url.isBlank() || endInclusive < start) return null
+        awaitLoaded()
+        if (!ready.get()) return null
         val stable = CmsPlayCacheKey.stable(url)
         synchronized(lock) {
             var hit: Meta? = null
@@ -170,7 +205,9 @@ internal object CmsDiskRangeCache {
     }
 
     fun prefix(url: String, position: Long, limit: Int): CmsRangeCache.Slice? {
-        if (!ready.get() || url.isBlank() || position < 0L || limit <= 0) return null
+        if (url.isBlank() || position < 0L || limit <= 0) return null
+        awaitLoaded()
+        if (!ready.get()) return null
         val stable = CmsPlayCacheKey.stable(url)
         synchronized(lock) {
             var best: CmsRangeCache.Slice? = null
@@ -209,12 +246,28 @@ internal object CmsDiskRangeCache {
     }
 
     fun rememberedTotal(url: String): Long? {
-        if (!ready.get() || url.isBlank()) return null
+        if (url.isBlank()) return null
+        awaitLoaded()
+        if (!ready.get()) return null
         val stable = CmsPlayCacheKey.stable(url)
         synchronized(lock) {
             return order.values.firstOrNull {
                 it.stableKey == stable && it.totalLength != null
             }?.totalLength
+        }
+    }
+
+    /** Test-only: returns the singleton to an uninitialized state. */
+    internal fun resetForTest() {
+        awaitLoaded()
+        synchronized(lock) {
+            order.clear()
+            totalBytes = 0L
+            ready.set(false)
+            root = null
+            blobDir = null
+            initScheduled = false
+            loaded = CountDownLatch(1)
         }
     }
 

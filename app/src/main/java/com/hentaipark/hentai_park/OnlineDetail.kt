@@ -345,6 +345,17 @@ internal fun OnlineDetail(store:ProgressStore, source:String,id:String,preview:J
         FavoriteMigration(store,prefs,listOf(work),onMigrated={attempt++}) { migrating=false }
         return
     }
+    var autoPlayHandled by rememberSaveable(source, id) { mutableStateOf(false) }
+    LaunchedEffect(preview, episodes, isVoice) {
+        if (!autoPlayHandled && preview?.optBoolean("__playNow") == true) {
+            autoPlayHandled = true
+            when {
+                live -> playingLive = true
+                isVoice -> voice = true
+                episodes.isNotEmpty() && watching == null -> watching = episodes.first().id
+            }
+        }
+    }
     val activeEpisode=episodes.find{it.id==watching}
     if(activeEpisode!=null) {
         UseReaderToolbar()
@@ -551,7 +562,8 @@ internal fun OnlineDetail(store:ProgressStore, source:String,id:String,preview:J
             var expanded by rememberSaveable(source,id) { mutableStateOf(false) }
             var clipped by remember(description,translating) { mutableStateOf(false) }
             androidx.compose.foundation.text.selection.SelectionContainer {
-                RemoteText(description,translating,prefs,maxLines=if(expanded)Int.MAX_VALUE else 4) { if(!expanded)clipped=it }
+                RemoteText(description, translating, prefs, MaterialTheme.typography.bodyMedium,
+                    maxLines = if (expanded) Int.MAX_VALUE else 4) { if (!expanded) clipped = it }
             }
             if(expanded || clipped)TextButton(modifier=Modifier.fillMaxWidth(),onClick={expanded=!expanded}) {
                 Text(prefs.tr(if(expanded)"收起简介" else "展开简介"))
@@ -1037,6 +1049,7 @@ private fun ArticleVideo(
 
     LaunchedEffect(fullscreen) { onFullscreenChange(fullscreen) }
     BackHandler(fullscreen) { displayMode = VideoDisplay.Inline }
+    VideoOrientationKeeper(activity, displayMode, enabled = activity != null)
 
     DisposableEffect(view, playing, appLocked) {
         val prev = view.keepScreenOn
@@ -1060,11 +1073,6 @@ private fun ArticleVideo(
                     barMemory.navigation = insets?.isVisible(androidx.core.view.WindowInsetsCompat.Type.navigationBars()) ?: true
                     barMemory.recorded = true
                 }
-                activity.requestedOrientation = if (displayMode == VideoDisplay.Landscape) {
-                    android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                } else {
-                    android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                }
                 controller.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 if (displayMode == VideoDisplay.Landscape) {
                     controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
@@ -1081,7 +1089,6 @@ private fun ArticleVideo(
                     }
                 }
             } else if (barMemory.recorded) {
-                activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 if (barMemory.status) controller.show(androidx.core.view.WindowInsetsCompat.Type.statusBars())
                 if (barMemory.navigation) controller.show(androidx.core.view.WindowInsetsCompat.Type.navigationBars())
                 barMemory.recorded = false
@@ -1109,7 +1116,6 @@ private fun ArticleVideo(
             player.removeListener(listener)
             player.release()
             if (activity != null && barMemory.recorded) {
-                activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 val controller = androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView)
                 if (barMemory.status) controller.show(androidx.core.view.WindowInsetsCompat.Type.statusBars())
                 if (barMemory.navigation) controller.show(androidx.core.view.WindowInsetsCompat.Type.navigationBars())

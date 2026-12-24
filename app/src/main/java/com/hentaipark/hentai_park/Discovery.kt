@@ -8,6 +8,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -20,14 +21,21 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.holyvideo.app.leepark.miuix3.*
+import com.holyvideo.app.ui.compose.CatalogWashTone
 import com.holyvideo.app.leepark.miuix3.PullToRefreshBox
 import androidx.compose.runtime.*
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -35,6 +43,15 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.holyvideo.app.leepark.LocalParkBackgroundBackdrop
+import com.holyvideo.app.ui.compose.LocalCatalogPageBackdrop
+import com.holyvideo.app.ui.compose.rememberCatalogBackdrop
+import com.holyvideo.app.ui.compose.liquid.rememberCombinedBackdrop
+import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.utils.overScrollVertical
+import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
@@ -249,7 +266,7 @@ internal fun Discovery(store: ProgressStore, prefs: ReaderPreferences, initialSo
                     if(term.isNotBlank()) metadataSearch=term
                 }
             }
-            LazyColumn(state=directoryList){items(sites,key={it.getString("key")}){site->
+            LazyColumn(state=directoryList){items(sites,key={it.getString("key")},contentType={"directory-site"}){site->
                 ListItem(headlineContent={Text(site.optString("name",site.getString("key")))},modifier=Modifier.clickable{source=site.getString("key")})
             }}
             return@Column
@@ -283,7 +300,7 @@ internal fun Discovery(store: ProgressStore, prefs: ReaderPreferences, initialSo
             (domains + ordinary.keys.filterNot { it in domains }).forEach { category ->
                 val rows = ordinary[category].orEmpty()
                 if (rows.isNotEmpty()) {
-                    item(key = "domain/"+category) {
+                    item(key = "domain/"+category, contentType = "directory-domain") {
                         Row(Modifier.fillMaxWidth().padding(horizontal=16.dp), verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
                             Text(prefs.tr(domainNames[category] ?: "站点"), Modifier.weight(1f), style=MaterialTheme.typography.titleMedium)
                             if (category in domains) TextButton(enabled=!opening, onClick={
@@ -298,7 +315,7 @@ internal fun Discovery(store: ProgressStore, prefs: ReaderPreferences, initialSo
                             }) { Text(prefs.tr("进入域")) }
                         }
                     }
-                    items(rows, key={it.getString("key")}) { site ->
+                    items(rows, key={it.getString("key")}, contentType={"directory-site-row"}) { site ->
                         val siteKey=site.getString("key")
                         DirectorySiteRow(site,prefs,accounts,open={source=siteKey},settings={promptManaged=it;optionsSite=siteKey},
                             search={dedicatedSearch=true;source=siteKey},ranking={initialFeed=it;source=siteKey},
@@ -351,7 +368,7 @@ private fun DirectorySiteRow(site:JSONObject,prefs:ReaderPreferences,accounts:Mu
 }
 
 @Composable
-private fun SiteAccountAction(source: String, manifest: JSONObject, prefs: ReaderPreferences, changed: () -> Unit) {
+private fun SiteAccountAction(source: String, manifest: JSONObject, prefs: ReaderPreferences, compact: Boolean = false, changed: () -> Unit) {
     val context = LocalContext.current
     var open by rememberSaveable(source) { mutableStateOf(false) }
     var revision by remember(source) { mutableIntStateOf(0) }
@@ -374,36 +391,62 @@ private fun SiteAccountAction(source: String, manifest: JSONObject, prefs: Reade
         required -> prefs.tr("这个站点需要登录后才能浏览")
         else -> prefs.tr("登录")
     }
-    val config = LocalConfiguration.current
-    if (config.screenWidthDp < 380 || config.fontScale > 1.3f) {
-        IconButton(onClick = { open = true }) {
-            Icon(painterResource(if (loggedIn) R.drawable.account_selected else R.drawable.nav_account),
-                description, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
-        }
-    } else {
-        TextButton(onClick = { open = true },
-            modifier = Modifier.heightIn(min = 48.dp).widthIn(max = 104.dp).semantics { contentDescription = description },
-            contentPadding = PaddingValues(horizontal = ParkGap.s)) {
-            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val colors = MiuixTheme.colorScheme
+    Surface(
+        modifier = Modifier
+            .heightIn(min = 34.dp)
+            .widthIn(max = 108.dp)
+            .semantics { contentDescription = description },
+        shape = androidx.compose.foundation.shape.CircleShape,
+        color = if (loggedIn) colors.primary.copy(alpha = 0.16f) else colors.surfaceContainerHigh.copy(alpha = 0.78f),
+        contentColor = if (loggedIn) colors.primary else colors.onSurface,
+    ) {
+        Row(
+            Modifier
+                .clip(androidx.compose.foundation.shape.CircleShape)
+                .clickable(role = androidx.compose.ui.semantics.Role.Button) { open = true }
+                .padding(horizontal = if (compact) 10.dp else 12.dp, vertical = 6.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (loggedIn) {
+                Box(Modifier.size(7.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color(0xFF2E9E5B)))
+            }
+            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
     }
-    if (open) {
-        var dirty by rememberSaveable(source) { mutableStateOf(false) }
-        val close: () -> Unit = {
+    val dark = colors.background.luminance() < 0.5f
+    var dirty by remember(source) { mutableStateOf(false) }
+    PersistentGlassBottomSheet(
+        show = open,
+        onDismissRequest = {
             open = false
             revision++
-            if (dirty) changed()
-        }
-        androidx.compose.ui.window.Dialog(onDismissRequest = close,
-            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(Modifier.fillMaxSize()) {
-                SourceOptions(source, prefs, onSignedIn = { dirty = true; close() }, openLogin = !loggedIn,
-                    onSourceChanged = { dirty = true }, leave = close)
+            if (dirty) { dirty = false; changed() }
+        },
+        onDismissFinished = {
+            if (!open) {
+                revision++
+                if (dirty) { dirty = false; changed() }
             }
+        },
+        title = prefs.tr("站点账号"),
+        progressiveBlur = true,
+        containerColor = CatalogWashTone.plate(dark),
+    ) { innerPadding ->
+        Box(Modifier.fillMaxWidth().padding(innerPadding).navigationBarsPadding()) {
+            SourceOptions(
+                source = source,
+                prefs = prefs,
+                onSignedIn = { dirty = true; open = false; revision++; changed(); dirty = false },
+                openLogin = !loggedIn,
+                onSourceChanged = { dirty = true },
+                leave = { open = false; revision++; if (dirty) { dirty = false; changed() } },
+                embedded = true,
+            )
         }
     }
 }
-
 @Composable
 private fun SiteSettingsDialog(source: String, prefs: ReaderPreferences, closeDialog: () -> Unit, changed: () -> Unit) {
     var dirty by rememberSaveable(source) { mutableStateOf(false) }
@@ -425,6 +468,7 @@ private fun SiteSettingsDialog(source: String, prefs: ReaderPreferences, closeDi
 @Composable
 internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:String, id:String?, preview:JSONObject?, initialEpisode:String?=null,catalog:List<JSONObject> = emptyList(), initialSearch:String="", chart:RankingBoard?=null, chartOptions:String="{}", openChartSearch:((String)->Unit)?=null, chartDetails:((JSONObject)->Unit)?=null, metadataView:Boolean=false, metadataContext:JSONObject?=null, initialFilters:String="{}", searchLink:String?=null, initialFeed:String?=null, dedicatedSearch:Boolean=false, initialResults:SearchFirstPage?=null, initialShowBlocked:Boolean=false, initialHidePreviews:Boolean=false, chartShowBlocked:Boolean=false, postTarget:String?=null, linkHeader:(@Composable () -> Unit)?=null, linkTranslation:Boolean=false, select:(JSONObject)->Unit) {
     val context=LocalContext.current
+    val backDispatcher = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     val siteReader = rememberSiteReader(prefs)
     var manifest by remember(source, chart) { mutableStateOf<JSONObject?>(null) }
     var images by remember(source) { mutableStateOf<SourceImages?>(null) }
@@ -499,10 +543,15 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
         ?: feeds.firstOrNull()?.optString("key") ?: boards.firstOrNull()?.optString("key").orEmpty()) }
     var useInitialFilters by rememberSaveable { mutableStateOf(JSONObject(initialFilters).length() > 0) }
     var shortSearch by rememberSaveable(source) { mutableStateOf(false) }
-    val searchOnly=dedicatedSearch || shortSearch || (postTarget==null && prefs.dataSavingMode=="super" && chart==null && searchLink==null && !metadataView)
+    var feedBrowse by rememberSaveable(source) { mutableStateOf(false) }
+    val baseSearchOnly = dedicatedSearch || shortSearch || (postTarget==null && prefs.dataSavingMode=="super" && chart==null && searchLink==null && !metadataView)
+    val searchOnly = baseSearchOnly && !feedBrowse
     val searching = query.isNotEmpty() || useInitialFilters || searchOnly
     val ranking = postTarget == null && !searching && (board || feeds.isEmpty() && boards.isNotEmpty())
     val metadata=metadataView || site.optBoolean("metadataOnly")
+    // 新搜索外壳只用于真正的站内搜索界面；普通站点浏览页继续使用原有工具栏与入口。
+    val searchShell = postTarget == null && searchLink == null && chart == null && linkHeader == null && !metadata && searching
+    if (searchShell && id == null) UseReaderToolbar()
     val method=when {
         postTarget != null -> BrowseMethod.SUBSCRIPTION_POSTS
         searchLink != null -> BrowseMethod.SEARCH_LINK
@@ -559,6 +608,7 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
     var submittedFilter by rememberSaveable(source,method) { mutableStateOf(false) }
     val filterText=if(chart!=null) chartOptions else localFilter
     val selection = remember(filterText) { JSONObject(filterText) }
+    val filterCount = remember(options, selection) { activeFilterCount(options, selection) }
     val canLoad = optionsReady && (!searchOnly || query.isNotBlank() || useInitialFilters || submittedFilter)
     val dateRange = remember(filterText) {
         val first = runCatching { albumDay(selection.optString("start")) }.getOrNull()
@@ -638,6 +688,17 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
     val article = site.optString("type") == "article"
     var translation by rememberSaveable(source) { mutableStateOf(PageTranslation.Default) }
     var showTranslation by remember(source) { mutableStateOf(false) }
+    var translateTitles by rememberSaveable(source) { mutableStateOf(prefs.autoTranslate) }
+    var selectedFacets by remember(query) { mutableStateOf(emptyList<String>()) }
+    var detailGroup by remember { mutableStateOf<SearchWorkGroup?>(null) }
+    var detailSheetShow by remember { mutableStateOf(false) }
+    var searchHeaderHeightPx by remember { mutableIntStateOf(0) }
+    val searchScrollBehavior = MiuixScrollBehavior()
+    val searchPageBackdrop = LocalParkBackgroundBackdrop.current ?: LocalCatalogPageBackdrop.current
+    val searchContentBackdrop = rememberCatalogBackdrop()
+    val searchHeaderBackdrop: Backdrop? = if (searchPageBackdrop != null && searchContentBackdrop != null) {
+        rememberCombinedBackdrop(searchPageBackdrop, searchContentBackdrop)
+    } else searchContentBackdrop ?: searchPageBackdrop
     var workMenu by remember(source,query,feed) { mutableStateOf<JSONObject?>(null) }
     var similarArticle by rememberSaveable(source) { mutableStateOf<String?>(null) }
     similarArticle?.let { target ->
@@ -741,7 +802,7 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
             }
             val fresh = if (postTarget == null) fetched else fetched.map { post ->
                 JSONObject(post.toString()).apply {
-                    put("presentation","post");put("downloadScope",JSONObject().put("target",postTarget))
+                    put("presentation","post");put("downloadScope",JSONObject().put("target",postTarget as Any))
                     if (optString("title").isBlank()) put("title",optString("text").lineSequence().firstOrNull()?.take(120).orEmpty().ifBlank { getString("id") })
                 }
             }
@@ -875,11 +936,11 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
         return
     }
     val sitePage = chart == null && linkHeader == null
-    val translated = translation.enabled(prefs)
+    val translated = if (searchShell) translateTitles else translation.enabled(prefs)
     if (showTranslation) PageTranslationSheet(prefs, translation, { showTranslation = false }) { translation = it }
     val browseTools = postTarget == null && searchLink == null && chart == null
     val siteName = site.optString("name", source)
-    if (sitePage || feedPage || postTarget != null) {
+    if (!searchShell && (sitePage || feedPage || postTarget != null)) {
         DetailBarActions(title = siteName.takeIf { sitePage }) {
             if (browseTools && site.optJSONObject("account") != null) {
                 SiteAccountAction(source, site, prefs) { accountRevision++ }
@@ -900,22 +961,25 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
             }
         }
     }
-    if(postTarget==null && searchLink==null && chart==null && (capabilities.optBoolean("search") || capabilities.optBoolean("metadataSearch"))) {
-        fun submit(words: List<String>) {
-            val word = words.first()
-            if (searching && word != query) {
-                val next = JSONObject(localFilter)
-                val values = next.optJSONObject("options")
-                val roots = options.filter { it.optBoolean("dynamic") && it.optBoolean("keywordDependent") }
-                    .map { it.getString("key") }.toSet()
-                dependentFilters(options, roots).forEach { values?.remove(it) }
-                localFilter = next.toString()
-            } else if (word == query && words == keywords.ifEmpty { listOf(query) }) restartFeed()
-            submittedFilter=true
-            keywords = ArrayList(words)
-            useInitialFilters=false
-            query=word
-        }
+    val canSearchSite = postTarget==null && searchLink==null && chart==null &&
+        (capabilities.optBoolean("search") || capabilities.optBoolean("metadataSearch"))
+    fun submit(words: List<String>) {
+        val word = words.first()
+        if (searching && word != query) {
+            val next = JSONObject(localFilter)
+            val values = next.optJSONObject("options")
+            val roots = options.filter { it.optBoolean("dynamic") && it.optBoolean("keywordDependent") }
+                .map { it.getString("key") }.toSet()
+            dependentFilters(options, roots).forEach { values?.remove(it) }
+            localFilter = next.toString()
+        } else if (word == query && words == keywords.ifEmpty { listOf(query) }) restartFeed()
+        feedBrowse = false
+        submittedFilter=true
+        keywords = ArrayList(words)
+        useInitialFilters=false
+        query=word
+    }
+    if (canSearchSite && !searchShell) {
         val suggestions = if (capabilities.optBoolean("searchSuggestions")) listOf(SuggestionSite(source,site.optString("name",source))) else emptyList()
         val requester=remember { androidx.compose.ui.focus.FocusRequester() }
         LaunchedEffect(Unit){if(needsFocus){requester.requestFocus();needsFocus=false}}
@@ -927,8 +991,47 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
             submit(listOf(keyword))
         }
     }
-    if (filtering) DiscoveryFilters(source,feed,query,options,common,filterText,copy,prefs,{filtering=false},presetKey,searching) {
-        submittedFilter=true;localFilter=it;filtering=false
+    val searchFilterExtra: @Composable ColumnScope.() -> Unit = {
+        if (searchShell && voiceFilter) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(ParkGap.s),
+            ) {
+                SettingChoice(prefs.tr("类型"),voiceForm,mapOf("all" to "全部","audioOnly" to "纯音频","videoOnly" to "带视频","mixed" to "音画混合","unknown" to "未标注").mapValues { prefs.tr(it.value) },true){voiceForm=it}
+                SettingChoice(prefs.tr("语言"),voiceLanguage,mapOf("all" to "全部","chineseSpoken" to "中文配音","chineseSubtitled" to "中文字幕","foreignOriginal" to "外语原版","unknown" to "未标注").mapValues { prefs.tr(it.value) },true){voiceLanguage=it}
+            }
+        }
+        if (searchShell && searching) {
+            SearchVisibilityOptions(prefs, showBlocked, hidePreviews, { showBlocked = it }, { hidePreviews = it })
+        }
+        if (searchShell && ranking) {
+            SearchVisibilityOptions(prefs, showBlocked, false, { showBlocked = it })
+        }
+        if (searchShell && (filterCount > 0 || showBlocked || hidePreviews || selectedFacets.isNotEmpty())) {
+            TextButton(onClick = {
+                localFilter = "{}"
+                submittedFilter = true
+                showBlocked = false
+                hidePreviews = false
+                selectedFacets = emptyList()
+                filtering = false
+            }) { Text(prefs.tr("清除全部筛选")) }
+        }
+        if (searchShell && canSearchSite && !metadata) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(prefs.tr("多语言搜索"), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                KeywordTranslationButton(input.text.trim(), prefs) { submit(it) }
+            }
+        }
+    }
+    if (searchShell) {
+        DiscoveryFilters(source,feed,query,options,common,filterText,copy,prefs,{filtering=false},presetKey,searching,
+            apply = { submittedFilter=true;localFilter=it;filtering=false },
+            show = filtering, persistent = true, extra = searchFilterExtra)
+    } else if (filtering) {
+        DiscoveryFilters(source,feed,query,options,common,filterText,copy,prefs,{filtering=false},presetKey,searching) {
+            submittedFilter=true;localFilter=it;filtering=false
+        }
     }
     val postScope = !ranking && !metadata && searchLink == null && site.optString("category") == "other" &&
         (if (searching) keywords.size <= 1 && (query.isNotBlank() || useInitialFilters || submittedFilter) else postTarget != null || feed.isNotBlank())
@@ -936,13 +1039,22 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
     val hasAlbum = postScope && capabilities.optBoolean("album")
     val hasShortVideos = postScope && site.optBoolean("postShortVideos")
     val hasFilters = browseTools && (presetKey != null || options.isNotEmpty() || common.length() > 0)
-    val filterCount = remember(options, selection) { activeFilterCount(options, selection) }
     val hasJoined = browseTools && hasSubscriptionEntry && subscription?.optBoolean("joinedTargets") == true
-    val tabs = remember(feeds, boards, searchOnly, browseTools) {
-        if (!browseTools || searchOnly) emptyList() else
+    val tabs = remember(feeds, boards, browseTools) {
+        if (!browseTools) emptyList() else
             feeds.map { false to it } + boards.filterNot { boardSpec -> feeds.any { boardSpec.mirrorsFeed(it) } }.map { true to it }
     }
-    if (tabs.isNotEmpty() || hasFilters || hasJoined || hasAlbum || hasShortVideos) {
+    val sortLabels = remember(tabs, copy, prefs.locale) {
+        tabs.map { copy.text(it.second.optString("label", it.second.optString("key")), emptyMap()) }
+    }
+    val selectedSortIndex = tabs.indexOfFirst { it.first == ranking && it.second.optString("key") == feed.takeUnless { searching } }
+        .let { if (it >= 0) it else 0 }
+    val activeFilterIndicators = filterCount +
+        (if (showBlocked) 1 else 0) +
+        (if (hidePreviews && (scopedVisibility || ranking)) 1 else 0) +
+        (if (voiceFilter && (voiceForm != "all" || voiceLanguage != "all")) 1 else 0) +
+        selectedFacets.size
+    if (!searchShell && (tabs.isNotEmpty() || hasFilters || hasJoined || hasAlbum || hasShortVideos)) {
         SiteNavigation(tabs, feed.takeUnless { searching }, ranking, { copy.text(it, emptyMap()) },
             select = { rank, key ->
                 useInitialFilters = false
@@ -950,6 +1062,7 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
                 feed = key
                 query = ""
                 input = androidx.compose.ui.text.input.TextFieldValue("")
+                selectedFacets = emptyList()
             },
         ) {
             if (hasFilters) {
@@ -967,7 +1080,7 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
                 val values = selection.optJSONObject("options") ?: JSONObject()
                 val shared = selection.optJSONObject("common") ?: JSONObject()
                 albumScope = when {
-                    postTarget != null -> JSONObject().put("target",postTarget)
+                    postTarget != null -> JSONObject().put("target",postTarget as Any)
                     searching -> JSONObject().put("search",JSONObject().put("keyword",query).put("filters",values).put("common",shared))
                     else -> JSONObject().put("feed",feed).put("options",values).put("common",shared)
                 }.toString()
@@ -1018,7 +1131,7 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
             }
         }
     }
-    if(voiceFilter) {
+    if(voiceFilter && !searchShell) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1030,12 +1143,12 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
             SettingChoice(prefs.tr("语言"),voiceLanguage,mapOf("all" to "全部","chineseSpoken" to "中文配音","chineseSubtitled" to "中文字幕","foreignOriginal" to "外语原版","unknown" to "未标注").mapValues { prefs.tr(it.value) },true){voiceLanguage=it}
         }
     }
-    if (searching) {
+    if (searching && !searchShell) {
         Box(Modifier.padding(horizontal = ParkGap.page, vertical = 2.dp)) {
             SearchVisibilityOptions(prefs, showBlocked, hidePreviews, { showBlocked = it }, { hidePreviews = it })
         }
     }
-    if (ranking && chart == null) {
+    if (ranking && chart == null && !searchShell) {
         Box(Modifier.padding(horizontal = ParkGap.page, vertical = 2.dp)) {
             SearchVisibilityOptions(prefs, showBlocked, false, { showBlocked = it })
         }
@@ -1077,6 +1190,23 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
     val tileWidth = (configuration.screenWidthDp.dp - ParkGap.page * 2 - ParkGap.s * (columns - 1)) / columns
     val headerCount = if (authorGrid) 1 else 0
     PreserveWorkAnchor(list, columns, view.size, headerCount, pages.anchor)
+    val searchMotionOn = com.holyvideo.app.ui.compose.rememberAnimatorScale() > 0f
+    val searchSummary = remember(view, selectedFacets, searching, searchShell) {
+        if (searchShell && searching && view.isNotEmpty()) summarizeSearchRows(view, selectedFacets.toSet()) else null
+    }
+    val searchHeaderHeightDp = with(LocalDensity.current) { searchHeaderHeightPx.toDp() }
+    val searchScrolled by remember {
+        derivedStateOf { list.canScrollBackward || searchScrollBehavior.state.overscrollOffset < -1f }
+    }
+    val searchPlacement = if (searchMotionOn) {
+        androidx.compose.animation.core.spring<androidx.compose.ui.unit.IntOffset>(dampingRatio = 0.8f, stiffness = 380f)
+    } else androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(0)
+    Box(Modifier.fillMaxSize()) {
+      Box(
+          Modifier
+              .fillMaxSize()
+              .then(if (searchShell && searchContentBackdrop != null) Modifier.layerBackdrop(searchContentBackdrop) else Modifier)
+      ) {
     PullToRefreshBox(
         isRefreshing = busy && jumpTarget == 1,
         onRefresh = {
@@ -1090,12 +1220,59 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
         }
         LazyColumn(
             state = list,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (searchShell) Modifier
+                        .scrollEndHaptic()
+                        .overScrollVertical(onOffsetChanged = { offset -> searchScrollBehavior.state.overscrollOffset = offset })
+                        .nestedScroll(searchScrollBehavior.nestedScrollConnection)
+                    else Modifier,
+                ),
+            contentPadding = PaddingValues(
+                top = if (searchShell) searchHeaderHeightDp + 8.dp else 4.dp,
+                bottom = if (searchShell) 24.dp else 16.dp,
+            ),
+            verticalArrangement = if (searchShell) Arrangement.spacedBy(12.dp) else Arrangement.Top,
         ) {
-            if (linkHeader != null) item(key = "link-header") { linkHeader() }
-            if (grid) {
-                items((view.size + columns - 1) / columns) { rowIndex ->
+            if (linkHeader != null) item(key = "link-header", contentType = "link-header") { linkHeader() }
+            if (searchShell && searchSummary != null) {
+                item(key = "search-summary", contentType = "summary") {
+                    SmartFacetGlassCard(
+                        summary = searchSummary,
+                        selectedTags = selectedFacets.toSet(),
+                        onToggleTag = { tag ->
+                            selectedFacets = if (tag in selectedFacets) selectedFacets - tag else selectedFacets + tag
+                        },
+                        onClearTags = { selectedFacets = emptyList() },
+                    )
+                }
+                items(searchSummary.groups, key = { "group:${it.key}" }, contentType = { "search-group" }) { group ->
+                    val primaryId = group.primary.optString("id")
+                    SearchResultCard(
+                        group = group,
+                        store = store,
+                        prefs = prefs,
+                        source = source,
+                        images = images,
+                        catalog = catalog,
+                        translated = translateTitles,
+                        favorite = progress.isFavorite(source, primaryId),
+                        onFavoriteChanged = { historyRevision++ },
+                        onClick = {
+                            detailGroup = group
+                            detailSheetShow = true
+                        },
+                        onLongClick = { workMenu = group.primary },
+                        modifier = Modifier.animateItem(placementSpec = searchPlacement),
+                    )
+                }
+            } else if (grid) {
+                items(
+                    (view.size + columns - 1) / columns,
+                    key = { rowIndex -> "grid-row/$rowIndex" },
+                    contentType = { "feed-grid-row" },
+                ) { rowIndex ->
                     val start = rowIndex * columns
                     val group = view.subList(start, minOf(start + columns, view.size))
                     Row(
@@ -1168,7 +1345,13 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
                         repeat(columns - group.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
-            } else items(view){item->
+            } else items(
+                view,
+                key = { row ->
+                    row.optString("id").ifBlank { row.optString("workId").ifBlank { row.toString() } }
+                },
+                contentType = { "feed-list-row" },
+            ){item->
                 val key=if(ranking) item.optString("workId").ifBlank {item.optString("id")} else item.optString("id")
                 val boardKind=spec?.optString("kind","work")
                 val keyword=item.optString("keyword").ifBlank{item.optString("title")}
@@ -1273,5 +1456,145 @@ internal fun SiteBrowser(store:ProgressStore, prefs:ReaderPreferences, source:St
             }
         }
         WorkScrollToTop(list, prefs, columns, view.size, headerCount)
+    }
+      }
+      if (searchShell) {
+          SiteSearchTopBar(
+              prefs = prefs,
+              siteName = siteName,
+              contentScrolled = searchScrolled,
+              scrollBehavior = searchScrollBehavior,
+              backdrop = searchHeaderBackdrop,
+              modifier = Modifier
+                  .align(Alignment.TopCenter)
+                  .fillMaxWidth()
+                  .onSizeChanged { searchHeaderHeightPx = it.height },
+              onBack = {
+                  if (backDispatcher != null) backDispatcher.onBackPressed() else {
+                      if (shortSearch) shortSearch = false else if (searching) { query = ""; useInitialFilters = false } else { }
+                  }
+              },
+              actions = {
+                  if (site.optJSONObject("account") != null) {
+                      SiteAccountAction(source, site, prefs, compact = true) { accountRevision++ }
+                  }
+                  SearchGlassIcon(
+                      active = translateTitles,
+                      onClick = { translateTitles = !translateTitles },
+                      icon = R.drawable.translate_action,
+                      description = prefs.tr("内容翻译"),
+                  )
+                  SearchGlassIcon(
+                      active = activeFilterIndicators > 0,
+                      onClick = { filtering = true },
+                      icon = R.drawable.tune,
+                      description = prefs.tr("高级筛选"),
+                      dot = activeFilterIndicators > 0,
+                  )
+              },
+              bottomContent = {
+                  if (canSearchSite) {
+                      SiteSearchCapsule(
+                          value = input,
+                          onValueChange = { input = it },
+                          hint = prefs.tr("在{category}中搜索", mapOf("category" to siteName)),
+                          onSearch = {
+                              val keyword = input.text.trim()
+                              input = androidx.compose.ui.text.input.TextFieldValue(
+                                  keyword,
+                                  androidx.compose.ui.text.TextRange(keyword.length),
+                              )
+                              submit(listOf(keyword))
+                          },
+                      )
+                  }
+                  SiteSearchSortBar(
+                      tabs = sortLabels,
+                      selectedIndex = selectedSortIndex,
+                      onSelect = { index ->
+                          tabs.getOrNull(index)?.let { (rank, tabSpec) ->
+                              useInitialFilters = false
+                              board = rank
+                              feed = tabSpec.optString("key")
+                              query = ""
+                              input = androidx.compose.ui.text.input.TextFieldValue("")
+                              selectedFacets = emptyList()
+                              feedBrowse = true
+                          }
+                      },
+                      filterCount = activeFilterIndicators,
+                      onFilter = { filtering = true },
+                      extraActions = {
+                          if (hasAlbum) Text(
+                              prefs.tr("相册"),
+                              modifier = Modifier
+                                  .clip(androidx.compose.foundation.shape.CircleShape)
+                                  .clickable {
+                                      val values = selection.optJSONObject("options") ?: JSONObject()
+                                      val shared = selection.optJSONObject("common") ?: JSONObject()
+                                      albumScope = when {
+                                          postTarget != null -> JSONObject().put("target",postTarget as Any)
+                                          searching -> JSONObject().put("search",JSONObject().put("keyword",query).put("filters",values).put("common",shared))
+                                          else -> JSONObject().put("feed",feed).put("options",values).put("common",shared)
+                                      }.toString()
+                                  }
+                                  .padding(horizontal = 10.dp, vertical = 8.dp),
+                              style = MaterialTheme.typography.labelMedium,
+                              color = MaterialTheme.colorScheme.primary,
+                          )
+                          if (hasShortVideos) Text(
+                              prefs.tr("短视频模式"),
+                              modifier = Modifier
+                                  .clip(androidx.compose.foundation.shape.CircleShape)
+                                  .clickable { postMode = true }
+                                  .padding(horizontal = 10.dp, vertical = 8.dp),
+                              style = MaterialTheme.typography.labelMedium,
+                              color = MaterialTheme.colorScheme.primary,
+                          )
+                          if (hasJoined && subscription != null) {
+                              val creators = subscription.optBoolean("joinedCreators")
+                              val channels = subscription.optBoolean("communities")
+                              if (creators || !channels) Text(
+                                  prefs.tr(if (creators) "已关注博主" else "已加入或已关注"),
+                                  modifier = Modifier
+                                      .clip(androidx.compose.foundation.shape.CircleShape)
+                                      .clickable { joined = false }
+                                      .padding(horizontal = 10.dp, vertical = 8.dp),
+                                  style = MaterialTheme.typography.labelMedium,
+                                  color = MaterialTheme.colorScheme.primary,
+                              )
+                              if (channels) Text(
+                                  prefs.tr("已加入频道"),
+                                  modifier = Modifier
+                                      .clip(androidx.compose.foundation.shape.CircleShape)
+                                      .clickable { joined = true }
+                                      .padding(horizontal = 10.dp, vertical = 8.dp),
+                                  style = MaterialTheme.typography.labelMedium,
+                                  color = MaterialTheme.colorScheme.primary,
+                              )
+                          }
+                      },
+                  )
+              },
+          )
+          SearchResultDetailSheet(
+              show = detailSheetShow,
+              group = detailGroup,
+              prefs = prefs,
+              images = images,
+              translated = translateTitles,
+              onDismissRequest = { detailSheetShow = false },
+              onDismissFinished = { if (!detailSheetShow) detailGroup = null },
+              onPlay = { row ->
+                  detailSheetShow = false
+                  val pickedRow = JSONObject(row.toString()).put("__playNow", java.lang.Boolean.TRUE)
+                  select(pickedRow)
+              },
+              onOpenDetail = { row ->
+                  detailSheetShow = false
+                  select(JSONObject(row.toString()))
+              },
+          )
+      }
     }
 }

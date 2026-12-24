@@ -13,6 +13,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import coil3.load
 import coil3.request.crossfade
@@ -104,10 +105,23 @@ class FeedAdapter(
     var showDebugTrace: Boolean = false
 
     fun submit(clips: List<ClipEntity>, knownSignature: String? = null) {
+        val old = items.toList()
+        val next = clips.toList()
+        val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+            override fun getOldListSize(): Int = old.size
+            override fun getNewListSize(): Int = next.size
+            override fun areItemsTheSame(oldPosition: Int, newPosition: Int): Boolean {
+                val a = old[oldPosition]
+                val b = next[newPosition]
+                return a.catalogId == b.catalogId && a.itemKey == b.itemKey
+            }
+            override fun areContentsTheSame(oldPosition: Int, newPosition: Int): Boolean =
+                old[oldPosition] == next[newPosition]
+        }, true)
         items.clear()
-        items.addAll(clips)
-        signature = knownSignature ?: clips.joinToString("|") { "${it.catalogId}:${it.itemKey}:${it.mp4Url}" }
-        notifyDataSetChanged()
+        items.addAll(next)
+        signature = knownSignature ?: next.joinToString("|") { "${it.catalogId}:${it.itemKey}:${it.mp4Url}" }
+        diff.dispatchUpdatesTo(this)
     }
 
     override fun getItemCount(): Int = items.size

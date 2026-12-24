@@ -96,7 +96,7 @@ internal fun DownloadChapterPicker(store: ProgressStore, work: LibraryWork, pref
             if (deleting) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (chapters?.isEmpty() == true) Text(prefs.tr("未完成"))
             LazyColumn {
-                items(chapters.orEmpty()) { ch ->
+                items(chapters.orEmpty(), key = { "chapter/${it.id}" }, contentType = { "download-chapter" }) { ch ->
                     val checked = ch.id in selection
                     val canSelect = !deleting && pending == null
                     ListItem(headlineContent = { Text(ch.title) },
@@ -175,8 +175,8 @@ internal fun DownloadActions(store: ProgressStore, work: LibraryWork, prefs: Rea
     }
     if (choosing) AlertDialog(onDismissRequest = { choosing = false }, title = { Text(prefs.tr("删除下载？")) },
         text = { LazyColumn {
-            item { ListItem(headlineContent = { Text(prefs.tr("全部")) }, modifier = Modifier.clickable { choosing = false; confirming = emptyList() }) }
-            items(work.chapters) { chapter -> ListItem(headlineContent = { Text(chapter.title) },
+            item(key = "all-chapters", contentType = "download-chapter-all") { ListItem(headlineContent = { Text(prefs.tr("全部")) }, modifier = Modifier.clickable { choosing = false; confirming = emptyList() }) }
+            items(work.chapters, key = { "work-chapter/${it.id}" }, contentType = { "download-chapter-option" }) { chapter -> ListItem(headlineContent = { Text(chapter.title) },
                 modifier = Modifier.clickable { choosing = false; confirming = listOf(chapter.id) }) }
         } }, confirmButton = {}, dismissButton = { TextButton(onClick = { choosing = false }) { Text(prefs.tr("取消")) } })
     confirming?.let { ids ->

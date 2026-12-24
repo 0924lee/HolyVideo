@@ -251,6 +251,7 @@ internal fun VoicePlayer(
     LaunchedEffect(isVideoTrack) {
         if (!isVideoTrack && displayMode != VideoDisplay.Inline) displayMode = VideoDisplay.Inline
     }
+    VideoOrientationKeeper(activity, displayMode, enabled = isVideoTrack)
 
     var foreground by remember { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
     DisposableEffect(lifecycle) {
@@ -603,11 +604,6 @@ internal fun VoicePlayer(
                     barMemory.navigation = insets.second
                     barMemory.recorded = true
                 }
-                activity.requestedOrientation = if (displayMode == VideoDisplay.Landscape) {
-                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                } else {
-                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                }
                 controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 if (displayMode == VideoDisplay.Landscape) {
                     controller.hide(WindowInsetsCompat.Type.systemBars())
@@ -622,7 +618,6 @@ internal fun VoicePlayer(
                     }
                 }
             } else if (barMemory.recorded) {
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 if (barMemory.status) controller.show(WindowInsetsCompat.Type.statusBars())
                 if (barMemory.navigation) controller.show(WindowInsetsCompat.Type.navigationBars())
                 barMemory.recorded = false
@@ -633,7 +628,6 @@ internal fun VoicePlayer(
     DisposableEffect(activity) {
         onDispose {
             if (activity != null && barMemory.recorded) {
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
                 if (barMemory.status) controller.show(WindowInsetsCompat.Type.statusBars())
                 if (barMemory.navigation) controller.show(WindowInsetsCompat.Type.navigationBars())

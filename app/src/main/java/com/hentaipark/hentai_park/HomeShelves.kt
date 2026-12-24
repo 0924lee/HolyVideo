@@ -1146,7 +1146,7 @@ internal fun SiteWorkShelf(
             horizontalArrangement = Arrangement.spacedBy(ParkGap.s),
             verticalAlignment = Alignment.Top,
         ) {
-            items(rows, key = { it.getString("id") }) { row ->
+            items(rows, key = { it.getString("id") }, contentType = { "site-shelf-card" }) { row ->
                 val title = row.optString("title")
                 val duration = row.optString("duration").ifBlank { row.optString("length") }
                 val badge = if (live) "" else row.optString("badge")

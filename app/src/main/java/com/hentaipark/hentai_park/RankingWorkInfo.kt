@@ -10,6 +10,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
@@ -73,7 +75,8 @@ internal fun RankingWorkInfo(store:ProgressStore,prefs:ReaderPreferences,board:R
             metadataView=metadata,metadataContext=origin){}}
         return
     }
-    Text(row.optString("title"),Modifier.padding(horizontal=16.dp),style=MaterialTheme.typography.titleLarge)
+    Text(row.optString("title"),Modifier.padding(horizontal=16.dp),style=MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
     failure?.let{SourceReadFailure(source,it,prefs){retry++};return}
     val rows=results ?: run{PageLoading();return}
     LazyColumn {

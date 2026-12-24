@@ -3,6 +3,7 @@
  * The libc module is not linked. Scripts only reach the host through __hvBridge.
  */
 #include <jni.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +23,84 @@ typedef struct HvRuntime {
     int64_t deadline_ms;
     int timed_out;
 } HvRuntime;
+
+static pthread_mutex_t g_quickjs_cache_lock = PTHREAD_MUTEX_INITIALIZER;
+static jclass g_quickjs_class = NULL;
+static jmethodID g_quickjs_dispatch = NULL;
+
+static jmethodID load_dispatch_method(JNIEnv *env, jclass cls) {
+    return (*env)->GetStaticMethodID(
+        env,
+        cls,
+        "dispatch",
+        "(JLjava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+}
+
+static void cache_quickjs_class(JNIEnv *env) {
+    jclass local;
+    jclass global;
+    jmethodID mid;
+    pthread_mutex_lock(&g_quickjs_cache_lock);
+    if (g_quickjs_class != NULL && g_quickjs_dispatch != NULL) {
+        pthread_mutex_unlock(&g_quickjs_cache_lock);
+        return;
+    }
+    local = (*env)->FindClass(env, "com/holyvideo/app/plugin/QuickJsNative");
+    if (local == NULL) {
+        (*env)->ExceptionClear(env);
+        pthread_mutex_unlock(&g_quickjs_cache_lock);
+        return;
+    }
+    global = (jclass)(*env)->NewGlobalRef(env, local);
+    (*env)->DeleteLocalRef(env, local);
+    if (global == NULL) {
+        pthread_mutex_unlock(&g_quickjs_cache_lock);
+        return;
+    }
+    mid = load_dispatch_method(env, global);
+    if (mid == NULL) {
+        (*env)->ExceptionClear(env);
+        (*env)->DeleteGlobalRef(env, global);
+        pthread_mutex_unlock(&g_quickjs_cache_lock);
+        return;
+    }
+    if (g_quickjs_class != NULL) {
+        (*env)->DeleteGlobalRef(env, global);
+    } else {
+        g_quickjs_class = global;
+        g_quickjs_dispatch = mid;
+    }
+    pthread_mutex_unlock(&g_quickjs_cache_lock);
+}
+
+static jclass quickjs_class(JNIEnv *env, jmethodID *mid_out) {
+    jclass cls;
+    jmethodID mid;
+    pthread_mutex_lock(&g_quickjs_cache_lock);
+    cls = g_quickjs_class;
+    mid = g_quickjs_dispatch;
+    pthread_mutex_unlock(&g_quickjs_cache_lock);
+    if (cls == NULL || mid == NULL) {
+        cache_quickjs_class(env);
+        pthread_mutex_lock(&g_quickjs_cache_lock);
+        cls = g_quickjs_class;
+        mid = g_quickjs_dispatch;
+        pthread_mutex_unlock(&g_quickjs_cache_lock);
+    }
+    *mid_out = mid;
+    return cls;
+}
+
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
+    JNIEnv *env = NULL;
+    (void)reserved;
+    if (vm == NULL) return JNI_ERR;
+    if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK || env == NULL) {
+        return JNI_VERSION_1_6;
+    }
+    cache_quickjs_class(env);
+    return JNI_VERSION_1_6;
+}
 
 static const char BOOT[] =
     "var __hvExports = {};\n"
@@ -277,6 +356,8 @@ static JSValue js_bridge(JSContext *ctx, JSValueConst this_val, int argc, JSValu
     jstring jpayload = NULL;
     jstring jresult = NULL;
     const char *result_chars = NULL;
+    jclass cls = NULL;
+    jmethodID mid = NULL;
     JSValue out;
     (void)this_val;
     if (hv == NULL || hv->env == NULL) {
@@ -289,36 +370,31 @@ static JSValue js_bridge(JSContext *ctx, JSValueConst this_val, int argc, JSValu
     if (op != NULL) JS_FreeCString(ctx, op);
     if (payload != NULL) JS_FreeCString(ctx, payload);
     if (jop == NULL || jpayload == NULL) {
-        return JS_ThrowInternalError(ctx, "host call failed");
+        out = JS_ThrowInternalError(ctx, "host call failed");
+        goto cleanup;
     }
-    {
-        jclass cls = (*hv->env)->FindClass(hv->env, "com/holyvideo/app/plugin/QuickJsNative");
-        jmethodID mid;
-        if (cls == NULL) {
-            (*hv->env)->ExceptionClear(hv->env);
-            return JS_ThrowInternalError(ctx, "host call failed");
-        }
-        mid = (*hv->env)->GetStaticMethodID(
-            hv->env,
-            cls,
-            "dispatch",
-            "(JLjava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
-        if (mid == NULL) {
-            (*hv->env)->ExceptionClear(hv->env);
-            return JS_ThrowInternalError(ctx, "host call failed");
-        }
-        jresult = (jstring)(*hv->env)->CallStaticObjectMethod(hv->env, cls, mid, hv->token, jop, jpayload);
-        if ((*hv->env)->ExceptionCheck(hv->env)) {
-            (*hv->env)->ExceptionClear(hv->env);
-            return JS_ThrowInternalError(ctx, "host call failed");
-        }
+    cls = quickjs_class(hv->env, &mid);
+    if (cls == NULL || mid == NULL) {
+        out = JS_ThrowInternalError(ctx, "host call failed");
+        goto cleanup;
+    }
+    jresult = (jstring)(*hv->env)->CallStaticObjectMethod(hv->env, cls, mid, hv->token, jop, jpayload);
+    if ((*hv->env)->ExceptionCheck(hv->env)) {
+        (*hv->env)->ExceptionClear(hv->env);
+        out = JS_ThrowInternalError(ctx, "host call failed");
+        goto cleanup;
     }
     if (jresult == NULL) {
-        return JS_ThrowInternalError(ctx, "host call failed");
+        out = JS_ThrowInternalError(ctx, "host call failed");
+        goto cleanup;
     }
     result_chars = jstring_to_utf8(hv->env, jresult);
     out = JS_NewString(ctx, result_chars != NULL ? result_chars : "");
     free((void *)result_chars);
+cleanup:
+    if (jresult != NULL) (*hv->env)->DeleteLocalRef(hv->env, jresult);
+    if (jpayload != NULL) (*hv->env)->DeleteLocalRef(hv->env, jpayload);
+    if (jop != NULL) (*hv->env)->DeleteLocalRef(hv->env, jop);
     return out;
 }
 

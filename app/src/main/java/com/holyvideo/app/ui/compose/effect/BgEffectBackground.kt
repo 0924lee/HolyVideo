@@ -20,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import top.yukonga.miuix.kmp.material.RuntimeShader
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.floor
@@ -33,6 +34,7 @@ internal fun BgEffectBackground(
     isFullSize: Boolean = false,
     effectBackground: Boolean = true,
     alpha: () -> Float = { 1f },
+    runtimeShader: RuntimeShader? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val shaderSupported = remember { isRuntimeShaderSupported() }
@@ -45,7 +47,7 @@ internal fun BgEffectBackground(
     ) {
         val surface = MiuixTheme.colorScheme.surface
         val deviceType = DeviceType.PHONE
-        val painter = remember { BgEffectPainter() }
+        val painter = remember(runtimeShader) { BgEffectPainter(runtimeShader) }
 
         val preset = remember(deviceType, isDarkTheme) {
             BgEffectConfig.get(deviceType, isDarkTheme)

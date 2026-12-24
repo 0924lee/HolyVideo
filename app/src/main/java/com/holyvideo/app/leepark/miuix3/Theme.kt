@@ -237,9 +237,10 @@ private fun hostTypography(): Typography {
             displayLarge = styles.title1,
             displayMedium = styles.title1,
             displaySmall = styles.title2,
-            headlineLarge = styles.title1,
-            headlineMedium = styles.title2,
-            headlineSmall = styles.title2,
+            // headline* 用于次级页面/弹层标题，不再放大到 title1/title2，避免与顶栏字阶脱节。
+            headlineLarge = styles.title2,
+            headlineMedium = styles.title3,
+            headlineSmall = styles.title4,
             titleLarge = styles.title2,
             titleMedium = styles.title3,
             titleSmall = styles.title4,

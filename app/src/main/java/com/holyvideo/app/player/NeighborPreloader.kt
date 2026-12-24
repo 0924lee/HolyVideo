@@ -61,6 +61,7 @@ class NeighborPreloader(context: Context) {
     private fun prefetch(target: NeighborTarget, headers: Map<String, String>, ticket: Int) {
         val url = target.url
         val length = NeighborStartup.bytes(target.bitRate, target.ahead)
+        playbackCacheConfig.ensureConfigured()
         val cache = try {
             ExoSourceManager.acquireCacheSingleInstance(appContext, null)
         } catch (_: Exception) {

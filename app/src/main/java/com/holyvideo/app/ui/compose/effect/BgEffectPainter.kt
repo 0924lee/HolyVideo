@@ -13,10 +13,12 @@ import top.yukonga.miuix.kmp.material.asBrush
 import kotlin.math.cos
 import kotlin.math.sin
 
-internal class BgEffectPainter {
+internal class BgEffectPainter(
+    private val suppliedShader: RuntimeShader? = null,
+) {
 
     val runtimeShader by lazy {
-        RuntimeShader(OS3_BG_FRAG).also {
+        (suppliedShader ?: RuntimeShader(OS3_BG_FRAG)).also {
             initStaticUniforms(it)
         }
     }

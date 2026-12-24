@@ -320,7 +320,7 @@ internal fun AggregateSearch(
                     TextButton(onClick={ scope.launch { historyChange(KeywordHistoryEdit.Clear) } }) { Text(prefs.tr("清空")) }
                 }
             }
-            items(history,key={ "history:"+it }) { word ->
+            items(history,key={ "history:"+it },contentType={ "aggregate-history" }) { word ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -364,7 +364,7 @@ internal fun AggregateSearch(
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
-                items(browseableMetadata, key = { "meta:" + it.getString("key") }) { site ->
+                items(browseableMetadata, key = { "meta:" + it.getString("key") }, contentType = { "aggregate-metadata-site" }) { site ->
                     val key = site.getString("key")
                     ListItem(
                         leadingContent = { SiteMark(key, site, prefs, 24.dp) },
@@ -382,7 +382,7 @@ internal fun AggregateSearch(
         if (term.isNotBlank()) for(site in sites){
             val key=site.getString("key")
             val result=active[key] ?: continue
-            item(key=key) {
+            item(key=key, contentType="aggregate-site-result") {
                 val state=result.value ?: SiteResults(busy=true)
                 val group = sharedFailures[state.error]
                 if (group != null && group.first() == key) {
@@ -498,7 +498,7 @@ internal fun AggregateSearch(
     if(settings){
         var draft by remember{mutableStateOf(prefs.aggregateExcluded)}
         AlertDialog(onDismissRequest={settings=false},title={Text(prefs.tr("站点"))},text={
-            LazyColumn{items(sites){site->
+            LazyColumn{items(sites,key={it.getString("key")},contentType={"aggregate-settings-site"}){site->
                 val key=site.getString("key")
                 Row(Modifier.fillMaxWidth().clickable{draft=if(key in draft)draft-key else draft+key},verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
                     Checkbox(key !in draft,null);Text(site.optString("name",key),Modifier.padding(8.dp))

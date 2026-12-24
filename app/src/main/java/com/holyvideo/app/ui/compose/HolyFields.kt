@@ -212,21 +212,23 @@ internal fun HolySwitch(
         )
     }
     val target = if (checked) 1f else 0f
-    val scale = if (dragging) SwitchSquash.Scale(1f, 1f) else SwitchSquash.scaleDuring(origin, target, travel.value)
-    val track = if (!enabled) {
-        colors.disabledSecondary
-    } else {
-        Color(
-            SwitchTrack.mix(travel.value, colors.secondary.toArgb(), colors.primary.toArgb()).toLong() and 0xFFFFFFFFL,
-        )
-    }
     val thumb = if (checked) colors.onPrimary else colors.onSecondary
     val canToggle = enabled && onCheckedChange != null
     Box(
         modifier
             .size(49.dp, 28.dp)
             .clip(CircleShape)
-            .background(track)
+            .drawBehind {
+                val track = if (!enabled) {
+                    colors.disabledSecondary
+                } else {
+                    Color(
+                        SwitchTrack.mix(travel.value, colors.secondary.toArgb(), colors.primary.toArgb())
+                            .toLong() and 0xFFFFFFFFL,
+                    )
+                }
+                drawRect(track)
+            }
             .then(
                 if (canToggle) {
                     Modifier.toggleable(value = checked, enabled = true, role = Role.Switch, onValueChange = onCheckedChange)
@@ -259,8 +261,18 @@ internal fun HolySwitch(
         Box(
             Modifier
                 .align(Alignment.CenterStart)
-                .offset(x = lerp(4f, 25f, travel.value).dp)
+                .offset {
+                    androidx.compose.ui.unit.IntOffset(
+                        lerp(4.dp.toPx(), 25.dp.toPx(), travel.value).roundToInt(),
+                        0,
+                    )
+                }
                 .graphicsLayer {
+                    val scale = if (dragging) {
+                        SwitchSquash.Scale(1f, 1f)
+                    } else {
+                        SwitchSquash.scaleDuring(origin, target, travel.value)
+                    }
                     scaleX = scale.x
                     scaleY = scale.y
                 }

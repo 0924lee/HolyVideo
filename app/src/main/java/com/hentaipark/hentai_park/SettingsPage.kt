@@ -387,7 +387,7 @@ private fun InterestSetting(prefs: ReaderPreferences, enabled: Boolean, save: (S
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp).navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(prefs.tr("发现页的分类"), style = MaterialTheme.typography.titleLarge)
+            Text(prefs.tr("发现页的分类"), style = MaterialTheme.typography.titleMedium)
             Text(prefs.tr("发现页会为这些分类放上书架。所有分类仍可在发现页顶部切换。"))
             val current = prefs.homeCategories.ifEmpty { domains.toSet() }
             InterestChoices(prefs, domains, current, enabled) { id ->

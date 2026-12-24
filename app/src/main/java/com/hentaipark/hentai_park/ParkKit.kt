@@ -399,7 +399,7 @@ internal fun ShelfSkeletonRow(
 internal fun ParkSectionHeader(
     title: String,
     modifier: Modifier = Modifier,
-    titleStyle: TextStyle = MaterialTheme.typography.titleMedium.copy(
+    titleStyle: TextStyle = MaterialTheme.typography.titleSmall.copy(
         fontWeight = FontWeight.SemiBold,
     ),
     trailing: (@Composable () -> Unit)? = null,
