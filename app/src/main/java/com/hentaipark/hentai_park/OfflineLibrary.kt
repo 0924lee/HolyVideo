@@ -366,7 +366,7 @@ internal fun OfflineLibrary(store: ProgressStore, prefs: ReaderPreferences, rest
                 Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = ParkGap.iconEdge, end = ParkGap.page), verticalAlignment=Alignment.CenterVertically) {
                     ParkBackButton(prefs, onClick=::back)
                     Text(selected.title, Modifier.weight(1f).padding(vertical=8.dp),
-                        style=MaterialTheme.typography.titleLarge)
+                        style=MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (tab == 1 && selected.source != "local") TextButton(onClick = {
                     openDiscovery(selected.source, selected.workId)
@@ -1149,8 +1149,8 @@ internal fun LibraryEmptyState(prefs: ReaderPreferences, icon: Int, title: Strin
                 }
             }
             if (!compactAction) Spacer(Modifier.height(16.dp))
-            val titleStyle=MaterialTheme.typography.titleLarge
-            Text(prefs.tr(title),style=titleStyle,fontWeight=androidx.compose.ui.text.font.FontWeight.SemiBold,
+            val titleStyle=MaterialTheme.typography.titleMedium
+            Text(prefs.tr(title),style=titleStyle,fontWeight=androidx.compose.ui.text.font.FontWeight.Medium,
                 lineHeight=if(extraActionSpace>0.dp) titleStyle.lineHeight*.98f else titleStyle.lineHeight,
                 letterSpacing=if(LocalConfiguration.current.smallestScreenWidthDp >= 600) 0.sp else if(LocalDensity.current.fontScale > 1f) .07.sp else .035.sp,
                 textAlign=androidx.compose.ui.text.style.TextAlign.Center)

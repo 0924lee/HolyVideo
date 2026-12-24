@@ -75,8 +75,8 @@ class Continue21LogicTest {
         assertEquals("startup plugin check switch should be declared once", 1, Regex("启动时检查插件更新").findAll(site).count())
         assertTrue(site.contains("prefs.updateSourceChecks(enabled)"))
         assertTrue(site.contains("立即检查更新"))
-        val mainBody = site.substring(site.indexOf("else SettingsLayout(prefs"), site.indexOf("private fun DomainOrderPage"))
-        assertTrue("plugin update switch must live on site management page", mainBody.contains("启动时检查插件更新"))
+        val mainBody = site.substring(site.indexOf("private fun SiteGlobalSettingsSheet"), site.indexOf("private fun DomainOrderPage"))
+        assertTrue("plugin update switch must live in the site management settings sheet", mainBody.contains("启动时检查插件更新"))
 
         val updateWork = source("app/src/main/java/com/hentaipark/hentai_park/UpdateWork.kt")
         assertFalse(updateWork.contains("optString(\"language\")"))

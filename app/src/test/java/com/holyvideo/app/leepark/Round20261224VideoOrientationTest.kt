@@ -1,0 +1,141 @@
+package com.holyvideo.app.leepark
+
+import android.content.pm.ActivityInfo
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.platform.ComposeView
+import com.hentaipark.hentai_park.VideoDisplay
+import com.hentaipark.hentai_park.VideoOrientationKeeper
+import com.hentaipark.hentai_park.videoOrientationRequest
+import com.holyvideo.app.ui.HostActivity
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowChoreographer
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/**
+ * 2026-12-24 横屏调节按钮闪回竖屏回归：
+ * 方向只跟随 displayMode，窗口焦点变化（弹层关闭）不得还原方向；退出播放器恢复进入前方向。
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], application = android.app.Application::class, qualifiers = "w360dp-h800dp-xxhdpi")
+class Round20261224VideoOrientationTest {
+    @Before
+    fun resetChoreographer() {
+        ShadowChoreographer.setPaused(false)
+    }
+
+    @Test
+    fun orientationRequestKeepsInlineBaselineAndRotatesOnlyByDisplayMode() {
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, videoOrientationRequest(VideoDisplay.Inline))
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, videoOrientationRequest(VideoDisplay.Inline, ActivityInfo.SCREEN_ORIENTATION_PORTRAIT))
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT, videoOrientationRequest(VideoDisplay.Portrait))
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, videoOrientationRequest(VideoDisplay.Landscape))
+    }
+
+    @Test
+    fun allPlayerEntryPointsUseSharedOrientationKeeperWithoutFocusRestore() {
+        val root = repoRoot()
+        val names = listOf("VideoReader.kt", "LivePlayer.kt", "OnlineDetail.kt", "VoicePlayer.kt")
+        for (name in names) {
+            val source = File(root, "app/src/main/java/com/hentaipark/hentai_park/$name").readText()
+            assertTrue("$name must use VideoOrientationKeeper", source.contains("VideoOrientationKeeper("))
+            assertFalse("$name must not restore previous orientation on focus change", source.contains("requestedOrientation = orientation"))
+            assertFalse("$name must not call requestedOrientation directly", Regex("requestedOrientation\\s*=").containsMatchIn(source))
+        }
+        val stage = File(root, "app/src/main/java/com/holyvideo/app/ui/compose/ParkStage.kt").readText()
+        assertTrue(stage.contains("VideoOrientationKeeper("))
+        assertFalse(stage.contains("ActivityInfo.SCREEN_ORIENTATION_PORTRAIT"))
+        assertFalse(stage.contains("ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE"))
+        val keeper = File(root, "app/src/main/java/com/hentaipark/hentai_park/VideoOrientation.kt").readText()
+        assertTrue(keeper.contains("LaunchedEffect(activity, display)"))
+        val keeperCode = keeper.lines().filterNot { line ->
+            val trimmed = line.trim()
+            trimmed.startsWith("*") || trimmed.startsWith("/*") || trimmed.startsWith("//")
+        }.joinToString("\n")
+        assertFalse(keeperCode.contains("windowFocusCount"))
+    }
+
+    @Test
+    fun keeperStaysLandscapeAcrossRecompositionAndFocusChangeThenRestoresOnLeave() {
+        val activity = Robolectric.buildActivity(HostActivity::class.java).setup().get()
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        val page = ComposeView(activity)
+        activity.setContentView(page)
+        val display = mutableStateOf(VideoDisplay.Landscape)
+        val keep = mutableStateOf(true)
+        val unrelated = mutableIntStateOf(0)
+        page.setContent {
+            // 读取无关状态以触发重组，验证方向 effect 不会在普通重组时还原方向。
+            @Suppress("UNUSED_VARIABLE")
+            val tick = unrelated.intValue
+            if (keep.value) {
+                VideoOrientationKeeper(activity, display.value, enabled = true)
+            }
+        }
+        pump(page)
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, activity.requestedOrientation)
+
+        // 模拟关闭清晰度/倍速/更多弹层后 Activity 重新获得焦点。
+        activity.onWindowFocusChanged(true)
+        unrelated.intValue++
+        pump(page)
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, activity.requestedOrientation)
+
+        display.value = VideoDisplay.Portrait
+        pump(page)
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT, activity.requestedOrientation)
+
+        display.value = VideoDisplay.Landscape
+        pump(page)
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, activity.requestedOrientation)
+
+        activity.onWindowFocusChanged(true)
+        pump(page)
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, activity.requestedOrientation)
+
+        keep.value = false
+        pump(page)
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, activity.requestedOrientation)
+    }
+
+    private fun pump(view: View) {
+        val ws = View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY)
+        val hs = View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY)
+        repeat(3) {
+            view.measure(ws, hs)
+            view.layout(0, 0, 1080, 2400)
+            shadowOf(Looper.getMainLooper()).idleFor(16, TimeUnit.MILLISECONDS)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun View.rootOwner(): RootForTest? = when (this) {
+        is RootForTest -> this
+        is ViewGroup -> (0 until childCount).firstNotNullOfOrNull { getChildAt(it).rootOwner() }
+        else -> null
+    }
+
+    private fun repoRoot(): File {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        repeat(6) {
+            val current = dir ?: error("root not found")
+            if (File(current, "settings.gradle.kts").isFile) return current
+            dir = current.parentFile
+        }
+        error("repo root not found")
+    }
+}

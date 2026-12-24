@@ -150,7 +150,7 @@ internal fun GameResources(
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(ParkGap.m)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(prefs.tr("游戏资源"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            Text(prefs.tr("游戏资源"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             IconButton(enabled = busyEdition == null && (offers != null || loadError != null), onClick = ::refreshOffers) {
                 Icon(painterResource(R.drawable.refresh_action), prefs.tr("刷新"))
             }

@@ -125,7 +125,7 @@ internal fun RuntimeLogPage(prefs: ReaderPreferences, dismiss: () -> Unit) {
         }
     }
     if (choice) ModalBottomSheet(onDismissRequest = { choice = false }) {
-        Text(prefs.tr("开启 debug 日志"), modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
+        Text(prefs.tr("开启 debug 日志"), modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
         listOf(false to "仅本次开启", true to "仅下次开启").forEach { (next, label) ->
             TextButton(onClick = { choice = false; action { RuntimeJournal.setDebug(!next, next); revision++ } },
                 modifier = Modifier.fillMaxWidth()) { Text(prefs.tr(label)) }

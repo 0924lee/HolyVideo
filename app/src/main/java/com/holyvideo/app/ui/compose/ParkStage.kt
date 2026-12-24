@@ -117,20 +117,18 @@ internal fun ParkStage(
             player.release()
         }
     }
-    DisposableEffect(mode) {
-        activity?.requestedOrientation = when (mode) {
-            ParkDisplay.Inline -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            ParkDisplay.Portrait -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            ParkDisplay.Landscape -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        }
+    com.hentaipark.hentai_park.VideoOrientationKeeper(
+        activity,
+        when (mode) {
+            ParkDisplay.Inline -> com.hentaipark.hentai_park.VideoDisplay.Inline
+            ParkDisplay.Portrait -> com.hentaipark.hentai_park.VideoDisplay.Portrait
+            ParkDisplay.Landscape -> com.hentaipark.hentai_park.VideoDisplay.Landscape
+        },
+    )
+    DisposableEffect(activity) {
         val window = activity?.window
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        onDispose {
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            if (mode != ParkDisplay.Inline) {
-                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            }
-        }
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
     LaunchedEffect(url, reload) {
         if (!url.startsWith("http://127.0.0.1")) {

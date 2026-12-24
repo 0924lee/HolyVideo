@@ -12,8 +12,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import com.holyvideo.app.leepark.miuix3.*
+import com.holyvideo.app.ui.compose.CatalogWashTone
 import androidx.compose.runtime.*
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -228,21 +231,22 @@ private fun FilterChoiceGroup(
 @Composable
 internal fun DiscoveryFilters(source:String,feed:String,keyword:String,options:List<JSONObject>,common:JSONObject,
                               initial:String,copy:CopyCatalog,prefs:ReaderPreferences,close:()->Unit,
-                              presetKey:String?=null,searchScope:Boolean=false,apply:(String)->Unit) {
+                              presetKey:String?=null,searchScope:Boolean=false,show:Boolean=true,persistent:Boolean=false,
+                              extra:(@Composable ColumnScope.()->Unit)?=null,apply:(String)->Unit) {
     val context=LocalContext.current
     val siteReader = rememberSiteReader(prefs)
-    val prior=remember(initial){JSONObject(initial)}
+    val prior=remember(initial, show){JSONObject(initial)}
     val scope=rememberCoroutineScope()
-    var rememberChoice by remember(presetKey) { mutableStateOf(presetKey?.let(prefs::filterPreset) != null) }
+    var rememberChoice by remember(presetKey, show) { mutableStateOf(presetKey?.let(prefs::filterPreset) != null) }
     var saving by remember { mutableStateOf(false) }
     var failedSave by remember { mutableStateOf(false) }
-    var start by remember { mutableStateOf(runCatching { albumDay(prior.optString("start")) }.getOrNull()) }
-    var end by remember { mutableStateOf(runCatching { albumDay(prior.optString("end")) }.getOrNull()) }
-    var dates by remember { mutableStateOf(false) }
-    var values by remember {mutableStateOf(prior.optJSONObject("options") ?: JSONObject())}
-    var limits by remember {mutableStateOf(prior.optJSONObject("common") ?: JSONObject())}
-    var invalid by remember {mutableStateOf(emptySet<String>())}
-    var reset by remember{mutableIntStateOf(0)}
+    var start by remember(show) { mutableStateOf(runCatching { albumDay(prior.optString("start")) }.getOrNull()) }
+    var end by remember(show) { mutableStateOf(runCatching { albumDay(prior.optString("end")) }.getOrNull()) }
+    var dates by remember(show) { mutableStateOf(false) }
+    var values by remember(show) {mutableStateOf(prior.optJSONObject("options") ?: JSONObject())}
+    var limits by remember(show) {mutableStateOf(prior.optJSONObject("common") ?: JSONObject())}
+    var invalid by remember(show) {mutableStateOf(emptySet<String>())}
+    var reset by remember(show){mutableIntStateOf(0)}
     fun valid(key:String,ok:Boolean){invalid=if(ok)invalid-key else invalid+key}
     fun put(key:String,value:Any?){
         val next=values.cloneJson()
@@ -261,12 +265,9 @@ internal fun DiscoveryFilters(source:String,feed:String,keyword:String,options:L
         for(k in next.keys().asSequence().toList())if(next.getJSONObject(k).length()==0)next.remove(k)
         limits=next
     }
-    ModalBottomSheet(
-        onDismissRequest = { if (!saving) close() },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    ) {
+    val panel: @Composable ColumnScope.() -> Unit = {
         Row(Modifier.fillMaxWidth().padding(horizontal = ParkGap.page), verticalAlignment = Alignment.CenterVertically) {
-            Text(prefs.tr("筛选"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            Text(prefs.tr("筛选"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             TextButton(enabled = !saving, onClick = {
                 values = JSONObject(); limits = JSONObject(); start = null; end = null; invalid = emptySet(); reset++
             }) { Text(prefs.tr("重置")) }
@@ -348,6 +349,7 @@ internal fun DiscoveryFilters(source:String,feed:String,keyword:String,options:L
                 Text(prefs.tr("记住筛选项"))
             }
             if (failedSave) Text(prefs.tr("保存失败，请重试"))
+            extra?.invoke(this)
         }
         HorizontalDivider()
         val ordered = limits.keys().asSequence().all { limits.getJSONObject(it).orderedBounds() }
@@ -373,6 +375,24 @@ internal fun DiscoveryFilters(source:String,feed:String,keyword:String,options:L
                 }
             }) { Text(prefs.tr("应用")) }
         }
+    }
+    if (persistent) {
+        val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
+        PersistentGlassBottomSheet(
+            show = show,
+            onDismissRequest = { if (!saving) close() },
+            title = prefs.tr("筛选"),
+            progressiveBlur = true,
+            containerColor = CatalogWashTone.plate(dark),
+        ) { innerPadding ->
+            Column(Modifier.fillMaxWidth().heightIn(max = 640.dp).padding(innerPadding), content = panel)
+        }
+    } else {
+        ModalBottomSheet(
+            onDismissRequest = { if (!saving) close() },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            content = panel,
+        )
     }
     if (dates) {
         val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp /

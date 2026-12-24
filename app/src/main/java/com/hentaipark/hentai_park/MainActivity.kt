@@ -113,6 +113,20 @@ internal class ReaderPreferences(activity: Activity, internal val store: Progres
         save("autoSourceUpdates",enabled)
         autoSourceUpdates=enabled
     }
+    var probeConcurrency by mutableIntStateOf(data.optInt("siteProbeConcurrency", 12).coerceIn(2, 32))
+        private set
+    suspend fun updateProbeConcurrency(value: Int) {
+        val next = value.coerceIn(2, 32)
+        save("siteProbeConcurrency", next)
+        probeConcurrency = next
+    }
+    var pluginMirror by mutableStateOf(data.optString("pluginMirror", ""))
+        private set
+    suspend fun updatePluginMirror(value: String) {
+        val next = value.trim().take(512)
+        save("pluginMirror", JSONObject.quote(next))
+        pluginMirror = next
+    }
     var confirmed by mutableStateOf(data.optBoolean("adultConfirmed"))
         private set
     var gridColumns by mutableIntStateOf(data.optInt("gridColumns", 0))

@@ -27,7 +27,7 @@ private fun JSONObject.settingChoices() = (optJSONArray("values") ?: optJSONArra
 
 @Composable
 internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()->Unit)?=null,promptManaged:Boolean=false,
-    openLogin:Boolean=false,disabled:Boolean=false,onSourceChanged:()->Unit={},leave:()->Unit){
+    openLogin:Boolean=false,disabled:Boolean=false,onSourceChanged:()->Unit={},embedded:Boolean=false,leave:()->Unit){
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
     var manifest by remember {mutableStateOf<JSONObject?>(null)}
@@ -121,8 +121,8 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
     val copy=remember(manifest){CopyCatalog(prefs.copy.locale(),manifest?.optJSONObject("i18n")?.toString())}
     DisposableEffect(copy){onDispose{copy.close()}}
     fun label(s:String)=copy.text(s,emptyMap())
-    BackHandler(onBack=leave)
-    SettingsScrollPage(prefs, manifest?.optString("name") ?: source, leave) {
+    if (!embedded) BackHandler(onBack=leave)
+    val content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let{Failure(it,prefs::tr){if(!busy)retry++}}
         manifest?.let { site->
@@ -204,6 +204,14 @@ internal fun SourceOptions(source:String,prefs:ReaderPreferences,onSignedIn:(()-
             }
         }
         PluginMaintenance(source,prefs,leave){retry++}
+    }
+    if (embedded) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            content = content,
+        )
+    } else {
+        SettingsScrollPage(prefs, manifest?.optString("name") ?: source, leave) { content() }
     }
     edit?.let{spec->
         val key=spec.getString("key")

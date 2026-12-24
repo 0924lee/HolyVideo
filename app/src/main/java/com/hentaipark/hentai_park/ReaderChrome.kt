@@ -504,7 +504,7 @@ internal fun ReaderChapterEnd(
             Spacer(Modifier.height(ParkGap.s))
             Text(
                 text = prefs.tr(if (hasNext) "本章完" else "全部读完啦"),
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleMedium,
                 color = foreground,
                 textAlign = TextAlign.Center,
             )
@@ -676,8 +676,8 @@ internal fun ParkEmptyState(
         Spacer(Modifier.height(if (compact) ParkGap.m else ParkGap.l))
         Text(
             text = title,
-            style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Medium,
             color = colors.onSurface,
             textAlign = TextAlign.Center,
         )
