@@ -26,7 +26,7 @@ class ParkApplication : Application() {
  *
  * - 仅在首次进入 LeePark 页面或启动其后台 Service / Job / Receiver 时执行一次。
  * - 不在主进程冷启动加载 `libpark_ffi.so`，也不打开 `ProgressStore`。
- * - 不再覆盖全局 `androidx.media3.common.util.Log.setLogger`，避免干扰宿主播放日志与统计。
+ * - 不再覆盖全局 Media3 logger，避免干扰宿主播放日志与统计。
  */
 internal fun ensureParkRuntimeInitialized(context: Context) {
     val app = context.applicationContext ?: context

@@ -3,35 +3,26 @@ package com.holyvideo.app.leepark
 import android.app.Activity
 import android.content.Context
 import android.os.Build
-import android.os.FileObserver
-import android.os.Handler
-import android.os.Looper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.holyvideo.app.data.CatalogBackgroundStore
 import com.holyvideo.app.shell.Appearance
 import com.holyvideo.app.shell.AppearancePolicy
@@ -46,12 +37,8 @@ import com.holyvideo.app.ui.compose.catalogPageGlass
 import com.holyvideo.app.ui.compose.rememberCatalogBackdrop
 import com.holyvideo.app.ui.compose.rememberCatalogPageBackdrop
 import com.holyvideo.app.ui.compose.toMiuix
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -130,72 +117,38 @@ val LocalParkAppearance = staticCompositionLocalOf { ParkAppearance() }
 val LocalParkBackgroundBackdrop = staticCompositionLocalOf<top.yukonga.miuix.kmp.blur.Backdrop?> { null }
 
 /**
- * 监听宿主写入的 `leepark_theme` 快照。宿主切换深浅色、迷你底栏、模糊、液态玻璃、
- * 自定义背景或透明度后，LeePark 进程无需重启即可跟随刷新。
+ * 将宿主内存中的 [Appearance] 直接映射为 [ParkAppearance]，实现零磁盘 I/O 与零延迟刷新。
+ */
+fun Appearance.toParkAppearance(accent: Int = ParkAppearance.DEFAULT_ACCENT): ParkAppearance = ParkAppearance(
+    theme = when (choice) {
+        ThemeChoice.Light -> "light"
+        ThemeChoice.Dark -> "dark"
+        ThemeChoice.System -> "system"
+    },
+    monet = monet,
+    blur = blur,
+    glass = liquidGlass,
+    floatingBar = floatingBar,
+    accent = accent,
+    customBackground = customBackground,
+    backgroundOpacity = backgroundOpacity.coerceIn(0, 100),
+)
+
+/**
+ * 单进程合并后直接订阅宿主内存中的 `HolyVideoApp.settings.appearance` 流；
+ * 非 [com.holyvideo.app.HolyVideoApp] 环境（如单元测试）回退到一次性只读快照。
  */
 @Composable
 fun rememberParkAppearance(context: Context): State<ParkAppearance> {
-    val state = remember(context) { mutableStateOf(ParkAppearance.read(context)) }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(context, lifecycle) {
-        val handler = Handler(Looper.getMainLooper())
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val triggers = Channel<Unit>(Channel.CONFLATED)
-        scope.launch {
-            for (@Suppress("UNUSED_VARIABLE") unit in triggers) {
-                val next = ParkAppearance.read(context)
-                withContext(Dispatchers.Main.immediate) {
-                    if (next != state.value) state.value = next
-                }
-            }
-        }
-        fun refresh() {
-            triggers.trySend(Unit)
-        }
-        val observer = object : FileObserver(context.filesDir.absolutePath, CLOSE_WRITE or MOVED_TO or CREATE or DELETE or MOVED_FROM or ATTRIB) {
-            override fun onEvent(event: Int, path: String?) {
-                if (path == null || path == "leepark_theme" || path.startsWith("leepark_theme.")) refresh()
-            }
-        }
-        runCatching { observer.startWatching() }
-        // 轮询兜底：部分设备 FileObserver 在退后台/重进时丢事件；仅在前台启用，实际读盘在 IO 协程执行。
-        var active = true
-        var polling = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-        val poll = object : Runnable {
-            override fun run() {
-                if (!active || !polling) return
-                refresh()
-                handler.postDelayed(this, 600L)
-            }
-        }
-        if (polling) handler.postDelayed(poll, 600L)
-        val lifecycleObserver = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> {
-                    polling = true
-                    refresh()
-                    handler.removeCallbacks(poll)
-                    handler.postDelayed(poll, 600L)
-                }
-                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
-                    polling = false
-                    handler.removeCallbacks(poll)
-                }
-                else -> Unit
-            }
-        }
-        lifecycle.addObserver(lifecycleObserver)
-        onDispose {
-            active = false
-            polling = false
-            handler.removeCallbacks(poll)
-            runCatching { observer.stopWatching() }
-            lifecycle.removeObserver(lifecycleObserver)
-            triggers.close()
-            scope.cancel()
-        }
+    val app = remember(context) { context.applicationContext as? com.holyvideo.app.HolyVideoApp }
+    val initial = remember(context) { ParkAppearance.read(context) }
+    val flow = remember(app, initial.accent) {
+        app?.settings?.appearance?.map { it.toParkAppearance(initial.accent) }
     }
-    return state
+    if (flow != null) {
+        return flow.collectAsStateWithLifecycle(initialValue = initial)
+    }
+    return remember(initial) { mutableStateOf(initial) }
 }
 
 private fun Color.isLightColor(): Boolean = luminance() > 0.6f

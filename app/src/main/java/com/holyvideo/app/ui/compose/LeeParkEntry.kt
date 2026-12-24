@@ -24,9 +24,7 @@ internal fun openLeePark(
 ) {
     // Compose 的 Context 可能包了一层。两个进程不能共用播放器，先在主进程放掉解码器。
     releaseLeeParkPlayers(context)
-    // 保证 :leepark 首次读取前，宿主已将本次启动的主题快照落盘。
-    (context.applicationContext as? com.holyvideo.app.HolyVideoApp)?.awaitStartupThemeSnapshot()
-    // 原生 Compose + Miuix 界面（Rust 核心），仍运行在 :leepark 独立进程。
+    // 与宿主同进程运行，外观直接通过内存 Flow 同步，无需阻塞等待磁盘主题快照。
     val intent = Intent(context, com.holyvideo.app.leepark.LeeParkNativeActivity::class.java).apply {
         if (morphEntry) putExtra(EXTRA_LEEPARK_MORPH_ENTRY, true)
         if (darkTheme != null) putExtra(EXTRA_LEEPARK_MORPH_DARK, darkTheme)
