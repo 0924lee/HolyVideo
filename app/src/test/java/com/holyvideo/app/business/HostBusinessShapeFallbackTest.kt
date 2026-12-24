@@ -1,9 +1,13 @@
 package com.holyvideo.app.business
 
+import com.holyvideo.app.catalog.BatchProgress
 import com.holyvideo.app.catalog.CatalogExport
 import com.holyvideo.app.catalog.CatalogJoiner
 import com.holyvideo.app.catalog.CatalogParsers
+import com.holyvideo.app.catalog.CatalogRefresh
 import com.holyvideo.app.catalog.ListedCatalog
+import com.holyvideo.app.catalog.QualityTier
+import com.holyvideo.app.catalog.RefreshKind
 import com.holyvideo.app.catalog.SourceVariant
 import com.holyvideo.app.catalog.CatalogSource
 import com.holyvideo.app.catalog.PostRecord
@@ -12,8 +16,12 @@ import com.holyvideo.app.catalog.SourceVariants
 import com.holyvideo.app.catalog.VideoAsset
 import com.holyvideo.app.cms.CmsAuthorDirectory
 import com.holyvideo.app.cms.CmsCardSeed
+import com.holyvideo.app.cms.CmsCacheFirst
+import com.holyvideo.app.cms.IdempotentRetry
+import com.holyvideo.app.cms.CmsCachePolicy
 import com.holyvideo.app.cms.CmsDetail
 import com.holyvideo.app.cms.CmsDirectoryCache
+import com.holyvideo.app.cms.CmsError
 import com.holyvideo.app.cms.CmsDiskRangeCache
 import com.holyvideo.app.cms.CmsHlsPreheat
 import com.holyvideo.app.cms.CmsImportPlan
@@ -25,6 +33,20 @@ import com.holyvideo.app.cms.CmsPlayPreheat
 import com.holyvideo.app.cms.CmsSearchMerge
 import com.holyvideo.app.cms.CmsSeasons
 import com.holyvideo.app.cms.CmsTagDirectory
+import com.holyvideo.app.cms.cmsBrowsePlanData
+import com.holyvideo.app.cms.cmsBrowsePlanLegacy
+import com.holyvideo.app.cms.cmsSearchPlanData
+import com.holyvideo.app.cms.cmsSearchPlanLegacy
+import com.holyvideo.app.data.libraryDedupeRows
+import com.holyvideo.app.data.libraryDedupeRowsLegacy
+import com.holyvideo.app.data.libraryPreferredCatalogId
+import com.holyvideo.app.data.libraryPreferredCatalogIdLegacy
+import com.holyvideo.app.data.librarySideShelf
+import com.holyvideo.app.data.librarySideShelfLegacy
+import com.holyvideo.app.pikpak.PikPakCatalog
+import com.holyvideo.app.pikpak.PikPakNode
+import com.holyvideo.app.pikpak.PikPakQualities
+import com.holyvideo.app.pikpak.PikPakVariantDraft
 import com.holyvideo.app.player.HttpNeighborPrefetch
 import com.holyvideo.app.player.NeighborPreloader
 import com.holyvideo.app.player.NeighborStartup
@@ -41,6 +63,20 @@ import com.holyvideo.app.plugin.PluginPages
 import com.holyvideo.app.plugin.PluginPlayInfo
 import com.holyvideo.app.plugin.PluginPlayResult
 import com.holyvideo.app.plugin.ShareCode
+import com.holyvideo.app.plugin.acceptedPlaybackUrl
+import com.holyvideo.app.plugin.acceptedPlaybackUrlLegacy
+import com.holyvideo.app.plugin.pluginCacheQuery
+import com.holyvideo.app.plugin.pluginCacheQueryLegacy
+import com.holyvideo.app.plugin.pluginCacheVod
+import com.holyvideo.app.plugin.pluginCacheVodLegacy
+import com.holyvideo.app.plugin.pluginJsonQuote
+import com.holyvideo.app.plugin.pluginJsonQuoteLegacy
+import com.holyvideo.app.plugin.pluginSplitLines
+import com.holyvideo.app.plugin.pluginSplitLinesLegacy
+import com.holyvideo.app.telegram.TelegramCatalog
+import com.holyvideo.app.telegram.TelegramRef
+import com.holyvideo.app.telegram.TelegramThumbPlan
+import com.holyvideo.app.telegram.TelegramVideoMessage
 import com.holyvideo.app.xcollect.XCatalogWriter
 import com.holyvideo.app.xcollect.XCookiePaste
 import com.holyvideo.app.xcollect.XHandles
@@ -708,6 +744,239 @@ class HostBusinessShapeFallbackTest {
             HostBusinessNative.testCallOverride = null
         }
         assertEquals("valid native results must not trigger shape fallback", before, HostBusinessNative.shapeFallbackCount())
+    }
+
+    @Test
+    fun orchestrationWrongShapesFallBackToLegacy() {
+        val wrongObject = JsonObject(mapOf("unexpected" to JsonPrimitive(true)))
+        val wrongString = JsonObject(mapOf("value" to JsonPrimitive("not-a-string")))
+        val video = TelegramVideoMessage(
+            chatId = -1005L, messageId = 7L, dateUnix = 1_700_000_000L, caption = "v",
+            width = 1280, height = 720, durationSec = 12, mime = "video/mp4", albumId = 0L,
+            protectedContent = false, username = "demo",
+        )
+        val videos = listOf(video)
+        fallback("telegram.document", wrongObject, { TelegramCatalog.documentLegacy("演示", "demo", -1005L, videos) }, { TelegramCatalog.document("演示", "demo", -1005L, videos) })
+        fallback("telegram.coverMediaKey", wrongString, { TelegramCatalog.coverMediaKeyLegacy(videos) }, { TelegramCatalog.coverMediaKey(videos) })
+        fallback("telegram.refreshTarget", wrongObject, { TelegramCatalog.refreshTargetLegacy("@demo", -1005L) }, { TelegramCatalog.refreshTarget("@demo", -1005L) })
+        fallback("telegram.summarize", wrongObject, { TelegramCatalog.summarizeLegacy("演示", 1, 0, true) }, { TelegramCatalog.summarize("演示", 1, 0, true) })
+
+        val keys = listOf(TelegramRef.mediaKey(-1005L, 1L), TelegramRef.mediaKey(-1005L, 2L))
+        fallback("telegramThumb.ordered", wrongObject, { TelegramThumbPlan.orderedLegacy(keys, emptyList()) }, { TelegramThumbPlan.ordered(keys, emptyList()) })
+        fallback("telegramThumb.stillSlots", JsonPrimitive("10"), { TelegramThumbPlan.stillSlotsLegacy(true, false) }, { TelegramThumbPlan.stillSlots(true, false) })
+        val legacyBatches = TelegramThumbPlan.batchesLegacy(keys, TelegramRef::parseMediaKey)
+        val beforeBatches = HostBusinessNative.shapeFallbackCount()
+        HostBusinessNative.testCallOverride = { op, _ -> if (op == "telegramThumb.batches") HostBusinessResult.Success(wrongObject) else null }
+        try {
+            val actual = TelegramThumbPlan.batches(keys, TelegramRef::parseMediaKey)
+            assertEquals(legacyBatches.size, actual.size)
+            assertEquals(legacyBatches[0].keys, actual[0].keys)
+            assertEquals(legacyBatches[0].messageIds.toList(), actual[0].messageIds.toList())
+            assertTrue(HostBusinessNative.shapeFallbackCount() > beforeBatches)
+        } finally { HostBusinessNative.testCallOverride = null }
+        val cached = listOf(TelegramThumbPlan.Cached("old", 50, 1L), TelegramThumbPlan.Cached("new", 40, 2L))
+        fallback("telegramThumb.victims", wrongObject, { TelegramThumbPlan.victimsLegacy(cached, 50, emptySet()) }, { TelegramThumbPlan.victims(cached, 50, emptySet()) })
+        val schedule = TelegramThumbPlan.Schedule(1, 5, 100, true)
+        fallback("telegramThumb.simulate", wrongObject, { TelegramThumbPlan.simulateLegacy(18, 6, schedule, 5, 10) }, { TelegramThumbPlan.simulate(18, 6, schedule, 5, 10) })
+
+        val node = PikPakNode(
+            id = "file-1", name = "clip.mkv", folder = false, hash = "ABCDEF",
+            thumbnail = "https://cdn.example/thumb", durationSec = 12, width = 1920, height = 1080,
+            variants = listOf(PikPakVariantDraft(null, "原文件", 1920, 1080, original = true)),
+        )
+        fallback("pikpak.document", wrongObject, { PikPakCatalog.documentLegacy("片子", "u", "f", "p", listOf(node)) }, { PikPakCatalog.document("片子", "u", "f", "p", listOf(node)) })
+        val drafts = listOf(PikPakVariantDraft(null, "原文件", 1920, 1080, original = true), PikPakVariantDraft("m720", "720P", 1280, 720, bitRate = 1_000_000))
+        val options = PikPakQualities.fromDraftsLegacy(drafts)
+        fallback("pikpakQualities.fromDrafts", wrongObject, { PikPakQualities.fromDraftsLegacy(drafts) }, { PikPakQualities.fromDrafts(drafts) })
+        fallback("pikpakQualities.select", wrongObject, { PikPakQualities.selectLegacy(options, QualityTier(QualityTier.SIDE, 720)) }, { PikPakQualities.select(options, QualityTier(QualityTier.SIDE, 720)) })
+        fallback("pikpakQualities.shown", wrongObject, { PikPakQualities.shownLegacy(options, QualityTier.HIGHEST, null) }, { PikPakQualities.shown(options, QualityTier.HIGHEST, null) })
+        fallback("pikpakQualities.asVariants", wrongObject, { PikPakQualities.asVariantsLegacy("g", "f", options) }, { PikPakQualities.asVariants("g", "f", options) })
+        fallback("pikpakQualities.compact", wrongObject, { PikPakQualities.compactLegacy(options[0]) }, { PikPakQualities.compact(options[0]) })
+        fallback("pikpakQualities.playingLabel", wrongObject, { PikPakQualities.playingLabelLegacy(options[0]) }, { PikPakQualities.playingLabel(options[0]) })
+        fallback("pikpakQualities.stripOriginalResolution", wrongObject, { PikPakQualities.stripOriginalResolutionLegacy("原文件 1080P") }, { PikPakQualities.stripOriginalResolution("原文件 1080P") })
+
+        val refreshCatalog = CatalogEntity(
+            id = "c", name = "目录", sourceKind = "imported", fileName = "a.json", storedPath = "",
+            importedAt = 0L, clipCount = 0, playableCount = 0,
+        )
+        val refreshClips = listOf(
+            ClipEntity(
+                catalogId = "c", itemKey = "k", postId = "p", mediaKey = "m", account = "a",
+                postUrl = "", caption = "", createdAtShanghai = "", createdAtEpochMs = 10L,
+                possiblySensitive = false, mediaType = "video", durationMs = 0L, durationLabel = "",
+                width = 0, height = 0, previewImageUrl = "", mp4Url = "https://cdn.example/a.mp4",
+                bitRate = 0, sortIndex = 0,
+            ),
+        )
+        fallback(
+            "catalogRefresh.writeFor",
+            wrongObject,
+            { CatalogRefresh.writeForLegacy(refreshClips, refreshClips, true, RefreshKind.Updated) },
+            { CatalogRefresh.writeFor(refreshClips, refreshClips, true, RefreshKind.Updated) },
+        )
+        fallback(
+            "catalogRefresh.rowAfter",
+            wrongObject,
+            { CatalogRefresh.rowAfterLegacy(refreshCatalog, refreshClips, 99L) },
+            { CatalogRefresh.rowAfter(refreshCatalog, refreshClips, 99L) },
+        )
+        fallback(
+            "catalogRefresh.note",
+            wrongObject,
+            { CatalogRefresh.noteLegacy(BatchProgress(), RefreshKind.Auth) },
+            { CatalogRefresh.note(BatchProgress(), RefreshKind.Auth) },
+        )
+
+        fallback(
+            "cmsRepository.isFresh",
+            wrongObject,
+            { CmsCachePolicy.isFreshLegacy(100L, 50L, 60L, true) },
+            { CmsCachePolicy.isFresh(100L, 50L, 60L, true) },
+        )
+        fallback(
+            "cmsRepository.overflowIds",
+            wrongObject,
+            { CmsCachePolicy.overflowIdsLegacy(listOf("a", "b", "c"), 2) },
+            { CmsCachePolicy.overflowIds(listOf("a", "b", "c"), 2) },
+        )
+        fallback(
+            "cmsRepository.browsePlan",
+            wrongObject,
+            { cmsBrowsePlanLegacy("动作", 2) },
+            { cmsBrowsePlanData("动作", 2) },
+        )
+        fallback(
+            "cmsRepository.searchPlan",
+            wrongObject,
+            { cmsSearchPlanLegacy(" 词 ", 2) },
+            { cmsSearchPlanData(" 词 ", 2) },
+        )
+        fallback(
+            "cmsCacheFirst.retriable",
+            wrongObject,
+            { IdempotentRetry.retriableLegacy(CmsError.Timeout()) },
+            { IdempotentRetry.retriable(CmsError.Timeout()) },
+        )
+
+        fallback(
+            "pluginRepo.acceptedPlaybackUrl",
+            wrongObject,
+            { acceptedPlaybackUrlLegacy("https://cdn.example/a.mp4") },
+            { acceptedPlaybackUrl("https://cdn.example/a.mp4") },
+        )
+        fallback(
+            "pluginRepo.cacheQuery",
+            wrongObject,
+            { pluginCacheQueryLegacy("raw", " hot ") },
+            { pluginCacheQuery("raw", " hot ") },
+        )
+        fallback(
+            "pluginRepo.cacheVod",
+            wrongObject,
+            { pluginCacheVodLegacy("v1", "post") },
+            { pluginCacheVod("v1", "post") },
+        )
+        fallback(
+            "pluginRepo.jsonQuote",
+            wrongObject,
+            { pluginJsonQuoteLegacy("a\"b\\n") },
+            { pluginJsonQuote("a\"b\\n") },
+        )
+        fallback(
+            "pluginRepo.splitLines",
+            wrongObject,
+            { pluginSplitLinesLegacy(" a \nb ") },
+            { pluginSplitLines(" a \nb ") },
+        )
+        fallback(
+            "libraryRepository.dedupe",
+            wrongObject,
+            { libraryDedupeRowsLegacy(refreshClips) },
+            { libraryDedupeRows(refreshClips) },
+        )
+        fallback(
+            "libraryRepository.sideShelf",
+            wrongObject,
+            { librarySideShelfLegacy("plugin") },
+            { librarySideShelf("plugin") },
+        )
+        fallback(
+            "libraryRepository.preferredCatalogId",
+            wrongObject,
+            { libraryPreferredCatalogIdLegacy(listOf(refreshCatalog)) },
+            { libraryPreferredCatalogId(listOf(refreshCatalog)) },
+        )
+    }
+
+    @Test
+    fun orchestrationValidNativeResultsDoNotTriggerShapeFallback() {
+        val before = HostBusinessNative.shapeFallbackCount()
+        try {
+            val video = TelegramVideoMessage(
+                chatId = -1005L, messageId = 7L, dateUnix = 1_700_000_000L, caption = "v",
+                width = 1280, height = 720, durationSec = 12, mime = "video/mp4", albumId = 0L,
+                protectedContent = false, username = "demo",
+            )
+            TelegramCatalog.document("演示", "demo", -1005L, listOf(video))
+            TelegramCatalog.coverMediaKey(listOf(video))
+            TelegramCatalog.refreshTarget("@demo", -1005L)
+            TelegramCatalog.summarize("演示", 1, 0, true)
+            val keys = listOf(TelegramRef.mediaKey(-1005L, 1L), TelegramRef.mediaKey(-1005L, 2L))
+            TelegramThumbPlan.ordered(keys, emptyList())
+            TelegramThumbPlan.stillSlots(true, false)
+            TelegramThumbPlan.batches(keys, TelegramRef::parseMediaKey)
+            TelegramThumbPlan.victims(listOf(TelegramThumbPlan.Cached("old", 50, 1L)), 10, emptySet())
+            TelegramThumbPlan.simulate(18, 6, TelegramThumbPlan.Schedule(1, 5, 100, true), 5, 10)
+            val drafts = listOf(
+                PikPakVariantDraft(null, "原文件", 1920, 1080, original = true),
+                PikPakVariantDraft("m720", "720P", 1280, 720, bitRate = 1_000_000),
+            )
+            val node = PikPakNode(
+                id = "file-1", name = "clip.mkv", folder = false, hash = "ABCDEF",
+                thumbnail = "https://cdn.example/thumb", durationSec = 12, width = 1920, height = 1080,
+                variants = drafts,
+            )
+            PikPakCatalog.document("片子", "u", "f", "p", listOf(node))
+            val options = PikPakQualities.fromDrafts(drafts)
+            PikPakQualities.select(options, QualityTier(QualityTier.SIDE, 720))
+            PikPakQualities.shown(options, QualityTier.HIGHEST, null)
+            PikPakQualities.asVariants("g", "f", options)
+            PikPakQualities.compact(options[0])
+            PikPakQualities.playingLabel(options[0])
+            PikPakQualities.stripOriginalResolution("原文件 1080P")
+            val refreshCatalog = CatalogEntity(
+                id = "c", name = "目录", sourceKind = "imported", fileName = "a.json", storedPath = "",
+                importedAt = 0L, clipCount = 0, playableCount = 0,
+            )
+            val refreshClips = listOf(
+                ClipEntity(
+                    catalogId = "c", itemKey = "k", postId = "p", mediaKey = "m", account = "a",
+                    postUrl = "", caption = "", createdAtShanghai = "", createdAtEpochMs = 10L,
+                    possiblySensitive = false, mediaType = "video", durationMs = 0L, durationLabel = "",
+                    width = 0, height = 0, previewImageUrl = "", mp4Url = "https://cdn.example/a.mp4",
+                    bitRate = 0, sortIndex = 0,
+                ),
+            )
+            CatalogRefresh.writeFor(refreshClips, refreshClips, true, RefreshKind.Updated)
+            CatalogRefresh.rowAfter(refreshCatalog, refreshClips, 99L)
+            CatalogRefresh.note(BatchProgress(), RefreshKind.Updated)
+            CmsCachePolicy.isFresh(100L, 50L, 60L, true)
+            CmsCachePolicy.overflowIds(listOf("a", "b", "c"), 2)
+            cmsBrowsePlanData("动作", 2)
+            cmsSearchPlanData(" 词 ", 2)
+            IdempotentRetry.retriable(CmsError.Protocol("x"))
+            acceptedPlaybackUrl("https://cdn.example/a.mp4")
+            pluginCacheQuery("raw", " hot ")
+            pluginCacheVod("v1", "post")
+            pluginJsonQuote("a\"b\\n")
+            pluginSplitLines(" a \nb ")
+            libraryDedupeRows(refreshClips)
+            librarySideShelf("plugin")
+            libraryPreferredCatalogId(listOf(refreshCatalog))
+        } finally {
+            // no persistent state changed by these pure calls
+        }
+        assertEquals("valid orchestration native results must not trigger shape fallback", before, HostBusinessNative.shapeFallbackCount())
     }
 
     private fun assertInlineRegistrationFallback() {

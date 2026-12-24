@@ -1,8 +1,26 @@
 package com.holyvideo.app.catalog
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.catalogEntityJson
+import com.holyvideo.app.business.clipEntityJson
+import com.holyvideo.app.business.expectJsonArray
+import com.holyvideo.app.business.expectJsonObject
+import com.holyvideo.app.business.expectStringValue
+import com.holyvideo.app.business.invalidShape
+import com.holyvideo.app.business.objInt
+import com.holyvideo.app.business.requiredField
+import com.holyvideo.app.business.strictMap
+import com.holyvideo.app.business.toCatalogEntity
+import com.holyvideo.app.business.toClipEntity
 import com.holyvideo.app.data.CatalogEntity
 import com.holyvideo.app.data.ClipEntity
 import com.holyvideo.app.data.canPlay
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 data class RefreshItemResult(
     val kind: RefreshKind,
@@ -51,6 +69,40 @@ object CatalogRefresh {
         complete: Boolean,
         kind: RefreshKind,
     ): RefreshWrite {
+        when (val result = HostBusinessNative.call("catalogRefresh.writeFor", buildJsonObject {
+            put("existing", buildJsonArray { existing.forEach { add(clipEntityJson(it)) } })
+            put("incoming", buildJsonArray { incoming.forEach { add(clipEntityJson(it)) } })
+            put("complete", complete)
+            put("kind", kind.name)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalogRefresh.writeFor") { data ->
+                    val obj = expectJsonObject(data, "catalogRefresh.writeFor")
+                    val what = "catalogRefresh.writeFor"
+                    val clipsElement = requiredField(obj, "clips", what)
+                    val clips = if (clipsElement is JsonNull) {
+                        null
+                    } else {
+                        expectJsonArray(clipsElement, "$what.clips").map { toClipEntity(it) }
+                    }
+                    val removed = objInt(obj, "removed", what)
+                    if (removed < 0) invalidShape("$what.removed=$removed")
+                    RefreshWrite(clips, removed)
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return writeForLegacy(existing, incoming, complete, kind)
+    }
+
+    internal fun writeForLegacy(
+        existing: List<ClipEntity>,
+        incoming: List<ClipEntity>,
+        complete: Boolean,
+        kind: RefreshKind,
+    ): RefreshWrite {
         if (kind != RefreshKind.Updated || !complete) return RefreshWrite(null, 0)
         val clips = incoming
             .sortedWith(compareByDescending<ClipEntity> { it.createdAtEpochMs }.thenBy { it.itemKey })
@@ -61,6 +113,22 @@ object CatalogRefresh {
     }
 
     fun rowAfter(catalog: CatalogEntity, clips: List<ClipEntity>, now: Long): CatalogEntity {
+        when (val result = HostBusinessNative.call("catalogRefresh.rowAfter", buildJsonObject {
+            put("catalog", catalogEntityJson(catalog))
+            put("clips", buildJsonArray { clips.forEach { add(clipEntityJson(it)) } })
+            put("now", now)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalogRefresh.rowAfter") { toCatalogEntity(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return rowAfterLegacy(catalog, clips, now)
+    }
+
+    internal fun rowAfterLegacy(catalog: CatalogEntity, clips: List<ClipEntity>, now: Long): CatalogEntity {
         return catalog.copy(
             clipCount = clips.size,
             playableCount = clips.count { it.canPlay() },
@@ -70,6 +138,46 @@ object CatalogRefresh {
     }
 
     fun note(progress: BatchProgress, kind: RefreshKind): BatchProgress {
+        when (val result = HostBusinessNative.call("catalogRefresh.note", buildJsonObject {
+            put("progress", buildJsonObject {
+                put("succeeded", progress.succeeded)
+                put("retained", progress.retained)
+                put("failed", progress.failed)
+                put("skipped", progress.skipped)
+                put("stop", progress.stop?.name?.let(::JsonPrimitive) ?: JsonNull)
+            })
+            put("kind", kind.name)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalogRefresh.note") { data ->
+                    val obj = expectJsonObject(data, "catalogRefresh.note")
+                    val what = "catalogRefresh.note"
+                    val stopElement = requiredField(obj, "stop", what)
+                    val stop = when {
+                        stopElement is JsonNull -> null
+                        else -> when (val name = expectStringValue(stopElement, "$what.stop")) {
+                            "Auth" -> BatchProgress.Stop.Auth
+                            "Cancel" -> BatchProgress.Stop.Cancel
+                            else -> invalidShape("$what.stop=$name")
+                        }
+                    }
+                    BatchProgress(
+                        succeeded = objInt(obj, "succeeded", what),
+                        retained = objInt(obj, "retained", what),
+                        failed = objInt(obj, "failed", what),
+                        skipped = objInt(obj, "skipped", what),
+                        stop = stop,
+                    )
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return noteLegacy(progress, kind)
+    }
+
+    internal fun noteLegacy(progress: BatchProgress, kind: RefreshKind): BatchProgress {
         if (progress.stop != null) return progress
         return when (kind) {
             RefreshKind.Updated -> progress.copy(succeeded = progress.succeeded + 1)

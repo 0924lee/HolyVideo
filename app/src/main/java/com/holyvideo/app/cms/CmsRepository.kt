@@ -1,6 +1,22 @@
 package com.holyvideo.app.cms
 
 import androidx.room.withTransaction
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.expectBooleanValue
+import com.holyvideo.app.business.expectJsonArray
+import com.holyvideo.app.business.expectJsonObject
+import com.holyvideo.app.business.expectStringList
+import com.holyvideo.app.business.expectStringValue
+import com.holyvideo.app.business.invalidShape
+import com.holyvideo.app.business.objString
+import com.holyvideo.app.business.requiredField
+import com.holyvideo.app.business.strictMap
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import com.holyvideo.app.data.CatalogEntity
 import com.holyvideo.app.data.CatalogListOrder
 import com.holyvideo.app.data.CmsCategoryEntity
@@ -148,11 +164,8 @@ class CmsRepository(
     suspend fun categories(catalogId: String, force: Boolean): List<CmsCategory> = categoriesFlow(catalogId, force).first()
 
     fun browseFlow(catalogId: String, typeId: String?, page: Int, force: Boolean): Flow<CmsPage> {
-        val query = if (typeId.isNullOrBlank()) "" else typeId
-        val kind = if (typeId.isNullOrBlank()) "latest" else "type"
-        val params = linkedMapOf("ac" to "detail", "pg" to page.coerceAtLeast(1).toString())
-        if (query.isNotEmpty()) params["t"] = query
-        return loadPageFlow(catalogId, kind, query, page, force, params)
+        val plan = cmsBrowsePlanData(typeId, page)
+        return loadPageFlow(catalogId, plan.kind, plan.query, page, force, plan.params)
     }
 
     suspend fun browse(catalogId: String, typeId: String?, page: Int, force: Boolean): CmsPage {
@@ -160,15 +173,14 @@ class CmsRepository(
     }
 
     fun searchFlow(catalogId: String, word: String, page: Int, force: Boolean = false): Flow<CmsPage> {
-        val trimmed = word.trim()
-        if (trimmed.isEmpty()) throw CmsError.Protocol("空的搜索词不会发出请求。")
+        val plan = cmsSearchPlanData(word, page)
         return loadPageFlow(
             catalogId,
             "search",
-            trimmed,
+            plan.word,
             page,
             force,
-            linkedMapOf("ac" to "detail", "wd" to trimmed, "pg" to page.coerceAtLeast(1).toString()),
+            plan.params,
         )
     }
 
@@ -217,7 +229,7 @@ class CmsRepository(
     private suspend fun freshCategories(catalogId: String): List<CmsCategory>? {
         val cached = db.cms().categories(catalogId)
         val fresh = cached.firstOrNull()?.fetchedAt ?: 0L
-        if (cached.isEmpty() || System.currentTimeMillis() - fresh >= CATEGORY_TTL_MS) return null
+        if (!CmsCachePolicy.isFresh(System.currentTimeMillis(), fresh, CATEGORY_TTL_MS, cached.isNotEmpty())) return null
         return cached.map { CmsCategory(it.typeId, it.typeName) }
     }
 
@@ -231,7 +243,7 @@ class CmsRepository(
     private suspend fun freshDetail(catalogId: String, vodId: String): CmsDetail? {
         val source = db.cms().source(catalogId) ?: return null
         val cached = db.cms().detail(catalogId, vodId) ?: return null
-        if (System.currentTimeMillis() - cached.fetchedAt >= DETAIL_TTL_MS) return null
+        if (!CmsCachePolicy.isFresh(System.currentTimeMillis(), cached.fetchedAt, DETAIL_TTL_MS, true)) return null
         return MacCmsJson.detail(cached.payload, source.apiUrl, vodId)
     }
 
@@ -255,8 +267,8 @@ class CmsRepository(
                 db.withTransaction {
                     db.cms().upsertDetail(CmsDetailCacheEntity(catalogId, vodId, payload, System.currentTimeMillis()))
                     val order = db.cms().detailOrder(catalogId)
-                    if (order.size > DETAIL_CAP) {
-                        order.take(order.size - DETAIL_CAP).forEach { id -> db.cms().deleteDetail(catalogId, id) }
+                    CmsCachePolicy.overflowIds(order, DETAIL_CAP).forEach { id ->
+                        db.cms().deleteDetail(catalogId, id)
                     }
                 }
                 mine.complete(parsed)
@@ -275,7 +287,7 @@ class CmsRepository(
     private suspend fun freshListing(catalogId: String, kind: String, query: String, page: Int): CmsPage? {
         val source = db.cms().source(catalogId) ?: return null
         val cached = db.cms().listing(catalogId, kind, query, page) ?: return null
-        if (System.currentTimeMillis() - cached.fetchedAt >= LISTING_TTL_MS) return null
+        if (!CmsCachePolicy.isFresh(System.currentTimeMillis(), cached.fetchedAt, LISTING_TTL_MS, true)) return null
         return MacCmsJson.page(cached.payload, source.apiUrl)
     }
 
@@ -325,4 +337,146 @@ class CmsRepository(
 private fun CmsWrite.catalogId(): String = when (this) {
     is CmsWrite.Insert -> id
     is CmsWrite.Update -> id
+}
+
+
+internal object CmsCachePolicy {
+    fun isFresh(now: Long, fetchedAt: Long, ttl: Long, hasValue: Boolean): Boolean {
+        when (val result = HostBusinessNative.call("cmsRepository.isFresh", buildJsonObject {
+            put("now", now)
+            put("fetchedAt", fetchedAt)
+            put("ttl", ttl)
+            put("hasValue", hasValue)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("cmsRepository.isFresh") {
+                    expectBooleanValue(it, "cmsRepository.isFresh")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return isFreshLegacy(now, fetchedAt, ttl, hasValue)
+    }
+
+    fun isFreshLegacy(now: Long, fetchedAt: Long, ttl: Long, hasValue: Boolean): Boolean =
+        hasValue && now - fetchedAt < ttl
+
+    fun overflowIds(ids: List<String>, cap: Int): List<String> {
+        when (val result = HostBusinessNative.call("cmsRepository.overflowIds", buildJsonObject {
+            put("ids", buildJsonArray { ids.forEach { add(JsonPrimitive(it)) } })
+            put("cap", cap)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("cmsRepository.overflowIds") { data ->
+                    val out = expectStringList(data, "cmsRepository.overflowIds")
+                    val expectedCount = (ids.size - cap.coerceAtLeast(0)).coerceAtLeast(0)
+                    if (out.size != expectedCount || out != ids.take(expectedCount)) {
+                        invalidShape("cmsRepository.overflowIds 数量不符")
+                    }
+                    out
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return overflowIdsLegacy(ids, cap)
+    }
+
+    fun overflowIdsLegacy(ids: List<String>, cap: Int): List<String> {
+        val keep = cap.coerceAtLeast(0)
+        if (ids.size <= keep) return emptyList()
+        return ids.take(ids.size - keep)
+    }
+}
+
+internal data class CmsPagePlan(
+    val kind: String,
+    val query: String,
+    val params: Map<String, String>,
+)
+
+internal data class CmsSearchPlanData(
+    val word: String,
+    val params: Map<String, String>,
+)
+
+private fun parseParams(element: kotlinx.serialization.json.JsonElement, what: String): Map<String, String> {
+    val out = linkedMapOf<String, String>()
+    expectJsonArray(element, what).forEachIndexed { index, item ->
+        val row = expectJsonObject(item, "$what[$index]")
+        val rowWhat = "$what[$index]"
+        out[objString(row, "name", rowWhat)] = objString(row, "value", rowWhat)
+    }
+    return out
+}
+
+internal fun cmsBrowsePlanData(typeId: String?, page: Int): CmsPagePlan {
+    when (val result = HostBusinessNative.call("cmsRepository.browsePlan", buildJsonObject {
+        put("typeId", typeId?.let(::JsonPrimitive) ?: JsonNull)
+        put("page", page)
+    })) {
+        is HostBusinessResult.Success -> {
+            val mapped = result.strictMap("cmsRepository.browsePlan") { data ->
+                val obj = expectJsonObject(data, "cmsRepository.browsePlan")
+                val what = "cmsRepository.browsePlan"
+                val kind = objString(obj, "kind", what)
+                if (kind != "latest" && kind != "type") invalidShape("$what.kind=$kind")
+                CmsPagePlan(
+                    kind = kind,
+                    query = objString(obj, "query", what),
+                    params = parseParams(requiredField(obj, "params", what), "$what.params"),
+                )
+            }
+            if (mapped.isSuccess) return mapped.getOrThrow()
+        }
+        is HostBusinessResult.Failure -> Unit
+        HostBusinessResult.Unavailable -> Unit
+    }
+    return cmsBrowsePlanLegacy(typeId, page)
+}
+
+internal fun cmsBrowsePlanLegacy(typeId: String?, page: Int): CmsPagePlan {
+    val query = if (typeId.isNullOrBlank()) "" else typeId
+    val kind = if (typeId.isNullOrBlank()) "latest" else "type"
+    val params = linkedMapOf("ac" to "detail", "pg" to page.coerceAtLeast(1).toString())
+    if (query.isNotEmpty()) params["t"] = query
+    return CmsPagePlan(kind, query, params)
+}
+
+internal fun cmsSearchPlanData(word: String, page: Int): CmsSearchPlanData {
+    when (val result = HostBusinessNative.call("cmsRepository.searchPlan", buildJsonObject {
+        put("word", word)
+        put("page", page)
+    })) {
+        is HostBusinessResult.Success -> {
+            val mapped = result.strictMap("cmsRepository.searchPlan") { data ->
+                val obj = expectJsonObject(data, "cmsRepository.searchPlan")
+                val what = "cmsRepository.searchPlan"
+                val trimmed = objString(obj, "word", what)
+                if (trimmed.isBlank()) invalidShape("$what.word 为空")
+                CmsSearchPlanData(
+                    word = trimmed,
+                    params = parseParams(requiredField(obj, "params", what), "$what.params"),
+                )
+            }
+            if (mapped.isSuccess) return mapped.getOrThrow()
+        }
+        is HostBusinessResult.Failure -> if (result.kind == "cmsProtocol") {
+            throw CmsError.Protocol(result.message)
+        }
+        HostBusinessResult.Unavailable -> Unit
+    }
+    return cmsSearchPlanLegacy(word, page)
+}
+
+internal fun cmsSearchPlanLegacy(word: String, page: Int): CmsSearchPlanData {
+    val trimmed = word.trim()
+    if (trimmed.isEmpty()) throw CmsError.Protocol("空的搜索词不会发出请求。")
+    return CmsSearchPlanData(
+        word = trimmed,
+        params = linkedMapOf("ac" to "detail", "wd" to trimmed, "pg" to page.coerceAtLeast(1).toString()),
+    )
 }

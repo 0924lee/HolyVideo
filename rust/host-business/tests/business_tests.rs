@@ -20,6 +20,7 @@ use host_business::x_handles;
 use host_business::x_safety;
 use host_business::x_timeline;
 use serde_json::json;
+use std::collections::HashSet;
 
 #[test]
 fn urls_classification_and_blocked_hosts() {
@@ -570,4 +571,190 @@ fn player_neighbor_strategies() {
     assert_eq!(plan.request_headers[0].name, "Referer");
     assert_eq!(plan.ordered[0].url, "https://a");
     assert_eq!(plan.ordered[0].length, player_strategy::startup_bytes(1000, true));
+}
+
+#[test]
+fn telegram_and_thumb_orchestration() {
+    use host_business::orchestration::{self, TelegramVideoMessage, ThumbCached};
+    let messages = vec![
+        TelegramVideoMessage {
+            chat_id: -1005,
+            message_id: 42,
+            date_unix: 1_700_000_042,
+            caption: "一条公开视频".into(),
+            width: 1280,
+            height: 720,
+            duration_sec: 12,
+            mime: "video/mp4".into(),
+            album_id: 0,
+            protected_content: false,
+            username: "demo".into(),
+        },
+        TelegramVideoMessage {
+            chat_id: -1005,
+            message_id: 41,
+            date_unix: 1_700_000_041,
+            caption: "旧".into(),
+            width: 0,
+            height: 0,
+            duration_sec: 0,
+            mime: String::new(),
+            album_id: 9,
+            protected_content: false,
+            username: String::new(),
+        },
+    ];
+    let json = orchestration::telegram_document_payload(&json!({
+        "title":"演示频道","username":"demo","chatId":-1005,
+        "videos": messages
+    }))
+    .unwrap();
+    let text = json.as_str().unwrap();
+    assert!(text.contains("\"post_count\":2"));
+    assert!(text.contains("\"chat_id\":-1005"));
+    assert!(text.contains("\"message_id\":42"));
+    assert!(text.contains("\"created_at_shanghai\":\"2023-11-15"));
+    assert_eq!(
+        orchestration::telegram_refresh_target(" @demo ", 1),
+        "@demo"
+    );
+    assert_eq!(orchestration::telegram_refresh_target("", -1005), "-1005");
+    assert_eq!(
+        orchestration::telegram_cover_media_key(&messages),
+        "-1005:42"
+    );
+    assert_eq!(
+        orchestration::telegram_summarize("演示", 2, 1, true),
+        "「演示」\n已读完 2 条。\n另有 1 条开了内容保护，没有收入。"
+    );
+    assert_eq!(
+        orchestration::telegram_ordered(&["a".into(), "".into(), "a".into()], &["b".into()]),
+        vec!["a", "b"]
+    );
+    assert_eq!(orchestration::telegram_still_slots(true, false), 10);
+    assert_eq!(orchestration::telegram_still_slots(true, true), 5);
+    let batches = orchestration::telegram_batches(
+        &["-1005:1".into(), "-1005:1".into(), "-1005:2".into(), "-1006:1".into(), "bad".into()],
+        2,
+    );
+    assert_eq!(batches.len(), 2);
+    assert_eq!(batches[0].chat_id, -1005);
+    assert_eq!(batches[0].keys.len(), 2);
+    assert_eq!(batches[0].message_ids, vec![1, 2]);
+    let entries = vec![
+        ThumbCached { name: "old".into(), bytes: 50, touched_at: 1 },
+        ThumbCached { name: "mid".into(), bytes: 50, touched_at: 2 },
+        ThumbCached { name: "new".into(), bytes: 40, touched_at: 3 },
+        ThumbCached { name: "pinned".into(), bytes: 40, touched_at: 1 },
+    ];
+    let pinned = HashSet::from(["pinned".to_string()]);
+    let victims = orchestration::telegram_victims(&entries, 100, &pinned);
+    assert_eq!(victims.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), vec!["old", "mid"]);
+    let sim = orchestration::telegram_simulate(18, 6, 1, 5, 100, true, 5, 10);
+    assert_eq!(sim.read_requests, 1);
+    assert_eq!(sim.first_screen_tick, 45);
+    assert_eq!(sim.window_tick, 55);
+}
+
+#[test]
+fn pikpak_catalog_and_quality_orchestration() {
+    use host_business::orchestration::{self, PikPakQuality, PikPakVariantDraft};
+    let drafts = vec![
+        PikPakVariantDraft { media_id: None, label: "原文件".into(), width: 1920, height: 1080, bit_rate: 0, original: true },
+        PikPakVariantDraft { media_id: Some("m720".into()), label: "720P".into(), width: 1280, height: 720, bit_rate: 1_000_000, original: false },
+        PikPakVariantDraft { media_id: Some("m720".into()), label: String::new(), width: 1280, height: 720, bit_rate: 1_500_000, original: false },
+        PikPakVariantDraft { media_id: Some(" ".into()), label: "坏".into(), width: 0, height: 0, bit_rate: 0, original: false },
+    ];
+    let qualities = orchestration::pikpak_from_drafts(&drafts);
+    assert_eq!(qualities.len(), 2);
+    assert_eq!(qualities[0].short_side(), 1080);
+    assert_eq!(qualities[1].bit_rate, 1_500_000);
+    let normalized = vec![
+        PikPakQuality { media_id: None, label: "原文件".into(), width: 1920, height: 1080, bit_rate: 0, original: true },
+        PikPakQuality { media_id: Some("m720".into()), label: "720P".into(), width: 1280, height: 720, bit_rate: 1_000_000, original: false },
+    ];
+    assert_eq!(orchestration::pikpak_select_index(&normalized, "max", 0), Some(0));
+    assert_eq!(orchestration::pikpak_select_index(&normalized, "side", 720), Some(1));
+    assert_eq!(orchestration::pikpak_select_index(&normalized, "rate", 900_000), Some(1));
+    assert_eq!(orchestration::pikpak_compact(&normalized[0]), "原文件 1080p");
+    assert_eq!(orchestration::pikpak_strip_original_resolution("原文件 1080P"), "1080P");
+    assert_eq!(orchestration::pikpak_strip_original_resolution(" 1080P "), " 1080P ");
+    let variants = orchestration::pikpak_variants("gcid", "file", &normalized);
+    assert_eq!(variants.len(), 2);
+    assert!(variants[0].url.starts_with("holyvideo-pp://"));
+    let doc = orchestration::pikpak_document_payload(&json!({
+        "title":"片子","accountId":"user-sub","folderId":"folder-1","folderPath":"片子",
+        "videos":[{"id":"file-1","name":"clip.mkv","folder":false,"hash":"ABCDEF","thumbnail":"https://cdn/thumb?expire=1","durationSec":12,"width":1920,"height":1080,"variants":drafts}]
+    }))
+    .unwrap();
+    let text = doc.as_str().unwrap();
+    assert!(text.contains("\"source\":\"pikpak\""));
+    assert!(text.contains("\"media_key\":\"pp1.ABCDEF.file-1.-.folder-1\""));
+    assert!(!text.contains("access_token"));
+}
+
+#[test]
+fn refresh_repository_and_library_orchestration() {
+    use host_business::catalog_export::{CatalogExportInput, ClipEntity};
+    use host_business::orchestration::{self, BatchProgress, CatalogChoice};
+    let a = ClipEntity { item_key: "a#1".into(), post_id: "a".into(), created_at_epoch_ms: 10, sort_index: 5, mp4_url: "https://cdn/a.mp4".into(), media_type: "video".into(), ..Default::default() };
+    let b = ClipEntity { item_key: "b#1".into(), post_id: "b".into(), created_at_epoch_ms: 20, sort_index: 3, media_type: "telegram".into(), media_key: "-100:1".into(), ..Default::default() };
+    let write = orchestration::refresh_write_for(&[a.clone()], &[a.clone(), b.clone()], true, "Updated");
+    let clips = write.clips.unwrap();
+    assert_eq!(clips[0].item_key, "b#1");
+    assert_eq!(clips[0].sort_index, 0);
+    assert_eq!(clips[1].sort_index, 1);
+    assert_eq!(write.removed, 0);
+    let failed = orchestration::refresh_write_for(&[a.clone()], &[b.clone()], true, "Failed");
+    assert!(failed.clips.is_none());
+    assert_eq!(failed.removed, 0);
+    let catalog = CatalogExportInput { id: "c".into(), name: "目录".into(), file_name: "a.json".into(), ..Default::default() };
+    let after = orchestration::refresh_row_after(&catalog, &clips, 99);
+    assert_eq!(after.clip_count, 2);
+    assert_eq!(after.playable_count, 2);
+    assert_eq!(after.refreshed_at, 99);
+    assert_eq!(after.cover_url, "tg:-100:1");
+    let progress = orchestration::refresh_note(&BatchProgress::default(), "Auth").unwrap();
+    assert_eq!(progress.failed, 1);
+    assert_eq!(progress.stop.as_deref(), Some("Auth"));
+    let stuck = orchestration::refresh_note(&progress, "Updated").unwrap();
+    assert_eq!(stuck.succeeded, 0);
+    assert!(orchestration::cache_is_fresh(100, 50, 60, true));
+    assert!(!orchestration::cache_is_fresh(100, 50, 50, true));
+    assert!(!orchestration::cache_is_fresh(100, 50, 60, false));
+    assert_eq!(orchestration::overflow_ids(&["a".into(), "b".into(), "c".into()], 2), vec!["a"]);
+    assert!(orchestration::overflow_ids(&["a".into()], 2).is_empty());
+    let browse = orchestration::cms_browse_plan(Some("动作"), 0);
+    assert_eq!(browse.kind, "type");
+    assert_eq!(browse.query, "动作");
+    let search = orchestration::cms_search_plan("  词  ", 0).unwrap();
+    assert_eq!(search.word, "词");
+    assert!(orchestration::cms_search_plan("  ", 1).is_err());
+    assert_eq!(orchestration::accepted_playback_url("https://cdn/a.mp4").unwrap(), "https://cdn/a.mp4");
+    assert_eq!(orchestration::accepted_playback_url("https://x.com/__holyvideo_inline__/s/i.m3u8").unwrap(), "https://x.com/__holyvideo_inline__/s/i.m3u8");
+    assert!(orchestration::accepted_playback_url("http://cdn/a.mp4").is_err());
+    assert!(orchestration::accepted_playback_url("https://127.0.0.1/a.mp4").is_err());
+    assert_eq!(orchestration::plugin_cache_query("x", " hot "), "x\u{1f}hot");
+    assert_eq!(orchestration::plugin_cache_query("x", " "), "x");
+    assert_eq!(orchestration::plugin_cache_vod("v", "post"), "post:v");
+    assert_eq!(orchestration::plugin_json_quote("a\"b\\c\n"), "\"a\\\"b\\\\c\\n\"");
+    assert_eq!(orchestration::plugin_split_lines(" a \r\n b \n\n c "), vec!["a", "b", "c"]);
+    let deduped = orchestration::library_dedupe(&[
+        ClipEntity { item_key: "k".into(), sort_index: 2, created_at_epoch_ms: 5, mp4_url: "".into(), ..Default::default() },
+        ClipEntity { item_key: "k".into(), sort_index: 1, created_at_epoch_ms: 5, mp4_url: "https://cdn/k.mp4".into(), ..Default::default() },
+        b.clone(),
+    ]);
+    assert_eq!(deduped.len(), 2);
+    assert_eq!(deduped[0].item_key, "b#1");
+    assert_eq!(deduped[1].mp4_url, "https://cdn/k.mp4");
+    assert!(orchestration::library_side_shelf("plugin"));
+    assert!(!orchestration::library_side_shelf("x"));
+    let preferred = orchestration::library_preferred_catalog_id(&[
+        CatalogChoice { id: "one".into(), name: "普通".into(), file_name: "a.json".into(), bundled: true },
+        CatalogChoice { id: "naimi".into(), name: "奶咪".into(), file_name: "x.json".into(), bundled: false },
+    ]);
+    assert_eq!(preferred, "naimi");
+    assert_eq!(orchestration::library_preferred_catalog_id(&[]), "all");
+    assert!(orchestration::cms_cache_retriable(false, true, false, true, false));
+    assert!(!orchestration::cms_cache_retriable(false, false, false, true, true));
 }

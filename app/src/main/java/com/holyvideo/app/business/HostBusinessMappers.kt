@@ -30,6 +30,9 @@ import com.holyvideo.app.cms.CmsTagDirectory
 import com.holyvideo.app.cms.CmsTagGroup
 import com.holyvideo.app.cms.SubscriptionDraft
 import com.holyvideo.app.cms.SubscriptionSite
+import com.holyvideo.app.pikpak.PikPakNode
+import com.holyvideo.app.pikpak.PikPakQuality
+import com.holyvideo.app.pikpak.PikPakVariantDraft
 import com.holyvideo.app.plugin.CoverCipherSpec
 import com.holyvideo.app.plugin.ImportDecision
 import com.holyvideo.app.plugin.PluginAccountField
@@ -43,6 +46,7 @@ import com.holyvideo.app.plugin.PluginChannel
 import com.holyvideo.app.plugin.PluginChip
 import com.holyvideo.app.plugin.PluginDocument
 import com.holyvideo.app.plugin.PluginSort
+import com.holyvideo.app.telegram.TelegramVideoMessage
 import com.holyvideo.app.xcollect.XCatalogDraft
 import com.holyvideo.app.xcollect.LoginChoice
 import com.holyvideo.app.xcollect.ParsedLogin
@@ -1045,5 +1049,114 @@ internal fun toLoginChoice(el: JsonElement): LoginChoice {
         session = toSession(obj, "loginChoice"),
         save = objBool(obj, "save", "loginChoice"),
         expiresAtMillis = optLongField(obj, "expiresAtMillis", "loginChoice"),
+    )
+}
+
+
+internal fun telegramVideoJson(video: TelegramVideoMessage): JsonObject = buildJsonObject {
+    put("chatId", video.chatId)
+    put("messageId", video.messageId)
+    put("dateUnix", video.dateUnix)
+    put("caption", video.caption)
+    put("width", video.width)
+    put("height", video.height)
+    put("durationSec", video.durationSec)
+    put("mime", video.mime)
+    put("albumId", video.albumId)
+    put("protectedContent", video.protectedContent)
+    put("username", video.username)
+}
+
+internal fun pikPakDraftJson(draft: PikPakVariantDraft): JsonObject = buildJsonObject {
+    put("mediaId", draft.mediaId?.let(::JsonPrimitive) ?: JsonNull)
+    put("label", draft.label)
+    put("width", draft.width)
+    put("height", draft.height)
+    put("bitRate", draft.bitRate)
+    put("original", draft.original)
+}
+
+internal fun pikPakNodeJson(node: PikPakNode): JsonObject = buildJsonObject {
+    put("id", node.id)
+    put("name", node.name)
+    put("folder", node.folder)
+    put("mime", node.mime)
+    put("extension", node.extension)
+    put("size", node.size)
+    put("hash", node.hash)
+    put("thumbnail", node.thumbnail)
+    put("durationSec", node.durationSec)
+    put("width", node.width)
+    put("height", node.height)
+    put("variants", buildJsonArray { node.variants.forEach { add(pikPakDraftJson(it)) } })
+}
+
+internal fun pikPakQualityJson(quality: PikPakQuality): JsonObject = buildJsonObject {
+    put("mediaId", quality.mediaId?.let(::JsonPrimitive) ?: JsonNull)
+    put("label", quality.label)
+    put("width", quality.width)
+    put("height", quality.height)
+    put("bitRate", quality.bitRate)
+    put("original", quality.original)
+}
+
+internal fun toPikPakQuality(el: JsonElement): PikPakQuality {
+    val obj = expectJsonObject(el, "pikPakQuality")
+    val what = "pikPakQuality"
+    return PikPakQuality(
+        mediaId = objOptString(obj, "mediaId", what),
+        label = objString(obj, "label", what),
+        width = objInt(obj, "width", what),
+        height = objInt(obj, "height", what),
+        bitRate = objInt(obj, "bitRate", what),
+        original = objBool(obj, "original", what),
+    )
+}
+
+internal fun toClipEntity(el: JsonElement): ClipEntity {
+    val obj = expectJsonObject(el, "clipEntity")
+    val what = "clipEntity"
+    return ClipEntity(
+        catalogId = objString(obj, "catalogId", what),
+        itemKey = objString(obj, "itemKey", what),
+        postId = objString(obj, "postId", what),
+        mediaKey = objString(obj, "mediaKey", what),
+        account = objString(obj, "account", what),
+        postUrl = objString(obj, "postUrl", what),
+        caption = objString(obj, "caption", what),
+        createdAtShanghai = objString(obj, "createdAtShanghai", what),
+        createdAtEpochMs = objLong(obj, "createdAtEpochMs", what),
+        possiblySensitive = objBool(obj, "possiblySensitive", what),
+        mediaType = objString(obj, "mediaType", what),
+        durationMs = objLong(obj, "durationMs", what),
+        durationLabel = objString(obj, "durationLabel", what),
+        width = objInt(obj, "width", what),
+        height = objInt(obj, "height", what),
+        previewImageUrl = objString(obj, "previewImageUrl", what),
+        mp4Url = objString(obj, "mp4Url", what),
+        bitRate = objInt(obj, "bitRate", what),
+        sortIndex = objInt(obj, "sortIndex", what),
+        variantsJson = objString(obj, "variantsJson", what),
+    )
+}
+
+internal fun toCatalogEntity(el: JsonElement): CatalogEntity {
+    val obj = expectJsonObject(el, "catalogEntity")
+    val what = "catalogEntity"
+    return CatalogEntity(
+        id = objString(obj, "id", what),
+        name = objString(obj, "name", what),
+        sourceKind = objString(obj, "sourceKind", what),
+        fileName = objString(obj, "fileName", what),
+        storedPath = objString(obj, "storedPath", what),
+        importedAt = objLong(obj, "importedAt", what),
+        clipCount = objInt(obj, "clipCount", what),
+        playableCount = objInt(obj, "playableCount", what),
+        customName = objString(obj, "customName", what),
+        sourcePlatform = objString(obj, "sourcePlatform", what),
+        sourceAccounts = objString(obj, "sourceAccounts", what),
+        refreshedAt = objLong(obj, "refreshedAt", what),
+        coverUrl = objString(obj, "coverUrl", what),
+        listOrder = objInt(obj, "listOrder", what),
     )
 }

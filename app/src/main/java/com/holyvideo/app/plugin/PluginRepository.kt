@@ -1,6 +1,14 @@
 package com.holyvideo.app.plugin
 
 import android.content.Context
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.expectStringList
+import com.holyvideo.app.business.expectStringValue
+import com.holyvideo.app.business.invalidShape
+import com.holyvideo.app.business.strictMap
+import com.holyvideo.app.cms.CmsCachePolicy
+import kotlinx.serialization.json.buildJsonArray
 import com.holyvideo.app.cms.CmsAuthorCopy
 import com.holyvideo.app.cms.CmsAuthorDirectory
 import com.holyvideo.app.cms.CmsAuthorRef
@@ -50,6 +58,26 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 
 internal fun acceptedPlaybackUrl(url: String): String {
+    when (val result = HostBusinessNative.call("pluginRepo.acceptedPlaybackUrl", buildJsonObject {
+        put("url", url)
+    })) {
+        is HostBusinessResult.Success -> {
+            val mapped = result.strictMap("pluginRepo.acceptedPlaybackUrl") { data ->
+                val value = expectStringValue(data, "pluginRepo.acceptedPlaybackUrl")
+                if (value != url) invalidShape("pluginRepo.acceptedPlaybackUrl 返回值不一致")
+                value
+            }
+            if (mapped.isSuccess) return mapped.getOrThrow()
+        }
+        is HostBusinessResult.Failure -> if (result.kind == "pluginInput") {
+            throw PluginInputException(result.message)
+        }
+        HostBusinessResult.Unavailable -> Unit
+    }
+    return acceptedPlaybackUrlLegacy(url)
+}
+
+internal fun acceptedPlaybackUrlLegacy(url: String): String {
     if (url.isBlank()) throw PluginInputException("没有可播地址。")
     if (PluginInlinePlaylists.isInlineUrl(url) && url.startsWith("https://")) return url
     if (!url.startsWith("https://")) throw PluginInputException("播放地址只接受 HTTPS。")
@@ -851,7 +879,7 @@ class PluginRepository(
     private suspend fun freshDetail(catalogId: String, vodId: String, stream: String): CmsDetail? {
         val cacheId = cacheVod(vodId, stream)
         val cached = db.plugins().detail(catalogId, cacheId) ?: return null
-        if (System.currentTimeMillis() - cached.fetchedAt >= DETAIL_TTL_MS) return null
+        if (!CmsCachePolicy.isFresh(System.currentTimeMillis(), cached.fetchedAt, DETAIL_TTL_MS, true)) return null
         val parsed = PluginPages.detail(cached.payload, vodId)
         val played = if (stream == PluginRoutes.POST) postPlayback(catalogId, vodId, cached.payload, parsed) else parsed
         return presentDetail(catalogId, played, stream)
@@ -876,8 +904,8 @@ class PluginRepository(
                 }
                 db.plugins().upsertDetail(PluginDetailCacheEntity(catalogId, cacheId, fresh, System.currentTimeMillis()))
                 val order = db.plugins().detailOrder(catalogId)
-                if (order.size > DETAIL_CAP) {
-                    order.take(order.size - DETAIL_CAP).forEach { id -> db.plugins().deleteDetail(catalogId, id) }
+                CmsCachePolicy.overflowIds(order, DETAIL_CAP).forEach { id ->
+                    db.plugins().deleteDetail(catalogId, id)
                 }
                 val parsed = PluginPages.detail(fresh, vodId)
                 val played = if (stream == PluginRoutes.POST) postPlayback(catalogId, vodId, fresh, parsed) else parsed
@@ -895,7 +923,7 @@ class PluginRepository(
 
     private suspend fun freshRaw(catalogId: String, kind: String, query: String, page: Int): String? {
         val row = db.plugins().listing(catalogId, kind, query, page) ?: return null
-        if (System.currentTimeMillis() - row.fetchedAt >= LISTING_TTL_MS) return null
+        if (!CmsCachePolicy.isFresh(System.currentTimeMillis(), row.fetchedAt, LISTING_TTL_MS, true)) return null
         return row.payload
     }
 
@@ -1044,10 +1072,7 @@ class PluginRepository(
         return finishPage(catalogId, "authorVideos", page, PluginPages.works(payload, page))
     }
 
-    private fun cacheQuery(raw: String, sort: String): String {
-        val order = sort.trim()
-        return if (order.isEmpty()) raw else raw + "\u001f" + order
-    }
+    private fun cacheQuery(raw: String, sort: String): String = pluginCacheQuery(raw, sort)
 
     private suspend fun fetchRankings(catalogId: String, page: Int, force: Boolean): CmsPage? {
         val hit = methods.resolveRank(
@@ -1306,9 +1331,7 @@ class PluginRepository(
         return load(catalogId).origins.firstOrNull { PluginCover.allowed(it) }.orEmpty().trimEnd('/')
     }
 
-    private fun cacheVod(vodId: String, stream: String): String {
-        return if (stream == PluginRoutes.POST) "post:$vodId" else vodId
-    }
+    private fun cacheVod(vodId: String, stream: String): String = pluginCacheVod(vodId, stream)
 
     /**
      * A call that meets a site check stops, the user answers the check outside the script
@@ -1578,23 +1601,9 @@ class PluginRepository(
         throw PluginInputException("重定向次数太多。")
     }
 
-    private fun split(raw: String): List<String> = raw.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+    private fun split(raw: String): List<String> = pluginSplitLines(raw)
 
-    private fun jsonQuote(text: String): String {
-        val out = StringBuilder(text.length + 2)
-        out.append('"')
-        text.forEach { char ->
-            when (char) {
-                '\\' -> out.append("\\\\")
-                '"' -> out.append("\\\"")
-                '\n' -> out.append("\\n")
-                '\r' -> out.append("\\r")
-                else -> out.append(char)
-            }
-        }
-        out.append('"')
-        return out.toString()
-    }
+    private fun jsonQuote(text: String): String = pluginJsonQuote(text)
 
     private class Live(
         val runtime: PluginRuntime,
@@ -1625,3 +1634,102 @@ class PluginRepository(
     }
 }
 
+
+
+internal fun pluginCacheQuery(raw: String, sort: String): String {
+    when (val result = HostBusinessNative.call("pluginRepo.cacheQuery", buildJsonObject {
+        put("raw", raw)
+        put("sort", sort)
+    })) {
+        is HostBusinessResult.Success -> {
+            val mapped = result.strictMap("pluginRepo.cacheQuery") {
+                expectStringValue(it, "pluginRepo.cacheQuery")
+            }
+            if (mapped.isSuccess) return mapped.getOrThrow()
+        }
+        is HostBusinessResult.Failure -> Unit
+        HostBusinessResult.Unavailable -> Unit
+    }
+    return pluginCacheQueryLegacy(raw, sort)
+}
+
+internal fun pluginCacheQueryLegacy(raw: String, sort: String): String {
+    val order = sort.trim()
+    return if (order.isEmpty()) raw else raw + "\u001f" + order
+}
+
+internal fun pluginCacheVod(vodId: String, stream: String): String {
+    when (val result = HostBusinessNative.call("pluginRepo.cacheVod", buildJsonObject {
+        put("vodId", vodId)
+        put("stream", stream)
+    })) {
+        is HostBusinessResult.Success -> {
+            val mapped = result.strictMap("pluginRepo.cacheVod") {
+                expectStringValue(it, "pluginRepo.cacheVod")
+            }
+            if (mapped.isSuccess) return mapped.getOrThrow()
+        }
+        is HostBusinessResult.Failure -> Unit
+        HostBusinessResult.Unavailable -> Unit
+    }
+    return pluginCacheVodLegacy(vodId, stream)
+}
+
+internal fun pluginCacheVodLegacy(vodId: String, stream: String): String {
+    return if (stream == PluginRoutes.POST) "post:$vodId" else vodId
+}
+
+internal fun pluginJsonQuote(text: String): String {
+    when (val result = HostBusinessNative.call("pluginRepo.jsonQuote", buildJsonObject {
+        put("text", text)
+    })) {
+        is HostBusinessResult.Success -> {
+            val mapped = result.strictMap("pluginRepo.jsonQuote") { data ->
+                val value = expectStringValue(data, "pluginRepo.jsonQuote")
+                if (value.length < 2 || value.first() != '"' || value.last() != '"') {
+                    invalidShape("pluginRepo.jsonQuote 格式错误")
+                }
+                value
+            }
+            if (mapped.isSuccess) return mapped.getOrThrow()
+        }
+        is HostBusinessResult.Failure -> Unit
+        HostBusinessResult.Unavailable -> Unit
+    }
+    return pluginJsonQuoteLegacy(text)
+}
+
+internal fun pluginJsonQuoteLegacy(text: String): String {
+    val out = StringBuilder(text.length + 2)
+    out.append('"')
+    text.forEach { char ->
+        when (char) {
+            '\\' -> out.append("\\\\")
+            '"' -> out.append("\\\"")
+            '\n' -> out.append("\\n")
+            '\r' -> out.append("\\r")
+            else -> out.append(char)
+        }
+    }
+    out.append('"')
+    return out.toString()
+}
+
+internal fun pluginSplitLines(raw: String): List<String> {
+    when (val result = HostBusinessNative.call("pluginRepo.splitLines", buildJsonObject {
+        put("raw", raw)
+    })) {
+        is HostBusinessResult.Success -> {
+            val mapped = result.strictMap("pluginRepo.splitLines") { data ->
+                expectStringList(data, "pluginRepo.splitLines")
+            }
+            if (mapped.isSuccess) return mapped.getOrThrow()
+        }
+        is HostBusinessResult.Failure -> Unit
+        HostBusinessResult.Unavailable -> Unit
+    }
+    return pluginSplitLinesLegacy(raw)
+}
+
+internal fun pluginSplitLinesLegacy(raw: String): List<String> =
+    raw.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()

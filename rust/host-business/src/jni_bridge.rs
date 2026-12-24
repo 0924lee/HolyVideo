@@ -10,6 +10,7 @@ use crate::cms_strategy;
 use crate::cover_cipher;
 use crate::error::{BizError, BizResult, ErrorKind};
 use crate::import_router;
+use crate::orchestration;
 use crate::mac_cms;
 use crate::plugin_package;
 use crate::plugin_pages;
@@ -744,6 +745,191 @@ fn dispatch(op: &str, payload: &Value) -> BizResult<Value> {
             );
             Ok(Value::Object(map))
         }
+        "telegram.document" => orchestration::telegram_document_payload(payload),
+        "telegram.coverMediaKey" => orchestration::telegram_cover_media_key_payload(payload),
+        "telegram.refreshTarget" => Ok(Value::String(orchestration::telegram_refresh_target(
+            payload_str(payload, "username"),
+            payload.get("chatId").and_then(Value::as_i64).unwrap_or(0),
+        ))),
+        "telegram.summarize" => Ok(Value::String(orchestration::telegram_summarize(
+            payload_str(payload, "title"),
+            payload.get("kept").and_then(Value::as_i64).unwrap_or(0),
+            payload.get("blocked").and_then(Value::as_i64).unwrap_or(0),
+            payload_bool(payload, "complete"),
+        ))),
+        "telegramThumb.ordered" => {
+            let visible: Vec<String> = serde_json::from_value(
+                payload.get("visible").cloned().unwrap_or(Value::Array(Vec::new())),
+            )
+            .map_err(|e| BizError::native(format!("visible payload: {}", e)))?;
+            let nearby: Vec<String> = serde_json::from_value(
+                payload.get("nearby").cloned().unwrap_or(Value::Array(Vec::new())),
+            )
+            .map_err(|e| BizError::native(format!("nearby payload: {}", e)))?;
+            Ok(serde_json::to_value(orchestration::telegram_ordered(&visible, &nearby))
+                .map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "telegramThumb.stillSlots" => Ok(Value::from(orchestration::telegram_still_slots(
+            payload_bool(payload, "gridOpen"),
+            payload_bool(payload, "playbackHungry"),
+        ))),
+        "telegramThumb.batches" => {
+            let keys: Vec<String> = serde_json::from_value(
+                payload.get("keys").cloned().unwrap_or(Value::Array(Vec::new())),
+            )
+            .map_err(|e| BizError::native(format!("keys payload: {}", e)))?;
+            let limit = payload.get("limit").and_then(Value::as_i64).unwrap_or(100) as i32;
+            let out = orchestration::telegram_batches(&keys, limit);
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "telegramThumb.victims" => {
+            let entries: Vec<orchestration::ThumbCached> = serde_json::from_value(
+                payload.get("entries").cloned().unwrap_or(Value::Array(Vec::new())),
+            )
+            .map_err(|e| BizError::native(format!("entries payload: {}", e)))?;
+            let max_bytes = payload.get("maxBytes").and_then(Value::as_i64).unwrap_or(0);
+            let pinned: std::collections::HashSet<String> = payload
+                .get("pinned")
+                .and_then(Value::as_array)
+                .map(|items| items.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+                .unwrap_or_default();
+            let out = orchestration::telegram_victims(&entries, max_bytes, &pinned);
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "telegramThumb.simulate" => {
+            let out = orchestration::telegram_simulate(
+                payload.get("visible").and_then(Value::as_i64).unwrap_or(0) as i32,
+                payload.get("nearby").and_then(Value::as_i64).unwrap_or(0) as i32,
+                payload.get("readParallel").and_then(Value::as_i64).unwrap_or(0) as i32,
+                payload.get("stillSlots").and_then(Value::as_i64).unwrap_or(0) as i32,
+                payload.get("keysPerRead").and_then(Value::as_i64).unwrap_or(0) as i32,
+                payload_bool(payload, "visibleFirst"),
+                payload.get("readDelay").and_then(Value::as_i64).unwrap_or(0) as i32,
+                payload.get("stillDelay").and_then(Value::as_i64).unwrap_or(0) as i32,
+            );
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "pikpak.document" => orchestration::pikpak_document_payload(payload),
+        "pikpakQualities.fromDrafts" => {
+            let drafts = orchestration::pikpak_drafts_payload(payload)?;
+            let out = orchestration::pikpak_from_drafts(&drafts);
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "pikpakQualities.select" | "pikpakQualities.shown" => {
+            let options = orchestration::pikpak_qualities_payload(payload)?;
+            let tier_kind = payload_str(payload, "tierKind");
+            let tier_value = payload.get("tierValue").and_then(Value::as_i64).unwrap_or(0) as i32;
+            let index = if op == "pikpakQualities.select" {
+                orchestration::pikpak_select_index(&options, tier_kind, tier_value)
+            } else {
+                let started = payload.get("startedUrl").and_then(Value::as_str);
+                orchestration::pikpak_shown_index(&options, tier_kind, tier_value, started)
+            };
+            Ok(match index {
+                Some(value) => Value::from(value as i64),
+                None => Value::Null,
+            })
+        }
+        "pikpakQualities.asVariants" => {
+            let options = orchestration::pikpak_qualities_payload(payload)?;
+            let out = orchestration::pikpak_variants(
+                payload_str(payload, "gcid"),
+                payload_str(payload, "fileId"),
+                &options,
+            );
+            Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "pikpakQualities.compact" => {
+            let option: orchestration::PikPakQuality = serde_json::from_value(
+                payload.get("option").cloned().unwrap_or(Value::Null),
+            )
+            .map_err(|e| BizError::native(format!("option payload: {}", e)))?;
+            Ok(Value::String(orchestration::pikpak_compact(&option)))
+        }
+        "pikpakQualities.playingLabel" => {
+            let option: orchestration::PikPakQuality = serde_json::from_value(
+                payload.get("option").cloned().unwrap_or(Value::Null),
+            )
+            .map_err(|e| BizError::native(format!("option payload: {}", e)))?;
+            Ok(Value::String(orchestration::pikpak_strip_original_resolution(
+                &orchestration::pikpak_compact(&option),
+            )))
+        }
+        "pikpakQualities.stripOriginalResolution" => Ok(Value::String(
+            orchestration::pikpak_strip_original_resolution(payload_str(payload, "label")),
+        )),
+        "catalogRefresh.writeFor" => orchestration::refresh_write_payload(payload),
+        "catalogRefresh.rowAfter" => orchestration::refresh_row_after_payload(payload),
+        "catalogRefresh.note" => orchestration::refresh_note_payload(payload),
+        "cmsRepository.isFresh" => Ok(Value::Bool(orchestration::cache_is_fresh(
+            payload.get("now").and_then(Value::as_i64).unwrap_or(0),
+            payload.get("fetchedAt").and_then(Value::as_i64).unwrap_or(0),
+            payload.get("ttl").and_then(Value::as_i64).unwrap_or(0),
+            payload_bool(payload, "hasValue"),
+        ))),
+        "cmsRepository.overflowIds" | "pluginRepo.overflowIds" => {
+            let ids: Vec<String> = serde_json::from_value(
+                payload.get("ids").cloned().unwrap_or(Value::Array(Vec::new())),
+            )
+            .map_err(|e| BizError::native(format!("ids payload: {}", e)))?;
+            let cap = payload.get("cap").and_then(Value::as_i64).unwrap_or(0) as i32;
+            Ok(serde_json::to_value(orchestration::overflow_ids(&ids, cap))
+                .map_err(|e| BizError::native(e.to_string()))?)
+        }
+        "cmsRepository.browsePlan" => {
+            let type_id = payload.get("typeId").and_then(Value::as_str);
+            let page = payload.get("page").and_then(Value::as_i64).unwrap_or(1) as i32;
+            let plan = orchestration::cms_browse_plan(type_id, page);
+            let mut map = Map::new();
+            map.insert("kind".into(), Value::String(plan.kind.into()));
+            map.insert("query".into(), Value::String(plan.query));
+            map.insert("params".into(), Value::Array(plan.params));
+            Ok(Value::Object(map))
+        }
+        "cmsRepository.searchPlan" => {
+            let page = payload.get("page").and_then(Value::as_i64).unwrap_or(1) as i32;
+            let plan = orchestration::cms_search_plan(payload_str(payload, "word"), page)?;
+            let mut map = Map::new();
+            map.insert("word".into(), Value::String(plan.word));
+            map.insert("params".into(), Value::Array(plan.params));
+            Ok(Value::Object(map))
+        }
+        "pluginRepo.acceptedPlaybackUrl" => {
+            Ok(Value::String(orchestration::accepted_playback_url(payload_str(payload, "url"))?))
+        }
+        "pluginRepo.cacheQuery" => Ok(Value::String(orchestration::plugin_cache_query(
+            payload_str(payload, "raw"),
+            payload_str(payload, "sort"),
+        ))),
+        "pluginRepo.cacheVod" => Ok(Value::String(orchestration::plugin_cache_vod(
+            payload_str(payload, "vodId"),
+            payload_str(payload, "stream"),
+        ))),
+        "pluginRepo.jsonQuote" => Ok(Value::String(orchestration::plugin_json_quote(
+            payload_str(payload, "text"),
+        ))),
+        "pluginRepo.splitLines" => Ok(serde_json::to_value(orchestration::plugin_split_lines(
+            payload_str(payload, "raw"),
+        ))
+        .map_err(|e| BizError::native(e.to_string()))?),
+        "libraryRepository.dedupe" => orchestration::library_dedupe_payload(payload),
+        "libraryRepository.sideShelf" => Ok(Value::Bool(orchestration::library_side_shelf(
+            payload_str(payload, "platform"),
+        ))),
+        "libraryRepository.preferredCatalogId" => {
+            let catalogs: Vec<orchestration::CatalogChoice> = serde_json::from_value(
+                payload.get("catalogs").cloned().unwrap_or(Value::Array(Vec::new())),
+            )
+            .map_err(|e| BizError::native(format!("catalogs payload: {}", e)))?;
+            Ok(Value::String(orchestration::library_preferred_catalog_id(&catalogs)))
+        }
+        "cmsCacheFirst.retriable" => Ok(Value::Bool(orchestration::cms_cache_retriable(
+            payload_bool(payload, "cancellation"),
+            payload_bool(payload, "timeout"),
+            payload_bool(payload, "network"),
+            payload_bool(payload, "cmsError"),
+            payload_bool(payload, "recoverable"),
+        ))),
         "catalogExport.zip" => {
             let listed: Vec<catalog_export::ListedCatalogInput> = serde_json::from_value(
                 payload.get("listed").cloned().unwrap_or(Value::Array(Vec::new())),

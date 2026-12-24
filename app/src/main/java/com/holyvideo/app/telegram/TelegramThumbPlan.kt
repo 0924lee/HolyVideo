@@ -1,5 +1,24 @@
 package com.holyvideo.app.telegram
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.expectIntValue
+import com.holyvideo.app.business.expectJsonArray
+import com.holyvideo.app.business.expectJsonObject
+import com.holyvideo.app.business.expectLongValue
+import com.holyvideo.app.business.expectStringList
+import com.holyvideo.app.business.expectStringValue
+import com.holyvideo.app.business.invalidShape
+import com.holyvideo.app.business.objInt
+import com.holyvideo.app.business.objLong
+import com.holyvideo.app.business.objString
+import com.holyvideo.app.business.requiredField
+import com.holyvideo.app.business.strictMap
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
 /**
  * Which still thumbnails may use the network, and in what order.
  *
@@ -54,6 +73,23 @@ object TelegramThumbPlan {
     data class MessageBatch(val chatId: Long, val keys: List<String>, val messageIds: LongArray)
 
     fun ordered(visible: List<String>, nearby: List<String>): List<String> {
+        when (val result = HostBusinessNative.call("telegramThumb.ordered", buildJsonObject {
+            put("visible", buildJsonArray { visible.forEach { add(JsonPrimitive(it)) } })
+            put("nearby", buildJsonArray { nearby.forEach { add(JsonPrimitive(it)) } })
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("telegramThumb.ordered") { data ->
+                    expectStringList(data, "telegramThumb.ordered")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return orderedLegacy(visible, nearby)
+    }
+
+    internal fun orderedLegacy(visible: List<String>, nearby: List<String>): List<String> {
         val seen = LinkedHashSet<String>()
         visible.forEach { if (it.isNotBlank()) seen.add(it) }
         nearby.forEach { if (it.isNotBlank()) seen.add(it) }
@@ -65,10 +101,63 @@ object TelegramThumbPlan {
      * comfortable; keep Android's five-file default while playback is hungry.
      */
     fun stillSlots(gridOpen: Boolean, playbackHungry: Boolean): Int {
+        when (val result = HostBusinessNative.call("telegramThumb.stillSlots", buildJsonObject {
+            put("gridOpen", gridOpen)
+            put("playbackHungry", playbackHungry)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("telegramThumb.stillSlots") { data ->
+                    val value = expectIntValue(data, "telegramThumb.stillSlots")
+                    if (value != STILL_SLOTS && value != FAST_STILL_SLOTS) {
+                        invalidShape("telegramThumb.stillSlots=$value")
+                    }
+                    value
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return stillSlotsLegacy(gridOpen, playbackHungry)
+    }
+
+    internal fun stillSlotsLegacy(gridOpen: Boolean, playbackHungry: Boolean): Int {
         return if (gridOpen && !playbackHungry) FAST_STILL_SLOTS else STILL_SLOTS
     }
 
     fun batches(
+        keys: List<String>,
+        parse: (String) -> Pair<Long, Long>?,
+        limit: Int = MESSAGE_BATCH,
+    ): List<MessageBatch> {
+        when (val result = HostBusinessNative.call("telegramThumb.batches", buildJsonObject {
+            put("keys", buildJsonArray { keys.forEach { add(JsonPrimitive(it)) } })
+            put("limit", limit)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("telegramThumb.batches") { data ->
+                    expectJsonArray(data, "telegramThumb.batches").mapIndexed { index, element ->
+                        val obj = expectJsonObject(element, "telegramThumb.batches[$index]")
+                        val what = "telegramThumb.batches[$index]"
+                        val chatId = objLong(obj, "chatId", what)
+                        val batchKeys = expectStringList(requiredField(obj, "keys", what), "$what.keys")
+                        val ids = expectJsonArray(requiredField(obj, "messageIds", what), "$what.messageIds")
+                            .mapIndexed { idIndex, idElement ->
+                                expectLongValue(idElement, "$what.messageIds[$idIndex]")
+                            }
+                        if (batchKeys.size != ids.size) invalidShape("$what keys/messageIds 数量不一致")
+                        MessageBatch(chatId, batchKeys, ids.toLongArray())
+                    }
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return batchesLegacy(keys, parse, limit)
+    }
+
+    internal fun batchesLegacy(
         keys: List<String>,
         parse: (String) -> Pair<Long, Long>?,
         limit: Int = MESSAGE_BATCH,
@@ -98,6 +187,40 @@ object TelegramThumbPlan {
 
     /** Oldest unpinned files first. Pinned names stay even when the cap cannot be met. */
     fun victims(entries: List<Cached>, maxBytes: Long, pinned: Set<String>): List<Cached> {
+        when (val result = HostBusinessNative.call("telegramThumb.victims", buildJsonObject {
+            put("entries", buildJsonArray {
+                entries.forEach { entry ->
+                    add(buildJsonObject {
+                        put("name", entry.name)
+                        put("bytes", entry.bytes)
+                        put("touchedAt", entry.touchedAt)
+                    })
+                }
+            })
+            put("maxBytes", maxBytes)
+            put("pinned", buildJsonArray { pinned.forEach { add(JsonPrimitive(it)) } })
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("telegramThumb.victims") { data ->
+                    expectJsonArray(data, "telegramThumb.victims").mapIndexed { index, element ->
+                        val obj = expectJsonObject(element, "telegramThumb.victims[$index]")
+                        val what = "telegramThumb.victims[$index]"
+                        Cached(
+                            name = objString(obj, "name", what),
+                            bytes = objLong(obj, "bytes", what),
+                            touchedAt = objLong(obj, "touchedAt", what),
+                        )
+                    }
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return victimsLegacy(entries, maxBytes, pinned)
+    }
+
+    internal fun victimsLegacy(entries: List<Cached>, maxBytes: Long, pinned: Set<String>): List<Cached> {
         var total = entries.sumOf { it.bytes.coerceAtLeast(0L) }
         if (maxBytes < 0L || total <= maxBytes) return emptyList()
         val drop = mutableListOf<Cached>()
@@ -254,6 +377,41 @@ object TelegramThumbPlan {
      * same simulated units for every schedule. They are not device timings.
      */
     fun simulate(
+        visible: Int,
+        nearby: Int,
+        schedule: Schedule,
+        readDelay: Int,
+        stillDelay: Int,
+    ): ScheduleResult {
+        when (val result = HostBusinessNative.call("telegramThumb.simulate", buildJsonObject {
+            put("visible", visible)
+            put("nearby", nearby)
+            put("readParallel", schedule.readParallel)
+            put("stillSlots", schedule.stillSlots)
+            put("keysPerRead", schedule.keysPerRead)
+            put("visibleFirst", schedule.visibleFirst)
+            put("readDelay", readDelay)
+            put("stillDelay", stillDelay)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("telegramThumb.simulate") { data ->
+                    val obj = expectJsonObject(data, "telegramThumb.simulate")
+                    val what = "telegramThumb.simulate"
+                    val reads = objInt(obj, "readRequests", what)
+                    val first = objInt(obj, "firstScreenTick", what)
+                    val window = objInt(obj, "windowTick", what)
+                    if (reads < 0 || first < 0 || window < 0) invalidShape("$what 负值")
+                    ScheduleResult(reads, first, window)
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return simulateLegacy(visible, nearby, schedule, readDelay, stillDelay)
+    }
+
+    internal fun simulateLegacy(
         visible: Int,
         nearby: Int,
         schedule: Schedule,

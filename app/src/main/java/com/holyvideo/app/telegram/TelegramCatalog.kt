@@ -1,10 +1,18 @@
 package com.holyvideo.app.telegram
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.expectStringValue
+import com.holyvideo.app.business.invalidShape
+import com.holyvideo.app.business.strictMap
+import com.holyvideo.app.business.telegramVideoJson
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 
 data class TelegramCollectResult(
     val json: String,
@@ -22,7 +30,31 @@ object TelegramCatalog {
         chatId: Long,
         videos: List<TelegramVideoMessage>,
     ): String {
-        val account = refreshTarget(username, chatId)
+        when (val result = HostBusinessNative.call("telegram.document", buildJsonObject {
+            put("title", title)
+            put("username", username)
+            put("chatId", chatId)
+            put("videos", buildJsonArray { videos.forEach { add(telegramVideoJson(it)) } })
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("telegram.document") {
+                    expectStringValue(it, "telegram.document")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return documentLegacy(title, username, chatId, videos)
+    }
+
+    internal fun documentLegacy(
+        title: String,
+        username: String,
+        chatId: Long,
+        videos: List<TelegramVideoMessage>,
+    ): String {
+        val account = refreshTargetLegacy(username, chatId)
         val posts = videos.sortedWith(compareByDescending<TelegramVideoMessage> { it.dateUnix }.thenByDescending { it.messageId })
         val root = buildJsonObject {
             put(
@@ -50,6 +82,26 @@ object TelegramCatalog {
      * Import asks for that one still so the card does not stay on the blurry mini.
      */
     fun coverMediaKey(videos: List<TelegramVideoMessage>): String {
+        when (val result = HostBusinessNative.call("telegram.coverMediaKey", buildJsonObject {
+            put("videos", buildJsonArray { videos.forEach { add(telegramVideoJson(it)) } })
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("telegram.coverMediaKey") { data ->
+                    val key = expectStringValue(data, "telegram.coverMediaKey")
+                    if (key.isNotBlank() && !key.matches(Regex("-?[0-9]+:[0-9]+"))) {
+                        invalidShape("telegram.coverMediaKey=$key")
+                    }
+                    key
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return coverMediaKeyLegacy(videos)
+    }
+
+    internal fun coverMediaKeyLegacy(videos: List<TelegramVideoMessage>): String {
         val newest = videos.maxWithOrNull(
             compareBy<TelegramVideoMessage> { it.dateUnix }.thenBy { it.messageId },
         ) ?: return ""
@@ -58,11 +110,49 @@ object TelegramCatalog {
     }
 
     fun refreshTarget(username: String, chatId: Long): String {
+        when (val result = HostBusinessNative.call("telegram.refreshTarget", buildJsonObject {
+            put("username", username)
+            put("chatId", chatId)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("telegram.refreshTarget") { data ->
+                    val value = expectStringValue(data, "telegram.refreshTarget")
+                    if (value.isBlank()) invalidShape("telegram.refreshTarget 为空")
+                    value
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return refreshTargetLegacy(username, chatId)
+    }
+
+    internal fun refreshTargetLegacy(username: String, chatId: Long): String {
         val name = username.trim().removePrefix("@")
         return if (name.isNotBlank()) "@$name" else chatId.toString()
     }
 
     fun summarize(title: String, kept: Int, blocked: Int, complete: Boolean): String {
+        when (val result = HostBusinessNative.call("telegram.summarize", buildJsonObject {
+            put("title", title)
+            put("kept", kept)
+            put("blocked", blocked)
+            put("complete", complete)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("telegram.summarize") {
+                    expectStringValue(it, "telegram.summarize")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return summarizeLegacy(title, kept, blocked, complete)
+    }
+
+    internal fun summarizeLegacy(title: String, kept: Int, blocked: Int, complete: Boolean): String {
         val head = if (complete) "已读完 $kept 条。" else "没有读完，停在 $kept 条。这次不会写入目录。"
         val extra = if (blocked > 0) "另有 $blocked 条开了内容保护，没有收入。" else ""
         return listOf("「$title」", head, extra).filter { it.isNotBlank() }.joinToString("\n")
