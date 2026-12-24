@@ -39,6 +39,7 @@ import com.holyvideo.app.ui.compose.LocalCatalogPageBackdrop
 import com.holyvideo.app.ui.compose.rememberCatalogBackdrop
 import com.holyvideo.app.ui.compose.liquid.rememberCombinedBackdrop
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.CardDefaults
@@ -178,7 +179,7 @@ internal fun DiscoverPage(
                     if (key != null && key.startsWith("site/")) add(key)
                 }
             }
-        }.collect { keys ->
+        }.distinctUntilChanged().collect { keys ->
             if (visibleSiteKeys != keys) visibleSiteKeys = keys
         }
     }
@@ -352,6 +353,18 @@ internal fun DiscoverPage(
     val contentTop = with(density) { headerMaxPx.toDp() } + if (activeScope) 52.dp else 4.dp
     val scopeGapPx = with(density) { 8.dp.roundToPx() }
 
+    val preparedShelves = remember(
+        shelves.catalog,
+        prefs.displayOrder.results,
+        prefs.hiddenHomeSources,
+        prefs.dataSaver,
+        domain,
+        prefs.homeDomains,
+        prefs.homeCategories,
+        prefs.expandedDomains,
+    ) {
+        shelves.catalog?.let { buildDiscoverPreparedShelves(it, prefs, domain) }
+    }
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
@@ -361,6 +374,9 @@ internal fun DiscoverPage(
                     else Modifier,
                 ),
         ) {
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.holyvideo.app.ui.compose.LocalCatalogLightweightPanels provides true,
+            ) {
             PullToRefreshBox(
                 isRefreshing = refreshing,
                 onRefresh = onRefresh,
@@ -415,6 +431,7 @@ internal fun DiscoverPage(
                         visibleSiteKeys = visibleSiteKeys,
                         scrollingFast = scrollingFast,
                         decodeTargets = decodeTargets,
+                        prepared = preparedShelves,
                         changed = onChanged,
                         enter = onDomainChange,
                         open = onOpenShelf,
@@ -426,6 +443,7 @@ internal fun DiscoverPage(
                         onPreferenceError = { showStorageError() },
                     )
                 }
+            }
             }
         }
 

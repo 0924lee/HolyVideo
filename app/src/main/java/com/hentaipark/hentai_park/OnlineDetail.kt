@@ -55,7 +55,8 @@ internal fun OnlinePicture(images:SourceImages?,url:String,title:String,prefs:Re
                           modifier:Modifier=Modifier,expanded:Boolean=false,onZoom:(Boolean)->Unit={},onStep:(Int)->Unit={},thumb:JSONObject?=null,
                           origin:CoverOrigin?=null,failureContent:(@Composable ()->Unit)?=null,active:Boolean=true,
                           targetWidthPx:Int=0,targetHeightPx:Int=0,
-                          stableKey:Any?=null,hostFailed:Boolean=false,onHostRetry:(()->Unit)?=null) {
+                          stableKey:Any?=null,hostFailed:Boolean=false,onHostRetry:(()->Unit)?=null,
+                          animateAppear:Boolean=true) {
     val anchor = origin?.takeIf { cover && !prefs.blurCovers && !sourceBlurred && thumb == null && it.key.url == url }
     val memory = LocalDecodedCovers.current
     val decodeW = if (cover && thumb == null) targetWidthPx else 0
@@ -111,7 +112,7 @@ internal fun OnlinePicture(images:SourceImages?,url:String,title:String,prefs:Re
                 if (!cover) CircularProgressIndicator(Modifier.size(24.dp))
             }
             cover->{
-                LoadedCover(bitmap, title, prefs, sourceBlurred, origin?.detail == true || result?.reused == true || preview != null)
+                LoadedCover(bitmap, title, prefs, sourceBlurred, origin?.detail == true || result?.reused == true || preview != null, animateAppear = animateAppear)
             }
             else->ArticleBitmap(bitmap,title,expanded,onZoom,onStep,8f,active=active)
         }
@@ -119,9 +120,9 @@ internal fun OnlinePicture(images:SourceImages?,url:String,title:String,prefs:Re
 }
 
 @Composable
-internal fun LoadedCover(bitmap: Bitmap, title: String, prefs: ReaderPreferences, sourceBlurred: Boolean, reused: Boolean) {
+internal fun LoadedCover(bitmap: Bitmap, title: String, prefs: ReaderPreferences, sourceBlurred: Boolean, reused: Boolean, animateAppear: Boolean = true) {
     val blur = when { prefs.blurCovers -> 14.dp; sourceBlurred -> 6.dp; else -> 0.dp }
-    if (reused || !motionAllowed()) {
+    if (!animateAppear || reused || !motionAllowed()) {
         CoverPicture(bitmap, title, blur)
     } else {
         val fade = remember(bitmap) { Animatable(0f) }
