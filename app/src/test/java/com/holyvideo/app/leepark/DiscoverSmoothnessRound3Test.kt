@@ -1,5 +1,6 @@
 package com.holyvideo.app.leepark
 
+import android.os.Looper
 import androidx.compose.runtime.MutableIntState
 import com.hentaipark.hentai_park.HomeFeed
 import com.hentaipark.hentai_park.RuntimeJournal
@@ -15,12 +16,14 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -30,6 +33,12 @@ class DiscoverSmoothnessRound3Test {
     @Before
     fun setup() {
         RuntimeJournal.start(RuntimeEnvironment.getApplication())
+    }
+
+    /** HomeFeed 状态为 Compose Snapshot 状态，用例结束前排空主线程调度，避免污染后续 Compose 用例。 */
+    @After
+    fun flushComposeSnapshotDispatch() {
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     private fun baseRow(): JSONObject = JSONObject()

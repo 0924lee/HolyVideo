@@ -1,20 +1,29 @@
 package com.holyvideo.app.leepark
 
+import android.os.Looper
 import com.hentaipark.hentai_park.DownloadChanges
 import com.hentaipark.hentai_park.bucketDecodePx
 import com.hentaipark.hentai_park.calculateCropSampleSize
 import com.hentaipark.hentai_park.projectDiscoverPreviewRows
 import org.json.JSONObject
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
 class DiscoverSmoothnessOptimizationTest {
+    /** 写入全局 Compose Snapshot 状态后需排空主线程调度，避免污染 Compose 静态 AndroidUiDispatcher。 */
+    @After
+    fun flushComposeSnapshotDispatch() {
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
     @Test
     fun previewProjectionShortCircuitsAfterLimit() {
         val items = (1..20).map { JSONObject().put("id", "w$it") }

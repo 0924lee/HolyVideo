@@ -36,6 +36,50 @@ class Round20261224VideoOrientationTest {
     @Before
     fun resetChoreographer() {
         ShadowChoreographer.setPaused(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        repairStaleComposeUiDispatcher()
+    }
+
+    /**
+     * Robolectric 会在用例之间重置主线程 Looper/Choreographer 队列，但 Compose 的
+     * AndroidUiDispatcher.Main 是跨用例共享的静态单例。若上一个用例写入全局 Snapshot 状态后
+     * 未消费其主线程调度消息（例如 GlobalSnapshotManager），Robolectric 清空队列后会遗留
+     * scheduledTrampolineDispatch/scheduledFrameDispatch=true，后续组合的 LaunchedEffect
+     * 再也无法被调度。这里在新建组合前修复滞留的调度状态。
+     */
+    private fun repairStaleComposeUiDispatcher() {
+        runCatching {
+            val cls = Class.forName("androidx.compose.ui.platform.AndroidUiDispatcher")
+            val delegate = cls.getDeclaredField("Main\$delegate").apply { isAccessible = true }
+                .get(null) as Lazy<*>
+            val ctx = delegate.value as kotlin.coroutines.CoroutineContext
+            val dispatcher = ctx.fold(null as Any?) { acc, el ->
+                if (el.javaClass.name == cls.name) el else acc
+            } ?: return
+            fun field(name: String) = cls.getDeclaredField(name).apply { isAccessible = true }
+            val trampolineScheduled = field("scheduledTrampolineDispatch").getBoolean(dispatcher)
+            val frameScheduled = field("scheduledFrameDispatch").getBoolean(dispatcher)
+            val trampoline = field("toRunTrampolined").get(dispatcher) as ArrayDeque<*>
+            val frames = field("toRunOnFrame").get(dispatcher) as MutableList<*>
+            if (!trampolineScheduled && !frameScheduled && trampoline.isEmpty() && frames.isEmpty()) return
+
+            val choreographer = field("choreographer").get(dispatcher) as android.view.Choreographer
+            val callback = field("dispatchCallback").get(dispatcher)
+            if (callback is android.view.Choreographer.FrameCallback) {
+                choreographer.removeFrameCallback(callback)
+            }
+            frames.clear()
+            // 直接排空滞留的 trampoline 任务，让 GlobalSnapshotManager 等续体归位并复位标志。
+            if (trampoline.isNotEmpty()) {
+                runCatching {
+                    cls.getDeclaredMethod("performTrampolineDispatch").apply { isAccessible = true }
+                        .invoke(dispatcher)
+                }
+                if (trampoline.isNotEmpty()) trampoline.clear()
+            }
+            field("scheduledTrampolineDispatch").setBoolean(dispatcher, false)
+            field("scheduledFrameDispatch").setBoolean(dispatcher, false)
+        }
     }
 
     @Test
