@@ -281,7 +281,7 @@ internal object AndroidRecoveryBrowser : RecoveryBrowser {
         val handler = Handler(Looper.getMainLooper())
         if (!handler.post {
             try {
-                CookieManager.getInstance().setCookie(url, header) { acknowledged.complete(it) }
+                LeeParkWebProfile.cookieManager().setCookie(url, header) { acknowledged.complete(it) }
             } catch (_: RuntimeException) {
                 acknowledged.complete(false)
             }
@@ -290,7 +290,7 @@ internal object AndroidRecoveryBrowser : RecoveryBrowser {
     }
 
     override fun flush(): Boolean = try {
-        CookieManager.getInstance().flush()
+        LeeParkWebProfile.cookieManager().flush()
         true
     } catch (_: RuntimeException) {
         false

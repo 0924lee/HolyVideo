@@ -28,6 +28,7 @@ internal fun scheduleRecovery(context: Context, delayMillis: Long) {
 class UpgradeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        ensureParkRuntimeInitialized(context)
         if (!File(context.filesDir, "park/backup_restore.json").isFile) return
         scheduleRecovery(context,0)
     }
@@ -38,6 +39,7 @@ class UpgradeRecoveryJob : JobService() {
     private var active: Job? = null
 
     override fun onStartJob(params: JobParameters): Boolean {
+        ensureParkRuntimeInitialized(this)
         active = scope.launch {
             val retry = withContext(Dispatchers.IO) {
                 try {

@@ -512,6 +512,10 @@ private class AndroidSourceBrowser(private val context: Context) : SourceBrowser
             }
         }
         if (cookies == null || cookies.length() == 0) {
+            if (!LeeParkWebProfile.canClearAllCookies()) {
+                seeded(true)
+                return
+            }
             entry.seeding = true
             try {
                 manager.removeAllCookies { seeded(true) }

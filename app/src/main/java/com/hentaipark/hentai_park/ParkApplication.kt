@@ -1,53 +1,53 @@
 package com.hentaipark.hentai_park
 
 import android.app.Application
-import androidx.media3.common.util.Log
+import android.content.Context
 import java.io.IOException
 import java.net.Proxy
 import java.net.ProxySelector
 import java.net.SocketAddress
 import java.net.URI
+import java.util.concurrent.atomic.AtomicBoolean
 
-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private val loopbackProxyInstalled = AtomicBoolean(false)
+private val parkRuntimeInitialized = AtomicBoolean(false)
+
 class ParkApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        installParkProcess(this)
+        installLoopbackProxyBypass()
+        com.Leepark.Lee_park.NativeCrashLog.install(this)
+        ensureParkRuntimeInitialized(this)
     }
 }
 
-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-internal fun installParkProcess(context: android.content.Context) {
-    run {
-        bypassLoopbackProxy()
-        ParkSettingsCache.prewarm(context)
-        NativeCrashLog.install(context)
-        RuntimeJournal.start(context)
-        // 默认日志会拼接完整的异常栈、媒体地址和本地路径。
-        Log.setLogger(object : Log.Logger {
-            private val playerEvent = Regex("^(Init|Release) ([a-f0-9]{1,8}) \\[")
-            override fun d(tag: String, message: String, throwable: Throwable?) = Unit
-            override fun i(tag: String, message: String, throwable: Throwable?) {
-                if (tag != "ExoPlayerImpl") return
-                val match = playerEvent.find(message) ?: return
-                RuntimeJournal.record(if (match.groupValues[1] == "Init") RuntimeJournal.Event.PlayerStart else RuntimeJournal.Event.PlayerStop)
-                android.util.Log.i("ExoPlayerImpl", match.groupValues[1] + " " + match.groupValues[2])
-            }
-            override fun w(tag: String, message: String, throwable: Throwable?) {
-                RuntimeJournal.record(RuntimeJournal.Event.MediaWarning)
-                android.util.Log.w("ParkMedia", "event=media.warning")
-            }
-            override fun e(tag: String, message: String, throwable: Throwable?) {
-                RuntimeJournal.record(RuntimeJournal.Event.MediaError)
-                android.util.Log.e("ParkMedia", "event=media.error code=MEDIA_PLAYBACK_ERROR")
-            }
-        })
-    }
+/**
+ * 单进程合并后的 LeePark 按需懒初始化入口。
+ *
+ * - 仅在首次进入 LeePark 页面或启动其后台 Service / Job / Receiver 时执行一次。
+ * - 不在主进程冷启动加载 `libpark_ffi.so`，也不打开 `ProgressStore`。
+ * - 不再覆盖全局 `androidx.media3.common.util.Log.setLogger`，避免干扰宿主播放日志与统计。
+ */
+internal fun ensureParkRuntimeInitialized(context: Context) {
+    val app = context.applicationContext ?: context
+    installLoopbackProxyBypass()
+    if (!parkRuntimeInitialized.compareAndSet(false, true)) return
+    ParkSettingsCache.prewarm(app)
+    RuntimeJournal.start(app)
 }
 
-// 仅本机 HTTP 播放端口直连，远端媒体继续由原生传输层处理代理。
-private fun bypassLoopbackProxy() {
-    val system = ProxySelector.getDefault() ?: return
+internal fun installParkProcess(context: Context) {
+    com.Leepark.Lee_park.NativeCrashLog.install(context)
+    ensureParkRuntimeInitialized(context)
+}
+
+// 仅本机 HTTP 播放端口直连，远端媒体继续由原生传输层处理代理；使用 AtomicBoolean 保证全进程只包装一次。
+internal fun installLoopbackProxyBypass() {
+    if (!loopbackProxyInstalled.compareAndSet(false, true)) return
+    val system = ProxySelector.getDefault() ?: run {
+        loopbackProxyInstalled.set(false)
+        return
+    }
     ProxySelector.setDefault(object : ProxySelector() {
         override fun select(uri: URI): List<Proxy> {
             if (uri.port > 0 && uri.scheme.equals("http", ignoreCase = true)) {

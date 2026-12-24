@@ -33,6 +33,10 @@ internal class DecodedCovers {
     private val downsampledBitmaps = java.util.Collections.newSetFromMap(java.util.WeakHashMap<Bitmap, Boolean>())
     private var generation = 0L
 
+    init {
+        register(this)
+    }
+
     private fun Entry.satisfies(minWidthPx: Int, minHeightPx: Int): Boolean {
         if (bitmap.isRecycled) return false
         if (isFullQuality) return true
@@ -44,10 +48,39 @@ internal class DecodedCovers {
     fun isFullQuality(bitmap: Bitmap): Boolean = !downsampledBitmaps.contains(bitmap)
 
     @Synchronized
+    fun trimToFraction(fraction: Float) {
+        val target = (limit * fraction.coerceIn(0f, 1f)).toInt()
+        if (target <= 0) {
+            clear()
+        } else {
+            memory.trimToSize(target)
+        }
+    }
+
+    @Synchronized
     fun clear() {
         generation++
         memory.evictAll()
         downsampledBitmaps.clear()
+    }
+
+    companion object {
+        private val active = java.util.Collections.newSetFromMap(java.util.WeakHashMap<DecodedCovers, Boolean>())
+
+        @Synchronized
+        private fun register(instance: DecodedCovers) {
+            active.add(instance)
+        }
+
+        private fun snapshot(): List<DecodedCovers> = synchronized(this) { active.toList() }
+
+        fun trimAll(fraction: Float) {
+            snapshot().forEach { it.trimToFraction(fraction) }
+        }
+
+        fun clearAll() {
+            snapshot().forEach { it.clear() }
+        }
     }
 
     // 仅同一个原生加载器、同一条结果可立即复用，刷新或切换账号后重新经过原生图片授权。

@@ -61,6 +61,7 @@ class HolyVideoApp : Application() {
             return
         }
         NativeCrashLog.install(this)
+        com.hentaipark.hentai_park.installLoopbackProxyBypass()
         ParkWebWindow.install(this)
         PikPakStreamSource.appContext = this
         PlaybackDebug.install(File(filesDir, "debug-log"))
@@ -104,5 +105,22 @@ class HolyVideoApp : Application() {
         preloader = NeighborPreloader(this)
         repository.start()
         TelegramClient.get(this).prewarm()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        @Suppress("DEPRECATION")
+        when {
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
+                level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+                level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> {
+                com.hentaipark.hentai_park.DecodedCovers.clearAll()
+                runCatching { coil3.SingletonImageLoader.get(this).memoryCache?.clear() }
+            }
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+                level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> {
+                com.hentaipark.hentai_park.DecodedCovers.trimAll(0.5f)
+            }
+        }
     }
 }

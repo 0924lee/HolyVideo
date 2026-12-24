@@ -14,18 +14,38 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
 
 /** Collect minimal crash diagnostics at process start, and always delegate to Android's fatal handler. */
 object NativeCrashLog {
     private const val LIMIT = 256 * 1024
+    private val installed = AtomicBoolean(false)
     private val worker = Executors.newSingleThreadExecutor()
+    private val failureTypes = setOf(
+        "OutOfMemoryError", "StackOverflowError", "SecurityException",
+        "IOException", "IllegalArgumentException", "IllegalStateException",
+        "RuntimeException", "Error", "Exception",
+    )
     private val reasons = setOf(
         "JAVA_CRASH", "NATIVE_CRASH", "ANR", "LOW_MEMORY", "SIGNALED", "EXIT_SELF",
         "EXCESSIVE_RESOURCE", "USER_REQUESTED", "USER_STOPPED", "DEPENDENCY_DIED",
         "INITIALIZATION_FAILURE", "PERMISSION_CHANGE", "PACKAGE_STATE_CHANGE",
         "PACKAGE_UPDATED", "FREEZER", "OTHER", "UNKNOWN",
     )
+
+    private fun failureType(error: Throwable): String = when (error) {
+        is OutOfMemoryError -> "OutOfMemoryError"
+        is StackOverflowError -> "StackOverflowError"
+        is SecurityException -> "SecurityException"
+        is java.io.IOException -> "IOException"
+        is IllegalArgumentException -> "IllegalArgumentException"
+        is IllegalStateException -> "IllegalStateException"
+        is RuntimeException -> "RuntimeException"
+        is Error -> "Error"
+        else -> "Exception"
+    }
+
     private fun actionable(metadata: JSONObject): Boolean {
         if (metadata.optString("event") != "process_exit") return true
         val reason = metadata.optString("reason")
@@ -39,19 +59,20 @@ object NativeCrashLog {
         put("event", if (event in setOf("native_crash", "process_exit", "native_diagnostics")) event else "native_diagnostics")
         put("library", "android")
         input.optString("reason").takeIf { it in reasons }?.let { put("reason", it) }
-        input.optString("type").takeIf { it.matches(Regex("[A-Za-z][A-Za-z0-9_]{0,63}")) }?.let { put("type", it) }
+        input.optString("type").takeIf { it in failureTypes }?.let { put("type", it) }
         input.optString("exitStatus").toIntOrNull()?.takeIf { it in 0..255 }?.let { put("exitStatus", it.toString()) }
     }
 
     fun install(context: Context) {
-        val app = context.applicationContext
+        if (!installed.compareAndSet(false, true)) return
+        val app = context.applicationContext ?: context
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             try {
                 append(app, entry(
                     System.currentTimeMillis(),
                     JSONObject().put("event", "native_crash").put("reason", "JAVA_CRASH")
-                        .put("type", error.javaClass.simpleName).put("library", "android"),
+                        .put("type", failureType(error)).put("library", "android"),
                 ))
             } catch (_: Throwable) {
                 // OOM, storage errors and logging failures must not replace the original crash.
@@ -64,12 +85,12 @@ object NativeCrashLog {
             }
         }
         worker.execute {
+            // Sanitize once at startup, serialized with appends and subsequent reads.
+            val stored = runCatching { readStored(app) }.getOrDefault(emptyList())
             try {
-                // Remove dynamic text from existing local diagnostics before recording exits.
-                runCatching { readStored(app) }
-                collectExits(app)
+                collectExits(app, stored)
             } catch (_: Throwable) {
-                // The read method retries and reports collection errors to Dart.
+                // The read method retries and reports collection errors to callers.
             }
         }
     }
@@ -82,7 +103,7 @@ object NativeCrashLog {
                 if (collectionError != null) {
                     records.add(entry(System.currentTimeMillis(),
                         JSONObject().put("event", "native_diagnostics").put("library", "android")
-                            .put("type", collectionError.javaClass.simpleName),
+                            .put("type", failureType(collectionError)),
                     ))
                 }
                 done(records.map { value ->
@@ -150,13 +171,13 @@ object NativeCrashLog {
             }.getOrDefault(emptyList())
         }
 
-    private fun collectExits(context: Context) {
+    private fun collectExits(context: Context, stored: List<JSONObject> = readStored(context)) {
         if (Build.VERSION.SDK_INT < 30) return
         val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val preferences = context.getSharedPreferences("crash_diagnostics", Context.MODE_PRIVATE)
         var importedThrough = preferences.getLong("imported_through", 0)
         var importedDirty = false
-        val known = readStored(context).map { it.optString("time") + it.optJSONObject("fields")?.optString("reason") }.toMutableSet()
+        val known = stored.map { it.optString("time") + it.optJSONObject("fields")?.optString("reason") }.toMutableSet()
         // Oldest first on disk, so rotation keeps the latest incidents.
         for (exit in manager.getHistoricalProcessExitReasons(context.packageName, 0, 20).sortedBy { it.timestamp }) {
             // Rotation must not cause discarded old exits to be re-imported over newer ones.

@@ -120,6 +120,7 @@ class DownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ensureParkRuntimeInitialized(this)
         val next = requested
         try {
             val title = next?.title ?: "HolyVideo"

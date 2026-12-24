@@ -24,6 +24,7 @@ class VoicePlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ensureParkRuntimeInitialized(this)
         if (intent?.action == CONTROL) {
             val id = intent.getStringExtra("id")
             val action = intent.getStringExtra("command")
