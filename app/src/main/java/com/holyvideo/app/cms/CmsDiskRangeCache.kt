@@ -280,6 +280,7 @@ internal object CmsDiskRangeCache {
     }
 
     internal fun entryId(stableKey: String, start: Long, caller: HostBusinessCaller = HostBusinessNative): String {
+        if (caller === HostBusinessNative) return entryIdLegacy(stableKey, start)
         when (val result = caller.call("cmsDiskRange.entryId", buildJsonObject {
             put("stableKey", stableKey)
             put("start", start)

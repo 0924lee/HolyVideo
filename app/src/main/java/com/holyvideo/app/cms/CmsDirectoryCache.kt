@@ -27,6 +27,7 @@ internal object CmsDirectoryCache {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     fun writeTags(directory: CmsTagDirectory, caller: HostBusinessCaller = HostBusinessNative): String {
+        if (caller === HostBusinessNative) return writeTagsLegacy(directory)
         when (val result = caller.call("cmsDirectoryCache.writeTags", buildJsonObject {
             put("directory", cmsTagDirectoryJson(directory))
         })) {
@@ -108,6 +109,7 @@ internal object CmsDirectoryCache {
     }
 
     fun writeAuthors(directory: CmsAuthorDirectory, caller: HostBusinessCaller = HostBusinessNative): String {
+        if (caller === HostBusinessNative) return writeAuthorsLegacy(directory)
         when (val result = caller.call("cmsDirectoryCache.writeAuthors", buildJsonObject {
             put("directory", cmsAuthorDirectoryJson(directory))
         })) {

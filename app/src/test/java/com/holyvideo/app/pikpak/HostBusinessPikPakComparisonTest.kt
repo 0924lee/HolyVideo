@@ -1,12 +1,15 @@
 package com.holyvideo.app.pikpak
 
+import com.holyvideo.app.business.HostBusinessNative
 import com.holyvideo.app.catalog.QualityTier
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HostBusinessPikPakComparisonTest {
     @Test
     fun catalogDocumentAndQualitiesMatchLegacy() {
+        assertTrue("native unavailable: ${HostBusinessNative.lastError}", HostBusinessNative.isAvailable())
         val videos = listOf(
             PikPakNode(
                 id = "file-1",

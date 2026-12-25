@@ -339,9 +339,9 @@ pub fn build(
     let mut skipped_safety = 0i32;
     let mut safety_ids: Vec<String> = Vec::new();
     let mut posts: Vec<BuiltPost> = Vec::new();
-    let mut seen: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for raw in raw_posts {
-        if raw.id.trim().is_empty() || seen.contains(&raw.id) {
+        if raw.id.trim().is_empty() || seen.contains(raw.id.as_str()) {
             continue;
         }
         if raw.is_retweet && !include_retweets && !keep_foreign_videos {
@@ -375,7 +375,7 @@ pub fn build(
             skipped_no_video += 1;
             continue;
         }
-        seen.push(raw.id.clone());
+        seen.insert(raw.id.as_str());
         let instant = instant_of(&raw.created_at, &raw.id);
         posts.push(BuiltPost {
             id: raw.id.clone(),

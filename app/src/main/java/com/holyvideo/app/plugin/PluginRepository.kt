@@ -59,6 +59,7 @@ import kotlinx.serialization.json.put
 import com.holyvideo.app.business.HostBusinessCaller
 
 internal fun acceptedPlaybackUrl(url: String, caller: HostBusinessCaller = HostBusinessNative): String {
+    if (caller === HostBusinessNative) return acceptedPlaybackUrlLegacy(url)
     when (val result = caller.call("pluginRepo.acceptedPlaybackUrl", buildJsonObject {
         put("url", url)
     })) {
@@ -80,9 +81,10 @@ internal fun acceptedPlaybackUrl(url: String, caller: HostBusinessCaller = HostB
 
 internal fun acceptedPlaybackUrlLegacy(url: String): String {
     if (url.isBlank()) throw PluginInputException("没有可播地址。")
-    if (PluginInlinePlaylists.isInlineUrl(url) && url.startsWith("https://")) return url
     if (!url.startsWith("https://")) throw PluginInputException("播放地址只接受 HTTPS。")
-    if (CmsUrls.blockedHost(CmsUrls.host(url))) throw PluginInputException("播放地址不能指向内网或本机。")
+    val host = CmsUrls.hostLegacy(url)
+    if (PluginInlinePlaylists.isInlineUrl(url) && host == "inline.holyvideo.invalid") return url
+    if (CmsUrls.blockedHostLegacy(host)) throw PluginInputException("播放地址不能指向内网或本机。")
     return url
 }
 
@@ -1638,6 +1640,7 @@ class PluginRepository(
 
 
 internal fun pluginCacheQuery(raw: String, sort: String, caller: HostBusinessCaller = HostBusinessNative): String {
+    if (caller === HostBusinessNative) return pluginCacheQueryLegacy(raw, sort)
     when (val result = caller.call("pluginRepo.cacheQuery", buildJsonObject {
         put("raw", raw)
         put("sort", sort)
@@ -1660,6 +1663,7 @@ internal fun pluginCacheQueryLegacy(raw: String, sort: String): String {
 }
 
 internal fun pluginCacheVod(vodId: String, stream: String, caller: HostBusinessCaller = HostBusinessNative): String {
+    if (caller === HostBusinessNative) return pluginCacheVodLegacy(vodId, stream)
     when (val result = caller.call("pluginRepo.cacheVod", buildJsonObject {
         put("vodId", vodId)
         put("stream", stream)
@@ -1681,6 +1685,7 @@ internal fun pluginCacheVodLegacy(vodId: String, stream: String): String {
 }
 
 internal fun pluginJsonQuote(text: String, caller: HostBusinessCaller = HostBusinessNative): String {
+    if (caller === HostBusinessNative) return pluginJsonQuoteLegacy(text)
     when (val result = caller.call("pluginRepo.jsonQuote", buildJsonObject {
         put("text", text)
     })) {
@@ -1709,7 +1714,14 @@ internal fun pluginJsonQuoteLegacy(text: String): String {
             '"' -> out.append("\\\"")
             '\n' -> out.append("\\n")
             '\r' -> out.append("\\r")
-            else -> out.append(char)
+            '\t' -> out.append("\\t")
+            '\b' -> out.append("\\b")
+            '\u000C' -> out.append("\\f")
+            else -> if (char.code < 0x20) {
+                out.append("\\u%04x".format(char.code))
+            } else {
+                out.append(char)
+            }
         }
     }
     out.append('"')
@@ -1717,6 +1729,7 @@ internal fun pluginJsonQuoteLegacy(text: String): String {
 }
 
 internal fun pluginSplitLines(raw: String, caller: HostBusinessCaller = HostBusinessNative): List<String> {
+    if (caller === HostBusinessNative) return pluginSplitLinesLegacy(raw)
     when (val result = caller.call("pluginRepo.splitLines", buildJsonObject {
         put("raw", raw)
     })) {

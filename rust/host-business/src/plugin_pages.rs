@@ -68,7 +68,7 @@ pub struct CmsCommentPage {
 fn strip_script_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        RegexBuilder::new(r"(?is)<script\b[^>]*>.*?</script>")
+        RegexBuilder::new(r"(?is)<script(?:[^A-Za-z0-9_>][^>]*)?>.*?</script>")
             .case_insensitive(true)
             .build()
             .unwrap()
@@ -78,7 +78,7 @@ fn strip_script_re() -> &'static Regex {
 fn strip_style_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        RegexBuilder::new(r"(?is)<style\b[^>]*>.*?</style>")
+        RegexBuilder::new(r"(?is)<style(?:[^A-Za-z0-9_>][^>]*)?>.*?</style>")
             .case_insensitive(true)
             .build()
             .unwrap()
@@ -92,7 +92,7 @@ fn html_comment_re() -> &'static Regex {
 
 fn img_tag_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| RegexBuilder::new(r"(?is)<img\b[^>]*>").build().unwrap())
+    RE.get_or_init(|| RegexBuilder::new(r"(?is)<img(?:[^A-Za-z0-9_>][^>]*)?>").build().unwrap())
 }
 
 fn br_re() -> &'static Regex {
@@ -153,7 +153,7 @@ fn img_attr_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         RegexBuilder::new(
-            r#"(?i)\b(data-src|data-original|data-lazy-src|src)[ \t\n\x0B\f\r]*=[ \t\n\x0B\f\r]*(?:"([^"]*)"|'([^']*)'|([^ \t\n\x0B\f\r>]+))"#,
+            r#"(?i)(?:^|[^A-Za-z0-9_])(data-src|data-original|data-lazy-src|src)[ \t\n\x0B\f\r]*=[ \t\n\x0B\f\r]*(?:"([^"]*)"|'([^']*)'|([^ \t\n\x0B\f\r>]+))"#,
         )
         .case_insensitive(true)
         .build()
@@ -276,7 +276,7 @@ fn parse_cn_count(raw: &str) -> i64 {
         let value = crate::json_compat::kotlin_double_or_null(prefix).unwrap_or(0.0);
         return (value * 10_000.0) as i64;
     }
-    let digits: String = text.chars().filter(|c| c.is_numeric()).collect();
+    let digits: String = text.chars().filter(|c| c.is_ascii_digit()).collect();
     kotlin_long_or_null(&digits).unwrap_or(0)
 }
 
@@ -494,7 +494,7 @@ fn album_count(obj: &JMap) -> String {
     let Some(raw) = present(obj, &["works", "partCount", "parts", "video_count", "videoCount"]) else {
         return String::new();
     };
-    let digits: String = raw.chars().filter(|c| c.is_numeric()).collect();
+    let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
     let Some(count) = kotlin_long_or_null(&digits) else {
         return String::new();
     };
@@ -586,7 +586,7 @@ fn resolved_allowed(url: &str) -> bool {
     !blocked_host(&cms_host(text))
 }
 
-pub(crate) fn java_uri_resolve(base: &str, child: &str) -> Option<String> {
+pub fn java_uri_resolve(base: &str, child: &str) -> Option<String> {
     if !is_valid_uri_reference(child) {
         return None;
     }
@@ -613,6 +613,13 @@ pub(crate) fn java_uri_resolve(base: &str, child: &str) -> Option<String> {
     if child.is_empty() {
         return Some(base.to_string());
     }
+    // Protocol-relative reference "//host/path" replaces base authority while preserving scheme.
+    if child.starts_with("//") {
+        let Some(scheme) = base_uri.scheme.as_deref() else {
+            return None;
+        };
+        return Some(format!("{}:{}", scheme, child));
+    }
     // Split child into path/query/fragment.
     let (before_frag, frag) = match child.find('#') {
         Some(pos) => (&child[..pos], Some(&child[pos + 1..])),
@@ -622,20 +629,25 @@ pub(crate) fn java_uri_resolve(base: &str, child: &str) -> Option<String> {
         Some(pos) => (&before_frag[..pos], Some(&before_frag[pos + 1..])),
         None => (before_frag, None),
     };
-    let resolved_path = if path_part.is_empty() {
-        base_uri.raw_path.clone()
+    let (resolved_path, final_query) = if path_part.is_empty() {
+        let q = if query.is_some() {
+            query
+        } else {
+            base_uri.raw_query.as_deref()
+        };
+        (base_uri.raw_path.clone(), q)
     } else if path_part.starts_with('/') {
-        normalize_uri_path(path_part)
+        (normalize_uri_path(path_part), query)
     } else {
         let base_path = base_uri.raw_path.as_str();
         let dir = match base_path.rfind('/') {
             Some(pos) => &base_path[..=pos],
             None => "/",
         };
-        normalize_uri_path(&format!("{}{}", dir, path_part))
+        (normalize_uri_path(&format!("{}{}", dir, path_part)), query)
     };
     let mut out = format!("{}{}", authority, resolved_path);
-    if let Some(q) = query {
+    if let Some(q) = final_query {
         out.push('?');
         out.push_str(q);
     }
@@ -648,10 +660,17 @@ pub(crate) fn java_uri_resolve(base: &str, child: &str) -> Option<String> {
 
 fn normalize_uri_path(path: &str) -> String {
     let absolute = path.starts_with('/');
+    let trailing = path.ends_with('/') || path.ends_with("/.") || path.ends_with("/..");
     let mut segments: Vec<&str> = Vec::new();
     for segment in path.split('/') {
         match segment {
-            "" | "." => {}
+            "" => {
+                // Keep empty inner segments (matching java.net.URI.resolve)
+                if !segments.is_empty() {
+                    segments.push("");
+                }
+            }
+            "." => {}
             ".." => {
                 if let Some(last) = segments.last() {
                     if *last != ".." {
@@ -666,12 +685,15 @@ fn normalize_uri_path(path: &str) -> String {
             other => segments.push(other),
         }
     }
+    while segments.last() == Some(&"") {
+        segments.pop();
+    }
     let mut out = String::new();
     if absolute {
         out.push('/');
     }
     out.push_str(&segments.join("/"));
-    if path.ends_with('/') && !out.ends_with('/') {
+    if trailing && !out.ends_with('/') {
         out.push('/');
     }
     if out.is_empty() {
@@ -1591,7 +1613,7 @@ const WORK_COUNTS: [&str; 6] = [
     "workCount",
 ];
 
-const AUTHOR_PORTRAITS: [&str; 28] = [
+const AUTHOR_PORTRAITS: [&str; 31] = [
     "avatar",
     "avatarUrl",
     "avatar_url",
@@ -1620,6 +1642,9 @@ const AUTHOR_PORTRAITS: [&str; 28] = [
     "user_avatar",
     "userAvatar",
     "profileImage",
+    "profile_image",
+    "profile_pic",
+    "profilePic",
 ];
 
 fn portrait(obj: &JMap, keys: &[&str]) -> Option<String> {
@@ -1946,25 +1971,4 @@ fn with_cover_item(item: &CmsItem, origin: &str) -> CmsItem {
         out.pics = pics;
         out
     }
-}
-
-pub fn with_covers_page_payload(payload: &Value) -> BizResult<CmsPage> {
-    let page: CmsPage = serde_json::from_value(payload.get("page").cloned().unwrap_or(Value::Null))
-        .map_err(|e| BizError::native(format!("cms page payload: {}", e)))?;
-    let origin = payload.get("origin").and_then(Value::as_str).unwrap_or("");
-    Ok(with_covers_page(&page, origin))
-}
-
-pub fn with_covers_detail_payload(payload: &Value) -> BizResult<CmsDetail> {
-    let detail: CmsDetail = serde_json::from_value(payload.get("detail").cloned().unwrap_or(Value::Null))
-        .map_err(|e| BizError::native(format!("cms detail payload: {}", e)))?;
-    let origin = payload.get("origin").and_then(Value::as_str).unwrap_or("");
-    Ok(with_covers_detail(&detail, origin))
-}
-
-pub fn with_covers_items_payload(payload: &Value) -> BizResult<Vec<CmsItem>> {
-    let items: Vec<CmsItem> = serde_json::from_value(payload.get("items").cloned().unwrap_or(Value::Array(Vec::new())))
-        .map_err(|e| BizError::native(format!("cms items payload: {}", e)))?;
-    let origin = payload.get("origin").and_then(Value::as_str).unwrap_or("");
-    Ok(with_covers_items(&items, origin))
 }

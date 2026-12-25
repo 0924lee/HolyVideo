@@ -97,6 +97,10 @@ pub fn newest_first(clips: &[FeedClip]) -> Vec<FeedClip> {
 }
 
 pub fn build(posts: &[PostRecord], playables: &[(String, Vec<VideoAsset>)]) -> ClipBuild {
+    let playable_map: std::collections::HashMap<&str, &[VideoAsset]> = playables
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_slice()))
+        .collect();
     let mut expanded: Vec<FeedClip> = Vec::new();
     for post in posts {
         if post.post_id.trim().is_empty() {
@@ -107,10 +111,9 @@ pub fn build(posts: &[PostRecord], playables: &[(String, Vec<VideoAsset>)]) -> C
             .iter()
             .filter(|v| !v.mp4_url.trim().is_empty())
             .collect();
-        let indexed = playables
-            .iter()
-            .find(|(key, _)| key == &post.post_id)
-            .map(|(_, assets)| assets.as_slice())
+        let indexed = playable_map
+            .get(post.post_id.as_str())
+            .copied()
             .unwrap_or(&[]);
         let assets: Vec<VideoAsset> = if !direct.is_empty() {
             post.videos.clone()
@@ -127,28 +130,31 @@ pub fn build(posts: &[PostRecord], playables: &[(String, Vec<VideoAsset>)]) -> C
             }
         }
     }
-    let mut deduped: Vec<(String, FeedClip)> = Vec::new();
+    let mut deduped: Vec<FeedClip> = Vec::new();
+    let mut index_by_key: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut skipped = 0i32;
     for item in expanded {
-        if let Some((_, previous)) = deduped.iter_mut().find(|(key, _)| key == &item.item_key) {
-            if !previous.playable() && item.playable() {
-                *previous = item;
+        if let Some(&idx) = index_by_key.get(&item.item_key) {
+            if !deduped[idx].playable() && item.playable() {
+                deduped[idx] = item;
             } else {
                 skipped += 1;
             }
         } else {
-            deduped.push((item.item_key.clone(), item));
+            let key = item.item_key.clone();
+            index_by_key.insert(key, deduped.len());
+            deduped.push(item);
         }
     }
-    let clips: Vec<FeedClip> = deduped.into_iter().map(|(_, c)| c).collect();
     ClipBuild {
-        clips: newest_first(&clips),
+        clips: newest_first(&deduped),
         duplicates_skipped: skipped,
     }
 }
 
 pub fn index_of(posts: &[PostRecord]) -> Vec<(String, Vec<VideoAsset>)> {
     let mut map: Vec<(String, Vec<VideoAsset>)> = Vec::new();
+    let mut index_by_post: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for post in posts {
         let assets: Vec<VideoAsset> = post
             .videos
@@ -159,14 +165,12 @@ pub fn index_of(posts: &[PostRecord]) -> Vec<(String, Vec<VideoAsset>)> {
         if post.post_id.trim().is_empty() || assets.is_empty() {
             continue;
         }
-        if !map.iter().any(|(key, _)| key == &post.post_id) {
+        let idx = *index_by_post.entry(post.post_id.clone()).or_insert_with(|| {
+            let pos = map.len();
             map.push((post.post_id.clone(), Vec::new()));
-        }
-        let bucket = map
-            .iter_mut()
-            .find(|(key, _)| key == &post.post_id)
-            .map(|(_, b)| b)
-            .unwrap();
+            pos
+        });
+        let bucket = &mut map[idx].1;
         for asset in assets {
             let stamped = VideoAsset {
                 account: blank_to(&asset.account, &post.account),

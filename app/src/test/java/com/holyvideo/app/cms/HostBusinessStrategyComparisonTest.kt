@@ -6,11 +6,14 @@ import com.holyvideo.app.plugin.PluginPlayResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HostBusinessStrategyComparisonTest {
     @Test
     fun searchMergeAndSeasonsMatchLegacy() {
+        assertTrue("native unavailable: ${HostBusinessNative.lastError}", HostBusinessNative.isAvailable())
+        val fallbacksBefore = HostBusinessNative.shapeFallbackCount()
         val items = listOf(
             tree("1", "甲"),
             tree("2", "乙"),
@@ -60,6 +63,7 @@ class HostBusinessStrategyComparisonTest {
             assertEquals(CmsSeasons.selectedIndexLegacy(options, id), CmsSeasons.selectedIndex(options, id))
         }
         assertEquals(0, CmsSeasons.selectedIndex(emptyList(), "x"))
+        assertEquals("unexpected shape fallback", fallbacksBefore, HostBusinessNative.shapeFallbackCount())
     }
 
     @Test

@@ -1,13 +1,16 @@
 package com.holyvideo.app.cms
 
+import com.holyvideo.app.business.HostBusinessNative
 import java.net.InetSocketAddress
 import java.net.Proxy
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HostBusinessProxyComparisonTest {
     @Test
     fun proxyDecisionMatchesLegacy() {
+        assertTrue("native unavailable: ${HostBusinessNative.lastError}", HostBusinessNative.isAvailable())
         val selectedCases = listOf(
             emptyList(),
             listOf(Proxy.NO_PROXY),

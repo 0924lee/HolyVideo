@@ -165,7 +165,7 @@ fn opt_arr<'a>(obj: &'a JMap, key: &str) -> Option<&'a Vec<Value>> {
 }
 
 fn is_digit_char(c: char) -> bool {
-    c.is_numeric()
+    c.is_ascii_digit()
 }
 
 fn note_result(tweet: &JMap) -> Option<&JMap> {
@@ -635,8 +635,9 @@ pub fn page(root: &Value, include_nested_reposts: bool) -> BizResult<XTimelinePa
     let mut cursor = None;
     walk_page(root, false, include_nested_reposts, &mut posts, &mut cursor)?;
     let mut distinct: Vec<XRawPost> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for post in posts {
-        if !distinct.iter().any(|p| p.id == post.id) {
+        if seen.insert(post.id.clone()) {
             distinct.push(post);
         }
     }

@@ -36,7 +36,7 @@ internal object CmsPlayCacheKey {
         "x-expires", "x-signature", "x-amz-signature", "x-amz-credential",
         "x-amz-date", "x-amz-security-token", "x-amz-algorithm",
         "x-amz-signedheaders", "x-amz-expires",
-        "wsSecret", "wsTime", "txSecret", "txTime",
+        "wssecret", "wstime", "txsecret", "txtime",
         "us", "uf", "key", "k", "vkey", "pkey",
     )
 
@@ -139,6 +139,9 @@ internal object CmsPlayCacheKey {
     }
 
     fun shouldPersistToDisk(url: String, contentType: String, bytes: ByteArray, caller: HostBusinessCaller = HostBusinessNative): Boolean {
+        if (caller === HostBusinessNative) {
+            return shouldPersistToDiskLegacy(url, contentType, bytes)
+        }
         when (val result = caller.call("cmsPlayCacheKey.shouldPersist", buildJsonObject {
             put("url", url)
             put("contentType", contentType)

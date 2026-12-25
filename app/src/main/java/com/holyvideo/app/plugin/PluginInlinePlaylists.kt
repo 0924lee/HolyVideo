@@ -52,7 +52,10 @@ object PluginInlinePlaylists {
         entries.clear()
     }
 
-    fun isInlineUrl(url: String): Boolean = url.contains(PATH_MARK)
+    fun isInlineUrl(url: String): Boolean {
+        val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
+        return uri.rawPath?.startsWith(PATH_MARK) == true
+    }
 
     /** Hosts of absolute http(s) URIs inside the playlists registered for [sourceId]. */
     fun mediaHosts(sourceId: String): Set<String> {

@@ -199,7 +199,6 @@ object PikPakQualities {
     ): PikPakQuality? {
         when (val result = pickIndexWithStatus("pikpakQualities.select", options, tier, caller = caller)) {
             is PickResult.Found -> return result.quality
-            PickResult.NullResult -> return null
             PickResult.Fallback -> Unit
         }
         return selectLegacy(options, tier)
@@ -207,7 +206,6 @@ object PikPakQualities {
 
     private sealed interface PickResult {
         data class Found(val quality: PikPakQuality?) : PickResult
-        data object NullResult : PickResult
         data object Fallback : PickResult
     }
 
@@ -275,7 +273,6 @@ object PikPakQualities {
     ): PikPakQuality? {
         when (val result = pickIndexWithStatus("pikpakQualities.shown", options, tier, startedUrl, caller)) {
             is PickResult.Found -> return result.quality
-            PickResult.NullResult -> return null
             PickResult.Fallback -> Unit
         }
         return shownLegacy(options, tier, startedUrl)

@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 
 fn markdown_link_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"\[([^]]*)]\(([^)\s]+)\)").unwrap())
+    RE.get_or_init(|| Regex::new(r"\[([^]]*)]\(([^) \t\n\x0B\f\r]+)\)").unwrap())
 }
 
 fn bare_url_re() -> &'static Regex {
@@ -64,7 +64,7 @@ pub fn suggest_name(file_name: &str, posts: &[PostRecord], meta_name: &str) -> S
         Some(pos) => &file_name[..pos],
         None => file_name,
     };
-    let base = if base_raw.is_empty() { file_name } else { base_raw }.trim().to_string();
+    let base = if base_raw.trim().is_empty() { file_name } else { base_raw }.trim().to_string();
     let lower = base.to_lowercase();
     if lower == "videos"
         || lower == "video"
@@ -159,7 +159,7 @@ pub fn canonical_post_url(account: &str, post_id: &str, raw: &str) -> String {
         .as_ref()
         .map(|(_, id)| id.clone())
         .filter(|id| !id.trim().is_empty());
-    let raw_id = if !post_id.trim().is_empty() && post_id.chars().all(|c| c.is_numeric()) {
+    let raw_id = if !post_id.trim().is_empty() && post_id.chars().all(|c| c.is_ascii_digit()) {
         Some(post_id.to_string())
     } else {
         None

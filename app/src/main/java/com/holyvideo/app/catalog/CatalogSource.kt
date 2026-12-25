@@ -119,6 +119,7 @@ object CatalogSource {
     }
 
     fun label(platform: String, handles: List<String>, caller: HostBusinessCaller = HostBusinessNative): String {
+        if (caller === HostBusinessNative) return labelLegacy(platform, handles)
         when (val result = caller.call("catalogSource.label", buildJsonObject {
             put("platform", platform)
             put("handles", buildJsonArray { handles.forEach { add(JsonPrimitive(it)) } })
@@ -153,6 +154,7 @@ object CatalogSource {
     }
 
     fun encodeAccounts(handles: List<String>, caller: HostBusinessCaller = HostBusinessNative): String {
+        if (caller === HostBusinessNative) return encodeAccountsLegacy(handles)
         when (val result = caller.call("catalogSource.encodeAccounts", buildJsonObject {
             put("handles", buildJsonArray { handles.forEach { add(JsonPrimitive(it)) } })
         })) {
@@ -171,6 +173,7 @@ object CatalogSource {
     internal fun encodeAccountsLegacy(handles: List<String>): String = handles.joinToString("\n")
 
     fun decodeAccounts(raw: String, caller: HostBusinessCaller = HostBusinessNative): List<String> {
+        if (caller === HostBusinessNative) return decodeAccountsLegacy(raw)
         when (val result = caller.call("catalogSource.decodeAccounts", buildJsonObject { put("raw", raw) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("catalogSource.decodeAccounts") {

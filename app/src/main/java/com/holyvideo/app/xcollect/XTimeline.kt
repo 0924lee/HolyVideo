@@ -67,7 +67,7 @@ internal object XTimeline {
     )
 
     fun user(root: JsonObject, caller: HostBusinessCaller = HostBusinessNative): XUserProfile? {
-        when (val outcome = caller.call("xTimeline.user", buildJsonObject { put("root", root.toString()) })) {
+        when (val outcome = caller.call("xTimeline.user", buildJsonObject { put("root", root) })) {
             is HostBusinessResult.Success -> {
                 val mapped = outcome.strictMap("xTimeline.user") { toXUserProfileOrNull(it) }
                 if (mapped.isSuccess) return mapped.getOrThrow()
@@ -93,7 +93,7 @@ internal object XTimeline {
 
     fun page(root: JsonElement, includeNestedReposts: Boolean = false, caller: HostBusinessCaller = HostBusinessNative): XTimelinePage {
         when (val outcome = caller.call("xTimeline.page", buildJsonObject {
-            put("root", root.toString())
+            put("root", root)
             put("includeNestedReposts", includeNestedReposts)
         })) {
             is HostBusinessResult.Success -> {
@@ -201,7 +201,7 @@ internal object XTimeline {
      * TweetWithVisibilityResults, be a retweet, or only quote the post with the video.
      */
     fun linkedTweet(root: JsonObject, caller: HostBusinessCaller = HostBusinessNative): XLinkedTweet? {
-        when (val outcome = caller.call("xTimeline.linkedTweet", buildJsonObject { put("root", root.toString()) })) {
+        when (val outcome = caller.call("xTimeline.linkedTweet", buildJsonObject { put("root", root) })) {
             is HostBusinessResult.Success -> {
                 val mapped = outcome.strictMap("xTimeline.linkedTweet") { toXLinkedTweetOrNull(it) }
                 if (mapped.isSuccess) return mapped.getOrThrow()

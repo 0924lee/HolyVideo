@@ -117,27 +117,31 @@ pub fn parse(text: &str, allow_http: bool) -> BizResult<SubscriptionDraft> {
         return Ok(SubscriptionDraft::empty(vec![text.to_string()]));
     };
     let mut found: Vec<(String, Pending)> = Vec::new();
+    let mut found_set: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut listed: Vec<String> = Vec::new();
+    let mut listed_set: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut http_skipped = 0i32;
     let mut deduped = 0i32;
     let mut rejected = 0i32;
 
     let add = |key: String, name: String, api_raw: String,
                    found: &mut Vec<(String, Pending)>,
+                   found_set: &mut std::collections::HashSet<String>,
                    listed: &mut Vec<String>,
+                   listed_set: &mut std::collections::HashSet<String>,
                    http_skipped: &mut i32,
                    deduped: &mut i32,
                    rejected: &mut i32| {
         match classify_api(&api_raw) {
             ApiClass::Http(canonical) => {
-                if !listed.contains(&canonical) {
+                if listed_set.insert(canonical.clone()) {
                     listed.push(canonical.clone());
                 }
                 if !allow_http {
                     *http_skipped += 1;
                     return;
                 }
-                if found.iter().any(|(k, _)| k == &canonical) {
+                if !found_set.insert(canonical.clone()) {
                     *deduped += 1;
                     return;
                 }
@@ -158,10 +162,10 @@ pub fn parse(text: &str, allow_http: bool) -> BizResult<SubscriptionDraft> {
                 *rejected += 1;
             }
             ApiClass::Https(canonical) => {
-                if !listed.contains(&canonical) {
+                if listed_set.insert(canonical.clone()) {
                     listed.push(canonical.clone());
                 }
-                if found.iter().any(|(k, _)| k == &canonical) {
+                if !found_set.insert(canonical.clone()) {
                     *deduped += 1;
                     return;
                 }
@@ -192,7 +196,9 @@ pub fn parse(text: &str, allow_http: bool) -> BizResult<SubscriptionDraft> {
                         name,
                         api,
                         &mut found,
+                        &mut found_set,
                         &mut listed,
+                        &mut listed_set,
                         &mut http_skipped,
                         &mut deduped,
                         &mut rejected,
@@ -206,7 +212,9 @@ pub fn parse(text: &str, allow_http: bool) -> BizResult<SubscriptionDraft> {
                         key.clone(),
                         api,
                         &mut found,
+                        &mut found_set,
                         &mut listed,
+                        &mut listed_set,
                         &mut http_skipped,
                         &mut deduped,
                         &mut rejected,
@@ -233,7 +241,9 @@ pub fn parse(text: &str, allow_http: bool) -> BizResult<SubscriptionDraft> {
                 name,
                 api,
                 &mut found,
+                &mut found_set,
                 &mut listed,
+                &mut listed_set,
                 &mut http_skipped,
                 &mut deduped,
                 &mut rejected,
@@ -273,27 +283,29 @@ pub fn merge(texts: &[String], allow_http: bool) -> BizResult<SubscriptionDraft>
     for text in texts {
         combined.push(parse(text, allow_http)?);
     }
-    let mut seen: Vec<(String, SubscriptionSite)> = Vec::new();
+    let mut seen_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut seen: Vec<SubscriptionSite> = Vec::new();
     let mut extra_deduped = 0i32;
     for draft in &combined {
         for site in &draft.items {
-            if seen.iter().any(|(api, _)| api == &site.api) {
+            if !seen_keys.insert(site.api.clone()) {
                 extra_deduped += 1;
             } else {
-                seen.push((site.api.clone(), site.clone()));
+                seen.push(site.clone());
             }
         }
     }
     let over = (seen.len() as i32 - LIMIT as i32).max(0);
-    let items: Vec<SubscriptionSite> = seen.into_iter().take(LIMIT).map(|(_, s)| s).collect();
+    let items: Vec<SubscriptionSite> = seen.into_iter().take(LIMIT).collect();
     let http_skipped = combined.iter().map(|d| d.http_skipped).sum();
     let deduped = combined.iter().map(|d| d.deduped).sum::<i32>() + extra_deduped;
     let rejected = combined.iter().map(|d| d.rejected).sum();
     let over_limit = combined.iter().map(|d| d.over_limit).sum::<i32>() + over;
+    let mut listed_set: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut listed_apis: Vec<String> = Vec::new();
     for draft in &combined {
         for api in &draft.listed_apis {
-            if !listed_apis.contains(api) {
+            if listed_set.insert(api.clone()) {
                 listed_apis.push(api.clone());
             }
         }

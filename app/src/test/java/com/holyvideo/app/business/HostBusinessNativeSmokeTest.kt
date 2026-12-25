@@ -150,12 +150,101 @@ class HostBusinessNativeSmokeTest {
                 put("sourceId", "demo")
                 put("scopeSeed", "0000000000000000")
             },
-            "coverCipher.material" to buildJsonObject { put("raw", "0123456789abcdef") },
+            "share.encode" to buildJsonObject { put("json", "{}") },
+            "cmsImport.plan" to buildJsonObject { put("existing", buildJsonArray { }); put("sites", buildJsonArray { }); put("takenIds", buildJsonArray { }) },
+            "cmsImport.missing" to buildJsonObject { put("existing", buildJsonArray { }); put("listedApis", buildJsonArray { }) },
+            "cmsImport.newId" to buildJsonObject { put("host", "api.example"); put("api", "https://api.example/a"); put("taken", buildJsonArray { }) },
+            "cmsImport.shortHash" to buildJsonObject { put("api", "https://api.example/a") },
+            "catalogExport.postsOf" to buildJsonObject { put("clips", buildJsonArray { }) },
+            "catalogExport.document" to buildJsonObject { put("catalog", buildJsonObject { put("id", "c1"); put("name", "n") }); put("posts", buildJsonArray { }) },
+            "catalogExport.entryName" to buildJsonObject { put("title", "demo"); put("fileName", "demo.json"); put("used", buildJsonArray { }) },
+            "catalogExport.zip" to buildJsonObject {
+                put("listed", buildJsonArray {
+                    add(buildJsonObject {
+                        put("catalog", buildJsonObject { put("id", "c1"); put("name", "demo"); put("fileName", "demo.json") })
+                        put("clips", buildJsonArray { })
+                    })
+                })
+            },
+            "xCookie.parse" to buildJsonObject { put("text", "auth_token=a; ct0=b"); put("nowEpochMs", 0) },
+            "xCookie.choose" to buildJsonObject { put("paste", "auth_token=a; ct0=b"); put("authToken", ""); put("ct0", ""); put("saved", kotlinx.serialization.json.JsonNull); put("remember", false); put("nowEpochMs", 0) },
+            "cmsSearch.stableId" to buildJsonObject { put("item", buildJsonObject { put("vodId", "1"); put("name", "n") }) },
+            "cmsSearch.gridKey" to buildJsonObject { put("item", buildJsonObject { put("vodId", "1"); put("name", "n") }); put("index", 0) },
+            "cmsSearch.append" to buildJsonObject { put("existing", buildJsonArray { }); put("incoming", buildJsonArray { }) },
+            "cmsSeasons.isVideoSeason" to buildJsonObject { put("item", buildJsonObject { put("vodId", "1"); put("name", "n") }) },
+            "cmsSeasons.sameSeries" to buildJsonObject { put("seriesId", "1"); put("item", buildJsonObject { put("vodId", "1"); put("name", "n") }) },
+            "cmsSeasons.label" to buildJsonObject { put("item", buildJsonObject { put("vodId", "1"); put("name", "第一季") }) },
+            "cmsSeasons.query" to buildJsonObject { put("title", "测试 第一季") },
+            "cmsSeasons.selectedIndex" to buildJsonObject { put("vodIds", buildJsonArray { add(JsonPrimitive("1")) }); put("vodId", "1") },
+            "cmsSeasons.options" to buildJsonObject { put("detail", cmsDetailJson(minimalDetail)); put("extra", buildJsonArray { }) },
+            "cmsPlayCacheKey.normalizeUrl" to buildJsonObject { put("url", "https://cdn.example/a.mp4?sign=1") },
+            "cmsPlayCacheKey.stripClear" to buildJsonObject { put("url", "https://cdn.example/a.mp4") },
+            "cmsPlayCacheKey.stripVolatileQuery" to buildJsonObject { put("url", "https://cdn.example/a.mp4?sign=1") },
+            "cmsPlayCacheKey.shouldPersist" to buildJsonObject { put("url", "https://cdn.example/a.mp4"); put("contentType", "video/mp4"); put("bytesBase64", "AA==") },
+            "cmsDiskRange.entryId" to buildJsonObject { put("stableKey", "k"); put("start", 0) },
+            "cmsMediaHead.takePlan" to buildJsonObject { put("position", 0); put("length", 32); put("hasHead", false); put("headSize", 64); put("warmHeadBytes", 1024); put("rangeMaxSlice", 4096) },
+            "cmsPlayPreheat.parseCacheKey" to buildJsonObject { put("key", "a\u0000b\u00000\u00000\u0000x") },
+            "cmsPlayPreheat.planWarm" to buildJsonObject { put("url", "https://cdn.example/a.mp4"); put("decryptKind", kotlinx.serialization.json.JsonNull); put("decryptKeySize", 0); put("apiOrigin", ""); put("attachSite", false); put("extraHeaders", buildJsonArray { }); put("playHeaders", buildJsonArray { }) },
+            "cmsHls.extractTargets" to buildJsonObject { put("playlistText", "#EXTM3U\nseg1.ts"); put("playlistUrl", "https://cdn.example/live/a.m3u8"); put("initialSegments", 1) },
+            "cmsHls.guessType" to buildJsonObject { put("url", "https://cdn.example/a.m3u8"); put("isPlaylist", true) },
+            "neighbor.startupBytes" to buildJsonObject { put("bitRate", 1_000_000); put("ahead", true) },
+            "neighbor.hole" to buildJsonObject { put("cachedBytes", 0); put("wanted", 1024) },
+            "neighbor.httpOnly" to buildJsonObject { put("neighbors", buildJsonArray { }) },
+            "neighbor.preloadPlan" to buildJsonObject { put("targets", buildJsonArray { }); put("headers", buildJsonArray { }); put("defaultAgent", "HV") },
+            "cmsProxy.decide" to buildJsonObject { put("https", true); put("socksHost", ""); put("socksPort", 0); put("httpHost", ""); put("httpPort", 0); put("httpsHost", ""); put("httpsPort", 0); put("selected", buildJsonArray { }) },
+            "cmsUrls.host" to buildJsonObject { put("raw", "https://cdn.example/a") },
+            "cmsUrls.origin" to buildJsonObject { put("api", "https://cdn.example/a") },
+            "cmsUrls.resolveCover" to buildJsonObject { put("api", "https://cdn.example"); put("raw", "/a.jpg") },
+            "cmsUrls.blockedHost" to buildJsonObject { put("host", "127.0.0.1") },
+            "cmsUrls.classifyApi" to buildJsonObject { put("raw", "https://cdn.example/api.php") },
+            "cmsUrls.normalizeListUrl" to buildJsonObject { put("raw", "https://cdn.example/list.json") },
+            "telegram.document" to buildJsonObject { put("title", "t"); put("username", "u"); put("chatId", -100123456); put("videos", buildJsonArray { }) },
+            "telegram.coverMediaKey" to buildJsonObject { put("videos", buildJsonArray { }) },
+            "telegram.refreshTarget" to buildJsonObject { put("username", "u"); put("chatId", -100123456) },
+            "telegram.summarize" to buildJsonObject { put("title", "t"); put("kept", 1); put("blocked", 0); put("complete", true) },
+            "telegramThumb.ordered" to buildJsonObject { put("visible", buildJsonArray { }); put("nearby", buildJsonArray { }) },
+            "telegramThumb.stillSlots" to buildJsonObject { put("gridOpen", true); put("playbackHungry", false) },
+            "telegramThumb.batches" to buildJsonObject { put("keys", buildJsonArray { }); put("limit", 20) },
+            "telegramThumb.victims" to buildJsonObject { put("entries", buildJsonArray { }); put("maxBytes", 1024); put("pinned", buildJsonArray { }) },
+            "telegramThumb.simulate" to buildJsonObject { put("visible", 1); put("nearby", 0); put("readParallel", 1); put("stillSlots", 1); put("keysPerRead", 1); put("visibleFirst", true); put("readDelay", 1); put("stillDelay", 1) },
+            "pikpak.document" to buildJsonObject { put("title", "t"); put("accountId", "a"); put("folderId", "f"); put("folderPath", "/"); put("videos", buildJsonArray { }) },
+            "pikpakQualities.fromDrafts" to buildJsonObject { put("drafts", buildJsonArray { }) },
+            "pikpakQualities.select" to buildJsonObject { put("options", buildJsonArray { }); put("tierKind", "max"); put("tierValue", 0) },
+            "pikpakQualities.shown" to buildJsonObject { put("options", buildJsonArray { }); put("tierKind", "max"); put("tierValue", 0); put("startedUrl", kotlinx.serialization.json.JsonNull) },
+            "pikpakQualities.asVariants" to buildJsonObject { put("gcid", "g"); put("fileId", "f"); put("options", buildJsonArray { }) },
+            "pikpakQualities.compact" to buildJsonObject { put("option", buildJsonObject { put("mediaId", kotlinx.serialization.json.JsonNull); put("label", "1080p"); put("width", 1920); put("height", 1080); put("bitRate", 0); put("original", false) }) },
+            "pikpakQualities.playingLabel" to buildJsonObject { put("option", buildJsonObject { put("mediaId", kotlinx.serialization.json.JsonNull); put("label", "原文件 1080p"); put("width", 1920); put("height", 1080); put("bitRate", 0); put("original", true) }) },
+            "pikpakQualities.stripOriginalResolution" to buildJsonObject { put("label", "原文件 1080p") },
+            "catalogRefresh.writeFor" to buildJsonObject { put("existing", buildJsonArray { }); put("incoming", buildJsonArray { }); put("complete", true); put("kind", "replace") },
+            "catalogRefresh.rowAfter" to buildJsonObject { put("catalog", buildJsonObject { put("id", "c1"); put("name", "n") }); put("clips", buildJsonArray { }); put("now", 1) },
+            "catalogRefresh.note" to buildJsonObject { put("progress", buildJsonObject { }); put("kind", "Updated") },
+            "cmsRepository.isFresh" to buildJsonObject { put("now", 10); put("fetchedAt", 5); put("ttl", 100); put("hasValue", true) },
+            "cmsRepository.overflowIds" to buildJsonObject { put("ids", buildJsonArray { add(JsonPrimitive("1")); add(JsonPrimitive("2")) }); put("cap", 1) },
+            "cmsRepository.browsePlan" to buildJsonObject { put("typeId", kotlinx.serialization.json.JsonNull); put("page", 1) },
+            "cmsRepository.searchPlan" to buildJsonObject { put("word", "test"); put("page", 1) },
+            "pluginRepo.acceptedPlaybackUrl" to buildJsonObject { put("url", "https://cdn.example/a.mp4") },
+            "pluginRepo.cacheQuery" to buildJsonObject { put("raw", "a"); put("sort", "hot") },
+            "pluginRepo.cacheVod" to buildJsonObject { put("vodId", "1"); put("stream", "post") },
+            "pluginRepo.jsonQuote" to buildJsonObject { put("text", "a\"b") },
+            "pluginRepo.splitLines" to buildJsonObject { put("raw", "a\nb") },
+            "libraryRepository.dedupe" to buildJsonObject { put("rows", buildJsonArray { }) },
+            "libraryRepository.sideShelf" to buildJsonObject { put("platform", "plugin") },
+            "libraryRepository.preferredCatalogId" to buildJsonObject { put("catalogs", buildJsonArray { }) },
+            "cmsCacheFirst.retriable" to buildJsonObject { put("cancellation", false); put("timeout", true); put("network", false); put("cmsError", false); put("recoverable", false) },
         )
         for ((op, payload) in calls) {
             val result = HostBusinessNative.call(op, payload)
             assertTrue("$op expected Success, got $result (${HostBusinessNative.lastError})", result is HostBusinessResult.Success)
         }
+        val zipBytes = HostBusinessNative.exportCatalogZip(buildJsonObject {
+            put("listed", buildJsonArray {
+                add(buildJsonObject {
+                    put("catalog", buildJsonObject { put("id", "c1"); put("name", "demo"); put("fileName", "demo.json") })
+                    put("clips", buildJsonArray { })
+                })
+            })
+        })
+        assertTrue("exportCatalogZip returned null: ${HostBusinessNative.lastError}", zipBytes != null && zipBytes.size > 30)
         assertArrayEquals(
             ByteArray(0),
             HostBusinessNative.decryptCover(ByteArray(0), "aes-128-cbc", "0123456789abcdef", "abcdef0123456789"),

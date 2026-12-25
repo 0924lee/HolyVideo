@@ -86,8 +86,14 @@ pub fn decode_accounts(raw: &str) -> Vec<String> {
     out
 }
 
+fn splitter_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"[ \t\n\x0B\f\r,，]+").unwrap())
+}
+
 fn split_handles(raw: &str) -> Vec<String> {
-    let splitter = Regex::new(r"[ \t\n\x0B\f\r,，]+").unwrap();
+    let splitter = splitter_re();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut found: Vec<String> = Vec::new();
     for piece in splitter.split(raw) {
         let trimmed = piece.trim();
@@ -96,7 +102,7 @@ fn split_handles(raw: &str) -> Vec<String> {
             continue;
         }
         let lower = cleaned.to_lowercase();
-        if !found.iter().any(|h| h.to_lowercase() == lower) {
+        if seen.insert(lower) {
             found.push(cleaned.to_string());
         }
     }

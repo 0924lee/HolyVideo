@@ -116,9 +116,8 @@ internal inline fun <T> HostBusinessResult.Success.strictMap(
 ): Result<T> = try {
     Result.success(mapper(data))
 } catch (error: RuntimeException) {
-    HostBusinessNative.noteShapeFallback()
-    Result.failure(
-        if (error is HostBusinessShapeException) error
-        else HostBusinessShapeException("$what 映射失败：${error.message ?: error.javaClass.simpleName}"),
-    )
+    val wrapped = if (error is HostBusinessShapeException) error
+    else HostBusinessShapeException("$what 映射失败：${error.message ?: error.javaClass.simpleName}")
+    HostBusinessNative.noteShapeFallback(wrapped.message ?: what)
+    Result.failure(wrapped)
 }

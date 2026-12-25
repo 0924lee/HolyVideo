@@ -232,7 +232,7 @@ fn volatile_query() -> &'static HashSet<&'static str> {
             "x-expires", "x-signature", "x-amz-signature", "x-amz-credential",
             "x-amz-date", "x-amz-security-token", "x-amz-algorithm",
             "x-amz-signedheaders", "x-amz-expires",
-            "wsSecret", "wsTime", "txSecret", "txTime",
+            "wssecret", "wstime", "txsecret", "txtime",
             "us", "uf", "key", "k", "vkey", "pkey",
         ]
         .into_iter()
@@ -249,7 +249,19 @@ pub fn strip_clear(url: &str) -> String {
 
 fn raw_scheme(url: &str) -> Option<&str> {
     let colon = url.find(':')?;
-    Some(&url[..colon])
+    let before = &url[..colon];
+    if before.is_empty() || before.contains('/') || before.contains('?') || before.contains('#') {
+        return None;
+    }
+    let mut chars = before.chars();
+    let first = chars.next()?;
+    if first.is_ascii_alphabetic()
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    {
+        Some(before)
+    } else {
+        None
+    }
 }
 
 fn raw_authority(url: &str) -> Option<&str> {
@@ -306,9 +318,18 @@ pub fn normalize_url(url: &str) -> NormalizedUrl {
 }
 
 fn content_sniffer_is_playlist(bytes: &[u8]) -> bool {
-    let text = String::from_utf8_lossy(bytes);
-    let trimmed = text.trim_start_matches(|c| matches!(c, '\u{FEFF}' | '\0' | ' ' | '\n' | '\r' | '\t'));
-    trimmed.starts_with("#EXTM3U")
+    let mut slice = &bytes[..bytes.len().min(256)];
+    if slice.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        slice = &slice[3..];
+    }
+    while let Some(&first) = slice.first() {
+        if matches!(first, 0 | b' ' | b'\n' | b'\r' | b'\t') {
+            slice = &slice[1..];
+        } else {
+            break;
+        }
+    }
+    slice.starts_with(b"#EXTM3U")
 }
 
 pub fn should_persist_to_disk(url: &str, content_type: &str, bytes: &[u8]) -> bool {
@@ -485,7 +506,8 @@ pub fn plan_warm(
 ) -> WarmPlan {
     let headers = merge_warm_headers(extra, play);
     let use_browser = attach_site && api_origin.starts_with("https://") && !header_forbidden(api_origin);
-    let is_cenc = decrypt_kind == Some("mp4-cenc") && decrypt_key_size == 16;
+    let is_cenc = decrypt_kind.map(|k| k.eq_ignore_ascii_case("mp4-cenc")).unwrap_or(false)
+        && decrypt_key_size == 16;
     let http = url.starts_with("http://") || url.starts_with("https://");
     let mode = if is_cenc {
         "cenc"

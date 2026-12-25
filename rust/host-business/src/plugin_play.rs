@@ -8,6 +8,7 @@ use base64::Engine;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::OnceLock;
 
 pub const PATH_MARK: &str = "/__holyvideo_inline__/";
 pub const MAX_MAIN_BYTES: usize = 1024 * 1024;
@@ -107,6 +108,16 @@ fn kotlin_split_lines(playlist: &str) -> Vec<String> {
     out
 }
 
+fn uri_attr_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r#"URI="([^"]+)""#).unwrap())
+}
+
+fn inline_key_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^[A-Za-z0-9._-]{1,64}$").unwrap())
+}
+
 fn rewrite_playlist(
     playlist: &str,
     base_url: Option<&str>,
@@ -114,7 +125,7 @@ fn rewrite_playlist(
 ) -> String {
     let cleaned = playlist.replace('\u{FEFF}', "");
     let lines = kotlin_split_lines(&cleaned);
-    let uri_re = Regex::new(r#"URI="([^"]+)""#).unwrap();
+    let uri_re = uri_attr_re();
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
     for raw in lines {
         let line = raw.trim_end().to_string();
@@ -134,15 +145,23 @@ fn rewrite_playlist(
             for (key, url) in child_urls {
                 next = next.replace(&format!("URI=\"{}\"", key), &format!("URI=\"{}\"", url));
             }
-            if let Some(captures) = uri_re.captures(&next) {
-                let target = captures.get(1).map(|m| m.as_str()).unwrap_or("").to_string();
-                let is_child_value = child_urls.iter().any(|(_, url)| url == &target);
-                if !is_child_value
-                    && !target.starts_with("https://")
-                    && !target.starts_with("http://")
-                    && !target.starts_with("data:")
-                {
-                    if let Some(base) = base_url {
+            if let Some(base) = base_url {
+                let targets: Vec<String> = uri_re
+                    .captures_iter(&next)
+                    .filter_map(|captures| captures.get(1).map(|m| m.as_str().to_string()))
+                    .collect();
+                let mut seen: Vec<String> = Vec::new();
+                for target in targets {
+                    if seen.contains(&target) {
+                        continue;
+                    }
+                    seen.push(target.clone());
+                    let is_child_value = child_urls.iter().any(|(_, url)| url == &target);
+                    if !is_child_value
+                        && !target.starts_with("https://")
+                        && !target.starts_with("http://")
+                        && !target.starts_with("data:")
+                    {
                         if let Some(abs) = java_uri_resolve(base, &target) {
                             next = next.replace(&format!("URI=\"{}\"", target), &format!("URI=\"{}\"", abs));
                         }
@@ -200,7 +219,7 @@ pub fn register_inline(
         return Err(BizError::plugin_input("内联子清单太多。"));
     }
     let mut total = main_bytes.len();
-    let key_re = Regex::new(r"^[A-Za-z0-9._-]{1,64}$").unwrap();
+    let key_re = inline_key_re();
     let mut child_urls: Vec<(String, String)> = Vec::new();
     let mut entries: Vec<InlineEntry> = Vec::new();
     for (raw_key, raw_value) in children {
@@ -309,8 +328,14 @@ fn java_b64_decode(text: &str, url_safe: bool) -> Option<Vec<u8>> {
     }
     let mut padded = text.to_string();
     if rem == 2 {
+        if text.contains('=') {
+            return None;
+        }
         padded.push_str("==");
     } else if rem == 3 {
+        if text.contains('=') {
+            return None;
+        }
         padded.push('=');
     }
     let engine = if url_safe {
@@ -428,6 +453,9 @@ fn parse_headers(obj: Option<&JMap>) -> Vec<HeaderEntry> {
         }
         if name.eq_ignore_ascii_case("Referer") || name.eq_ignore_ascii_case("Origin") {
             if header_forbidden(&value) {
+                return;
+            }
+            if value.chars().any(|c| c < ' ' || c == '\x7f') {
                 return;
             }
             if !value.starts_with("https://") && !value.starts_with("http://") {

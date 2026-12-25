@@ -3,9 +3,7 @@ package com.holyvideo.app.cms
 import com.holyvideo.app.business.HostBusinessCaller
 import com.holyvideo.app.business.HostBusinessNative
 import com.holyvideo.app.business.HostBusinessResult
-import com.holyvideo.app.business.expectIntValue
 import com.holyvideo.app.business.expectJsonObject
-import com.holyvideo.app.business.expectStringValue
 import com.holyvideo.app.business.invalidShape
 import com.holyvideo.app.business.objInt
 import com.holyvideo.app.business.objString
@@ -60,6 +58,9 @@ object CmsProxy {
         selected: List<Proxy>,
         caller: HostBusinessCaller = HostBusinessNative,
     ): CmsProxyChoice {
+        if (caller === HostBusinessNative) {
+            return decideLegacy(https, socksHost, socksPort, httpHost, httpPort, httpsHost, httpsPort, selected)
+        }
         when (val result = caller.call("cmsProxy.decide", buildJsonObject {
             put("https", https)
             put("socksHost", socksHost)
